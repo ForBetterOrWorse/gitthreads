@@ -1,0 +1,2539 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use rusqlite::{Connection, params};
+use tokio::time::Instant;
+
+use super::apply::SyncContext;
+use crate::classify::{self, ActivityFacts};
+use crate::db::attention_events::{self, NewAttentionEvent};
+use crate::db::threads::{self, CheckedActivity, CheckedState};
+use crate::dto::SubjectType;
+use crate::github::GitHubClient;
+use crate::github::graphql::{ActivityItem, ActivityKind, StateFacts, find_discussion_number};
+use crate::github::limits::RequestError;
+use crate::state::{ClosableDb, lock_db};
+
+/// Version of what an activity check writes. Bump it in any change that alters what a check
+/// writes (classification, anchors, fragments, state fields): at the next launch the active
+/// account's live threads are checked again and its stored conversations are dropped.
+pub const CHECK_VERSION: u32 = 1;
+/// Threads one round of a run takes from the queue.
+pub const ROUND_LIMIT: usize = 100;
+pub const MIN_BUDGET: i64 = 200;
+/// The most GraphQL points one run spends: a quarter of GitHub's secondary limit of 2,000 points a
+/// minute, which leaves room for the other requests of the same minute.
+pub const RUN_POINT_CEILING: i64 = 500;
+/// Threads per `ActivityBatch` request.
+pub const QUERY_CHUNK: usize = 10;
+/// Threads per `StateBatch` request.
+pub const STATE_CHUNK: usize = 100;
+
+const CHECKABLE: [SubjectType; 3] = [
+    SubjectType::Issue,
+    SubjectType::PullRequest,
+    SubjectType::Discussion,
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadRef {
+    pub id: String,
+    pub repo_owner: String,
+    pub repo_name: String,
+    pub subject_type: SubjectType,
+    pub subject_title: String,
+    pub subject_number: Option<i64>,
+    pub updated_at: String,
+    /// The thread's attention anchor: `COALESCE(unread_since, last_read_at)`.
+    pub anchor: Option<String>,
+}
+
+impl ThreadRef {
+    /// Whether the thread can hold an attention event the store has not seen: it was never read, or
+    /// GitHub updated it after its anchor. Any other thread has no event after its anchor, so a
+    /// state check reads all there is to keep.
+    fn needs_events(&self) -> bool {
+        self.anchor
+            .as_deref()
+            .is_none_or(|anchor| classify::attention::is_after(&self.updated_at, anchor))
+    }
+}
+
+/// Threads on a checkable type that were not checked at their current `updated_at`, newest first.
+pub fn next_batch(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<ThreadRef>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, repo_owner, repo_name, subject_type, subject_title, subject_number, updated_at,
+                COALESCE(unread_since, last_read_at)
+         FROM thread
+         WHERE is_done = 0
+           AND subject_type IN (?1, ?2, ?3)
+           AND checked_for IS NOT updated_at
+         ORDER BY updated_at DESC, id
+         LIMIT ?4",
+    )?;
+    stmt.query_map(
+        params![
+            CHECKABLE[0].as_str(),
+            CHECKABLE[1].as_str(),
+            CHECKABLE[2].as_str(),
+            i64::try_from(limit).unwrap_or(i64::MAX),
+        ],
+        |row| {
+            let subject_type: String = row.get(3)?;
+            Ok(ThreadRef {
+                id: row.get(0)?,
+                repo_owner: row.get(1)?,
+                repo_name: row.get(2)?,
+                subject_type: SubjectType::from_api(&subject_type),
+                subject_title: row.get(4)?,
+                subject_number: row.get(5)?,
+                updated_at: row.get(6)?,
+                anchor: row.get(7)?,
+            })
+        },
+    )?
+    .collect()
+}
+
+#[derive(Debug)]
+pub enum CheckError {
+    Request(RequestError),
+    Store(rusqlite::Error),
+    Stopped,
+}
+
+#[derive(Debug, Default)]
+pub struct CheckRun {
+    /// Whether any check stored a new attention event or changed a thread's authorship or state. Set
+    /// even when the run ended in an error.
+    pub changed: bool,
+    pub error: Option<CheckError>,
+}
+
+/// Errors tied to one thread. The thread is marked checked so it is not retried every tick.
+fn is_thread_scoped(error: &RequestError) -> bool {
+    match error {
+        RequestError::NotFound | RequestError::Forbidden(_) | RequestError::GraphQl(_) => true,
+        RequestError::Http { status, .. } => *status == 200,
+        _ => false,
+    }
+}
+
+fn with_db<T>(
+    db: &ClosableDb,
+    stopped: &AtomicBool,
+    f: impl FnOnce(&mut Connection) -> rusqlite::Result<T>,
+) -> Result<T, CheckError> {
+    let mut guard = lock_db(db);
+    if stopped.load(Ordering::SeqCst) {
+        return Err(CheckError::Stopped);
+    }
+    let conn = guard.as_mut().ok_or(CheckError::Stopped)?;
+    f(conn).map_err(CheckError::Store)
+}
+
+enum Resolved {
+    Number(i64),
+    Skip,
+}
+
+async fn resolve_number(
+    client: &GitHubClient,
+    token: &str,
+    db: &ClosableDb,
+    stopped: &AtomicBool,
+    thread: &ThreadRef,
+) -> Result<Resolved, RequestError> {
+    if let Some(number) = thread.subject_number {
+        return Ok(Resolved::Number(number));
+    }
+    if thread.subject_type != SubjectType::Discussion {
+        return Ok(Resolved::Skip);
+    }
+    let found = find_discussion_number(
+        client,
+        token,
+        &thread.repo_owner,
+        &thread.repo_name,
+        &thread.subject_title,
+        &thread.updated_at,
+    )
+    .await?;
+    let Some(number) = found else {
+        return Ok(Resolved::Skip);
+    };
+    // A store failure here only loses the cache; the check below still runs.
+    let _ = with_db(db, stopped, |conn| {
+        threads::set_subject_number(conn, &thread.id, number)
+    });
+    Ok(Resolved::Number(number))
+}
+
+/// Stores the attention events the facts hold after the thread's attention anchor, and the thread's
+/// fields, in one transaction so a read or unread action cannot move the anchor in between. A
+/// stored event keeps its `read` and `cleared`, and stays when it leaves the check's window.
+fn store_facts(
+    conn: &mut Connection,
+    ctx: &SyncContext,
+    thread: &ThreadRef,
+    facts: &ActivityFacts,
+) -> rusqlite::Result<bool> {
+    let tx = conn.transaction()?;
+    let anchor = match threads::attention_anchor(&tx, &thread.id) {
+        Ok(anchor) => anchor,
+        // Marked Done and deleted while the request was in flight.
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let events: Vec<NewAttentionEvent> = classify::keep_after(&facts.events, anchor.as_deref())
+        .into_iter()
+        .filter_map(|event| {
+            let category = classify::categorize(event, &ctx.mentions)?;
+            Some(NewAttentionEvent {
+                event_id: event.id().to_owned(),
+                category,
+                created_at: event.created_at().to_owned(),
+                fragment: event.url().and_then(crate::links::event_fragment),
+            })
+        })
+        .collect();
+    let inserted = attention_events::insert_new(&tx, &thread.id, &events)?;
+    let activity = CheckedActivity {
+        state: CheckedState {
+            is_author: facts.is_author,
+            subject_state: facts.state,
+            is_draft: facts.is_draft,
+            close_reason: facts.close_reason,
+        },
+        latest_comment_body: facts.latest_comment_body.clone(),
+        first_new_fragment: classify::first_new_fragment(
+            &facts.events,
+            anchor.as_deref(),
+            facts.window_start.as_deref(),
+        ),
+        first_new_anchor: anchor,
+    };
+    let fields_changed = threads::store_activity(&tx, &thread.id, &activity, &thread.updated_at)?;
+    tx.commit()?;
+    Ok(inserted > 0 || fields_changed)
+}
+
+/// Stores the authorship and state a state check found, and leaves the thread's attention events and
+/// latest comment as they are.
+fn store_state(
+    conn: &mut Connection,
+    thread: &ThreadRef,
+    facts: &StateFacts,
+) -> rusqlite::Result<bool> {
+    let state = CheckedState {
+        is_author: facts.is_author,
+        subject_state: facts.state,
+        is_draft: facts.is_draft,
+        close_reason: facts.close_reason,
+    };
+    match threads::store_state(conn, &thread.id, &state, &thread.updated_at) {
+        // Marked Done and deleted while the request was in flight.
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+        other => other,
+    }
+}
+
+fn mark_checked(
+    db: &ClosableDb,
+    stopped: &AtomicBool,
+    thread: &ThreadRef,
+) -> Result<bool, CheckError> {
+    with_db(db, stopped, |conn| {
+        threads::mark_checked(conn, &thread.id, &thread.updated_at).map(|()| false)
+    })
+}
+
+fn activity_item(thread: &ThreadRef, number: i64) -> ActivityItem<'_> {
+    ActivityItem {
+        owner: &thread.repo_owner,
+        name: &thread.repo_name,
+        number,
+        kind: if thread.subject_type == SubjectType::Discussion {
+            ActivityKind::Discussion
+        } else {
+            ActivityKind::IssueOrPullRequest
+        },
+    }
+}
+
+/// Which request reads a thread.
+#[derive(Clone, Copy)]
+enum Check {
+    /// `ActivityBatch`: authorship, state, and the latest timeline events.
+    Full,
+    /// `StateBatch`: authorship and state.
+    State,
+}
+
+impl Check {
+    fn chunk_size(self) -> usize {
+        match self {
+            Self::Full => QUERY_CHUNK,
+            Self::State => STATE_CHUNK,
+        }
+    }
+}
+
+enum Found {
+    Full(ActivityFacts),
+    State(StateFacts),
+}
+
+/// The state of one run: what it has sent and spent, and what it changed.
+struct Drain<'a> {
+    client: &'a GitHubClient,
+    token: &'a str,
+    db: &'a ClosableDb,
+    stopped: &'a AtomicBool,
+    ctx: &'a SyncContext,
+    deadline: Instant,
+    sent_any: bool,
+    /// `graphql_remaining()` after the run's first response.
+    first_remaining: Option<i64>,
+    changed: bool,
+}
+
+impl Drain<'_> {
+    /// Called after every request, whatever its result.
+    fn record_request(&mut self) {
+        self.sent_any = true;
+        if self.first_remaining.is_none() {
+            self.first_remaining = self.client.graphql_remaining();
+        }
+    }
+
+    /// Whether the run ends before its next request: the budget is low, the run has spent its
+    /// points, or the deadline has passed. The deadline waits for the first request so every run
+    /// makes progress. `Err` when the app is stopping.
+    fn must_end(&self) -> Result<bool, CheckError> {
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err(CheckError::Stopped);
+        }
+        let remaining = self.client.graphql_remaining();
+        if remaining.is_some_and(|remaining| remaining < MIN_BUDGET) {
+            return Ok(true);
+        }
+        // An hourly reset raises `remaining`, which is no spending.
+        let spent = self
+            .first_remaining
+            .zip(remaining)
+            .map_or(0, |(first, now)| (first - now).max(0));
+        Ok(spent >= RUN_POINT_CEILING || (self.sent_any && Instant::now() >= self.deadline))
+    }
+
+    /// Takes rounds from the queue until one of the run's stops. A round writes `checked_for` for
+    /// every thread it took, so the next round never gets one of them again.
+    async fn drain(&mut self) -> Result<(), CheckError> {
+        loop {
+            if self.must_end()? {
+                return Ok(());
+            }
+            let batch = with_db(self.db, self.stopped, |conn| next_batch(conn, ROUND_LIMIT))?;
+            if batch.is_empty() {
+                return Ok(());
+            }
+            let taken = batch.len();
+            let Some(checked) = self.round(batch).await? else {
+                return Ok(());
+            };
+            assert_eq!(
+                checked, taken,
+                "a finished round checks every thread it took"
+            );
+        }
+    }
+
+    /// Checks one round of threads. `Ok(None)` when a stop ended the round early, else the number of
+    /// threads checked.
+    async fn round(&mut self, batch: Vec<ThreadRef>) -> Result<Option<usize>, CheckError> {
+        let mut checked = 0;
+        let mut resolved: Vec<(ThreadRef, i64)> = Vec::with_capacity(batch.len());
+        for thread in batch {
+            let looks_up =
+                thread.subject_number.is_none() && thread.subject_type == SubjectType::Discussion;
+            if looks_up && self.must_end()? {
+                return Ok(None);
+            }
+            let found =
+                resolve_number(self.client, self.token, self.db, self.stopped, &thread).await;
+            if looks_up {
+                self.record_request();
+            }
+            match found {
+                Ok(Resolved::Number(number)) => resolved.push((thread, number)),
+                Ok(Resolved::Skip) => {
+                    mark_checked(self.db, self.stopped, &thread)?;
+                    checked += 1;
+                }
+                Err(error) if is_thread_scoped(&error) => {
+                    mark_checked(self.db, self.stopped, &thread)?;
+                    checked += 1;
+                }
+                Err(error) => return Err(CheckError::Request(error)),
+            }
+        }
+
+        let (full, state): (Vec<_>, Vec<_>) = resolved
+            .into_iter()
+            .partition(|(thread, _)| thread.needs_events());
+        for (check, group) in [(Check::Full, &full), (Check::State, &state)] {
+            for chunk in group.chunks(check.chunk_size()) {
+                if self.must_end()? {
+                    return Ok(None);
+                }
+                self.check_chunk(check, chunk).await?;
+                checked += chunk.len();
+            }
+        }
+        Ok(Some(checked))
+    }
+
+    /// Sends one request for `chunk` and stores each thread's result.
+    async fn check_chunk(
+        &mut self,
+        check: Check,
+        chunk: &[(ThreadRef, i64)],
+    ) -> Result<(), CheckError> {
+        let items: Vec<ActivityItem<'_>> = chunk
+            .iter()
+            .map(|(thread, number)| activity_item(thread, *number))
+            .collect();
+        let sent = match check {
+            Check::Full => self
+                .client
+                .activity_batch(self.token, &items)
+                .await
+                .map(|outcomes| {
+                    outcomes
+                        .into_iter()
+                        .map(|outcome| outcome.map(Found::Full))
+                        .collect::<Vec<_>>()
+                }),
+            Check::State => self
+                .client
+                .state_batch(self.token, &items)
+                .await
+                .map(|outcomes| {
+                    outcomes
+                        .into_iter()
+                        .map(|outcome| outcome.map(Found::State))
+                        .collect::<Vec<_>>()
+                }),
+        };
+        self.record_request();
+        let outcomes = match sent {
+            Ok(outcomes) => outcomes,
+            Err(error) if is_thread_scoped(&error) => {
+                chunk.iter().map(|_| Err(error.clone())).collect()
+            }
+            Err(error) => return Err(CheckError::Request(error)),
+        };
+        for ((thread, _), outcome) in chunk.iter().zip(outcomes) {
+            let (db, stopped, ctx) = (self.db, self.stopped, self.ctx);
+            let changed = match outcome {
+                Ok(Found::Full(facts)) => {
+                    with_db(db, stopped, |conn| store_facts(conn, ctx, thread, &facts))
+                }
+                Ok(Found::State(facts)) => {
+                    with_db(db, stopped, |conn| store_state(conn, thread, &facts))
+                }
+                Err(error) => {
+                    debug_assert!(is_thread_scoped(&error), "{error:?}");
+                    mark_checked(db, stopped, thread)
+                }
+            }?;
+            self.changed |= changed;
+        }
+        Ok(())
+    }
+}
+
+/// Drains the check queue in rounds of `ROUND_LIMIT` threads, one request at a time. A thread that
+/// can hold a new attention event goes in `ActivityBatch` requests of up to `QUERY_CHUNK` threads;
+/// any other goes in `StateBatch` requests of up to `STATE_CHUNK`. The run ends when the queue is
+/// empty, the app is stopping, the GraphQL budget falls below `MIN_BUDGET`, the run has spent
+/// `RUN_POINT_CEILING` points, or `deadline` has passed. The deadline is not checked before the
+/// run's first request. `Offline`, `RateLimited`, and `Unauthorized` end the run; a failure tied to
+/// one thread, or to one request as a whole, marks those threads checked and moves on. Changes
+/// stored before an error still count.
+pub async fn run_checks(
+    client: &GitHubClient,
+    token: &str,
+    db: &ClosableDb,
+    stopped: &AtomicBool,
+    ctx: &SyncContext,
+    deadline: Instant,
+) -> CheckRun {
+    let mut drain = Drain {
+        client,
+        token,
+        db,
+        stopped,
+        ctx,
+        deadline,
+        sent_any: false,
+        first_remaining: None,
+        changed: false,
+    };
+    let result = drain.drain().await;
+    CheckRun {
+        changed: drain.changed,
+        error: result.err(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::classify::ActivityEvent;
+    use crate::db::test_support::temp_db;
+    use crate::dto::{CloseReason, SubjectState};
+    use crate::github::test_support::{AliasAnswer, BatchResponder, batch_numbers, mock_client};
+    use serde_json::{Value, json};
+    use wiremock::matchers::{body_partial_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const TOKEN: &str = "ghp_mock";
+    const OPENED_AT: &str = "2026-11-01T00:00:00Z";
+
+    struct Row<'a> {
+        id: &'a str,
+        reason: &'a str,
+        subject_type: &'a str,
+        number: Option<i64>,
+        updated_at: &'a str,
+        checked_for: Option<&'a str>,
+        last_read_at: Option<&'a str>,
+        is_done: bool,
+    }
+
+    impl<'a> Row<'a> {
+        fn issue(id: &'a str, updated_at: &'a str) -> Self {
+            Self {
+                id,
+                reason: "subscribed",
+                subject_type: "Issue",
+                number: Some(7),
+                updated_at,
+                checked_for: None,
+                last_read_at: None,
+                is_done: false,
+            }
+        }
+    }
+
+    fn insert(conn: &Connection, row: &Row) {
+        conn.execute(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, subject_type, subject_title, subject_number, reason, unread_remote,
+                updated_at, checked_for, last_read_at, is_done)
+             VALUES (?1, 'o/r', 'o', 'r', 0, 'https://github.com/o/r', ?2, 'Title', ?3, ?4, 1,
+                ?5, ?6, ?7, ?8)",
+            params![
+                row.id,
+                row.subject_type,
+                row.number,
+                row.reason,
+                row.updated_at,
+                row.checked_for,
+                row.last_read_at,
+                row.is_done
+            ],
+        )
+        .unwrap();
+    }
+
+    fn ctx(teams: &[String]) -> SyncContext {
+        SyncContext::new("mockuser", teams, HashSet::new())
+    }
+
+    fn shared_db(conn: Connection) -> ClosableDb {
+        Mutex::new(Some(conn))
+    }
+
+    fn column(db: &ClosableDb, id: &str, column: &str) -> Option<String> {
+        lock_db(db)
+            .as_ref()
+            .unwrap()
+            .query_row(
+                &format!("SELECT {column} FROM thread WHERE id = ?1"),
+                params![id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    /// `(event_id, category)` of a thread's stored attention events, oldest first.
+    fn events(db: &ClosableDb, id: &str) -> Vec<(String, String)> {
+        lock_db(db)
+            .as_ref()
+            .unwrap()
+            .prepare(
+                "SELECT event_id, category FROM attention_event WHERE thread_id = ?1
+                 ORDER BY created_at, event_id",
+            )
+            .unwrap()
+            .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    /// The category of the thread's newest stored attention event.
+    fn attention(db: &ClosableDb, id: &str) -> Option<String> {
+        events(db, id).pop().map(|(_, category)| category)
+    }
+
+    fn pair(event_id: &str, category: &str) -> (String, String) {
+        (event_id.to_owned(), category.to_owned())
+    }
+
+    fn subject(
+        typename: &str,
+        author: bool,
+        state: &str,
+        state_reason: Value,
+        nodes: Value,
+    ) -> Value {
+        json!({
+            "__typename": typename,
+            "viewerDidAuthor": author,
+            "state": state,
+            "stateReason": state_reason,
+            "body": "opening",
+            "createdAt": OPENED_AT,
+            "timelineItems": {"nodes": nodes}
+        })
+    }
+
+    fn issue_response(subject: Value, remaining: i64) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "data": {
+                "rateLimit": {"cost": 1, "remaining": remaining},
+                "t0": {"issueOrPullRequest": subject}
+            }
+        }))
+    }
+
+    fn open_issue_answer() -> AliasAnswer {
+        AliasAnswer::Value(json!({"issueOrPullRequest": subject(
+            "Issue",
+            false,
+            "OPEN",
+            Value::Null,
+            json!([comment("hey @mockuser", "2026-11-12T00:00:00Z")])
+        )}))
+    }
+
+    fn batch_mock<F>(answer: F, remaining: i64) -> Mock
+    where
+        F: Fn(i64) -> AliasAnswer + Send + Sync + 'static,
+    {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "ActivityBatch"})))
+            .respond_with(BatchResponder { answer, remaining })
+    }
+
+    /// Inserts `count` queued issues numbered from 1, newest first by number.
+    fn insert_issues(conn: &Connection, count: i64) {
+        for number in 1..=count {
+            let id = format!("t{number:02}");
+            let updated_at = format!("2026-11-16T06:{number:02}:00Z");
+            insert(
+                conn,
+                &Row {
+                    number: Some(number),
+                    ..Row::issue(&id, &updated_at)
+                },
+            );
+        }
+    }
+
+    async fn activity_requests(server: &MockServer) -> Vec<Vec<i64>> {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(batch_numbers)
+            .collect()
+    }
+
+    fn open_issue(nodes: Value) -> ResponseTemplate {
+        issue_response(subject("Issue", false, "OPEN", Value::Null, nodes), 4000)
+    }
+
+    fn pull_request(author: bool, state: &str, nodes: Value) -> ResponseTemplate {
+        issue_response(
+            subject("PullRequest", author, state, Value::Null, nodes),
+            4000,
+        )
+    }
+
+    fn comment(body: &str, created_at: &str) -> Value {
+        json!({"__typename": "IssueComment", "id": format!("IC_{created_at}"), "body": body, "createdAt": created_at})
+    }
+
+    fn review_request(id: &str, reviewer: Value, created_at: &str) -> Value {
+        json!({"__typename": "ReviewRequestedEvent", "id": id, "createdAt": created_at, "requestedReviewer": reviewer})
+    }
+
+    fn discussion_response(nodes: Value) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "data": {
+                "rateLimit": {"cost": 1, "remaining": 4000},
+                "t0": {"discussion": {
+                    "viewerDidAuthor": false, "body": "hello @mockuser", "createdAt": OPENED_AT,
+                    "comments": {"nodes": nodes}
+                }}
+            }
+        }))
+    }
+
+    async fn mount_operation(server: &MockServer, operation: &str, response: ResponseTemplate) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": operation})))
+            .respond_with(response)
+            .mount(server)
+            .await;
+    }
+
+    fn thread_ref(subject_type: SubjectType, number: Option<i64>) -> ThreadRef {
+        ThreadRef {
+            id: "1".to_owned(),
+            repo_owner: "o".to_owned(),
+            repo_name: "r".to_owned(),
+            subject_type,
+            subject_title: "Title".to_owned(),
+            subject_number: number,
+            updated_at: "2026-11-16T06:00:00Z".to_owned(),
+            anchor: None,
+        }
+    }
+
+    async fn facts_of(server: &MockServer, subject_type: SubjectType) -> ActivityFacts {
+        let thread = thread_ref(subject_type, Some(7));
+        mock_client(&server.uri())
+            .activity_batch(TOKEN, &[activity_item(&thread, 7)])
+            .await
+            .unwrap()
+            .pop()
+            .unwrap()
+            .unwrap()
+    }
+
+    /// Inserts one queued thread, answers its check with `response`, and runs one batch.
+    async fn run_one(
+        row: &Row<'_>,
+        operation: &str,
+        response: ResponseTemplate,
+    ) -> (CheckRun, ClosableDb) {
+        let server = MockServer::start().await;
+        mount_operation(&server, operation, response).await;
+        let (_dir, conn) = temp_db();
+        insert(&conn, row);
+        let db = shared_db(conn);
+        let run = run_checks(
+            &mock_client(&server.uri()),
+            TOKEN,
+            &db,
+            &AtomicBool::new(false),
+            &ctx(&["mock-org/frontend".to_owned()]),
+            far_future(),
+        )
+        .await;
+        (run, db)
+    }
+
+    fn opening(body: &str) -> ActivityEvent {
+        ActivityEvent::Comment {
+            id: "post".to_owned(),
+            body: body.to_owned(),
+            created_at: OPENED_AT.to_owned(),
+            url: None,
+        }
+    }
+
+    #[test]
+    fn should_queue_unchecked_threads_newest_first_up_to_the_limit() {
+        let (_dir, conn) = temp_db();
+        let stamps: Vec<String> = (0..30)
+            .map(|n| format!("2026-11-16T06:{n:02}:00Z"))
+            .collect();
+        let ids: Vec<String> = (0..30).map(|n| format!("t{n:02}")).collect();
+        for (id, stamp) in ids.iter().zip(&stamps) {
+            insert(&conn, &Row::issue(id, stamp));
+        }
+
+        let batch = next_batch(&conn, 25).unwrap();
+
+        assert_eq!(batch.len(), 25);
+        assert_eq!(batch[0].id, "t29");
+        assert_eq!(batch[24].id, "t05");
+    }
+
+    #[test]
+    fn should_queue_every_reason_and_leave_out_checked_done_and_uncheckable_threads() {
+        let (_dir, conn) = temp_db();
+        insert(&conn, &Row::issue("queued", "2026-11-16T06:00:00Z"));
+        insert(
+            &conn,
+            &Row {
+                checked_for: Some("2026-11-16T06:00:00Z"),
+                ..Row::issue("checked", "2026-11-16T06:00:00Z")
+            },
+        );
+        insert(
+            &conn,
+            &Row {
+                checked_for: Some("2026-11-16T05:00:00Z"),
+                ..Row::issue("stale-check", "2026-11-16T06:00:00Z")
+            },
+        );
+        insert(
+            &conn,
+            &Row {
+                is_done: true,
+                ..Row::issue("done", "2026-11-16T06:00:00Z")
+            },
+        );
+        insert(
+            &conn,
+            &Row {
+                subject_type: "Commit",
+                ..Row::issue("commit", "2026-11-16T06:00:00Z")
+            },
+        );
+        insert(
+            &conn,
+            &Row {
+                reason: "author",
+                subject_type: "PullRequest",
+                ..Row::issue("authored", "2026-11-16T06:00:00Z")
+            },
+        );
+        insert(
+            &conn,
+            &Row {
+                reason: "team_mention",
+                subject_type: "Discussion",
+                number: None,
+                ..Row::issue("team", "2026-11-16T06:00:00Z")
+            },
+        );
+
+        let mut ids: Vec<String> = next_batch(&conn, 25)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        ids.sort();
+
+        assert_eq!(ids, ["authored", "queued", "stale-check", "team"]);
+    }
+
+    #[tokio::test]
+    async fn should_read_pull_request_events_reviews_and_reviewers() {
+        let server = MockServer::start().await;
+        mount_operation(
+            &server,
+            "ActivityBatch",
+            pull_request(
+                true,
+                "MERGED",
+                json!([
+                    comment("first", "2026-11-02T00:00:00Z"),
+                    null,
+                    {
+                        "__typename": "PullRequestReview", "id": "PRR_1", "body": "", "createdAt": "2026-11-03T00:00:00Z",
+                        "comments": {"nodes": [{"id": "PRRC_1", "body": "inline @mockuser", "createdAt": "2026-11-03T00:00:01Z"}]}
+                    },
+                    review_request("RRE_1", json!({"__typename": "User", "login": "mockuser"}), "2026-11-04T00:00:00Z"),
+                    review_request("RRE_2", json!({"__typename": "Team", "slug": "frontend"}), "2026-11-04T00:00:00Z"),
+                    review_request("RRE_3", json!({"__typename": "Bot"}), "2026-11-04T00:00:00Z"),
+                    review_request("RRE_4", Value::Null, "2026-11-04T00:00:00Z"),
+                    {"__typename": "AssignedEvent", "id": "AE_1", "createdAt": "2026-11-05T00:00:00Z", "assignee": {"__typename": "User", "login": "someone"}}
+                ]),
+            ),
+        )
+        .await;
+
+        let facts = facts_of(&server, SubjectType::PullRequest).await;
+
+        let at = |time: &str| time.to_owned();
+        assert_eq!(
+            facts,
+            ActivityFacts {
+                is_author: true,
+                state: Some(SubjectState::Merged),
+                is_draft: false,
+                close_reason: None,
+                events: vec![
+                    opening("opening"),
+                    ActivityEvent::Comment {
+                        id: "IC_2026-11-02T00:00:00Z".to_owned(),
+                        body: "first".to_owned(),
+                        created_at: at("2026-11-02T00:00:00Z"),
+                        url: None
+                    },
+                    ActivityEvent::Review {
+                        id: "PRR_1".to_owned(),
+                        url: None,
+                        created_at: at("2026-11-03T00:00:00Z")
+                    },
+                    ActivityEvent::Comment {
+                        id: "PRRC_1".to_owned(),
+                        body: "inline @mockuser".to_owned(),
+                        created_at: at("2026-11-03T00:00:01Z"),
+                        url: None
+                    },
+                    ActivityEvent::ReviewRequested {
+                        id: "RRE_1".to_owned(),
+                        user_login: Some("mockuser".to_owned()),
+                        created_at: at("2026-11-04T00:00:00Z")
+                    },
+                    ActivityEvent::ReviewRequested {
+                        id: "RRE_2".to_owned(),
+                        user_login: None,
+                        created_at: at("2026-11-04T00:00:00Z")
+                    },
+                    ActivityEvent::ReviewRequested {
+                        id: "RRE_3".to_owned(),
+                        user_login: None,
+                        created_at: at("2026-11-04T00:00:00Z")
+                    },
+                    ActivityEvent::ReviewRequested {
+                        id: "RRE_4".to_owned(),
+                        user_login: None,
+                        created_at: at("2026-11-04T00:00:00Z")
+                    },
+                    ActivityEvent::Assigned {
+                        id: "AE_1".to_owned(),
+                        user_login: Some("someone".to_owned()),
+                        created_at: at("2026-11-05T00:00:00Z")
+                    },
+                ],
+                window_start: None,
+                latest_comment_body: Some("inline @mockuser".to_owned()),
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn should_read_the_close_reason_of_a_closed_issue_only() {
+        for (state, state_reason, expected_state, expected_reason) in [
+            (
+                "CLOSED",
+                json!("NOT_PLANNED"),
+                SubjectState::Closed,
+                Some(CloseReason::NotPlanned),
+            ),
+            (
+                "CLOSED",
+                json!("COMPLETED"),
+                SubjectState::Closed,
+                Some(CloseReason::Completed),
+            ),
+            (
+                "CLOSED",
+                json!("DUPLICATE"),
+                SubjectState::Closed,
+                Some(CloseReason::Duplicate),
+            ),
+            ("CLOSED", Value::Null, SubjectState::Closed, None),
+            ("OPEN", json!("REOPENED"), SubjectState::Open, None),
+        ] {
+            let server = MockServer::start().await;
+            mount_operation(
+                &server,
+                "ActivityBatch",
+                issue_response(
+                    subject("Issue", false, state, state_reason.clone(), json!([])),
+                    4000,
+                ),
+            )
+            .await;
+
+            let facts = facts_of(&server, SubjectType::Issue).await;
+
+            assert_eq!(facts.state, Some(expected_state), "{state} {state_reason}");
+            assert_eq!(
+                facts.close_reason, expected_reason,
+                "{state} {state_reason}"
+            );
+            assert_eq!(facts.events, vec![opening("opening")]);
+            assert_eq!(facts.latest_comment_body.as_deref(), Some("opening"));
+        }
+    }
+
+    #[tokio::test]
+    async fn should_read_whether_a_pull_request_is_a_draft() {
+        for (state, is_draft, expected) in [
+            ("OPEN", true, true),
+            ("OPEN", false, false),
+            ("CLOSED", true, false),
+        ] {
+            let server = MockServer::start().await;
+            let mut pull_request = subject("PullRequest", true, state, Value::Null, json!([]));
+            pull_request["isDraft"] = json!(is_draft);
+            mount_operation(&server, "ActivityBatch", issue_response(pull_request, 4000)).await;
+
+            let facts = facts_of(&server, SubjectType::PullRequest).await;
+
+            assert_eq!(facts.is_draft, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn should_read_discussion_comments_and_replies() {
+        let server = MockServer::start().await;
+        mount_operation(
+            &server,
+            "ActivityBatch",
+            discussion_response(json!([{
+                "id": "DC_1", "body": "comment", "createdAt": "2026-11-16T06:00:00Z",
+                "replies": {"nodes": [{"id": "DR_1", "body": "reply", "createdAt": "2026-11-16T07:00:00Z"}]}
+            }])),
+        )
+        .await;
+
+        let facts = facts_of(&server, SubjectType::Discussion).await;
+
+        assert_eq!(facts.state, None);
+        let ids: Vec<&str> = facts.events.iter().map(ActivityEvent::id).collect();
+        assert_eq!(ids, ["post", "DC_1", "DR_1"]);
+        assert_eq!(facts.events[0], opening("hello @mockuser"));
+        assert_eq!(facts.latest_comment_body.as_deref(), Some("reply"));
+    }
+
+    #[tokio::test]
+    async fn should_ignore_an_event_before_the_anchor() {
+        let row = Row {
+            last_read_at: Some("2026-11-10T00:00:00Z"),
+            ..Row::issue("1", "2026-11-16T06:00:00Z")
+        };
+        let (run, db) = run_one(
+            &row,
+            "ActivityBatch",
+            open_issue(json!([
+                comment("hey @mockuser", "2026-11-09T00:00:00Z"),
+                comment("thanks", "2026-11-12T00:00:00Z")
+            ])),
+        )
+        .await;
+
+        assert!(run.error.is_none());
+        assert!(events(&db, "1").is_empty());
+        assert_eq!(
+            column(&db, "1", "latest_comment_body").as_deref(),
+            Some("thanks")
+        );
+        assert_eq!(
+            column(&db, "1", "checked_for").as_deref(),
+            Some("2026-11-16T06:00:00Z")
+        );
+    }
+
+    fn comment_with_url(created_at: &str, url: &str) -> Value {
+        let mut node = comment("plain", created_at);
+        node["url"] = json!(url);
+        node
+    }
+
+    #[tokio::test]
+    async fn should_store_the_first_new_fragment_and_its_anchor_then_clear_the_fragment() {
+        let row = Row {
+            last_read_at: Some("2026-11-10T00:00:00Z"),
+            ..Row::issue("1", "2026-11-16T06:00:00Z")
+        };
+        let (_, db) = run_one(
+            &row,
+            "ActivityBatch",
+            open_issue(json!([
+                comment_with_url(
+                    "2026-11-09T00:00:00Z",
+                    "https://github.com/o/r/issues/1#issuecomment-1"
+                ),
+                comment_with_url(
+                    "2026-11-12T00:00:00Z",
+                    "https://github.com/o/r/issues/1#issuecomment-2"
+                ),
+                comment_with_url(
+                    "2026-11-13T00:00:00Z",
+                    "https://github.com/o/r/issues/1#issuecomment-3"
+                )
+            ])),
+        )
+        .await;
+
+        assert_eq!(
+            column(&db, "1", "first_new_fragment").as_deref(),
+            Some("issuecomment-2")
+        );
+        assert_eq!(
+            column(&db, "1", "first_new_anchor").as_deref(),
+            Some("2026-11-10T00:00:00Z")
+        );
+
+        recheck(
+            &db,
+            open_issue(json!([comment_with_url(
+                "2026-11-09T00:00:00Z",
+                "https://github.com/o/r/issues/1#issuecomment-1"
+            )])),
+        )
+        .await;
+
+        assert_eq!(column(&db, "1", "first_new_fragment"), None);
+        assert_eq!(
+            column(&db, "1", "first_new_anchor").as_deref(),
+            Some("2026-11-10T00:00:00Z")
+        );
+    }
+
+    #[tokio::test]
+    async fn should_store_the_fragment_of_a_mention_event() {
+        let row = Row {
+            last_read_at: Some("2026-11-10T00:00:00Z"),
+            ..Row::issue("1", "2026-11-16T06:00:00Z")
+        };
+        let mut mention = comment("hey @mockuser", "2026-11-12T00:00:00Z");
+        mention["url"] = json!("https://github.com/o/r/issues/1#issuecomment-7");
+        let (_, db) = run_one(&row, "ActivityBatch", open_issue(json!([mention]))).await;
+
+        let fragment: Option<String> = lock_db(&db)
+            .as_ref()
+            .unwrap()
+            .query_row(
+                "SELECT fragment FROM attention_event WHERE thread_id = '1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fragment.as_deref(), Some("issuecomment-7"));
+    }
+
+    #[tokio::test]
+    async fn should_keep_every_event_when_the_thread_was_never_read() {
+        let (run, db) = run_one(
+            &Row::issue("1", "2026-11-16T06:00:00Z"),
+            "ActivityBatch",
+            open_issue(json!([
+                comment("hey @mockuser", "2026-11-09T00:00:00Z"),
+                comment("thanks", "2026-11-12T00:00:00Z")
+            ])),
+        )
+        .await;
+
+        assert!(run.changed);
+        assert_eq!(
+            events(&db, "1"),
+            [pair("IC_2026-11-09T00:00:00Z", "mention")]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_store_one_event_for_each_category_the_check_finds() {
+        let row = Row {
+            subject_type: "PullRequest",
+            ..Row::issue("1", "2026-11-16T06:00:00Z")
+        };
+        let (run, db) = run_one(
+            &row,
+            "ActivityBatch",
+            pull_request(
+                false,
+                "OPEN",
+                json!([
+                    comment("hey @mockuser", "2026-11-02T00:00:00Z"),
+                    comment("cc @mock-org/frontend", "2026-11-03T00:00:00Z"),
+                    review_request(
+                        "RRE_1",
+                        json!({"__typename": "User", "login": "mockuser"}),
+                        "2026-11-04T00:00:00Z"
+                    ),
+                    {"__typename": "AssignedEvent", "id": "AE_1", "createdAt": "2026-11-05T00:00:00Z",
+                        "assignee": {"__typename": "User", "login": "mockuser"}},
+                    comment("thanks", "2026-11-06T00:00:00Z")
+                ]),
+            ),
+        )
+        .await;
+
+        assert!(run.changed);
+        assert_eq!(
+            events(&db, "1"),
+            [
+                pair("IC_2026-11-02T00:00:00Z", "mention"),
+                pair("IC_2026-11-03T00:00:00Z", "team-mention"),
+                pair("RRE_1", "review-requested"),
+                pair("AE_1", "assign"),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_store_a_mention_when_one_comment_mentions_the_user_and_a_team() {
+        let (_, db) = run_one(
+            &Row::issue("1", "2026-11-16T06:00:00Z"),
+            "ActivityBatch",
+            open_issue(json!([comment(
+                "@mockuser and @mock-org/frontend",
+                "2026-11-02T00:00:00Z"
+            )])),
+        )
+        .await;
+
+        assert_eq!(
+            events(&db, "1"),
+            [pair("IC_2026-11-02T00:00:00Z", "mention")]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_store_the_opening_post_under_the_post_id() {
+        let (_, db) = run_one(
+            &Row::issue("1", "2026-11-16T06:00:00Z"),
+            "ActivityBatch",
+            issue_response(
+                json!({
+                    "__typename": "Issue", "viewerDidAuthor": false, "state": "OPEN", "stateReason": null,
+                    "body": "hello @mockuser", "createdAt": OPENED_AT, "timelineItems": {"nodes": []}
+                }),
+                4000,
+            ),
+        )
+        .await;
+
+        assert_eq!(events(&db, "1"), [pair("post", "mention")]);
+    }
+
+    /// Answers the next check of thread `1` with `response` and runs it, after `prepare` changed the
+    /// stored row.
+    async fn recheck(db: &ClosableDb, response: ResponseTemplate) -> CheckRun {
+        let server = MockServer::start().await;
+        mount_operation(&server, "ActivityBatch", response).await;
+        lock_db(db)
+            .as_ref()
+            .unwrap()
+            .execute("UPDATE thread SET checked_for = NULL", [])
+            .unwrap();
+        run_checks(
+            &mock_client(&server.uri()),
+            TOKEN,
+            db,
+            &AtomicBool::new(false),
+            &ctx(&["mock-org/frontend".to_owned()]),
+            far_future(),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn should_keep_read_and_cleared_when_a_recheck_finds_the_same_events() {
+        let nodes = json!([
+            comment("hey @mockuser", "2026-11-02T00:00:00Z"),
+            comment("cc @mock-org/frontend", "2026-11-03T00:00:00Z")
+        ]);
+        let (_, db) = run_one(
+            &Row::issue("1", "2026-11-16T06:00:00Z"),
+            "ActivityBatch",
+            open_issue(nodes.clone()),
+        )
+        .await;
+        lock_db(&db)
+            .as_ref()
+            .unwrap()
+            .execute_batch(
+                "UPDATE attention_event SET read = 1 WHERE category = 'mention';
+                 UPDATE attention_event SET cleared = 1 WHERE category = 'team-mention';",
+            )
+            .unwrap();
+
+        let run = recheck(&db, open_issue(nodes)).await;
+
+        assert!(run.error.is_none());
+        assert!(!run.changed);
+        let flags: Vec<(String, bool, bool)> = lock_db(&db)
+            .as_ref()
+            .unwrap()
+            .prepare("SELECT category, read, cleared FROM attention_event ORDER BY category")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            flags,
+            [
+                ("mention".to_owned(), true, false),
+                ("team-mention".to_owned(), false, true)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_keep_an_event_that_left_the_check_window() {
+        let (_, db) = run_one(
+            &Row::issue("1", "2026-11-16T06:00:00Z"),
+            "ActivityBatch",
+            open_issue(json!([comment("hey @mockuser", "2026-11-02T00:00:00Z")])),
+        )
+        .await;
+
+        let run = recheck(
+            &db,
+            open_issue(json!([comment("later", "2026-11-12T00:00:00Z")])),
+        )
+        .await;
+
+        assert!(!run.changed);
+        assert_eq!(
+            events(&db, "1"),
+            [pair("IC_2026-11-02T00:00:00Z", "mention")]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_report_a_change_when_a_recheck_stores_a_new_event() {
+        let (_, db) = run_one(
+            &Row::issue("1", "2026-11-16T06:00:00Z"),
+            "ActivityBatch",
+            open_issue(json!([comment("hey @mockuser", "2026-11-02T00:00:00Z")])),
+        )
+        .await;
+
+        let run = recheck(
+            &db,
+            open_issue(json!([
+                comment("hey @mockuser", "2026-11-02T00:00:00Z"),
+                comment("again @mockuser", "2026-11-12T00:00:00Z")
+            ])),
+        )
+        .await;
+
+        assert!(run.changed);
+        assert_eq!(events(&db, "1").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn should_store_a_review_request_only_when_it_names_the_user() {
+        let me = json!({"__typename": "User", "login": "MockUser"});
+        let team = json!({"__typename": "Team", "slug": "frontend"});
+        for (reviewers, expected) in [
+            (vec![team.clone()], vec![]),
+            (vec![me.clone()], vec![pair("RRE_0", "review-requested")]),
+            (vec![team, me], vec![pair("RRE_1", "review-requested")]),
+        ] {
+            let nodes: Vec<Value> = reviewers
+                .into_iter()
+                .enumerate()
+                .map(|(n, reviewer)| {
+                    review_request(&format!("RRE_{n}"), reviewer, "2026-11-12T00:00:00Z")
+                })
+                .collect();
+            let row = Row {
+                reason: "review_requested",
+                subject_type: "PullRequest",
+                ..Row::issue("1", "2026-11-16T06:00:00Z")
+            };
+            let (_, db) = run_one(
+                &row,
+                "ActivityBatch",
+                pull_request(false, "OPEN", json!(nodes)),
+            )
+            .await;
+
+            assert_eq!(events(&db, "1"), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn should_store_state_and_authorship_without_an_event_for_a_plain_comment() {
+        let row = Row {
+            reason: "author",
+            subject_type: "PullRequest",
+            ..Row::issue("1", "2026-11-16T06:00:00Z")
+        };
+        let (run, db) = run_one(
+            &row,
+            "ActivityBatch",
+            pull_request(
+                true,
+                "MERGED",
+                json!([comment("merged it", "2026-11-12T00:00:00Z")]),
+            ),
+        )
+        .await;
+
+        assert!(run.changed);
+        assert!(events(&db, "1").is_empty());
+        assert_eq!(column(&db, "1", "subject_state").as_deref(), Some("merged"));
+        assert_eq!(column(&db, "1", "close_reason"), None);
+        let is_author: bool = lock_db(&db)
+            .as_ref()
+            .unwrap()
+            .query_row("SELECT is_author FROM thread WHERE id = '1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(is_author);
+    }
+
+    #[tokio::test]
+    async fn should_give_team_mention_for_a_team_handle_in_a_discussion_reply() {
+        let row = Row {
+            subject_type: "Discussion",
+            last_read_at: Some("2026-11-02T00:00:00Z"),
+            ..Row::issue("1", "2026-11-16T06:00:00Z")
+        };
+        let (_, db) = run_one(
+            &row,
+            "ActivityBatch",
+            discussion_response(json!([{
+                "id": "DC_1", "body": "comment", "createdAt": "2026-11-16T06:00:00Z",
+                "replies": {"nodes": [{"id": "DR_1", "body": "cc @mock-org/frontend", "createdAt": "2026-11-16T07:00:00Z"}]}
+            }])),
+        )
+        .await;
+
+        assert_eq!(events(&db, "1"), [pair("DR_1", "team-mention")]);
+    }
+
+    #[tokio::test]
+    async fn should_pick_the_exact_title_match_closest_to_updated_at() {
+        let server = MockServer::start().await;
+        mount_operation(
+            &server,
+            "FindDiscussion",
+            ResponseTemplate::new(200).set_body_json(json!({"data": {
+                "rateLimit": {"cost": 1, "remaining": 4000},
+                "search": {"nodes": [
+                    {"number": 1, "title": "Roadmap 2026", "updatedAt": "2026-11-16T06:00:00Z"},
+                    {"number": 2, "title": "Roadmap", "updatedAt": "2026-01-01T00:00:00Z"},
+                    {"number": 3, "title": "Roadmap", "updatedAt": "2026-11-16T05:59:00Z"},
+                    {"number": 4, "title": "Roadmap", "updatedAt": "2026-06-01T00:00:00Z"},
+                    {}
+                ]}
+            }})),
+        )
+        .await;
+
+        let found = find_discussion_number(
+            &mock_client(&server.uri()),
+            TOKEN,
+            "o",
+            "r",
+            "Roadmap",
+            "2026-11-16T06:00:00Z",
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(found, Some(3));
+    }
+
+    #[tokio::test]
+    async fn should_send_the_escaped_repo_title_search() {
+        let server = MockServer::start().await;
+        mount_operation(
+            &server,
+            "FindDiscussion",
+            ResponseTemplate::new(200).set_body_json(json!({"data": {"search": {"nodes": []}}})),
+        )
+        .await;
+
+        let found = find_discussion_number(
+            &mock_client(&server.uri()),
+            TOKEN,
+            "o",
+            "r",
+            "Say \"hi\"",
+            "2026-11-16T06:00:00Z",
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(found, None);
+        let request = &server.received_requests().await.unwrap()[0];
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(
+            body["variables"]["query"],
+            "repo:o/r in:title \"Say \\\"hi\\\"\""
+        );
+    }
+
+    #[tokio::test]
+    async fn should_find_and_cache_the_number_of_a_discussion_without_one() {
+        for (name, last_read_at, follow_up) in [
+            ("a thread that needs its events", None, "ActivityBatch"),
+            ("a read thread", Some(READ_AT), "StateBatch"),
+        ] {
+            let server = MockServer::start().await;
+            mount_operation(
+                &server,
+                "FindDiscussion",
+                ResponseTemplate::new(200).set_body_json(json!({"data": {
+                    "rateLimit": {"cost": 1, "remaining": 4000},
+                    "search": {"nodes": [{"number": 9, "title": "Title", "updatedAt": "2026-11-16T06:00:00Z"}]}
+                }})),
+            )
+            .await;
+            if follow_up == "ActivityBatch" {
+                mount_operation(&server, "ActivityBatch", discussion_response(json!([]))).await;
+            } else {
+                state_mock(|_| {
+                    AliasAnswer::Value(json!({"discussion": {"viewerDidAuthor": true}}))
+                })
+                .mount(&server)
+                .await;
+            }
+            let (_dir, conn) = temp_db();
+            insert(
+                &conn,
+                &Row {
+                    subject_type: "Discussion",
+                    number: None,
+                    last_read_at,
+                    ..Row::issue("1", "2026-11-16T06:00:00Z")
+                },
+            );
+            let db = shared_db(conn);
+
+            let run = run_with(&server, &db).await;
+
+            assert!(run.error.is_none(), "case {name}");
+            assert_eq!(
+                operations(&server).await,
+                ["FindDiscussion", follow_up],
+                "case {name}"
+            );
+            assert_eq!(
+                column(&db, "1", "CAST(subject_number AS TEXT)").as_deref(),
+                Some("9"),
+                "case {name}"
+            );
+            let requests = server.received_requests().await.unwrap();
+            let follow_up_request: Value = serde_json::from_slice(&requests[1].body).unwrap();
+            assert_eq!(follow_up_request["variables"]["k0"], 9, "case {name}");
+            if follow_up == "ActivityBatch" {
+                assert_eq!(
+                    attention(&db, "1").as_deref(),
+                    Some("mention"),
+                    "case {name}"
+                );
+            } else {
+                assert_eq!(
+                    column(&db, "1", "CAST(is_author AS TEXT)").as_deref(),
+                    Some("1"),
+                    "case {name}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn should_mark_a_discussion_checked_when_find_discussion_finds_nothing() {
+        let server = MockServer::start().await;
+        mount_operation(
+            &server,
+            "FindDiscussion",
+            ResponseTemplate::new(200).set_body_json(json!({"data": {"search": {"nodes": []}}})),
+        )
+        .await;
+        let (_dir, conn) = temp_db();
+        insert(
+            &conn,
+            &Row {
+                subject_type: "Discussion",
+                number: None,
+                ..Row::issue("1", "2026-11-16T06:00:00Z")
+            },
+        );
+        let db = shared_db(conn);
+        let client = mock_client(&server.uri());
+
+        run_checks(
+            &client,
+            TOKEN,
+            &db,
+            &AtomicBool::new(false),
+            &ctx(&[]),
+            far_future(),
+        )
+        .await;
+        run_checks(
+            &client,
+            TOKEN,
+            &db,
+            &AtomicBool::new(false),
+            &ctx(&[]),
+            far_future(),
+        )
+        .await;
+
+        assert_eq!(
+            column(&db, "1", "checked_for").as_deref(),
+            Some("2026-11-16T06:00:00Z")
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_skip_the_batch_when_the_last_seen_budget_is_below_the_minimum() {
+        let server = MockServer::start().await;
+        batch_mock(|_| open_issue_answer(), 150)
+            .mount(&server)
+            .await;
+        let (_dir, conn) = temp_db();
+        insert_issues(&conn, QUERY_CHUNK as i64 + 1);
+        let db = shared_db(conn);
+        let client = mock_client(&server.uri());
+
+        run_checks(
+            &client,
+            TOKEN,
+            &db,
+            &AtomicBool::new(false),
+            &ctx(&[]),
+            far_future(),
+        )
+        .await;
+        assert_eq!(client.graphql_remaining(), Some(150));
+        run_checks(
+            &client,
+            TOKEN,
+            &db,
+            &AtomicBool::new(false),
+            &ctx(&[]),
+            far_future(),
+        )
+        .await;
+
+        assert_eq!(
+            activity_requests(&server).await,
+            vec![(2..=11).rev().collect::<Vec<i64>>()]
+        );
+        assert_eq!(
+            column(&db, "t02", "checked_for").as_deref(),
+            Some("2026-11-16T06:02:00Z")
+        );
+        assert_eq!(column(&db, "t01", "checked_for"), None);
+    }
+
+    #[tokio::test]
+    async fn should_mark_a_thread_checked_and_keep_its_fields_on_a_thread_scoped_error() {
+        for response in [
+            ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"t0": null},
+                "errors": [{"type": "NOT_FOUND", "message": "Could not resolve", "path": ["t0"]}]
+            })),
+            ResponseTemplate::new(200).set_body_json(json!({"data": {"t0": null}})),
+            ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"t0": {"issueOrPullRequest": {"__typename": "Issue"}}}
+            })),
+            ResponseTemplate::new(200).set_body_json(json!({
+                "data": null,
+                "errors": [{"message": "Something went wrong"}]
+            })),
+        ] {
+            let server = MockServer::start().await;
+            mount_operation(&server, "ActivityBatch", response).await;
+            let (_dir, conn) = temp_db();
+            insert(&conn, &Row::issue("1", "2026-11-16T06:00:00Z"));
+            conn.execute(
+                "UPDATE thread SET latest_comment_body = 'kept @mockuser', subject_state = 'open'",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO attention_event (thread_id, event_id, category, created_at)
+                 VALUES ('1', 'IC_kept', 'mention', '2026-11-02T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+            let db = shared_db(conn);
+
+            let run = run_checks(
+                &mock_client(&server.uri()),
+                TOKEN,
+                &db,
+                &AtomicBool::new(false),
+                &ctx(&[]),
+                far_future(),
+            )
+            .await;
+
+            assert!(run.error.is_none());
+            assert!(!run.changed);
+            assert_eq!(
+                column(&db, "1", "latest_comment_body").as_deref(),
+                Some("kept @mockuser")
+            );
+            assert_eq!(attention(&db, "1").as_deref(), Some("mention"));
+            assert_eq!(column(&db, "1", "subject_state").as_deref(), Some("open"));
+            assert_eq!(
+                column(&db, "1", "checked_for").as_deref(),
+                Some("2026-11-16T06:00:00Z")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_stop_the_batch_and_keep_the_queue_on_a_rate_limit() {
+        let server = MockServer::start().await;
+        mount_operation(
+            &server,
+            "ActivityBatch",
+            ResponseTemplate::new(403)
+                .set_body_json(json!({"message": "API rate limit exceeded"}))
+                .insert_header("retry-after", "120"),
+        )
+        .await;
+        let (_dir, conn) = temp_db();
+        insert(&conn, &Row::issue("1", "2026-11-16T07:00:00Z"));
+        insert(&conn, &Row::issue("2", "2026-11-16T06:00:00Z"));
+        let db = shared_db(conn);
+
+        let run = run_checks(
+            &mock_client(&server.uri()),
+            TOKEN,
+            &db,
+            &AtomicBool::new(false),
+            &ctx(&[]),
+            far_future(),
+        )
+        .await;
+
+        assert!(matches!(
+            run.error,
+            Some(CheckError::Request(RequestError::RateLimited { .. }))
+        ));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        assert_eq!(column(&db, "1", "checked_for"), None);
+    }
+
+    #[tokio::test]
+    async fn should_send_25_queued_threads_in_requests_of_10_10_and_5() {
+        let server = MockServer::start().await;
+        batch_mock(|_| open_issue_answer(), 4000)
+            .expect(3)
+            .mount(&server)
+            .await;
+        let (_dir, conn) = temp_db();
+        insert_issues(&conn, 25);
+        let db = shared_db(conn);
+
+        let run = run_checks(
+            &mock_client(&server.uri()),
+            TOKEN,
+            &db,
+            &AtomicBool::new(false),
+            &ctx(&[]),
+            far_future(),
+        )
+        .await;
+
+        assert!(run.error.is_none());
+        assert!(run.changed);
+        let sizes: Vec<usize> = activity_requests(&server)
+            .await
+            .iter()
+            .map(Vec::len)
+            .collect();
+        assert_eq!(sizes, [10, 10, 5]);
+        assert_eq!(attention(&db, "t01").as_deref(), Some("mention"));
+        assert_eq!(attention(&db, "t25").as_deref(), Some("mention"));
+    }
+
+    #[tokio::test]
+    async fn should_mark_only_the_thread_with_a_per_alias_error_checked() {
+        for kind in ["FORBIDDEN", "NOT_FOUND"] {
+            let server = MockServer::start().await;
+            batch_mock(
+                move |number| {
+                    if number == 1 {
+                        AliasAnswer::Error(kind)
+                    } else {
+                        open_issue_answer()
+                    }
+                },
+                4000,
+            )
+            .mount(&server)
+            .await;
+            let (_dir, conn) = temp_db();
+            insert_issues(&conn, 2);
+            conn.execute(
+                "UPDATE thread SET latest_comment_body = 'kept', subject_state = 'closed'",
+                [],
+            )
+            .unwrap();
+            let db = shared_db(conn);
+
+            let run = run_checks(
+                &mock_client(&server.uri()),
+                TOKEN,
+                &db,
+                &AtomicBool::new(false),
+                &ctx(&[]),
+                far_future(),
+            )
+            .await;
+
+            assert!(run.error.is_none(), "{kind}");
+            assert_eq!(
+                column(&db, "t01", "checked_for").as_deref(),
+                Some("2026-11-16T06:01:00Z"),
+                "{kind}"
+            );
+            assert_eq!(
+                column(&db, "t01", "latest_comment_body").as_deref(),
+                Some("kept")
+            );
+            assert_eq!(
+                column(&db, "t01", "subject_state").as_deref(),
+                Some("closed")
+            );
+            assert_eq!(attention(&db, "t01"), None);
+            assert_eq!(attention(&db, "t02").as_deref(), Some("mention"), "{kind}");
+            assert_eq!(column(&db, "t02", "subject_state").as_deref(), Some("open"));
+        }
+    }
+
+    #[tokio::test]
+    async fn should_mark_a_failed_chunk_checked_and_go_on_to_the_next_chunk() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": null,
+                "errors": [{"message": "Something went wrong"}]
+            })))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        batch_mock(|_| open_issue_answer(), 4000)
+            .mount(&server)
+            .await;
+        let (_dir, conn) = temp_db();
+        insert_issues(&conn, QUERY_CHUNK as i64 + 1);
+        let db = shared_db(conn);
+
+        let run = run_checks(
+            &mock_client(&server.uri()),
+            TOKEN,
+            &db,
+            &AtomicBool::new(false),
+            &ctx(&[]),
+            far_future(),
+        )
+        .await;
+
+        assert!(run.error.is_none());
+        assert_eq!(activity_requests(&server).await.len(), 2);
+        for number in 2..=11 {
+            let id = format!("t{number:02}");
+            assert_eq!(
+                column(&db, &id, "checked_for"),
+                Some(format!("2026-11-16T06:{number:02}:00Z")),
+                "{id}"
+            );
+            assert_eq!(attention(&db, &id), None, "{id}");
+        }
+        assert_eq!(attention(&db, "t01").as_deref(), Some("mention"));
+    }
+
+    #[tokio::test]
+    async fn should_end_the_run_on_a_rate_limited_chunk_and_keep_later_chunks_queued() {
+        let server = MockServer::start().await;
+        batch_mock(|_| open_issue_answer(), 4000)
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        mount_operation(
+            &server,
+            "ActivityBatch",
+            ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"rateLimit": {"cost": 1, "remaining": 0}},
+                "errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]
+            })),
+        )
+        .await;
+        let (_dir, conn) = temp_db();
+        insert_issues(&conn, 25);
+        let db = shared_db(conn);
+
+        let run = run_checks(
+            &mock_client(&server.uri()),
+            TOKEN,
+            &db,
+            &AtomicBool::new(false),
+            &ctx(&[]),
+            far_future(),
+        )
+        .await;
+
+        assert!(matches!(
+            run.error,
+            Some(CheckError::Request(RequestError::RateLimited { .. }))
+        ));
+        assert!(run.changed);
+        assert_eq!(activity_requests(&server).await.len(), 2);
+        assert_eq!(attention(&db, "t25").as_deref(), Some("mention"));
+        assert_eq!(
+            column(&db, "t16", "checked_for").as_deref(),
+            Some("2026-11-16T06:16:00Z")
+        );
+        for id in ["t15", "t06", "t01"] {
+            assert_eq!(column(&db, id, "checked_for"), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn should_name_the_find_discussion_operation_and_select_the_required_fields() {
+        let find = include_str!("../github/queries/FindDiscussion.graphql");
+
+        assert!(find.starts_with("query FindDiscussion("));
+        assert!(find.contains("$query: String!"));
+        let find = compact(find);
+        assert!(find.contains("rateLimit{costremaining}"));
+        assert!(find.contains("search(type:DISCUSSION,first:5,query:$query)"));
+        assert!(find.contains("...onDiscussion{numbertitleupdatedAt}"));
+    }
+
+    fn compact(query: &str) -> String {
+        query.split_whitespace().collect()
+    }
+
+    fn far_future() -> Instant {
+        Instant::now() + std::time::Duration::from_secs(3600)
+    }
+
+    const READ_AT: &str = "2026-11-20T00:00:00Z";
+
+    fn ref_with(updated_at: &str, anchor: Option<&str>) -> ThreadRef {
+        ThreadRef {
+            updated_at: updated_at.to_owned(),
+            anchor: anchor.map(str::to_owned),
+            ..thread_ref(SubjectType::Issue, Some(7))
+        }
+    }
+
+    #[test]
+    fn should_take_the_full_check_only_for_a_thread_updated_after_its_anchor() {
+        let cases = [
+            ("null anchor", "2026-11-16T06:00:00Z", None, true),
+            (
+                "updated after the anchor",
+                "2026-11-21T00:00:00Z",
+                Some(READ_AT),
+                true,
+            ),
+            (
+                "updated a second after the anchor in another notation",
+                "2026-11-20T00:00:01+00:00",
+                Some(READ_AT),
+                true,
+            ),
+            ("read thread", "2026-11-16T06:00:00Z", Some(READ_AT), false),
+            ("updated at the anchor", READ_AT, Some(READ_AT), false),
+        ];
+        for (name, updated_at, anchor, expected) in cases {
+            assert_eq!(
+                ref_with(updated_at, anchor).needs_events(),
+                expected,
+                "case {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_select_the_unread_since_anchor_before_the_last_read_time() {
+        let (_dir, conn) = temp_db();
+        insert(
+            &conn,
+            &Row {
+                last_read_at: Some(READ_AT),
+                ..Row::issue("both", "2026-11-16T06:00:00Z")
+            },
+        );
+        insert(&conn, &Row::issue("never", "2026-11-16T05:00:00Z"));
+        conn.execute(
+            "UPDATE thread SET unread_since = '2026-11-10T00:00:00Z' WHERE id = 'both'",
+            [],
+        )
+        .unwrap();
+
+        let batch = next_batch(&conn, 25).unwrap();
+
+        assert_eq!(batch[0].anchor.as_deref(), Some("2026-11-10T00:00:00Z"));
+        assert_eq!(batch[1].anchor, None);
+    }
+
+    fn state_subject(
+        typename: &str,
+        author: bool,
+        state: &str,
+        reason: Value,
+        draft: bool,
+    ) -> Value {
+        let mut subject = json!({
+            "__typename": typename, "viewerDidAuthor": author, "state": state,
+        });
+        if typename == "PullRequest" {
+            subject["isDraft"] = json!(draft);
+        } else {
+            subject["stateReason"] = reason;
+        }
+        subject
+    }
+
+    fn state_answer(subject: Value) -> AliasAnswer {
+        AliasAnswer::Value(json!({"issueOrPullRequest": subject}))
+    }
+
+    fn state_mock<F>(answer: F) -> Mock
+    where
+        F: Fn(i64) -> AliasAnswer + Send + Sync + 'static,
+    {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "StateBatch"})))
+            .respond_with(BatchResponder {
+                answer,
+                remaining: 4000,
+            })
+    }
+
+    /// Inserts `count` issues numbered from 1 that were read after their last update.
+    fn insert_read_issues(conn: &Connection, count: i64) {
+        insert_issues(conn, count);
+        conn.execute("UPDATE thread SET last_read_at = ?1", params![READ_AT])
+            .unwrap();
+    }
+
+    async fn run_with(server: &MockServer, db: &ClosableDb) -> CheckRun {
+        run_checks(
+            &mock_client(&server.uri()),
+            TOKEN,
+            db,
+            &AtomicBool::new(false),
+            &ctx(&[]),
+            far_future(),
+        )
+        .await
+    }
+
+    async fn operations(server: &MockServer) -> Vec<String> {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                body["operationName"].as_str().unwrap().to_owned()
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn should_send_a_read_thread_in_a_state_request_and_an_unread_thread_in_an_activity_request()
+     {
+        let server = MockServer::start().await;
+        state_mock(|_| state_answer(state_subject("Issue", false, "OPEN", Value::Null, false)))
+            .mount(&server)
+            .await;
+        batch_mock(|_| open_issue_answer(), 4000)
+            .mount(&server)
+            .await;
+        let (_dir, conn) = temp_db();
+        insert_issues(&conn, 3);
+        conn.execute(
+            "UPDATE thread SET last_read_at = ?1 WHERE id IN ('t01', 't02')",
+            params![READ_AT],
+        )
+        .unwrap();
+        let db = shared_db(conn);
+
+        let run = run_with(&server, &db).await;
+
+        assert!(run.error.is_none());
+        let requests = server.received_requests().await.unwrap();
+        let by_operation = |name: &str| -> Vec<Vec<i64>> {
+            requests
+                .iter()
+                .filter(|request| {
+                    let body: Value = serde_json::from_slice(&request.body).unwrap();
+                    body["operationName"] == name
+                })
+                .map(batch_numbers)
+                .collect()
+        };
+        assert_eq!(by_operation("ActivityBatch"), [[3]]);
+        assert_eq!(by_operation("StateBatch"), [[2, 1]]);
+    }
+
+    #[tokio::test]
+    async fn should_send_a_read_thread_with_activity_after_its_unread_since_in_an_activity_request_after_a_requeue()
+     {
+        let server = MockServer::start().await;
+        mount_operation(
+            &server,
+            "ActivityBatch",
+            open_issue(json!([comment("hey @mockuser", "2026-11-11T00:00:00Z")])),
+        )
+        .await;
+        let (_dir, conn) = temp_db();
+        // Read in the app at READ_AT, then marked unread: the old read time moved to `unread_since`.
+        // GitHub's own `updated_at` falls between the two.
+        insert(
+            &conn,
+            &Row {
+                checked_for: Some("2026-11-11T12:00:00Z"),
+                last_read_at: Some(READ_AT),
+                ..Row::issue("1", "2026-11-11T12:00:00Z")
+            },
+        );
+        conn.execute(
+            "UPDATE thread SET unread_since = '2026-11-10T00:00:00Z'",
+            [],
+        )
+        .unwrap();
+        threads::requeue_all(&conn).unwrap();
+        let db = shared_db(conn);
+
+        let run = run_with(&server, &db).await;
+
+        assert!(run.error.is_none());
+        assert_eq!(operations(&server).await, ["ActivityBatch"]);
+        assert_eq!(attention(&db, "1").as_deref(), Some("mention"));
+    }
+
+    #[tokio::test]
+    async fn should_store_the_state_fields_and_keep_events_and_the_latest_comment_after_a_state_check()
+     {
+        let server = MockServer::start().await;
+        state_mock(|_| {
+            state_answer(state_subject(
+                "Issue",
+                true,
+                "CLOSED",
+                json!("NOT_PLANNED"),
+                false,
+            ))
+        })
+        .mount(&server)
+        .await;
+        let (_dir, conn) = temp_db();
+        insert_read_issues(&conn, 1);
+        conn.execute(
+            "UPDATE thread SET latest_comment_body = 'kept', is_draft = 1, is_author = 0,
+                subject_state = 'open', first_new_fragment = 'issuecomment-1',
+                first_new_anchor = '2026-11-01T00:00:00Z'",
+            [],
+        )
+        .unwrap();
+        attention_events::insert_new(
+            &conn,
+            "t01",
+            &[NewAttentionEvent {
+                event_id: "IC_1".to_owned(),
+                category: crate::dto::AttentionCategory::Mention,
+                created_at: "2026-11-01T00:00:00Z".to_owned(),
+                fragment: None,
+            }],
+        )
+        .unwrap();
+        let db = shared_db(conn);
+
+        let run = run_with(&server, &db).await;
+
+        assert!(run.error.is_none());
+        assert!(run.changed);
+        assert_eq!(
+            column(&db, "t01", "CAST(is_author AS TEXT)").as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            column(&db, "t01", "subject_state").as_deref(),
+            Some("closed")
+        );
+        assert_eq!(
+            column(&db, "t01", "close_reason").as_deref(),
+            Some("not-planned")
+        );
+        assert_eq!(
+            column(&db, "t01", "CAST(is_draft AS TEXT)").as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            column(&db, "t01", "checked_for").as_deref(),
+            Some("2026-11-16T06:01:00Z")
+        );
+        assert_eq!(
+            column(&db, "t01", "latest_comment_body").as_deref(),
+            Some("kept")
+        );
+        assert_eq!(
+            column(&db, "t01", "first_new_fragment").as_deref(),
+            Some("issuecomment-1")
+        );
+        assert_eq!(
+            column(&db, "t01", "first_new_anchor").as_deref(),
+            Some("2026-11-01T00:00:00Z")
+        );
+        assert_eq!(events(&db, "t01"), [pair("IC_1", "mention")]);
+    }
+
+    #[tokio::test]
+    async fn should_store_is_draft_false_for_a_closed_draft_after_a_state_check() {
+        let server = MockServer::start().await;
+        state_mock(|_| {
+            state_answer(state_subject(
+                "PullRequest",
+                true,
+                "CLOSED",
+                Value::Null,
+                true,
+            ))
+        })
+        .mount(&server)
+        .await;
+        let (_dir, conn) = temp_db();
+        insert_read_issues(&conn, 1);
+        conn.execute("UPDATE thread SET is_draft = 1", []).unwrap();
+        let db = shared_db(conn);
+
+        run_with(&server, &db).await;
+
+        assert_eq!(
+            column(&db, "t01", "CAST(is_draft AS TEXT)").as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            column(&db, "t01", "subject_state").as_deref(),
+            Some("closed")
+        );
+    }
+
+    #[tokio::test]
+    async fn should_report_a_change_when_a_state_checked_pull_request_turns_merged() {
+        let server = MockServer::start().await;
+        state_mock(|_| {
+            state_answer(state_subject(
+                "PullRequest",
+                true,
+                "MERGED",
+                Value::Null,
+                false,
+            ))
+        })
+        .mount(&server)
+        .await;
+        let (_dir, conn) = temp_db();
+        insert_read_issues(&conn, 1);
+        conn.execute(
+            "UPDATE thread SET subject_state = 'open', is_author = 1",
+            [],
+        )
+        .unwrap();
+        let db = shared_db(conn);
+
+        let run = run_with(&server, &db).await;
+
+        assert!(run.changed);
+        assert_eq!(
+            column(&db, "t01", "subject_state").as_deref(),
+            Some("merged")
+        );
+
+        let rerun = run_with(&server, &db).await;
+        assert!(!rerun.changed);
+    }
+
+    #[tokio::test]
+    async fn should_mark_only_the_thread_with_a_per_alias_error_checked_in_a_state_check() {
+        let server = MockServer::start().await;
+        state_mock(|number| {
+            if number == 1 {
+                AliasAnswer::Error("NOT_FOUND")
+            } else {
+                state_answer(state_subject(
+                    "Issue",
+                    false,
+                    "CLOSED",
+                    json!("COMPLETED"),
+                    false,
+                ))
+            }
+        })
+        .mount(&server)
+        .await;
+        let (_dir, conn) = temp_db();
+        insert_read_issues(&conn, 2);
+        conn.execute("UPDATE thread SET subject_state = 'open'", [])
+            .unwrap();
+        let db = shared_db(conn);
+
+        let run = run_with(&server, &db).await;
+
+        assert!(run.error.is_none());
+        assert_eq!(
+            column(&db, "t01", "checked_for").as_deref(),
+            Some("2026-11-16T06:01:00Z")
+        );
+        assert_eq!(column(&db, "t01", "subject_state").as_deref(), Some("open"));
+        assert_eq!(
+            column(&db, "t02", "subject_state").as_deref(),
+            Some("closed")
+        );
+    }
+
+    #[test]
+    fn should_store_nothing_and_report_no_change_when_the_thread_is_deleted_mid_flight() {
+        let (_dir, mut conn) = temp_db();
+        let facts = StateFacts {
+            is_author: true,
+            state: Some(SubjectState::Merged),
+            close_reason: None,
+            is_draft: false,
+        };
+
+        let changed =
+            store_state(&mut conn, &thread_ref(SubjectType::Issue, Some(7)), &facts).unwrap();
+
+        assert!(!changed);
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM thread", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    /// Answers the Nth `StateBatch` request with what `remaining_after(N)` gives as the budget left,
+    /// or a `401` for `None`.
+    struct Sequenced<F> {
+        calls: std::sync::atomic::AtomicUsize,
+        remaining_after: F,
+    }
+
+    impl<F: Fn(usize) -> Option<i64> + Send + Sync> wiremock::Respond for Sequenced<F> {
+        fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+            let call = self.calls.fetch_add(1, Ordering::SeqCst);
+            match (self.remaining_after)(call) {
+                Some(remaining) => BatchResponder {
+                    answer: |_| {
+                        state_answer(state_subject("Issue", false, "OPEN", Value::Null, false))
+                    },
+                    remaining,
+                }
+                .respond(request),
+                None => {
+                    ResponseTemplate::new(401).set_body_json(json!({"message": "Bad credentials"}))
+                }
+            }
+        }
+    }
+
+    async fn mount_sequenced(
+        server: &MockServer,
+        remaining_after: impl Fn(usize) -> Option<i64> + Send + Sync + 'static,
+    ) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "StateBatch"})))
+            .respond_with(Sequenced {
+                calls: std::sync::atomic::AtomicUsize::new(0),
+                remaining_after,
+            })
+            .mount(server)
+            .await;
+    }
+
+    /// Inserts `count` read issues numbered from 1, newest first by number.
+    fn insert_many_read(conn: &Connection, count: i64) {
+        for number in 1..=count {
+            let id = format!("t{number:04}");
+            let updated_at = format!("2026-11-16T{:02}:{:02}:00Z", number / 60, number % 60);
+            insert(
+                conn,
+                &Row {
+                    number: Some(number),
+                    last_read_at: Some(READ_AT),
+                    ..Row::issue(&id, &updated_at)
+                },
+            );
+        }
+    }
+
+    fn unchecked(db: &ClosableDb) -> i64 {
+        lock_db(db)
+            .as_ref()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM thread WHERE checked_for IS NOT updated_at",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn should_drain_a_queue_larger_than_one_round_in_one_run() {
+        let server = MockServer::start().await;
+        mount_sequenced(&server, |_| Some(4000)).await;
+        let (_dir, conn) = temp_db();
+        insert_many_read(&conn, 250);
+        let db = shared_db(conn);
+
+        let run = run_with(&server, &db).await;
+
+        assert!(run.error.is_none());
+        let sizes: Vec<usize> = activity_requests(&server)
+            .await
+            .iter()
+            .map(Vec::len)
+            .collect();
+        assert_eq!(sizes, [100, 100, 50]);
+        assert_eq!(unchecked(&db), 0);
+    }
+
+    #[tokio::test]
+    async fn should_stop_the_run_below_the_minimum_budget() {
+        let server = MockServer::start().await;
+        mount_sequenced(&server, |_| Some(MIN_BUDGET - 1)).await;
+        let (_dir, conn) = temp_db();
+        insert_many_read(&conn, 250);
+        let db = shared_db(conn);
+
+        let run = run_with(&server, &db).await;
+
+        assert!(run.error.is_none());
+        assert_eq!(activity_requests(&server).await.len(), 1);
+        assert_eq!(unchecked(&db), 150);
+    }
+
+    #[tokio::test]
+    async fn should_stop_at_the_point_ceiling_and_continue_from_the_newest_unchecked_thread() {
+        let server = MockServer::start().await;
+        mount_sequenced(&server, |call| {
+            Some(4000 - 300 * i64::try_from(call + 1).unwrap())
+        })
+        .await;
+        let (_dir, conn) = temp_db();
+        insert_many_read(&conn, 350);
+        let db = shared_db(conn);
+
+        let run = run_with(&server, &db).await;
+
+        // 300 points spent after the first response's 3700: the third response reads 3100, a drop of 600.
+        assert!(run.error.is_none());
+        assert_eq!(activity_requests(&server).await.len(), 3);
+        assert_eq!(unchecked(&db), 50);
+
+        run_with(&server, &db).await;
+
+        let requests = activity_requests(&server).await;
+        assert_eq!(requests.len(), 4);
+        assert_eq!(requests[3], (1..=50).rev().collect::<Vec<i64>>());
+        assert_eq!(unchecked(&db), 0);
+    }
+
+    #[tokio::test]
+    async fn should_send_exactly_one_request_when_the_deadline_has_passed() {
+        let server = MockServer::start().await;
+        mount_sequenced(&server, |_| Some(4000)).await;
+        let (_dir, conn) = temp_db();
+        insert_many_read(&conn, 250);
+        let db = shared_db(conn);
+
+        let run = run_checks(
+            &mock_client(&server.uri()),
+            TOKEN,
+            &db,
+            &AtomicBool::new(false),
+            &ctx(&[]),
+            Instant::now(),
+        )
+        .await;
+
+        assert!(run.error.is_none());
+        assert_eq!(activity_requests(&server).await.len(), 1);
+        assert_eq!(unchecked(&db), 150);
+    }
+
+    #[tokio::test]
+    async fn should_end_the_run_with_stopped_before_the_next_request() {
+        let server = MockServer::start().await;
+        let stopped = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&stopped);
+        state_mock(move |_| {
+            flag.store(true, Ordering::SeqCst);
+            state_answer(state_subject("Issue", false, "OPEN", Value::Null, false))
+        })
+        .mount(&server)
+        .await;
+        let (_dir, conn) = temp_db();
+        insert_many_read(&conn, 250);
+        let db = shared_db(conn);
+
+        let run = run_checks(
+            &mock_client(&server.uri()),
+            TOKEN,
+            &db,
+            &stopped,
+            &ctx(&[]),
+            far_future(),
+        )
+        .await;
+
+        assert!(matches!(run.error, Some(CheckError::Stopped)));
+        assert_eq!(activity_requests(&server).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_end_the_run_on_an_outer_request_error_and_keep_earlier_stores() {
+        let server = MockServer::start().await;
+        mount_sequenced(&server, |call| (call == 0).then_some(4000)).await;
+        let (_dir, conn) = temp_db();
+        insert_many_read(&conn, 150);
+        conn.execute("UPDATE thread SET subject_state = 'closed'", [])
+            .unwrap();
+        let db = shared_db(conn);
+
+        let run = run_with(&server, &db).await;
+
+        assert!(matches!(
+            run.error,
+            Some(CheckError::Request(RequestError::Unauthorized))
+        ));
+        assert!(run.changed);
+        assert_eq!(activity_requests(&server).await.len(), 2);
+        assert_eq!(unchecked(&db), 50);
+    }
+
+    #[tokio::test]
+    async fn should_send_nothing_when_the_queue_is_empty() {
+        let server = MockServer::start().await;
+        let (_dir, conn) = temp_db();
+        let db = shared_db(conn);
+
+        let run = run_with(&server, &db).await;
+
+        assert!(run.error.is_none());
+        assert!(!run.changed);
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+}

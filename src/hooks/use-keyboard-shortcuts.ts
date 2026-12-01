@@ -1,0 +1,179 @@
+import { useEffect } from 'react';
+import { announce } from '../components/live-region/announce';
+import { loadHeldItems } from '../inbox/load-held-items';
+import { currentItems, runTriageAction } from '../inbox/run-triage-action';
+import type { ListItem } from '../inbox/select-items';
+import { openItemsOnGithub } from '../components/conversation/open-on-github';
+import { useInboxStore, type TriageKind } from '../store/inbox-store';
+import { usePreferencesStore } from '../store/preferences-store';
+import { useSyncStore } from '../store/sync-store';
+import { useViewStore } from '../store/view-store';
+import { focusPane, type Pane } from './focus-pane';
+import { isEditableElement } from './is-editable-element';
+
+const SEARCH_FIELD_SELECTOR = 'input[aria-label="Search thread titles"]';
+// Dialogs and menus handle their own keys.
+const OWN_KEYS_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"]';
+
+type UseKeyboardShortcutsOptions = {
+  /** Receives the element that had focus, which gets focus back when the dialog closes. */
+  onShowShortcuts: (returnFocus: HTMLElement | null) => void;
+};
+
+const PANE_KEYS: Record<string, Pane> = { '1': 'navigation', '2': 'list', '3': 'conversation' };
+const TRIAGE_KEYS: ReadonlySet<string> = new Set(['e', 'r', 'b', 'm']);
+const OFFLINE_ACTION_MESSAGE = 'This action is unavailable offline.';
+
+function isShortcutEvent(event: KeyboardEvent): boolean {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || useViewStore.getState().screen !== 'inbox') {
+    return false;
+  }
+  const target = event.target instanceof Element ? event.target : null;
+  return !isEditableElement(target) && target?.closest(OWN_KEYS_SELECTOR) == null;
+}
+
+function targetItem(): ListItem | null {
+  const { focusedId, openId } = useViewStore.getState();
+  const key = focusedId ?? openId;
+  return currentItems().find((item) => item.key === key) ?? null;
+}
+
+/** The keys of the selected items in list order, or the target item's key when nothing is selected. */
+function triageTargetKeys(): string[] {
+  const { selection } = useViewStore.getState();
+  const selected = currentItems()
+    .filter((item) => selection.has(item.key))
+    .map((item) => item.key);
+  if (selected.length > 0) {
+    return selected;
+  }
+  const item = targetItem();
+  return item === null ? [] : [item.key];
+}
+
+function triageKind(key: string, shiftKey: boolean): TriageKind {
+  switch (key) {
+    case 'e':
+      return 'done';
+    case 'r':
+      return shiftKey ? 'unread' : 'read';
+    case 'b':
+      return shiftKey ? 'unbookmark' : 'bookmark';
+    case 'm':
+      return shiftKey ? 'subscribe' : 'unsubscribe';
+    default:
+      throw new Error(`Not a triage key: ${key}`);
+  }
+}
+
+function toggleSelection(item: ListItem) {
+  const view = useViewStore.getState();
+  const next = new Set(view.selection);
+  if (!next.delete(item.key)) {
+    next.add(item.key);
+  }
+  view.setSelection(next);
+  const count = currentItems().filter((entry) => next.has(entry.key)).length;
+  announce(count === 0 ? 'Selection cleared' : `${count} selected`);
+}
+
+function handleEscape(): boolean {
+  const view = useViewStore.getState();
+  if (view.selection.size > 0) {
+    view.setSelection(new Set());
+    announce('Selection cleared');
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Escape and the single-key triage, pane, search, and help shortcuts. The letter keys, `1` to `3`, `/`, and `?` run only while the single-key preference is on. The arrow keys and `Enter` belong to the thread list.
+ *
+ * `1` to `3`, `/`, and `?` work from anywhere, so they are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
+ * Escape and the letter keys run in the bubble phase and skip keys a component already handled, so the tree keeps its letter type-ahead.
+ */
+export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOptions) {
+  useEffect(() => {
+    function handleGlobalKey(event: KeyboardEvent) {
+      if (!usePreferencesStore.getState().singleKeyShortcuts || !isShortcutEvent(event)) {
+        return;
+      }
+      const pane = PANE_KEYS[event.key];
+      if (pane) {
+        focusPane(pane);
+      } else if (event.key === '/') {
+        const field = document.querySelector<HTMLElement>(SEARCH_FIELD_SELECTOR);
+        if (!field) {
+          return;
+        }
+        field.focus();
+      } else if (event.key === '?') {
+        onShowShortcuts(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      } else {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || !isShortcutEvent(event)) {
+        return;
+      }
+      if (event.key === 'Escape') {
+        if (handleEscape()) {
+          event.preventDefault();
+        }
+        return;
+      }
+      if (!usePreferencesStore.getState().singleKeyShortcuts) {
+        return;
+      }
+      // Caps Lock turns a plain `r` into `'R'`, so the letter picks the action and Shift alone picks the direction.
+      const key = event.key.toLowerCase();
+      if (TRIAGE_KEYS.has(key)) {
+        const keys = triageTargetKeys();
+        if (keys.length === 0) {
+          return;
+        }
+        // The triage buttons show their offline tooltip, so a key press says the same thing aloud instead of doing nothing.
+        if (useSyncStore.getState().syncStatus?.state === 'offline') {
+          announce(OFFLINE_ACTION_MESSAGE);
+        } else {
+          runTriageAction(triageKind(key, event.shiftKey), keys);
+        }
+        event.preventDefault();
+        return;
+      }
+      if (key === 'n') {
+        if (useInboxStore.getState().newItemCount() > 0) {
+          loadHeldItems();
+          event.preventDefault();
+        }
+        return;
+      }
+      const item = targetItem();
+      if (item === null) {
+        return;
+      }
+      switch (key) {
+        case 'o':
+          openItemsOnGithub(triageTargetKeys());
+          break;
+        case 'x':
+          toggleSelection(item);
+          break;
+        default:
+          return;
+      }
+      event.preventDefault();
+    }
+    document.addEventListener('keydown', handleGlobalKey, { capture: true });
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleGlobalKey, { capture: true });
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [onShowShortcuts]);
+}

@@ -1,0 +1,21 @@
+.skeleton {
+  inline-size: 100%;
+  padding-block: var(--base-size-8);
+}
+
+/* A divider between sidebar sections: Inbox, the pinned Priority rows, and the owner groups. A border, so it is not announced. */
+.groupStart {
+  margin-block-start: var(--base-size-8);
+  padding-block-start: var(--base-size-8);
+  border-block-start: 1px solid var(--borderColor-muted);
+}
+
+/* Like GitHub's sidebar section labels: small, muted, semibold. */
+.groupHeading {
+  margin: 0;
+  padding-block: var(--base-size-8) var(--base-size-4);
+  padding-inline: var(--base-size-8);
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-muted);
+}

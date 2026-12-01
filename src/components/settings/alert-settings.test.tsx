@@ -1,0 +1,222 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { AlertRule } from '../../ipc/bindings/AlertRule';
+import type { Thread } from '../../ipc/bindings/Thread';
+import { useInboxStore } from '../../store/inbox-store';
+import { useSessionStore } from '../../store/session-store';
+import { installTauriMocks } from '../../test/tauri-mocks';
+import { AlertSettings } from './alert-settings';
+
+function thread(overrides: Partial<Thread>): Thread {
+  return {
+    id: 't',
+    repoFullName: 'acme/frontend',
+    orgLogin: 'acme',
+    orgAvatarUrl: '',
+    repoName: 'frontend',
+    isPrivate: false,
+    subjectType: 'PullRequest',
+    title: 'A thread',
+    number: 1,
+    reason: 'review_requested',
+    ownerType: 'organization',
+    attention: [],
+    isAuthor: false,
+    subjectState: null,
+    isDraft: false,
+    closeReason: null,
+    unread: true,
+    updatedAt: '2026-06-01T12:00:00Z',
+    bookmarked: false,
+    unsubscribed: false,
+    isDone: false,
+    newSince: null,
+    ...overrides,
+  };
+}
+
+const CATEGORY_KEYS = ['mention', 'team-mention', 'review-requested', 'assign', 'approval-requested', 'security-alert'];
+
+const STORED_RULES: AlertRule[] = [
+  { scope: 'group', key: 'need-attention', enabled: true },
+  { scope: 'group', key: 'your-prs', enabled: false },
+  { scope: 'group', key: 'your-issues', enabled: true },
+  { scope: 'group', key: 'bookmarked', enabled: false },
+  { scope: 'group', key: 'viewer', enabled: false },
+  { scope: 'group', key: 'organizations', enabled: true },
+  { scope: 'group', key: 'people', enabled: false },
+  ...CATEGORY_KEYS.map((key): AlertRule => ({ scope: 'category', key, enabled: true })),
+  { scope: 'owner', key: 'Acme', enabled: false },
+  { scope: 'repo', key: 'ACME/frontend', enabled: true },
+];
+
+describe('AlertSettings', () => {
+  let saved: { scope: string; key: string; enabled: boolean }[];
+
+  beforeEach(() => {
+    saved = [];
+    useSessionStore.setState({ session: { status: 'signedIn', account: { id: 1, login: 'octocat', avatarUrl: '' }, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
+    useInboxStore.setState({
+      pending: new Map(),
+      threads: [
+        thread({ id: 'a', repoFullName: 'acme/frontend', repoName: 'frontend', orgLogin: 'acme' }),
+        thread({ id: 'b', repoFullName: 'acme/api', repoName: 'api', orgLogin: 'acme' }),
+        thread({ id: 'c', repoFullName: 'octocat/dotfiles', repoName: 'dotfiles', orgLogin: 'octocat', ownerType: 'user' }),
+        thread({ id: 'd', repoFullName: 'torvalds/linux', repoName: 'linux', orgLogin: 'torvalds', ownerType: 'user', isDone: true }),
+      ],
+    });
+    installTauriMocks({
+      get_alert_rules: () => STORED_RULES,
+      set_alert_rule: (args) => {
+        saved.push(args);
+      },
+    });
+  });
+
+  it.each([
+    {
+      page: 'priority' as const,
+      names: ['Bookmarked', 'Need attention', 'Mentioned you', 'Mentioned your team', 'Review requests', 'Assigned', 'Approval requests', 'Security alerts', 'Your PRs', 'Your issues'],
+    },
+    { page: 'viewer' as const, names: ['All your repositories'] },
+    { page: 'organizations' as const, names: ['All organizations', 'acme'] },
+    { page: 'people' as const, names: ['All people'] },
+  ])('should list the $page rows in inbox sidebar order, under each switch that is on', async ({ page, names }) => {
+    render(<AlertSettings page={page} />);
+
+    await screen.findByRole('button', { name: names[0] });
+    const toggles = screen.getAllByRole('button');
+
+    expect(toggles).toHaveLength(names.length);
+    names.forEach((name, index) => expect(toggles[index]).toHaveAccessibleName(name));
+  });
+
+  it('should show an empty state when a group has no owners', async () => {
+    render(<AlertSettings page="people" />);
+
+    expect(await screen.findByRole('heading', { level: 3, name: 'No people yet' })).toBeInTheDocument();
+  });
+
+  it('should leave out the empty state when a group has owners', async () => {
+    render(<AlertSettings page="organizations" />);
+
+    await screen.findByRole('button', { name: 'acme' });
+    expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument();
+  });
+
+  it('should show each stored value, with a missing owner or repo rule shown as on', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<AlertSettings page="priority" />);
+
+    expect(await screen.findByRole('button', { name: 'Need attention' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Your PRs' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Your issues' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Bookmarked' })).toHaveAttribute('aria-pressed', 'false');
+    unmount();
+
+    render(<AlertSettings page="organizations" />);
+    expect(await screen.findByRole('button', { name: 'acme' })).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(screen.getByRole('button', { name: 'acme' }));
+
+    expect(await screen.findByRole('button', { name: 'acme frontend' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'acme api' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('should save the new value with its scope and key, then show it', async () => {
+    const user = userEvent.setup();
+    render(<AlertSettings page="priority" />);
+
+    const bookmarked = await screen.findByRole('button', { name: 'Bookmarked' });
+    await user.click(bookmarked);
+    await waitFor(() => expect(bookmarked).toHaveAttribute('aria-pressed', 'true'));
+    await user.click(screen.getByRole('button', { name: 'Security alerts' }));
+
+    expect(saved).toEqual([
+      { scope: 'group', key: 'bookmarked', enabled: true },
+      { scope: 'category', key: 'security-alert', enabled: false },
+    ]);
+  });
+
+  it('should hide the rows under a switch that is turned off', async () => {
+    const user = userEvent.setup();
+    render(<AlertSettings page="priority" />);
+
+    await user.click(await screen.findByRole('button', { name: 'Need attention' }));
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Mentioned you' })).not.toBeInTheDocument());
+    expect(saved).toEqual([{ scope: 'group', key: 'need-attention', enabled: false }]);
+  });
+
+  it('should hide and restore nested rows when their group is turned off and on', async () => {
+    const user = userEvent.setup();
+    render(<AlertSettings page="organizations" />);
+
+    await user.click(await screen.findByRole('button', { name: 'acme' }));
+    expect(await screen.findByRole('button', { name: 'acme frontend' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'All organizations' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'acme frontend' })).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: 'All organizations' }));
+    expect(await screen.findByRole('button', { name: 'acme frontend' })).toBeInTheDocument();
+  });
+
+  it('should turn the parents off when their last row on is turned off', async () => {
+    const user = userEvent.setup();
+    render(<AlertSettings page="viewer" />);
+
+    await user.click(await screen.findByRole('button', { name: 'All your repositories' }));
+    await user.click(await screen.findByRole('button', { name: 'octocat' }));
+
+    expect(saved).toEqual([
+      { scope: 'group', key: 'viewer', enabled: true },
+      { scope: 'owner', key: 'octocat', enabled: false },
+      { scope: 'group', key: 'viewer', enabled: false },
+    ]);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'All your repositories' })).toHaveAttribute('aria-pressed', 'false'));
+  });
+
+  it('should keep the parent on while another row under it is on', async () => {
+    const user = userEvent.setup();
+    render(<AlertSettings page="priority" />);
+
+    await user.click(await screen.findByRole('button', { name: 'Mentioned you' }));
+
+    expect(saved).toEqual([{ scope: 'category', key: 'mention', enabled: false }]);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Need attention' })).toHaveAttribute('aria-pressed', 'true'));
+  });
+
+  it('should turn every row back on when a parent with all rows off is turned on', async () => {
+    const user = userEvent.setup();
+    render(<AlertSettings page="priority" />);
+
+    for (const name of ['Mentioned you', 'Mentioned your team', 'Review requests', 'Assigned', 'Approval requests']) {
+      await user.click(await screen.findByRole('button', { name }));
+      await waitFor(() => expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false'));
+    }
+    await user.click(screen.getByRole('button', { name: 'Security alerts' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Need attention' })).toHaveAttribute('aria-pressed', 'false'));
+    await user.click(screen.getByRole('button', { name: 'Need attention' }));
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Security alerts' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(saved.slice(7)).toEqual([{ scope: 'group', key: 'need-attention', enabled: true }, ...CATEGORY_KEYS.map((key) => ({ scope: 'category', key, enabled: true }))]);
+  });
+
+  it.each([
+    { page: 'priority' as const, name: 'Need attention', caption: 'Turning this off stops alerts for every group below.' },
+    { page: 'viewer' as const, name: 'All your repositories', caption: 'Turning this off stops alerts for every repository below.' },
+    { page: 'organizations' as const, name: 'All organizations', caption: 'Turning this off stops alerts for every organization below.' },
+    { page: 'people' as const, name: 'All people', caption: "Turning this off stops alerts for every person's repositories below." },
+  ])('should describe the $name switch with what turning it off stops', async ({ page, name, caption: text }) => {
+    render(<AlertSettings page={page} />);
+
+    const toggle = await screen.findByRole('button', { name });
+    const captions = screen.getAllByText(text);
+
+    // jsdom computes an empty description for a Primer ToggleSwitch, so check the reference itself.
+    const describedBy = toggle.getAttribute('aria-describedby')?.split(' ') ?? [];
+    expect(captions.some((caption) => describedBy.includes(caption.id))).toBe(true);
+  });
+});

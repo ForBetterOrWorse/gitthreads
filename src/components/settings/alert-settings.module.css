@@ -1,0 +1,83 @@
+.list,
+.blocks,
+.children {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree {
+  opacity: 1;
+  transition: opacity 150ms ease-out;
+}
+
+@starting-style {
+  .tree {
+    opacity: 0;
+  }
+}
+
+/* Each group is a block separated from the next by a divider, as on GitHub's settings pages. */
+.group + .group,
+.blocks > .group {
+  border-block-start: 1px solid var(--borderColor-muted);
+}
+
+.group {
+  padding-block: var(--stack-padding-normal);
+}
+
+/* An owner block's padding gives the gap above it, so the group row adds none of its own. */
+.blocks {
+  padding-block-start: var(--stack-padding-normal);
+}
+
+.blocks > .group:last-child {
+  padding-block-end: 0;
+}
+
+.caption {
+  color: var(--fgColor-muted);
+}
+
+.children {
+  display: flex;
+  flex-direction: column;
+  gap: var(--stack-gap-normal);
+  padding-block-start: var(--stack-gap-normal);
+  padding-inline-start: var(--base-size-24);
+}
+
+/* A parent's rows show only while it is on. Rows collapse in height and fade, both ways. */
+.reveal {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 150ms ease-out,
+    opacity 150ms ease-out,
+    visibility 150ms;
+}
+
+/* A containing block keeps positioned controls inside the collapsed clip. */
+.reveal[data-open='false'] {
+  position: relative;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  overflow: hidden;
+}
+
+.reveal > .children,
+.reveal > .blocks {
+  min-block-size: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal {
+    transition:
+      opacity 150ms ease-out,
+      visibility 150ms;
+  }
+}

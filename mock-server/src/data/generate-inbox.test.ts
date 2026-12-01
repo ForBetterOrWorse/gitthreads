@@ -1,0 +1,350 @@
+import { generateInbox, subjectTypes, type GenerateInboxOptions, type MockPullRequestConversation, type MockThread } from './generate-inbox';
+
+const classifyReasons = ['assign', 'review_requested', 'author', 'mention', 'team_mention', 'approval_requested', 'security_alert'];
+
+function pullRequests(threads: MockThread[]): MockPullRequestConversation[] {
+  return threads.flatMap(({ conversation }) => (conversation.kind === 'pullRequest' ? [conversation] : []));
+}
+
+/** The inbox of a fixed test user, so each test names only what it varies. */
+function inboxFor(options: Partial<GenerateInboxOptions> = {}) {
+  return generateInbox({ login: 'mainuser', userId: 1001, ...options });
+}
+
+describe('generateInbox', () => {
+  it('should return deep-equal output for the same seed', () => {
+    expect(inboxFor({ seed: 42, threadCount: 60 })).toEqual(inboxFor({ seed: 42, threadCount: 60 }));
+  });
+
+  it('should return different output for different seeds', () => {
+    expect(inboxFor({ seed: 1 })).not.toEqual(inboxFor({ seed: 2 }));
+  });
+
+  it('should give some unread threads a read time older than their newest activity', () => {
+    const partlyRead = inboxFor({ seed: 1 }).threads.filter(({ notification }) => notification.unread && notification.last_read_at !== null);
+
+    expect(partlyRead.length).toBeGreaterThan(0);
+    for (const { notification } of partlyRead) {
+      expect(Date.parse(notification.last_read_at as string)).toBeLessThan(Date.parse(notification.updated_at));
+    }
+  });
+
+  it('should use only generated avatars, never a real account photo', () => {
+    const avatarUrls = [...JSON.stringify(inboxFor({ seed: 1 })).matchAll(/"avatar_?[uU]rl":"([^"]*)"/g)].map(([, url]) => url);
+
+    expect(avatarUrls.length).toBeGreaterThan(0);
+    for (const url of avatarUrls) {
+      expect(url).toMatch(/^data:image\/svg\+xml,/);
+    }
+  });
+
+  it('should return the requested number of threads', () => {
+    expect(inboxFor({ threadCount: 1000 }).threads).toHaveLength(1000);
+  });
+
+  it('should give every thread a unique id used by exactly one notification', () => {
+    const ids = inboxFor({ threadCount: 1000 }).threads.map(({ notification }) => notification.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('should list threads by most recent update first', () => {
+    const updates = inboxFor().threads.map(({ notification }) => notification.updated_at);
+    expect(updates).toEqual([...updates].sort().reverse());
+  });
+
+  it('should include every subject type at the default size', () => {
+    const types = new Set(inboxFor().threads.map(({ notification }) => notification.subject.type));
+    expect([...types].sort()).toEqual([...subjectTypes].sort());
+  });
+
+  it('should include a commented review in the seeded pull request mock data', () => {
+    const inbox = inboxFor({ seed: 1, threadCount: 40 });
+    const hasCommentedReview = pullRequests(inbox.threads).some((pullRequest) => pullRequest.timeline.some((item) => item.type === 'review' && item.state === 'COMMENTED'));
+
+    expect(hasCommentedReview).toBe(true);
+  });
+
+  it.each(classifyReasons)('should include the %s reason at the default size', (reason) => {
+    const reasons = inboxFor().threads.map(({ notification }) => notification.reason);
+    expect(reasons).toContain(reason);
+  });
+
+  it('should cover every subject type and reason with a small thread count of 40', () => {
+    const { threads } = inboxFor({ threadCount: 40 });
+    expect(new Set(threads.map(({ notification }) => notification.subject.type)).size).toBe(subjectTypes.length);
+    const reasons = threads.map(({ notification }) => notification.reason);
+    classifyReasons.forEach((reason) => {
+      expect(reasons).toContain(reason);
+    });
+  });
+
+  it('should leave the subject url null for discussions and set it for linkable types', () => {
+    const { threads } = inboxFor();
+    const discussions = threads.filter(({ notification }) => notification.subject.type === 'Discussion');
+    expect(discussions.length).toBeGreaterThan(0);
+    discussions.forEach(({ notification }) => {
+      expect(notification.subject.url).toBeNull();
+    });
+    threads
+      .filter(({ notification }) => ['Issue', 'PullRequest', 'Commit', 'Release'].includes(notification.subject.type))
+      .forEach(({ notification }) => {
+        expect(notification.subject.url).toMatch(/^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/(issues|pulls|commits|releases)\/\w+$/);
+      });
+  });
+
+  it('should include merged pull requests with and without a live head branch', () => {
+    const merged = pullRequests(inboxFor().threads).filter((pr) => pr.merged);
+    const deleted = merged.filter((pr) => pr.headRef === null);
+    const live = merged.filter((pr) => pr.headRef !== null);
+    expect(deleted.length).toBeGreaterThan(0);
+    expect(live.length).toBeGreaterThan(0);
+    deleted.forEach((pr) => {
+      expect(pr.headRefName).toBeTruthy();
+      expect(pr.headRefOid).toMatch(/^[0-9a-f]{40}$/);
+    });
+  });
+
+  it("should keep the head branch on the signed-in user's merged pull requests except one seeded case", () => {
+    const authored = inboxFor().threads.filter(({ notification }) => notification.reason === 'author');
+    const merged = pullRequests(authored).filter((pr) => pr.merged);
+
+    expect(merged.filter((pr) => pr.headRef === null)).toHaveLength(1);
+    expect(merged.filter((pr) => pr.headRef !== null).length).toBeGreaterThan(1);
+  });
+
+  it('should spread repositories over 3 to 5 orgs including private repos', () => {
+    const { threads } = inboxFor();
+    const orgs = new Set(threads.flatMap(({ notification }) => (notification.repository.owner.type === 'Organization' ? [notification.repository.owner.login] : [])));
+    expect(orgs.size).toBeGreaterThanOrEqual(3);
+    expect(orgs.size).toBeLessThanOrEqual(5);
+    expect(threads.some(({ notification }) => notification.repository.private)).toBe(true);
+  });
+
+  it('should include repositories owned by the signed-in user outside any organization', () => {
+    const { repos } = inboxFor({ login: 'someone' });
+    const owned = repos.filter((repo) => repo.owner.login === 'someone');
+    expect(owned.length).toBeGreaterThan(0);
+    expect(owned.every((repo) => repo.owner.type === 'User')).toBe(true);
+  });
+
+  it("should put threads in the signed-in user's repositories and in other people's", () => {
+    const { threads } = inboxFor();
+    const userOwners = new Set(threads.flatMap(({ notification }) => (notification.repository.owner.type === 'User' ? [notification.repository.owner.login] : [])));
+
+    expect(userOwners.has('mainuser')).toBe(true);
+    expect([...userOwners].some((login) => login !== 'mainuser')).toBe(true);
+  });
+
+  it('should seed authored issues closed as completed, not planned, and duplicate, and authored pull requests that are open, merged, and closed', () => {
+    const authored = inboxFor().threads.filter(({ notification }) => notification.reason === 'author');
+    const issueReasons = authored.flatMap(({ conversation }) => (conversation.kind === 'issue' && conversation.state === 'CLOSED' ? [conversation.stateReason] : []));
+    const prStates = authored.flatMap(({ conversation }) => (conversation.kind === 'pullRequest' ? [conversation.state] : []));
+
+    expect(issueReasons).toEqual(expect.arrayContaining(['COMPLETED', 'NOT_PLANNED', 'DUPLICATE']));
+    expect(prStates).toEqual(expect.arrayContaining(['OPEN', 'MERGED', 'CLOSED']));
+    expect(authored.every(({ conversation }) => !('author' in conversation) || conversation.author.login === 'mainuser')).toBe(true);
+  });
+
+  it('should give every closed event a close reason, and every merged pull request a same-time closed event', () => {
+    const { threads } = inboxFor();
+    const events = threads.flatMap(({ conversation }) => (conversation.kind === 'issue' || conversation.kind === 'pullRequest' ? conversation.timeline.flatMap((item) => (item.type === 'event' ? [item] : [])) : []));
+
+    expect(events.filter((event) => event.event === 'closed').every((event) => event.stateReason !== undefined)).toBe(true);
+    expect(events.filter((event) => event.event !== 'closed').every((event) => event.stateReason === undefined)).toBe(true);
+    for (const pr of pullRequests(threads).filter((candidate) => candidate.merged)) {
+      const stateEvents = pr.timeline.flatMap((item) => (item.type === 'event' ? [item] : []));
+      const merged = stateEvents.find((event) => event.event === 'merged');
+      const closed = stateEvents.find((event) => event.event === 'closed');
+      expect(closed).toMatchObject({ stateReason: 'COMPLETED', createdAt: merged?.createdAt });
+    }
+  });
+
+  it('should give every review request and assignment thread an event naming the user or a team', () => {
+    const { threads } = inboxFor();
+    const events = (reason: string, type: 'review-requested' | 'assigned') =>
+      threads.filter(({ notification }) => notification.reason === reason).map(({ conversation }) => ('timeline' in conversation ? conversation.timeline.filter((item) => item.type === type) : []));
+
+    expect(events('review_requested', 'review-requested').every((found) => found.length > 0)).toBe(true);
+    expect(events('assign', 'assigned').every((found) => found.length > 0)).toBe(true);
+    const reviewers = events('review_requested', 'review-requested').map((found) => found.map((item) => (item.type === 'review-requested' ? item.reviewer.kind : '')).join('+'));
+    expect(reviewers).toEqual(expect.arrayContaining(['user', 'team', 'team+user']));
+  });
+
+  it('should seed an unread mention thread read after the mention and before a newer plain comment', () => {
+    const seeded = inboxFor().threads.find(({ notification, conversation }) => {
+      if (notification.reason !== 'mention' || !notification.unread || notification.last_read_at === null || conversation.kind !== 'issue') {
+        return false;
+      }
+      const readAt = Date.parse(notification.last_read_at);
+      const comments = conversation.timeline.flatMap((item) => (item.type === 'comment' ? [item] : []));
+      const newer = comments.filter((comment) => Date.parse(comment.createdAt) > readAt);
+      const older = comments.filter((comment) => Date.parse(comment.createdAt) <= readAt);
+      return newer.length > 0 && newer.every((comment) => !comment.body.includes('@mainuser')) && older.some((comment) => comment.body.includes('@mainuser'));
+    });
+
+    expect(seeded).toBeDefined();
+  });
+
+  it('should seed a pull request with two mentions of the user separated by other comments', () => {
+    const { threads } = inboxFor();
+    const found = threads.flatMap(({ conversation }) => {
+      if (conversation.kind !== 'pullRequest') {
+        return [];
+      }
+      const comments = conversation.timeline.filter((item) => item.type === 'comment' || item.type === 'review');
+      const mentioned = comments.map((item) => item.body.includes('@mainuser'));
+      const first = mentioned.indexOf(true);
+      const last = mentioned.lastIndexOf(true);
+      return last - first >= 2 && !mentioned[first + 1] ? [mentioned] : [];
+    });
+
+    expect(found.length).toBeGreaterThan(0);
+  });
+
+  it('should seed a pull request with a mention of the user and a review request naming the user', () => {
+    const { threads } = inboxFor();
+    const found = threads.filter(({ notification, conversation }) => {
+      if (notification.reason !== 'mention' || conversation.kind !== 'pullRequest') {
+        return false;
+      }
+      const mention = conversation.timeline.some((item) => item.type === 'comment' && item.body.includes('@mainuser'));
+      const request = conversation.timeline.some((item) => item.type === 'review-requested' && item.reviewer.kind === 'user' && item.reviewer.login === 'mainuser');
+      return mention && request;
+    });
+
+    expect(found.length).toBeGreaterThan(0);
+  });
+
+  it('should give every review request and assignment an id and an actor other than the user', () => {
+    const events = inboxFor()
+      .threads.flatMap(({ conversation }) => ('timeline' in conversation ? conversation.timeline : []))
+      .filter((item) => item.type === 'review-requested' || item.type === 'assigned');
+
+    expect(events.length).toBeGreaterThan(0);
+    for (const event of events) {
+      expect(event.id).not.toBe('');
+      expect(event.actor).not.toBe('mainuser');
+    }
+  });
+
+  it('should seed a commit mention', () => {
+    const { threads } = inboxFor();
+
+    expect(threads.some(({ notification }) => notification.reason === 'mention' && notification.subject.type === 'Commit')).toBe(true);
+  });
+
+  it('should mention the user in mention threads and the team in team_mention threads', () => {
+    const { threads } = inboxFor();
+    const withMention = threads.filter(({ notification, conversation }) => notification.reason === 'mention' && conversation.kind === 'issue');
+    expect(withMention.length).toBeGreaterThan(0);
+    withMention.forEach(({ conversation }) => {
+      const bodies = conversation.kind === 'issue' ? [conversation.body, ...conversation.timeline.flatMap((item) => (item.type === 'comment' ? [item.body] : []))] : [];
+      expect(bodies.some((body) => body.includes('@mainuser'))).toBe(true);
+    });
+    const teamThreads = threads.filter(({ notification, conversation }) => notification.reason === 'team_mention' && conversation.kind === 'issue');
+    teamThreads.forEach(({ conversation }) => {
+      const bodies = conversation.kind === 'issue' ? conversation.timeline.flatMap((item) => (item.type === 'comment' ? [item.body] : [])) : [];
+      expect(bodies.some((body) => /@mock-org\/(frontend|backend|platform)/.test(body))).toBe(true);
+    });
+  });
+
+  it('should include mention threads whose latest comment lacks the mention', () => {
+    const { threads } = inboxFor();
+    const mentionThreads = threads.filter(({ notification }) => notification.reason === 'mention' && ['Issue', 'PullRequest', 'Discussion'].includes(notification.subject.type));
+    expect(mentionThreads.some(({ latestCommentBody }) => latestCommentBody !== null && !latestCommentBody.includes('@mainuser'))).toBe(true);
+    expect(mentionThreads.some(({ latestCommentBody }) => latestCommentBody?.includes('@mainuser'))).toBe(true);
+  });
+
+  it('should set latestCommentBody to the last comment for checkable types and null otherwise', () => {
+    const pairs = inboxFor().threads.map(({ conversation, latestCommentBody }) => {
+      let expected: string | null = null;
+      if (conversation.kind === 'issue' || conversation.kind === 'pullRequest') {
+        expected = conversation.timeline.flatMap((item) => (item.type === 'comment' || item.type === 'review' ? [item.body] : [])).at(-1) ?? null;
+      } else if (conversation.kind === 'discussion') {
+        expected = conversation.comments.flatMap((comment) => [comment.body, ...comment.replies.map((reply) => reply.body)]).at(-1) ?? null;
+      }
+      return { actual: latestCommentBody, expected };
+    });
+    pairs.forEach(({ actual, expected }) => {
+      expect(actual).toBe(expected);
+    });
+  });
+
+  describe('just-opened threads', () => {
+    const opened = inboxFor().threads.flatMap((thread) => {
+      const { notification, conversation } = thread;
+      if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest' && conversation.kind !== 'discussion') {
+        return [];
+      }
+      const comments = 'timeline' in conversation ? conversation.timeline.filter((item) => item.type === 'comment' || item.type === 'review') : conversation.comments;
+      const settled = Date.parse(notification.updated_at) - Date.parse(conversation.createdAt) <= 5 * 60_000;
+      return comments.length === 0 && settled ? [{ ...thread, conversation }] : [];
+    });
+    const find = (reason: string, kind: string) => opened.filter(({ notification, conversation }) => notification.reason === reason && conversation.kind === kind);
+
+    it.each([
+      ['subscribed', 'issue'],
+      ['subscribed', 'pullRequest'],
+      ['subscribed', 'discussion'],
+      ['review_requested', 'pullRequest'],
+      ['assign', 'issue'],
+      ['mention', 'issue'],
+      ['team_mention', 'pullRequest'],
+    ])('should seed a %s %s opened at the notification time with only its post', (reason, kind) => {
+      expect(find(reason, kind).length).toBeGreaterThan(0);
+    });
+
+    it('should leave every just-opened thread open, unread, and never read', () => {
+      for (const { notification, conversation } of opened) {
+        expect(notification.unread).toBe(true);
+        expect(notification.last_read_at).toBeNull();
+        expect('state' in conversation ? conversation.state : 'OPEN').toBe('OPEN');
+        expect('closed' in conversation ? conversation.closed : false).toBe(false);
+      }
+    });
+
+    it('should put the mention in the post of a just-opened mention thread', () => {
+      const [issue] = find('mention', 'issue');
+      const [pullRequest] = find('team_mention', 'pullRequest');
+
+      expect(issue.conversation.body).toContain('@mainuser');
+      expect(pullRequest.conversation.body).toMatch(/@mock-org\/(frontend|backend|platform)/);
+    });
+
+    it('should request review or assign within a minute of opening', () => {
+      const [{ conversation: pullRequest }] = find('review_requested', 'pullRequest');
+      const [{ conversation: issue }] = find('assign', 'issue');
+      const event = (conversation: typeof pullRequest, type: string) => ('timeline' in conversation ? conversation.timeline.find((item) => item.type === type) : undefined);
+
+      for (const [conversation, type] of [
+        [pullRequest, 'review-requested'],
+        [issue, 'assigned'],
+      ] as const) {
+        const found = event(conversation, type);
+        expect(found).toBeDefined();
+        expect(Date.parse(found?.createdAt ?? '') - Date.parse(conversation.createdAt)).toBeLessThanOrEqual(60_000);
+      }
+    });
+
+    it('should point latest_comment_url at the subject of a just-opened issue or pull request', () => {
+      for (const { notification } of opened.filter(({ conversation }) => conversation.kind !== 'discussion')) {
+        expect(notification.subject.latest_comment_url).toBe(notification.subject.url);
+      }
+    });
+  });
+
+  it('should keep issue and pull request numbers unique within a repository', () => {
+    const keys = inboxFor({ threadCount: 500 }).threads.flatMap(({ notification, conversation }) => ('number' in conversation ? [`${notification.repository.full_name}#${conversation.number}`] : []));
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it('should use the given login and teams in mentions', () => {
+    const inbox = inboxFor({ login: 'someone', teams: ['acme/ui'], threadCount: 100 });
+    const bodies = inbox.threads.flatMap(({ latestCommentBody }) => (latestCommentBody ? [latestCommentBody] : []));
+    expect(inbox.user.login).toBe('someone');
+    expect(inbox.teams).toEqual(['acme/ui']);
+    expect(bodies.some((body) => body.includes('@someone'))).toBe(true);
+    expect(bodies.some((body) => body.includes('@acme/ui'))).toBe(true);
+    expect(bodies.some((body) => body.includes('@mainuser'))).toBe(false);
+  });
+});

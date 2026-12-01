@@ -1,0 +1,559 @@
+.box {
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-default);
+  overflow: hidden;
+}
+
+.boxHeader {
+  background-color: var(--bgColor-muted);
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-default);
+  color: var(--fgColor-muted);
+}
+
+/* Below 768px the avatar sits in the comment header and the box spans the timeline. The box is pulled over Primer's item margin, so the rail runs 16px inside the box's edge and shows only in the gaps between items. */
+.avatarPointer {
+  position: relative;
+}
+
+.timeline .avatarBadge {
+  display: none;
+}
+
+.timeline .avatarBody {
+  margin-block-start: 0;
+  margin-inline-start: calc(0rem - var(--base-size-16));
+  max-inline-size: calc(100% + var(--base-size-16));
+}
+
+.identity {
+  color: var(--fgColor-default);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.closeReason {
+  color: var(--fgColor-default);
+}
+
+.stateLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+}
+
+.path {
+  display: block;
+  padding: var(--base-size-12) var(--base-size-16);
+  background-color: var(--bgColor-muted);
+  font-family: var(--fontStack-monospace);
+  font-size: var(--text-body-size-small);
+  color: var(--fgColor-default);
+  overflow-wrap: anywhere;
+}
+
+.diff {
+  --diff-number-width: 3.5rem;
+  --diff-gutter-width: calc(var(--diff-number-width) * 2);
+  --diff-marker-width: calc(1ch + var(--base-size-16));
+
+  margin: 0;
+  padding: 0;
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-default);
+  background-color: var(--bgColor-default);
+  color: var(--fgColor-default);
+  font-family: var(--fontStack-monospace);
+  font-size: var(--text-body-size-small);
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff code {
+  display: block;
+}
+
+/* A line is a block with a hanging indent: the gutter is pinned at the start and spans every wrapped row, the marker takes the first-line indent, and wrapped rows start under the code instead of under the marker. Everything stays inline, so copied text has no extra line breaks. */
+.diffLine,
+.diffAdded,
+.diffRemoved,
+.diffHunk {
+  --diff-gutter-bg: transparent;
+
+  position: relative;
+  display: block;
+  padding-inline: calc(var(--diff-gutter-width) + var(--diff-marker-width)) var(--base-size-16);
+  text-indent: calc(var(--diff-marker-width) * -1);
+}
+
+.diffGutter {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  display: flex;
+  inline-size: var(--diff-gutter-width);
+  text-indent: 0;
+  white-space: nowrap;
+  color: var(--fgColor-muted);
+  background-color: var(--bgColor-default);
+  background-image: linear-gradient(var(--diff-gutter-bg), var(--diff-gutter-bg));
+  user-select: none;
+}
+
+/* Two fixed-width columns with right-aligned digits, like github.com, so the same side lines up row to row. */
+.diffNumber {
+  flex: none;
+  inline-size: var(--diff-number-width);
+  padding-inline-end: var(--base-size-12);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.diffMarker {
+  display: inline-block;
+  box-sizing: border-box;
+  inline-size: var(--diff-marker-width);
+  padding-inline: var(--base-size-8);
+  text-indent: 0;
+  /* An empty inline-block (the hunk header has no marker) sits its bottom edge on the baseline, which would push the row down. */
+  vertical-align: top;
+}
+
+.diffAdded {
+  --diff-gutter-bg: var(--diffBlob-additionNum-bgColor);
+
+  background-color: var(--diffBlob-additionLine-bgColor);
+}
+
+.diffAdded .diffGutter {
+  color: var(--diffBlob-additionNum-fgColor);
+}
+
+.diffRemoved {
+  --diff-gutter-bg: var(--diffBlob-deletionNum-bgColor);
+
+  background-color: var(--diffBlob-deletionLine-bgColor);
+}
+
+.diffRemoved .diffGutter {
+  color: var(--diffBlob-deletionNum-fgColor);
+}
+
+.diffHunk {
+  --diff-gutter-bg: var(--diffBlob-hunkLine-bgColor);
+
+  background-color: var(--diffBlob-hunkLine-bgColor);
+  color: var(--diffBlob-hunkLine-fgColor);
+}
+
+.diffWordAdded {
+  background-color: var(--diffBlob-additionWord-bgColor);
+  color: var(--diffBlob-additionWord-fgColor);
+}
+
+.diffWordRemoved {
+  background-color: var(--diffBlob-deletionWord-bgColor);
+  color: var(--diffBlob-deletionWord-fgColor);
+}
+
+/* Timeline.Body sets fgColor-muted on everything inside it, so the comment text sets its own color like github.com's markdown-body. */
+.markdown {
+  padding: var(--base-size-16);
+  color: var(--fgColor-default);
+  font-size: var(--text-body-size-medium);
+}
+
+/* The sanitized HTML cannot use the Link component, so links here are styled directly: accent color and underlined like Link's `underline` prop. Primer has no mention token. A mention of the signed-in user gets --color-user-mention-fg (defined in global.css) on a muted attention background, bolded. Other users and teams get the default text color, bolded. */
+.markdown a:any-link {
+  color: var(--fgColor-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.05rem;
+}
+
+.markdown [data-mention] {
+  font-weight: var(--base-text-weight-semibold);
+  text-decoration: none;
+}
+
+.markdown [data-mention='self'] {
+  padding-inline: var(--base-size-4);
+  color: var(--color-user-mention-fg);
+  background-color: var(--bgColor-attention-muted);
+  border-radius: var(--borderRadius-small);
+}
+
+.markdown [data-mention='other'] {
+  color: var(--fgColor-default);
+}
+
+/* Replies are a chain under the comment: avatars joined by a rail, with no box around each reply. Like github.com, the chain sits on an inset background below a divider. */
+.children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-block-start: var(--borderWidth-thin) solid var(--borderColor-default);
+  background-color: var(--bgColor-inset);
+}
+
+/* A comment's body inside a thread has no padding of its own: the thread comment's padding places it. */
+.threadBody {
+  padding: 0;
+}
+
+/* Each review comment thread is its own box under the review's comment box. Below 768px the comment box spans the timeline, so the threads are indented under it, clear of the rail. From 768px the box already sits left of them. */
+.threads {
+  list-style: none;
+  margin: var(--base-size-16) 0 0;
+  margin-inline-start: var(--base-size-40);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--base-size-16);
+}
+
+.threadCard {
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-default);
+  overflow: hidden;
+}
+
+.threadComments {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* The avatar sits at the start; the line runs through the comment's padding above and below it, so neighbors join into one rail. */
+.threadComment {
+  --thread-avatar-size: var(--base-size-24);
+  --thread-padding: var(--base-size-16);
+
+  position: relative;
+  padding: var(--thread-padding) var(--thread-padding) var(--thread-padding) calc(var(--thread-padding) + var(--thread-avatar-size) + var(--base-size-8));
+}
+
+.threadAvatar {
+  position: absolute;
+  inset-block-start: var(--thread-padding);
+  inset-inline-start: var(--thread-padding);
+}
+
+.threadComment:not(:last-child)::before,
+.threadComment:not(:first-child)::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: calc(var(--thread-padding) + var(--thread-avatar-size) / 2 - var(--borderWidth-thin));
+  inline-size: var(--borderWidth-thick);
+  background-color: var(--borderColor-default);
+}
+
+.threadComment:not(:last-child)::before {
+  inset-block: calc(var(--thread-padding) + var(--thread-avatar-size)) 0;
+}
+
+.threadComment:not(:first-child)::after {
+  inset-block-start: 0;
+  block-size: var(--thread-padding);
+}
+
+.threadHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--base-size-8);
+  min-block-size: var(--thread-avatar-size);
+  color: var(--fgColor-muted);
+}
+
+.more {
+  margin: 0;
+  padding: 0 var(--base-size-16) var(--base-size-16);
+}
+
+.eventText {
+  color: var(--fgColor-muted);
+}
+
+/*
+ * Primer draws each item's connector down the item's full height. The first item's connector starts
+ * at its badge's center, and the last item's ends there, so no line dangles past either end.
+ * The first item drops its top padding so the timeline starts as close to the header as a banner does,
+ * which puts its badge center half a badge down. Later items keep Primer's padding, so their badge
+ * centers sit at the padding plus half the badge.
+ */
+.timeline {
+  /* Primer gives each badge `z-index: 1`. Isolating the timeline keeps that value inside it, so dialogs and menus draw above the badges. */
+  isolation: isolate;
+}
+
+.timeline .reviewAvatar {
+  display: none;
+}
+
+.timeline .reviewBody {
+  margin-block-start: 0;
+}
+
+.reviewSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--base-size-8);
+  min-block-size: var(--base-size-32);
+  color: var(--fgColor-muted);
+}
+
+.timeline {
+  /* Where a review's body starts, measured from the timeline's start: Primer's item margin, then its badge column. The review's comment box and threads reach back this far, so the box spans the timeline like github.com's. */
+  --review-body-offset: calc(var(--base-size-40) + var(--borderWidth-thin));
+}
+
+.reviewCard {
+  /* Positioned so the card paints over the item's rail, which runs behind it when the card reaches back to the timeline's start. */
+  position: relative;
+  margin-block-start: var(--base-size-24);
+  margin-inline-start: calc(0rem - var(--review-body-offset));
+}
+
+.timeline .reviewBody .threads {
+  margin-inline-start: calc(var(--base-size-40) - var(--review-body-offset));
+}
+
+.timeline > .timelineBreak {
+  margin-block-end: 0;
+}
+
+.timeline > :first-child,
+.timeline > .timelineBreak + * {
+  padding-block-start: 0;
+}
+
+.timeline > :first-child::before,
+.timeline > .timelineBreak + *::before {
+  inset-block-start: var(--base-size-16);
+}
+
+.timeline > .avatarItem:first-child::before,
+.timeline > .timelineBreak + .avatarItem::before {
+  inset-block-start: var(--base-size-20);
+}
+
+.timeline > :last-child::before {
+  inset-block-end: auto;
+  block-size: var(--base-size-32);
+}
+
+.timeline > .avatarItem:last-child::before {
+  block-size: calc(var(--base-size-16) + var(--base-size-20));
+}
+
+.timeline > :only-child::before,
+.timeline > .timelineBreak + :last-child::before {
+  content: none;
+}
+
+/* A line with its text in the middle, like the unread line in chat apps. It sits between timeline items, so it also breaks the connector. */
+.newDivider {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+  margin-block: var(--base-size-8);
+  color: var(--fgColor-accent);
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.newDivider::before,
+.newDivider::after {
+  content: '';
+  flex: 1;
+  border-block-start: var(--borderWidth-thin) solid var(--borderColor-accent-emphasis);
+}
+
+/* A line across the timeline with the hidden-items box centered on it. It sits between timeline items, so it also breaks the connector. */
+.hiddenRun {
+  display: flex;
+  align-items: center;
+  margin-block: var(--base-size-16);
+}
+
+.hiddenRun::before,
+.hiddenRun::after {
+  content: '';
+  flex: 1;
+  block-size: var(--base-size-16);
+  background-color: var(--borderColor-default);
+  -webkit-mask-repeat: repeat-x;
+  -webkit-mask-size: var(--base-size-16) var(--base-size-16);
+  mask-mode: alpha;
+  mask-repeat: repeat-x;
+  mask-size: var(--base-size-16) var(--base-size-16);
+}
+
+.hiddenRun::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M0,8 L8,1 L16,8' fill='none' stroke='white' stroke-width='1'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M0,8 L8,1 L16,8' fill='none' stroke='white' stroke-width='1'/%3E%3C/svg%3E");
+  -webkit-mask-position: 100% center;
+  mask-position: 100% center;
+}
+
+.hiddenRun::after {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M0,8 L8,1 L16,8' fill='none' stroke='white' stroke-width='1'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M0,8 L8,1 L16,8' fill='none' stroke='white' stroke-width='1'/%3E%3C/svg%3E");
+  -webkit-mask-position: 0 center;
+  mask-position: 0 center;
+}
+
+.hiddenBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--base-size-4);
+  padding: var(--base-size-8) var(--base-size-16);
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-default);
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-medium);
+  text-align: center;
+}
+
+.hiddenBox button {
+  font-weight: var(--base-text-weight-semibold);
+}
+
+/*
+ * From 768px (Primer's medium breakpoint) the avatar sits outside the box, at the start of its row, with a pointer
+ * toward the box. The query reads the timeline's own width, not the window's, because the pane resizes. Primer's
+ * Timeline is the container, so this block restyles only elements inside it.
+ */
+@container (min-width: 768px) {
+  .timeline > * {
+    --timeline-rail-offset: calc(var(--base-size-40) + var(--base-size-16) - var(--borderWidth-thin) - var(--borderWidth-thin));
+  }
+
+  .headerAvatar {
+    display: none;
+  }
+
+  .threads,
+  .timeline .reviewBody .threads {
+    margin-inline-start: 0;
+  }
+
+  .avatarPointer {
+    margin-inline-start: var(--base-size-8);
+  }
+
+  .avatarPointer .boxHeader {
+    min-block-size: var(--base-size-40);
+  }
+
+  .timeline .avatarBadge {
+    display: flex;
+    inline-size: var(--base-size-40);
+    block-size: var(--base-size-40);
+    margin-inline-start: calc(var(--borderWidth-thin) - var(--base-size-20));
+    border-width: 0;
+  }
+
+  .timeline .avatarBody {
+    margin-inline-start: 0;
+    max-inline-size: 100%;
+  }
+
+  .avatarPointer::before,
+  .avatarPointer::after {
+    content: '';
+    position: absolute;
+    inset-inline-end: 100%;
+    inset-block-start: var(--base-size-20);
+    transform: translateY(-50%);
+    clip-path: polygon(100% 0, 100% 100%, 0 50%);
+    pointer-events: none;
+  }
+
+  .avatarPointer::before {
+    block-size: var(--base-size-16);
+    inline-size: var(--base-size-8);
+    background-color: var(--borderColor-default);
+  }
+
+  .avatarPointer::after {
+    inset-inline-end: calc(100% - var(--borderWidth-thin));
+    block-size: var(--base-size-12);
+    inline-size: calc(var(--base-size-8) - var(--borderWidth-thin));
+    background-color: var(--bgColor-muted);
+  }
+
+  .timeline > .avatarItem::before,
+  .timeline > .eventItem::before {
+    inset-inline-start: var(--timeline-rail-offset);
+  }
+
+  .timeline > .reviewItem {
+    padding-inline-start: var(--timeline-rail-offset);
+  }
+
+  .timeline > .reviewItem::before {
+    inset-inline-start: var(--timeline-rail-offset);
+  }
+
+  .eventItem {
+    padding-inline-start: var(--timeline-rail-offset);
+  }
+
+  .timeline .reviewAvatar {
+    display: block;
+    inset-inline-start: calc(var(--borderWidth-thin) - var(--base-size-20));
+  }
+
+  .timeline > :first-child.reviewItem .reviewAvatar,
+  .timeline > .timelineBreak + .reviewItem .reviewAvatar {
+    inset-block-start: var(--base-size-16);
+  }
+
+  .reviewCard {
+    margin-inline-start: calc(0rem - var(--base-size-40) - var(--base-size-2));
+  }
+
+  .reviewCard::before {
+    content: '';
+    position: absolute;
+    inset-block-start: calc(0rem - var(--base-size-6));
+    inset-inline-start: var(--base-size-12);
+    box-sizing: border-box;
+    inline-size: var(--base-size-12);
+    block-size: var(--base-size-12);
+    border-block-start: var(--borderWidth-thin) solid var(--borderColor-default);
+    border-inline-start: var(--borderWidth-thin) solid var(--borderColor-default);
+    background-color: var(--bgColor-muted);
+    transform: rotate(45deg);
+    pointer-events: none;
+  }
+
+  .reviewCard:dir(rtl)::before {
+    transform: rotate(-45deg);
+  }
+}
+
+/* Items fade in as they mount, which covers the ones Load more reveals in place. */
+.timeline > [data-item-id],
+.children > [data-item-id],
+.threads > [data-item-id] {
+  animation: appear 150ms ease-out;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timeline > [data-item-id],
+  .children > [data-item-id],
+  .threads > [data-item-id] {
+    animation-duration: 100ms;
+  }
+}

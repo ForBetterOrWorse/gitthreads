@@ -1,0 +1,148 @@
+use std::sync::Arc;
+
+use chrono::Utc;
+use tauri::{AppHandle, Emitter, Manager};
+
+use super::session::commit_sign_in;
+use crate::auth::credentials::Credential;
+use crate::auth::device_flow::{Cancel, DeviceFlow, DeviceGrant, Failure, Stop, build_http_client};
+use crate::auth::session;
+use crate::config::Config;
+use crate::dto::{DeviceCode, DeviceSignInFailed, DeviceSignInFailure, SignInError};
+use crate::state::AppState;
+use crate::sync::poller::{Sleeper, TokioSleeper};
+
+pub const DEVICE_SIGN_IN_FAILED_EVENT: &str = "device-sign-in-failed";
+
+fn failure_for(error: SignInError) -> DeviceSignInFailure {
+    match error {
+        SignInError::Network { .. } => DeviceSignInFailure::Network,
+        SignInError::Storage { cause } => DeviceSignInFailure::Storage { cause },
+        SignInError::OtherAccount {
+            signed_in,
+            attempted,
+        } => DeviceSignInFailure::OtherAccount {
+            signed_in,
+            attempted,
+        },
+        SignInError::MissingScopes { .. } | SignInError::ExtraScopes { .. } => {
+            DeviceSignInFailure::ScopeMismatch
+        }
+        SignInError::Invalid | SignInError::NotClassic => DeviceSignInFailure::Other,
+    }
+}
+
+fn emit_failure(app: &AppHandle, reason: DeviceSignInFailure) {
+    let _ = app.emit(DEVICE_SIGN_IN_FAILED_EVENT, DeviceSignInFailed { reason });
+}
+
+/// Signs in an approved credential. A credential for a different account than the one the session
+/// holds is refused by `commit_sign_in` with `OtherAccount`.
+async fn finish_device_sign_in(
+    app: &AppHandle,
+    credential: Credential,
+    cancel: &Cancel,
+) -> Result<(), SignInError> {
+    let state = app.state::<AppState>();
+    let prepared = session::prepare_sign_in(&state.session_context(), credential).await?;
+    // After the last await: a flow cancelled or replaced meanwhile must not save anything.
+    if cancel.is_cancelled() {
+        return Ok(());
+    }
+    commit_sign_in(app, prepared).await.map(|_| ())
+}
+
+/// Runs to the end of one flow. A cancelled flow ends silently; any other end emits
+/// `session-changed` (inside `commit_sign_in`) or `device-sign-in-failed`.
+async fn run_flow(
+    app: AppHandle,
+    id: u64,
+    http: reqwest::Client,
+    config: Config,
+    grant: DeviceGrant,
+    cancel: Cancel,
+) {
+    let sleeper: Arc<dyn Sleeper> = Arc::new(TokioSleeper);
+    let outcome = {
+        let flow = DeviceFlow {
+            http: &http,
+            config: &config,
+            sleeper: sleeper.as_ref(),
+            cancel: &cancel,
+            clock: &Utc::now,
+        };
+        flow.await_credential(&grant).await
+    };
+    let result = match outcome {
+        // A flow cancelled after approval must not sign in behind the user's back.
+        Ok(_) if cancel.is_cancelled() => Ok(()),
+        Ok(credential) => finish_device_sign_in(&app, credential, &cancel)
+            .await
+            .map_err(failure_for),
+        Err(Stop::Cancelled) => Ok(()),
+        Err(Stop::Failed(failure)) => Err(failure.into_dto()),
+    };
+    app.state::<AppState>().end_device_flow(id);
+    if let Err(failure) = result {
+        emit_failure(&app, failure);
+    }
+}
+
+/// Starts the device flow and returns the code for the user to enter. Starting again cancels the
+/// previous flow. The `device_code` stays in Rust. Rejects with a `DeviceSignInFailure`.
+#[tauri::command]
+pub async fn start_device_sign_in(app: AppHandle) -> Result<DeviceCode, DeviceSignInFailure> {
+    let state = app.state::<AppState>();
+    let (id, cancel) = state.begin_device_flow();
+    let config = state.config.clone();
+    let started = async {
+        let http = build_http_client(&config)?;
+        let sleeper = TokioSleeper;
+        let grant = DeviceFlow {
+            http: &http,
+            config: &config,
+            sleeper: &sleeper,
+            cancel: &cancel,
+            clock: &Utc::now,
+        }
+        .request_device_code()
+        .await?;
+        Ok::<_, Failure>((http, grant))
+    }
+    .await;
+    match started {
+        Ok((http, grant)) => {
+            let code = grant.to_dto();
+            tauri::async_runtime::spawn(run_flow(app.clone(), id, http, config, grant, cancel));
+            Ok(code)
+        }
+        Err(failure) => {
+            state.end_device_flow(id);
+            Err(failure.into_dto())
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn cancel_device_sign_in(app: AppHandle) {
+    app.state::<AppState>().cancel_device_flow();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_report_a_scope_refusal_from_sign_in_as_a_scope_mismatch() {
+        for error in [
+            SignInError::MissingScopes {
+                missing: vec!["repo".to_owned()],
+            },
+            SignInError::ExtraScopes {
+                extra: vec!["user".to_owned()],
+            },
+        ] {
+            assert_eq!(failure_for(error), DeviceSignInFailure::ScopeMismatch);
+        }
+    }
+}

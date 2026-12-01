@@ -1,0 +1,140 @@
+# GitHub API notes
+
+Response shapes and header formats recorded on 2026-11-16 from live calls by `src-tauri/examples/api_probe.rs`, made with a classic token that had only the `notifications` scope. Example values are fake. Use this doc in place of calling the API again: the mock server and the parsers build on it.
+
+## Conditional requests: use the ETag
+
+Poll with `If-None-Match: <ETag>`. `If-Modified-Since` never returns `304` on the notifications list.
+
+| Request                   | Validator                            | Repeat status | Rate-limit cost of the repeat |
+| ------------------------- | ------------------------------------ | ------------- | ----------------------------- |
+| `?all=true&per_page=50`   | `If-Modified-Since: <Last-Modified>` | `200`         | 1                             |
+| `?all=true&per_page=50`   | `If-None-Match: <ETag>`              | `304`         | 0                             |
+| `?per_page=50` (no `all`) | `If-Modified-Since: <Last-Modified>` | `200`         | 1                             |
+| `?per_page=50` (no `all`) | `If-None-Match: <ETag>`              | `304`         | 0                             |
+
+- Each repeat was sent seconds after the first call, with the value from the first response, so the list had not changed.
+- The `ETag` is strong (no `W/` prefix): a quoted 64-character lowercase hex string, for example `"3f2a9c...e1"`. Send it back verbatim, quotes included.
+- The `ETag` differs between the `all=true` and plain URLs, so it is tied to the exact query.
+
+## Authentication: classic tokens only
+
+- The REST notifications endpoints accept only a personal access token (classic), with the `notifications` or `repo` scope. Fine-grained tokens and GitHub App tokens are not supported for notifications ([REST notifications docs](https://docs.github.com/en/rest/activity/notifications), checked 2026-11-16).
+- The GraphQL API has no notifications query.
+- With only the `notifications` scope, `GET /notifications` lists threads from private repositories too (titles included). Reading their conversations needs `repo`.
+
+## 1. `GET /user`
+
+- `github-authentication-token-expiration`: present on a token with an expiry. Format `YYYY-MM-DD HH:MM:SS UTC`, for example `2026-11-23 07:00:00 UTC`. Absent on a token without an expiry.
+- `x-oauth-scopes`: the token's scopes. With one scope it is the bare name (`notifications`). Multiple scopes are comma-and-space separated (`notifications, read:org, repo`) per GitHub's docs; the probe token had one scope, so the separator was not observed.
+- Body fields used: `id` (number), `login` (string), `avatar_url` (string). Also present: `name`, `html_url`, `type`, `node_id`, `created_at`, `updated_at`, and the `*_url` links. `bio`, `company`, `email`, `location`, `twitter_username`, and `hireable` can be `null`.
+
+## 2. `GET /notifications?all=true&per_page=50`
+
+Headers:
+
+| Header                  | Format                                                             | Example                                                                                                    |
+| ----------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `Last-Modified`         | HTTP date                                                          | `Mon, 16 Nov 2026 07:00:00 GMT`                                                                            |
+| `X-Poll-Interval`       | seconds                                                            | `60`                                                                                                       |
+| `Link`                  | RFC 8288, with `rel="next"` and `rel="last"` when more pages exist | `<https://api.github.com/notifications?all=true&per_page=50&page=2>; rel="next", <...&page=9>; rel="last"` |
+| `x-ratelimit-remaining` | integer                                                            | `4998`                                                                                                     |
+
+The response also carries a strong `ETag`. Conditional repeats: see "Conditional requests: use the ETag".
+
+Body: an array of up to 50 threads.
+
+```json
+{
+  "id": "1234567890",
+  "unread": true,
+  "reason": "review_requested",
+  "updated_at": "2026-11-16T06:30:00Z",
+  "last_read_at": null,
+  "subject": {
+    "title": "Fix the thing",
+    "url": "https://api.github.com/repos/octo-org/octo-repo/pulls/42",
+    "latest_comment_url": "https://api.github.com/repos/octo-org/octo-repo/issues/comments/987",
+    "type": "PullRequest"
+  },
+  "repository": {
+    "id": 1,
+    "node_id": "R_xxx",
+    "name": "octo-repo",
+    "full_name": "octo-org/octo-repo",
+    "private": true,
+    "html_url": "https://github.com/octo-org/octo-repo",
+    "description": null,
+    "fork": false,
+    "owner": { "login": "octo-org", "id": 2, "type": "Organization", "avatar_url": "https://avatars.githubusercontent.com/u/2?v=4", "html_url": "https://github.com/octo-org" }
+  },
+  "url": "https://api.github.com/notifications/threads/1234567890",
+  "subscription_url": "https://api.github.com/notifications/threads/1234567890/subscription"
+}
+```
+
+- `last_read_at`: `null` or an ISO 8601 string. `repository.description`: `null` or a string. `subject.latest_comment_url`: `null` or a string.
+- `repository` also carries the standard `*_url` template links, and `owner` its `*_url` links, `node_id`, `gravatar_id`, `site_admin`, and `user_view_type`.
+
+## 3. Notification subjects
+
+From one page of 50:
+
+| `subject.type` | Count | `subject.url` null | `latest_comment_url` null |
+| -------------- | ----- | ------------------ | ------------------------- |
+| `Issue`        | 6     | 0                  | 0                         |
+| `PullRequest`  | 44    | 0                  | 9                         |
+
+- Reasons seen: `author`, `comment`, `review_requested`, `state_change`, `subscribed`.
+- `latest_comment_url` is `null` on some pull requests (no comments yet), so parsers treat it as optional.
+- `Discussion`, `Release`, `CheckSuite`, and `Commit` threads were not in the sample. Whether a discussion's `subject.url` is `null` stays unverified: keep the `FindDiscussion` fallback, and have the mock produce discussions with `subject.url: null`.
+
+## 4. Release notes over REST
+
+`GET /repos/{owner}/{repo}/releases/{id}` (probed with `releases/latest` on a public repo) with `Accept: application/vnd.github.html+json`:
+
+- `body_html` is present and non-empty. `body` (Markdown) is absent with this `Accept`.
+- Fields used: `body_html`, `name`, `tag_name`, `html_url`, `author { login avatar_url }`, `published_at`, `draft`, `prerelease`.
+- The GraphQL `ReleaseNotes` fallback is not needed.
+
+## 5. GraphQL conversations
+
+Probed on a public repository (`cli/cli`). Each query cost `1` point (`rateLimit { cost }`).
+
+- `IssueConversation`: `bodyHTML` present and non-empty. On an issue with no comments or state events, `timelineItems.nodes` is `[]` and `pageInfo.endCursor` is `null`.
+- `PullRequestConversation` on a merged PR: `bodyHTML` present. Timeline `__typename` values seen: `IssueComment`, `PullRequestReview`, `MergedEvent`, `ClosedEvent`. A review with no inline comments has `comments.nodes: []`.
+- **`headRef` is `null` when the head branch is already deleted**, while `headRefName` and `headRefOid` stay set. Delete-branch logic treats `headRef: null` as "branch gone".
+- `headRepository { nameWithOwner defaultBranchRef { name } }` was present.
+- Image hosts in `bodyHTML`: none in this sample. The CSP `img-src` list stays as designed; record the hosts if live bodies show others.
+
+## 6. `FindDiscussion`
+
+`search(type: DISCUSSION, first: 5, query: "repo:<owner>/<name> in:title \"<title>\"")` returned one node with an exact title match, fields `number`, `title`, `updatedAt`. Cost `1` point.
+
+## 7. Discussion, commit, and release conversations
+
+The conversation parsers were built and tested against the mock server and `wiremock` fixtures shaped like it. No live call was made for them. Values below are fake.
+
+- `DiscussionConversation` (`repository.discussion`): `title`, `number`, `url`, `bodyHTML`, `createdAt`, `closed`, `author { login avatarUrl }`, and `comments(first: 100, after) { pageInfo nodes }`. Each comment has `id`, `bodyHTML`, `createdAt`, `author`, and `replies(first: 50) { totalCount nodes }`; replies have the same fields without `replies`. The mock omits `totalCount`, so `truncated` is never true in mock mode.
+- `CommitConversation` (`repository.object(oid)` with `... on Commit`): `messageHeadline`, `messageBodyHTML`, `url`, `committedDate`, `author { user { login avatarUrl } }` (`user` is null when the author has no GitHub account), `comments(first: 100) { nodes { id bodyHTML createdAt author { login avatarUrl } } }`. The mock sends comments with `author { login }` only and no `id`, so a missing avatar falls back to `https://github.com/{login}.png` and a missing id to `commit-{index}`. A `object` that is not a commit matches no fragment and comes back as `{}`; the app treats it as not found.
+- Commit comments are one page of 100. The contract has no `after` variable for `CommitConversation`.
+- Release over REST: `GET /repos/o/r/releases/9` with `Accept: application/vnd.github.html+json` returns `name`, `tag_name`, `html_url`, `body_html`, `author { login avatar_url }` (snake case), `published_at`, `draft`, `prerelease`. `name` can be null or empty, so the title falls back to `tag_name`. `html_url` is stored in `thread.subject_html_url` only when it starts with `https://github.com/`.
+- A release notification's `subject.url` is `https://api.github.com/repos/o/r/releases/9` with a numeric id, so the id is read from the URL path. `releases/latest` style URLs are refused.
+- `subject_number` is never set for commits and releases (the URL's last segment is not a thread number), so their `Conversation.number` is null.
+
+## 8. Comment URLs in activity checks
+
+From the GitHub GraphQL reference (checked 2026-11-26; the rows for `IssueComment`, `PullRequestReview`, and `PullRequestReviewComment` came from a summary of the reference page and are unconfirmed until the "Comment URLs" live check runs):
+
+- `IssueComment`, `PullRequestReview`, `PullRequestReviewComment`, and `DiscussionComment` (comments and replies) have a `url` field, a scalar, so selecting it adds no cost.
+- `AssignedEvent`, `ReviewRequestedEvent`, and `ReopenedEvent` have no `url`.
+- Fragment shapes the app accepts: `#issuecomment-<digits>` (issue and pull request comments), `#pullrequestreview-<digits>` (reviews), `#discussion_r<digits>` (review comments), and `#discussioncomment-<digits>` (discussion comments and replies). Any other fragment is dropped. The app stores only the fragment and appends it to the page it builds from stored fields, so the host and path never come from `url`. GitHub ignores a fragment it does not recognize.
+
+## Rate-limit cost summary
+
+| Call                      | Cost                                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------------------- |
+| `GET /user`               | 1 request                                                                                         |
+| `GET /notifications` page | 1 request; `0` for a `304` from `If-None-Match` (a repeat with `If-Modified-Since` still costs 1) |
+| Release `GET`             | 1 request                                                                                         |
+| Each GraphQL query above  | 1 point                                                                                           |

@@ -1,0 +1,159 @@
+import { BaseStyles, ThemeProvider } from '@primer/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppShell } from './components/app-shell/app-shell';
+import { ShortcutsDialog } from './components/dialogs/shortcuts-dialog';
+import { FadePanel, FadeStack } from './components/fade-panel/fade-panel';
+import { LiveRegion } from './components/live-region/live-region';
+import { AccountMenu } from './components/nav-tree/account-menu';
+import { OutOfDateScreen } from './components/out-of-date/out-of-date-screen';
+import { SettingsPage } from './components/settings/settings-page';
+import { SignInScreen } from './components/sign-in/sign-in-screen';
+import { focusPane, focusWithRing } from './hooks/focus-pane';
+import { handleAlertClick } from './inbox/handle-alert-click';
+import { useKeyboardShortcuts } from './hooks/use-keyboard-shortcuts';
+import type { LaunchState } from './ipc/bindings/LaunchState';
+import { firstScreenRendered, getLaunchState } from './ipc/commands';
+import { onAlertClicked } from './ipc/events';
+import { useInboxStore } from './store/inbox-store';
+import { usePreferencesStore, type ColorModePreference } from './store/preferences-store';
+import { useSessionStore } from './store/session-store';
+import { useViewStore } from './store/view-store';
+
+const PRIMER_COLOR_MODE = { auto: 'auto', light: 'day', dark: 'night', dark_dimmed: 'night' } as const satisfies Record<ColorModePreference, string>;
+
+/** Dark dimmed applies only when chosen. System's dark side stays plain Dark. */
+function nightSchemeFor(colorMode: ColorModePreference): string {
+  return colorMode === 'dark_dimmed' ? 'dark_dimmed' : 'dark';
+}
+
+function SignedInApp() {
+  const session = useSessionStore((state) => state.session);
+  const [showTokenForOAuth, setShowTokenForOAuth] = useState(false);
+  const [settingsVisit, setSettingsVisit] = useState(0);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const screen = useViewStore((state) => state.screen);
+  const shortcutsReturnFocusRef = useRef<HTMLElement | null>(null);
+  const settingsReturnFocusRef = useRef<HTMLElement | null>(null);
+  const wasOnSettings = useRef(false);
+
+  const openShortcuts = useCallback((returnFocus: HTMLElement | null) => {
+    shortcutsReturnFocusRef.current = returnFocus;
+    setShortcutsOpen(true);
+  }, []);
+  const openSettings = useCallback((returnFocus: HTMLElement | null) => {
+    settingsReturnFocusRef.current = returnFocus;
+    setShowTokenForOAuth(false);
+    setSettingsVisit((visit) => visit + 1);
+    useViewStore.getState().openSettings('general');
+  }, []);
+  useKeyboardShortcuts({ onShowShortcuts: openShortcuts });
+
+  // The inbox stays mounted behind the Settings page, so the element that opened Settings is still there to take focus back.
+  useEffect(() => {
+    if (screen === 'settings') {
+      wasOnSettings.current = true;
+    } else if (wasOnSettings.current) {
+      wasOnSettings.current = false;
+      if (settingsReturnFocusRef.current?.isConnected) {
+        focusWithRing(settingsReturnFocusRef.current);
+      } else {
+        focusPane('navigation');
+      }
+    }
+  }, [screen]);
+
+  function openReplaceToken(returnFocus: HTMLElement | null) {
+    settingsReturnFocusRef.current = returnFocus;
+    setShowTokenForOAuth(true);
+    setSettingsVisit((visit) => visit + 1);
+    useViewStore.getState().openSettings('replace-token');
+  }
+
+  if (!session?.account) {
+    return null;
+  }
+
+  return (
+    <>
+      <FadeStack>
+        <FadePanel active={screen === 'inbox'}>
+          <AppShell navFooter={<AccountMenu account={session.account} onShowSettings={openSettings} onShowShortcuts={openShortcuts} />} onReplaceToken={openReplaceToken} />
+        </FadePanel>
+        <FadePanel active={screen === 'settings'} unmountWhenHidden>
+          <SettingsPage key={settingsVisit} showTokenForOAuth={showTokenForOAuth} />
+        </FadePanel>
+      </FadeStack>
+      {shortcutsOpen ? (
+        <ShortcutsDialog
+          returnFocusRef={shortcutsReturnFocusRef}
+          onClose={() => setShortcutsOpen(false)}
+          onOpenSettings={() => {
+            setShortcutsOpen(false);
+            openSettings(shortcutsReturnFocusRef.current);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+export function App() {
+  const [launch, setLaunch] = useState<LaunchState | null>(null);
+  const status = useSessionStore((state) => state.session?.status);
+  const colorMode = usePreferencesStore((state) => state.colorMode);
+  const inboxLoaded = useInboxStore((state) => state.loaded);
+
+  // ThemeProvider scopes tokens to its own wrapper, so <html> (page background) is kept in step here.
+  useEffect(() => {
+    const root = document.documentElement.dataset;
+    root.colorMode = colorMode === 'dark_dimmed' ? 'dark' : colorMode;
+    root.darkTheme = nightSchemeFor(colorMode);
+  }, [colorMode]);
+
+  useEffect(() => {
+    void getLaunchState().then(setLaunch);
+  }, []);
+
+  // Rust keeps this page out of sight until its first screen has real content, so a page that replaces another on
+  // sign-in or sign-out never shows blank. Effects run after the children's, so the screen is already committed.
+  const firstScreenReady = launch === 'outOfDate' || status === 'signedOut' || status === 'tokenInvalid' || (status === 'signedIn' && inboxLoaded);
+  useEffect(() => {
+    if (firstScreenReady) {
+      void firstScreenRendered();
+    }
+  }, [firstScreenReady]);
+
+  // Read only after a ready launch: a failed read falls back to the sign-in screen, which an out-of-date app must not show.
+  useEffect(() => {
+    if (launch !== 'ready') {
+      return undefined;
+    }
+    const { load, subscribe } = useSessionStore.getState();
+    const unlisten = subscribe();
+    load().catch(() => useSessionStore.setState({ session: { status: 'signedOut', account: null, authMethod: null, tokenExpiresAt: null, mockMode: false } }));
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, [launch]);
+
+  useEffect(() => {
+    if (launch !== 'ready') {
+      return undefined;
+    }
+    const unlisten = onAlertClicked(handleAlertClick);
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, [launch]);
+
+  return (
+    <ThemeProvider colorMode={PRIMER_COLOR_MODE[colorMode]} nightScheme={nightSchemeFor(colorMode)}>
+      <BaseStyles>
+        <LiveRegion />
+        {launch === 'outOfDate' ? <OutOfDateScreen /> : null}
+        {status === 'signedIn' ? <SignedInApp /> : null}
+        {status === 'signedOut' || status === 'tokenInvalid' ? <SignInScreen /> : null}
+      </BaseStyles>
+    </ThemeProvider>
+  );
+}

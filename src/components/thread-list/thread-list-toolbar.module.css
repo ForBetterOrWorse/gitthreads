@@ -1,0 +1,40 @@
+.toolbar {
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+/* The filter and the bulk bar swap instantly. A fade read as a flicker in this small strip. */
+.swap {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.layer {
+  grid-area: 1 / 1;
+  min-inline-size: 0;
+  visibility: hidden;
+}
+
+.layer[data-visible='true'] {
+  visibility: visible;
+}
+
+.total {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  font-size: var(--text-body-size-medium);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.count {
+  flex: 1 0 auto;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-body-size-medium);
+  font-weight: var(--base-text-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

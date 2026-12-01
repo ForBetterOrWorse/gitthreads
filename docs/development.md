@@ -1,0 +1,293 @@
+# Development
+
+How to build, run, and check GitThreads. Conventions for code and docs are in `AGENTS.md`.
+
+## Supported systems
+
+GitThreads ships for macOS only, so macOS is the development system every script and check here is known to work on.
+
+- **macOS 14 or newer:** fully supported.
+- **Linux:** the Rust core is written to compile there, but no one has run it, so treat the steps below as untested. Known gaps in the app on Linux:
+  - The page does not follow the window when it is resized.
+  - Closing the window hides it, and there is no tray or menu to bring it back. Launch the app again to show it, or press Ctrl+C in the terminal that started it to quit.
+  - All accounts share one webview data store, so theme and panel widths are shared, and Erase account data leaves that store behind.
+- **Windows:** does not build yet. `src-tauri/src/storage.rs`, `src-tauri/src/auth/session.rs`, and `src-tauri/src/auth/credentials.rs` use Unix-only file permission APIs with no Windows branch.
+
+`pnpm dev:web` runs the UI in a browser with no Rust core, so it works on any system with Node.
+
+## Setup
+
+On every system:
+
+- Rust 1.90 or newer (`rustup`)
+- Node 26
+- pnpm 12
+
+System packages:
+
+- **macOS:** Xcode command line tools (`xcode-select --install`).
+- **Linux (Debian and Ubuntu):** the WebKitGTK and build packages Tauri needs:
+
+  ```bash
+  sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+  ```
+
+  For other distributions, see the Linux section of Tauri's [prerequisites](https://tauri.app/start/prerequisites/).
+
+Install dependencies with `pnpm install`.
+
+## Scripts
+
+Run from `projects/gitthreads/`.
+
+| Script             | Purpose                                                                                                                                       |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm dev`         | Run the app in a Tauri window                                                                                                                 |
+| `pnpm dev:web`     | Run the UI in a browser (no Rust core)                                                                                                        |
+| `pnpm build`       | macOS only. Build the release `.app` (`tauri build --bundles app`; no DMG, because the DMG bundler drives Finder and needs Automation access) |
+| `pnpm build:debug` | macOS only. Build a debug `.app`                                                                                                              |
+| `pnpm build:web`   | Type-check and build the UI only                                                                                                              |
+| `pnpm gen:types`   | Regenerate `src/ipc/bindings/*.ts`                                                                                                            |
+| `pnpm test`        | Run the UI tests                                                                                                                              |
+| `pnpm test:rust`   | Run the Rust tests                                                                                                                            |
+| `pnpm lint`        | Lint with ESLint                                                                                                                              |
+| `pnpm typecheck`   | Type-check the UI and `mock-server`                                                                                                           |
+
+## Free disk space
+
+Each `pnpm build` and `pnpm build:debug` writes Rust build output to `src-tauri/target/`. It grows to tens of gigabytes and no script removes it. To delete it, run from `projects/gitthreads/`:
+
+```bash
+cargo clean --manifest-path src-tauri/Cargo.toml
+```
+
+This removes both debug and release output. The next build recompiles every Rust dependency, so it is slow.
+
+## Checks before a commit
+
+Run all four. Each must pass with no errors:
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm test:rust
+```
+
+After a change to a Rust type that the UI receives, run `pnpm gen:types`. It regenerates `src/ipc/bindings/*.ts` but leaves the file of a removed type behind, so delete that file by hand.
+
+## Local data
+
+The app keeps its data in a folder named after the `identifier` in `src-tauri/tauri.conf.json`, inside the system's per-user data folder:
+
+| System | Data folder                                                      | Saved sign-in of a real account                                       |
+| ------ | ---------------------------------------------------------------- | --------------------------------------------------------------------- |
+| macOS  | `~/Library/Application Support/com.forbetterorworse.gitthreads/` | Keychain                                                              |
+| Linux  | `~/.local/share/com.forbetterorworse.gitthreads/`                | Secret Service (GNOME Keyring, KWallet, or KeePassXC must be running) |
+
+Mock mode keeps its sign-ins in files in the data folder, so it needs no credential store on any system. On macOS, Finder search does not look inside `~/Library`; to open the folder, press Cmd+Shift+G in Finder and paste the path.
+
+| File                                                     | What it holds                                                                                                                                          |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `accounts/<id>/gitthreads.sqlite3` (plus `-shm`, `-wal`) | The inbox of the real GitHub account with user id `<id>`. Each account that has signed in on this computer has its own folder                          |
+| `accounts-mock/<id>/gitthreads.sqlite3` (and side files) | The same per account in mock mode (a debug build with `GITTHREADS_MOCK=1`, which `pnpm dev:mock` sets)                                                 |
+| `active-account`                                         | The user id of the signed-in real account. Missing while signed out                                                                                    |
+| `active-account-mock`                                    | The user id of the signed-in account in mock mode                                                                                                      |
+| `mock-token-<id>`                                        | The mock-mode sign-in of the account with GitHub user id `<id>`. A real sign-in lives in the system credential store, as the item `github-token-<id>`. |
+| `.window-state.json`                                     | The window's size and position                                                                                                                         |
+
+Each account's database holds only that account's rows. Sign-out closes the database and deletes the `active-account` file but keeps the account's folder, so signing back in as that account finds its bookmarks, unread marks, and alert settings again. Signing in as another account opens that account's own folder.
+
+### Reset the mock database
+
+Do this after a change to `src-tauri/src/db/migrations/0001_initial.sql`, or when a change makes cached data stale, such as a new field in a cached conversation. Quit the app first, then move the mock accounts folder and the mock pointer file from the data folder (see "Local data") to the trash, so they can be restored:
+
+```bash
+# macOS
+cd "$HOME/Library/Application Support/com.forbetterorworse.gitthreads" && trash -v accounts-mock active-account-mock
+# Linux (GNOME and most other desktops)
+cd "$HOME/.local/share/com.forbetterorworse.gitthreads" && gio trash accounts-mock active-account-mock
+```
+
+Start `pnpm dev:mock` again. With no pointer file, the app opens at the sign-in screen. Sign in with `ghp_mainuser`, `ghp_otheruser`, or `ghp_emptyuser` to create that account's folder and sync its mock inbox. The reset deletes every mock account's data. Leave `accounts` and `active-account` alone unless you mean to reset the real accounts' inboxes.
+
+The reset leaves each account's webview data store (theme, keyboard shortcuts toggle, panel widths, cached avatars), so an account keeps its settings after it signs in again. On macOS, the stores of `pnpm dev` and `pnpm dev:mock` live in `~/Library/WebKit/GitThreads/WebsiteDataStore/<uuid>/`, one folder per account and one for the sign-in screen (`docs/platform-notes.md`, "Webview data stores"). With the app quit, move that `WebsiteDataStore` folder to the trash to reset them too; it holds the stores of real and mock accounts alike. On Linux, every account shares one store (see "Supported systems").
+
+To erase one mock account while the app runs, sign in as it and choose **Erase account data** in the Danger zone of Settings, Data. It deletes that account's `mock-token-<id>` file, its `accounts-mock/<id>/` folder, and its webview data store, and clears `active-account-mock`. Other accounts' folders and stores stay. It works on a database whose rows the app can no longer read, such as one whose schema no longer matches the code. It leaves `.window-state.json`, which the window-state plugin writes again when the app quits. When the app quits before the store is removed, the folder keeps an `erase-pending` file, and the next launch finishes the erase.
+
+### Regenerate the schema snapshot
+
+`src-tauri/src/db/schema_snapshot.sql` holds the `sqlite_master` SQL of a fresh database. The test `should_match_the_schema_snapshot` fails when the schema and the snapshot differ. After a schema change, regenerate the file from `projects/gitthreads/` and commit it:
+
+```bash
+GITTHREADS_UPDATE_SNAPSHOT=1 cargo test --manifest-path src-tauri/Cargo.toml should_match_the_schema_snapshot
+```
+
+## Mock mode
+
+The mock server fakes the GitHub REST and GraphQL endpoints the app calls, from a seeded inbox. It runs on `@msw/serve` (MSW handlers served over `node:http`) and listens on `127.0.0.1` only.
+
+The mock server has three accounts, each with its own user id, avatar, and inbox. The login matches the account name.
+
+- `mainuser` and `otheruser` each get a generated inbox, so switching between them shows different threads. Use them to check that one account's actions and data removal leave the other alone.
+- `emptyuser` starts with no notifications, like an account that just signed up. Use it to see the empty states. Ticks that name no account skip it, so it stays empty until a tick names it, and a reset empties it again.
+
+The accounts share the organization and team names (`mock-org/frontend` and others), and nothing else. Mutations, ticks, and tokens act on one account.
+
+In mock mode, both sign-in methods work with no real account. The token step accepts the mock tokens listed under "Mock tokens". "Sign in with GitHub" waits on the code screen until you approve it with `pnpm mock:tick device-flow approve <account>` (see "Device sign-in (OAuth)"), so you choose the account at that moment.
+
+| Script                            | Purpose                                                                                                                                                                                                                                                                        |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm mock-server`                | Start the mock server on `http://127.0.0.1:4010`, plus the control listener on `http://127.0.0.1:4011`                                                                                                                                                                         |
+| `pnpm dev:mock`                   | One terminal: the mock server, the Tauri app pointed at it, and single-key controls (see below)                                                                                                                                                                                |
+| `pnpm dev:mock-app`               | Start only the app pointed at the mock server (`GITTHREADS_MOCK=1` and the URLs), for running the server in another terminal                                                                                                                                                   |
+| `pnpm debug:mock`                 | macOS only. One terminal: the mock server, a freshly built debug `.app` pointed at it, and single-key controls (see "Debug build against the mock server")                                                                                                                     |
+| `pnpm debug:mock-app`             | macOS only. Build the debug `.app` and start it pointed at the mock server, for running the server in another terminal                                                                                                                                                         |
+| `pnpm mock:tick [kind] [account]` | Post a tick (default `new`) to one account, or to `mainuser` and `otheruser` when none is named. Also `scenario <name>`, `device-flow <outcome> [account]`, `oauth-lifetime <seconds>`, `oauth-expire`, `offline`, `online`, and `reset`. It calls the control port every time |
+
+### Single-key controls
+
+`pnpm dev:mock` and `pnpm debug:mock` print a key list once the server is listening and again when the build finishes and the app starts, so the build log does not bury it. Press a key in that terminal. The tick keys act on `mainuser` and `otheruser`. To tick one, use `pnpm mock:tick <kind> <account>`. Each press logs its effect, such as `[mock] offline on` or `[mock] tick: mention`. An unknown key prints the list again. Ctrl+C stops the server and the app and restores the terminal.
+
+| Key      | Effect                                            |
+| -------- | ------------------------------------------------- |
+| `n`      | Tick `new`                                        |
+| `p`      | Tick `new-pr`                                     |
+| `m`      | Tick `mention`                                    |
+| `t`      | Tick `team-mention`                               |
+| `a`      | Tick `approval`                                   |
+| `o`      | Toggle offline (the API port refuses connections) |
+| `r`      | Scenario `rate-limited`                           |
+| `x`      | Scenario `auth-revoked`                           |
+| `0`      | Scenario `none`                                   |
+| `?`      | Print the key list                                |
+| `Ctrl+C` | Quit                                              |
+
+When stdin is not a terminal, the launcher skips the key controls. Use `pnpm mock:tick` then.
+
+### Debug build against the mock server
+
+This section is macOS only: the scripts build and start a `.app` bundle. On macOS, desktop alerts work only in a `pnpm build:debug` app (`docs/platform-notes.md`, "Desktop alerts"). `pnpm debug:mock` runs that check from one terminal: it starts the mock server, builds the debug `.app` (so the check never runs an old build), and starts the app's executable with the mock variables. The single-key controls post ticks, and the app picks each one up on its next check, within 60 seconds. Quitting the app or pressing Ctrl+C stops both. Quit `pnpm dev:mock` first, because both use port 4010 and the mock accounts' data.
+
+Opening the `.app` from Finder, or a click on a desktop alert after the app has quit, starts it without the mock variables, so it opens the real accounts' data (`accounts/` and `active-account`) instead of the mock data.
+
+### Offline
+
+`pnpm mock:tick offline` (or `o`) closes the API listener, so the app's requests get a refused connection and it shows the offline banner. `pnpm mock:tick online` (or `o` again) listens on the same port again. A `5xx` scenario does not count as offline. The control listener stays up while the API is offline.
+
+Start the app with `GITTHREADS_OPEN_LINK_FAILS=1` (for example `GITTHREADS_OPEN_LINK_FAILS=1 pnpm dev:mock`) to make every link the app opens fail, as if no browser could open it. It applies in mock mode only (the app ignores it without `GITTHREADS_MOCK=1`). The app then shows its copy-link fallback: the "Couldn't open the link." banner in the conversation pane, or "Couldn't open GitHub" on the sign-in screens. Restart without the variable to open links again.
+
+### Environment variables
+
+| Variable            | Default | Meaning                                                                            |
+| ------------------- | ------- | ---------------------------------------------------------------------------------- |
+| `MOCK_PORT`         | `4010`  | Port for the API server, which the app calls                                       |
+| `MOCK_CONTROL_PORT` | `4011`  | Port for the control listener (`/__mock/*`), which `mock:tick` and `dev:mock` call |
+| `MOCK_SEED`         | `1`     | Seed for the generated inboxes (`mainuser` uses it, `otheruser` uses it plus 1000) |
+| `MOCK_THREADS`      | `200`   | Number of generated threads                                                        |
+
+Invalid values fall back to the default.
+
+### Scenarios
+
+Set one with `pnpm mock:tick scenario <name>` or `POST /__mock/scenario {"name": "<name>"}`. `none` clears it.
+
+| Scenario         | REST                                                               | GraphQL                                                        |
+| ---------------- | ------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `none`           | Normal responses                                                   | Normal responses                                               |
+| `rate-limited`   | `403` with `retry-after: 120` and `x-ratelimit-remaining: 0`       | `200` with a `RATE_LIMITED` error and `rateLimit.remaining: 0` |
+| `server-error`   | `500`                                                              | `500`                                                          |
+| `empty`          | `GET /notifications` returns an empty list                         | Normal responses                                               |
+| `slow`           | 3 second delay on every call                                       | 3 second delay on every call                                   |
+| `auth-revoked`   | `401` Bad credentials                                              | `401` Bad credentials                                          |
+| `action-failure` | Thread writes (`PATCH`, `DELETE`, `PUT subscription`) return `422` | Normal responses                                               |
+| `forbidden-repo` | Normal responses                                                   | `FORBIDDEN` error for operations on the first private repo     |
+
+### Ticks
+
+`POST /__mock/tick {"kind": "<kind>", "account": "<account>"}` changes one account's inbox so its next poll sees new activity. Leave `account` out to tick `mainuser` and `otheruser`, each with its own change. A `409` stops the run, so accounts earlier in the order keep their change. Every tick sets `unread: true`, gives the thread an `updated_at` later than every other thread, and changes the `ETag`. A thread marked done reappears when a tick updates it.
+
+| Kind                      | Effect                                                                                                                   |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `new`                     | Opens an issue in a watched repository (reason `subscribed`), with its post as the only entry                            |
+| `new-pr`                  | Opens a pull request in a watched repository (reason `subscribed`), with its description as the only entry               |
+| `mention`                 | Adds a comment mentioning the account's login to the oldest `mention` thread, or adds a thread                           |
+| `team-mention`            | Adds a comment mentioning a team (`@mock-org/frontend` and others) to the oldest `team_mention` thread, or adds a thread |
+| `comment-without-mention` | Adds a comment with no mention to a mention thread (`409` when none exists)                                              |
+| `approval`                | Adds a workflow run thread with reason `approval_requested`                                                              |
+
+`mention` mentions the ticked account's own login (such as `@mainuser`). The response is `{ "kind": "...", "threads": { "<account>": "<threadId>" } }`, with one entry per ticked account.
+
+### Control routes
+
+Control routes ignore scenarios and need no token. Scenarios, offline, `oauth-lifetime`, and `oauth-expire` describe the whole server, so they apply to every account.
+
+| Route                         | Body                                     | Effect                                                                                                                                                             |
+| ----------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /__mock/scenario`       | `{ "name": "..." }`                      | Sets the scenario. `400` for an unknown name.                                                                                                                      |
+| `POST /__mock/tick`           | `{ "kind": "...", "account": "..." }`    | Applies a tick to the named account, or to `mainuser` and `otheruser` without one. `400` for an unknown kind or account.                                           |
+| `POST /__mock/device-flow`    | `{ "outcome": "...", "account": "..." }` | Sets the device sign-in outcome and the account it signs in (below). `400` for an unknown outcome, or an account that is missing or unknown where one is required. |
+| `POST /__mock/oauth-lifetime` | `{ "seconds": n }`                       | Sets the lifetime of OAuth access tokens issued from now on                                                                                                        |
+| `POST /__mock/oauth-expire`   | none                                     | Expires every issued OAuth access token (`401` until refreshed)                                                                                                    |
+| `POST /__mock/reset`          | none                                     | Regenerates every inbox, clears done threads, the scenario, and the device outcome                                                                                 |
+
+### Device sign-in (OAuth)
+
+The API listener serves `POST /login/device/code` and `POST /login/oauth/access_token`, the endpoints behind "Sign in with GitHub". Only the client id `mock-client-id` works. Any other gets `incorrect_client_credentials`, as on GitHub. The code is `MOCK-0000` and the poll interval is 1 second, so a mock sign-in does not drag.
+
+Set the outcome of codes issued from then on with `pnpm mock:tick device-flow <outcome> [account]` or `POST /__mock/device-flow {"outcome": "<outcome>", "account": "<account>"}`. An outcome that signs an account in (`approve`, `pending-then-approve`, `slow-down`) needs the account (`mainuser`, `otheruser`, or `emptyuser`), and the command fails with `400` without one. The other outcomes take no account. A reset restores the default.
+
+To sign in as an account in the app: click "Sign in with GitHub", and while the code screen waits, run `pnpm mock:tick device-flow approve otheruser` (or `mainuser`). The waiting code follows the new outcome, and the app signs in as that account.
+
+| Outcome                | Polling result                                                                                                                                                   |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pending-then-approve` | `authorization_pending` on the first poll, then approved                                                                                                         |
+| `approve`              | Approved on the first poll                                                                                                                                       |
+| `slow-down`            | `slow_down` with a 6 second interval on the first poll, then approved                                                                                            |
+| `hold`                 | `authorization_pending` on every poll, so the code screen stays up. The default. A waiting code follows the next outcome you set, for example `approve mainuser` |
+| `deny`                 | `access_denied`                                                                                                                                                  |
+| `expire`               | `expired_token`                                                                                                                                                  |
+| `disabled`             | The code request answers `device_flow_disabled`                                                                                                                  |
+| `network`              | The code request answers `503`                                                                                                                                   |
+| `other`                | The code request answers an error the app does not know                                                                                                          |
+
+An approved poll returns a new pair `gho_<n>_<account>` / `ghr_<n>_<account>` for the account the outcome names, with scope `notifications,read:org,repo`, `expires_in` equal to the configured lifetime (default 28800), and `refresh_token_expires_in` 15897600. A code is spent once approved, denied, or expired.
+
+### Token refresh (OAuth)
+
+`POST /login/oauth/access_token` with `grant_type=refresh_token` issues a new pair for the same account and kills both old tokens. Reusing an old refresh token returns `{"error": "bad_refresh_token"}`. An issued access token past its lifetime gets `401` on REST and GraphQL. A `gho_*` token the mock never issued (such as `gho_mainuser`) is accepted with no expiry.
+
+- `pnpm mock:tick oauth-lifetime <seconds>` sets the lifetime of tokens issued from then on. Under 300 seconds, every unit of work refreshes first.
+- `pnpm mock:tick oauth-expire` expires every issued access token now, to exercise the `401` refresh path.
+- A reset restores the default lifetime and keeps issued tokens, so a signed-in app stays signed in.
+
+### Mock tokens
+
+Send any of these as `Authorization: Bearer <token>`. Every token names its account in its last `_` segment (`mainuser`, `otheruser`, or `emptyuser`), and every request answers for that account: `/user`, notifications, threads, teams, and GraphQL. A token with a known prefix (`ghp_`, `github_pat_`, `gho_`) but no account segment (`ghp_nobody`, `ghp_mainuser_x`) gets `401`, like a token with any other prefix and like `ghp_invalid`. Tokens issued by the device flow follow the same rule (`gho_3_otheruser`).
+
+| Token                        | Behavior                                                               |
+| ---------------------------- | ---------------------------------------------------------------------- |
+| `ghp_<account>`              | All scopes (`notifications, read:org, repo`) and an expiry 60 days out |
+| `ghp_no_expiry_<account>`    | All scopes and no expiry header                                        |
+| `ghp_missing_repo_<account>` | Scopes without `repo`, expiry 60 days out                              |
+| `ghp_extra_scopes_<account>` | All scopes plus `user` and `workflow`, expiry 60 days out              |
+| `ghp_expiring_<account>`     | All scopes and an expiry 3 days out                                    |
+| `github_pat_<account>`       | Fine-grained shape: no `x-oauth-scopes` header, expiry 60 days out     |
+| `gho_<account>`              | OAuth-shaped token the mock never issued: all scopes, never expires    |
+| `ghp_invalid`                | `401` on every endpoint (it names no account)                          |
+
+Other `ghp_*` and `github_pat_*` values that end in an account behave like `ghp_<account>` and `github_pat_<account>`, and other `gho_*` values like `gho_<account>`. So the full set is, for example, `ghp_mainuser`, `ghp_otheruser`, `ghp_no_expiry_mainuser`, and `ghp_no_expiry_otheruser`.
+
+### Conditional requests
+
+`GET /notifications` returns a strong `ETag` (a quoted hash of the account's inbox version and the request path and query). A request whose `If-None-Match` matches gets `304` with an empty body. `If-Modified-Since` is ignored and always gets `200`, as on GitHub. Any mutation (a tick, `PATCH`, `DELETE`, `DeleteRef`) changes the `ETag` of the account it touched and leaves the other accounts' `ETag`s alone. A scenario change or a reset changes them all.
+
+### Agent access in mock mode
+
+Mock mode for development reads the signed-in mock account's database: the `active-account-mock` pointer names the account, and the server opens `accounts-mock/<id>/gitthreads.sqlite3` in the app data directory. Sign in to the mock app first. It needs a debug binary (`pnpm dev:mock` or `cargo build --manifest-path src-tauri/Cargo.toml` builds `src-tauri/target/debug/GitThreads`) and `GITTHREADS_MOCK=1`; release builds ignore the variable:
+
+```bash
+claude mcp add --env GITTHREADS_MOCK=1 --transport stdio gitthreads-mock -- "$PWD/src-tauri/target/debug/GitThreads" --mcp
+```
+
+Run that from `projects/gitthreads/` so `$PWD` expands to the absolute path. Tool errors: not signed in (no active account, or no account data), data older than the server (GitThreads was updated; restart GitThreads), data newer than the server (restart the MCP server in the MCP client), and thread not found. Tools and result shapes: `docs/architecture.md`, "Agent access".

@@ -1,0 +1,47 @@
+query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $after: String) {
+  rateLimit {
+    cost
+    remaining
+  }
+  repository(owner: $owner, name: $name) {
+    discussion(number: $number) {
+      title
+      number
+      url
+      bodyHTML
+      createdAt
+      closed
+      author {
+        login
+        avatarUrl
+      }
+      comments(first: 100, after: $after) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          id
+          bodyHTML
+          createdAt
+          author {
+            login
+            avatarUrl
+          }
+          replies(first: 50) {
+            totalCount
+            nodes {
+              id
+              bodyHTML
+              createdAt
+              author {
+                login
+                avatarUrl
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

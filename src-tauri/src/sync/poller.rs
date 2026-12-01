@@ -1,0 +1,3020 @@
+use std::collections::HashSet;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use reqwest::StatusCode;
+use reqwest::header::{ETAG, HeaderMap};
+use rusqlite::Connection;
+use tauri::async_runtime::{JoinHandle, RwLock};
+use tauri::{AppHandle, Emitter};
+use tokio::sync::{Notify, mpsc};
+use tokio::time::Instant;
+
+use super::activity_check::{CHECK_VERSION, CheckError, run_checks};
+use super::apply::{PageOutcome, SyncContext, apply_page, finish_reconcile};
+use crate::actions::RecentlyDone;
+use crate::alerts::{self, AlertItem, AlertRules};
+use crate::auth::refresh::{Auth, AuthError, fresh_access_token, refresh_after_unauthorized};
+use crate::auth::token::token_expires_at;
+use crate::classify::attention;
+use crate::commands::session::SESSION_CHANGED_EVENT;
+use crate::db::account::{self, PollState, poll_state};
+use crate::db::alert_rules;
+use crate::db::attention_events::{self, AttentionEventKey};
+use crate::db::threads::{self, AlertRow};
+use crate::dto::{InboxChangeSource, InboxChanged, Session, SessionStatus, SyncState, SyncStatus};
+use crate::github::limits::RequestError;
+use crate::github::notification::Notification;
+use crate::github::rest::RestResponse;
+use crate::github::teams::fetch_team_handles;
+use crate::github::{GitHubClient, next_link};
+use crate::state::{ClosableDb, lock_db};
+
+pub const INBOX_CHANGED_EVENT: &str = "inbox-changed";
+pub const SYNC_STATUS_EVENT: &str = "sync-status";
+
+const FIRST_PAGE: &str = "/notifications?all=true&per_page=50";
+const USER_PATH: &str = "/user";
+const POLL_INTERVAL_HEADER: &str = "x-poll-interval";
+const MIN_POLL_INTERVAL_SECS: u64 = 60;
+const OFFLINE_RETRY: Duration = Duration::from_secs(30);
+const RATE_LIMIT_BASE_BACKOFF_SECS: i64 = 60;
+const RATE_LIMIT_MAX_BACKOFF_SECS: i64 = 3600;
+const MAX_PAGES: usize = 200;
+const WALK_INTERVAL_SECS: i64 = 3600;
+const COMMAND_BUFFER: usize = 8;
+
+/// Where the poller reports to: Tauri events in the app, a recorder in tests.
+pub trait SyncEvents: Send + Sync {
+    fn inbox_changed(&self, new_thread_ids: &[String], source: InboxChangeSource);
+    fn sync_status(&self, status: &SyncStatus);
+    fn session_changed(&self, session: &Session);
+    fn alerts(&self, items: &[AlertItem], account_id: i64);
+    fn badge(&self, unread: i64);
+}
+
+pub type SleepFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// The wait between ticks, injectable so tests control time without a paused clock.
+pub trait Sleeper: Send + Sync {
+    fn sleep(&self, duration: Duration) -> SleepFuture;
+}
+
+pub struct TokioSleeper;
+
+impl Sleeper for TokioSleeper {
+    fn sleep(&self, duration: Duration) -> SleepFuture {
+        Box::pin(tokio::time::sleep(duration))
+    }
+}
+
+pub struct TauriEvents {
+    app: AppHandle,
+}
+
+impl TauriEvents {
+    pub fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
+}
+
+impl SyncEvents for TauriEvents {
+    fn inbox_changed(&self, new_thread_ids: &[String], source: InboxChangeSource) {
+        #[cfg(debug_assertions)]
+        eprintln!("gitthreads: inbox-changed ({} new)", new_thread_ids.len());
+        let _ = self.app.emit(
+            INBOX_CHANGED_EVENT,
+            InboxChanged::from_sync(new_thread_ids, source),
+        );
+    }
+
+    fn sync_status(&self, status: &SyncStatus) {
+        let _ = self.app.emit(SYNC_STATUS_EVENT, status);
+    }
+
+    fn session_changed(&self, session: &Session) {
+        let _ = self.app.emit(SESSION_CHANGED_EVENT, session);
+    }
+
+    fn alerts(&self, items: &[AlertItem], account_id: i64) {
+        alerts::raise(&self.app, items, account_id);
+    }
+
+    fn badge(&self, unread: i64) {
+        alerts::update_badge(&self.app, unread);
+    }
+}
+
+/// Everything the loop reads or writes. The token comes from `auth` at the start of each unit of work.
+#[derive(Clone)]
+pub struct SyncShared {
+    pub github: GitHubClient,
+    pub auth: Arc<Auth>,
+    pub db: Arc<ClosableDb>,
+    pub session: Arc<RwLock<Session>>,
+    pub recently_done: Arc<RecentlyDone>,
+    pub status: Arc<Mutex<SyncStatus>>,
+    pub events: Arc<dyn SyncEvents>,
+    pub sleeper: Arc<dyn Sleeper>,
+    /// Wakes the action queue worker after each successful unit of work, so actions held while
+    /// offline or after a failed request go out once GitHub answers again.
+    pub action_wake: Arc<Notify>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncCommand {
+    RefreshNow,
+    CheckNow,
+    Stop,
+}
+
+pub struct SyncHandle {
+    commands: mpsc::Sender<SyncCommand>,
+    stopped: Arc<AtomicBool>,
+    task: JoinHandle<()>,
+}
+
+impl SyncHandle {
+    pub fn start(shared: SyncShared) -> Self {
+        let (commands, receiver) = mpsc::channel(COMMAND_BUFFER);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let task = tauri::async_runtime::spawn(run(shared, receiver, Arc::clone(&stopped)));
+        Self {
+            commands,
+            stopped,
+            task,
+        }
+    }
+
+    /// A full or closed channel drops the command: a queued command already covers it, or the loop ended.
+    pub fn send(&self, command: SyncCommand) {
+        let _ = self.commands.try_send(command);
+    }
+
+    /// The flag stops writes at once, even before the task reaches its next await.
+    pub fn stop(self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        let _ = self.commands.try_send(SyncCommand::Stop);
+        self.task.abort();
+    }
+}
+
+/// The status to show before the poller has run: idle, with the stored last success time.
+pub fn stored_status(conn: &Connection) -> SyncStatus {
+    let last_success_at = account::get(conn)
+        .ok()
+        .flatten()
+        .and_then(|_| poll_state::get(conn).ok())
+        .and_then(|state| state.last_success_at);
+    SyncStatus::idle(last_success_at)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Work {
+    Launch,
+    Reconcile,
+    Poll,
+    /// A Refresh press between full walks: a poll that shows the syncing state while it runs.
+    RefreshCheck,
+}
+
+/// A full walk is due when none has started yet, when the last one started an hour ago or more,
+/// or when the clock moved back past it. Timing from the start keeps a walk that fails partway
+/// from repeating every poll.
+fn walk_due(walk_started_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    let window = chrono::Duration::seconds(WALK_INTERVAL_SECS);
+    !matches!(
+        walk_started_at.map(|at| now - at),
+        Some(elapsed) if elapsed >= chrono::Duration::zero() && elapsed < window
+    )
+}
+
+/// The next unit: `work` (a poll after success, the failed unit on a retry), turned into a walk
+/// when one is due. Launch retries as itself, and a failed walk waits for the next due time.
+fn scheduled_work(work: Work, walk_started_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Work {
+    match work {
+        Work::Launch => Work::Launch,
+        _ if walk_due(walk_started_at, now) => Work::Reconcile,
+        Work::Reconcile => Work::Poll,
+        other => other,
+    }
+}
+
+/// What a Refresh press turns the next unit of work into: a walk when one is due, otherwise a
+/// refresh check. Launch and a pending walk stay as they are.
+fn refresh_work(work: Work, walk_started_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Work {
+    match work {
+        Work::Poll | Work::RefreshCheck if !walk_due(walk_started_at, now) => Work::RefreshCheck,
+        Work::Poll | Work::RefreshCheck => Work::Reconcile,
+        _ => work,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Failure {
+    Offline,
+    RateLimited(DateTime<Utc>),
+    Unauthorized,
+    Other,
+    Stopped,
+}
+
+impl From<RequestError> for Failure {
+    fn from(error: RequestError) -> Self {
+        match error {
+            RequestError::Offline => Failure::Offline,
+            RequestError::RateLimited { resume_at } => Failure::RateLimited(resume_at),
+            RequestError::Unauthorized => Failure::Unauthorized,
+            _ => Failure::Other,
+        }
+    }
+}
+
+/// A refused refresh is a `401`: the session shows the sign-in screen and the loop stops. A refresh
+/// that could not reach GitHub retries like any other offline tick.
+impl From<AuthError> for Failure {
+    fn from(error: AuthError) -> Self {
+        match error {
+            AuthError::SignedOut => Failure::Stopped,
+            AuthError::Rejected => Failure::Unauthorized,
+            AuthError::Network => Failure::Offline,
+            AuthError::Storage(_) => Failure::Other,
+        }
+    }
+}
+
+impl From<rusqlite::Error> for Failure {
+    fn from(_: rusqlite::Error) -> Self {
+        Failure::Other
+    }
+}
+
+enum Next {
+    Continue(Duration),
+    Retry(Duration),
+    Stop,
+}
+
+#[derive(Debug, Default)]
+struct Changes {
+    new_ids: Vec<String>,
+    changed: bool,
+}
+
+impl Changes {
+    fn record(&mut self, outcome: &PageOutcome) {
+        for id in &outcome.new_ids {
+            if !self.new_ids.contains(id) {
+                self.new_ids.push(id.clone());
+            }
+        }
+        self.changed |= !outcome.changed_ids.is_empty();
+    }
+
+    fn mark_changed(&mut self) {
+        self.changed = true;
+    }
+
+    fn is_empty(&self) -> bool {
+        !self.changed && self.new_ids.is_empty()
+    }
+}
+
+fn now_rfc3339() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+fn format_time(time: DateTime<Utc>) -> String {
+    time.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+fn later(current: Option<String>, candidate: Option<String>) -> Option<String> {
+    match (current, candidate) {
+        (Some(current), Some(candidate)) if attention::is_after(&candidate, &current) => {
+            Some(candidate)
+        }
+        (current, candidate) => current.or(candidate),
+    }
+}
+
+fn etag(headers: &HeaderMap) -> Option<String> {
+    headers.get(ETAG)?.to_str().ok().map(str::to_owned)
+}
+
+fn poll_interval(headers: &HeaderMap) -> Option<i64> {
+    headers
+        .get(POLL_INTERVAL_HEADER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+fn duration_until(time: DateTime<Utc>) -> Duration {
+    (time - Utc::now()).to_std().unwrap_or(Duration::ZERO)
+}
+
+fn is_not_modified(response: &RestResponse) -> bool {
+    response.status == StatusCode::NOT_MODIFIED.as_u16()
+}
+
+fn parse_page(response: &RestResponse) -> Result<Vec<Notification>, Failure> {
+    Ok(response.json()?)
+}
+
+/// What a tick compares against: taken before its work starts and kept until a tick succeeds, so
+/// changes made by a failed tick still count when the next one settles.
+struct TickBaseline {
+    threads: Vec<AlertRow>,
+    events: Vec<AttentionEventKey>,
+    last_success_at: Option<String>,
+    first_sync_done: bool,
+}
+
+struct Syncer {
+    shared: SyncShared,
+    stopped: Arc<AtomicBool>,
+    status: SyncStatus,
+    last_success_at: Option<String>,
+    walk_started_at: Option<DateTime<Utc>>,
+    poll_interval_secs: i64,
+    resume_at: Option<DateTime<Utc>>,
+    rate_limit_streak: u32,
+    changes: Changes,
+    baseline: Option<TickBaseline>,
+    /// True from a Refresh press until the unit of work it started settles.
+    refresh_requested: bool,
+    /// When the unit of work in progress, or the last one, began.
+    tick_started: Instant,
+}
+
+impl Syncer {
+    fn new(shared: SyncShared, stopped: Arc<AtomicBool>) -> Self {
+        let stored = {
+            let db = lock_db(&shared.db);
+            db.as_ref().and_then(|conn| {
+                account::get(conn).ok().flatten()?;
+                poll_state::get(conn).ok()
+            })
+        }
+        .unwrap_or_default();
+        Self {
+            status: SyncStatus::idle(stored.last_success_at.clone()),
+            last_success_at: stored.last_success_at,
+            walk_started_at: None,
+            poll_interval_secs: stored.poll_interval_secs,
+            shared,
+            stopped,
+            resume_at: None,
+            rate_limit_streak: 0,
+            changes: Changes::default(),
+            baseline: None,
+            refresh_requested: false,
+            tick_started: Instant::now(),
+        }
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
+    /// Runs `f` under the DB lock. A stopped poller or a closed DB (signed out) never writes.
+    fn with_db<T>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> rusqlite::Result<T>,
+    ) -> Result<T, Failure> {
+        let mut db = lock_db(&self.shared.db);
+        if self.is_stopped() {
+            return Err(Failure::Stopped);
+        }
+        let Some(conn) = db.as_mut() else {
+            return Err(Failure::Stopped);
+        };
+        Ok(f(conn)?)
+    }
+
+    async fn token(&self) -> Result<String, Failure> {
+        Ok(fresh_access_token(&self.shared.auth).await?)
+    }
+
+    /// Stops the run when no account row is saved.
+    fn require_account(&self) -> Result<(), Failure> {
+        self.with_db(|conn| Ok(account::get(conn)?.is_some()))?
+            .then_some(())
+            .ok_or(Failure::Stopped)
+    }
+
+    fn context(&self) -> Result<SyncContext, Failure> {
+        self.with_db(|conn| {
+            let Some(row) = account::get(conn)? else {
+                return Ok(None);
+            };
+            let teams = account::teams(conn)?;
+            Ok(Some(SyncContext::new(
+                &row.account.login,
+                &teams,
+                HashSet::new(),
+            )))
+        })?
+        .ok_or(Failure::Stopped)
+    }
+
+    fn apply(
+        &mut self,
+        ctx: &mut SyncContext,
+        page: &[Notification],
+        high_water: Option<&str>,
+    ) -> Result<PageOutcome, Failure> {
+        let recently_done = Arc::clone(&self.shared.recently_done);
+        let outcome = self.with_db(|conn| {
+            ctx.read_pending_done(conn, &recently_done)?;
+            let tx = conn.transaction()?;
+            let outcome = apply_page(&tx, ctx, page, high_water)?;
+            tx.commit()?;
+            Ok(outcome)
+        })?;
+        self.changes.record(&outcome);
+        Ok(outcome)
+    }
+
+    fn save_poll_state(&mut self, state: &PollState) -> Result<(), Failure> {
+        self.with_db(|conn| poll_state::put(conn, state))?;
+        self.poll_interval_secs = state.poll_interval_secs;
+        self.last_success_at.clone_from(&state.last_success_at);
+        Ok(())
+    }
+
+    async fn fetch(
+        &self,
+        target: &str,
+        token: &str,
+        if_none_match: Option<&str>,
+    ) -> Result<RestResponse, Failure> {
+        Ok(self
+            .shared
+            .github
+            .rest_get(target, token, if_none_match)
+            .await?)
+    }
+
+    fn capture_baseline(&mut self) -> Result<(), Failure> {
+        if self.baseline.is_some() {
+            return Ok(());
+        }
+        let last_success_at = self.last_success_at.clone();
+        self.baseline = self.with_db(|conn| {
+            let Some(row) = account::get(conn)? else {
+                return Ok(None);
+            };
+            let threads = threads::alert_rows(conn)?;
+            let events = attention_events::alert_keys(conn)?;
+            Ok(Some(TickBaseline {
+                threads,
+                events,
+                last_success_at,
+                first_sync_done: row.first_sync_done,
+            }))
+        })?;
+        Ok(())
+    }
+
+    /// Alerts for items that became Need attention during this tick. The first sync after sign-in
+    /// raises none and marks itself done.
+    fn announce_attention(&mut self) {
+        let Some(baseline) = self.baseline.take() else {
+            return;
+        };
+        let alerts = self.with_db(|conn| {
+            let Some(row) = account::get(conn)? else {
+                return Ok(None);
+            };
+            if !baseline.first_sync_done {
+                account::set_first_sync_done(conn)?;
+                return Ok(None);
+            }
+            let after = threads::alert_rows(conn)?;
+            let after_events = attention_events::alert_keys(conn)?;
+            let rules = AlertRules::from_rows(&alert_rules::list(conn)?);
+            let items = alerts::new_alert_items(
+                &baseline.threads,
+                &after,
+                &baseline.events,
+                &after_events,
+                baseline.last_success_at.as_deref(),
+                &rules,
+                &row.account.login,
+            );
+            Ok(Some((row.account.id, items)))
+        });
+        if let Ok(Some((account_id, items))) = alerts
+            && !items.is_empty()
+        {
+            self.shared.events.alerts(&items, account_id);
+        }
+    }
+
+    fn update_badge(&self) {
+        let unread = self.with_db(|conn| {
+            if account::get(conn)?.is_none() {
+                return Ok(0);
+            }
+            threads::unread_item_count(conn)
+        });
+        if let Ok(unread) = unread {
+            self.shared.events.badge(unread);
+        }
+    }
+
+    /// One unit of work with one token. A `401` refreshes an OAuth token once and runs the unit once
+    /// more with the new token; a second `401` ends it. Page applies are upserts, so a repeat is safe.
+    async fn run_work(&mut self, work: Work) -> Result<(), Failure> {
+        self.tick_started = Instant::now();
+        self.capture_baseline()?;
+        let token = self.token().await?;
+        let result = self.run_with_token(work, &token).await;
+        if result != Err(Failure::Unauthorized) {
+            return result;
+        }
+        match refresh_after_unauthorized(&self.shared.auth, &token).await {
+            Ok(Some(fresh)) => self.run_with_token(work, &fresh).await,
+            Ok(None) => result,
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    async fn run_with_token(&mut self, work: Work, token: &str) -> Result<(), Failure> {
+        match work {
+            Work::Launch => self.launch(token).await?,
+            Work::Reconcile => self.reconcile(token).await?,
+            Work::Poll => self.poll(token).await?,
+            Work::RefreshCheck => {
+                self.set_status(SyncState::Syncing);
+                self.poll(token).await?;
+            }
+        }
+        self.check_activity(token).await
+    }
+
+    /// Drains the activity-check queue until the poll interval after the tick's start is over.
+    /// Changes stored before a failure still count.
+    async fn check_activity(&mut self, token: &str) -> Result<(), Failure> {
+        let ctx = self.context()?;
+        let run = run_checks(
+            &self.shared.github,
+            token,
+            &self.shared.db,
+            &self.stopped,
+            &ctx,
+            self.tick_started + self.poll_wait(),
+        )
+        .await;
+        if run.changed {
+            self.changes.mark_changed();
+        }
+        match run.error {
+            None => Ok(()),
+            Some(CheckError::Request(error)) => Err(error.into()),
+            Some(CheckError::Store(_)) => Err(Failure::Other),
+            Some(CheckError::Stopped) => Err(Failure::Stopped),
+        }
+    }
+
+    /// Classification depends on the team handles, so every live thread is checked again.
+    fn requeue_activity_checks(&self) -> Result<(), Failure> {
+        self.require_account()?;
+        self.with_db(|conn| threads::requeue_all(conn))?;
+        Ok(())
+    }
+
+    /// Local only, so an offline launch still runs it. When the active account's derived thread data
+    /// was built by an older `CHECK_VERSION`, every live thread is checked again and the stored
+    /// conversations are dropped.
+    fn rebuild_outdated_data(&self) -> Result<(), Failure> {
+        self.with_db(|conn| {
+            let Some(row) = account::get(conn)? else {
+                return Ok(());
+            };
+            if row.check_version < CHECK_VERSION {
+                account::reset_derived_data(conn, CHECK_VERSION)?;
+            }
+            Ok(())
+        })
+    }
+
+    async fn launch(&mut self, token: &str) -> Result<(), Failure> {
+        self.set_status(SyncState::Syncing);
+        self.rebuild_outdated_data()?;
+        self.check_user(token).await?;
+        if self.refresh_teams(token).await? {
+            self.requeue_activity_checks()?;
+        }
+        self.reconcile(token).await
+    }
+
+    /// `GET /user`: a `401` surfaces as `Unauthorized`; a new expiry value is stored and announced.
+    async fn check_user(&self, token: &str) -> Result<(), Failure> {
+        let response = self.fetch(USER_PATH, token, None).await?;
+        let expires_at = token_expires_at(&response.headers);
+        let changed = self.with_db(|conn| {
+            let Some(row) = account::get(conn)? else {
+                return Ok(false);
+            };
+            if row.token_expires_at == expires_at {
+                return Ok(false);
+            }
+            account::set_token_expires_at(conn, expires_at.as_deref())?;
+            Ok(true)
+        })?;
+        if !changed {
+            return Ok(());
+        }
+        let mut session = self.shared.session.write().await;
+        if self.is_stopped() {
+            return Err(Failure::Stopped);
+        }
+        if session.status != SessionStatus::SignedIn {
+            return Ok(());
+        }
+        session.token_expires_at = expires_at;
+        let updated = session.clone();
+        drop(session);
+        self.shared.events.session_changed(&updated);
+        Ok(())
+    }
+
+    /// Returns whether the stored team handles changed. A failure other than auth, offline, or a rate
+    /// limit keeps the stored teams.
+    async fn refresh_teams(&self, token: &str) -> Result<bool, Failure> {
+        let fetched = match fetch_team_handles(&self.shared.github, token).await {
+            Ok(fetched) => fetched,
+            Err(error) => {
+                return match Failure::from(error) {
+                    Failure::Other => Ok(false),
+                    failure => Err(failure),
+                };
+            }
+        };
+        self.with_db(|conn| {
+            if account::get(conn)?.is_none() {
+                return Ok(false);
+            }
+            let stored = account::teams(conn)?;
+            let stored_set: HashSet<&str> = stored.iter().map(String::as_str).collect();
+            let fetched_set: HashSet<&str> = fetched.iter().map(String::as_str).collect();
+            if stored_set == fetched_set {
+                return Ok(false);
+            }
+            account::set_teams(conn, &fetched)?;
+            Ok(true)
+        })
+    }
+
+    /// Walks every page, rechecks page 1, then applies the Done-elsewhere rule only when the walk
+    /// reached the last page. Any request error aborts before the rule runs.
+    async fn reconcile(&mut self, token: &str) -> Result<(), Failure> {
+        self.set_status(SyncState::Syncing);
+        self.walk_started_at = Some(Utc::now());
+        let mut ctx = self.context()?;
+        let previous = self.with_db(|conn| poll_state::get(conn))?;
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut high_water = None;
+
+        let mut response = self.fetch(FIRST_PAGE, token, None).await?;
+        let walk_etag = etag(&response.headers);
+        let mut interval = poll_interval(&response.headers);
+        let mut pages = 0;
+        let complete = loop {
+            let page = parse_page(&response)?;
+            seen.extend(page.iter().map(|n| n.id.clone()));
+            let outcome = self.apply(&mut ctx, &page, None)?;
+            high_water = later(high_water, outcome.max_updated_at);
+            pages += 1;
+            match next_link(&response.headers) {
+                None => break true,
+                Some(_) if pages >= MAX_PAGES => break false,
+                Some(next) => response = self.fetch(&next, token, None).await?,
+            }
+        };
+
+        let recheck = self.fetch(FIRST_PAGE, token, walk_etag.as_deref()).await?;
+        interval = poll_interval(&recheck.headers).or(interval);
+        let mut stored_etag = walk_etag;
+        if !is_not_modified(&recheck) {
+            let page = parse_page(&recheck)?;
+            seen.extend(page.iter().map(|n| n.id.clone()));
+            let outcome = self.apply(&mut ctx, &page, None)?;
+            high_water = later(high_water, outcome.max_updated_at);
+            stored_etag = etag(&recheck.headers);
+        }
+
+        if complete {
+            let recently_done = Arc::clone(&self.shared.recently_done);
+            let done = self.with_db(|conn| {
+                ctx.read_pending_done(conn, &recently_done)?;
+                let tx = conn.transaction()?;
+                let done = finish_reconcile(&tx, &ctx, &seen)?;
+                tx.commit()?;
+                Ok(done)
+            })?;
+            if !done.is_empty() {
+                self.changes.mark_changed();
+            }
+        }
+
+        let state = PollState {
+            etag: stored_etag,
+            poll_interval_secs: interval.unwrap_or(previous.poll_interval_secs),
+            high_water_updated_at: high_water.or(previous.high_water_updated_at),
+            last_success_at: Some(now_rfc3339()),
+        };
+        self.save_poll_state(&state)?;
+        Ok(())
+    }
+
+    /// One conditional request for page 1; later pages only while every item is newer than the
+    /// high-water mark.
+    async fn poll(&mut self, token: &str) -> Result<(), Failure> {
+        self.require_account()?;
+        let previous = self.with_db(|conn| poll_state::get(conn))?;
+        let first = self
+            .fetch(FIRST_PAGE, token, previous.etag.as_deref())
+            .await?;
+        let mut state = PollState {
+            poll_interval_secs: poll_interval(&first.headers)
+                .unwrap_or(previous.poll_interval_secs),
+            last_success_at: Some(now_rfc3339()),
+            ..previous.clone()
+        };
+        if !is_not_modified(&first) {
+            let mut ctx = self.context()?;
+            let known = previous.high_water_updated_at.as_deref();
+            state.etag = etag(&first.headers);
+            let mut high_water = previous.high_water_updated_at.clone();
+            let mut response = first;
+            let mut pages = 0;
+            loop {
+                let page = parse_page(&response)?;
+                let outcome = self.apply(&mut ctx, &page, known)?;
+                high_water = later(high_water, outcome.max_updated_at.clone());
+                pages += 1;
+                let next = next_link(&response.headers)
+                    .filter(|_| outcome.all_newer_than_high_water && pages < MAX_PAGES);
+                let Some(next) = next else { break };
+                response = self.fetch(&next, token, None).await?;
+            }
+            state.high_water_updated_at = high_water;
+        }
+        self.save_poll_state(&state)
+    }
+
+    fn poll_wait(&self) -> Duration {
+        let secs = u64::try_from(self.poll_interval_secs).unwrap_or(0);
+        Duration::from_secs(secs.max(MIN_POLL_INTERVAL_SECS))
+    }
+
+    /// The first rate limit in a row resumes exactly when GitHub said; repeats double a floor from 60 s.
+    fn backoff(&mut self, resume_at: DateTime<Utc>) -> DateTime<Utc> {
+        self.rate_limit_streak += 1;
+        if self.rate_limit_streak == 1 {
+            return resume_at;
+        }
+        let doublings = (self.rate_limit_streak - 1).min(6);
+        let floor = (RATE_LIMIT_BASE_BACKOFF_SECS << doublings).min(RATE_LIMIT_MAX_BACKOFF_SECS);
+        resume_at.max(Utc::now() + chrono::Duration::seconds(floor))
+    }
+
+    fn rate_limit_remaining(&self) -> Option<Duration> {
+        self.resume_at.map(duration_until)
+    }
+
+    fn build_status(&self, state: SyncState) -> SyncStatus {
+        SyncStatus {
+            last_updated_at: self.last_success_at.clone(),
+            state,
+        }
+    }
+
+    fn publish(&mut self, status: SyncStatus) {
+        *self
+            .shared
+            .status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = status.clone();
+        self.shared.events.sync_status(&status);
+        self.status = status;
+    }
+
+    /// Emits only on a transition.
+    fn set_status(&mut self, state: SyncState) {
+        let status = self.build_status(state);
+        if status != self.status {
+            self.publish(status);
+        }
+    }
+
+    fn flush_changes(&mut self) {
+        let changes = std::mem::take(&mut self.changes);
+        if !changes.is_empty() {
+            // The baseline is taken when the tick's work starts and kept until its alerts are raised, so
+            // it is present whenever the tick has changes to flush.
+            let first_sync = self
+                .baseline
+                .as_ref()
+                .is_some_and(|baseline| !baseline.first_sync_done);
+            let source = if first_sync {
+                InboxChangeSource::FirstSync
+            } else if self.refresh_requested {
+                InboxChangeSource::Refresh
+            } else {
+                InboxChangeSource::Sync
+            };
+            self.shared.events.inbox_changed(&changes.new_ids, source);
+            self.update_badge();
+        }
+    }
+
+    async fn invalidate_session(&self) {
+        let mut session = self.shared.session.write().await;
+        if self.is_stopped() || session.status != SessionStatus::SignedIn {
+            return;
+        }
+        session.status = SessionStatus::TokenInvalid;
+        let invalid = session.clone();
+        drop(session);
+        self.shared.events.session_changed(&invalid);
+    }
+
+    /// Reports the result of one unit of work and picks the next wait. Rows written before a failure
+    /// are still announced.
+    async fn settle(&mut self, result: Result<(), Failure>) -> Next {
+        match result {
+            Ok(()) => {
+                self.rate_limit_streak = 0;
+                self.resume_at = None;
+                self.flush_changes();
+                let status = self.build_status(SyncState::Idle);
+                self.publish(status);
+                self.announce_attention();
+                self.shared.action_wake.notify_one();
+                // The poll interval counts from the tick's start, so a long check run shortens the wait.
+                Next::Continue(self.poll_wait().saturating_sub(self.tick_started.elapsed()))
+            }
+            Err(Failure::Offline) => {
+                self.flush_changes();
+                self.set_status(SyncState::Offline);
+                Next::Retry(OFFLINE_RETRY)
+            }
+            Err(Failure::RateLimited(resume_at)) => {
+                self.flush_changes();
+                let resume_at = self.backoff(resume_at);
+                self.resume_at = Some(resume_at);
+                self.set_status(SyncState::RateLimited {
+                    resume_at: format_time(resume_at),
+                });
+                Next::Retry(duration_until(resume_at))
+            }
+            Err(Failure::Unauthorized) => {
+                self.flush_changes();
+                self.invalidate_session().await;
+                Next::Stop
+            }
+            Err(Failure::Stopped) => Next::Stop,
+            Err(Failure::Other) => {
+                self.flush_changes();
+                self.resume_at = None;
+                self.set_status(SyncState::Idle);
+                Next::Retry(self.poll_wait())
+            }
+        }
+    }
+}
+
+/// The launch sequence, then one unit of work per wake-up. A failed unit is retried after its
+/// backoff; `RefreshNow` turns the next poll into a reconcile when one is due (`refresh_work`) and
+/// into a refresh check otherwise, and both commands wake the loop early unless a rate limit is
+/// in force.
+pub async fn run(
+    shared: SyncShared,
+    mut commands: mpsc::Receiver<SyncCommand>,
+    stopped: Arc<AtomicBool>,
+) {
+    let sleeper = Arc::clone(&shared.sleeper);
+    let mut syncer = Syncer::new(shared, stopped);
+    let mut work = Work::Launch;
+    let mut wait = Duration::ZERO;
+    loop {
+        if !wait.is_zero() {
+            tokio::select! {
+                biased;
+                command = commands.recv() => {
+                    match command {
+                        None | Some(SyncCommand::Stop) => return,
+                        Some(SyncCommand::RefreshNow) => {
+                            work = refresh_work(work, syncer.walk_started_at, Utc::now());
+                            syncer.refresh_requested = true;
+                        }
+                        Some(_) => {}
+                    }
+                    if let Some(remaining) = syncer.rate_limit_remaining() {
+                        wait = remaining;
+                        continue;
+                    }
+                }
+                () = sleeper.sleep(wait) => {}
+            }
+        }
+        if syncer.is_stopped() {
+            return;
+        }
+        #[cfg(debug_assertions)]
+        eprintln!("gitthreads: poll {}", chrono::Utc::now().to_rfc3339());
+        let result = syncer.run_work(work).await;
+        let settled = syncer.settle(result).await;
+        syncer.refresh_requested = false;
+        let (next_work, next_wait) = match settled {
+            Next::Continue(next_wait) => (Work::Poll, next_wait),
+            Next::Retry(next_wait) => (work, next_wait),
+            Next::Stop => return,
+        };
+        work = scheduled_work(next_work, syncer.walk_started_at, Utc::now());
+        wait = next_wait;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use super::*;
+    use crate::alerts::AlertKind;
+    use crate::auth::credentials::{Credential, CredentialStore, FileStore};
+    use crate::db;
+    use crate::dto::{Account, AlertScope, AttentionCategory, AuthMethod};
+    use crate::github::test_support::mock_config;
+    use crate::github::test_support::{AliasAnswer, BatchResponder, batch_numbers, mock_client};
+    use rusqlite::{OptionalExtension, params};
+    use serde_json::{Value, json};
+    use std::collections::HashMap;
+    use tempfile::TempDir;
+    use wiremock::matchers::{
+        body_partial_json, header, method, path, query_param, query_param_is_missing,
+    };
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const ACCOUNT_ID: i64 = 42;
+    const STORED_EXPIRY: &str = "2026-11-23T07:00:00Z";
+    const STORED_EXPIRY_HEADER: &str = "2026-11-23 07:00:00 UTC";
+    const WAIT_LIMIT: Duration = Duration::from_secs(10);
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum Event {
+        InboxChanged(Vec<String>, InboxChangeSource),
+        Status(SyncStatus),
+        Session(Session),
+        Alerts(Vec<AlertItem>, i64),
+        Badge(i64),
+    }
+
+    #[derive(Default)]
+    struct Recorder {
+        events: Mutex<Vec<Event>>,
+    }
+
+    impl Recorder {
+        fn events(&self) -> Vec<Event> {
+            self.events.lock().unwrap().clone()
+        }
+
+        fn inbox_changes(&self) -> Vec<Vec<String>> {
+            self.events()
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::InboxChanged(ids, _) => Some(ids),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn inbox_change_sources(&self) -> Vec<InboxChangeSource> {
+            self.events()
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::InboxChanged(_, source) => Some(source),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn statuses(&self) -> Vec<SyncStatus> {
+            self.events()
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::Status(status) => Some(status),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn alert_batches(&self) -> Vec<Vec<AlertItem>> {
+            self.events()
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::Alerts(items, _) => Some(items),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn alert_account_ids(&self) -> Vec<i64> {
+            self.events()
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::Alerts(_, account_id) => Some(account_id),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn badges(&self) -> Vec<i64> {
+            self.events()
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::Badge(unread) => Some(unread),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn sessions(&self) -> Vec<Session> {
+            self.events()
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::Session(session) => Some(session),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    impl SyncEvents for Recorder {
+        fn inbox_changed(&self, new_thread_ids: &[String], source: InboxChangeSource) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(Event::InboxChanged(new_thread_ids.to_vec(), source));
+        }
+
+        fn sync_status(&self, status: &SyncStatus) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(Event::Status(status.clone()));
+        }
+
+        fn session_changed(&self, session: &Session) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(Event::Session(session.clone()));
+        }
+
+        fn alerts(&self, items: &[AlertItem], account_id: i64) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(Event::Alerts(items.to_vec(), account_id));
+        }
+
+        fn badge(&self, unread: i64) {
+            self.events.lock().unwrap().push(Event::Badge(unread));
+        }
+    }
+
+    /// Reports each requested wait, then waits for the test to release it.
+    struct ScriptedSleeper {
+        requests: mpsc::UnboundedSender<Duration>,
+        release: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<()>>>,
+    }
+
+    impl Sleeper for ScriptedSleeper {
+        fn sleep(&self, duration: Duration) -> SleepFuture {
+            let requests = self.requests.clone();
+            let release = Arc::clone(&self.release);
+            Box::pin(async move {
+                let _ = requests.send(duration);
+                release.lock().await.recv().await;
+            })
+        }
+    }
+
+    struct Harness {
+        _tmp: TempDir,
+        credentials: Arc<FileStore>,
+        shared: SyncShared,
+        recorder: Arc<Recorder>,
+        sleeps: mpsc::UnboundedReceiver<Duration>,
+        release: mpsc::UnboundedSender<()>,
+    }
+
+    impl Harness {
+        fn new(api_url: &str) -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let conn = db::open(&tmp.path().join("test.sqlite3")).unwrap();
+            let account = Account {
+                id: ACCOUNT_ID,
+                login: "mockuser".to_owned(),
+                avatar_url: "https://avatars/42".to_owned(),
+            };
+            account::upsert(&conn, &account).unwrap();
+            conn.execute(
+                "UPDATE account SET check_version = ?1",
+                params![CHECK_VERSION],
+            )
+            .unwrap();
+            account::set_token_expires_at(&conn, Some(STORED_EXPIRY)).unwrap();
+            let credentials = Arc::new(FileStore::in_dir(tmp.path()));
+            credentials
+                .set(ACCOUNT_ID, &Credential::pat("ghp_mock"))
+                .unwrap();
+            let recorder = Arc::new(Recorder::default());
+            let (requests, sleeps) = mpsc::unbounded_channel();
+            let (release, release_rx) = mpsc::unbounded_channel();
+            let session = Arc::new(RwLock::new(Session {
+                status: SessionStatus::SignedIn,
+                account: Some(account),
+                auth_method: Some(AuthMethod::Pat),
+                token_expires_at: Some(STORED_EXPIRY.to_owned()),
+                mock_mode: true,
+            }));
+            let notify = Arc::clone(&recorder);
+            let auth = Auth::new(
+                &mock_config(api_url),
+                Arc::clone(&credentials) as Arc<dyn CredentialStore>,
+                Arc::clone(&session),
+                Arc::new(move |session: &Session| notify.session_changed(session)),
+            )
+            .unwrap();
+            let shared = SyncShared {
+                github: mock_client(api_url),
+                auth: Arc::new(auth),
+                db: Arc::new(Mutex::new(Some(conn))),
+                session,
+                recently_done: Arc::new(RecentlyDone::default()),
+                status: Arc::new(Mutex::new(SyncStatus::idle(None))),
+                events: Arc::clone(&recorder) as Arc<dyn SyncEvents>,
+                sleeper: Arc::new(ScriptedSleeper {
+                    requests,
+                    release: Arc::new(tokio::sync::Mutex::new(release_rx)),
+                }),
+                action_wake: Arc::new(Notify::new()),
+            };
+            Self {
+                _tmp: tmp,
+                credentials,
+                shared,
+                recorder,
+                sleeps,
+                release,
+            }
+        }
+
+        fn syncer(&self) -> Syncer {
+            Syncer::new(self.shared.clone(), Arc::new(AtomicBool::new(false)))
+        }
+
+        fn spawn(&self) -> (mpsc::Sender<SyncCommand>, tokio::task::JoinHandle<()>) {
+            let (commands, receiver) = mpsc::channel(COMMAND_BUFFER);
+            let task = tokio::spawn(run(
+                self.shared.clone(),
+                receiver,
+                Arc::new(AtomicBool::new(false)),
+            ));
+            (commands, task)
+        }
+
+        /// The next wait is the poll interval less the time the tick took, which is a few ms here.
+        async fn assert_poll_wait(&mut self, interval_secs: u64) {
+            let wait = self.next_sleep().await;
+            let interval = Duration::from_secs(interval_secs);
+            assert!(
+                wait <= interval && interval - wait < Duration::from_secs(5),
+                "{wait:?} is not about {interval:?}"
+            );
+        }
+
+        async fn next_sleep(&mut self) -> Duration {
+            tokio::time::timeout(WAIT_LIMIT, self.sleeps.recv())
+                .await
+                .expect("the loop did not ask to sleep")
+                .unwrap()
+        }
+
+        fn wake(&self) {
+            self.release.send(()).unwrap();
+        }
+
+        fn query<T: rusqlite::types::FromSql>(&self, sql: &str) -> T {
+            let db = lock_db(&self.shared.db);
+            db.as_ref()
+                .unwrap()
+                .query_row(sql, [], |row| row.get(0))
+                .unwrap()
+        }
+
+        fn thread_count(&self, id: &str) -> i64 {
+            let db = lock_db(&self.shared.db);
+            db.as_ref()
+                .unwrap()
+                .query_row(
+                    "SELECT COUNT(*) FROM thread WHERE id = ?1 AND is_done = 0",
+                    params![id],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        }
+
+        fn poll_state(&self) -> PollState {
+            let db = lock_db(&self.shared.db);
+            poll_state::get(db.as_ref().unwrap()).unwrap()
+        }
+
+        fn put_poll_state(&self, state: &PollState) {
+            let db = lock_db(&self.shared.db);
+            poll_state::put(db.as_ref().unwrap(), state).unwrap();
+        }
+
+        fn seed(&self, ids: &[(&str, &str)]) {
+            let page: Vec<Notification> = ids
+                .iter()
+                .map(|(id, updated_at)| {
+                    serde_json::from_value(notification(id, updated_at)).unwrap()
+                })
+                .collect();
+            let mut db = lock_db(&self.shared.db);
+            let conn = db.as_mut().unwrap();
+            let ctx = SyncContext::new("mockuser", &[], HashSet::new());
+            let tx = conn.transaction().unwrap();
+            apply_page(&tx, &ctx, &page, None).unwrap();
+            tx.commit().unwrap();
+        }
+    }
+
+    fn notification(id: &str, updated_at: &str) -> Value {
+        json!({
+            "id": id, "unread": true, "reason": "subscribed", "updated_at": updated_at,
+            "last_read_at": null,
+            "subject": {
+                "title": format!("Thread {id}"),
+                "url": "https://api.github.com/repos/o/r/issues/1",
+                "latest_comment_url": null, "type": "Issue"
+            },
+            "repository": {
+                "name": "r", "full_name": "o/r", "private": false,
+                "html_url": "https://github.com/o/r", "owner": { "login": "o", "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4", "type": "Organization" }
+            }
+        })
+    }
+
+    fn page(items: &[(&str, &str)]) -> Value {
+        Value::Array(
+            items
+                .iter()
+                .map(|(id, updated_at)| notification(id, updated_at))
+                .collect(),
+        )
+    }
+
+    fn next_page_link(page_number: u32) -> String {
+        format!(
+            "<https://api.github.com/notifications?all=true&per_page=50&page={page_number}>; rel=\"next\""
+        )
+    }
+
+    async fn mount_user(server: &MockServer, expiry_header: &str) {
+        Mock::given(method("GET"))
+            .and(path("/user"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"id": ACCOUNT_ID, "login": "mockuser", "avatar_url": "https://avatars/42"}))
+                    .insert_header("x-oauth-scopes", "notifications, read:org, repo")
+                    .insert_header("github-authentication-token-expiration", expiry_header),
+            )
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_teams(server: &MockServer, teams: Value) {
+        Mock::given(method("GET"))
+            .and(path("/user/teams"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(teams))
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_signed_in_basics(server: &MockServer) {
+        mount_user(server, STORED_EXPIRY_HEADER).await;
+        mount_teams(server, json!([])).await;
+    }
+
+    /// Page 1 without `If-None-Match` returns `items` with `etag`; with it, a `304`.
+    async fn mount_single_page_inbox(server: &MockServer, items: &[(&str, &str)], etag: &str) {
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(header("if-none-match", etag))
+            .respond_with(ResponseTemplate::new(304).insert_header("etag", etag))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(items))
+                    .insert_header("etag", etag),
+            )
+            .mount(server)
+            .await;
+    }
+
+    async fn notification_requests(server: &MockServer) -> Vec<wiremock::Request> {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|request| request.url.path() == "/notifications")
+            .collect()
+    }
+
+    fn reserve_closed_port() -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap()
+    }
+
+    #[tokio::test]
+    async fn should_poll_at_the_larger_of_x_poll_interval_and_sixty_seconds() {
+        let server = MockServer::start().await;
+        mount_signed_in_basics(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(header("if-none-match", "\"e1\""))
+            .respond_with(
+                ResponseTemplate::new(304)
+                    .insert_header("etag", "\"e1\"")
+                    .insert_header("x-poll-interval", "30"),
+            )
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(header("if-none-match", "\"e1\""))
+            .respond_with(
+                ResponseTemplate::new(304)
+                    .insert_header("etag", "\"e1\"")
+                    .insert_header("x-poll-interval", "120"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(&[("1", "2026-11-16T06:00:00Z")]))
+                    .insert_header("etag", "\"e1\"")
+                    .insert_header("x-poll-interval", "30"),
+            )
+            .mount(&server)
+            .await;
+        let mut harness = Harness::new(&server.uri());
+        let (_commands, _task) = harness.spawn();
+
+        harness.assert_poll_wait(60).await;
+        harness.wake();
+        harness.assert_poll_wait(120).await;
+        assert_eq!(harness.poll_state().poll_interval_secs, 120);
+        assert_eq!(notification_requests(&server).await.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn should_send_the_stored_etag_verbatim_and_store_the_new_one_after_a_200() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param("all", "true"))
+            .and(query_param("per_page", "50"))
+            .and(header("if-none-match", "\"abc\""))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(&[("1", "2026-11-16T06:00:00Z")]))
+                    .insert_header("etag", "\"def\"")
+                    .insert_header("x-poll-interval", "90"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness.put_poll_state(&PollState {
+            etag: Some("\"abc\"".to_owned()),
+            ..PollState::default()
+        });
+
+        let mut syncer = harness.syncer();
+        syncer.poll("ghp_mock").await.unwrap();
+
+        let requests = notification_requests(&server).await;
+        assert_eq!(requests.len(), 1);
+        let sent = &requests[0].headers;
+        assert_eq!(sent.get("if-none-match").unwrap(), "\"abc\"");
+        assert!(sent.get("if-modified-since").is_none());
+        let state = harness.poll_state();
+        assert_eq!(state.etag.as_deref(), Some("\"def\""));
+        assert_eq!(state.poll_interval_secs, 90);
+        assert_eq!(
+            state.high_water_updated_at.as_deref(),
+            Some("2026-11-16T06:00:00Z")
+        );
+        assert!(state.last_success_at.is_some());
+        assert_eq!(harness.thread_count("1"), 1);
+    }
+
+    #[tokio::test]
+    async fn should_wait_nothing_after_a_tick_that_took_longer_than_the_poll_interval() {
+        let server = MockServer::start().await;
+        let harness = Harness::new(&server.uri());
+        let mut syncer = harness.syncer();
+        syncer.tick_started = Instant::now()
+            .checked_sub(syncer.poll_wait() + Duration::from_secs(30))
+            .unwrap();
+
+        let next = syncer.settle(Ok(())).await;
+
+        assert!(matches!(next, Next::Continue(wait) if wait.is_zero()));
+    }
+
+    #[tokio::test]
+    async fn should_wait_the_rest_of_the_poll_interval_after_a_shorter_tick() {
+        let server = MockServer::start().await;
+        let harness = Harness::new(&server.uri());
+        let mut syncer = harness.syncer();
+        syncer.tick_started = Instant::now().checked_sub(Duration::from_secs(20)).unwrap();
+
+        let next = syncer.settle(Ok(())).await;
+
+        let Next::Continue(wait) = next else {
+            panic!("a successful tick continues");
+        };
+        let rest = syncer.poll_wait() - Duration::from_secs(20);
+        assert!(
+            wait <= rest && rest - wait < Duration::from_secs(5),
+            "{wait:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn should_emit_no_inbox_changed_after_a_304() {
+        let server = MockServer::start().await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        harness.mark_first_sync_done();
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            ..PollState::default()
+        });
+
+        let mut syncer = harness.syncer();
+        let result = syncer.run_work(Work::Poll).await;
+        assert!(matches!(syncer.settle(result).await, Next::Continue(_)));
+
+        assert!(harness.recorder.inbox_changes().is_empty());
+        assert!(harness.recorder.alert_batches().is_empty());
+        assert!(harness.recorder.badges().is_empty());
+        let statuses = harness.recorder.statuses();
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0].state, SyncState::Idle);
+        assert!(statuses[0].last_updated_at.is_some());
+        assert_eq!(harness.thread_count("1"), 0);
+    }
+
+    #[tokio::test]
+    async fn should_emit_inbox_changed_with_new_ids_after_a_changed_poll() {
+        let server = MockServer::start().await;
+        mount_single_page_inbox(
+            &server,
+            &[("2", "2026-11-16T07:00:00Z"), ("1", "2026-11-16T06:00:00Z")],
+            "\"e2\"",
+        )
+        .await;
+        let harness = Harness::new(&server.uri());
+        harness.seed(&[("1", "2026-11-16T06:00:00Z")]);
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            high_water_updated_at: Some("2026-11-16T06:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+
+        let mut syncer = harness.syncer();
+        let result = syncer.run_work(Work::Poll).await;
+        syncer.settle(result).await;
+
+        let events = harness.recorder.events();
+        assert!(matches!(&events[0], Event::InboxChanged(ids, _) if ids == &vec!["2".to_owned()]));
+        assert!(matches!(&events[1], Event::Badge(2)));
+        assert!(matches!(&events[2], Event::Status(status) if status.state == SyncState::Idle));
+    }
+
+    #[tokio::test]
+    async fn should_set_rate_limited_and_skip_requests_until_resume_at() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/user"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_json(json!({"message": "API rate limit exceeded"}))
+                    .insert_header("retry-after", "120"),
+            )
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let mut harness = Harness::new(&server.uri());
+
+        let before = Utc::now();
+        let (commands, _task) = harness.spawn();
+        let first_wait = harness.next_sleep().await;
+        let after = Utc::now();
+
+        let status = harness.recorder.statuses().last().cloned().unwrap();
+        let SyncState::RateLimited { resume_at } = status.state else {
+            panic!("expected a rate limit, got {:?}", status.state);
+        };
+        let resume_at = DateTime::parse_from_rfc3339(&resume_at)
+            .unwrap()
+            .with_timezone(&Utc);
+        let earliest = before + chrono::Duration::seconds(119);
+        let latest = after + chrono::Duration::seconds(120);
+        assert!(resume_at >= earliest && resume_at <= latest, "{resume_at}");
+        assert!(first_wait > Duration::from_secs(118) && first_wait <= Duration::from_secs(120));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+        commands.send(SyncCommand::CheckNow).await.unwrap();
+        let second_wait = harness.next_sleep().await;
+        assert!(second_wait > Duration::from_secs(117) && second_wait <= Duration::from_secs(120));
+        commands.send(SyncCommand::RefreshNow).await.unwrap();
+        harness.next_sleep().await;
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+        harness.wake();
+        harness.assert_poll_wait(60).await;
+        let last = harness.recorder.statuses().last().cloned().unwrap();
+        assert_eq!(last.state, SyncState::Idle);
+        assert_eq!(harness.thread_count("1"), 1);
+    }
+
+    #[test]
+    fn should_double_the_backoff_on_repeated_rate_limits_and_honor_the_first_exactly() {
+        let harness = Harness::new("http://127.0.0.1:9");
+        let mut syncer = harness.syncer();
+        let soon = Utc::now() + chrono::Duration::seconds(30);
+        assert_eq!(syncer.backoff(soon), soon);
+        let second = syncer.backoff(soon);
+        assert!(duration_until(second) > Duration::from_secs(115));
+        let third = syncer.backoff(soon);
+        assert!(duration_until(third) > Duration::from_secs(235));
+    }
+
+    #[tokio::test]
+    async fn should_go_offline_on_connection_failure_and_recover_on_the_next_request() {
+        let addr = reserve_closed_port();
+        let mut harness = Harness::new(&format!("http://{addr}"));
+        let (_commands, _task) = harness.spawn();
+
+        assert_eq!(harness.next_sleep().await, OFFLINE_RETRY);
+        let offline = harness.recorder.statuses().last().cloned().unwrap();
+        assert_eq!(offline.state, SyncState::Offline);
+        assert_eq!(offline.last_updated_at, None);
+
+        let listener = TcpListener::bind(addr).expect("the reserved port was taken");
+        let server = MockServer::builder().listener(listener).start().await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+
+        harness.wake();
+        harness.assert_poll_wait(60).await;
+        let recovered = harness.recorder.statuses().last().cloned().unwrap();
+        assert_eq!(recovered.state, SyncState::Idle);
+        assert!(recovered.last_updated_at.is_some());
+        assert_eq!(harness.thread_count("1"), 1);
+    }
+
+    #[tokio::test]
+    async fn should_stop_paging_at_items_at_or_below_the_high_water_mark() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param("page", "2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(&[])))
+            .expect(0)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("page"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(&[
+                        ("new", "2026-11-16T06:00:00Z"),
+                        ("known", "2026-11-16T05:00:00Z"),
+                    ]))
+                    .insert_header("etag", "\"e2\"")
+                    .insert_header("link", next_page_link(2)),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            high_water_updated_at: Some("2026-11-16T05:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+
+        harness.syncer().poll("ghp_mock").await.unwrap();
+
+        assert_eq!(
+            harness.poll_state().high_water_updated_at.as_deref(),
+            Some("2026-11-16T06:00:00Z")
+        );
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn should_follow_next_links_while_every_item_is_newer_than_the_high_water_mark() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param("page", "2"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(&[("known", "2026-11-16T05:00:00Z")]))
+                    .insert_header("link", next_page_link(3)),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param("page", "3"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(&[])))
+            .expect(0)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("page"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(&[("new", "2026-11-16T06:00:00Z")]))
+                    .insert_header("link", next_page_link(2)),
+            )
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness.put_poll_state(&PollState {
+            high_water_updated_at: Some("2026-11-16T05:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+
+        harness.syncer().poll("ghp_mock").await.unwrap();
+
+        assert_eq!(harness.thread_count("new"), 1);
+        assert_eq!(harness.thread_count("known"), 1);
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn should_mark_nothing_done_when_a_reconcile_fails_on_a_later_page() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param("page", "2"))
+            .respond_with(ResponseTemplate::new(500).set_body_json(json!({"message": "boom"})))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("page"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(&[("a", "2026-11-16T06:00:00Z")]))
+                    .insert_header("etag", "\"walk\"")
+                    .insert_header("link", next_page_link(2)),
+            )
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness.seed(&[("old", "2026-11-01T00:00:00Z")]);
+        harness.put_poll_state(&PollState {
+            etag: Some("\"before\"".to_owned()),
+            ..PollState::default()
+        });
+
+        let mut syncer = harness.syncer();
+        let result = syncer.reconcile("ghp_mock").await;
+
+        assert_eq!(result, Err(Failure::Other));
+        assert_eq!(harness.thread_count("old"), 1);
+        assert_eq!(harness.thread_count("a"), 1);
+        assert_eq!(harness.poll_state().etag.as_deref(), Some("\"before\""));
+    }
+
+    fn at(time: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(time)
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    #[test]
+    fn should_treat_a_walk_as_due_only_outside_the_hour_after_the_last_start() {
+        let started = Some(at("2026-11-23T10:00:00Z"));
+        for (last, now, due) in [
+            (None, "2026-11-23T10:00:00Z", true),
+            (started, "2026-11-23T10:00:00Z", false),
+            (started, "2026-11-23T10:59:59Z", false),
+            (started, "2026-11-23T11:00:00Z", true),
+            (started, "2026-11-23T09:59:00Z", true),
+        ] {
+            assert_eq!(walk_due(last, at(now)), due, "{last:?} {now}");
+        }
+    }
+
+    #[test]
+    fn should_pick_the_work_after_a_refresh() {
+        let started = Some(at("2026-11-23T10:00:00Z"));
+        let launch_now = at("2026-11-23T10:00:00Z");
+        let cases = [
+            (
+                "page one until a walk is due",
+                Work::Poll,
+                started,
+                at("2026-11-23T10:30:00Z"),
+                Work::RefreshCheck,
+            ),
+            (
+                "a walk once one is due",
+                Work::Poll,
+                started,
+                at("2026-11-23T11:00:00Z"),
+                Work::Reconcile,
+            ),
+            (
+                "a retrying refresh check upgrades to a walk once one is due",
+                Work::RefreshCheck,
+                started,
+                at("2026-11-23T11:10:00Z"),
+                Work::Reconcile,
+            ),
+            (
+                "launch stays launch",
+                Work::Launch,
+                None,
+                launch_now,
+                Work::Launch,
+            ),
+            (
+                "a pending walk stays pending",
+                Work::Reconcile,
+                Some(launch_now),
+                launch_now,
+                Work::Reconcile,
+            ),
+        ];
+        for (name, current, started, now, expected) in cases {
+            assert_eq!(refresh_work(current, started, now), expected, "case {name}");
+        }
+    }
+
+    #[test]
+    fn should_pick_the_scheduled_work() {
+        let started = Some(at("2026-11-23T10:00:00Z"));
+        let cases = [
+            (
+                "poll in between walks",
+                Work::Poll,
+                at("2026-11-23T10:59:00Z"),
+                Work::Poll,
+            ),
+            (
+                "a walk once an hour",
+                Work::Poll,
+                at("2026-11-23T11:00:00Z"),
+                Work::Reconcile,
+            ),
+            (
+                "a refresh check is retried",
+                Work::RefreshCheck,
+                at("2026-11-23T10:30:00Z"),
+                Work::RefreshCheck,
+            ),
+            (
+                "poll after a failed walk until the next one is due",
+                Work::Reconcile,
+                at("2026-11-23T10:01:00Z"),
+                Work::Poll,
+            ),
+            (
+                "launch is retried as launch",
+                Work::Launch,
+                at("2026-11-23T10:01:00Z"),
+                Work::Launch,
+            ),
+        ];
+        for (name, current, now, expected) in cases {
+            assert_eq!(
+                scheduled_work(current, started, now),
+                expected,
+                "case {name}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_record_the_walk_start_time_even_when_the_walk_fails() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .respond_with(ResponseTemplate::new(500).set_body_json(json!({"message": "boom"})))
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        let before = Utc::now();
+
+        let mut syncer = harness.syncer();
+        let result = syncer.reconcile("ghp_mock").await;
+
+        assert_eq!(result, Err(Failure::Other));
+        assert!(
+            syncer
+                .walk_started_at
+                .is_some_and(|started| started >= before)
+        );
+    }
+
+    #[tokio::test]
+    async fn should_send_one_conditional_request_with_the_syncing_state_on_refresh_after_launch() {
+        let server = MockServer::start().await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let mut harness = Harness::new(&server.uri());
+        let (commands, _task) = harness.spawn();
+        harness.next_sleep().await;
+        assert_eq!(notification_requests(&server).await.len(), 2);
+
+        commands.send(SyncCommand::RefreshNow).await.unwrap();
+        harness.next_sleep().await;
+
+        let requests = notification_requests(&server).await;
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[2].headers.get("if-none-match").unwrap(), "\"e1\"");
+        let states: Vec<SyncState> = harness
+            .recorder
+            .statuses()
+            .into_iter()
+            .map(|status| status.state)
+            .collect();
+        assert_eq!(
+            states[states.len() - 2..],
+            [SyncState::Syncing, SyncState::Idle]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_keep_a_thread_that_moves_to_page_one_during_a_reconcile_walk() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param("page", "2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(&[])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(header("if-none-match", "\"walk\""))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(&[
+                        ("moved", "2026-11-16T07:00:00Z"),
+                        ("a", "2026-11-16T06:00:00Z"),
+                    ]))
+                    .insert_header("etag", "\"recheck\""),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("page"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(&[("a", "2026-11-16T06:00:00Z")]))
+                    .insert_header("etag", "\"walk\"")
+                    .insert_header("link", next_page_link(2)),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness.seed(&[
+            ("a", "2026-11-16T06:00:00Z"),
+            ("moved", "2026-11-10T00:00:00Z"),
+            ("gone", "2026-11-01T00:00:00Z"),
+        ]);
+
+        let mut syncer = harness.syncer();
+        syncer.reconcile("ghp_mock").await.unwrap();
+
+        assert_eq!(harness.thread_count("moved"), 1);
+        assert_eq!(harness.thread_count("a"), 1);
+        assert_eq!(harness.thread_count("gone"), 0);
+        let updated: String = harness.query("SELECT updated_at FROM thread WHERE id = 'moved'");
+        assert_eq!(updated, "2026-11-16T07:00:00Z");
+        let state = harness.poll_state();
+        assert_eq!(state.etag.as_deref(), Some("\"recheck\""));
+        assert_eq!(
+            state.high_water_updated_at.as_deref(),
+            Some("2026-11-16T07:00:00Z")
+        );
+        assert!(syncer.changes.changed);
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn should_keep_the_walk_etag_when_the_page_one_recheck_is_not_modified() {
+        let server = MockServer::start().await;
+        mount_single_page_inbox(&server, &[("a", "2026-11-16T06:00:00Z")], "\"walk\"").await;
+        let harness = Harness::new(&server.uri());
+
+        harness.syncer().reconcile("ghp_mock").await.unwrap();
+
+        assert_eq!(harness.poll_state().etag.as_deref(), Some("\"walk\""));
+        let requests = notification_requests(&server).await;
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].headers.get("if-none-match").is_none());
+        assert_eq!(
+            requests[1].headers.get("if-none-match").unwrap(),
+            "\"walk\""
+        );
+    }
+
+    #[tokio::test]
+    async fn should_set_token_invalid_and_stop_on_a_401() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/user"))
+            .respond_with(
+                ResponseTemplate::new(401).set_body_json(json!({"message": "Bad credentials"})),
+            )
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness.seed(&[("kept", "2026-11-16T06:00:00Z")]);
+
+        let (_commands, task) = harness.spawn();
+        tokio::time::timeout(WAIT_LIMIT, task)
+            .await
+            .expect("the loop kept running")
+            .unwrap();
+
+        let sessions = harness.recorder.sessions();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].status, SessionStatus::TokenInvalid);
+        assert_eq!(sessions[0].account.as_ref().unwrap().id, ACCOUNT_ID);
+        assert_eq!(
+            harness.shared.session.read().await.status,
+            SessionStatus::TokenInvalid
+        );
+        assert_eq!(harness.thread_count("kept"), 1);
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    fn oauth_with_time_left() -> Credential {
+        let at = |secs: i64| format_time(Utc::now() + chrono::Duration::seconds(secs));
+        Credential::OAuth {
+            access_token: "gho_old".to_owned(),
+            access_expires_at: Some(at(28_000)),
+            refresh_token: Some("ghr_old".to_owned()),
+            refresh_expires_at: Some(at(15_897_600)),
+        }
+    }
+
+    async fn mount_refresh(server: &MockServer, body: Value) {
+        Mock::given(method("POST"))
+            .and(path("/login/oauth/access_token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server)
+            .await;
+    }
+
+    fn rotated_pair() -> Value {
+        json!({
+            "access_token": "gho_new", "refresh_token": "ghr_new",
+            "expires_in": 28_800, "refresh_token_expires_in": 15_897_600,
+        })
+    }
+
+    async fn requests_to(server: &MockServer, request_path: &str) -> usize {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == request_path)
+            .count()
+    }
+
+    async fn run_to_end(harness: &Harness) {
+        let (_commands, task) = harness.spawn();
+        tokio::time::timeout(WAIT_LIMIT, task)
+            .await
+            .expect("the loop kept running")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn should_refresh_once_and_retry_the_unit_after_a_401_on_an_oauth_token() {
+        let server = MockServer::start().await;
+        mount_refresh(&server, rotated_pair()).await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(header("authorization", "Bearer gho_old"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(header("authorization", "Bearer gho_new"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(page(&[("1", "2026-11-16T06:00:00Z")])),
+            )
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness
+            .credentials
+            .set(ACCOUNT_ID, &oauth_with_time_left())
+            .unwrap();
+
+        let mut syncer = harness.syncer();
+        let result = syncer.run_work(Work::Poll).await;
+
+        assert_eq!(result, Ok(()));
+        assert_eq!(requests_to(&server, "/login/oauth/access_token").await, 1);
+        assert_eq!(notification_requests(&server).await.len(), 2);
+        assert_eq!(harness.thread_count("1"), 1);
+        assert_eq!(
+            harness
+                .credentials
+                .get(ACCOUNT_ID)
+                .unwrap()
+                .unwrap()
+                .access_token(),
+            "gho_new"
+        );
+    }
+
+    #[tokio::test]
+    async fn should_stop_after_one_refresh_when_the_new_token_also_gets_401() {
+        let server = MockServer::start().await;
+        mount_refresh(&server, rotated_pair()).await;
+        Mock::given(method("GET"))
+            .and(path("/user"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness
+            .credentials
+            .set(ACCOUNT_ID, &oauth_with_time_left())
+            .unwrap();
+
+        run_to_end(&harness).await;
+
+        assert_eq!(requests_to(&server, "/login/oauth/access_token").await, 1);
+        assert_eq!(requests_to(&server, "/user").await, 2);
+        let sessions = harness.recorder.sessions();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].status, SessionStatus::TokenInvalid);
+    }
+
+    #[tokio::test]
+    async fn should_set_token_invalid_once_and_stop_when_the_refresh_is_refused() {
+        let server = MockServer::start().await;
+        mount_refresh(&server, json!({"error": "bad_refresh_token"})).await;
+        Mock::given(method("GET"))
+            .and(path("/user"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness.seed(&[("kept", "2026-11-16T06:00:00Z")]);
+        harness
+            .credentials
+            .set(ACCOUNT_ID, &oauth_with_time_left())
+            .unwrap();
+
+        run_to_end(&harness).await;
+
+        assert_eq!(requests_to(&server, "/login/oauth/access_token").await, 1);
+        assert_eq!(requests_to(&server, "/user").await, 1);
+        let sessions = harness.recorder.sessions();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].status, SessionStatus::TokenInvalid);
+        assert_eq!(harness.thread_count("kept"), 1);
+    }
+
+    #[tokio::test]
+    async fn should_retry_offline_when_the_refresh_cannot_reach_github() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/login/oauth/access_token"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/user"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let mut harness = Harness::new(&server.uri());
+        harness
+            .credentials
+            .set(ACCOUNT_ID, &oauth_with_time_left())
+            .unwrap();
+        let (_commands, _task) = harness.spawn();
+
+        assert_eq!(harness.next_sleep().await, OFFLINE_RETRY);
+        assert!(harness.recorder.sessions().is_empty());
+        assert_eq!(
+            harness.shared.session.read().await.status,
+            SessionStatus::SignedIn
+        );
+    }
+
+    #[tokio::test]
+    async fn should_store_and_announce_a_new_token_expiry() {
+        let server = MockServer::start().await;
+        mount_user(&server, "2026-12-01 07:00:00 UTC").await;
+        let harness = Harness::new(&server.uri());
+        let syncer = harness.syncer();
+
+        syncer.check_user("ghp_mock").await.unwrap();
+        syncer.check_user("ghp_mock").await.unwrap();
+
+        let stored: String = harness.query("SELECT token_expires_at FROM account WHERE id = 42");
+        assert_eq!(stored, "2026-12-01T07:00:00Z");
+        let sessions = harness.recorder.sessions();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].status, SessionStatus::SignedIn);
+        assert_eq!(
+            sessions[0].token_expires_at.as_deref(),
+            Some("2026-12-01T07:00:00Z")
+        );
+        assert_eq!(
+            harness
+                .shared
+                .session
+                .read()
+                .await
+                .token_expires_at
+                .as_deref(),
+            Some("2026-12-01T07:00:00Z")
+        );
+    }
+
+    #[tokio::test]
+    async fn should_report_whether_the_team_handles_changed() {
+        let server = MockServer::start().await;
+        mount_teams(
+            &server,
+            json!([{"slug": "web", "organization": {"login": "mock-org"}}]),
+        )
+        .await;
+        let harness = Harness::new(&server.uri());
+        let syncer = harness.syncer();
+
+        assert!(syncer.refresh_teams("ghp_mock").await.unwrap());
+        assert!(!syncer.refresh_teams("ghp_mock").await.unwrap());
+        let stored: String = harness.query("SELECT org_login || '/' || slug FROM team");
+        assert_eq!(stored, "mock-org/web");
+    }
+
+    #[tokio::test]
+    async fn should_emit_inbox_changed_once_after_the_launch_sequence() {
+        let server = MockServer::start().await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let mut harness = Harness::new(&server.uri());
+        let (_commands, _task) = harness.spawn();
+
+        harness.next_sleep().await;
+
+        assert_eq!(harness.recorder.inbox_changes(), vec![vec!["1".to_owned()]]);
+        let states: Vec<SyncState> = harness
+            .recorder
+            .statuses()
+            .iter()
+            .map(|status| status.state.clone())
+            .collect();
+        assert_eq!(states, vec![SyncState::Syncing, SyncState::Idle]);
+        assert_eq!(
+            *harness.shared.status.lock().unwrap(),
+            harness.recorder.statuses()[1]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_end_the_loop_on_stop() {
+        let server = MockServer::start().await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[], "\"e1\"").await;
+        let mut harness = Harness::new(&server.uri());
+        let (commands, task) = harness.spawn();
+        harness.next_sleep().await;
+
+        commands.send(SyncCommand::Stop).await.unwrap();
+
+        tokio::time::timeout(WAIT_LIMIT, task)
+            .await
+            .expect("the loop kept running")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn should_write_nothing_once_stopped() {
+        let server = MockServer::start().await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let mut syncer = Syncer::new(harness.shared.clone(), Arc::clone(&stopped));
+        stopped.store(true, Ordering::SeqCst);
+
+        assert_eq!(syncer.poll("ghp_mock").await, Err(Failure::Stopped));
+        let count: i64 = harness.query("SELECT COUNT(*) FROM thread");
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn should_read_the_stored_status_from_poll_state() {
+        let harness = Harness::new("http://127.0.0.1:9");
+        harness.put_poll_state(&PollState {
+            last_success_at: Some("2026-11-16T07:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+        let db = lock_db(&harness.shared.db);
+        assert_eq!(
+            stored_status(db.as_ref().unwrap()),
+            SyncStatus::idle(Some("2026-11-16T07:00:00Z".to_owned()))
+        );
+    }
+
+    fn mention_notification(id: &str, updated_at: &str, reason: &str, number: u32) -> Value {
+        let mut value = notification(id, updated_at);
+        value["reason"] = json!(reason);
+        value["subject"]["url"] =
+            json!(format!("https://api.github.com/repos/o/r/issues/{number}"));
+        value
+    }
+
+    impl Harness {
+        fn seed_values(&self, values: Vec<Value>) {
+            let page: Vec<Notification> = values
+                .into_iter()
+                .map(|value| serde_json::from_value(value).unwrap())
+                .collect();
+            let mut db = lock_db(&self.shared.db);
+            let conn = db.as_mut().unwrap();
+            let ctx = SyncContext::new("mockuser", &[], HashSet::new());
+            let tx = conn.transaction().unwrap();
+            apply_page(&tx, &ctx, &page, None).unwrap();
+            tx.commit().unwrap();
+        }
+
+        /// The category of the thread's newest stored attention event.
+        fn attention_of(&self, id: &str) -> Option<String> {
+            let db = lock_db(&self.shared.db);
+            db.as_ref()
+                .unwrap()
+                .query_row(
+                    "SELECT category FROM attention_event WHERE thread_id = ?1
+                     ORDER BY created_at DESC, event_id LIMIT 1",
+                    params![id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .unwrap()
+        }
+
+        /// Stands in for a check that stored a mention earlier.
+        fn store_mention_event(&self, thread_id: &str, event_id: &str, created_at: &str) {
+            let db = lock_db(&self.shared.db);
+            db.as_ref()
+                .unwrap()
+                .execute(
+                    "INSERT INTO attention_event (thread_id, event_id, category, created_at)
+                     VALUES (?1, ?2, 'mention', ?3)",
+                    params![thread_id, event_id, created_at],
+                )
+                .unwrap();
+        }
+    }
+
+    fn comment_nodes(body: &str, created_at: &str) -> Value {
+        json!([{"__typename": "IssueComment", "id": format!("IC_{created_at}"), "body": body, "createdAt": created_at}])
+    }
+
+    /// Answers `ActivityBatch` with an open issue whose timeline is `nodes` for each listed number,
+    /// and `NOT_FOUND` for any other.
+    async fn mount_issue_activities(server: &MockServer, timelines: HashMap<i64, Value>) {
+        let answer = move |number: i64| match timelines.get(&number) {
+            Some(nodes) => AliasAnswer::Value(json!({"issueOrPullRequest": {
+                "__typename": "Issue",
+                "viewerDidAuthor": false,
+                "state": "OPEN",
+                "stateReason": null,
+                "body": "opening",
+                "createdAt": "2026-11-01T00:00:00Z",
+                "timelineItems": {"nodes": nodes}
+            }})),
+            None => AliasAnswer::Error("NOT_FOUND"),
+        };
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "ActivityBatch"})))
+            .respond_with(BatchResponder {
+                answer,
+                remaining: 4000,
+            })
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_issue_check(server: &MockServer, number: i64, body: &str, created_at: &str) {
+        mount_issue_check_nodes(server, number, comment_nodes(body, created_at)).await;
+    }
+
+    async fn mount_issue_check_nodes(server: &MockServer, number: i64, nodes: Value) {
+        mount_issue_activities(server, HashMap::from([(number, nodes)])).await;
+    }
+
+    async fn checked_numbers(server: &MockServer) -> Vec<i64> {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == "/graphql")
+            .flat_map(batch_numbers)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn should_drain_every_queued_check_in_one_tick_and_then_stay_silent() {
+        let server = MockServer::start().await;
+        let mut timelines: HashMap<i64, Value> = (1..30)
+            .map(|number| (number, comment_nodes("thanks", "2026-11-16T06:30:00Z")))
+            .collect();
+        timelines.insert(30, comment_nodes("ping @mockuser", "2026-11-16T06:30:00Z"));
+        mount_issue_activities(&server, timelines).await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:01:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        harness.seed_values(
+            (1..=30)
+                .map(|n| {
+                    mention_notification(
+                        &format!("t{n}"),
+                        &format!("2026-11-16T06:{n:02}:00Z"),
+                        "mention",
+                        n,
+                    )
+                })
+                .collect(),
+        );
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            ..PollState::default()
+        });
+        let mut syncer = harness.syncer();
+
+        let result = syncer.run_work(Work::Poll).await;
+        syncer.settle(result).await;
+        let first = checked_numbers(&server).await;
+        assert_eq!(first.len(), 30);
+        assert_eq!(first[0], 30);
+        assert_eq!(harness.attention_of("t30").as_deref(), Some("mention"));
+        assert_eq!(harness.recorder.inbox_changes(), vec![Vec::<String>::new()]);
+
+        let requests_before = server.received_requests().await.unwrap().len();
+        let result = syncer.run_work(Work::Poll).await;
+        syncer.settle(result).await;
+        let requests_after = server.received_requests().await.unwrap().len();
+        assert_eq!(requests_after - requests_before, 1);
+        assert_eq!(checked_numbers(&server).await.len(), 30);
+        assert_eq!(harness.recorder.inbox_changes().len(), 1);
+    }
+
+    impl Harness {
+        /// Two checked threads with a conversation each, and `check_version` set to `version`.
+        fn arrange_checked_threads(&self, version: u32) {
+            self.seed_values(vec![
+                notification("t1", "2026-11-16T06:00:00Z"),
+                notification("t2", "2026-11-16T06:00:00Z"),
+            ]);
+            let db = lock_db(&self.shared.db);
+            let conn = db.as_ref().unwrap();
+            conn.execute("UPDATE thread SET checked_for = updated_at", [])
+                .unwrap();
+            for id in ["t1", "t2"] {
+                crate::db::conversations::put(conn, id, "2026-11-16T06:00:00Z", "{}").unwrap();
+            }
+            conn.execute("UPDATE account SET check_version = ?1", params![version])
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn should_rebuild_derived_data_at_launch_when_the_stored_version_is_lower_even_offline() {
+        let address = reserve_closed_port();
+        let harness = Harness::new(&format!("http://{address}"));
+        harness.arrange_checked_threads(CHECK_VERSION - 1);
+
+        let mut syncer = harness.syncer();
+        assert!(syncer.run_work(Work::Launch).await.is_err());
+
+        assert_eq!(
+            harness.query::<i64>("SELECT COUNT(*) FROM thread WHERE checked_for IS NULL"),
+            2
+        );
+        assert_eq!(harness.query::<i64>("SELECT COUNT(*) FROM conversation"), 0);
+        assert_eq!(
+            harness.query::<i64>("SELECT check_version FROM account"),
+            i64::from(CHECK_VERSION)
+        );
+    }
+
+    #[tokio::test]
+    async fn should_keep_derived_data_at_launch_when_the_stored_version_is_current() {
+        let address = reserve_closed_port();
+        let harness = Harness::new(&format!("http://{address}"));
+        harness.arrange_checked_threads(CHECK_VERSION);
+
+        let mut syncer = harness.syncer();
+        assert!(syncer.run_work(Work::Launch).await.is_err());
+
+        assert_eq!(
+            harness.query::<i64>("SELECT COUNT(*) FROM thread WHERE checked_for IS NOT NULL"),
+            2
+        );
+        assert_eq!(harness.query::<i64>("SELECT COUNT(*) FROM conversation"), 2);
+    }
+
+    #[tokio::test]
+    async fn should_requeue_activity_checks_at_launch_when_the_team_list_changed() {
+        let server = MockServer::start().await;
+        mount_issue_check(
+            &server,
+            1,
+            "ping @mock-org/frontend",
+            "2026-11-16T06:00:00Z",
+        )
+        .await;
+        mount_user(&server, STORED_EXPIRY_HEADER).await;
+        mount_teams(
+            &server,
+            json!([{"slug": "frontend", "organization": {"login": "mock-org"}}]),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!([mention_notification(
+                    "t1",
+                    "2026-11-16T06:00:00Z",
+                    "team_mention",
+                    1
+                )])),
+            )
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness.seed_values(vec![mention_notification(
+            "t1",
+            "2026-11-16T06:00:00Z",
+            "team_mention",
+            1,
+        )]);
+        {
+            let db = lock_db(&harness.shared.db);
+            db.as_ref()
+                .unwrap()
+                .execute("UPDATE thread SET checked_for = updated_at", [])
+                .unwrap();
+        }
+        let never_ends: Arc<dyn Sleeper> = Arc::new(NeverEnds);
+        harness.shared.recently_done.hold("t1", &never_ends);
+        assert_eq!(harness.attention_of("t1"), None);
+
+        let mut syncer = harness.syncer();
+        syncer.run_work(Work::Launch).await.unwrap();
+
+        assert_eq!(harness.attention_of("t1").as_deref(), Some("team-mention"));
+        assert!(syncer.changes.changed);
+    }
+
+    impl Harness {
+        fn mark_first_sync_done(&self) {
+            let db = lock_db(&self.shared.db);
+            account::set_first_sync_done(db.as_ref().unwrap()).unwrap();
+        }
+
+        fn first_sync_done(&self) -> bool {
+            let db = lock_db(&self.shared.db);
+            account::get(db.as_ref().unwrap())
+                .unwrap()
+                .unwrap()
+                .first_sync_done
+        }
+
+        fn unread_item_count(&self) -> i64 {
+            let db = lock_db(&self.shared.db);
+            threads::unread_item_count(db.as_ref().unwrap()).unwrap()
+        }
+
+        /// A queued mention thread that an activity check on the next tick turns into
+        /// Need attention, behind a `304` page 1. The mention is created at `updated_at`.
+        async fn arrange_mention_tick(&self, server: &MockServer, updated_at: &str) {
+            mount_issue_check(server, 1, "ping @mockuser", updated_at).await;
+            mount_single_page_inbox(server, &[("t1", updated_at)], "\"e1\"").await;
+            self.seed_values(vec![mention_notification("t1", updated_at, "mention", 1)]);
+            self.put_poll_state(&PollState {
+                etag: Some("\"e1\"".to_owned()),
+                last_success_at: Some("2026-11-16T05:00:00Z".to_owned()),
+                ..PollState::default()
+            });
+        }
+    }
+
+    impl Harness {
+        /// Like `arrange_mention_tick`, for `count` queued mention threads `t1` to `t{count}`.
+        async fn arrange_mention_ticks(&self, server: &MockServer, count: i64) {
+            let updated_at = "2026-11-16T06:00:00Z";
+            let timelines: HashMap<i64, Value> = (1..=count)
+                .map(|n| (n, comment_nodes("ping @mockuser", updated_at)))
+                .collect();
+            mount_issue_activities(server, timelines).await;
+            mount_single_page_inbox(server, &[("t1", updated_at)], "\"e1\"").await;
+            self.seed_values(
+                (1..=count)
+                    .map(|n| {
+                        mention_notification(&format!("t{n}"), updated_at, "mention", n as u32)
+                    })
+                    .collect(),
+            );
+            self.put_poll_state(&PollState {
+                etag: Some("\"e1\"".to_owned()),
+                last_success_at: Some("2026-11-16T05:00:00Z".to_owned()),
+                ..PollState::default()
+            });
+        }
+    }
+
+    async fn tick(syncer: &mut Syncer) {
+        let result = syncer.run_work(Work::Poll).await;
+        assert!(matches!(syncer.settle(result).await, Next::Continue(_)));
+    }
+
+    #[tokio::test]
+    async fn should_tag_inbox_changes_of_the_first_sync_after_sign_in_and_of_a_refresh() {
+        for (first_sync_done, refresh_requested, expected) in [
+            (false, false, InboxChangeSource::FirstSync),
+            (false, true, InboxChangeSource::FirstSync),
+            (true, true, InboxChangeSource::Refresh),
+            (true, false, InboxChangeSource::Sync),
+        ] {
+            let server = MockServer::start().await;
+            let harness = Harness::new(&server.uri());
+            harness
+                .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
+                .await;
+            if first_sync_done {
+                harness.mark_first_sync_done();
+            }
+            let mut syncer = harness.syncer();
+            syncer.refresh_requested = refresh_requested;
+
+            tick(&mut syncer).await;
+
+            assert_eq!(harness.recorder.inbox_change_sources(), vec![expected]);
+        }
+    }
+
+    #[tokio::test]
+    async fn should_alert_once_when_an_activity_check_finds_a_mention() {
+        let server = MockServer::start().await;
+        let harness = Harness::new(&server.uri());
+        harness
+            .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
+            .await;
+        harness.mark_first_sync_done();
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+
+        assert_eq!(
+            harness.recorder.alert_batches(),
+            vec![vec![AlertItem {
+                thread_id: "t1".to_owned(),
+                kind: AlertKind::NeedAttention(AttentionCategory::Mention),
+                title: "Thread t1".to_owned(),
+            }]]
+        );
+        assert_eq!(harness.recorder.alert_account_ids(), vec![ACCOUNT_ID]);
+        tick(&mut syncer).await;
+        assert_eq!(harness.recorder.alert_batches().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_not_alert_for_a_category_the_user_turned_off() {
+        let server = MockServer::start().await;
+        let harness = Harness::new(&server.uri());
+        harness
+            .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
+            .await;
+        harness.mark_first_sync_done();
+        {
+            let db = lock_db(&harness.shared.db);
+            alert_rules::set(
+                db.as_ref().unwrap(),
+                AlertScope::Category,
+                AttentionCategory::Mention.as_str(),
+                false,
+            )
+            .unwrap();
+        }
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+
+        assert!(harness.recorder.alert_batches().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_alert_on_new_activity_in_a_repo_whose_owner_rule_is_on() {
+        let server = MockServer::start().await;
+        let harness = Harness::new(&server.uri());
+        let updated_at = "2026-11-16T06:00:00Z";
+        mount_issue_check(&server, 1, "thanks", updated_at).await;
+        mount_single_page_inbox(&server, &[("t1", updated_at)], "\"e1\"").await;
+        harness.seed_values(vec![mention_notification(
+            "t1",
+            "2026-11-16T04:00:00Z",
+            "subscribed",
+            1,
+        )]);
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e0\"".to_owned()),
+            last_success_at: Some("2026-11-16T05:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+        harness.mark_first_sync_done();
+        {
+            let db = lock_db(&harness.shared.db);
+            let conn = db.as_ref().unwrap();
+            alert_rules::set(conn, AlertScope::Group, alert_rules::ORGANIZATIONS, true).unwrap();
+            alert_rules::set(conn, AlertScope::Owner, "O", true).unwrap();
+        }
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+
+        assert_eq!(
+            harness.recorder.alert_batches(),
+            vec![vec![AlertItem {
+                thread_id: "t1".to_owned(),
+                kind: AlertKind::Repo("o/r".to_owned()),
+                title: "Thread t1".to_owned(),
+            }]]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_alert_on_a_new_mention_in_a_thread_that_already_has_an_attention_event() {
+        let server = MockServer::start().await;
+        let harness = Harness::new(&server.uri());
+        mount_issue_check(&server, 1, "ping @mockuser again", "2026-11-16T06:00:00Z").await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!([mention_notification(
+                        "t1",
+                        "2026-11-16T06:00:00Z",
+                        "mention",
+                        1
+                    )]))
+                    .insert_header("etag", "\"e1\""),
+            )
+            .mount(&server)
+            .await;
+        harness.seed_values(vec![mention_notification(
+            "t1",
+            "2026-11-16T04:00:00Z",
+            "mention",
+            1,
+        )]);
+        {
+            let db = lock_db(&harness.shared.db);
+            db.as_ref()
+                .unwrap()
+                .execute(
+                    "UPDATE thread SET latest_comment_body = 'hi @mockuser', checked_for = updated_at
+                     WHERE id = 't1'",
+                    [],
+                )
+                .unwrap();
+        }
+        harness.store_mention_event("t1", "IC_old", "2026-11-16T04:00:00Z");
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e0\"".to_owned()),
+            last_success_at: Some("2026-11-16T05:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+        harness.mark_first_sync_done();
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+
+        assert_eq!(
+            harness.recorder.alert_batches(),
+            vec![vec![AlertItem {
+                thread_id: "t1".to_owned(),
+                kind: AlertKind::NeedAttention(AttentionCategory::Mention),
+                title: "Thread t1".to_owned(),
+            }]]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_not_alert_when_a_check_sees_a_stored_event_again_after_updated_at_moves() {
+        let server = MockServer::start().await;
+        let harness = Harness::new(&server.uri());
+        mount_issue_check_nodes(
+            &server,
+            1,
+            json!([
+                {"__typename": "IssueComment", "id": "IC_a", "body": "hi @mockuser", "createdAt": "2026-11-16T04:00:00Z"},
+                {"__typename": "IssueComment", "id": "IC_b", "body": "thanks", "createdAt": "2026-11-16T06:00:00Z"}
+            ]),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!([mention_notification(
+                        "t1",
+                        "2026-11-16T06:00:00Z",
+                        "mention",
+                        1
+                    )]))
+                    .insert_header("etag", "\"e1\""),
+            )
+            .mount(&server)
+            .await;
+        harness.seed_values(vec![mention_notification(
+            "t1",
+            "2026-11-16T04:00:00Z",
+            "mention",
+            1,
+        )]);
+        {
+            let db = lock_db(&harness.shared.db);
+            db.as_ref()
+                .unwrap()
+                .execute(
+                    "UPDATE thread SET checked_for = updated_at WHERE id = 't1'",
+                    [],
+                )
+                .unwrap();
+        }
+        harness.store_mention_event("t1", "IC_a", "2026-11-16T04:00:00Z");
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e0\"".to_owned()),
+            last_success_at: Some("2026-11-16T05:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+        harness.mark_first_sync_done();
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+
+        assert_eq!(harness.attention_of("t1").as_deref(), Some("mention"));
+        assert!(harness.recorder.alert_batches().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_not_alert_for_old_backlog_surfacing_through_a_check() {
+        let server = MockServer::start().await;
+        let harness = Harness::new(&server.uri());
+        harness
+            .arrange_mention_tick(&server, "2026-11-16T04:00:00Z")
+            .await;
+        harness.mark_first_sync_done();
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+
+        assert_eq!(harness.attention_of("t1").as_deref(), Some("mention"));
+        assert!(harness.recorder.alert_batches().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_not_alert_on_the_first_sync_and_then_mark_it_done() {
+        // (case, items when more than one, first sync reset after being done, thread to check)
+        for (name, many, reset, thread) in [
+            ("one item", None, false, "t1"),
+            ("many items", Some(5), false, "t5"),
+            ("many items after sign back in", Some(5), true, "t5"),
+        ] {
+            let server = MockServer::start().await;
+            let harness = Harness::new(&server.uri());
+            match many {
+                None => {
+                    harness
+                        .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
+                        .await;
+                }
+                Some(count) => harness.arrange_mention_ticks(&server, count).await,
+            }
+            if reset {
+                harness.mark_first_sync_done();
+                let db = lock_db(&harness.shared.db);
+                account::reset_first_sync_done(db.as_ref().unwrap()).unwrap();
+            }
+            assert!(!harness.first_sync_done(), "case {name}");
+            let mut syncer = harness.syncer();
+
+            tick(&mut syncer).await;
+
+            assert_eq!(
+                harness.attention_of(thread).as_deref(),
+                Some("mention"),
+                "case {name}"
+            );
+            assert!(harness.recorder.alert_batches().is_empty(), "case {name}");
+            assert!(harness.first_sync_done(), "case {name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn should_not_alert_for_a_plain_new_notification() {
+        let server = MockServer::start().await;
+        mount_single_page_inbox(&server, &[("2", "2026-11-16T07:00:00Z")], "\"e2\"").await;
+        let harness = Harness::new(&server.uri());
+        harness.mark_first_sync_done();
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            last_success_at: Some("2026-11-16T05:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+
+        assert_eq!(harness.recorder.inbox_changes(), vec![vec!["2".to_owned()]]);
+        assert!(harness.recorder.alert_batches().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_keep_alert_state_across_a_failed_tick() {
+        let server = MockServer::start().await;
+        let harness = Harness::new(&server.uri());
+        harness
+            .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
+            .await;
+        harness.mark_first_sync_done();
+        let mut syncer = harness.syncer();
+        syncer.capture_baseline().unwrap();
+        syncer.settle(Err(Failure::Offline)).await;
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            last_success_at: Some("2026-11-16T05:30:00Z".to_owned()),
+            ..PollState::default()
+        });
+
+        tick(&mut syncer).await;
+
+        assert_eq!(harness.recorder.alert_batches().len(), 1);
+    }
+
+    struct NeverEnds;
+
+    impl Sleeper for NeverEnds {
+        fn sleep(&self, _: Duration) -> SleepFuture {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[tokio::test]
+    async fn should_not_bring_back_a_queued_done_thread_that_a_poll_lists() {
+        let server = MockServer::start().await;
+        mount_single_page_inbox(
+            &server,
+            &[("2", "2026-11-16T09:00:00Z"), ("1", "2026-11-16T08:00:00Z")],
+            "\"e2\"",
+        )
+        .await;
+        let harness = Harness::new(&server.uri());
+        harness.seed(&[("1", "2026-11-16T06:00:00Z")]);
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            ..PollState::default()
+        });
+        {
+            let db = lock_db(&harness.shared.db);
+            db::action_queue::set_wanted(
+                db.as_ref().unwrap(),
+                "1",
+                db::action_queue::Wanted::Done,
+                Utc::now(),
+            )
+            .unwrap();
+        }
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+
+        assert_eq!(harness.recorder.inbox_changes(), vec![vec!["2".to_owned()]]);
+        assert_eq!(
+            harness.query::<String>("SELECT updated_at FROM thread WHERE id = '1'"),
+            "2026-11-16T06:00:00Z"
+        );
+        let listed: Vec<String> = {
+            let db = lock_db(&harness.shared.db);
+            threads::list_for_ui(db.as_ref().unwrap())
+                .unwrap()
+                .into_iter()
+                .map(|thread| thread.id)
+                .collect()
+        };
+        assert_eq!(listed, ["2"]);
+    }
+
+    async fn woke(wake: &Notify) -> bool {
+        tokio::time::timeout(Duration::from_millis(100), wake.notified())
+            .await
+            .is_ok()
+    }
+
+    #[tokio::test]
+    async fn should_wake_the_action_queue_after_a_successful_tick_and_not_while_offline() {
+        let server = MockServer::start().await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        let mut syncer = harness.syncer();
+
+        syncer.settle(Err(Failure::Offline)).await;
+        assert!(!woke(&harness.shared.action_wake).await);
+
+        tick(&mut syncer).await;
+        assert!(woke(&harness.shared.action_wake).await);
+    }
+
+    #[tokio::test]
+    async fn should_set_the_badge_to_the_unread_item_count_after_a_change() {
+        let server = MockServer::start().await;
+        mount_single_page_inbox(
+            &server,
+            &[("2", "2026-11-16T07:00:00Z"), ("1", "2026-11-16T06:00:00Z")],
+            "\"e2\"",
+        )
+        .await;
+        let harness = Harness::new(&server.uri());
+        harness.seed(&[("1", "2026-11-16T06:00:00Z")]);
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            ..PollState::default()
+        });
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+
+        assert_eq!(harness.unread_item_count(), 2);
+        assert_eq!(harness.recorder.badges(), vec![2]);
+    }
+}

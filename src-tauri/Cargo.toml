@@ -1,0 +1,74 @@
+[package]
+name = "gitthreads"
+version = "0.1.0"
+description = "A desktop inbox for GitHub notifications"
+authors = []
+edition = "2024"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[[bin]]
+# Capitalized so macOS shows "GitThreads" in the menu bar and Dock under `pnpm dev`, where no
+# `.app` bundle supplies `productName`.
+name = "GitThreads"
+path = "src/main.rs"
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "gitthreads_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# Pinned exactly: the `unstable` window APIs (`WindowBuilder`, `Window::add_child`) have no semver promise.
+tauri = { version = "=2.12.5", features = ["unstable"] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri-plugin-notification = "2"
+reqwest = { version = "0.13", features = ["json"] }
+url = "2"
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2"
+regex = "1"
+rusqlite = { version = "0.40", features = ["bundled"] }
+keyring = "4"
+tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
+ts-rs = "12"
+ammonia = "4"
+rmcp = { version = "3.10", default-features = false, features = ["server", "macros", "transport-io"] }
+schemars = "1"
+dirs = "7"
+sha2 = "0.10"
+tauri-plugin-dialog = "2"
+
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
+
+[dev-dependencies]
+reqwest = { version = "0.13", features = ["blocking", "json"] }
+rpassword = "7.5.5"
+wiremock = "0.6"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tempfile = "3.27.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKWebViewConfiguration", "WKPreferences", "objc2-app-kit"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "NSGraphics", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSNotification", "NSString", "NSOperation", "block2"] }
+
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"

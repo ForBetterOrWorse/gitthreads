@@ -1,0 +1,250 @@
+use chrono::{DateTime, Duration, Utc};
+use reqwest::header::HeaderMap;
+
+const FALLBACK_BACKOFF_SECONDS: i64 = 60;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RequestError {
+    #[error("offline")]
+    Offline,
+    #[error("rate limited until {resume_at}")]
+    RateLimited { resume_at: DateTime<Utc> },
+    #[error("unauthorized")]
+    Unauthorized,
+    #[error("not found")]
+    NotFound,
+    #[error("forbidden: {0}")]
+    Forbidden(String),
+    #[error("HTTP {status}: {message}")]
+    Http { status: u16, message: String },
+    #[error("GraphQL errors: {}", .0.join("; "))]
+    GraphQl(Vec<String>),
+}
+
+fn header_i64(headers: &HeaderMap, name: &str) -> Option<i64> {
+    headers.get(name)?.to_str().ok()?.trim().parse().ok()
+}
+
+/// The time to resume from GitHub's explicit signals: `retry-after`, then
+/// `x-ratelimit-remaining: 0` with a future `x-ratelimit-reset`.
+pub fn explicit_resume_at(headers: &HeaderMap, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    if let Some(seconds) = header_i64(headers, "retry-after") {
+        return Some(now + Duration::seconds(seconds.max(0)));
+    }
+    if header_i64(headers, "x-ratelimit-remaining") == Some(0) {
+        let reset = DateTime::from_timestamp(header_i64(headers, "x-ratelimit-reset")?, 0)?;
+        if reset > now {
+            return Some(reset);
+        }
+    }
+    None
+}
+
+pub fn fallback_resume_at(now: DateTime<Utc>) -> DateTime<Utc> {
+    now + Duration::seconds(FALLBACK_BACKOFF_SECONDS)
+}
+
+fn mentions_rate_limit(message: &str) -> bool {
+    message.to_ascii_lowercase().contains("rate limit")
+}
+
+/// Maps an HTTP status to a `RequestError`. `message` is the `message` field of the response body, if any.
+/// Returns `None` for statuses below 400.
+pub fn classify(
+    status: u16,
+    headers: &HeaderMap,
+    now: DateTime<Utc>,
+    message: &str,
+) -> Option<RequestError> {
+    match status {
+        401 => Some(RequestError::Unauthorized),
+        404 => Some(RequestError::NotFound),
+        403 | 429 => {
+            if let Some(resume_at) = explicit_resume_at(headers, now) {
+                Some(RequestError::RateLimited { resume_at })
+            } else if status == 429 || mentions_rate_limit(message) {
+                Some(RequestError::RateLimited {
+                    resume_at: fallback_resume_at(now),
+                })
+            } else {
+                Some(RequestError::Forbidden(message.to_owned()))
+            }
+        }
+        400.. => Some(RequestError::Http {
+            status,
+            message: if message.is_empty() {
+                format!("HTTP {status}")
+            } else {
+                message.to_owned()
+            },
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::header::HeaderValue;
+
+    fn now() -> DateTime<Utc> {
+        DateTime::from_timestamp(1_800_000_000, 0).unwrap()
+    }
+
+    fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        for (name, value) in pairs {
+            map.insert(*name, HeaderValue::from_str(value).unwrap());
+        }
+        map
+    }
+
+    #[test]
+    fn should_pass_through_success_and_not_modified() {
+        assert_eq!(classify(200, &HeaderMap::new(), now(), ""), None);
+        assert_eq!(classify(304, &HeaderMap::new(), now(), ""), None);
+    }
+
+    #[test]
+    fn should_resume_after_retry_after_seconds() {
+        let result = classify(403, &headers(&[("retry-after", "30")]), now(), "x");
+        assert_eq!(
+            result,
+            Some(RequestError::RateLimited {
+                resume_at: now() + Duration::seconds(30)
+            })
+        );
+    }
+
+    #[test]
+    fn should_resume_at_reset_when_remaining_is_zero() {
+        let reset = now().timestamp() + 600;
+        let result = classify(
+            403,
+            &headers(&[
+                ("x-ratelimit-remaining", "0"),
+                ("x-ratelimit-reset", &reset.to_string()),
+            ]),
+            now(),
+            "",
+        );
+        assert_eq!(
+            result,
+            Some(RequestError::RateLimited {
+                resume_at: DateTime::from_timestamp(reset, 0).unwrap()
+            })
+        );
+    }
+
+    #[test]
+    fn should_prefer_retry_after_over_reset() {
+        let result = classify(
+            429,
+            &headers(&[
+                ("retry-after", "10"),
+                ("x-ratelimit-remaining", "0"),
+                ("x-ratelimit-reset", "1900000000"),
+            ]),
+            now(),
+            "",
+        );
+        assert_eq!(
+            result,
+            Some(RequestError::RateLimited {
+                resume_at: now() + Duration::seconds(10)
+            })
+        );
+    }
+
+    #[test]
+    fn should_back_off_sixty_seconds_for_429_without_headers() {
+        let result = classify(429, &HeaderMap::new(), now(), "");
+        assert_eq!(
+            result,
+            Some(RequestError::RateLimited {
+                resume_at: now() + Duration::seconds(60)
+            })
+        );
+    }
+
+    #[test]
+    fn should_back_off_sixty_seconds_for_403_secondary_limit_message() {
+        let result = classify(
+            403,
+            &HeaderMap::new(),
+            now(),
+            "You have exceeded a secondary rate limit.",
+        );
+        assert_eq!(
+            result,
+            Some(RequestError::RateLimited {
+                resume_at: now() + Duration::seconds(60)
+            })
+        );
+    }
+
+    #[test]
+    fn should_back_off_when_reset_is_in_the_past() {
+        let result = classify(
+            403,
+            &headers(&[
+                ("x-ratelimit-remaining", "0"),
+                ("x-ratelimit-reset", "1700000000"),
+            ]),
+            now(),
+            "API rate limit exceeded",
+        );
+        assert_eq!(
+            result,
+            Some(RequestError::RateLimited {
+                resume_at: now() + Duration::seconds(60)
+            })
+        );
+    }
+
+    #[test]
+    fn should_report_forbidden_when_not_rate_limited() {
+        let result = classify(
+            403,
+            &headers(&[("x-ratelimit-remaining", "4000")]),
+            now(),
+            "Resource not accessible",
+        );
+        assert_eq!(
+            result,
+            Some(RequestError::Forbidden(
+                "Resource not accessible".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn should_map_401_and_404() {
+        assert_eq!(
+            classify(401, &HeaderMap::new(), now(), ""),
+            Some(RequestError::Unauthorized)
+        );
+        assert_eq!(
+            classify(404, &HeaderMap::new(), now(), ""),
+            Some(RequestError::NotFound)
+        );
+    }
+
+    #[test]
+    fn should_map_other_errors_to_http() {
+        assert_eq!(
+            classify(502, &HeaderMap::new(), now(), ""),
+            Some(RequestError::Http {
+                status: 502,
+                message: "HTTP 502".to_owned()
+            })
+        );
+        assert_eq!(
+            classify(422, &HeaderMap::new(), now(), "Validation Failed"),
+            Some(RequestError::Http {
+                status: 422,
+                message: "Validation Failed".to_owned()
+            })
+        );
+    }
+}

@@ -1,0 +1,33 @@
+.codeBox {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+  padding-block: var(--base-size-8);
+  padding-inline: var(--base-size-16) var(--base-size-8);
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-muted);
+}
+
+.code {
+  margin: 0;
+  font-family: var(--fontStack-monospace);
+  font-size: var(--text-title-size-large);
+  letter-spacing: 0.1em;
+  user-select: all;
+}
+
+.hint {
+  margin: 0;
+  color: var(--fgColor-muted);
+  text-align: center;
+}
+
+.panel,
+.banner {
+  inline-size: 100%;
+}
+
+.copied svg {
+  color: var(--fgColor-success);
+}

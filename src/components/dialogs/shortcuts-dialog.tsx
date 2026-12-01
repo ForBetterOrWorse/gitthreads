@@ -1,0 +1,104 @@
+import { Banner, Dialog, Heading, Stack } from '@primer/react';
+import { KeybindingHint } from '@primer/react/experimental';
+import { useId, type ReactNode, type RefObject } from 'react';
+import { usePreferencesStore } from '../../store/preferences-store';
+import styles from './shortcuts-dialog.module.css';
+
+type Shortcut = { keys: string[]; action: ReactNode };
+
+/** Shows "a / b" on screen. Screen readers get "a or b", because they read the slash aloud. */
+function either(first: string, second: string): ReactNode {
+  return (
+    <>
+      {first} <span aria-hidden="true">/</span>
+      <span className={styles.visuallyHidden}>or</span> {second}
+    </>
+  );
+}
+
+const NAVIGATION: Shortcut[] = [
+  { keys: ['1'], action: 'Go to navigation' },
+  { keys: ['2'], action: 'Go to thread list' },
+  { keys: ['3'], action: 'Go to conversation' },
+  { keys: ['/'], action: 'Go to search' },
+  { keys: ['n'], action: 'Load new notifications' },
+  { keys: ['?'], action: 'Show keyboard shortcuts' },
+];
+
+const THREAD_ACTIONS: Shortcut[] = [
+  { keys: ['e'], action: 'Mark as done' },
+  { keys: ['r'], action: 'Mark as read' },
+  { keys: ['Shift+R'], action: 'Mark as unread' },
+  { keys: ['b'], action: 'Bookmark' },
+  { keys: ['Shift+B'], action: 'Remove bookmark' },
+  { keys: ['m'], action: 'Unsubscribe' },
+  { keys: ['Shift+M'], action: 'Subscribe' },
+  { keys: ['o'], action: 'Open on GitHub' },
+  { keys: ['x'], action: either('Select', 'deselect the focused thread') },
+];
+
+type ShortcutsDialogProps = {
+  onClose: () => void;
+  /** Called from the banner shown while keyboard shortcuts are off. The caller closes this dialog and opens Settings. */
+  onOpenSettings: () => void;
+  /** Receives focus when the dialog closes. */
+  returnFocusRef: RefObject<HTMLElement | null>;
+};
+
+function ShortcutSection({ label, shortcuts }: { label: string; shortcuts: Shortcut[] }) {
+  const headingId = useId();
+  return (
+    <Stack gap="condensed">
+      <Heading as="h3" variant="small" id={headingId}>
+        {label}
+      </Heading>
+      <ShortcutTable labelledBy={headingId} shortcuts={shortcuts} />
+    </Stack>
+  );
+}
+
+function ShortcutTable({ labelledBy, shortcuts }: { labelledBy: string; shortcuts: Shortcut[] }) {
+  return (
+    <table className={styles.table} aria-labelledby={labelledBy}>
+      <colgroup>
+        <col className={styles.keysColumn} />
+        <col />
+      </colgroup>
+      <thead className={styles.visuallyHidden}>
+        <tr>
+          <th scope="col">Shortcut</th>
+          <th scope="col">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {shortcuts.map(({ keys, action }) => (
+          <tr key={keys.join('/')}>
+            <td className={styles.keys}>
+              {keys.map((key, index) => (
+                <span key={key} className={styles.key}>
+                  {index > 0 ? <span aria-hidden="true">/</span> : null}
+                  <KeybindingHint keys={key} format="full" />
+                </span>
+              ))}
+            </td>
+            <td>{action}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function ShortcutsDialog({ onClose, onOpenSettings, returnFocusRef }: ShortcutsDialogProps) {
+  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
+
+  return (
+    <Dialog title="Keyboard shortcuts" width="large" returnFocusRef={returnFocusRef} onClose={onClose} footerButtons={[{ buttonType: 'primary', content: 'Done', autoFocus: true, onClick: onClose }]}>
+      {singleKeyShortcuts ? null : <Banner variant="info" title="You haven't enabled keyboard shortcuts." primaryAction={<Banner.PrimaryAction onClick={onOpenSettings}>Go to Settings</Banner.PrimaryAction>} className={styles.banner} />}
+      <Stack gap="spacious">
+        <ShortcutSection label="Navigation" shortcuts={NAVIGATION} />
+        <ShortcutSection label="Thread actions" shortcuts={THREAD_ACTIONS} />
+      </Stack>
+    </Dialog>
+  );
+}

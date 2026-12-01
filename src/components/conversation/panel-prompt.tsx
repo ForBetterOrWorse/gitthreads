@@ -1,0 +1,48 @@
+import type { ReactNode, Ref } from 'react';
+import styles from './panel-prompt.module.css';
+
+const TILE_TONES = { done: '', critical: styles.tileCritical } as const;
+
+type PanelPromptProps = {
+  /** A colored icon tile beside the box. */
+  tile?: { icon: ReactNode; tone: keyof typeof TILE_TONES };
+  title: string;
+  description?: ReactNode;
+  descriptionId?: string;
+  actions?: ReactNode;
+  /** For a result that replaces the button that held focus: the box takes focus and is named by `label`. */
+  focus?: { ref: Ref<HTMLElement>; label: string };
+};
+
+/** A bordered box with a title, an optional description, and actions, with an optional icon tile. The tile sits inside the box's start edge when the pane is narrow and outside it from 768px. Sits at the top of the conversation body. */
+export function PanelPrompt({ tile, title, description, descriptionId, actions, focus }: PanelPromptProps) {
+  const content = (
+    <>
+      {tile && (
+        <span className={`${styles.tile} ${TILE_TONES[tile.tone]}`} aria-hidden="true">
+          {tile.icon}
+        </span>
+      )}
+      <div className={styles.text}>
+        <h3 className={styles.title}>{title}</h3>
+        {description !== undefined && (
+          <p id={descriptionId} className={styles.description}>
+            {description}
+          </p>
+        )}
+      </div>
+      {actions !== undefined && <div className={styles.actions}>{actions}</div>}
+    </>
+  );
+  return (
+    <div className={styles.root}>
+      {focus ? (
+        <section ref={focus.ref} tabIndex={-1} aria-label={focus.label} aria-describedby={descriptionId} className={styles.box}>
+          {content}
+        </section>
+      ) : (
+        <div className={styles.box}>{content}</div>
+      )}
+    </div>
+  );
+}

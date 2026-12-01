@@ -1,0 +1,1632 @@
+//! Fetching a thread's conversation: the stale check, paginated GraphQL requests, normalization,
+//! and the cache write. `fetch_conversation` is the dispatch point: issues and pull requests,
+//! discussions, and commits use GraphQL; releases use REST. Other types have nothing to read.
+
+use std::future::Future;
+
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::json;
+
+use super::normalize::{
+    Connection, RawCommit, RawDiscussion, RawDiscussionNode, RawIssue, RawPullRequest, RawRelease,
+    ThreadMeta, normalize_commit, normalize_discussion, normalize_issue, normalize_pull_request,
+    normalize_release,
+};
+use crate::auth::refresh::{
+    Auth, AuthError, fresh_access_token, invalidate_rejected_token, refresh_after_unauthorized,
+};
+use crate::db::account;
+use crate::db::conversations::{self, FetchThread};
+use crate::db::threads;
+use crate::dto::{AuthMethod, Conversation, ConversationError, ConversationKind, SubjectType};
+use crate::error::AppError;
+use crate::github::GitHubClient;
+use crate::github::graphql::{
+    COMMIT_CONVERSATION, DISCUSSION_CONVERSATION, ISSUE_CONVERSATION, PULL_REQUEST_CONVERSATION,
+    find_discussion_number,
+};
+use crate::github::limits::RequestError;
+use crate::links::{subject_id, thread_html_url};
+use crate::state::{ClosableDb, lock_db};
+
+/// A guard against a cursor loop. 100 items per page, so this is 5,000 timeline items.
+const MAX_PAGES: usize = 50;
+
+const GITHUB_PREFIX: &str = "https://github.com/";
+const RELEASE_ACCEPT: &str = "application/vnd.github.html+json";
+const REASON_UNAUTHORIZED: &str = "GitHub rejected the token";
+/// For failures the reader can only retry: a GitHub server error, unreadable data from GitHub, or
+/// a local database failure. The Try again button sits next to it, so it names no next step.
+const REASON_GENERIC: &str = "Something went wrong.";
+const REASON_CREDENTIAL: &str = "Couldn't read the sign-in saved on this computer. Unlock your computer's storage, or allow access if it asks.";
+
+/// Everything a fetch reads or writes.
+pub struct FetchEnv<'a> {
+    pub github: &'a GitHubClient,
+    pub auth: &'a Auth,
+    pub db: &'a ClosableDb,
+}
+
+#[derive(Debug, Deserialize)]
+struct IssueData {
+    repository: Option<IssueRepository>,
+}
+
+#[derive(Debug, Deserialize)]
+struct IssueRepository {
+    issue: Option<RawIssue>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct PullRequestData {
+    pub(super) repository: Option<PullRequestRepository>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct PullRequestRepository {
+    #[serde(rename = "pullRequest")]
+    pub(super) pull_request: Option<RawPullRequest>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DiscussionData {
+    repository: Option<DiscussionRepository>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DiscussionRepository {
+    discussion: Option<RawDiscussion>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommitData {
+    repository: Option<CommitRepository>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommitRepository {
+    object: Option<RawCommit>,
+}
+
+fn storage(_: impl std::fmt::Debug) -> ConversationError {
+    ConversationError::Other {
+        message: REASON_GENERIC.to_owned(),
+    }
+}
+
+fn other(message: &str) -> ConversationError {
+    ConversationError::Other {
+        message: message.to_owned(),
+    }
+}
+
+/// Maps a request failure to the UI's error. `other` carries a fixed reason, never a response body.
+/// A `403` that names OAuth App access restrictions becomes `Restricted` here, the only place that
+/// reads GitHub's message; `forbidden_unless_oauth` then sends it back to `Forbidden` for a classic
+/// token.
+pub fn map_error(error: RequestError) -> ConversationError {
+    match error {
+        RequestError::Offline => ConversationError::Offline,
+        RequestError::NotFound => ConversationError::NotFound,
+        RequestError::Forbidden(message) if mentions_restriction(&message) => {
+            ConversationError::Restricted {
+                org: org_in_message(&message),
+            }
+        }
+        RequestError::Forbidden(_) => ConversationError::Forbidden,
+        RequestError::RateLimited { resume_at } => ConversationError::RateLimited {
+            resume_at: resume_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        },
+        RequestError::Unauthorized => other(REASON_UNAUTHORIZED),
+        RequestError::Http { .. } | RequestError::GraphQl(_) => other(REASON_GENERIC),
+    }
+}
+
+/// PROVISIONAL: GitHub's exact restriction text is not yet recorded from a live
+/// restricted org. Until then this matches the documented REST 403 wording ("... the `<org>` organization has enabled OAuth App
+/// access restrictions ..."). Update the marker and the extraction when the live message is recorded.
+const RESTRICTION_MARKER: &str = "oauth app access restrictions";
+
+/// Longest org login GitHub allows is 39 characters; the cap only guards against a runaway match.
+const MAX_ORG_LOGIN: usize = 39;
+
+fn mentions_restriction(message: &str) -> bool {
+    message.to_ascii_lowercase().contains(RESTRICTION_MARKER)
+}
+
+/// The first backtick-quoted word, when it looks like an org login. Anything else is dropped, so
+/// no other part of GitHub's message reaches the UI.
+fn org_in_message(message: &str) -> Option<String> {
+    let quoted = message.split('`').nth(1)?;
+    let valid = !quoted.is_empty()
+        && quoted.len() <= MAX_ORG_LOGIN
+        && quoted
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    valid.then(|| quoted.to_owned())
+}
+
+/// Keeps `Restricted` only when the stored credential is `OAuth`: a classic token is exempt from
+/// OAuth App access restrictions, so its `403` is a plain `Forbidden`. Covers a REST 403 `message`
+/// and a GraphQL `FORBIDDEN` message, which `map_error` both receives as `Forbidden`.
+fn forbidden_unless_oauth(
+    error: ConversationError,
+    auth: &Auth,
+    account_id: i64,
+) -> ConversationError {
+    match error {
+        ConversationError::Restricted { .. }
+            if auth.auth_method(account_id) != Some(AuthMethod::OAuth) =>
+        {
+            ConversationError::Forbidden
+        }
+        other => other,
+    }
+}
+
+/// The stored conversation, from SQLite only. A missing row, a closed DB, or a payload that no
+/// longer parses gives `None`.
+pub fn cached(db: &ClosableDb, thread_id: &str) -> Result<Option<Conversation>, AppError> {
+    let db = lock_db(db);
+    let Some(conn) = db.as_ref() else {
+        return Ok(None);
+    };
+    if account::get(conn)?.is_none() {
+        return Ok(None);
+    }
+    Ok(conversations::get(conn, thread_id)?
+        .and_then(|stored| serde_json::from_str(&stored.payload_json).ok()))
+}
+
+pub(super) struct Lookup {
+    pub(super) account_id: i64,
+    pub(super) thread: FetchThread,
+    pub(super) cached: Option<Conversation>,
+}
+
+pub(super) fn lookup(db: &ClosableDb, thread_id: &str) -> Result<Lookup, ConversationError> {
+    let db = lock_db(db);
+    let conn = db.as_ref().ok_or(ConversationError::Gone)?;
+    let row = account::get(conn)
+        .map_err(storage)?
+        .ok_or(ConversationError::Gone)?;
+    let thread = conversations::fetch_thread(conn, thread_id)
+        .map_err(storage)?
+        .ok_or(ConversationError::Gone)?;
+    let stored = conversations::get(conn, thread_id).map_err(storage)?;
+    let cached = stored
+        .filter(|stored| stored.fetched_for_updated_at == thread.updated_at)
+        .and_then(|stored| {
+            let value: serde_json::Value = serde_json::from_str(&stored.payload_json).ok()?;
+            if thread.subject_type == SubjectType::PullRequest
+                && value["items"].as_array().is_some_and(|items| {
+                    items.iter().any(|item| {
+                        item["type"] == "review"
+                            && item["children"].as_array().is_some_and(|children| {
+                                children.iter().any(|child| child.get("diffHunk").is_none())
+                            })
+                    })
+                })
+            {
+                return None;
+            }
+            serde_json::from_value(value).ok()
+        });
+    Ok(Lookup {
+        account_id: row.account.id,
+        thread,
+        cached,
+    })
+}
+
+fn html_url(thread: &FetchThread) -> Result<String, ConversationError> {
+    thread_html_url(
+        &thread.repo_html_url,
+        thread.subject_type,
+        thread.subject_url.as_deref(),
+        thread.subject_number,
+        thread.subject_html_url.as_deref(),
+    )
+    .map_err(|_| other(REASON_GENERIC))
+}
+
+/// Subject types whose conversation is fetched. Every other type is `kind: none`.
+fn is_readable(subject_type: SubjectType) -> bool {
+    matches!(
+        subject_type,
+        SubjectType::Issue
+            | SubjectType::PullRequest
+            | SubjectType::Discussion
+            | SubjectType::Commit
+            | SubjectType::Release
+    )
+}
+
+fn thread_meta(
+    thread_id: &str,
+    thread: &FetchThread,
+    number: Option<i64>,
+) -> Result<ThreadMeta, ConversationError> {
+    Ok(ThreadMeta {
+        thread_id: thread_id.to_owned(),
+        subject_number: number,
+        fetched_for_updated_at: thread.updated_at.clone(),
+        html_url: html_url(&FetchThread {
+            subject_number: number,
+            ..thread.clone()
+        })?,
+    })
+}
+
+/// A thread with nothing to read in the app. No request is sent.
+fn none_conversation(
+    thread_id: &str,
+    thread: &FetchThread,
+) -> Result<Conversation, ConversationError> {
+    Ok(Conversation {
+        thread_id: thread_id.to_owned(),
+        kind: ConversationKind::None,
+        title: thread.subject_title.clone(),
+        number: thread.subject_number,
+        state: None,
+        close_reason: None,
+        html_url: html_url(thread)?,
+        items: Vec::new(),
+        branch: None,
+        fetched_for_updated_at: thread.updated_at.clone(),
+    })
+}
+
+struct Request<'a> {
+    client: &'a GitHubClient,
+    token: &'a str,
+    operation: &'static str,
+    query: &'static str,
+    owner: &'a str,
+    name: &'a str,
+    number: i64,
+}
+
+/// Fetches every timeline page and appends the later pages' nodes to the first page's, in order.
+async fn fetch_pages<D, T, N>(
+    request: &Request<'_>,
+    subject: fn(D) -> Option<T>,
+    timeline: fn(&mut T) -> &mut Connection<N>,
+) -> Result<T, ConversationError>
+where
+    D: DeserializeOwned,
+{
+    let mut first: Option<T> = None;
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_PAGES {
+        let data: D = request
+            .client
+            .graphql(
+                request.operation,
+                request.query,
+                json!({
+                    "owner": request.owner,
+                    "name": request.name,
+                    "number": request.number,
+                    "after": after,
+                }),
+                request.token,
+            )
+            .await
+            .map_err(map_error)?;
+        let mut page = subject(data).ok_or(ConversationError::NotFound)?;
+        let (has_next, end_cursor, nodes) = {
+            let current = timeline(&mut page);
+            (
+                current.page_info.has_next_page,
+                current.page_info.end_cursor.clone(),
+                current.nodes.take(),
+            )
+        };
+        match first.as_mut() {
+            None => {
+                timeline(&mut page).nodes = nodes;
+                first = Some(page);
+            }
+            Some(first) => {
+                let target = &mut timeline(first).nodes;
+                target
+                    .get_or_insert_with(Vec::new)
+                    .extend(nodes.into_iter().flatten());
+            }
+        }
+        match (has_next, end_cursor) {
+            (true, Some(cursor)) => after = Some(cursor),
+            _ => break,
+        }
+    }
+    first.ok_or(ConversationError::NotFound)
+}
+
+/// Why no token could be had. A refused refresh has already set the session to `tokenInvalid`.
+pub(super) fn auth_error(error: AuthError) -> ConversationError {
+    match error {
+        AuthError::SignedOut => other(REASON_GENERIC),
+        AuthError::Rejected => other(REASON_UNAUTHORIZED),
+        AuthError::Network => ConversationError::Offline,
+        AuthError::Storage(_) => other(REASON_CREDENTIAL),
+    }
+}
+
+/// `map_error` turns a `401` into this fixed reason, so it is how a caller recognizes one.
+fn is_unauthorized(error: &ConversationError) -> bool {
+    matches!(error, ConversationError::Other { message } if message == REASON_UNAUTHORIZED)
+}
+
+/// Runs `attempt` with a fresh token. When it fails as `unauthorized`, refreshes an OAuth token once
+/// and runs it once more with the new token; never more. A `Pat` keeps its first answer.
+pub(super) async fn with_fresh_token<T, E, F, Fut>(
+    env: &FetchEnv<'_>,
+    on_auth_error: impl Fn(AuthError) -> E,
+    unauthorized: impl Fn(&E) -> bool,
+    attempt: F,
+) -> Result<T, E>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<T, E>>,
+{
+    let token = fresh_access_token(env.auth).await.map_err(&on_auth_error)?;
+    let result = attempt(token.clone()).await;
+    if !matches!(&result, Err(error) if unauthorized(error)) {
+        return result;
+    }
+    match refresh_after_unauthorized(env.auth, &token).await {
+        Ok(Some(fresh)) => {
+            let retried = attempt(fresh.clone()).await;
+            if matches!(&retried, Err(error) if unauthorized(error)) {
+                invalidate_rejected_token(env.auth, &fresh).await;
+            }
+            retried
+        }
+        Ok(None) => result,
+        Err(error) => Err(on_auth_error(error)),
+    }
+}
+
+/// Runs a write against the open database. A failure only loses a cache, so callers ignore it.
+fn with_db<T>(
+    env: &FetchEnv<'_>,
+    write: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<T>,
+) -> Option<T> {
+    let db = lock_db(env.db);
+    write(db.as_ref()?).ok()
+}
+
+async fn fetch_issue_or_pull_request(
+    env: &FetchEnv<'_>,
+    thread_id: &str,
+    thread: &FetchThread,
+    token: &str,
+) -> Result<Conversation, ConversationError> {
+    let number = thread.subject_number.ok_or_else(|| other(REASON_GENERIC))?;
+    let meta = thread_meta(thread_id, thread, Some(number))?;
+    let is_issue = thread.subject_type == SubjectType::Issue;
+    let (operation, query) = if is_issue {
+        ("IssueConversation", ISSUE_CONVERSATION)
+    } else {
+        ("PullRequestConversation", PULL_REQUEST_CONVERSATION)
+    };
+    let request = Request {
+        client: env.github,
+        token,
+        operation,
+        query,
+        owner: &thread.repo_owner,
+        name: &thread.repo_name,
+        number,
+    };
+    if is_issue {
+        let issue = fetch_pages::<IssueData, RawIssue, _>(
+            &request,
+            |data| data.repository?.issue,
+            |issue| &mut issue.timeline_items,
+        )
+        .await?;
+        Ok(normalize_issue(&meta, issue))
+    } else {
+        let pull_request = fetch_pages::<PullRequestData, RawPullRequest, _>(
+            &request,
+            |data| data.repository?.pull_request,
+            |pull_request| &mut pull_request.timeline_items,
+        )
+        .await?;
+        Ok(normalize_pull_request(&meta, pull_request))
+    }
+}
+
+/// The discussion number: stored, else found by title search and stored for the next fetch.
+async fn discussion_number(
+    env: &FetchEnv<'_>,
+    thread_id: &str,
+    thread: &FetchThread,
+    token: &str,
+) -> Result<i64, ConversationError> {
+    if let Some(number) = thread.subject_number {
+        return Ok(number);
+    }
+    let number = find_discussion_number(
+        env.github,
+        token,
+        &thread.repo_owner,
+        &thread.repo_name,
+        &thread.subject_title,
+        &thread.updated_at,
+    )
+    .await
+    .map_err(map_error)?
+    .ok_or(ConversationError::NotFound)?;
+    // A store failure only means the next fetch searches again.
+    let _ = with_db(env, |conn| {
+        threads::set_subject_number(conn, thread_id, number)
+    });
+    Ok(number)
+}
+
+async fn fetch_discussion(
+    env: &FetchEnv<'_>,
+    thread_id: &str,
+    thread: &FetchThread,
+    token: &str,
+) -> Result<Conversation, ConversationError> {
+    let number = discussion_number(env, thread_id, thread, token).await?;
+    let meta = thread_meta(thread_id, thread, Some(number))?;
+    let request = Request {
+        client: env.github,
+        token,
+        operation: "DiscussionConversation",
+        query: DISCUSSION_CONVERSATION,
+        owner: &thread.repo_owner,
+        name: &thread.repo_name,
+        number,
+    };
+    let discussion = fetch_pages::<DiscussionData, RawDiscussion, RawDiscussionNode>(
+        &request,
+        |data| data.repository?.discussion,
+        |discussion| &mut discussion.comments,
+    )
+    .await?;
+    Ok(normalize_discussion(&meta, discussion))
+}
+
+async fn fetch_commit(
+    env: &FetchEnv<'_>,
+    thread_id: &str,
+    thread: &FetchThread,
+    token: &str,
+) -> Result<Conversation, ConversationError> {
+    let oid = thread
+        .subject_url
+        .as_deref()
+        .and_then(|url| subject_id(url, "commits"))
+        .filter(|oid| oid.chars().all(|c| c.is_ascii_hexdigit()))
+        .ok_or_else(|| other(REASON_GENERIC))?;
+    let meta = thread_meta(thread_id, thread, None)?;
+    let data: CommitData = env
+        .github
+        .graphql(
+            "CommitConversation",
+            COMMIT_CONVERSATION,
+            json!({"owner": thread.repo_owner, "name": thread.repo_name, "oid": oid}),
+            token,
+        )
+        .await
+        .map_err(map_error)?;
+    let commit = data
+        .repository
+        .and_then(|repository| repository.object)
+        .ok_or(ConversationError::NotFound)?;
+    normalize_commit(&meta, commit).ok_or(ConversationError::NotFound)
+}
+
+async fn fetch_release(
+    env: &FetchEnv<'_>,
+    thread_id: &str,
+    thread: &FetchThread,
+    token: &str,
+) -> Result<Conversation, ConversationError> {
+    let id = thread
+        .subject_url
+        .as_deref()
+        .and_then(|url| subject_id(url, "releases"))
+        .filter(|id| id.chars().all(|c| c.is_ascii_digit()))
+        .ok_or_else(|| other(REASON_GENERIC))?;
+    let path = format!(
+        "/repos/{}/{}/releases/{id}",
+        thread.repo_owner, thread.repo_name
+    );
+    let release: RawRelease = env
+        .github
+        .rest_get_accept(&path, token, RELEASE_ACCEPT)
+        .await
+        .map_err(map_error)?
+        .json()
+        .map_err(map_error)?;
+    if let Some(url) = release
+        .html_url
+        .as_deref()
+        .filter(|url| url.starts_with(GITHUB_PREFIX))
+    {
+        // A store failure only means Open on GitHub falls back to the releases page.
+        let _ = with_db(env, |conn| {
+            threads::set_subject_html_url(conn, thread_id, url)
+        });
+    }
+    let meta = thread_meta(thread_id, thread, None)?;
+    Ok(normalize_release(&meta, release, &thread.subject_title))
+}
+
+async fn fetch_with_token(
+    env: &FetchEnv<'_>,
+    thread_id: &str,
+    thread: &FetchThread,
+    token: &str,
+) -> Result<Conversation, ConversationError> {
+    match thread.subject_type {
+        SubjectType::Issue | SubjectType::PullRequest => {
+            fetch_issue_or_pull_request(env, thread_id, thread, token).await
+        }
+        SubjectType::Discussion => fetch_discussion(env, thread_id, thread, token).await,
+        SubjectType::Commit => fetch_commit(env, thread_id, thread, token).await,
+        SubjectType::Release => fetch_release(env, thread_id, thread, token).await,
+        _ => none_conversation(thread_id, thread),
+    }
+}
+
+/// A `401` refreshes an OAuth token once and fetches again. Every step is a read, so a repeat is safe.
+async fn fetch_from_github(
+    env: &FetchEnv<'_>,
+    account_id: i64,
+    thread_id: &str,
+    thread: &FetchThread,
+) -> Result<Conversation, ConversationError> {
+    with_fresh_token(env, auth_error, is_unauthorized, |token| async move {
+        fetch_with_token(env, thread_id, thread, &token)
+            .await
+            .map_err(|error| forbidden_unless_oauth(error, env.auth, account_id))
+    })
+    .await
+}
+
+/// The conversation for a thread. The cache answers when it was fetched for the thread's current
+/// `updated_at`; otherwise GitHub is asked and the answer is stored.
+pub async fn fetch_conversation(
+    env: &FetchEnv<'_>,
+    thread_id: &str,
+) -> Result<Conversation, ConversationError> {
+    let Lookup {
+        account_id,
+        thread,
+        cached,
+    } = lookup(env.db, thread_id)?;
+    if let Some(conversation) = cached {
+        return Ok(conversation);
+    }
+    if !is_readable(thread.subject_type) {
+        return none_conversation(thread_id, &thread);
+    }
+    let conversation = fetch_from_github(env, account_id, thread_id, &thread).await?;
+    if let Ok(payload) = serde_json::to_string(&conversation) {
+        let db = lock_db(env.db);
+        if let Some(conn) = db.as_ref() {
+            // The thread may have gone since the lookup. The caller still gets the conversation.
+            let _ = conversations::put(
+                conn,
+                thread_id,
+                &conversation.fetched_for_updated_at,
+                &payload,
+            );
+        }
+    }
+    Ok(conversation)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use rusqlite::params;
+    use serde_json::{Value, json};
+    use wiremock::matchers::{body_partial_json, header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::auth::credentials::CredentialStore;
+    use crate::auth::credentials::FileStore;
+    use crate::auth::credentials::{Credential, CredentialError};
+    use crate::auth::refresh::test_support::{
+        ACCOUNT_ID, auth, auth_at, oauth_expiring_in, rotated_pair_reply, session_status,
+    };
+    use crate::db::test_support::temp_db;
+    use crate::dto::{Account, ConversationItem, SessionStatus};
+    use crate::github::test_support::mock_client;
+    use std::sync::Arc;
+
+    struct FixedToken;
+
+    impl CredentialStore for FixedToken {
+        fn get(&self, _: i64) -> Result<Option<Credential>, CredentialError> {
+            Ok(Some(Credential::pat("ghp_mock")))
+        }
+        fn set(&self, _: i64, _: &Credential) -> Result<(), CredentialError> {
+            Ok(())
+        }
+        fn delete(&self, _: i64) -> Result<(), CredentialError> {
+            Ok(())
+        }
+    }
+
+    const UPDATED: &str = "2026-11-16T06:00:00Z";
+
+    fn db_with_thread(subject_type: &str, updated_at: &str) -> (tempfile::TempDir, ClosableDb) {
+        db_with_subject(subject_type, "Title", None, Some(7), updated_at)
+    }
+
+    fn db_with_subject(
+        subject_type: &str,
+        title: &str,
+        subject_url: Option<&str>,
+        subject_number: Option<i64>,
+        updated_at: &str,
+    ) -> (tempfile::TempDir, ClosableDb) {
+        let (dir, conn) = temp_db();
+        account::upsert(
+            &conn,
+            &Account {
+                id: 1,
+                login: "octo".to_owned(),
+                avatar_url: "https://a/1".to_owned(),
+            },
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, subject_type, subject_title, subject_url, subject_number, reason,
+                unread_remote, updated_at)
+             VALUES ('t1', 'o/r', 'o', 'r', 0, 'https://github.com/o/r', ?1, ?2, ?3, ?4,
+                'author', 0, ?5)",
+            params![subject_type, title, subject_url, subject_number, updated_at],
+        )
+        .unwrap();
+        (dir, Mutex::new(Some(conn)))
+    }
+
+    fn set_updated_at(db: &ClosableDb, updated_at: &str) {
+        lock_db(db)
+            .as_ref()
+            .unwrap()
+            .execute("UPDATE thread SET updated_at = ?1", params![updated_at])
+            .unwrap();
+    }
+
+    fn comment(id: &str) -> Value {
+        json!({
+            "__typename": "IssueComment", "id": id, "bodyHTML": format!("<p>{id}</p>"),
+            "createdAt": "2026-11-15T10:00:00Z",
+            "author": {"login": "alice", "avatarUrl": "https://a/alice"},
+        })
+    }
+
+    fn issue_page(nodes: Vec<Value>, next: Option<&str>) -> Value {
+        json!({"data": {"repository": {"issue": {
+            "title": "Crash", "number": 7, "state": "OPEN",
+            "url": "https://github.com/o/r/issues/7", "bodyHTML": "<p>body</p>",
+            "createdAt": "2026-11-14T09:00:00Z",
+            "author": {"login": "carol", "avatarUrl": "https://a/carol"},
+            "timelineItems": {
+                "pageInfo": {"hasNextPage": next.is_some(), "endCursor": next},
+                "nodes": nodes,
+            },
+        }}}})
+    }
+
+    async fn mount_page(server: &MockServer, operation: &str, after: Value, body: Value) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({
+                "operationName": operation, "variables": {"after": after},
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server)
+            .await;
+    }
+
+    async fn request_count(server: &MockServer) -> usize {
+        server.received_requests().await.unwrap().len()
+    }
+
+    async fn run(server: &MockServer, db: &ClosableDb) -> Result<Conversation, ConversationError> {
+        let github = mock_client(&server.uri());
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth(Arc::new(FixedToken)),
+            db,
+        };
+        fetch_conversation(&env, "t1").await
+    }
+
+    #[tokio::test]
+    async fn should_fetch_store_and_then_serve_from_the_cache_without_a_request() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            issue_page(vec![comment("IC_1")], None),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+
+        let first = run(&server, &db).await.unwrap();
+        assert_eq!(first.items.len(), 2);
+        assert_eq!(request_count(&server).await, 1);
+        assert_eq!(cached(&db, "t1").unwrap(), Some(first.clone()));
+
+        let second = run(&server, &db).await.unwrap();
+        assert_eq!(second, first);
+        assert_eq!(request_count(&server).await, 1);
+    }
+
+    async fn requests_to(server: &MockServer, request_path: &str) -> Vec<wiremock::Request> {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|request| request.url.path() == request_path)
+            .collect()
+    }
+
+    /// Fetches with a stored OAuth token that GitHub refuses as `gho_old`.
+    async fn run_with_refused_oauth_token(
+        server: &MockServer,
+        db: &ClosableDb,
+    ) -> (
+        Result<Conversation, ConversationError>,
+        Arc<FileStore>,
+        tempfile::TempDir,
+        SessionStatus,
+    ) {
+        Mock::given(method("POST"))
+            .and(path("/login/oauth/access_token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(rotated_pair_reply()))
+            .mount(server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(header("authorization", "Bearer gho_old"))
+            .respond_with(ResponseTemplate::new(401))
+            .with_priority(1)
+            .mount(server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(FileStore::in_dir(dir.path()));
+        store.set(ACCOUNT_ID, &oauth_expiring_in(28_000)).unwrap();
+        let auth = auth_at(
+            &server.uri(),
+            Arc::clone(&store) as Arc<dyn CredentialStore>,
+        );
+        let github = mock_client(&server.uri());
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth,
+            db,
+        };
+        let result = fetch_conversation(&env, "t1").await;
+        (result, store, dir, session_status(&auth).await)
+    }
+
+    #[tokio::test]
+    async fn should_refresh_once_and_fetch_again_after_a_401_on_an_oauth_token() {
+        let server = MockServer::start().await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            issue_page(vec![comment("IC_1")], None),
+        )
+        .await;
+
+        let (result, store, _store_dir, status) = run_with_refused_oauth_token(&server, &db).await;
+
+        assert_eq!(result.unwrap().items.len(), 2);
+        assert_eq!(status, SessionStatus::SignedIn);
+        assert_eq!(
+            requests_to(&server, "/login/oauth/access_token")
+                .await
+                .len(),
+            1
+        );
+        assert_eq!(requests_to(&server, "/graphql").await.len(), 2);
+        assert_eq!(
+            store.get(ACCOUNT_ID).unwrap().unwrap().access_token(),
+            "gho_new"
+        );
+    }
+
+    #[tokio::test]
+    async fn should_show_the_sign_in_screen_without_a_loop_when_the_refreshed_token_also_gets_401()
+    {
+        let server = MockServer::start().await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+
+        let (result, _store, _store_dir, status) = run_with_refused_oauth_token(&server, &db).await;
+
+        assert_eq!(result.unwrap_err(), other(REASON_UNAUTHORIZED));
+        assert_eq!(status, SessionStatus::TokenInvalid);
+        assert_eq!(
+            requests_to(&server, "/login/oauth/access_token")
+                .await
+                .len(),
+            1
+        );
+        assert_eq!(requests_to(&server, "/graphql").await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn should_store_the_payload_as_camel_case_json_with_body_html() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            issue_page(vec![], None),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        run(&server, &db).await.unwrap();
+        let stored = {
+            let guard = lock_db(&db);
+            conversations::get(guard.as_ref().unwrap(), "t1")
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(stored.fetched_for_updated_at, UPDATED);
+        let payload: Value = serde_json::from_str(&stored.payload_json).unwrap();
+        assert_eq!(payload["items"][0]["bodyHtml"], "<p>body</p>");
+        assert_eq!(payload["threadId"], "t1");
+    }
+
+    #[tokio::test]
+    async fn should_refetch_when_the_thread_updated_at_is_newer() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            issue_page(vec![comment("IC_1")], None),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        run(&server, &db).await.unwrap();
+
+        set_updated_at(&db, "2026-11-16T07:00:00Z");
+        let refreshed = run(&server, &db).await.unwrap();
+
+        assert_eq!(request_count(&server).await, 2);
+        assert_eq!(refreshed.fetched_for_updated_at, "2026-11-16T07:00:00Z");
+    }
+
+    #[tokio::test]
+    async fn should_concatenate_timeline_pages_in_order() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            issue_page(vec![comment("IC_1"), comment("IC_2")], Some("c1")),
+        )
+        .await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            json!("c1"),
+            issue_page(vec![comment("IC_3")], Some("c2")),
+        )
+        .await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            json!("c2"),
+            issue_page(vec![comment("IC_4")], None),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        let ids: Vec<&str> = conversation
+            .items
+            .iter()
+            .map(|item| match item {
+                ConversationItem::Entry(entry) => entry.id.as_str(),
+                ConversationItem::Event(event) => event.id.as_str(),
+            })
+            .collect();
+        assert_eq!(ids, ["post", "IC_1", "IC_2", "IC_3", "IC_4"]);
+        assert_eq!(request_count(&server).await, 3);
+    }
+
+    #[tokio::test]
+    async fn should_fetch_a_pull_request_with_its_query() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "PullRequestConversation",
+            Value::Null,
+            json!({"data": {"repository": {"pullRequest": {
+                "title": "Fix", "number": 7, "state": "MERGED", "isDraft": false, "merged": true,
+                "url": "https://github.com/o/r/pull/7", "bodyHTML": "<p>x</p>",
+                "createdAt": "2026-11-14T09:00:00Z",
+                "author": {"login": "carol", "avatarUrl": "https://a/carol"},
+                "headRefName": "fix", "headRefOid": "abc",
+                "headRef": {"id": "REF_1", "name": "fix", "target": {"oid": "abc"}},
+                "headRepository": {"nameWithOwner": "o/r", "defaultBranchRef": {"name": "main"}},
+                "timelineItems": {
+                    "pageInfo": {"hasNextPage": false, "endCursor": null},
+                    "nodes": [{
+                        "__typename": "PullRequestReview", "id": "review", "state": "COMMENTED",
+                        "bodyHTML": "", "createdAt": "2026-11-15T10:00:00Z",
+                        "comments": {"nodes": [{
+                            "id": "comment", "path": "src/a.rs", "bodyHTML": "<p>Change this</p>",
+                            "diffHunk": "@@ -1 +1 @@\n-old\n+new",
+                            "createdAt": "2026-11-15T10:00:00Z"
+                        }]}
+                    }],
+                },
+            }}}}),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("PullRequest", UPDATED);
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(conversation.kind, ConversationKind::PullRequest);
+        assert_eq!(conversation.branch.as_ref().unwrap().ref_id, "REF_1");
+        let ConversationItem::Entry(review) = &conversation.items[1] else {
+            panic!("expected review")
+        };
+        let ConversationItem::Entry(comment) = &review.children[0] else {
+            panic!("expected comment")
+        };
+        assert_eq!(
+            comment.diff_hunk.as_deref(),
+            Some("@@ -1 +1 @@\n-old\n+new")
+        );
+        let requests = requests_to(&server, "/graphql").await;
+        let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
+        assert!(body["query"].as_str().unwrap().contains("diffHunk"));
+
+        let mut old = serde_json::to_value(&conversation).unwrap();
+        old["items"][1]["children"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("diffHunk");
+        {
+            let db = lock_db(&db);
+            conversations::put(db.as_ref().unwrap(), "t1", UPDATED, &old.to_string()).unwrap();
+        }
+        assert!(cached(&db, "t1").unwrap().is_some());
+        assert_eq!(run(&server, &db).await.unwrap(), conversation);
+        assert_eq!(run(&server, &db).await.unwrap(), conversation);
+        assert_eq!(request_count(&server).await, 2);
+    }
+
+    #[tokio::test]
+    async fn should_map_graphql_and_transport_errors() {
+        let cases: [(Value, ConversationError); 4] = [
+            (
+                json!({"data": {"repository": {"issue": null}},
+                       "errors": [{"type": "FORBIDDEN", "message": "Resource not accessible"}]}),
+                ConversationError::Forbidden,
+            ),
+            (
+                json!({"data": {"repository": {"issue": null}},
+                       "errors": [{"type": "NOT_FOUND", "message": "Could not resolve"}]}),
+                ConversationError::NotFound,
+            ),
+            (
+                json!({"data": {"repository": null}}),
+                ConversationError::NotFound,
+            ),
+            (
+                json!({"data": null, "errors": [{"message": "secret internal detail"}]}),
+                ConversationError::Other {
+                    message: REASON_GENERIC.to_owned(),
+                },
+            ),
+        ];
+        for (body, expected) in cases {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+            let (_dir, db) = db_with_thread("Issue", UPDATED);
+            assert_eq!(run(&server, &db).await.unwrap_err(), expected);
+            assert_eq!(cached(&db, "t1").unwrap(), None);
+        }
+    }
+
+    struct FixedCredential(Credential);
+
+    impl CredentialStore for FixedCredential {
+        fn get(&self, _: i64) -> Result<Option<Credential>, CredentialError> {
+            Ok(Some(self.0.clone()))
+        }
+        fn set(&self, _: i64, _: &Credential) -> Result<(), CredentialError> {
+            Ok(())
+        }
+        fn delete(&self, _: i64) -> Result<(), CredentialError> {
+            Ok(())
+        }
+    }
+
+    const RESTRICTED_MESSAGE: &str = "Although you appear to have the correct authorization credentials, the `acme-org` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited.";
+
+    async fn run_with(
+        server: &MockServer,
+        db: &ClosableDb,
+        credential: Credential,
+    ) -> Result<Conversation, ConversationError> {
+        let github = mock_client(&server.uri());
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth(Arc::new(FixedCredential(credential))),
+            db,
+        };
+        fetch_conversation(&env, "t1").await
+    }
+
+    fn graphql_forbidden(message: &str) -> Value {
+        json!({"data": {"repository": {"issue": null}},
+               "errors": [{"type": "FORBIDDEN", "message": message}]})
+    }
+
+    async fn mount_graphql(server: &MockServer, body: Value) {
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_rest_403(server: &MockServer, message: &str) {
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({"message": message})))
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn should_report_restricted_with_the_org_for_a_graphql_forbidden_on_an_oauth_token() {
+        let server = MockServer::start().await;
+        mount_graphql(&server, graphql_forbidden(RESTRICTED_MESSAGE)).await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+
+        let error = run_with(&server, &db, oauth_expiring_in(28_000))
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            error,
+            ConversationError::Restricted {
+                org: Some("acme-org".to_owned())
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn should_report_restricted_for_a_rest_403_on_an_oauth_token() {
+        let server = MockServer::start().await;
+        mount_rest_403(&server, RESTRICTED_MESSAGE).await;
+        let (_dir, db) = release_row();
+
+        let error = run_with(&server, &db, oauth_expiring_in(28_000))
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            error,
+            ConversationError::Restricted {
+                org: Some("acme-org".to_owned())
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn should_match_the_restriction_text_case_insensitively_and_allow_a_missing_org() {
+        let server = MockServer::start().await;
+        mount_rest_403(&server, "this org enabled oauth app ACCESS restrictions.").await;
+        let (_dir, db) = release_row();
+
+        let error = run_with(&server, &db, oauth_expiring_in(28_000))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error, ConversationError::Restricted { org: None });
+    }
+
+    #[tokio::test]
+    async fn should_not_report_restricted_for_a_personal_access_token() {
+        let server = MockServer::start().await;
+        mount_graphql(&server, graphql_forbidden(RESTRICTED_MESSAGE)).await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+
+        let error = run_with(&server, &db, Credential::pat("ghp_mock"))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error, ConversationError::Forbidden);
+    }
+
+    #[tokio::test]
+    async fn should_keep_an_unrelated_403_as_forbidden_on_an_oauth_token() {
+        let server = MockServer::start().await;
+        mount_rest_403(&server, "Resource not accessible by integration").await;
+        let (_dir, db) = release_row();
+
+        let error = run_with(&server, &db, oauth_expiring_in(28_000))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error, ConversationError::Forbidden);
+    }
+
+    #[test]
+    fn should_drop_a_quoted_name_that_is_not_an_org_login() {
+        assert_eq!(org_in_message("the `a b` organization"), None);
+        assert_eq!(org_in_message("the `` organization"), None);
+        assert_eq!(org_in_message("no quotes here"), None);
+        assert_eq!(
+            org_in_message("the `acme-inc` organization"),
+            Some("acme-inc".to_owned())
+        );
+    }
+
+    #[tokio::test]
+    async fn should_report_offline_when_the_server_is_unreachable() {
+        let github = mock_client("http://127.0.0.1:1");
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth(Arc::new(FixedToken)),
+            db: &db,
+        };
+        assert_eq!(
+            fetch_conversation(&env, "t1").await.unwrap_err(),
+            ConversationError::Offline
+        );
+    }
+
+    #[tokio::test]
+    async fn should_return_none_without_a_request_for_other_types() {
+        let server = MockServer::start().await;
+        let (_dir, db) = db_with_thread("CheckSuite", UPDATED);
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(conversation.kind, ConversationKind::None);
+        assert_eq!(conversation.title, "Title");
+        assert!(conversation.items.is_empty());
+        assert_eq!(conversation.html_url, "https://github.com/o/r/actions");
+        assert_eq!(request_count(&server).await, 0);
+    }
+
+    fn discussion_comment(id: &str, replies: Value) -> Value {
+        json!({
+            "id": id, "bodyHTML": format!("<p>{id}</p>"), "createdAt": "2026-11-15T10:00:00Z",
+            "author": {"login": "alice", "avatarUrl": "https://a/alice"},
+            "replies": {"nodes": replies},
+        })
+    }
+
+    fn discussion_page(comments: Vec<Value>, next: Option<&str>) -> Value {
+        json!({"data": {"repository": {"discussion": {
+            "title": "Roadmap", "number": 3, "url": "https://github.com/o/r/discussions/3",
+            "bodyHTML": "<p>plan</p>", "createdAt": "2026-11-14T09:00:00Z", "closed": false,
+            "author": {"login": "carol", "avatarUrl": "https://a/carol"},
+            "comments": {
+                "pageInfo": {"hasNextPage": next.is_some(), "endCursor": next},
+                "nodes": comments,
+            },
+        }}}})
+    }
+
+    async fn mount_find(server: &MockServer, nodes: Value) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                json!({"operationName": "FindDiscussion"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"data": {"search": {"nodes": nodes}}})),
+            )
+            .mount(server)
+            .await;
+    }
+
+    fn entry_ids(conversation: &Conversation) -> Vec<String> {
+        conversation
+            .items
+            .iter()
+            .map(|item| match item {
+                ConversationItem::Entry(entry) => entry.id.clone(),
+                ConversationItem::Event(event) => event.id.clone(),
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn should_fetch_a_discussion_with_nested_replies_over_two_pages() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "DiscussionConversation",
+            Value::Null,
+            discussion_page(
+                vec![discussion_comment(
+                    "DC_1",
+                    json!([discussion_comment("DR_1", json!([]))]),
+                )],
+                Some("c1"),
+            ),
+        )
+        .await;
+        mount_page(
+            &server,
+            "DiscussionConversation",
+            json!("c1"),
+            discussion_page(vec![discussion_comment("DC_2", json!([]))], None),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Discussion", UPDATED);
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(conversation.kind, ConversationKind::Discussion);
+        assert_eq!(entry_ids(&conversation), ["post", "DC_1", "DC_2"]);
+        let ConversationItem::Entry(first) = &conversation.items[1] else {
+            panic!("expected an entry");
+        };
+        assert_eq!(first.children.len(), 1);
+        assert_eq!(request_count(&server).await, 2);
+    }
+
+    #[tokio::test]
+    async fn should_find_and_store_the_discussion_number_once() {
+        let server = MockServer::start().await;
+        mount_find(
+            &server,
+            json!([{"number": 3, "title": "Roadmap", "updatedAt": "2026-11-16T05:59:00Z"}]),
+        )
+        .await;
+        mount_page(
+            &server,
+            "DiscussionConversation",
+            Value::Null,
+            discussion_page(vec![], None),
+        )
+        .await;
+        let (_dir, db) = db_with_subject("Discussion", "Roadmap", None, None, UPDATED);
+
+        let first = run(&server, &db).await.unwrap();
+        assert_eq!(first.number, Some(3));
+        assert_eq!(first.html_url, "https://github.com/o/r/discussions/3");
+        assert_eq!(request_count(&server).await, 2);
+        let stored: Option<i64> = lock_db(&db)
+            .as_ref()
+            .unwrap()
+            .query_row(
+                "SELECT subject_number FROM thread WHERE id = 't1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, Some(3));
+
+        set_updated_at(&db, "2026-11-16T07:00:00Z");
+        run(&server, &db).await.unwrap();
+        let operations: Vec<String> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                body["operationName"].as_str().unwrap().to_owned()
+            })
+            .collect();
+        assert_eq!(
+            operations,
+            [
+                "FindDiscussion",
+                "DiscussionConversation",
+                "DiscussionConversation"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_report_not_found_when_no_discussion_matches_the_title() {
+        let server = MockServer::start().await;
+        mount_find(
+            &server,
+            json!([{"number": 9, "title": "Other", "updatedAt": "2026-11-16T05:59:00Z"}]),
+        )
+        .await;
+        let (_dir, db) = db_with_subject("Discussion", "Roadmap", None, None, UPDATED);
+
+        assert_eq!(
+            run(&server, &db).await.unwrap_err(),
+            ConversationError::NotFound
+        );
+        assert_eq!(request_count(&server).await, 1);
+    }
+
+    #[tokio::test]
+    async fn should_fetch_a_commit_by_the_oid_in_its_subject_url() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({
+                "operationName": "CommitConversation",
+                "variables": {"owner": "o", "name": "r", "oid": "abc123"},
+            })))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data": {"repository": {
+                    "object": {
+                        "messageHeadline": "Fix crash", "messageBodyHTML": "<p>details</p>",
+                        "url": "https://github.com/o/r/commit/abc123",
+                        "committedDate": "2026-11-14T09:00:00Z",
+                        "author": {"user": null},
+                        "comments": {"nodes": [{
+                            "bodyHTML": "<p>nice</p>", "createdAt": "2026-11-15T10:00:00Z",
+                            "author": {"login": "alice"},
+                        }]},
+                    },
+                }}})),
+            )
+            .mount(&server)
+            .await;
+        let (_dir, db) = db_with_subject(
+            "Commit",
+            "Fix crash",
+            Some("https://api.github.com/repos/o/r/commits/abc123"),
+            None,
+            UPDATED,
+        );
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(conversation.kind, ConversationKind::Commit);
+        assert_eq!(conversation.title, "Fix crash");
+        assert_eq!(conversation.state, None);
+        assert_eq!(conversation.items.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn should_report_not_found_for_a_commit_that_is_not_a_commit_object() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"data": {"repository": {"object": {}}}})),
+            )
+            .mount(&server)
+            .await;
+        let (_dir, db) = db_with_subject(
+            "Commit",
+            "t",
+            Some("https://api.github.com/repos/o/r/commits/abc123"),
+            None,
+            UPDATED,
+        );
+        assert_eq!(
+            run(&server, &db).await.unwrap_err(),
+            ConversationError::NotFound
+        );
+    }
+
+    fn release_body(html_url: &str) -> Value {
+        json!({
+            "id": 9, "name": "Version 1", "tag_name": "v1.0.0", "html_url": html_url,
+            "body_html": "<p>notes</p><script>x()</script>",
+            "author": {"login": "carol", "avatar_url": "https://a/carol"},
+            "published_at": "2026-11-14T09:00:00Z",
+        })
+    }
+
+    async fn mount_release(server: &MockServer, body: Value) {
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/releases/9"))
+            .and(wiremock::matchers::header("accept", RELEASE_ACCEPT))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server)
+            .await;
+    }
+
+    fn release_row() -> (tempfile::TempDir, ClosableDb) {
+        db_with_subject(
+            "Release",
+            "v1.0.0",
+            Some("https://api.github.com/repos/o/r/releases/9"),
+            None,
+            UPDATED,
+        )
+    }
+
+    fn stored_html_url(db: &ClosableDb) -> Option<String> {
+        lock_db(db)
+            .as_ref()
+            .unwrap()
+            .query_row(
+                "SELECT subject_html_url FROM thread WHERE id = 't1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn should_fetch_a_release_over_rest_and_store_its_html_url() {
+        let server = MockServer::start().await;
+        mount_release(
+            &server,
+            release_body("https://github.com/o/r/releases/tag/v1.0.0"),
+        )
+        .await;
+        let (_dir, db) = release_row();
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(conversation.kind, ConversationKind::Release);
+        assert_eq!(conversation.title, "Version 1");
+        assert_eq!(
+            conversation.html_url,
+            "https://github.com/o/r/releases/tag/v1.0.0"
+        );
+        assert_eq!(conversation.items.len(), 1);
+        assert_eq!(
+            stored_html_url(&db).as_deref(),
+            Some("https://github.com/o/r/releases/tag/v1.0.0")
+        );
+        let fields = threads::link_fields(lock_db(&db).as_ref().unwrap(), "t1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            thread_html_url(
+                &fields.repo_html_url,
+                fields.subject_type,
+                fields.subject_url.as_deref(),
+                fields.subject_number,
+                fields.subject_html_url.as_deref(),
+            )
+            .unwrap(),
+            "https://github.com/o/r/releases/tag/v1.0.0"
+        );
+        assert_eq!(request_count(&server).await, 1);
+    }
+
+    #[tokio::test]
+    async fn should_not_store_a_release_url_outside_github() {
+        let server = MockServer::start().await;
+        mount_release(&server, release_body("https://evil.example/o/r/releases/9")).await;
+        let (_dir, db) = release_row();
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(conversation.html_url, "https://github.com/o/r/releases");
+        assert_eq!(stored_html_url(&db), None);
+    }
+
+    #[tokio::test]
+    async fn should_map_release_rest_errors() {
+        for (status, expected) in [
+            (404, ConversationError::NotFound),
+            (
+                500,
+                ConversationError::Other {
+                    message: REASON_GENERIC.to_owned(),
+                },
+            ),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(status))
+                .mount(&server)
+                .await;
+            let (_dir, db) = release_row();
+            assert_eq!(run(&server, &db).await.unwrap_err(), expected);
+            assert_eq!(stored_html_url(&db), None);
+        }
+        let (_dir, db) = release_row();
+        let github = mock_client("http://127.0.0.1:1");
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth(Arc::new(FixedToken)),
+            db: &db,
+        };
+        assert_eq!(
+            fetch_conversation(&env, "t1").await.unwrap_err(),
+            ConversationError::Offline
+        );
+    }
+
+    #[tokio::test]
+    async fn should_refuse_a_release_or_commit_without_a_usable_subject_url() {
+        let server = MockServer::start().await;
+        for (kind, url) in [
+            ("Release", None),
+            (
+                "Release",
+                Some("https://api.github.com/repos/o/r/releases/latest"),
+            ),
+            (
+                "Commit",
+                Some("https://api.github.com/repos/o/r/commits/not-hex!"),
+            ),
+        ] {
+            let (_dir, db) = db_with_subject(kind, "t", url, None, UPDATED);
+            assert_eq!(
+                run(&server, &db).await.unwrap_err(),
+                ConversationError::Other {
+                    message: REASON_GENERIC.to_owned()
+                }
+            );
+        }
+        assert_eq!(request_count(&server).await, 0);
+    }
+
+    #[test]
+    fn should_map_other_request_errors_to_fixed_reasons() {
+        assert_eq!(
+            map_error(RequestError::Http {
+                status: 500,
+                message: "body with details".to_owned()
+            }),
+            ConversationError::Other {
+                message: REASON_GENERIC.to_owned()
+            }
+        );
+        assert_eq!(
+            map_error(RequestError::Unauthorized),
+            ConversationError::Other {
+                message: REASON_UNAUTHORIZED.to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn should_carry_github_resume_time_for_a_rate_limit() {
+        let resume_at = chrono::DateTime::parse_from_rfc3339("2026-11-23T15:45:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        assert_eq!(
+            map_error(RequestError::RateLimited { resume_at }),
+            ConversationError::RateLimited {
+                resume_at: "2026-11-23T15:45:00Z".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn should_report_a_thread_missing_from_the_local_data_as_gone() {
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        assert_eq!(
+            lookup(&db, "no-such-thread").err(),
+            Some(ConversationError::Gone)
+        );
+    }
+}

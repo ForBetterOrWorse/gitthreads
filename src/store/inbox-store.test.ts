@@ -1,0 +1,698 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as announcer from '../components/live-region/announce';
+import type { ActionOutcome } from '../ipc/bindings/ActionOutcome';
+import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
+import type { InboxChangeSource } from '../ipc/bindings/InboxChangeSource';
+import type { Thread } from '../ipc/bindings/Thread';
+import { parseItemKey } from '../inbox/select-items';
+import { emitMockEvent, installTauriMocks } from '../test/tauri-mocks';
+import { useInboxStore, type TriageKind } from './inbox-store';
+import { usePreferencesStore } from './preferences-store';
+import { useViewStore } from './view-store';
+import { useWindowFocusStore } from './window-focus-store';
+
+const sync = { state: 'idle', lastUpdatedAt: null } as const;
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const ok = { threads: [], removedThreadIds: [] };
+
+function attentionItem(category: AttentionCategory, unread = true): Thread['attention'][number] {
+  return { category, events: [{ id: 'e', createdAt: '2026-01-02T00:00:00Z' }], latestEventAt: '2026-01-02T00:00:00Z', unread };
+}
+
+function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
+  return {
+    id,
+    repoFullName: 'acme/web',
+    orgLogin: 'acme',
+    orgAvatarUrl: '',
+    repoName: 'web',
+    isPrivate: false,
+    subjectType: 'Issue',
+    title: id,
+    number: 1,
+    reason: 'subscribed',
+    ownerType: 'organization',
+    attention: [],
+    isAuthor: false,
+    subjectState: null,
+    isDraft: false,
+    closeReason: null,
+    unread: true,
+    updatedAt: '2026-01-01T00:00:00Z',
+    bookmarked: false,
+    unsubscribed: false,
+    isDone: false,
+    newSince: null,
+    ...overrides,
+  };
+}
+
+describe('inbox store', () => {
+  beforeEach(() => {
+    useInboxStore.setState(useInboxStore.getInitialState(), true);
+    useViewStore.setState({ failure: null });
+    usePreferencesStore.setState({ singleKeyShortcuts: false });
+    useWindowFocusStore.setState({ focused: true });
+    vi.restoreAllMocks();
+  });
+
+  it('should apply pending patches and removals over the snapshot', () => {
+    useInboxStore.setState({ threads: [makeThread('a'), makeThread('b'), makeThread('c')] });
+    useInboxStore.getState().setPending('a', { unread: false });
+    useInboxStore.getState().setPending('b', 'removed');
+
+    expect(
+      useInboxStore
+        .getState()
+        .visibleThreads()
+        .map((thread) => [thread.id, thread.unread])
+    ).toEqual([
+      ['a', false],
+      ['c', true],
+    ]);
+
+    useInboxStore.getState().clearPending('b');
+
+    expect(useInboxStore.getState().visibleThreads()).toHaveLength(3);
+  });
+
+  it('should mark the inbox loaded once the first load settles, even when it fails', async () => {
+    useInboxStore.setState({ loaded: false });
+    installTauriMocks({
+      get_inbox: () => {
+        throw new Error('boom');
+      },
+    });
+    await useInboxStore
+      .getState()
+      .load()
+      .catch(() => undefined);
+    expect(useInboxStore.getState().loaded).toBe(true);
+
+    useInboxStore.setState({ loaded: false });
+    installTauriMocks({ get_inbox: () => ({ threads: [makeThread('a')], sync }) });
+    await useInboxStore.getState().load();
+    expect(useInboxStore.getState().loaded).toBe(true);
+    expect(useInboxStore.getState().threads).toHaveLength(1);
+  });
+
+  describe('holding a sync while the window is focused', () => {
+    const shown = [makeThread('a'), makeThread('b')];
+    const emitSync = (source: InboxChangeSource = 'sync') => emitMockEvent('inbox-changed', { newThreadIds: [], source });
+    const withAttention = (id: string, eventId: string) => makeThread(id, { attention: [{ ...attentionItem('security-alert'), events: [{ id: eventId, createdAt: '2026-01-02T00:00:00Z' }] }] });
+
+    async function start(incoming: () => Thread[]) {
+      installTauriMocks({ get_inbox: () => ({ threads: incoming(), sync }) });
+      useInboxStore.setState({ threads: shown });
+      await useInboxStore.getState().subscribe();
+    }
+
+    it('should keep threads and count new and changed list items in incoming', async () => {
+      const incoming = [makeThread('a', { updatedAt: '2026-02-01T00:00:00Z' }), makeThread('b'), makeThread('c'), makeThread('d'), withAttention('e', 'e1'), withAttention('f', 'e2')];
+      await start(() => incoming);
+
+      await emitSync();
+
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(incoming));
+      expect(useInboxStore.getState().threads).toEqual(shown);
+      expect(useInboxStore.getState().newItemCount()).toBe(5);
+      expect(parseItemKey(useInboxStore.getState().newItemKeys()[0]).threadId).toBe('a');
+      expect(useInboxStore.getState().hasNewUpdates('c')).toBe(true);
+      expect(useInboxStore.getState().hasNewUpdates('b')).toBe(false);
+    });
+
+    it.each([
+      ['a thread the user already read on GitHub', [makeThread('a', { unread: false, updatedAt: '2026-02-01T00:00:00Z' }), makeThread('b')]],
+      ['a new thread that arrives read', [...shown, makeThread('c', { unread: false })]],
+      ['a thread whose update time did not move forward', [makeThread('a', { updatedAt: '2025-12-01T00:00:00Z' }), makeThread('b')]],
+    ])('should hold but not count %s', async (_case, incoming) => {
+      const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
+      await start(() => incoming);
+
+      await emitSync();
+
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(incoming));
+      expect(useInboxStore.getState().threads).toEqual(shown);
+      expect(useInboxStore.getState().newItemCount()).toBe(0);
+      expect(useInboxStore.getState().hasNewUpdates('a')).toBe(false);
+      expect(announce).not.toHaveBeenCalled();
+    });
+
+    it('should count an attention item whose events changed', async () => {
+      useInboxStore.setState({ threads: [withAttention('a', 'e1')] });
+      installTauriMocks({ get_inbox: () => ({ threads: [withAttention('a', 'e2')], sync }) });
+      await useInboxStore.getState().subscribe();
+
+      await emitSync();
+
+      await vi.waitFor(() => expect(useInboxStore.getState().newItemCount()).toBe(1));
+    });
+
+    it('should apply incoming and clear it when the window is unfocused', async () => {
+      useWindowFocusStore.setState({ focused: false });
+      const incoming = [...shown, makeThread('c')];
+      await start(() => incoming);
+
+      await emitSync();
+
+      await vi.waitFor(() => expect(useInboxStore.getState().threads).toEqual(incoming));
+      expect(useInboxStore.getState().incoming).toBeNull();
+    });
+
+    it.each(['import', 'firstSync', 'refresh'] as const)('should apply a %s change directly', async (source) => {
+      const incoming = [...shown, makeThread('c')];
+      await start(() => incoming);
+
+      await emitSync(source);
+
+      await vi.waitFor(() => expect(useInboxStore.getState().threads).toEqual(incoming));
+      expect(useInboxStore.getState().incoming).toBeNull();
+    });
+
+    it('should apply held items when a later sync arrives unfocused', async () => {
+      const incoming = [...shown, makeThread('c')];
+      await start(() => incoming);
+      await emitSync();
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).not.toBeNull());
+
+      useWindowFocusStore.setState({ focused: false });
+      await emitSync();
+
+      await vi.waitFor(() => expect(useInboxStore.getState().threads).toEqual(incoming));
+      expect(useInboxStore.getState().incoming).toBeNull();
+    });
+
+    it('should show held threads and clear incoming', async () => {
+      const incoming = [...shown, makeThread('c')];
+      await start(() => incoming);
+      await emitSync();
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).not.toBeNull());
+
+      useInboxStore.getState().showHeld();
+
+      expect(useInboxStore.getState().threads).toEqual(incoming);
+      expect(useInboxStore.getState().incoming).toBeNull();
+      expect(useInboxStore.getState().newItemCount()).toBe(0);
+    });
+
+    it.each([
+      [true, '1 new notification. Press N to load them.'],
+      [false, '1 new notification. Go to Account and inbox updates to load them.'],
+    ])('should announce a held item with single-key shortcuts %j as "%s"', async (singleKeyShortcuts, message) => {
+      usePreferencesStore.setState({ singleKeyShortcuts });
+      const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
+      await start(() => [...shown, makeThread('c')]);
+
+      await emitSync();
+
+      await vi.waitFor(() => expect(announce).toHaveBeenCalledWith(message));
+    });
+
+    it('should announce the full held count and use the plural', async () => {
+      const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
+      await start(() => [...shown, makeThread('c'), makeThread('d')]);
+
+      await emitSync();
+
+      await vi.waitFor(() => expect(announce).toHaveBeenCalledWith('2 new notifications. Go to Account and inbox updates to load them.'));
+    });
+
+    it('should announce again only for items not announced before', async () => {
+      const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
+      let incoming = [...shown, makeThread('c')];
+      await start(() => incoming);
+      await emitSync();
+      await vi.waitFor(() => expect(announce).toHaveBeenCalledTimes(1));
+
+      await emitSync();
+      await vi.waitFor(() => expect(useInboxStore.getState().newItemCount()).toBe(1));
+      expect(announce).toHaveBeenCalledTimes(1);
+
+      incoming = [...incoming, makeThread('d')];
+      await emitSync();
+
+      await vi.waitFor(() => expect(announce).toHaveBeenCalledTimes(2));
+      expect(announce).toHaveBeenLastCalledWith('2 new notifications. Go to Account and inbox updates to load them.');
+    });
+
+    it('should announce nothing when the sync adds nothing new', async () => {
+      const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
+      await start(() => shown);
+
+      await emitSync();
+
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(shown));
+      expect(announce).not.toHaveBeenCalled();
+    });
+
+    it('should apply an action outcome to incoming as well', async () => {
+      const incoming = [makeThread('a'), makeThread('b'), makeThread('c')];
+      installTauriMocks({
+        get_inbox: () => ({ threads: incoming, sync }),
+        mark_read: () => ({ threads: [makeThread('c', { unread: false })], removedThreadIds: [] }),
+      });
+      useInboxStore.setState({ threads: [makeThread('a'), makeThread('b'), makeThread('c')] });
+      await useInboxStore.getState().subscribe();
+      await emitSync();
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).not.toBeNull());
+
+      await useInboxStore.getState().applyAction('read', ['c']);
+
+      expect(useInboxStore.getState().incoming?.find((thread) => thread.id === 'c')?.unread).toBe(false);
+    });
+  });
+
+  describe('applyAction', () => {
+    const visibleIds = () =>
+      useInboxStore
+        .getState()
+        .visibleThreads()
+        .map((thread) => thread.id);
+
+    it('should remove the thread before mark_done resolves and keep it removed once the outcome names it', async () => {
+      const command = deferred<ActionOutcome>();
+      installTauriMocks({ mark_done: () => command.promise });
+      useInboxStore.setState({ threads: [makeThread('a'), makeThread('b')] });
+
+      const running = useInboxStore.getState().applyAction('done', ['a']);
+
+      expect(visibleIds()).toEqual(['b']);
+      command.resolve({ threads: [], removedThreadIds: ['a'] });
+      await running;
+      expect(useInboxStore.getState().pending.size).toBe(0);
+      expect(useInboxStore.getState().threads.map((thread) => thread.id)).toEqual(['b']);
+    });
+
+    it('should make no get_inbox call when an action succeeds', async () => {
+      const getInbox = vi.fn(() => ({ threads: [], sync }));
+      installTauriMocks({ mark_read: () => ({ threads: [makeThread('a', { unread: false })], removedThreadIds: [] }), get_inbox: getInbox });
+      useInboxStore.setState({ threads: [makeThread('a')] });
+
+      await useInboxStore.getState().applyAction('read', ['a']);
+
+      expect(getInbox).not.toHaveBeenCalled();
+      expect(useInboxStore.getState().threads[0].unread).toBe(false);
+    });
+
+    it.each<[TriageKind, string, Partial<Thread>]>([
+      ['read', 'mark_read', { unread: false, isDone: true }],
+      ['bookmark', 'set_bookmarked', { bookmarked: true }],
+      ['unsubscribe', 'unsubscribe', { unsubscribed: true }],
+    ])('should take only the fields %s owns from a returned row', async (kind, command, owned) => {
+      const returned = makeThread('a', { unread: false, title: 'Renamed upstream', updatedAt: '2026-02-01T00:00:00Z', bookmarked: true, unsubscribed: true, isDone: true });
+      installTauriMocks({ [command]: () => ({ threads: [returned], removedThreadIds: [] }) });
+      useInboxStore.setState({ threads: [makeThread('a')] });
+
+      await useInboxStore.getState().applyAction(kind, ['a']);
+
+      expect(useInboxStore.getState().threads[0]).toEqual(makeThread('a', owned));
+    });
+
+    it('should neither add nor reveal attention items the screen does not show', async () => {
+      const shown = makeThread('a', { attention: [attentionItem('mention')] });
+      const returned = makeThread('a', { unread: false, attention: [attentionItem('mention', false), attentionItem('assign')] });
+      installTauriMocks({ mark_read: () => ({ threads: [returned], removedThreadIds: [] }) });
+      useInboxStore.setState({ threads: [shown] });
+
+      await useInboxStore.getState().applyAction('read', ['a']);
+
+      expect(useInboxStore.getState().threads[0].attention.map((entry) => [entry.category, entry.unread])).toEqual([['mention', false]]);
+    });
+
+    it('should ignore a returned row the screen does not show', async () => {
+      installTauriMocks({ mark_read: () => ({ threads: [makeThread('new', { unread: false })], removedThreadIds: [] }) });
+      useInboxStore.setState({ threads: [makeThread('a')] });
+
+      await useInboxStore.getState().applyAction('read', ['a']);
+
+      expect(useInboxStore.getState().threads.map((thread) => thread.id)).toEqual(['a']);
+    });
+
+    it('should keep a bookmarked thread visible as Done instead of removing it', async () => {
+      const command = deferred<typeof ok>();
+      installTauriMocks({ mark_done: () => command.promise });
+      useInboxStore.setState({ threads: [makeThread('a', { bookmarked: true })] });
+
+      void useInboxStore.getState().applyAction('done', ['a']);
+
+      expect(useInboxStore.getState().visibleThreads()[0]).toMatchObject({ id: 'a', isDone: true });
+    });
+
+    it.each<[TriageKind, string, Partial<Thread>]>([
+      ['read', 'mark_read', { unread: false }],
+      ['unread', 'mark_unread', { unread: true }],
+      ['bookmark', 'set_bookmarked', { bookmarked: true }],
+      ['unbookmark', 'set_bookmarked', { bookmarked: false }],
+      ['unsubscribe', 'unsubscribe', { unsubscribed: true }],
+      ['subscribe', 'subscribe', { unsubscribed: false }],
+    ])('should show %s at once and call %s', async (kind, command, expected) => {
+      const result = deferred<typeof ok>();
+      const handler = vi.fn(() => result.promise);
+      installTauriMocks({ [command]: handler });
+      useInboxStore.setState({ threads: [makeThread('a', { unread: kind === 'unread' ? false : true, bookmarked: kind === 'unbookmark', unsubscribed: kind === 'subscribe' })] });
+
+      void useInboxStore.getState().applyAction(kind, ['a']);
+
+      expect(useInboxStore.getState().visibleThreads()[0]).toMatchObject(expected);
+      expect(handler).toHaveBeenCalledOnce();
+    });
+
+    it('should restore every thread when the command rejects', async () => {
+      installTauriMocks({
+        set_bookmarked: () => {
+          throw new Error('database is locked');
+        },
+      });
+      useInboxStore.setState({ threads: [makeThread('a')] });
+
+      await useInboxStore.getState().applyAction('bookmark', ['a']);
+
+      expect(useInboxStore.getState().visibleThreads()[0].bookmarked).toBe(false);
+      expect(useViewStore.getState().failure).toEqual({ message: "Couldn't bookmark threads. Try again later." });
+    });
+
+    it('should keep pending edits for threads still in flight when inbox-changed reloads the snapshot', async () => {
+      const command = deferred<typeof ok>();
+      installTauriMocks({ mark_done: () => command.promise, get_inbox: () => ({ threads: [makeThread('a'), makeThread('b')], sync }) });
+      useInboxStore.setState({ threads: [makeThread('a'), makeThread('b')] });
+      await useInboxStore.getState().subscribe();
+
+      void useInboxStore.getState().applyAction('done', ['a', 'b']);
+      await emitMockEvent('inbox-changed', { newThreadIds: [], source: 'sync' });
+      await vi.waitFor(() => expect(useInboxStore.getState().threads).toHaveLength(2));
+
+      expect(visibleIds()).toEqual([]);
+    });
+
+    it.each<[TriageKind, string, string[], string]>([
+      ['done', 'mark_done', ['a'], 'Marked as done: Fix the build'],
+      ['done', 'mark_done', ['a', 'b'], 'Marked as done: 2 threads'],
+      ['read', 'mark_read', ['a'], 'Marked as read: Fix the build'],
+      ['read', 'mark_read', ['a', 'b'], 'Marked as read: 2 threads'],
+      ['unread', 'mark_unread', ['a'], 'Marked as unread: Fix the build'],
+      ['unread', 'mark_unread', ['a', 'b'], 'Marked as unread: 2 threads'],
+      ['bookmark', 'set_bookmarked', ['a'], 'Bookmarked: Fix the build'],
+      ['bookmark', 'set_bookmarked', ['a', 'b'], 'Bookmarked: 2 threads'],
+      ['unbookmark', 'set_bookmarked', ['a'], 'Removed bookmark: Fix the build'],
+      ['unbookmark', 'set_bookmarked', ['a', 'b'], 'Removed bookmark: 2 threads'],
+      ['unsubscribe', 'unsubscribe', ['a'], 'Unsubscribed from Fix the build'],
+      ['unsubscribe', 'unsubscribe', ['a', 'b'], 'Unsubscribed from 2 threads'],
+      ['subscribe', 'subscribe', ['a'], 'Subscribed to Fix the build'],
+      ['subscribe', 'subscribe', ['a', 'b'], 'Subscribed to 2 threads'],
+    ])('should announce %s on %j once it succeeds', async (kind, command, ids, message) => {
+      const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
+      installTauriMocks({ [command]: () => ok, get_inbox: () => ({ threads: [], sync }) });
+      useInboxStore.setState({ threads: [makeThread('a', { title: 'Fix the build' }), makeThread('b')] });
+
+      await useInboxStore.getState().applyAction(kind, ids);
+
+      expect(announce.mock.calls).toEqual([[message]]);
+    });
+
+    it('should announce nothing when the command rejects', async () => {
+      const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
+      installTauriMocks({
+        mark_read: () => {
+          throw new Error('GitHub said no');
+        },
+      });
+      useInboxStore.setState({ threads: [makeThread('a')] });
+
+      await useInboxStore.getState().applyAction('read', ['a']);
+
+      expect(announce).not.toHaveBeenCalled();
+    });
+
+    it('should not announce a success when asked to stay silent', async () => {
+      const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
+      installTauriMocks({ mark_read: () => ({ threads: [makeThread('a', { unread: false })], removedThreadIds: [] }) });
+      useInboxStore.setState({ threads: [makeThread('a')] });
+
+      await useInboxStore.getState().applyAction('read', ['a'], { announce: false });
+
+      expect(useInboxStore.getState().threads[0].unread).toBe(false);
+      expect(announce).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('actions-failed', () => {
+    beforeEach(() => installTauriMocks({}));
+
+    it('should bring a refused Done thread back in list order and show the failure', async () => {
+      const newest = makeThread('new', { updatedAt: '2026-03-01T00:00:00Z' });
+      const middle = makeThread('mid', { updatedAt: '2026-02-01T00:00:00Z' });
+      const oldest = makeThread('old');
+      useInboxStore.setState({ threads: [newest, oldest] });
+      await useInboxStore.getState().subscribe();
+
+      await emitMockEvent('actions-failed', { kind: 'done', failures: [{ threadId: 'mid', reason: 'gone' }], threads: [middle], removedThreadIds: [] });
+
+      await vi.waitFor(() => expect(useInboxStore.getState().threads.map((thread) => thread.id)).toEqual(['new', 'mid', 'old']));
+      expect(useViewStore.getState().failure).toEqual({ message: "Couldn't mark threads as done. Try again later." });
+    });
+
+    it('should restore the owned fields and cleared items of a thread the screen still shows', async () => {
+      useInboxStore.setState({ threads: [makeThread('a', { unread: false, attention: [attentionItem('mention', false)] })] });
+      await useInboxStore.getState().subscribe();
+
+      await emitMockEvent('actions-failed', {
+        kind: 'read',
+        failures: [{ threadId: 'a', reason: 'gone' }],
+        threads: [makeThread('a', { unread: true, title: 'Renamed upstream', attention: [attentionItem('mention'), attentionItem('assign')] })],
+        removedThreadIds: [],
+      });
+
+      await vi.waitFor(() => expect(useInboxStore.getState().threads[0].unread).toBe(true));
+      expect(useInboxStore.getState().threads[0].title).toBe('a');
+      expect(useInboxStore.getState().threads[0].attention.map((entry) => [entry.category, entry.unread])).toEqual([
+        ['mention', true],
+        ['assign', true],
+      ]);
+      expect(useViewStore.getState().failure).toEqual({ message: "Couldn't mark threads as read. Try again later." });
+    });
+
+    it('should remove the threads the event names', async () => {
+      useInboxStore.setState({ threads: [makeThread('a'), makeThread('b')] });
+      await useInboxStore.getState().subscribe();
+
+      await emitMockEvent('actions-failed', { kind: 'unbookmark', failures: [], threads: [], removedThreadIds: ['a'] });
+
+      await vi.waitFor(() => expect(useInboxStore.getState().threads.map((thread) => thread.id)).toEqual(['b']));
+    });
+
+    it('should have announced the success before the failure arrives', async () => {
+      const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
+      installTauriMocks({ mark_done: () => ({ threads: [], removedThreadIds: ['a'] }) });
+      const done = makeThread('a', { title: 'Fix the build' });
+      useInboxStore.setState({ threads: [done] });
+      await useInboxStore.getState().subscribe();
+
+      await useInboxStore.getState().applyAction('done', ['a']);
+
+      expect(announce.mock.calls).toEqual([['Marked as done: Fix the build']]);
+      expect(useViewStore.getState().failure).toBeNull();
+      await emitMockEvent('actions-failed', { kind: 'done', failures: [{ threadId: 'a', reason: 'gone' }], threads: [done], removedThreadIds: [] });
+      await vi.waitFor(() => expect(useInboxStore.getState().threads.map((thread) => thread.id)).toEqual(['a']));
+    });
+
+    it('should stop listening when the returned function runs', async () => {
+      useInboxStore.setState({ threads: [] });
+      const stop = await useInboxStore.getState().subscribe();
+      stop();
+
+      await emitMockEvent('actions-failed', { kind: 'done', failures: [], threads: [makeThread('a')], removedThreadIds: [] });
+
+      expect(useInboxStore.getState().threads).toEqual([]);
+    });
+  });
+
+  describe('applyAction on attention items', () => {
+    const item = attentionItem;
+    const withItems = (overrides: Partial<Thread> = {}) => makeThread('a', { attention: [item('mention'), item('review-requested')], ...overrides });
+    const visibleAttention = () =>
+      useInboxStore
+        .getState()
+        .visibleThreads()[0]
+        .attention.map((entry) => [entry.category, entry.unread]);
+
+    it.each<TriageKind>(['read', 'unread'])('should call set_attention_read for that item only on %s', async (kind) => {
+      const setRead = vi.fn(() => ok);
+      const markRead = vi.fn(() => ok);
+      installTauriMocks({ set_attention_read: setRead, mark_read: markRead, mark_unread: markRead, get_inbox: () => ({ threads: [], sync }) });
+      useInboxStore.setState({ threads: [withItems()] });
+
+      await useInboxStore.getState().applyAction(kind, ['a:mention']);
+
+      expect(setRead.mock.calls).toEqual([[{ threadId: 'a', category: 'mention', read: kind === 'read', eventIds: ['e'] }]]);
+      expect(markRead).not.toHaveBeenCalled();
+    });
+
+    it.each<[TriageKind, AttentionCategory, boolean]>([
+      ['read', 'approval-requested', false],
+      ['read', 'security-alert', false],
+      ['unread', 'approval-requested', true],
+      ['unread', 'security-alert', true],
+    ])('should call the thread command on %s of a %s item and show the thread and the item at once', (kind, category, unread) => {
+      const setRead = vi.fn(() => ok);
+      const threadCommand = vi.fn(() => new Promise<typeof ok>(() => undefined));
+      installTauriMocks({ set_attention_read: setRead, [kind === 'read' ? 'mark_read' : 'mark_unread']: threadCommand });
+      useInboxStore.setState({ threads: [makeThread('a', { unread: !unread, attention: [item(category, !unread), item('mention', !unread)] })] });
+
+      void useInboxStore.getState().applyAction(kind, [`a:${category}`]);
+
+      expect(threadCommand).toHaveBeenCalledWith({ ids: ['a'] });
+      expect(setRead).not.toHaveBeenCalled();
+      expect(useInboxStore.getState().visibleThreads()[0].unread).toBe(unread);
+      expect(visibleAttention()).toEqual([
+        [category, unread],
+        ['mention', false],
+      ]);
+    });
+
+    it('should show Read on one item at once and leave the thread and the other item alone', () => {
+      installTauriMocks({ set_attention_read: () => new Promise(() => undefined) });
+      useInboxStore.setState({ threads: [withItems()] });
+
+      void useInboxStore.getState().applyAction('read', ['a:mention']);
+
+      expect(visibleAttention()).toEqual([
+        ['mention', false],
+        ['review-requested', true],
+      ]);
+      expect(useInboxStore.getState().visibleThreads()[0].unread).toBe(true);
+    });
+
+    it('should mark every attention item read when the thread is marked read', () => {
+      installTauriMocks({ mark_read: () => new Promise(() => undefined) });
+      useInboxStore.setState({ threads: [withItems()] });
+
+      void useInboxStore.getState().applyAction('read', ['a']);
+
+      expect(visibleAttention()).toEqual([
+        ['mention', false],
+        ['review-requested', false],
+      ]);
+    });
+
+    it('should clear an event item with clear_attention on Done and keep the thread and its other items', () => {
+      const clear = vi.fn(() => new Promise<typeof ok>(() => undefined));
+      const done = vi.fn(() => ok);
+      installTauriMocks({ clear_attention: clear, mark_done: done });
+      useInboxStore.setState({ threads: [withItems()] });
+
+      void useInboxStore.getState().applyAction('done', ['a:mention']);
+
+      expect(clear).toHaveBeenCalledWith({ threadId: 'a', category: 'mention', eventIds: ['e'] });
+      expect(done).not.toHaveBeenCalled();
+      expect(visibleAttention()).toEqual([['review-requested', true]]);
+      expect(useInboxStore.getState().visibleThreads()[0].isDone).toBe(false);
+    });
+
+    it.each<AttentionCategory>(['approval-requested', 'security-alert'])('should mark the thread Done for a %s item and remove it from every list', (category) => {
+      const clear = vi.fn(() => ok);
+      const done = vi.fn(() => new Promise<typeof ok>(() => undefined));
+      installTauriMocks({ clear_attention: clear, mark_done: done });
+      useInboxStore.setState({ threads: [makeThread('a', { attention: [item(category), item('mention')] })] });
+
+      void useInboxStore.getState().applyAction('done', [`a:${category}`]);
+
+      expect(done).toHaveBeenCalledWith({ ids: ['a'] });
+      expect(clear).not.toHaveBeenCalled();
+      expect(useInboxStore.getState().visibleThreads()).toEqual([]);
+    });
+
+    it('should bookmark the thread of an attention item', () => {
+      const bookmark = vi.fn(() => new Promise<typeof ok>(() => undefined));
+      installTauriMocks({ set_bookmarked: bookmark });
+      useInboxStore.setState({ threads: [withItems()] });
+
+      void useInboxStore.getState().applyAction('bookmark', ['a:mention', 'a:review-requested']);
+
+      expect(bookmark).toHaveBeenCalledWith({ ids: ['a'], bookmarked: true });
+      expect(useInboxStore.getState().visibleThreads()[0].bookmarked).toBe(true);
+    });
+
+    it('should restore an item and report the failure when set_attention_read rejects', async () => {
+      installTauriMocks({
+        set_attention_read: () => {
+          throw new Error('database is locked');
+        },
+      });
+      useInboxStore.setState({ threads: [withItems()] });
+
+      await useInboxStore.getState().applyAction('read', ['a:mention']);
+
+      expect(visibleAttention()).toEqual([
+        ['mention', true],
+        ['review-requested', true],
+      ]);
+      expect(useViewStore.getState().failure).toEqual({ message: "Couldn't mark items as read. Try again later." });
+    });
+
+    describe('with a held event in the item', () => {
+      const event = (id: string, createdAt: string) => ({ id, createdAt });
+      const seen = event('e1', '2026-01-02T00:00:00Z');
+      const fresh = event('e2', '2026-01-03T00:00:00Z');
+      const mention = (events: { id: string; createdAt: string }[], unread = true) => ({ category: 'mention' as const, events, latestEventAt: events[events.length - 1].createdAt, unread });
+
+      beforeEach(() => {
+        useInboxStore.setState({
+          threads: [makeThread('a', { unread: false, attention: [mention([seen]), item('review-requested')] })],
+          incoming: [makeThread('a', { unread: true, attention: [mention([seen, fresh]), item('review-requested')] })],
+        });
+      });
+
+      it('should clear only the shown events on Done and keep the held event for loading', async () => {
+        const clear = vi.fn(() => ({ threads: [makeThread('a', { unread: true, attention: [mention([fresh]), item('review-requested')] })], removedThreadIds: [] }));
+        installTauriMocks({ clear_attention: clear });
+
+        await useInboxStore.getState().applyAction('done', ['a:mention']);
+
+        expect(clear).toHaveBeenCalledWith({ threadId: 'a', category: 'mention', eventIds: ['e1'] });
+        expect(useInboxStore.getState().threads[0]).toMatchObject({ unread: false, attention: [item('review-requested')] });
+        useInboxStore.getState().showHeld();
+        expect(useInboxStore.getState().threads[0].attention).toEqual([mention([fresh]), item('review-requested')]);
+      });
+
+      it('should show the item read on Read while the held event stays unread for loading', async () => {
+        installTauriMocks({ set_attention_read: () => ({ threads: [makeThread('a', { unread: true, attention: [mention([seen, fresh]), item('review-requested')] })], removedThreadIds: [] }) });
+
+        await useInboxStore.getState().applyAction('read', ['a:mention']);
+
+        expect(visibleAttention()).toEqual([
+          ['mention', false],
+          ['review-requested', true],
+        ]);
+        expect(useInboxStore.getState().threads[0].unread).toBe(false);
+        expect(useInboxStore.getState().incoming?.[0].attention[0].unread).toBe(true);
+      });
+    });
+
+    it('should clear two items of one thread in one bulk Done', async () => {
+      installTauriMocks({ clear_attention: () => ({ threads: [withItems()], removedThreadIds: [] }) });
+      useInboxStore.setState({ threads: [withItems()] });
+
+      await useInboxStore.getState().applyAction('done', ['a:mention', 'a:review-requested']);
+
+      expect(useInboxStore.getState().threads[0].attention).toEqual([]);
+    });
+
+    it('should count attention items as items in the announcement', async () => {
+      const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
+      installTauriMocks({ set_attention_read: () => ({ threads: [], removedThreadIds: [] }), get_inbox: () => ({ threads: [withItems()], sync }) });
+      useInboxStore.setState({ threads: [withItems()] });
+
+      await useInboxStore.getState().applyAction('read', ['a:mention', 'a:review-requested']);
+
+      expect(announce.mock.calls).toEqual([['Marked as read: 2 items']]);
+    });
+  });
+});

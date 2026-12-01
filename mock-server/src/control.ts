@@ -1,0 +1,345 @@
+import { http, HttpResponse, type RequestHandler } from 'msw';
+import type { MockAuthor, MockComment, MockInbox, MockNotification, MockThread } from './data/generate-inbox';
+import { mockAvatarUrl } from './data/avatar';
+import { paragraphHtml } from './data/markdown';
+import { issuePost, pullRequestPost } from './data/posts';
+import { createRandom } from './data/random';
+import { expireAccessTokens } from './handlers/oauth';
+import { type AccountName, accountNames, defaultTickAccounts, isAccountName } from './accounts';
+import { type AccountData, accountDeviceOutcomes, deviceOutcomes, isDeviceOutcome, isScenario, type MockState } from './mock-state';
+
+export const tickKinds = ['new', 'new-pr', 'mention', 'team-mention', 'comment-without-mention', 'approval'] as const;
+
+export type TickKind = (typeof tickKinds)[number];
+
+export function isTickKind(value: unknown): value is TickKind {
+  return typeof value === 'string' && (tickKinds as readonly string[]).includes(value);
+}
+
+type Repository = MockInbox['repos'][number];
+type CommentThread = MockThread & { conversation: { kind: 'issue' | 'pullRequest' | 'discussion' } };
+
+const SECOND_MS = 1000;
+const FIRST_TICK_ID = 3_000_000_000;
+const TICK_AUTHOR: MockAuthor = { login: 'mock-tick', avatarUrl: mockAvatarUrl('mock-tick') };
+const PLAIN_COMMENT = 'Thanks, I pushed an update that addresses the feedback.';
+const MENTION_BODIES = {
+  mention: (handle: string) => `Hey @${handle}, could you take another look at this?`,
+  team: (handle: string) => `@${handle} can someone verify this approach?`,
+};
+
+class TickError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+  }
+}
+
+function isCommentThread(thread: MockThread): thread is CommentThread {
+  const { kind } = thread.conversation;
+  return kind === 'issue' || kind === 'pullRequest' || kind === 'discussion';
+}
+
+function oldestFirst(a: MockThread, b: MockThread): number {
+  return a.notification.updated_at.localeCompare(b.notification.updated_at) || a.notification.id.localeCompare(b.notification.id);
+}
+
+function nextTickTime(data: AccountData): string {
+  const latestUpdate = data.inbox.threads.reduce((latest, thread) => Math.max(latest, Date.parse(thread.notification.updated_at)), 0);
+  const ms = Math.max(Date.now(), data.lastModified.getTime(), latestUpdate) + SECOND_MS;
+  return `${new Date(ms).toISOString().slice(0, 19)}Z`;
+}
+
+function nextThreadId(data: AccountData): string {
+  const highest = data.inbox.threads.reduce((max, thread) => Math.max(max, Number(thread.notification.id) || 0), FIRST_TICK_ID - 1);
+  return String(highest + 1);
+}
+
+function nextNumber(data: AccountData, repo: Repository): number {
+  let highest = 0;
+  for (const { conversation, notification } of data.inbox.threads) {
+    if (notification.repository.full_name === repo.full_name && 'number' in conversation) {
+      highest = Math.max(highest, conversation.number);
+    }
+  }
+  return highest + 1;
+}
+
+function pickRepository(data: AccountData): Repository {
+  const { repos } = data.inbox;
+  const open = repos.filter((repo) => !repo.private);
+  const pool = open.length > 0 ? open : repos;
+  return pool[data.version % pool.length];
+}
+
+function buildComment(data: AccountData, threadId: string, body: string, createdAt: string): MockComment {
+  return { id: `IC_tick_${data.version}_${threadId}`, author: TICK_AUTHOR, createdAt, body, bodyHtml: paragraphHtml(body) };
+}
+
+function toFront(data: AccountData, thread: MockThread): void {
+  const { threads } = data.inbox;
+  const index = threads.indexOf(thread);
+  if (index > 0) {
+    threads.splice(index, 1);
+    threads.unshift(thread);
+  }
+}
+
+function bump(thread: MockThread, updatedAt: string): void {
+  thread.notification = { ...thread.notification, unread: true, updated_at: updatedAt };
+}
+
+function appendComment(data: AccountData, thread: CommentThread, body: string, updatedAt: string): void {
+  const comment = buildComment(data, thread.notification.id, body, updatedAt);
+  const { conversation } = thread;
+  if (conversation.kind === 'discussion') {
+    conversation.comments.push({ ...comment, replies: [] });
+    conversation.updatedAt = updatedAt;
+  } else {
+    conversation.timeline.push({ type: 'comment', ...comment });
+  }
+  thread.latestCommentBody = body;
+  bump(thread, updatedAt);
+  if (conversation.kind !== 'discussion') {
+    const subject = { ...thread.notification.subject, latest_comment_url: `https://api.github.com/repos/${thread.notification.repository.full_name}/issues/comments/${thread.notification.id}` };
+    thread.notification = { ...thread.notification, subject };
+  }
+}
+
+function buildNotification(id: string, repo: Repository, reason: string, subject: MockNotification['subject'], updatedAt: string): MockNotification {
+  const url = `https://api.github.com/notifications/threads/${id}`;
+  return { id, repository: repo, subject, reason, unread: true, updated_at: updatedAt, last_read_at: null, url, subscription_url: `${url}/subscription` };
+}
+
+/** An issue opened at `updatedAt`. With a comment, the comment arrives at the same time and the notification points at it. */
+function addIssueThread(data: AccountData, reason: string, comment: string | null, updatedAt: string): MockThread {
+  const id = nextThreadId(data);
+  const repo = pickRepository(data);
+  const number = nextNumber(data, repo);
+  const title = `Update from mock tick ${number}`;
+  const apiUrl = `https://api.github.com/repos/${repo.full_name}`;
+  const subjectUrl = `${apiUrl}/issues/${number}`;
+  const thread: MockThread = {
+    notification: buildNotification(id, repo, reason, { title, url: subjectUrl, latest_comment_url: comment === null ? subjectUrl : `${apiUrl}/issues/comments/${id}`, type: 'Issue' }, updatedAt),
+    conversation: {
+      kind: 'issue',
+      title,
+      number,
+      state: 'OPEN',
+      stateReason: null,
+      htmlUrl: `${repo.html_url}/issues/${number}`,
+      ...issuePost(createRandom(data.version)),
+      author: TICK_AUTHOR,
+      createdAt: updatedAt,
+      timeline: comment === null ? [] : [{ type: 'comment', ...buildComment(data, id, comment, updatedAt) }],
+    },
+    latestCommentBody: comment,
+  };
+  data.inbox.threads.unshift(thread);
+  return thread;
+}
+
+/** A pull request opened at `updatedAt` in a watched repository, with its description as the only entry. */
+function addPullRequestThread(data: AccountData, updatedAt: string): MockThread {
+  const id = nextThreadId(data);
+  const repo = pickRepository(data);
+  const number = nextNumber(data, repo);
+  const title = `feat: change from mock tick ${number}`;
+  const subjectUrl = `https://api.github.com/repos/${repo.full_name}/pulls/${number}`;
+  const headRefName = `feat/mock-tick-${number}`;
+  const headRefOid = id.padStart(40, '0');
+  const thread: MockThread = {
+    notification: buildNotification(id, repo, 'subscribed', { title, url: subjectUrl, latest_comment_url: subjectUrl, type: 'PullRequest' }, updatedAt),
+    conversation: {
+      kind: 'pullRequest',
+      title,
+      number,
+      state: 'OPEN',
+      isDraft: false,
+      merged: false,
+      htmlUrl: `${repo.html_url}/pull/${number}`,
+      ...pullRequestPost(createRandom(data.version)),
+      author: TICK_AUTHOR,
+      createdAt: updatedAt,
+      headRefName,
+      headRefOid,
+      headRef: { id: `REF_tick_${id}`, name: headRefName, target: { oid: headRefOid } },
+      headRepository: { nameWithOwner: repo.full_name, defaultBranchRef: { name: 'main' } },
+      timeline: [],
+    },
+    latestCommentBody: null,
+  };
+  data.inbox.threads.unshift(thread);
+  return thread;
+}
+
+function addApprovalThread(data: AccountData, updatedAt: string): MockThread {
+  const repo = pickRepository(data);
+  const title = 'deploy-production workflow run is waiting for approval';
+  const thread: MockThread = {
+    notification: buildNotification(nextThreadId(data), repo, 'approval_requested', { title, url: null, latest_comment_url: null, type: 'WorkflowRun' }, updatedAt),
+    conversation: { kind: 'none', title },
+    latestCommentBody: null,
+  };
+  data.inbox.threads.unshift(thread);
+  return thread;
+}
+
+function mentionHandle(data: AccountData, reason: 'mention' | 'team_mention'): string {
+  if (reason === 'mention') {
+    return data.inbox.user.login;
+  }
+  const { teams } = data.inbox;
+  if (teams.length === 0) {
+    throw new TickError('The inbox has no teams to mention', 409);
+  }
+  return teams[data.version % teams.length];
+}
+
+function mentionTick(data: AccountData, reason: 'mention' | 'team_mention', updatedAt: string): MockThread {
+  const handle = mentionHandle(data, reason);
+  const body = reason === 'mention' ? MENTION_BODIES.mention(handle) : MENTION_BODIES.team(handle);
+  const target = data.inbox.threads.filter((thread): thread is CommentThread => thread.notification.reason === reason && isCommentThread(thread)).sort(oldestFirst)[0];
+  if (!target) {
+    return addIssueThread(data, reason, body, updatedAt);
+  }
+  appendComment(data, target, body, updatedAt);
+  toFront(data, target);
+  return target;
+}
+
+function hasMention(data: AccountData, thread: MockThread): boolean {
+  const body = thread.latestCommentBody ?? '';
+  return [data.inbox.user.login, ...data.inbox.teams].some((handle) => body.includes(`@${handle}`));
+}
+
+function commentWithoutMentionTick(data: AccountData, updatedAt: string): MockThread {
+  const candidates = data.inbox.threads.filter((thread): thread is CommentThread => (thread.notification.reason === 'mention' || thread.notification.reason === 'team_mention') && isCommentThread(thread));
+  const target = candidates.filter((thread) => hasMention(data, thread)).sort(oldestFirst)[0] ?? candidates.sort(oldestFirst)[0];
+  if (!target) {
+    throw new TickError('The inbox has no mention thread to update', 409);
+  }
+  appendComment(data, target, PLAIN_COMMENT, updatedAt);
+  toFront(data, target);
+  return target;
+}
+
+export function applyTick(state: MockState, account: AccountName, kind: TickKind): { threadId: string } {
+  const data = state.accounts[account];
+  const updatedAt = nextTickTime(data);
+  let thread: MockThread;
+  switch (kind) {
+    case 'new':
+      thread = addIssueThread(data, 'subscribed', null, updatedAt);
+      break;
+    case 'new-pr':
+      thread = addPullRequestThread(data, updatedAt);
+      break;
+    case 'mention':
+      thread = mentionTick(data, 'mention', updatedAt);
+      break;
+    case 'team-mention':
+      thread = mentionTick(data, 'team_mention', updatedAt);
+      break;
+    case 'comment-without-mention':
+      thread = commentWithoutMentionTick(data, updatedAt);
+      break;
+    case 'approval':
+      thread = addApprovalThread(data, updatedAt);
+      break;
+  }
+  state.touch(account);
+  return { threadId: thread.notification.id };
+}
+
+async function readJsonObject(request: Request): Promise<Record<string, unknown>> {
+  const body: unknown = await request.json().catch(() => null);
+  return typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+}
+
+export interface ControlHooks {
+  /** Closes or reopens the API listener. Resolves once the listener is in the requested state. */
+  setOffline(on: boolean): Promise<void>;
+}
+
+export function createControlHandlers(state: MockState, hooks: ControlHooks): RequestHandler[] {
+  return [
+    http.post('/__mock/offline', async ({ request }) => {
+      const { on } = await readJsonObject(request);
+      if (typeof on !== 'boolean') {
+        return HttpResponse.json({ message: 'Body must be {"on": boolean}' }, { status: 400 });
+      }
+      try {
+        await hooks.setOffline(on);
+      } catch (error) {
+        return HttpResponse.json({ message: error instanceof Error ? error.message : "Couldn't change the listener." }, { status: 500 });
+      }
+      return HttpResponse.json({ offline: state.offline });
+    }),
+
+    http.post('/__mock/scenario', async ({ request }) => {
+      const { name } = await readJsonObject(request);
+      if (!isScenario(name)) {
+        return HttpResponse.json({ message: 'Unknown scenario' }, { status: 400 });
+      }
+      state.scenario = name;
+      state.touchAll();
+      return HttpResponse.json({ scenario: name });
+    }),
+
+    http.post('/__mock/device-flow', async ({ request }) => {
+      const { outcome, account } = await readJsonObject(request);
+      if (!isDeviceOutcome(outcome)) {
+        return HttpResponse.json({ message: `Unknown outcome. Use one of: ${deviceOutcomes.join(', ')}` }, { status: 400 });
+      }
+      const signsIn = accountDeviceOutcomes.includes(outcome);
+      if (signsIn && !isAccountName(account)) {
+        return HttpResponse.json({ message: `The ${outcome} outcome signs an account in. Name one of: ${accountNames.join(', ')}` }, { status: 400 });
+      }
+      if (!signsIn && account !== undefined) {
+        return HttpResponse.json({ message: `The ${outcome} outcome signs no account in, so it takes no account` }, { status: 400 });
+      }
+      state.deviceOutcome = outcome;
+      state.deviceAccount = signsIn ? (account as AccountName) : null;
+      return HttpResponse.json({ outcome, account: state.deviceAccount });
+    }),
+
+    http.post('/__mock/oauth-lifetime', async ({ request }) => {
+      const { seconds } = await readJsonObject(request);
+      if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 1) {
+        return HttpResponse.json({ message: 'Body must be {"seconds": a whole number of at least 1}' }, { status: 400 });
+      }
+      state.oauth.accessTokenLifetime = seconds;
+      return HttpResponse.json({ accessTokenLifetime: seconds });
+    }),
+
+    http.post('/__mock/oauth-expire', () => HttpResponse.json({ expired: expireAccessTokens(state) })),
+
+    http.post('/__mock/tick', async ({ request }) => {
+      const { kind, account } = await readJsonObject(request);
+      if (!isTickKind(kind)) {
+        return HttpResponse.json({ message: `Unknown tick kind. Use one of: ${tickKinds.join(', ')}` }, { status: 400 });
+      }
+      if (account !== undefined && !isAccountName(account)) {
+        return HttpResponse.json({ message: `Unknown account. Use one of: ${accountNames.join(', ')}` }, { status: 400 });
+      }
+      try {
+        const targets = account === undefined ? defaultTickAccounts : [account];
+        const threads = Object.fromEntries(targets.map((name) => [name, applyTick(state, name, kind).threadId]));
+        return HttpResponse.json({ kind, threads });
+      } catch (error) {
+        if (error instanceof TickError) {
+          return HttpResponse.json({ message: error.message }, { status: error.status });
+        }
+        throw error;
+      }
+    }),
+
+    http.post('/__mock/reset', () => {
+      state.reset();
+      return HttpResponse.json({ ok: true });
+    }),
+  ];
+}

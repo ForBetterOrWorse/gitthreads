@@ -1,0 +1,363 @@
+import type { MockThread } from './data/generate-inbox';
+import { startMockServer, type RunningMockServer } from './server';
+
+const running: RunningMockServer[] = [];
+
+async function start(): Promise<RunningMockServer> {
+  const instance = await startMockServer({ port: 0, seed: 5, threadCount: 120 });
+  running.push(instance);
+  return instance;
+}
+
+afterEach(async () => {
+  await Promise.all(running.splice(0).map((instance) => instance.close()));
+});
+
+const auth = { authorization: 'Bearer ghp_mainuser' };
+
+interface ListedThread {
+  id: string;
+  unread: boolean;
+  updated_at: string;
+  reason: string;
+}
+
+/** The id of the thread a tick created or changed in `mainuser`'s inbox. */
+async function threadIdOf(response: Response): Promise<string> {
+  const { threads } = (await response.json()) as { threads: Record<string, string> };
+  return threads.mainuser;
+}
+
+function post(url: string, path: string, body?: unknown) {
+  return fetch(`${url}${path}`, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
+}
+
+async function listAll(url: string): Promise<ListedThread[]> {
+  const response = await fetch(`${url}/notifications?all=true&per_page=50`, { headers: auth });
+  return (await response.json()) as ListedThread[];
+}
+
+function findThread({ state }: RunningMockServer, id: string): MockThread {
+  const thread = state.accounts.mainuser.inbox.threads.find((candidate) => candidate.notification.id === id);
+  if (!thread) {
+    throw new Error(`No thread ${id}`);
+  }
+  return thread;
+}
+
+async function latestCommentBody(instance: RunningMockServer, id: string): Promise<string | undefined> {
+  const { url } = instance;
+  const { notification, conversation } = findThread(instance, id);
+  const [owner, name] = notification.repository.full_name.split('/');
+  if (conversation.kind === 'discussion') {
+    const body = await graphql(url, 'ActivityBatch', 'query ActivityBatch($o0: String!, $n0: String!, $k0: Int!) { t0: repository(owner: $o0, name: $n0) { discussion(number: $k0) { comments { nodes { body } } } } }', {
+      o0: owner,
+      n0: name,
+      k0: conversation.number,
+    });
+    return body.data.t0.discussion.comments.nodes.at(-1)?.body;
+  }
+  if (conversation.kind === 'issue' || conversation.kind === 'pullRequest') {
+    const body = await graphql(url, 'ActivityBatch', 'query ActivityBatch($o0: String!, $n0: String!, $k0: Int!) { t0: repository(owner: $o0, name: $n0) { issueOrPullRequest(number: $k0) { timelineItems { nodes { body } } } } }', {
+      o0: owner,
+      n0: name,
+      k0: conversation.number,
+    });
+    const nodes = body.data.t0.issueOrPullRequest.timelineItems.nodes as { __typename: string; body: string }[];
+    return nodes.filter((node) => node.__typename === 'IssueComment').at(-1)?.body;
+  }
+  return undefined;
+}
+
+async function graphql(url: string, operationName: string, query: string, variables: Record<string, unknown>) {
+  const response = await fetch(`${url}/graphql`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ query, variables, operationName }) });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (await response.json()) as { data: Record<string, any> };
+}
+
+describe('POST /__mock/tick', () => {
+  it.each([
+    ['new', ['subscribed']],
+    ['new-pr', ['subscribed']],
+    ['mention', ['mention']],
+    ['team-mention', ['team_mention']],
+    ['comment-without-mention', ['mention', 'team_mention']],
+    ['approval', ['approval_requested']],
+  ] as const)('should make a %s tick the newest unread thread', async (kind, reasons) => {
+    const { url } = await start();
+    const before = await listAll(url);
+    const newest = before.reduce((max, thread) => (thread.updated_at > max ? thread.updated_at : max), '');
+
+    const response = await post(url, '/__mock/tick', { kind, account: 'mainuser' });
+    const body = (await response.clone().json()) as { kind: string };
+    const threadId = await threadIdOf(response);
+    const after = await listAll(url);
+
+    expect(response.status).toBe(200);
+    expect(body.kind).toBe(kind);
+    expect(after[0].id).toBe(threadId);
+    expect(after[0].unread).toBe(true);
+    expect(after[0].updated_at > newest).toBe(true);
+    expect(reasons).toContain(after[0].reason);
+  });
+
+  it.each([
+    ['mention', '@mainuser'],
+    ['team-mention', '@mock-org/'],
+  ])('should serve a %s comment containing the mention over GraphQL', async (kind, mention) => {
+    const instance = await start();
+
+    const response = await post(instance.url, '/__mock/tick', { kind, account: 'mainuser' });
+    const threadId = await threadIdOf(response);
+
+    expect(await latestCommentBody(instance, threadId)).toContain(mention);
+    expect(findThread(instance, threadId).latestCommentBody).toContain(mention);
+  });
+
+  it.each([
+    ['new', 'issue'],
+    ['new-pr', 'pullRequest'],
+  ])('should make a %s tick open a %s whose post is its only entry', async (kind, conversationKind) => {
+    const instance = await start();
+
+    const response = await post(instance.url, '/__mock/tick', { kind, account: 'mainuser' });
+    const threadId = await threadIdOf(response);
+    const { notification, conversation, latestCommentBody } = findThread(instance, threadId);
+
+    expect(conversation.kind).toBe(conversationKind);
+    expect('timeline' in conversation && conversation.timeline).toEqual([]);
+    expect('createdAt' in conversation && conversation.createdAt).toBe(notification.updated_at);
+    expect(notification.subject.latest_comment_url).toBe(notification.subject.url);
+    expect(latestCommentBody).toBeNull();
+  });
+
+  it('should move latest_comment_url from the subject to the new comment when a tick comments on a just-opened thread', async () => {
+    const instance = await start();
+    const opened = instance.state.accounts.mainuser.inbox.threads.filter(({ notification }) => notification.reason === 'mention' && notification.subject.url !== null && notification.subject.latest_comment_url === notification.subject.url);
+    instance.state.accounts.mainuser.inbox.threads = opened.slice(0, 1);
+
+    const response = await post(instance.url, '/__mock/tick', { kind: 'mention', account: 'mainuser' });
+    const threadId = await threadIdOf(response);
+
+    expect(opened.length).toBeGreaterThan(0);
+    expect(threadId).toBe(opened[0].notification.id);
+    expect(findThread(instance, threadId).notification.subject.latest_comment_url).toMatch(/\/issues\/comments\/\d+$/);
+  });
+
+  it('should remove the mention with comment-without-mention', async () => {
+    const instance = await start();
+
+    const response = await post(instance.url, '/__mock/tick', { kind: 'comment-without-mention', account: 'mainuser' });
+    const threadId = await threadIdOf(response);
+    const body = await latestCommentBody(instance, threadId);
+
+    expect(body).toBeTruthy();
+    expect(body).not.toContain('@mainuser');
+    expect(body).not.toContain('@mock-org/');
+    expect(findThread(instance, threadId).latestCommentBody).toBe(body);
+  });
+
+  it('should give each new thread a unique id', async () => {
+    const { url } = await start();
+
+    const ids = await Promise.all(
+      ['new', 'new', 'approval'].map(async (kind) => {
+        const response = await post(url, '/__mock/tick', { kind, account: 'mainuser' });
+        return threadIdOf(response);
+      })
+    );
+
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it('should bring back a thread marked done when it gets new activity', async () => {
+    const instance = await start();
+    const { url, state } = instance;
+    for (const { notification } of state.accounts.mainuser.inbox.threads) {
+      if (notification.reason === 'mention') {
+        await fetch(`${url}/notifications/threads/${notification.id}`, { method: 'DELETE', headers: auth });
+      }
+    }
+
+    const response = await post(url, '/__mock/tick', { kind: 'mention', account: 'mainuser' });
+    const threadId = await threadIdOf(response);
+    const listed = await listAll(url);
+
+    expect(listed[0].id).toBe(threadId);
+  });
+
+  it('should change only the named account', async () => {
+    const { url, state } = await start();
+    const otheruserBefore = structuredClone(state.accounts.otheruser.inbox);
+    const otheruserVersion = state.accounts.otheruser.version;
+
+    const response = await post(url, '/__mock/tick', { kind: 'new', account: 'mainuser' });
+
+    expect(Object.keys(((await response.json()) as { threads: object }).threads)).toEqual(['mainuser']);
+    expect(state.accounts.otheruser.inbox).toEqual(otheruserBefore);
+    expect(state.accounts.otheruser.version).toBe(otheruserVersion);
+  });
+
+  it('should change every account but emptyuser when none is named', async () => {
+    const { url, state } = await start();
+    const counts = { mainuser: state.accounts.mainuser.inbox.threads.length, otheruser: state.accounts.otheruser.inbox.threads.length };
+
+    const response = await post(url, '/__mock/tick', { kind: 'new' });
+
+    expect(Object.keys(((await response.json()) as { threads: object }).threads)).toEqual(['mainuser', 'otheruser']);
+    expect(state.accounts.mainuser.inbox.threads).toHaveLength(counts.mainuser + 1);
+    expect(state.accounts.otheruser.inbox.threads).toHaveLength(counts.otheruser + 1);
+    expect(state.accounts.emptyuser.inbox.threads).toEqual([]);
+  });
+
+  it.each(['new', 'new-pr', 'mention', 'team-mention', 'approval'])('should give emptyuser its first thread on a %s tick that names it', async (kind) => {
+    const { url, state } = await start();
+
+    const response = await post(url, '/__mock/tick', { kind, account: 'emptyuser' });
+
+    expect(response.status).toBe(200);
+    expect(state.accounts.emptyuser.inbox.threads).toHaveLength(1);
+  });
+
+  it.each([{ kind: 'bogus' }, { kind: 'new', account: 'nobody' }, {}, null])('should answer 400 for the body %j', async (body) => {
+    const { url } = await start();
+
+    const response = await post(url, '/__mock/tick', body ?? undefined);
+
+    expect(response.status).toBe(400);
+  });
+});
+
+describe('POST /__mock/scenario', () => {
+  it('should set the scenario for later requests', async () => {
+    const { url, state } = await start();
+
+    const response = await post(url, '/__mock/scenario', { name: 'server-error' });
+    const notifications = await fetch(`${url}/notifications`, { headers: auth });
+
+    expect(response.status).toBe(200);
+    expect(state.scenario).toBe('server-error');
+    expect(notifications.status).toBe(500);
+  });
+
+  it('should reject an unknown scenario and keep the current one', async () => {
+    const { url, state } = await start();
+
+    const response = await post(url, '/__mock/scenario', { name: 'bogus' });
+
+    expect(response.status).toBe(400);
+    expect(state.scenario).toBe('none');
+  });
+});
+
+describe('POST /__mock/device-flow', () => {
+  it('should set an outcome that issues no token', async () => {
+    const { url, state } = await start();
+
+    const response = await post(url, '/__mock/device-flow', { outcome: 'deny' });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ outcome: 'deny', account: null });
+    expect(state.deviceOutcome).toBe('deny');
+    expect(state.deviceAccount).toBeNull();
+  });
+
+  it.each(['mainuser', 'otheruser'])('should set an approving outcome for the account %s', async (account) => {
+    const { url, state } = await start();
+
+    const response = await post(url, '/__mock/device-flow', { outcome: 'approve', account });
+
+    expect(response.status).toBe(200);
+    expect(state.deviceOutcome).toBe('approve');
+    expect(state.deviceAccount).toBe(account);
+  });
+
+  it.each([
+    ['an unknown outcome', { outcome: 'bogus' }],
+    ['no outcome', {}],
+    ['an approving outcome with no account', { outcome: 'approve' }],
+    ['an approving outcome with an unknown account', { outcome: 'approve', account: 'nobody' }],
+    ['an outcome that issues no token, with an account', { outcome: 'deny', account: 'mainuser' }],
+  ])('should answer 400 for %s and keep the current outcome', async (_label, body) => {
+    const { url, state } = await start();
+
+    const response = await post(url, '/__mock/device-flow', body);
+
+    expect(response.status).toBe(400);
+    expect(state.deviceOutcome).toBe('hold');
+    expect(state.deviceAccount).toBeNull();
+  });
+
+  it('should restore the default outcome on reset', async () => {
+    const { url, state } = await start();
+    await post(url, '/__mock/device-flow', { outcome: 'approve', account: 'otheruser' });
+
+    await post(url, '/__mock/reset');
+
+    expect(state.deviceOutcome).toBe('hold');
+    expect(state.deviceAccount).toBeNull();
+  });
+});
+
+describe('POST /__mock/oauth-lifetime', () => {
+  it('should set the lifetime of access tokens issued from now on', async () => {
+    const { url, state } = await start();
+
+    const response = await post(url, '/__mock/oauth-lifetime', { seconds: 120 });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ accessTokenLifetime: 120 });
+    expect(state.oauth.accessTokenLifetime).toBe(120);
+  });
+
+  it.each([[{ seconds: 0 }], [{ seconds: 1.5 }], [{ seconds: '60' }], [{}]])('should answer 400 for %j', async (body) => {
+    const { url, state } = await start();
+
+    const response = await post(url, '/__mock/oauth-lifetime', body);
+
+    expect(response.status).toBe(400);
+    expect(state.oauth.accessTokenLifetime).toBe(28_800);
+  });
+
+  it('should restore the 8-hour default on reset and keep issued tokens', async () => {
+    const { url, state } = await start();
+    state.oauth.accessTokens.set('gho_1_mainuser', Date.now() + 60_000);
+    await post(url, '/__mock/oauth-lifetime', { seconds: 60 });
+
+    await post(url, '/__mock/reset');
+
+    expect(state.oauth.accessTokenLifetime).toBe(28_800);
+    expect(state.oauth.accessTokens.has('gho_1_mainuser')).toBe(true);
+  });
+});
+
+describe('POST /__mock/oauth-expire', () => {
+  it('should make every issued access token get 401 and leave other tokens alone', async () => {
+    const { url, state } = await start();
+    state.oauth.accessTokens.set('gho_1_mainuser', Date.now() + 60_000);
+    const user = (token: string) => fetch(`${url}/user`, { headers: { authorization: `Bearer ${token}` } });
+    expect((await user('gho_1_mainuser')).status).toBe(200);
+
+    const response = await post(url, '/__mock/oauth-expire');
+
+    expect(await response.json()).toEqual({ expired: 1 });
+    expect((await user('gho_1_mainuser')).status).toBe(401);
+    expect((await user('gho_mainuser')).status).toBe(200);
+  });
+});
+
+describe('POST /__mock/reset', () => {
+  it('should restore the original inbox, bring back done threads, and clear the scenario', async () => {
+    const { url } = await start();
+    const original = await listAll(url);
+    await post(url, '/__mock/tick', { kind: 'new', account: 'mainuser' });
+    await fetch(`${url}/notifications/threads/${original[0].id}`, { method: 'DELETE', headers: auth });
+    await post(url, '/__mock/scenario', { name: 'server-error' });
+
+    const response = await post(url, '/__mock/reset');
+    const restored = await listAll(url);
+
+    expect(response.status).toBe(200);
+    expect(restored).toEqual(original);
+  });
+});

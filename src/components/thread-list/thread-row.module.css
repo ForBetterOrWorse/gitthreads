@@ -1,0 +1,273 @@
+.row {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+  block-size: var(--row-block-size);
+  padding-inline: var(--base-size-12);
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+  /* The virtualizer sets --row-offset, the one inline style in this list. */
+  transform: translateY(var(--row-offset));
+  background-color: var(--row-tint);
+  background-image: var(--row-overlay);
+  cursor: pointer;
+  --row-block-size: calc(var(--base-size-48) + var(--base-size-8));
+  --row-title-line: calc(var(--text-body-size-medium) * var(--text-body-lineHeight-medium));
+  --row-meta-line: 0px;
+  --row-tint: transparent;
+  --row-overlay: none;
+}
+
+.row:has(.meta) {
+  --row-meta-line: calc(var(--text-body-size-small) * var(--text-body-lineHeight-medium));
+}
+
+.row:has(.labeledMeta) {
+  --row-meta-line: calc(var(--base-size-4) + var(--base-size-20));
+}
+
+.row::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: var(--base-size-4);
+  background-color: var(--borderColor-accent-emphasis);
+  opacity: 0;
+}
+
+.row[data-unread='true'] {
+  --row-tint: var(--bgColor-muted);
+}
+
+.row:hover {
+  --row-tint: var(--bgColor-muted);
+  --row-overlay: linear-gradient(var(--bgColor-accent-muted), var(--bgColor-accent-muted));
+}
+
+.row:hover::before,
+.row[aria-current='true']::before {
+  opacity: 1;
+}
+
+.row:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outlineColor);
+  outline-offset: var(--focus-outline-offset);
+}
+
+.row[data-selected='true'] {
+  --row-tint: var(--bgColor-accent-muted);
+  --row-overlay: none;
+}
+
+.row[aria-current='true'] {
+  --row-tint: var(--control-transparent-bgColor-selected);
+  --row-overlay: none;
+}
+
+.row[data-sliding='true'] {
+  transition: transform var(--motion-duration-short) var(--motion-easing-enter);
+}
+
+.row[data-entering='true'] {
+  animation: row-in var(--motion-duration-short) var(--motion-easing-enter);
+}
+
+.row[data-exiting='true'] {
+  pointer-events: none;
+  animation: row-out var(--motion-duration-micro) var(--motion-easing-exit) forwards;
+}
+
+.cell {
+  display: flex;
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.content {
+  flex: 1;
+  gap: var(--base-size-8);
+}
+
+.dot {
+  flex: none;
+  inline-size: var(--base-size-8);
+  block-size: var(--base-size-8);
+  border-radius: var(--borderRadius-full);
+}
+
+.row[data-unread='true'] .dot {
+  background-color: var(--bgColor-accent-emphasis);
+}
+
+.icon {
+  flex: none;
+  color: var(--fgColor-muted);
+}
+
+.icon[data-tone='open'] {
+  color: var(--fgColor-open);
+}
+
+.icon[data-tone='done'] {
+  color: var(--fgColor-done);
+}
+
+.icon[data-tone='closed'] {
+  color: var(--fgColor-closed);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.titleLine {
+  display: flex;
+  align-items: baseline;
+  gap: var(--base-size-4);
+  min-inline-size: 0;
+}
+
+.number {
+  flex: none;
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-medium);
+}
+
+.title {
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-medium);
+  line-height: var(--text-body-lineHeight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row[data-unread='true'] .title {
+  color: var(--fgColor-default);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.row:hover .title {
+  color: var(--fgColor-default);
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+  line-height: var(--text-body-lineHeight-medium);
+}
+
+/* Room for the category pill: the pill is taller than the text line and needs space below the title. */
+.labeledMeta {
+  margin-block-start: var(--base-size-4);
+  min-block-size: var(--base-size-20);
+}
+
+.repo {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * The time and the row actions share the trailing cell. At rest the cell is as wide as the time,
+ * so the title uses the space up to it. On hover or focus it widens to fit the four actions
+ * and the title ends in an ellipsis earlier, so the actions never cover it. Both stay on their
+ * own compositing layer: WebKit otherwise promotes an element when its opacity transition
+ * starts and snaps it to a whole pixel, which shows as a 1 to 2 px jump.
+ */
+.trailing {
+  position: relative;
+  display: grid;
+  flex: none;
+  align-items: start;
+  justify-items: end;
+  align-self: stretch;
+}
+
+.row:hover .trailing,
+.row:focus-within .trailing {
+  min-inline-size: calc(4 * var(--control-small-size) + 3 * var(--base-size-4));
+}
+
+.time,
+.actions {
+  will-change: opacity;
+}
+
+/* Out of flow, so the hidden actions do not hold the cell open at rest. */
+.actions {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+}
+
+/* Match the centered text block's title line, with or without a metadata line. */
+.time {
+  margin-block-start: calc((var(--row-block-size) - var(--row-title-line) - var(--row-meta-line)) / 2);
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+  line-height: var(--row-title-line);
+  white-space: nowrap;
+  transition: opacity var(--motion-duration-short) var(--motion-easing-enter);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--motion-duration-short) var(--motion-easing-enter),
+    visibility 0s linear var(--motion-duration-short);
+}
+
+.row:hover .actions,
+.row:focus-within .actions {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.row:hover .time,
+.row:focus-within .time {
+  opacity: 0;
+}
+
+@keyframes row-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes row-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row[data-sliding='true'] {
+    transition: none;
+  }
+
+  .row[data-entering='true'] {
+    animation-duration: var(--motion-duration-micro);
+    animation-timing-function: var(--motion-easing-linear);
+  }
+
+  .row[data-exiting='true'] {
+    animation-duration: var(--motion-duration-micro);
+    animation-timing-function: var(--motion-easing-linear);
+  }
+}

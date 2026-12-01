@@ -1,0 +1,523 @@
+use chrono::DateTime;
+use regex::Regex;
+
+use crate::dto::{AttentionCategory, CloseReason, SubjectState, SubjectType};
+use crate::links::event_fragment;
+
+pub fn is_checkable(subject_type: SubjectType) -> bool {
+    matches!(
+        subject_type,
+        SubjectType::Issue | SubjectType::PullRequest | SubjectType::Discussion
+    )
+}
+
+pub struct Mentions {
+    login: String,
+    me: Option<Regex>,
+    teams: Option<Regex>,
+}
+
+impl Mentions {
+    pub fn new(login: &str, team_handles: &[String]) -> Self {
+        let me = (!login.is_empty()).then(|| handle_regex(&regex::escape(login)));
+        let teams = (!team_handles.is_empty()).then(|| {
+            let alternatives: Vec<String> = team_handles
+                .iter()
+                .map(|handle| regex::escape(handle))
+                .collect();
+            handle_regex(&format!("(?:{})", alternatives.join("|")))
+        });
+        Self {
+            login: login.to_owned(),
+            me,
+            teams,
+        }
+    }
+
+    fn mentions_me(&self, body: &str) -> bool {
+        self.me.as_ref().is_some_and(|re| re.is_match(body))
+    }
+
+    fn mentions_team(&self, body: &str) -> bool {
+        self.teams.as_ref().is_some_and(|re| re.is_match(body))
+    }
+
+    fn is_me(&self, login: Option<&str>) -> bool {
+        !self.login.is_empty() && login.is_some_and(|login| login.eq_ignore_ascii_case(&self.login))
+    }
+}
+
+fn handle_regex(escaped_handle: &str) -> Regex {
+    Regex::new(&format!("(?i)@{escaped_handle}(?:$|[^A-Za-z0-9_-])"))
+        .expect("escaped handles always form a valid pattern")
+}
+
+/// Something that happened in an issue, pull request, or discussion, as the activity check read it.
+/// `id` is the GitHub node id, or `post` for the opening post, which counts as a `Comment` created
+/// with the subject.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActivityEvent {
+    /// `url` is the GitHub URL of the comment, or `None` for the opening post and when GitHub sent none.
+    Comment {
+        id: String,
+        body: String,
+        created_at: String,
+        url: Option<String>,
+    },
+    /// A review with an empty body. It has no text to categorize, but its `url` anchors a link at the
+    /// review.
+    Review {
+        id: String,
+        url: Option<String>,
+        created_at: String,
+    },
+    /// `user_login` is `None` when a team, bot, or other non-user reviewer was requested.
+    ReviewRequested {
+        id: String,
+        user_login: Option<String>,
+        created_at: String,
+    },
+    /// `user_login` is `None` when the assignee is not a user.
+    Assigned {
+        id: String,
+        user_login: Option<String>,
+        created_at: String,
+    },
+}
+
+impl ActivityEvent {
+    pub fn id(&self) -> &str {
+        match self {
+            ActivityEvent::Comment { id, .. }
+            | ActivityEvent::Review { id, .. }
+            | ActivityEvent::ReviewRequested { id, .. }
+            | ActivityEvent::Assigned { id, .. } => id,
+        }
+    }
+
+    pub fn created_at(&self) -> &str {
+        match self {
+            ActivityEvent::Comment { created_at, .. }
+            | ActivityEvent::Review { created_at, .. }
+            | ActivityEvent::ReviewRequested { created_at, .. }
+            | ActivityEvent::Assigned { created_at, .. } => created_at,
+        }
+    }
+
+    /// The GitHub URL of a comment or review, when it has one.
+    pub fn url(&self) -> Option<&str> {
+        match self {
+            ActivityEvent::Comment { url, .. } | ActivityEvent::Review { url, .. } => {
+                url.as_deref()
+            }
+            ActivityEvent::ReviewRequested { .. } | ActivityEvent::Assigned { .. } => None,
+        }
+    }
+}
+
+/// What one activity check read from GitHub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityFacts {
+    pub is_author: bool,
+    /// `None` for a discussion.
+    pub state: Option<SubjectState>,
+    /// A draft pull request. False for everything else.
+    pub is_draft: bool,
+    pub close_reason: Option<CloseReason>,
+    pub events: Vec<ActivityEvent>,
+    /// Set only when GitHub has top-level items older than the ones fetched: the `created_at` of the
+    /// oldest top-level item fetched. Events before it are unknown.
+    pub window_start: Option<String>,
+    /// The body of the newest comment, or of the opening post when there is none.
+    pub latest_comment_body: Option<String>,
+}
+
+pub(crate) fn is_after(candidate: &str, anchor: &str) -> bool {
+    match (
+        DateTime::parse_from_rfc3339(candidate),
+        DateTime::parse_from_rfc3339(anchor),
+    ) {
+        (Ok(candidate), Ok(anchor)) => candidate > anchor,
+        _ => candidate > anchor,
+    }
+}
+
+/// Keeps the events created after `anchor`. A `None` anchor (never read) keeps every event.
+pub fn keep_after<'a>(events: &'a [ActivityEvent], anchor: Option<&str>) -> Vec<&'a ActivityEvent> {
+    events
+        .iter()
+        .filter(|event| anchor.is_none_or(|anchor| is_after(event.created_at(), anchor)))
+        .collect()
+}
+
+/// The URL fragment of the earliest comment or review created after `anchor`, so GitHub can open at
+/// the first new comment. `None` when `anchor` is `None` (never read, so the top of the page is right),
+/// when no new event has a recognized fragment, and when the fetched window may have cut off older new
+/// events: `window_start` is `Some` (see `ActivityFacts::window_start`) and is after the anchor.
+pub fn first_new_fragment(
+    events: &[ActivityEvent],
+    anchor: Option<&str>,
+    window_start: Option<&str>,
+) -> Option<String> {
+    let anchor = anchor?;
+    if window_start.is_some_and(|start| is_after(start, anchor)) {
+        return None;
+    }
+    let mut earliest: Option<(&str, String)> = None;
+    for event in keep_after(events, Some(anchor)) {
+        let Some(fragment) = event.url().and_then(event_fragment) else {
+            continue;
+        };
+        let created_at = event.created_at();
+        if earliest
+            .as_ref()
+            .is_none_or(|(at, _)| is_after(at, created_at))
+        {
+            earliest = Some((created_at, fragment));
+        }
+    }
+    earliest.map(|(_, fragment)| fragment)
+}
+
+/// The category of one event. A comment that mentions the login is `Mention`, else one that mentions a
+/// team handle is `TeamMention`. A review request or an assignment naming the user is
+/// `ReviewRequested` or `Assign`; one naming only a team, a bot, or someone else gives `None`.
+pub fn categorize(event: &ActivityEvent, mentions: &Mentions) -> Option<AttentionCategory> {
+    match event {
+        ActivityEvent::Comment { body, .. } => {
+            if mentions.mentions_me(body) {
+                Some(AttentionCategory::Mention)
+            } else if mentions.mentions_team(body) {
+                Some(AttentionCategory::TeamMention)
+            } else {
+                None
+            }
+        }
+        ActivityEvent::Review { .. } => None,
+        ActivityEvent::ReviewRequested { user_login, .. } => mentions
+            .is_me(user_login.as_deref())
+            .then_some(AttentionCategory::ReviewRequested),
+        ActivityEvent::Assigned { user_login, .. } => mentions
+            .is_me(user_login.as_deref())
+            .then_some(AttentionCategory::Assign),
+    }
+}
+
+/// The category of a notification that has no event to read: approval requests, security alerts, and
+/// mentions on subjects the activity check cannot read (commits, releases).
+pub fn notification_category(reason: &str, subject_type: SubjectType) -> Option<AttentionCategory> {
+    match reason {
+        "approval_requested" => Some(AttentionCategory::ApprovalRequested),
+        "security_alert" => Some(AttentionCategory::SecurityAlert),
+        "mention" if !is_checkable(subject_type) => Some(AttentionCategory::Mention),
+        "team_mention" if !is_checkable(subject_type) => Some(AttentionCategory::TeamMention),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AT: &str = "2026-11-16T06:00:00Z";
+
+    fn mentions() -> Mentions {
+        Mentions::new(
+            "mockuser",
+            &[
+                "mock-org/frontend".to_string(),
+                "mock-org/platform".to_string(),
+            ],
+        )
+    }
+
+    fn comment(body: &str) -> ActivityEvent {
+        comment_at(body, AT)
+    }
+
+    fn comment_at(body: &str, created_at: &str) -> ActivityEvent {
+        ActivityEvent::Comment {
+            id: format!("c-{created_at}"),
+            body: body.to_owned(),
+            created_at: created_at.to_owned(),
+            url: None,
+        }
+    }
+
+    fn linked_comment(created_at: &str, fragment: &str) -> ActivityEvent {
+        ActivityEvent::Comment {
+            id: format!("c-{created_at}"),
+            body: String::new(),
+            created_at: created_at.to_owned(),
+            url: Some(format!("https://github.com/o/r/issues/7#{fragment}")),
+        }
+    }
+
+    const ANCHOR: &str = "2026-11-16T06:00:00Z";
+
+    fn bare_review(created_at: &str, fragment: &str) -> ActivityEvent {
+        ActivityEvent::Review {
+            id: format!("id-{fragment}"),
+            url: Some(format!("https://github.com/o/r/pull/7#{fragment}")),
+            created_at: created_at.to_owned(),
+        }
+    }
+
+    fn review_requested(user_login: Option<&str>) -> ActivityEvent {
+        ActivityEvent::ReviewRequested {
+            id: "rr".to_owned(),
+            user_login: user_login.map(str::to_owned),
+            created_at: AT.to_owned(),
+        }
+    }
+
+    fn assigned(user_login: Option<&str>) -> ActivityEvent {
+        ActivityEvent::Assigned {
+            id: "as".to_owned(),
+            user_login: user_login.map(str::to_owned),
+            created_at: AT.to_owned(),
+        }
+    }
+
+    fn category_of(event: &ActivityEvent) -> Option<AttentionCategory> {
+        categorize(event, &mentions())
+    }
+
+    #[test]
+    fn should_match_login_mention_with_boundary_rule() {
+        let cases = [
+            ("hey @mockuser can you review this?", true),
+            ("@mockuser", true),
+            ("ping @mockuser", true),
+            ("@mockuser, thoughts?", true),
+            ("@mockuser.", true),
+            ("(@mockuser)", true),
+            ("@MockUser", true),
+            ("@MOCKUSER hi", true),
+            ("hey @someone else", false),
+            ("@mockuser-x", false),
+            ("@mockuserx", false),
+            ("@mockuser_x", false),
+            ("@mockuser1", false),
+            ("mockuser without at sign", false),
+            ("", false),
+        ];
+        for (body, expected) in cases {
+            let expected = expected.then_some(AttentionCategory::Mention);
+            assert_eq!(category_of(&comment(body)), expected, "{body:?}");
+        }
+    }
+
+    #[test]
+    fn should_escape_regex_metacharacters_in_login() {
+        let mentions = Mentions::new("a.b", &[]);
+        assert_eq!(
+            categorize(&comment("hi @a.b"), &mentions),
+            Some(AttentionCategory::Mention)
+        );
+        assert_eq!(categorize(&comment("hi @axb"), &mentions), None);
+    }
+
+    #[test]
+    fn should_match_team_mention_only_for_listed_teams() {
+        let cases = [
+            ("cc @mock-org/frontend please review", true),
+            ("cc @mock-org/platform", true),
+            ("cc @Mock-Org/Frontend", true),
+            ("@mock-org/frontend", true),
+            ("cc @mock-org/frontend, thanks", true),
+            ("cc @mock-org/other", false),
+            ("cc @mock-org/frontend-x", false),
+            ("cc @mock-org/frontendx", false),
+            ("cc @other-org/frontend", false),
+        ];
+        for (body, expected) in cases {
+            let expected = expected.then_some(AttentionCategory::TeamMention);
+            assert_eq!(category_of(&comment(body)), expected, "{body:?}");
+        }
+    }
+
+    #[test]
+    fn should_not_match_a_team_mention_when_no_teams_are_listed() {
+        let mentions = Mentions::new("mockuser", &[]);
+        assert_eq!(
+            categorize(&comment("cc @mock-org/frontend"), &mentions),
+            None
+        );
+    }
+
+    #[test]
+    fn should_give_mention_when_one_comment_mentions_the_user_and_a_team() {
+        assert_eq!(
+            category_of(&comment("@mockuser and @mock-org/frontend")),
+            Some(AttentionCategory::Mention)
+        );
+    }
+
+    #[test]
+    fn should_give_review_requested_only_for_a_personal_request() {
+        let cases = [
+            (Some("mockuser"), Some(AttentionCategory::ReviewRequested)),
+            (Some("MockUser"), Some(AttentionCategory::ReviewRequested)),
+            (None, None),
+            (Some("someone"), None),
+        ];
+        for (login, expected) in cases {
+            assert_eq!(category_of(&review_requested(login)), expected, "{login:?}");
+        }
+    }
+
+    #[test]
+    fn should_give_assign_only_when_the_user_is_assigned() {
+        assert_eq!(
+            category_of(&assigned(Some("mockuser"))),
+            Some(AttentionCategory::Assign)
+        );
+        assert_eq!(category_of(&assigned(Some("someone"))), None);
+        assert_eq!(category_of(&assigned(None)), None);
+    }
+
+    #[test]
+    fn should_give_notification_categories_for_reasons_and_uncheckable_mentions() {
+        assert_eq!(
+            notification_category("approval_requested", SubjectType::WorkflowRun),
+            Some(AttentionCategory::ApprovalRequested)
+        );
+        assert_eq!(
+            notification_category("security_alert", SubjectType::RepositoryVulnerabilityAlert),
+            Some(AttentionCategory::SecurityAlert)
+        );
+        for subject_type in [SubjectType::Commit, SubjectType::Release] {
+            assert_eq!(
+                notification_category("mention", subject_type),
+                Some(AttentionCategory::Mention)
+            );
+            assert_eq!(
+                notification_category("team_mention", subject_type),
+                Some(AttentionCategory::TeamMention)
+            );
+            assert_eq!(notification_category("author", subject_type), None);
+        }
+    }
+
+    #[test]
+    fn should_leave_mentions_on_checkable_subjects_to_the_activity_check() {
+        for subject_type in [
+            SubjectType::Issue,
+            SubjectType::PullRequest,
+            SubjectType::Discussion,
+        ] {
+            for reason in ["mention", "team_mention", "author", "review_requested"] {
+                assert_eq!(notification_category(reason, subject_type), None);
+            }
+        }
+    }
+
+    #[test]
+    fn should_keep_only_events_after_the_anchor_and_all_events_without_one() {
+        let events = [
+            comment_at("old @mockuser", "2026-11-16T05:00:00Z"),
+            comment_at("new", "2026-11-16T07:00:00Z"),
+        ];
+        let kept = keep_after(&events, Some("2026-11-16T06:00:00Z"));
+        assert_eq!(kept, vec![&events[1]]);
+        assert_eq!(keep_after(&events, None).len(), 2);
+        assert!(keep_after(&events, Some("2026-11-16T07:00:00+00:00")).is_empty());
+    }
+
+    #[test]
+    fn should_pick_the_earliest_new_comment_fragment() {
+        let events = [
+            linked_comment("2026-11-16T05:00:00Z", "issuecomment-1"),
+            linked_comment("2026-11-16T09:00:00Z", "issuecomment-3"),
+            linked_comment("2026-11-16T07:00:00Z", "pullrequestreview-2"),
+            linked_comment("2026-11-16T08:00:00Z", "discussion_r4"),
+        ];
+        assert_eq!(
+            first_new_fragment(&events, Some(ANCHOR), None),
+            Some("pullrequestreview-2".to_owned())
+        );
+    }
+
+    #[test]
+    fn should_skip_a_new_review_request_without_a_url_and_pick_the_next_comment() {
+        let events = [
+            ActivityEvent::ReviewRequested {
+                id: "rr".to_owned(),
+                user_login: Some("mockuser".to_owned()),
+                created_at: "2026-11-16T06:10:00Z".to_owned(),
+            },
+            ActivityEvent::Assigned {
+                id: "as".to_owned(),
+                user_login: None,
+                created_at: "2026-11-16T06:30:00Z".to_owned(),
+            },
+            linked_comment("2026-11-16T08:00:00Z", "issuecomment-5"),
+        ];
+        assert_eq!(
+            first_new_fragment(&events, Some(ANCHOR), None),
+            Some("issuecomment-5".to_owned())
+        );
+    }
+
+    #[test]
+    fn should_pick_a_bare_review_as_the_first_new_fragment() {
+        let events = [
+            linked_comment("2026-11-16T08:00:00Z", "issuecomment-5"),
+            bare_review("2026-11-16T07:00:00Z", "pullrequestreview-9"),
+            bare_review("2026-11-16T05:00:00Z", "pullrequestreview-1"),
+        ];
+        assert_eq!(
+            first_new_fragment(&events, Some(ANCHOR), None),
+            Some("pullrequestreview-9".to_owned())
+        );
+    }
+
+    #[test]
+    fn should_give_no_category_to_a_bare_review() {
+        let review = bare_review("2026-11-16T07:00:00Z", "pullrequestreview-9");
+        assert_eq!(category_of(&review), None);
+    }
+
+    #[test]
+    fn should_return_none_when_the_thread_was_never_read() {
+        let events = [linked_comment("2026-11-16T07:00:00Z", "issuecomment-1")];
+        assert_eq!(first_new_fragment(&events, None, None), None);
+    }
+
+    #[test]
+    fn should_return_none_when_no_new_event_has_a_url() {
+        let events = [
+            linked_comment("2026-11-16T05:00:00Z", "issuecomment-1"),
+            comment_at("new, no url", "2026-11-16T07:00:00Z"),
+            ActivityEvent::Comment {
+                id: "x".to_owned(),
+                body: String::new(),
+                created_at: "2026-11-16T08:00:00Z".to_owned(),
+                url: Some("https://github.com/o/r/issues/7#top".to_owned()),
+            },
+        ];
+        assert_eq!(first_new_fragment(&events, Some(ANCHOR), None), None);
+    }
+
+    #[test]
+    fn should_return_none_when_the_window_may_have_cut_off_older_new_events() {
+        let events = [linked_comment("2026-11-16T07:00:00Z", "issuecomment-1")];
+        assert_eq!(
+            first_new_fragment(&events, Some(ANCHOR), Some("2026-11-16T07:00:00Z")),
+            None
+        );
+    }
+
+    #[test]
+    fn should_keep_the_fragment_when_the_window_reaches_back_to_the_anchor() {
+        let events = [linked_comment("2026-11-16T07:00:00Z", "issuecomment-1")];
+        for start in ["2026-11-16T05:00:00Z", ANCHOR] {
+            assert_eq!(
+                first_new_fragment(&events, Some(ANCHOR), Some(start)),
+                Some("issuecomment-1".to_owned()),
+                "{start}"
+            );
+        }
+    }
+}

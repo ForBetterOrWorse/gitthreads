@@ -1,0 +1,896 @@
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// One Need attention category. Variants are in nav display order. The ids follow GitHub's
+/// notification reasons and inbox filters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AttentionCategory {
+    Mention,
+    TeamMention,
+    ReviewRequested,
+    Assign,
+    ApprovalRequested,
+    SecurityAlert,
+}
+
+impl AttentionCategory {
+    pub const ALL: [AttentionCategory; 6] = [
+        AttentionCategory::Mention,
+        AttentionCategory::TeamMention,
+        AttentionCategory::ReviewRequested,
+        AttentionCategory::Assign,
+        AttentionCategory::ApprovalRequested,
+        AttentionCategory::SecurityAlert,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AttentionCategory::Mention => "mention",
+            AttentionCategory::TeamMention => "team-mention",
+            AttentionCategory::ReviewRequested => "review-requested",
+            AttentionCategory::Assign => "assign",
+            AttentionCategory::ApprovalRequested => "approval-requested",
+            AttentionCategory::SecurityAlert => "security-alert",
+        }
+    }
+
+    /// Whether the item is the whole thread (its Done is GitHub's Done) and not a set of events in it.
+    pub fn is_whole_thread(self) -> bool {
+        matches!(
+            self,
+            AttentionCategory::ApprovalRequested | AttentionCategory::SecurityAlert
+        )
+    }
+}
+
+/// One stored attention event: the GitHub node id of its comment, review, or timeline event (`post` for the
+/// opening post), and when GitHub created it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct AttentionEventRef {
+    pub id: String,
+    pub created_at: String,
+}
+
+/// One thread's uncleared attention events of one category.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ThreadAttention {
+    pub category: AttentionCategory,
+    /// Oldest first.
+    pub events: Vec<AttentionEventRef>,
+    pub latest_event_at: String,
+    /// True when any of the events is unread.
+    pub unread: bool,
+}
+
+impl FromStr for AttentionCategory {
+    type Err = ParseEnumError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        AttentionCategory::ALL
+            .into_iter()
+            .find(|category| category.as_str() == value)
+            .ok_or(ParseEnumError)
+    }
+}
+
+/// The level of the nav tree an alert rule applies to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AlertScope {
+    Group,
+    Category,
+    Owner,
+    Repo,
+}
+
+impl AlertScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AlertScope::Group => "group",
+            AlertScope::Category => "category",
+            AlertScope::Owner => "owner",
+            AlertScope::Repo => "repo",
+        }
+    }
+}
+
+impl FromStr for AlertScope {
+    type Err = ParseEnumError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "group" => Ok(AlertScope::Group),
+            "category" => Ok(AlertScope::Category),
+            "owner" => Ok(AlertScope::Owner),
+            "repo" => Ok(AlertScope::Repo),
+            _ => Err(ParseEnumError),
+        }
+    }
+}
+
+/// Whether one nav tree node raises desktop alerts. A node alerts only when its parents are On too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct AlertRule {
+    pub scope: AlertScope,
+    pub key: String,
+    pub enabled: bool,
+}
+
+/// Who owns a thread's repository. The database stores GitHub's `owner.type` value (`as_str`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum OwnerType {
+    User,
+    Organization,
+}
+
+impl OwnerType {
+    /// GitHub's `owner.type`. Repositories belong to a `User` or an `Organization`.
+    pub fn from_api(value: &str) -> Self {
+        if value == "User" {
+            OwnerType::User
+        } else {
+            OwnerType::Organization
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OwnerType::User => "User",
+            OwnerType::Organization => "Organization",
+        }
+    }
+
+    pub fn from_db(value: &str) -> Result<Self, ParseEnumError> {
+        match value {
+            "User" => Ok(OwnerType::User),
+            "Organization" => Ok(OwnerType::Organization),
+            _ => Err(ParseEnumError),
+        }
+    }
+}
+
+/// The state of an issue or pull request, as the last activity check read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum SubjectState {
+    Open,
+    Closed,
+    Merged,
+}
+
+impl SubjectState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SubjectState::Open => "open",
+            SubjectState::Closed => "closed",
+            SubjectState::Merged => "merged",
+        }
+    }
+
+    pub fn from_db(value: &str) -> Result<Self, ParseEnumError> {
+        match value {
+            "open" => Ok(SubjectState::Open),
+            "closed" => Ok(SubjectState::Closed),
+            "merged" => Ok(SubjectState::Merged),
+            _ => Err(ParseEnumError),
+        }
+    }
+}
+
+/// Why a closed issue was closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum CloseReason {
+    Completed,
+    NotPlanned,
+    Duplicate,
+}
+
+impl CloseReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CloseReason::Completed => "completed",
+            CloseReason::NotPlanned => "not-planned",
+            CloseReason::Duplicate => "duplicate",
+        }
+    }
+
+    pub fn from_db(value: &str) -> Result<Self, ParseEnumError> {
+        match value {
+            "completed" => Ok(CloseReason::Completed),
+            "not-planned" => Ok(CloseReason::NotPlanned),
+            "duplicate" => Ok(CloseReason::Duplicate),
+            _ => Err(ParseEnumError),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum SubjectType {
+    Issue,
+    PullRequest,
+    Discussion,
+    Release,
+    Commit,
+    CheckSuite,
+    WorkflowRun,
+    RepositoryVulnerabilityAlert,
+    RepositoryDependabotAlertsThread,
+    RepositoryInvitation,
+    Other,
+}
+
+impl SubjectType {
+    pub fn from_api(value: &str) -> Self {
+        match value {
+            "Issue" => SubjectType::Issue,
+            "PullRequest" => SubjectType::PullRequest,
+            "Discussion" => SubjectType::Discussion,
+            "Release" => SubjectType::Release,
+            "Commit" => SubjectType::Commit,
+            "CheckSuite" => SubjectType::CheckSuite,
+            "WorkflowRun" => SubjectType::WorkflowRun,
+            "RepositoryVulnerabilityAlert" => SubjectType::RepositoryVulnerabilityAlert,
+            "RepositoryDependabotAlertsThread" => SubjectType::RepositoryDependabotAlertsThread,
+            "RepositoryInvitation" => SubjectType::RepositoryInvitation,
+            _ => SubjectType::Other,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SubjectType::Issue => "Issue",
+            SubjectType::PullRequest => "PullRequest",
+            SubjectType::Discussion => "Discussion",
+            SubjectType::Release => "Release",
+            SubjectType::Commit => "Commit",
+            SubjectType::CheckSuite => "CheckSuite",
+            SubjectType::WorkflowRun => "WorkflowRun",
+            SubjectType::RepositoryVulnerabilityAlert => "RepositoryVulnerabilityAlert",
+            SubjectType::RepositoryDependabotAlertsThread => "RepositoryDependabotAlertsThread",
+            SubjectType::RepositoryInvitation => "RepositoryInvitation",
+            SubjectType::Other => "Other",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct Thread {
+    pub id: String,
+    pub repo_full_name: String,
+    pub org_login: String,
+    /// Empty when no sync has seen the thread since the avatar column was added.
+    pub org_avatar_url: String,
+    pub repo_name: String,
+    pub is_private: bool,
+    pub subject_type: SubjectType,
+    pub title: String,
+    #[ts(type = "number | null")]
+    pub number: Option<i64>,
+    pub reason: String,
+    pub owner_type: OwnerType,
+    /// Uncleared attention items, in category order.
+    pub attention: Vec<ThreadAttention>,
+    /// Whether the signed-in user opened the issue, pull request, or discussion.
+    pub is_author: bool,
+    /// `None` until an activity check reads it, and always for subject types other than issues and pull requests.
+    pub subject_state: Option<SubjectState>,
+    /// A pull request not yet ready for review. Only an open pull request is a draft.
+    pub is_draft: bool,
+    /// Set only for a closed issue.
+    pub close_reason: Option<CloseReason>,
+    pub unread: bool,
+    pub updated_at: String,
+    pub bookmarked: bool,
+    /// GitHub's `ignored` for the thread, stored from the last subscription response.
+    pub unsubscribed: bool,
+    pub is_done: bool,
+    /// Where the "New since you last read" divider belongs: items created after this time are new. Empty when the thread is read or was never read before.
+    pub new_since: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct Account {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub login: String,
+    pub avatar_url: String,
+}
+
+/// How the app started. `OutOfDate`: a newer GitThreads saved the data file, so the database stays closed and
+/// the window asks for the latest version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum LaunchState {
+    Ready,
+    OutOfDate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum SessionStatus {
+    SignedOut,
+    SignedIn,
+    TokenInvalid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AuthMethod {
+    Pat,
+    OAuth,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct Session {
+    pub status: SessionStatus,
+    pub account: Option<Account>,
+    pub auth_method: Option<AuthMethod>,
+    pub token_expires_at: Option<String>,
+    pub mock_mode: bool,
+}
+
+impl Session {
+    pub fn signed_out(mock_mode: bool) -> Self {
+        Self {
+            status: SessionStatus::SignedOut,
+            account: None,
+            auth_method: None,
+            token_expires_at: None,
+            mock_mode,
+        }
+    }
+}
+
+/// What `open_on_github` and `thread_link` open: a thread page placed at its first new comment, or
+/// one attention item's page placed at that item's first event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum LinkTarget {
+    #[serde(rename_all = "camelCase")]
+    Thread {
+        new_since: Option<String>,
+    },
+    Item {
+        category: AttentionCategory,
+    },
+}
+
+/// The poller's state. Only a rate limit carries data: the time checking resumes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "state", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum SyncState {
+    Idle,
+    Syncing,
+    Offline,
+    RateLimited {
+        #[serde(rename = "resumeAt")]
+        resume_at: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct SyncStatus {
+    pub last_updated_at: Option<String>,
+    #[serde(flatten)]
+    pub state: SyncState,
+}
+
+impl SyncStatus {
+    pub fn idle(last_updated_at: Option<String>) -> Self {
+        Self {
+            last_updated_at,
+            state: SyncState::Idle,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct Inbox {
+    pub threads: Vec<Thread>,
+    pub sync: SyncStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct InboxChanged {
+    pub new_thread_ids: Vec<String>,
+    pub source: InboxChangeSource,
+}
+
+impl InboxChanged {
+    pub fn from_sync(new_thread_ids: &[String], source: InboxChangeSource) -> Self {
+        Self {
+            new_thread_ids: new_thread_ids.to_vec(),
+            source,
+        }
+    }
+
+    pub fn from_import() -> Self {
+        Self {
+            new_thread_ids: Vec::new(),
+            source: InboxChangeSource::Import,
+        }
+    }
+}
+
+/// What changed the stored threads outside any triage command. `FirstSync` is a sync of an account
+/// whose first sync since sign-in has not finished, and `Refresh` is the sync a Refresh press started;
+/// the UI applies both at once instead of holding them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum InboxChangeSource {
+    Sync,
+    FirstSync,
+    Refresh,
+    Import,
+}
+
+/// One id a triage action could not apply, with a short human reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ActionFailure {
+    pub thread_id: String,
+    pub reason: String,
+}
+
+/// A triage action, as the UI names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum TriageKind {
+    Done,
+    Read,
+    Unread,
+    Unsubscribe,
+    Subscribe,
+    Bookmark,
+    Unbookmark,
+}
+
+/// What a triage command returns: the rows of the ids it was given as they list now, with the
+/// queued changes applied. A thread that no longer lists (queued as done, or removed by a sync)
+/// is named in `removed_thread_ids` instead.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ActionOutcome {
+    pub threads: Vec<Thread>,
+    pub removed_thread_ids: Vec<String>,
+}
+
+/// What a clicked desktop alert pointed at. A thread alert names its thread; every other click
+/// (summary alert, alert of another account, unreadable payload) is the summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AlertTarget {
+    Thread {
+        thread_id: String,
+        category: Option<AttentionCategory>,
+    },
+    Summary,
+}
+
+/// The `alert-clicked` event: the user clicked a desktop alert.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct AlertClicked {
+    pub target: AlertTarget,
+}
+
+/// The `actions-failed` event: GitHub refused an action, and the queue dropped it. `threads` and
+/// `removed_thread_ids` are the reverted rows, as in `ActionOutcome`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ActionsFailed {
+    pub kind: TriageKind,
+    pub failures: Vec<ActionFailure>,
+    pub threads: Vec<Thread>,
+    pub removed_thread_ids: Vec<String>,
+}
+
+/// The result of `send_queued_actions`: the entries still queued.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct SendQueuedResult {
+    pub remaining: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct TokenCheck {
+    pub account: Account,
+    pub same_account: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum SignInError {
+    #[error("the token is invalid")]
+    Invalid,
+    #[error("the token is not a classic personal access token")]
+    NotClassic,
+    #[error("the token is missing scopes: {}", .missing.join(", "))]
+    MissingScopes { missing: Vec<String> },
+    #[error("the token has scopes the app does not use: {}", .extra.join(", "))]
+    ExtraScopes { extra: Vec<String> },
+    #[error("{message}")]
+    Network { message: String },
+    #[error("the session could not be saved")]
+    Storage { cause: StorageCause },
+    /// Another account is signed in. The user signs out first to switch. Both are logins.
+    #[error("the credential is for {attempted}, and {signed_in} is signed in")]
+    OtherAccount {
+        signed_in: String,
+        attempted: String,
+    },
+}
+
+/// Why saving a signed-in session failed, as far as the app can tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum StorageCause {
+    DiskFull,
+    CredentialStore,
+    Other,
+}
+
+/// Why `sign_out` or `erase_account_data` failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, thiserror::Error, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum SignOutError {
+    /// The credential store refused to delete the saved sign-in, for example because the user
+    /// denied the operating system's access prompt. Nothing changed.
+    #[error("the saved sign-in could not be removed")]
+    CredentialAccess,
+    #[error("signing out failed")]
+    Other,
+}
+
+/// What the user needs to approve a device sign-in. The `device_code` stays in Rust.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct DeviceCode {
+    pub user_code: String,
+    pub verification_uri: String,
+    /// RFC 3339.
+    pub expires_at: String,
+}
+
+/// Why a device sign-in ended without a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum DeviceSignInFailure {
+    Denied,
+    Expired,
+    Disabled,
+    Network,
+    Storage {
+        cause: StorageCause,
+    },
+    /// Another account is signed in. Both are logins.
+    OtherAccount {
+        signed_in: String,
+        attempted: String,
+    },
+    /// GitHub granted scopes other than the ones requested. Revoking the app on GitHub clears them.
+    ScopeMismatch,
+    Other,
+}
+
+/// Payload of the `device-sign-in-failed` event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct DeviceSignInFailed {
+    pub reason: DeviceSignInFailure,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum ConversationKind {
+    Issue,
+    PullRequest,
+    Discussion,
+    Release,
+    Commit,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum ConversationState {
+    Open,
+    Closed,
+    Merged,
+    Draft,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ConversationAuthor {
+    pub login: String,
+    pub avatar_url: String,
+}
+
+/// A merged pull request whose head branch still exists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ConversationBranch {
+    pub name: String,
+    pub ref_id: String,
+    pub repo_name_with_owner: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum EntryKind {
+    Post,
+    Comment,
+    Review,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum EventKind {
+    Merged,
+    Closed,
+    Reopened,
+    ReviewRequested,
+    Assigned,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum EventTag {
+    Event,
+}
+
+/// A post, comment, or review. `children` holds a review's comments (or a discussion comment's replies).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ConversationEntry {
+    #[serde(rename = "type")]
+    #[ts(rename = "type")]
+    pub kind: EntryKind,
+    pub id: String,
+    pub author: Option<ConversationAuthor>,
+    pub created_at: String,
+    pub body_html: String,
+    pub review_state: Option<String>,
+    /// The file a review comment is attached to.
+    pub path: Option<String>,
+    /// The diff hunk attached to a review comment.
+    pub diff_hunk: Option<String>,
+    /// True when GitHub held more nested items than the query fetched.
+    pub truncated: bool,
+    pub children: Vec<ConversationItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ConversationEvent {
+    #[serde(rename = "type")]
+    #[ts(rename = "type")]
+    pub tag: EventTag,
+    pub id: String,
+    pub event: EventKind,
+    pub actor: Option<String>,
+    /// The requested reviewer's login or team slug, or the assignee's login. `None` for other events and for a reviewer or assignee GitHub no longer returns.
+    pub subject: Option<String>,
+    /// Set only on an issue's closed event.
+    pub close_reason: Option<CloseReason>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum ConversationItem {
+    Entry(ConversationEntry),
+    Event(ConversationEvent),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct Conversation {
+    pub thread_id: String,
+    pub kind: ConversationKind,
+    pub title: String,
+    #[ts(type = "number | null")]
+    pub number: Option<i64>,
+    pub state: Option<ConversationState>,
+    /// Set only for a closed issue.
+    pub close_reason: Option<CloseReason>,
+    pub html_url: String,
+    pub items: Vec<ConversationItem>,
+    pub branch: Option<ConversationBranch>,
+    pub fetched_for_updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum ConversationError {
+    #[error("offline")]
+    Offline,
+    #[error("not found")]
+    NotFound,
+    /// GitHub answered `403`. GitHub's message stays in Rust.
+    #[error("GitHub denied access")]
+    Forbidden,
+    /// GitHub's rate limit stopped the request. `resume_at` (RFC 3339) is when GitHub accepts
+    /// requests again, or a 60-second guess when GitHub gave no time.
+    #[error("rate limited until {resume_at}")]
+    RateLimited {
+        #[serde(rename = "resumeAt")]
+        resume_at: String,
+    },
+    /// An org turned on OAuth App access restrictions and has not approved the app. `org` is the
+    /// org's login when GitHub's message names one.
+    #[error("the organization has not approved the app")]
+    Restricted { org: Option<String> },
+    /// The thread, or the account it belongs to, is gone from the local data. The inbox update that
+    /// removed it is on its way to the webview, so the UI shows no error for this.
+    #[error("the thread is no longer in the inbox")]
+    Gone,
+    #[error("{message}")]
+    Other { message: String },
+}
+
+/// Why a branch could not be deleted. `pull_request_url` backs the "View pull request" link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, TS)]
+#[serde(rename_all = "camelCase")]
+#[error("{reason}")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct DeleteBranchError {
+    pub reason: String,
+    pub pull_request_url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParseEnumError;
+
+impl std::fmt::Display for ParseEnumError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("unknown enum value")
+    }
+}
+
+impl std::error::Error for ParseEnumError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SUBJECT_TYPES: [SubjectType; 11] = [
+        SubjectType::Issue,
+        SubjectType::PullRequest,
+        SubjectType::Discussion,
+        SubjectType::Release,
+        SubjectType::Commit,
+        SubjectType::CheckSuite,
+        SubjectType::WorkflowRun,
+        SubjectType::RepositoryVulnerabilityAlert,
+        SubjectType::RepositoryDependabotAlertsThread,
+        SubjectType::RepositoryInvitation,
+        SubjectType::Other,
+    ];
+
+    #[test]
+    fn should_match_serde_values_and_string_helpers() {
+        for category in AttentionCategory::ALL {
+            let json = serde_json::to_string(&category).unwrap();
+            assert_eq!(json, format!("\"{}\"", category.as_str()));
+            assert_eq!(category.as_str().parse::<AttentionCategory>(), Ok(category));
+        }
+        for subject_type in SUBJECT_TYPES {
+            let json = serde_json::to_string(&subject_type).unwrap();
+            assert_eq!(json, format!("\"{}\"", subject_type.as_str()));
+            assert_eq!(SubjectType::from_api(subject_type.as_str()), subject_type);
+        }
+    }
+
+    #[test]
+    fn should_reject_unknown_category_strings() {
+        assert_eq!("nope".parse::<AttentionCategory>(), Err(ParseEnumError));
+    }
+
+    #[test]
+    fn should_round_trip_stored_owner_type_state_and_close_reason() {
+        for owner_type in [OwnerType::User, OwnerType::Organization] {
+            assert_eq!(OwnerType::from_db(owner_type.as_str()), Ok(owner_type));
+            assert_eq!(OwnerType::from_api(owner_type.as_str()), owner_type);
+        }
+        for state in [
+            SubjectState::Open,
+            SubjectState::Closed,
+            SubjectState::Merged,
+        ] {
+            let json = serde_json::to_string(&state).unwrap();
+            assert_eq!(json, format!("\"{}\"", state.as_str()));
+            assert_eq!(SubjectState::from_db(state.as_str()), Ok(state));
+        }
+        for reason in [
+            CloseReason::Completed,
+            CloseReason::NotPlanned,
+            CloseReason::Duplicate,
+        ] {
+            let json = serde_json::to_string(&reason).unwrap();
+            assert_eq!(json, format!("\"{}\"", reason.as_str()));
+            assert_eq!(CloseReason::from_db(reason.as_str()), Ok(reason));
+        }
+        assert_eq!(OwnerType::from_db("organization"), Err(ParseEnumError));
+    }
+
+    #[test]
+    fn should_map_unknown_subject_type_to_other() {
+        assert_eq!(SubjectType::from_api("Weird"), SubjectType::Other);
+    }
+}

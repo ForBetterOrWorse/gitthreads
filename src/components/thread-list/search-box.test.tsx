@@ -1,0 +1,97 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { usePreferencesStore } from '../../store/preferences-store';
+import { useViewStore } from '../../store/view-store';
+import { SearchBox } from './search-box';
+
+function isHidden(): boolean {
+  return screen.getByRole('button', { name: 'This group', hidden: true }).closest('[inert]') !== null;
+}
+
+describe('SearchBox', () => {
+  beforeEach(() => {
+    useViewStore.setState({ query: '', scope: 'view' });
+  });
+
+  it('should show the slash key hint only while single-key shortcuts are on', () => {
+    usePreferencesStore.setState({ singleKeyShortcuts: false });
+    const { unmount } = render(<SearchBox onExit={vi.fn()} />);
+    expect(screen.queryByText('/')).not.toBeInTheDocument();
+    unmount();
+
+    usePreferencesStore.setState({ singleKeyShortcuts: true });
+    render(<SearchBox onExit={vi.fn()} />);
+    expect(screen.getByText('/')).toBeInTheDocument();
+  });
+
+  it('should show the scope control while the field has focus or text and hide it otherwise', async () => {
+    const user = userEvent.setup();
+    render(<SearchBox onExit={vi.fn()} />);
+    const input = screen.getByRole('textbox', { name: 'Search thread titles' });
+    expect(isHidden()).toBe(true);
+
+    await user.click(input);
+    expect(isHidden()).toBe(false);
+
+    await user.keyboard('a');
+    await user.tab();
+    await user.tab({ shift: true });
+    expect(isHidden()).toBe(false);
+
+    await user.clear(input);
+    await user.click(document.body);
+    expect(isHidden()).toBe(true);
+  });
+
+  it('should keep the scope control visible while focus moves from the field into it', async () => {
+    const user = userEvent.setup();
+    render(<SearchBox onExit={vi.fn()} />);
+
+    await user.click(screen.getByRole('textbox', { name: 'Search thread titles' }));
+    await user.tab();
+
+    expect(screen.getByRole('button', { name: 'This group' })).toHaveFocus();
+    expect(isHidden()).toBe(false);
+  });
+
+  it('should keep the scope control visible when text remains after focus leaves', async () => {
+    const user = userEvent.setup();
+    render(<SearchBox onExit={vi.fn()} />);
+
+    await user.type(screen.getByRole('textbox', { name: 'Search thread titles' }), 'fix');
+    await user.click(document.body);
+
+    expect(isHidden()).toBe(false);
+  });
+
+  it('should bind the scope control to the view store', async () => {
+    const user = userEvent.setup();
+    render(<SearchBox onExit={vi.fn()} />);
+
+    await user.click(screen.getByRole('textbox', { name: 'Search thread titles' }));
+    await user.click(screen.getByRole('button', { name: 'All repositories' }));
+    expect(useViewStore.getState().scope).toBe('all');
+
+    await user.click(screen.getByRole('button', { name: 'This group' }));
+    expect(useViewStore.getState().scope).toBe('view');
+  });
+
+  it('should keep the query and call onExit on Escape, whether or not the query is empty', async () => {
+    const user = userEvent.setup();
+    const onExit = vi.fn();
+    render(<SearchBox onExit={onExit} />);
+    const input = screen.getByRole('textbox', { name: 'Search thread titles' });
+
+    await user.type(input, 'fix');
+    await user.keyboard('{Escape}');
+
+    expect(useViewStore.getState().query).toBe('fix');
+    expect(onExit).toHaveBeenCalledOnce();
+
+    await user.clear(input);
+    await user.keyboard('{Escape}');
+
+    expect(onExit).toHaveBeenCalledTimes(2);
+  });
+});

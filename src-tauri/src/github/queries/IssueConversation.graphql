@@ -1,0 +1,76 @@
+query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: String) {
+  rateLimit {
+    cost
+    remaining
+  }
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      title
+      number
+      state
+      stateReason
+      url
+      bodyHTML
+      createdAt
+      author {
+        login
+        avatarUrl
+      }
+      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT, ASSIGNED_EVENT]) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          __typename
+          ... on IssueComment {
+            id
+            bodyHTML
+            createdAt
+            author {
+              login
+              avatarUrl
+            }
+          }
+          ... on ClosedEvent {
+            id
+            createdAt
+            stateReason
+            actor {
+              login
+            }
+          }
+          ... on ReopenedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+          }
+          ... on AssignedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            assignee {
+              __typename
+              ... on User {
+                login
+              }
+              ... on Bot {
+                login
+              }
+              ... on Mannequin {
+                login
+              }
+              ... on Organization {
+                login
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

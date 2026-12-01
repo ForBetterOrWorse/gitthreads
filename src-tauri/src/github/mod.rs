@@ -1,0 +1,480 @@
+pub mod graphql;
+pub mod limits;
+pub mod notification;
+pub mod rest;
+pub mod teams;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
+use reqwest::redirect::Policy;
+use reqwest::{Client, RequestBuilder};
+use url::Url;
+
+use crate::config::Config;
+use limits::RequestError;
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_REDIRECTS: usize = 10;
+const API_VERSION: &str = "2026-03-10";
+const USER_AGENT: &str = "GitThreads";
+pub(crate) const DEFAULT_ACCEPT: &str = "application/vnd.github+json";
+
+#[derive(Debug, Clone)]
+pub struct GitHubClient {
+    http: Client,
+    api_url: Url,
+    graphql_url: Url,
+    budget: Arc<graphql::GraphqlBudget>,
+}
+
+impl GitHubClient {
+    pub fn new(config: &Config) -> Result<Self, RequestError> {
+        let init_error = |message: &str| RequestError::Http {
+            status: 0,
+            message: message.to_owned(),
+        };
+        let api_url = Url::parse(&config.api_url).map_err(|_| init_error("invalid API URL"))?;
+        let graphql_url =
+            Url::parse(&config.graphql_url).map_err(|_| init_error("invalid GraphQL URL"))?;
+
+        let mut headers = HeaderMap::new();
+        headers.insert(ACCEPT, HeaderValue::from_static(DEFAULT_ACCEPT));
+        headers.insert(
+            "x-github-api-version",
+            HeaderValue::from_static(API_VERSION),
+        );
+
+        let same_origin_only = Policy::custom(|attempt| {
+            let same_origin = attempt
+                .previous()
+                .last()
+                .is_some_and(|previous| previous.origin() == attempt.url().origin());
+            if same_origin && attempt.previous().len() < MAX_REDIRECTS {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        });
+
+        let http = Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .https_only(!config.mock_mode)
+            .redirect(same_origin_only)
+            .user_agent(USER_AGENT)
+            .default_headers(headers)
+            .build()
+            .map_err(|_| init_error("could not build the HTTP client"))?;
+
+        Ok(Self {
+            http,
+            api_url,
+            graphql_url,
+            budget: Arc::default(),
+        })
+    }
+
+    /// Reduces a URL taken from a GitHub response to its path and query on the configured API base.
+    pub fn rebase_url(&self, url: &str) -> Result<String, RequestError> {
+        let parsed = Url::parse(url).map_err(|_| RequestError::Http {
+            status: 0,
+            message: "invalid URL".to_owned(),
+        })?;
+        let mut rebased = self.api_url.as_str().trim_end_matches('/').to_owned();
+        rebased.push_str(parsed.path());
+        if let Some(query) = parsed.query() {
+            rebased.push('?');
+            rebased.push_str(query);
+        }
+        Ok(rebased)
+    }
+
+    /// Turns a path (`/notifications?all=true`) into a URL on the API base. Full URLs are rebased first.
+    pub(crate) fn resolve(&self, target: &str) -> Result<Url, RequestError> {
+        let full = if target.starts_with('/') {
+            let base = self.api_url.as_str().trim_end_matches('/');
+            format!("{base}{target}")
+        } else {
+            self.rebase_url(target)?
+        };
+        Url::parse(&full).map_err(|_| RequestError::Http {
+            status: 0,
+            message: "invalid URL".to_owned(),
+        })
+    }
+
+    /// Attaches the token only when the URL's origin is the configured API or GraphQL origin.
+    pub(crate) fn authorize(
+        &self,
+        request: RequestBuilder,
+        url: &Url,
+        token: &str,
+    ) -> Result<RequestBuilder, RequestError> {
+        let origin = url.origin();
+        if origin == self.api_url.origin() || origin == self.graphql_url.origin() {
+            Ok(request.bearer_auth(token))
+        } else {
+            Err(RequestError::Http {
+                status: 0,
+                message: "refusing to send credentials to an untrusted origin".to_owned(),
+            })
+        }
+    }
+}
+
+/// The `rel="next"` target of a `Link` header, as GitHub sent it. Callers pass it to `rest_get`, which rebases it.
+pub fn next_link(headers: &HeaderMap) -> Option<String> {
+    let link = headers.get(reqwest::header::LINK)?.to_str().ok()?;
+    link.split(',').find_map(|part| {
+        let (target, params) = part.split_once(';')?;
+        let is_next = params
+            .split(';')
+            .any(|param| param.trim() == "rel=\"next\"");
+        let target = target.trim().strip_prefix('<')?.strip_suffix('>')?;
+        is_next.then(|| target.to_owned())
+    })
+}
+
+pub(crate) fn transport_error(error: &reqwest::Error) -> RequestError {
+    if error.is_connect() || error.is_timeout() {
+        RequestError::Offline
+    } else {
+        RequestError::Http {
+            status: 0,
+            message: "request failed".to_owned(),
+        }
+    }
+}
+
+pub(crate) struct RawResponse {
+    pub status: u16,
+    pub headers: HeaderMap,
+    pub body: String,
+}
+
+/// Sends the request and reads the whole response. Every GitHub call goes through here, so debug builds log each one.
+pub(crate) async fn read_response(
+    request: RequestBuilder,
+    operation: Option<&str>,
+) -> Result<RawResponse, RequestError> {
+    let (client, built) = request.build_split();
+    let built = built.map_err(|e| transport_error(&e))?;
+    #[cfg(debug_assertions)]
+    let (method, path) = (built.method().to_string(), built.url().path().to_owned());
+    let sent = client.execute(built).await;
+    #[cfg(debug_assertions)]
+    eprintln!(
+        "{}",
+        request_log_line(
+            &method,
+            &path,
+            operation,
+            match &sent {
+                Ok(response) => RequestOutcome::Response {
+                    status: response.status().as_u16(),
+                    headers: response.headers(),
+                },
+                Err(_) => RequestOutcome::Error,
+            },
+        )
+    );
+    #[cfg(not(debug_assertions))]
+    let _ = operation;
+    let response = sent.map_err(|e| transport_error(&e))?;
+    let status = response.status().as_u16();
+    let headers = response.headers().clone();
+    let body = response.text().await.map_err(|e| transport_error(&e))?;
+    Ok(RawResponse {
+        status,
+        headers,
+        body,
+    })
+}
+
+#[cfg(debug_assertions)]
+pub(crate) enum RequestOutcome<'a> {
+    Response { status: u16, headers: &'a HeaderMap },
+    Error,
+}
+
+/// The debug stderr line for one finished request. It carries the method, the URL path (no host, no query), the GraphQL
+/// operation name, the status, and the two rate-limit headers. It never carries the token, other headers, or the body.
+#[cfg(debug_assertions)]
+pub(crate) fn request_log_line(
+    method: &str,
+    path: &str,
+    operation: Option<&str>,
+    outcome: RequestOutcome<'_>,
+) -> String {
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    let operation = operation.map_or(String::new(), |name| format!(" ({name})"));
+    match outcome {
+        RequestOutcome::Error => format!("gitthreads: request {method} {path}{operation} -> error"),
+        RequestOutcome::Response { status, headers } => {
+            let header = |name: &str| {
+                headers
+                    .get(name)
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or("-")
+            };
+            format!(
+                "gitthreads: request {method} {path}{operation} -> {status} remaining={} resource={}",
+                header("x-ratelimit-remaining"),
+                header("x-ratelimit-resource"),
+            )
+        }
+    }
+}
+
+pub(crate) fn body_message(body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| value.get("message")?.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    pub fn mock_config(uri: &str) -> Config {
+        Config {
+            api_url: uri.to_owned(),
+            graphql_url: format!("{uri}/graphql"),
+            oauth_url: uri.to_owned(),
+            oauth_client_id: "mock-client-id".to_owned(),
+            mock_mode: true,
+            mock_open_link_fails: false,
+            keychain_service: "test".to_owned(),
+            accounts_dir_name: "accounts".to_owned(),
+            active_account_file_name: "active-account".to_owned(),
+        }
+    }
+
+    pub fn mock_client(uri: &str) -> GitHubClient {
+        GitHubClient::new(&mock_config(uri)).unwrap()
+    }
+
+    /// The `kN` numbers of an `ActivityBatch` or `StateBatch` request, in alias order.
+    pub fn batch_numbers(request: &wiremock::Request) -> Vec<i64> {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        (0..)
+            .map_while(|index| body["variables"][format!("k{index}")].as_i64())
+            .collect()
+    }
+
+    /// What one alias of a batch answer holds.
+    pub enum AliasAnswer {
+        /// The alias value, such as `{"issueOrPullRequest": {...}}`.
+        Value(serde_json::Value),
+        /// A null alias with an error of this `type` under the alias path.
+        Error(&'static str),
+    }
+
+    /// Answers each `ActivityBatch` or `StateBatch` alias `tN` with what `answer` gives for its number `kN`.
+    pub struct BatchResponder<F> {
+        pub answer: F,
+        pub remaining: i64,
+    }
+
+    impl<F> wiremock::Respond for BatchResponder<F>
+    where
+        F: Fn(i64) -> AliasAnswer + Send + Sync,
+    {
+        fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
+            let mut data = serde_json::Map::new();
+            data.insert(
+                "rateLimit".to_owned(),
+                serde_json::json!({"cost": 1, "remaining": self.remaining}),
+            );
+            let mut errors = Vec::new();
+            for (index, number) in batch_numbers(request).into_iter().enumerate() {
+                let alias = format!("t{index}");
+                match (self.answer)(number) {
+                    AliasAnswer::Value(value) => {
+                        data.insert(alias, value);
+                    }
+                    AliasAnswer::Error(kind) => {
+                        errors.push(serde_json::json!({
+                            "type": kind, "message": format!("{kind} {number}"), "path": [alias]
+                        }));
+                        data.insert(alias, serde_json::Value::Null);
+                    }
+                }
+            }
+            let mut body = serde_json::json!({ "data": data });
+            if !errors.is_empty() {
+                body["errors"] = serde_json::Value::Array(errors);
+            }
+            wiremock::ResponseTemplate::new(200).set_body_json(body)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::*;
+    use super::*;
+
+    #[test]
+    fn should_rebase_a_foreign_host_url_onto_the_configured_base() {
+        let client = mock_client("http://127.0.0.1:4010");
+        let rebased = client
+            .rebase_url("https://evil.example.com/repositories/1/pulls/2?page=3&per_page=50")
+            .unwrap();
+        assert_eq!(
+            rebased,
+            "http://127.0.0.1:4010/repositories/1/pulls/2?page=3&per_page=50"
+        );
+    }
+
+    #[test]
+    fn should_rebase_without_a_query() {
+        let client = mock_client("http://127.0.0.1:4010/");
+        assert_eq!(
+            client
+                .rebase_url("https://api.github.com/repos/o/r/pulls/1")
+                .unwrap(),
+            "http://127.0.0.1:4010/repos/o/r/pulls/1"
+        );
+    }
+
+    #[test]
+    fn should_reject_an_unparseable_url_when_rebasing() {
+        let client = mock_client("http://127.0.0.1:4010");
+        assert!(client.rebase_url("not a url").is_err());
+    }
+
+    #[test]
+    fn should_refuse_credentials_for_an_untrusted_origin() {
+        let client = mock_client("http://127.0.0.1:4010");
+        let url = Url::parse("http://127.0.0.1:4011/x").unwrap();
+        let request = client.http.get(url.clone());
+        assert!(client.authorize(request, &url, "ghp_mock").is_err());
+    }
+
+    #[test]
+    fn should_find_the_next_link_among_other_relations() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            reqwest::header::LINK,
+            HeaderValue::from_static(
+                "<https://api.github.com/user/teams?page=1>; rel=\"prev\", \
+                 <https://api.github.com/user/teams?page=3>; rel=\"next\", \
+                 <https://api.github.com/user/teams?page=5>; rel=\"last\"",
+            ),
+        );
+        assert_eq!(
+            next_link(&headers).as_deref(),
+            Some("https://api.github.com/user/teams?page=3")
+        );
+    }
+
+    #[test]
+    fn should_return_no_next_link_on_the_last_page() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(next_link(&headers), None);
+        headers.insert(
+            reqwest::header::LINK,
+            HeaderValue::from_static("<https://api.github.com/user/teams?page=1>; rel=\"prev\""),
+        );
+        assert_eq!(next_link(&headers), None);
+    }
+
+    #[cfg(debug_assertions)]
+    fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        for (name, value) in pairs {
+            map.insert(*name, HeaderValue::from_static(value));
+        }
+        map
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_log_a_200_with_rate_limit_headers() {
+        let h = headers(&[
+            ("x-ratelimit-remaining", "4987"),
+            ("x-ratelimit-resource", "core"),
+        ]);
+        let line = request_log_line(
+            "GET",
+            "/notifications",
+            None,
+            RequestOutcome::Response {
+                status: 200,
+                headers: &h,
+            },
+        );
+        assert_eq!(
+            line,
+            "gitthreads: request GET /notifications -> 200 remaining=4987 resource=core"
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_log_a_graphql_operation_name() {
+        let h = headers(&[
+            ("x-ratelimit-remaining", "4990"),
+            ("x-ratelimit-resource", "graphql"),
+        ]);
+        let line = request_log_line(
+            "POST",
+            "/graphql",
+            Some("IssueConversation"),
+            RequestOutcome::Response {
+                status: 200,
+                headers: &h,
+            },
+        );
+        assert_eq!(
+            line,
+            "gitthreads: request POST /graphql (IssueConversation) -> 200 remaining=4990 resource=graphql"
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_log_a_dash_for_missing_rate_limit_headers() {
+        let h = HeaderMap::new();
+        let line = request_log_line(
+            "GET",
+            "/user",
+            None,
+            RequestOutcome::Response {
+                status: 401,
+                headers: &h,
+            },
+        );
+        assert_eq!(
+            line,
+            "gitthreads: request GET /user -> 401 remaining=- resource=-"
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_log_a_connection_error() {
+        let line = request_log_line("GET", "/user", None, RequestOutcome::Error);
+        assert_eq!(line, "gitthreads: request GET /user -> error");
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_drop_the_query_string_from_the_path() {
+        let h = HeaderMap::new();
+        let line = request_log_line(
+            "GET",
+            "/notifications?all=true&per_page=50",
+            None,
+            RequestOutcome::Response {
+                status: 200,
+                headers: &h,
+            },
+        );
+        assert!(line.contains(" /notifications -> 200"));
+        assert!(!line.contains('?'));
+    }
+}

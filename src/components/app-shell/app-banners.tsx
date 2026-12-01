@@ -1,0 +1,146 @@
+import { Banner } from '@primer/react';
+import { useEffect, useRef, useState } from 'react';
+import type { Session } from '../../ipc/bindings/Session';
+import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
+import { useSessionStore } from '../../store/session-store';
+import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
+import { signOutErrorText } from '../sign-in/sign-out-error-text';
+import { announce } from '../live-region/announce';
+import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
+import styles from './app-banners.module.css';
+import { BannerSlot } from './banner-slot';
+import { formatDate, formatTime } from './format-time';
+import { useDelayedShow } from './use-delayed-show';
+
+const FIRST_SYNC_TEXT = 'Loading your inbox from GitHub. This can take a few minutes.';
+/** A first sync shorter than this finishes before the banner would show, so the inbox does not jump. */
+const FIRST_SYNC_BANNER_DELAY_MS = 1000;
+const EXPIRY_WARNING_MS = 7 * 24 * 60 * 60 * 1000;
+
+type AppBannersProps = {
+  session: Session;
+  syncStatus: SyncStatus | null;
+  /** Without it, the Replace token button does not render. Receives the button so focus can return to it. */
+  onReplaceToken?: (trigger: HTMLElement) => void;
+  /** Called after the no-expiration banner is dismissed. */
+  onNoExpiryDismissed: () => void;
+};
+
+function readDismissed(): boolean {
+  try {
+    return localStorage.getItem(NO_EXPIRY_DISMISSED_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function writeDismissed(): void {
+  try {
+    localStorage.setItem(NO_EXPIRY_DISMISSED_KEY, '1');
+  } catch {
+    // Storage is unavailable, so the banner returns on the next launch.
+  }
+}
+
+type Connection = { title: string; text: string; exit?: string };
+
+/** The banner for a lost connection or a rate limit. The same text goes to screen readers when it appears. */
+function connectionNotice(syncStatus: SyncStatus | null): Connection | null {
+  if (syncStatus?.state === 'offline') {
+    return { title: 'Offline', text: "You're offline. Showing the last loaded inbox. Actions are unavailable.", exit: 'Back online.' };
+  }
+  if (syncStatus?.state === 'rateLimited') {
+    return { title: 'Rate limited', text: `GitHub rate limit reached. Checking resumes at ${formatTime(syncStatus.resumeAt)}.` };
+  }
+  return null;
+}
+
+export function AppBanners({ session, syncStatus, onReplaceToken, onNoExpiryDismissed }: AppBannersProps) {
+  const [dismissed, setDismissed] = useState(readDismissed);
+  const [readForSession, setReadForSession] = useState(session);
+
+  // A replaced token arrives as a new session; re-read the dismissal, which the replace may have cleared.
+  if (session !== readForSession) {
+    setReadForSession(session);
+    setDismissed(readDismissed());
+  }
+
+  function handleDismiss() {
+    writeDismissed();
+    setDismissed(true);
+    onNoExpiryDismissed();
+  }
+
+  const connection = connectionNotice(syncStatus);
+  // The first status found is not announced. A new resume time updates the text without a second announcement.
+  useAnnounceOnShow(syncStatus === null ? undefined : (connection?.text ?? null), { key: syncStatus?.state, exit: connection?.exit, skipInitial: true });
+
+  // An offline or rate limited end with nothing loaded drops this banner without an announcement; the connection banner takes over.
+  const firstSync = useDelayedShow(syncStatus?.state === 'syncing' && syncStatus.lastUpdatedAt === null, FIRST_SYNC_BANNER_DELAY_MS);
+  useAnnounceOnShow(syncStatus === null ? undefined : firstSync ? FIRST_SYNC_TEXT : null, { key: 'first-sync' });
+  const wasFirstSync = useRef(false);
+  useEffect(() => {
+    if (wasFirstSync.current && syncStatus !== null && syncStatus.lastUpdatedAt !== null) {
+      announce('Inbox loaded');
+    }
+    wasFirstSync.current = firstSync;
+  }, [firstSync, syncStatus]);
+
+  const signOutError = useSessionStore((state) => state.signOutError);
+  const signOut = useSessionStore((state) => state.signOut);
+  const signOutText = signOutError ? signOutErrorText(signOutError) : null;
+  useAnnounceOnShow(signOutText, { key: signOutError });
+
+  const actions = {
+    primaryAction: onReplaceToken ? <Banner.PrimaryAction onClick={(event) => onReplaceToken(event.currentTarget)}>Replace token</Banner.PrimaryAction> : undefined,
+  };
+
+  let tokenBanner = null;
+  // OAuth refreshes silently and keeps no token expiry, so these banners describe a classic token only.
+  if (session.authMethod !== 'pat') {
+    tokenBanner = null;
+  } else if (session.tokenExpiresAt !== null) {
+    const msLeft = Date.parse(session.tokenExpiresAt) - Date.now();
+    if (msLeft <= EXPIRY_WARNING_MS) {
+      const verb = msLeft > 0 ? 'expires' : 'expired';
+      tokenBanner = (
+        <Banner className={styles.endPadded} title="Token expiring" hideTitle variant="warning" flush {...actions}>
+          <Banner.Description>{`Your GitHub token ${verb} on ${formatDate(session.tokenExpiresAt)}.`}</Banner.Description>
+        </Banner>
+      );
+    }
+  } else if (session.status === 'signedIn' && !dismissed) {
+    tokenBanner = (
+      <Banner title="Token never expires" hideTitle variant="warning" flush onDismiss={handleDismiss} {...actions}>
+        <Banner.Description>Your GitHub token never expires. If it leaks, someone can read your private repositories until you revoke it.</Banner.Description>
+      </Banner>
+    );
+  }
+
+  return (
+    <>
+      <BannerSlot>
+        {firstSync ? (
+          <Banner title="Loading inbox" hideTitle variant="info" flush>
+            <Banner.Description>{FIRST_SYNC_TEXT}</Banner.Description>
+          </Banner>
+        ) : null}
+      </BannerSlot>
+      <BannerSlot>
+        {connection ? (
+          <Banner title={connection.title} hideTitle variant="warning" flush>
+            <Banner.Description>{connection.text}</Banner.Description>
+          </Banner>
+        ) : null}
+      </BannerSlot>
+      <BannerSlot>
+        {signOutText ? (
+          <Banner title="Couldn't sign out" hideTitle variant="critical" flush primaryAction={<Banner.PrimaryAction onClick={() => void signOut()}>Try again</Banner.PrimaryAction>}>
+            <Banner.Description>{signOutText}</Banner.Description>
+          </Banner>
+        ) : null}
+      </BannerSlot>
+      <BannerSlot>{tokenBanner}</BannerSlot>
+    </>
+  );
+}

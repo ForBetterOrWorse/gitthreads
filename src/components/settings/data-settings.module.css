@@ -1,0 +1,6 @@
+/* GitHub's settings mark irreversible actions with a red-bordered box. Primer has no component for it. */
+.dangerZone {
+  border: 1px solid var(--borderColor-danger-muted);
+  border-radius: var(--borderRadius-medium);
+  padding: var(--stack-padding-normal);
+}

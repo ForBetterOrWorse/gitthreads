@@ -1,0 +1,908 @@
+import { getResponse } from 'msw';
+import type { MockConversation, MockInbox, MockThread } from '../data/generate-inbox';
+import { createMockState, type MockState, type Scenario } from '../mock-state';
+import { createGraphqlHandlers, findForbiddenRepo, SLOW_DELAY_MS } from './graphql';
+import { PAGE_SIZE } from './graphql-shapes';
+
+const BASE_URL = 'http://127.0.0.1:4010';
+const ENDPOINT = `${BASE_URL}/graphql`;
+
+const queries: Record<string, string> = {
+  IssueConversation: 'query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { issue(number: $number) { title } } }',
+  PullRequestConversation: 'query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { title } } }',
+  DiscussionConversation: 'query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { discussion(number: $number) { title } } }',
+  CommitConversation: 'query CommitConversation($owner: String!, $name: String!, $oid: GitObjectID!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { object(oid: $oid) { oid } } }',
+  FindDiscussion: 'query FindDiscussion($query: String!) { rateLimit { cost remaining } search(type: DISCUSSION, first: 5, query: $query) { nodes { ... on Discussion { number } } } }',
+  DeleteRef: 'mutation DeleteRef($refId: ID!) { deleteRef(input: { refId: $refId }) { clientMutationId } }',
+};
+
+interface GraphqlBody {
+  // Responses are asserted by path, so the payload stays loosely typed.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  data?: Record<string, any> | null;
+  errors?: { type: string; path?: string[]; message: string }[];
+  message?: string;
+}
+
+async function run(state: MockState, operationName: string, variables: Record<string, unknown>, options: { token?: string | null; sleep?: (ms: number) => Promise<void> } = {}) {
+  const { token = 'ghp_mainuser', sleep } = options;
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (token !== null) {
+    headers.authorization = `token ${token}`;
+  }
+  const request = new Request(ENDPOINT, { method: 'POST', headers, body: JSON.stringify({ query: queries[operationName], variables, operationName }) });
+  const response = await getResponse(createGraphqlHandlers(state, { sleep }), request, { baseUrl: BASE_URL });
+  if (!response) {
+    throw new Error(`No handler matched ${operationName}`);
+  }
+  return { status: response.status, body: (await response.json()) as GraphqlBody };
+}
+
+interface BatchTarget {
+  owner: string;
+  name: string;
+  number: number;
+  field: 'issueOrPullRequest' | 'discussion';
+}
+
+const fragments = {
+  issueOrPullRequest: { name: 'IssueActivityFields', text: 'fragment IssueActivityFields on IssueOrPullRequest {\n  __typename\n}\n' },
+  discussion: { name: 'DiscussionActivityFields', text: 'fragment DiscussionActivityFields on Discussion {\n  body\n}\n' },
+};
+
+/** A batch query laid out the way the Rust client builds it, with stand-in fragment bodies. */
+function batchQuery(targets: BatchTarget[], operation: string): { query: string; variables: Record<string, unknown> } {
+  const params = targets.map((_, index) => `$o${index}: String!, $n${index}: String!, $k${index}: Int!`).join(', ');
+  const fields = targets.map(({ field }, index) => `  t${index}: repository(owner: $o${index}, name: $n${index}) { ${field}(number: $k${index}) { ...${fragments[field].name} } }\n`).join('');
+  const used = (['issueOrPullRequest', 'discussion'] as const).filter((field) => targets.some((target) => target.field === field));
+  const query = `query ${operation}(${params}) {\n  rateLimit { cost remaining }\n${fields}}\n${used.map((field) => `\n${fragments[field].text}`).join('')}`;
+  const variables = Object.fromEntries(
+    targets.flatMap(({ owner, name, number }, index) => [
+      [`o${index}`, owner],
+      [`n${index}`, name],
+      [`k${index}`, number],
+    ])
+  );
+  return { query, variables };
+}
+
+async function runBatch(state: MockState, targets: BatchTarget[], operation = 'ActivityBatch') {
+  const { query, variables } = batchQuery(targets, operation);
+  const request = new Request(ENDPOINT, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'token ghp_mainuser' }, body: JSON.stringify({ query, variables, operationName: operation }) });
+  const response = await getResponse(createGraphqlHandlers(state), request, { baseUrl: BASE_URL });
+  if (!response) {
+    throw new Error(`No handler matched ${operation}`);
+  }
+  return { status: response.status, body: (await response.json()) as GraphqlBody };
+}
+
+function split(fullName: string): { owner: string; name: string } {
+  const [owner, name] = fullName.split('/');
+  return { owner, name };
+}
+
+function threadOfKind<K extends MockConversation['kind']>(inbox: MockInbox, kind: K, predicate: (conversation: Extract<MockConversation, { kind: K }>) => boolean = () => true) {
+  const thread = inbox.threads.find((candidate) => candidate.conversation.kind === kind && predicate(candidate.conversation as Extract<MockConversation, { kind: K }>));
+  if (!thread) {
+    throw new Error(`No ${kind} thread in the seeded inbox`);
+  }
+  return { thread, conversation: thread.conversation as Extract<MockConversation, { kind: K }>, ...split(thread.notification.repository.full_name) };
+}
+
+function createState(): MockState {
+  return createMockState({ seed: 1, threadCount: 200 });
+}
+
+describe('createGraphqlHandlers operations', () => {
+  const cases: { operation: string; found: (state: MockState) => Record<string, unknown>; field: string[] }[] = [
+    {
+      operation: 'IssueConversation',
+      field: ['repository', 'issue'],
+      found: (s) => {
+        const t = threadOfKind(s.accounts.mainuser.inbox, 'issue');
+        return { owner: t.owner, name: t.name, number: t.conversation.number };
+      },
+    },
+    {
+      operation: 'PullRequestConversation',
+      field: ['repository', 'pullRequest'],
+      found: (s) => {
+        const t = threadOfKind(s.accounts.mainuser.inbox, 'pullRequest');
+        return { owner: t.owner, name: t.name, number: t.conversation.number };
+      },
+    },
+    {
+      operation: 'DiscussionConversation',
+      field: ['repository', 'discussion'],
+      found: (s) => {
+        const t = threadOfKind(s.accounts.mainuser.inbox, 'discussion');
+        return { owner: t.owner, name: t.name, number: t.conversation.number };
+      },
+    },
+    {
+      operation: 'CommitConversation',
+      field: ['repository', 'object'],
+      found: (s) => {
+        const t = threadOfKind(s.accounts.mainuser.inbox, 'commit');
+        return { owner: t.owner, name: t.name, oid: t.conversation.oid };
+      },
+    },
+  ];
+
+  it.each(cases)('should return data for an existing thread on $operation', async ({ operation, found, field }) => {
+    const state = createState();
+
+    const { status, body } = await run(state, operation, found(state));
+
+    expect(status).toBe(200);
+    expect(body.errors).toBeUndefined();
+    expect(body.data?.[field[0]][field[1]]).not.toBeNull();
+  });
+
+  it.each(cases)('should return NOT_FOUND for an unknown thread on $operation', async ({ operation, found, field }) => {
+    const state = createState();
+    const variables = { ...found(state), number: 999_999, oid: 'f'.repeat(40) };
+
+    const { body } = await run(state, operation, variables);
+
+    expect(body.data?.[field[0]][field[1]]).toBeNull();
+    expect(body.errors?.[0]).toMatchObject({ type: 'NOT_FOUND', path: field });
+  });
+
+  it('should return NOT_FOUND with a null repository for an unknown repository', async () => {
+    const { body } = await run(createState(), 'IssueConversation', { owner: 'nobody', name: 'nothing', number: 1 });
+
+    expect(body.data?.repository).toBeNull();
+    expect(body.errors?.[0]).toMatchObject({ type: 'NOT_FOUND', path: ['repository'] });
+  });
+
+  it('should return NOT_FOUND when the number belongs to a different thread type', async () => {
+    const state = createState();
+    const pr = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest');
+
+    const { body } = await run(state, 'IssueConversation', { owner: pr.owner, name: pr.name, number: pr.conversation.number });
+
+    expect(body.errors?.[0]).toMatchObject({ type: 'NOT_FOUND' });
+  });
+});
+
+describe('FindDiscussion', () => {
+  it('should return discussions in the repository whose title matches', async () => {
+    const state = createState();
+    const { conversation, thread } = threadOfKind(state.accounts.mainuser.inbox, 'discussion');
+    const repo = thread.notification.repository.full_name;
+
+    const { body } = await run(state, 'FindDiscussion', { query: `repo:${repo} in:title "${conversation.title}"` });
+
+    expect(body.data?.search.nodes.map((node: { number: number }) => node.number)).toContain(conversation.number);
+  });
+
+  it('should return no nodes when no title matches', async () => {
+    const state = createState();
+    const { thread } = threadOfKind(state.accounts.mainuser.inbox, 'discussion');
+
+    const { body } = await run(state, 'FindDiscussion', { query: `repo:${thread.notification.repository.full_name} in:title "zzz no such title"` });
+
+    expect(body.data?.search.nodes).toEqual([]);
+  });
+});
+
+describe('DeleteRef', () => {
+  function livePullRequest(state: MockState) {
+    return threadOfKind(state.accounts.mainuser.inbox, 'pullRequest', (pr) => pr.headRef !== null);
+  }
+
+  it('should make PullRequestConversation return a null headRef afterwards', async () => {
+    const state = createState();
+    const { conversation, owner, name } = livePullRequest(state);
+    const variables = { owner, name, number: conversation.number };
+    const before = await run(state, 'PullRequestConversation', variables);
+    const refId = conversation.headRef?.id;
+
+    const mutation = await run(state, 'DeleteRef', { refId });
+    const after = await run(state, 'PullRequestConversation', variables);
+
+    expect(before.body.data?.repository.pullRequest).toBeDefined();
+    expect(mutation.body.data?.deleteRef).toEqual({ clientMutationId: null });
+    expect(after.body.errors).toBeUndefined();
+    expect(conversation.headRef).toBeNull();
+  });
+
+  it('should bump the state version', async () => {
+    const state = createState();
+    const { conversation } = livePullRequest(state);
+    const before = state.accounts.mainuser.version;
+
+    await run(state, 'DeleteRef', { refId: conversation.headRef?.id });
+
+    expect(state.accounts.mainuser.version).toBe(before + 1);
+  });
+
+  it('should change only the inbox of the account that sent it', async () => {
+    const state = createState();
+    const { conversation } = livePullRequest(state);
+    const refId = conversation.headRef?.id;
+    const otheruserBefore = structuredClone(state.accounts.otheruser.inbox);
+    const otheruserVersion = state.accounts.otheruser.version;
+
+    const fromOtheruser = await run(state, 'DeleteRef', { refId }, { token: 'ghp_otheruser' });
+    expect(fromOtheruser.body.errors?.[0]).toMatchObject({ type: 'NOT_FOUND' });
+    expect(conversation.headRef).not.toBeNull();
+
+    await run(state, 'DeleteRef', { refId });
+
+    expect(conversation.headRef).toBeNull();
+    expect(state.accounts.otheruser.inbox).toEqual(otheruserBefore);
+    expect(state.accounts.otheruser.version).toBe(otheruserVersion);
+  });
+
+  it('should return NOT_FOUND for an unknown ref', async () => {
+    const { body } = await run(createState(), 'DeleteRef', { refId: 'REF_unknown' });
+
+    expect(body.data?.deleteRef).toBeNull();
+    expect(body.errors?.[0]).toMatchObject({ type: 'NOT_FOUND', path: ['deleteRef'] });
+  });
+});
+
+describe('PullRequestConversation headRef', () => {
+  it('should return a null headRef while keeping headRefName and headRefOid for a deleted branch', async () => {
+    const state = createState();
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest', (pr) => pr.headRef === null);
+    const query = queries.PullRequestConversation.replace('{ title }', '{ headRef { id } headRefName headRefOid }');
+    const request = new Request(ENDPOINT, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'token ghp_mainuser' },
+      body: JSON.stringify({ query, variables: { owner, name, number: conversation.number }, operationName: 'PullRequestConversation' }),
+    });
+
+    const response = await getResponse(createGraphqlHandlers(state), request);
+    const body = (await response?.json()) as GraphqlBody;
+
+    expect(body.data?.repository.pullRequest.headRef).toBeNull();
+    expect(body.data?.repository.pullRequest.headRefName).toBe(conversation.headRefName);
+    expect(body.data?.repository.pullRequest.headRefOid).toBe(conversation.headRefOid);
+  });
+});
+
+describe('ActivityBatch', () => {
+  it('should answer a mixed batch of an issue, a pull request, and a discussion under their aliases', async () => {
+    const state = createState();
+    const issue = threadOfKind(state.accounts.mainuser.inbox, 'issue');
+    const pullRequest = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest');
+    const discussion = threadOfKind(state.accounts.mainuser.inbox, 'discussion');
+
+    const { status, body } = await runBatch(state, [
+      { owner: issue.owner, name: issue.name, number: issue.conversation.number, field: 'issueOrPullRequest' },
+      { owner: discussion.owner, name: discussion.name, number: discussion.conversation.number, field: 'discussion' },
+      { owner: pullRequest.owner, name: pullRequest.name, number: pullRequest.conversation.number, field: 'issueOrPullRequest' },
+    ]);
+
+    expect(status).toBe(200);
+    expect(body.errors).toBeUndefined();
+    expect(body.data?.rateLimit).toMatchObject({ cost: 1 });
+    expect(body.data?.t0.issueOrPullRequest).toMatchObject({ __typename: 'Issue', body: issue.conversation.body });
+    expect(body.data?.t1.discussion).toMatchObject({ body: discussion.conversation.body, createdAt: discussion.conversation.createdAt });
+    expect(body.data?.t2.issueOrPullRequest).toMatchObject({ __typename: 'PullRequest', body: pullRequest.conversation.body });
+  });
+
+  it.each(['ActivityBatch', 'StateBatch'])('should return NOT_FOUND under the alias of a missing thread or repository and still answer the rest in %s', async (operation) => {
+    const state = createState();
+    const issue = threadOfKind(state.accounts.mainuser.inbox, 'issue');
+
+    const { body } = await runBatch(
+      state,
+      [
+        { owner: issue.owner, name: issue.name, number: 999_999, field: 'issueOrPullRequest' },
+        { owner: 'nobody', name: 'nothing', number: 1, field: 'discussion' },
+        { owner: issue.owner, name: issue.name, number: issue.conversation.number, field: 'issueOrPullRequest' },
+      ],
+      operation
+    );
+
+    expect(body.data?.t0).toEqual({ issueOrPullRequest: null });
+    expect(body.data?.t1).toBeNull();
+    expect(body.data?.t2.issueOrPullRequest).not.toBeNull();
+    expect(body.errors).toEqual([expect.objectContaining({ type: 'NOT_FOUND', path: ['t0', 'issueOrPullRequest'] }), expect.objectContaining({ type: 'NOT_FOUND', path: ['t1'] })]);
+  });
+
+  it('should return FORBIDDEN only under the aliases in the forbidden repository', async () => {
+    const state = createState();
+    state.scenario = 'forbidden-repo';
+    const forbiddenName = findForbiddenRepo(state.accounts.mainuser.inbox) ?? '';
+    const forbidden = threadOfKind(state.accounts.mainuser.inbox, 'issue');
+    const open = state.accounts.mainuser.inbox.threads.find((thread) => thread.conversation.kind === 'discussion' && thread.notification.repository.full_name !== forbiddenName);
+    if (!open || open.conversation.kind !== 'discussion') {
+      throw new Error('No discussion outside the forbidden repository');
+    }
+
+    const { body } = await runBatch(state, [
+      { ...split(open.notification.repository.full_name), number: open.conversation.number, field: 'discussion' },
+      { ...split(forbiddenName), number: forbidden.conversation.number, field: 'issueOrPullRequest' },
+    ]);
+
+    expect(body.data?.t0.discussion).not.toBeNull();
+    expect(body.data?.t1).toEqual({ issueOrPullRequest: null });
+    expect(body.errors).toEqual([expect.objectContaining({ type: 'FORBIDDEN', path: ['t1', 'issueOrPullRequest'] })]);
+  });
+
+  it('should answer RATE_LIMITED for the whole batch in the rate-limited scenario', async () => {
+    const state = createState();
+    state.scenario = 'rate-limited';
+    const issue = threadOfKind(state.accounts.mainuser.inbox, 'issue');
+
+    const { body } = await runBatch(state, [{ owner: issue.owner, name: issue.name, number: issue.conversation.number, field: 'issueOrPullRequest' }]);
+
+    expect(body.errors?.[0]).toMatchObject({ type: 'RATE_LIMITED' });
+    expect(body.data).toEqual({ rateLimit: { cost: 1, remaining: 0 } });
+  });
+});
+
+describe('ActivityBatch issueOrPullRequest', () => {
+  async function activity(state: MockState, thread: MockThread) {
+    const { owner, name } = split(thread.notification.repository.full_name);
+    const conversation = thread.conversation as Extract<MockConversation, { kind: 'issue' | 'pullRequest' }>;
+    const { body } = await runBatch(state, [{ owner, name, number: conversation.number, field: 'issueOrPullRequest' }]);
+    return body.data?.t0.issueOrPullRequest;
+  }
+
+  function find(state: MockState, predicate: (thread: MockThread) => boolean): MockThread {
+    const thread = state.accounts.mainuser.inbox.threads.find(predicate);
+    if (!thread) {
+      throw new Error('No matching thread in the seeded inbox');
+    }
+    return thread;
+  }
+
+  it('should report authorship, state, and the opening post', async () => {
+    const state = createState();
+    const thread = find(state, (t) => t.notification.reason === 'author' && t.conversation.kind === 'pullRequest' && t.conversation.state === 'MERGED');
+
+    const subject = await activity(state, thread);
+
+    expect(subject).toMatchObject({ __typename: 'PullRequest', viewerDidAuthor: true, state: 'MERGED', body: (thread.conversation as { body: string }).body });
+    expect(subject).not.toHaveProperty('stateReason');
+  });
+
+  it('should report whether a pull request is a draft', async () => {
+    const state = createState();
+    const thread = find(state, (t) => t.conversation.kind === 'pullRequest' && t.conversation.isDraft);
+
+    expect(await activity(state, thread)).toMatchObject({ __typename: 'PullRequest', isDraft: true });
+  });
+
+  it.each(['COMPLETED', 'NOT_PLANNED', 'DUPLICATE'])('should report a closed issue with state reason %s', async (reason) => {
+    const state = createState();
+    const thread = find(state, (t) => t.notification.reason === 'author' && t.conversation.kind === 'issue' && t.conversation.stateReason === reason);
+
+    expect(await activity(state, thread)).toMatchObject({ __typename: 'Issue', viewerDidAuthor: true, state: 'CLOSED', stateReason: reason });
+  });
+
+  it('should name the user, a team, or both in review requests', async () => {
+    const state = createState();
+    const reviewersOf = async (thread: MockThread) => {
+      const subject = await activity(state, thread);
+      return (subject.timelineItems.nodes as { __typename: string; requestedReviewer?: Record<string, string> }[]).filter((node) => node.__typename === 'ReviewRequestedEvent').map((node) => node.requestedReviewer);
+    };
+    const requested = state.accounts.mainuser.inbox.threads.filter((t) => t.notification.reason === 'review_requested');
+    const all = await Promise.all(requested.map(reviewersOf));
+
+    expect(all).toContainEqual([{ __typename: 'User', login: 'mainuser' }]);
+    expect(all).toContainEqual([{ __typename: 'Team', slug: 'frontend' }]);
+    expect(all).toContainEqual([
+      { __typename: 'Team', slug: 'frontend' },
+      { __typename: 'User', login: 'mainuser' },
+    ]);
+    expect(all.every((reviewers) => reviewers.length > 0)).toBe(true);
+  });
+
+  it('should list an assignment of the user with its time', async () => {
+    const state = createState();
+    const thread = find(state, (t) => t.notification.reason === 'assign' && t.conversation.kind === 'issue');
+
+    const nodes = (await activity(state, thread)).timelineItems.nodes as { __typename: string; createdAt: string; assignee?: unknown }[];
+
+    expect(nodes.find((node) => node.__typename === 'AssignedEvent')).toMatchObject({ assignee: { __typename: 'User', login: 'mainuser' }, createdAt: expect.any(String) });
+  });
+
+  it('should return at most the last 25 timeline items with the newest last', async () => {
+    const state = createState();
+    const { thread, conversation } = threadOfKind(state.accounts.mainuser.inbox, 'issue');
+    for (let index = 0; index < 30; index += 1) {
+      conversation.timeline.push({ type: 'comment', id: `extra-${index}`, author: conversation.author, createdAt: `2026-12-01T00:00:${String(index).padStart(2, '0')}Z`, body: `extra ${index}`, bodyHtml: '' });
+    }
+
+    const nodes = (await activity(state, thread)).timelineItems.nodes as { body: string }[];
+
+    expect(nodes).toHaveLength(25);
+    expect(nodes.at(-1)?.body).toBe('extra 29');
+  });
+
+  it('should give issue and pull request comments urls with numeric suffixes', async () => {
+    const state = createState();
+    const issue = find(state, (t) => t.conversation.kind === 'issue' && t.conversation.timeline.some((item) => item.type === 'comment'));
+    const pullRequest = find(state, (t) => t.conversation.kind === 'pullRequest' && t.conversation.timeline.some((item) => item.type === 'comment'));
+
+    for (const [thread, segment] of [
+      [issue, 'issues'],
+      [pullRequest, 'pull'],
+    ] as const) {
+      const { owner, name } = split(thread.notification.repository.full_name);
+      const number = (thread.conversation as { number: number }).number;
+      const nodes = (await activity(state, thread)).timelineItems.nodes as { __typename: string; url?: string }[];
+      const urls = nodes.filter((node) => node.__typename === 'IssueComment').map((node) => node.url);
+      expect(urls.length).toBeGreaterThan(0);
+      for (const url of urls) {
+        expect(url).toMatch(new RegExp(`^https://github\\.com/${owner}/${name}/${segment}/${number}#issuecomment-\\d+$`));
+      }
+      expect(new Set(urls).size).toBe(urls.length);
+    }
+  });
+
+  it('should give reviews and review comments pullrequestreview and discussion_r urls', async () => {
+    const state = createState();
+    const thread = find(state, (t) => t.conversation.kind === 'pullRequest' && t.conversation.timeline.some((item) => item.type === 'review' && item.comments.length > 0));
+    const { owner, name } = split(thread.notification.repository.full_name);
+    const number = (thread.conversation as { number: number }).number;
+
+    const nodes = (await activity(state, thread)).timelineItems.nodes as { __typename: string; url: string; comments?: { nodes: { url: string }[] } }[];
+
+    const reviews = nodes.filter((node) => node.__typename === 'PullRequestReview');
+    const prefix = `^https://github\\.com/${owner}/${name}/pull/${number}#`;
+    expect(reviews.length).toBeGreaterThan(0);
+    const urls: string[] = [];
+    for (const review of reviews) {
+      expect(review.url).toMatch(new RegExp(`${prefix}pullrequestreview-\\d+$`));
+      urls.push(review.url);
+      for (const comment of review.comments?.nodes ?? []) {
+        expect(comment.url).toMatch(new RegExp(`${prefix}discussion_r\\d+$`));
+        urls.push(comment.url);
+      }
+    }
+    expect(urls.length).toBeGreaterThan(reviews.length);
+    expect(new Set(urls).size).toBe(urls.length);
+  });
+
+  it('should report earlier timeline items only when the fixture has more than 25', async () => {
+    const state = createState();
+    const { thread, conversation } = threadOfKind(state.accounts.mainuser.inbox, 'issue');
+    const comment = (index: number) => ({ type: 'comment' as const, id: `extra-${index}`, author: conversation.author, createdAt: '2026-12-01T00:00:00Z', body: 'x', bodyHtml: '' });
+    conversation.timeline = Array.from({ length: 25 }, (_, index) => comment(index));
+
+    expect((await activity(state, thread)).timelineItems.pageInfo).toEqual({ hasPreviousPage: false });
+
+    conversation.timeline.push(comment(25));
+
+    expect((await activity(state, thread)).timelineItems.pageInfo).toEqual({ hasPreviousPage: true });
+  });
+
+  it('should leave state events out', async () => {
+    const state = createState();
+    const thread = find(state, (t) => t.conversation.kind === 'pullRequest' && t.conversation.timeline.some((item) => item.type === 'event'));
+
+    const nodes = (await activity(state, thread)).timelineItems.nodes as { __typename: string }[];
+
+    expect(nodes.map((node) => node.__typename)).not.toContain('MergedEvent');
+    expect(nodes.map((node) => node.__typename)).not.toContain('ClosedEvent');
+  });
+});
+
+describe('ActivityBatch discussion', () => {
+  it('should return the last comments with their replies and times', async () => {
+    const state = createState();
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, 'discussion', (discussion) => discussion.comments.some((comment) => comment.replies.length > 0));
+    const last = conversation.comments.at(-1);
+
+    const { body } = await runBatch(state, [{ owner, name, number: conversation.number, field: 'discussion' }]);
+
+    const discussion = body.data?.t0.discussion;
+    expect(discussion.viewerDidAuthor).toBe(conversation.author.login === 'mainuser');
+    expect(discussion.createdAt).toBe(conversation.createdAt);
+    const node = discussion.comments.nodes.at(-1);
+    expect(node).toMatchObject({ body: last?.body, createdAt: last?.createdAt });
+    expect(node.replies.nodes.map(({ id, body: replyBody, createdAt }: { id: string; body: string; createdAt: string }) => ({ id, body: replyBody, createdAt }))).toEqual(
+      last?.replies.map((reply) => ({ id: reply.id, body: reply.body, createdAt: reply.createdAt }))
+    );
+  });
+
+  it('should give comments and replies discussioncomment urls with distinct numeric suffixes', async () => {
+    const state = createState();
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, 'discussion', (discussion) => discussion.comments.some((comment) => comment.replies.length > 0));
+
+    const { body } = await runBatch(state, [{ owner, name, number: conversation.number, field: 'discussion' }]);
+
+    const comments = body.data?.t0.discussion.comments.nodes as { url: string; replies: { nodes: { url: string }[] } }[];
+    const urls = comments.flatMap((comment) => [comment.url, ...comment.replies.nodes.map((reply) => reply.url)]);
+    const pattern = new RegExp(`^https://github\\.com/${owner}/${name}/discussions/${conversation.number}#discussioncomment-\\d+$`);
+    expect(urls.length).toBeGreaterThan(1);
+    for (const url of urls) {
+      expect(url).toMatch(pattern);
+    }
+    expect(new Set(urls).size).toBe(urls.length);
+  });
+
+  it('should report no earlier comments when the fixture fits the window and some when it does not', async () => {
+    const state = createState();
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, 'discussion');
+    const target: BatchTarget[] = [{ owner, name, number: conversation.number, field: 'discussion' }];
+    const template = conversation.comments[0] ?? { id: 'seed', author: conversation.author, createdAt: conversation.createdAt, body: 'b', bodyHtml: '', replies: [] };
+    conversation.comments = conversation.comments.slice(0, 10);
+
+    expect((await runBatch(state, target)).body.data?.t0.discussion.comments.pageInfo).toEqual({ hasPreviousPage: false });
+
+    conversation.comments = Array.from({ length: 11 }, (_, index) => ({ ...template, id: `extra-${index}`, replies: [] }));
+
+    expect((await runBatch(state, target)).body.data?.t0.discussion.comments.pageInfo).toEqual({ hasPreviousPage: true });
+  });
+});
+
+/** Every object in a response that has a `__typename` or sits under `nodes`, at any depth. */
+function nodesOf(value: unknown): Record<string, unknown>[] {
+  if (Array.isArray(value)) {
+    return value.flatMap(nodesOf);
+  }
+  if (typeof value !== 'object' || value === null) {
+    return [];
+  }
+  const record = value as Record<string, unknown>;
+  const nested = Object.entries(record).flatMap(([key, child]) => (key === 'nodes' ? (child as unknown[]).flatMap((node) => [node as Record<string, unknown>, ...nodesOf(node)]) : nodesOf(child)));
+  return nested;
+}
+
+describe('node ids', () => {
+  it('should return an id on every node of every activity response', async () => {
+    const state = createState();
+    const targets = state.accounts.mainuser.inbox.threads.flatMap(({ notification, conversation }): BatchTarget[] => {
+      const { owner, name } = split(notification.repository.full_name);
+      if (conversation.kind === 'issue' || conversation.kind === 'pullRequest') {
+        return [{ owner, name, number: conversation.number, field: 'issueOrPullRequest' }];
+      }
+      return conversation.kind === 'discussion' ? [{ owner, name, number: conversation.number, field: 'discussion' }] : [];
+    });
+
+    const { body } = await runBatch(state, targets);
+
+    const nodes = Object.entries(body.data ?? {})
+      .filter(([alias]) => alias.startsWith('t'))
+      .flatMap(([, value]) => nodesOf(value));
+    expect(nodes.length).toBeGreaterThan(100);
+    for (const node of nodes) {
+      expect(typeof node.id).toBe('string');
+    }
+  });
+
+  it('should return the same ids on a second activity response', async () => {
+    const state = createState();
+    const { owner, name, conversation } = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest', (pullRequest) => pullRequest.timeline.length > 1);
+    const target: BatchTarget[] = [{ owner, name, number: conversation.number, field: 'issueOrPullRequest' }];
+    const idsOf = async () => nodesOf((await runBatch(state, target)).body.data?.t0).map((node) => node.id);
+
+    expect(await idsOf()).toEqual(await idsOf());
+  });
+
+  it('should return an id on every conversation node', async () => {
+    const state = createState();
+    const runs = state.accounts.mainuser.inbox.threads.flatMap(({ notification, conversation }) => {
+      const { owner, name } = split(notification.repository.full_name);
+      switch (conversation.kind) {
+        case 'issue':
+          return [run(state, 'IssueConversation', { owner, name, number: conversation.number })];
+        case 'pullRequest':
+          return [run(state, 'PullRequestConversation', { owner, name, number: conversation.number })];
+        case 'discussion':
+          return [run(state, 'DiscussionConversation', { owner, name, number: conversation.number })];
+        default:
+          return [];
+      }
+    });
+
+    const nodes = (await Promise.all(runs)).flatMap(({ body }) => nodesOf(body.data));
+
+    expect(nodes.length).toBeGreaterThan(100);
+    for (const node of nodes) {
+      expect(typeof node.id).toBe('string');
+    }
+  });
+});
+
+describe('conversation events', () => {
+  async function conversationNodes(state: MockState, operation: 'IssueConversation' | 'PullRequestConversation', thread: MockThread) {
+    const { owner, name } = split(thread.notification.repository.full_name);
+    const { number } = thread.conversation as { number: number };
+    const { body } = await run(state, operation, { owner, name, number });
+    const field = operation === 'IssueConversation' ? 'issue' : 'pullRequest';
+    return body.data?.repository[field].timelineItems.nodes as Record<string, unknown>[];
+  }
+
+  it('should serve review requests and assignments of a pull request with an actor, an id, and the reviewer or assignee', async () => {
+    const state = createState();
+    const threads = state.accounts.mainuser.inbox.threads.filter((t) => t.conversation.kind === 'pullRequest' && t.conversation.timeline.some((item) => item.type === 'review-requested' || item.type === 'assigned'));
+    const all = (await Promise.all(threads.map((thread) => conversationNodes(state, 'PullRequestConversation', thread)))).flat();
+
+    const requests = all.filter((node) => node.__typename === 'ReviewRequestedEvent');
+    const assignments = all.filter((node) => node.__typename === 'AssignedEvent');
+    expect(requests.map((node) => node.requestedReviewer)).toContainEqual({ __typename: 'User', login: 'mainuser' });
+    expect(requests.map((node) => node.requestedReviewer)).toContainEqual({ __typename: 'Team', slug: 'frontend' });
+    expect(assignments.map((node) => node.assignee)).toContainEqual({ __typename: 'User', login: 'mainuser' });
+    for (const node of [...requests, ...assignments]) {
+      expect(node).toMatchObject({ id: expect.any(String), createdAt: expect.any(String), actor: { login: expect.any(String) } });
+    }
+  });
+
+  it('should serve the assignment of an issue and no review request', async () => {
+    const state = createState();
+    const thread = state.accounts.mainuser.inbox.threads.find((t) => t.notification.reason === 'assign' && t.conversation.kind === 'issue');
+    if (!thread) {
+      throw new Error('No assigned issue in the seeded inbox');
+    }
+
+    const nodes = await conversationNodes(state, 'IssueConversation', thread);
+
+    expect(nodes.map((node) => node.__typename)).toContain('AssignedEvent');
+    expect(nodes.map((node) => node.__typename)).not.toContain('ReviewRequestedEvent');
+  });
+
+  it.each(['COMPLETED', 'NOT_PLANNED', 'DUPLICATE'] as const)('should serve stateReason %s on the Issue and on its ClosedEvent', async (reason) => {
+    const state = createState();
+    const thread = state.accounts.mainuser.inbox.threads.find((t) => t.conversation.kind === 'issue' && t.conversation.state === 'CLOSED' && t.conversation.stateReason === reason);
+    if (!thread) {
+      throw new Error(`No issue closed as ${reason} in the seeded inbox`);
+    }
+    const { owner, name } = split(thread.notification.repository.full_name);
+    const { number } = thread.conversation as { number: number };
+
+    const { body } = await run(state, 'IssueConversation', { owner, name, number });
+
+    const issue = body.data?.repository.issue;
+    const closed = (issue.timelineItems.nodes as Record<string, unknown>[]).filter((node) => node.__typename === 'ClosedEvent');
+    expect(issue.stateReason).toBe(reason);
+    expect(closed.at(-1)).toMatchObject({ stateReason: reason });
+  });
+
+  it('should serve COMPLETED on the ClosedEvent before a reopen and no stateReason on other events', async () => {
+    const state = createState();
+    const thread = state.accounts.mainuser.inbox.threads.find((t) => t.conversation.kind === 'issue' && t.conversation.stateReason === 'REOPENED');
+    if (!thread) {
+      throw new Error('No reopened issue in the seeded inbox');
+    }
+
+    const nodes = await conversationNodes(state, 'IssueConversation', thread);
+
+    expect(nodes.find((node) => node.__typename === 'ClosedEvent')).toMatchObject({ stateReason: 'COMPLETED' });
+    for (const node of nodes.filter((candidate) => candidate.__typename !== 'ClosedEvent')) {
+      expect(node).not.toHaveProperty('stateReason');
+    }
+  });
+
+  it('should serve a merged pull request a MergedEvent and a same-time ClosedEvent with COMPLETED', async () => {
+    const state = createState();
+    const thread = state.accounts.mainuser.inbox.threads.find((t) => t.conversation.kind === 'pullRequest' && t.conversation.merged);
+    if (!thread) {
+      throw new Error('No merged pull request in the seeded inbox');
+    }
+
+    const nodes = await conversationNodes(state, 'PullRequestConversation', thread);
+
+    const merged = nodes.find((node) => node.__typename === 'MergedEvent');
+    const closed = nodes.find((node) => node.__typename === 'ClosedEvent');
+    expect(merged).toBeDefined();
+    expect(closed).toMatchObject({ stateReason: 'COMPLETED', createdAt: merged?.createdAt });
+    expect(nodes.indexOf(closed as Record<string, unknown>)).toBeGreaterThan(nodes.indexOf(merged as Record<string, unknown>));
+  });
+
+  it('should give the conversation the ids the activity check stores for the same events', async () => {
+    const state = createState();
+    const thread = state.accounts.mainuser.inbox.threads.find((t) => t.notification.reason === 'review_requested' && t.conversation.kind === 'pullRequest');
+    if (!thread) {
+      throw new Error('No review request thread in the seeded inbox');
+    }
+    const { owner, name } = split(thread.notification.repository.full_name);
+    const { number } = thread.conversation as { number: number };
+
+    const conversationIds = (await conversationNodes(state, 'PullRequestConversation', thread)).filter((node) => node.__typename === 'ReviewRequestedEvent').map((node) => node.id);
+    const { body } = await runBatch(state, [{ owner, name, number, field: 'issueOrPullRequest' }]);
+    const activityIds = (body.data?.t0.issueOrPullRequest.timelineItems.nodes as Record<string, unknown>[]).filter((node) => node.__typename === 'ReviewRequestedEvent').map((node) => node.id);
+
+    expect(conversationIds.length).toBeGreaterThan(0);
+    expect(conversationIds).toEqual(activityIds);
+  });
+});
+
+describe('timeline pagination', () => {
+  function stuffTimeline(state: MockState, total: number) {
+    const target = threadOfKind(state.accounts.mainuser.inbox, 'issue');
+    const template = {
+      type: 'comment' as const,
+      author: { login: 'someone', avatarUrl: 'https://example.test/a.png' },
+      createdAt: '2026-11-16T00:00:00Z',
+      body: 'x',
+      bodyHtml: '<p>x</p>',
+    };
+    target.conversation.timeline = Array.from({ length: total }, (_, index) => ({ ...template, id: `C${index}` }));
+    return target;
+  }
+
+  async function page(state: MockState, target: ReturnType<typeof stuffTimeline>, after: string | null) {
+    const query =
+      'query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: String) { repository(owner: $owner, name: $name) { issue(number: $number) { timelineItems(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { __typename } } } } }';
+    const request = new Request(ENDPOINT, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'token ghp_mainuser' },
+      body: JSON.stringify({ query, variables: { owner: target.owner, name: target.name, number: target.conversation.number, after }, operationName: 'IssueConversation' }),
+    });
+    const response = await getResponse(createGraphqlHandlers(state), request);
+    const body = (await response?.json()) as GraphqlBody;
+    return body.data?.repository.issue.timelineItems as { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: unknown[] };
+  }
+
+  it('should walk 250 items in pages of 100 using opaque cursors', async () => {
+    const state = createState();
+    const target = stuffTimeline(state, 250);
+
+    const first = await page(state, target, null);
+    const second = await page(state, target, first.pageInfo.endCursor);
+    const third = await page(state, target, second.pageInfo.endCursor);
+
+    expect([first.nodes.length, second.nodes.length, third.nodes.length]).toEqual([PAGE_SIZE, PAGE_SIZE, 50]);
+    expect([first.pageInfo.hasNextPage, second.pageInfo.hasNextPage, third.pageInfo.hasNextPage]).toEqual([true, true, false]);
+    expect(first.pageInfo.endCursor).not.toBe(second.pageInfo.endCursor);
+  });
+
+  it('should return empty nodes and a null endCursor for an empty timeline', async () => {
+    const state = createState();
+    const target = stuffTimeline(state, 0);
+
+    const result = await page(state, target, null);
+
+    expect(result).toEqual({ pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] });
+  });
+});
+
+describe('rateLimit', () => {
+  it('should include rateLimit only when the query requests it', async () => {
+    const state = createState();
+    const issue = threadOfKind(state.accounts.mainuser.inbox, 'issue');
+    const variables = { owner: issue.owner, name: issue.name, number: issue.conversation.number };
+
+    const requested = await run(state, 'IssueConversation', variables);
+    const mutation = await run(state, 'DeleteRef', { refId: 'REF_unknown' });
+
+    expect(requested.body.data?.rateLimit).toMatchObject({ cost: 1 });
+    expect(requested.body.data?.rateLimit.remaining).toBeGreaterThan(0);
+    expect(mutation.body.data).not.toHaveProperty('rateLimit');
+  });
+});
+
+describe('auth and scenarios', () => {
+  function issueVariables(state: MockState) {
+    const issue = threadOfKind(state.accounts.mainuser.inbox, 'issue');
+    return { owner: issue.owner, name: issue.name, number: issue.conversation.number };
+  }
+
+  it('should answer 401 Bad credentials for a missing Authorization header', async () => {
+    const state = createState();
+
+    const { status, body } = await run(state, 'IssueConversation', issueVariables(state), { token: null });
+
+    expect(status).toBe(401);
+    expect(body).toEqual({ message: 'Bad credentials' });
+  });
+
+  it('should answer 401 to an issued OAuth token once it expires, and accept an unknown one', async () => {
+    const state = createState();
+    state.oauth.accessTokens.set('gho_1_mainuser', state.now().getTime() - 1);
+
+    const expired = await run(state, 'IssueConversation', issueVariables(state), { token: 'gho_1_mainuser' });
+    const unknown = await run(state, 'IssueConversation', issueVariables(state), { token: 'gho_mainuser' });
+
+    expect(expired.status).toBe(401);
+    expect(unknown.status).toBe(200);
+  });
+
+  it.each([
+    ['auth-revoked', 401],
+    ['server-error', 500],
+  ] as [Scenario, number][])('should answer HTTP %s status in the %s scenario', async (scenario, status) => {
+    const state = createState();
+    state.scenario = scenario;
+
+    const response = await run(state, 'IssueConversation', issueVariables(state));
+
+    expect(response.status).toBe(status);
+  });
+
+  it('should answer a RATE_LIMITED error with zero remaining in the rate-limited scenario', async () => {
+    const state = createState();
+    state.scenario = 'rate-limited';
+
+    const { status, body } = await run(state, 'IssueConversation', issueVariables(state));
+
+    expect(status).toBe(200);
+    expect(body.errors?.[0]).toMatchObject({ type: 'RATE_LIMITED' });
+    expect(body.data?.rateLimit.remaining).toBe(0);
+  });
+
+  it('should wait the slow delay and then answer in the slow scenario', async () => {
+    const state = createState();
+    state.scenario = 'slow';
+    const waits: number[] = [];
+
+    const { status } = await run(state, 'IssueConversation', issueVariables(state), {
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+    });
+
+    expect(waits).toEqual([SLOW_DELAY_MS]);
+    expect(status).toBe(200);
+  });
+
+  it('should ignore scenarios that do not affect GraphQL', async () => {
+    const state = createState();
+    state.scenario = 'empty';
+
+    const { status, body } = await run(state, 'IssueConversation', issueVariables(state));
+
+    expect(status).toBe(200);
+    expect(body.errors).toBeUndefined();
+  });
+});
+
+describe('forbidden-repo scenario', () => {
+  it('should answer FORBIDDEN for that repository', async () => {
+    const state = createState();
+    state.scenario = 'forbidden-repo';
+    const forbiddenName = findForbiddenRepo(state.accounts.mainuser.inbox) ?? '';
+    const forbiddenRepo = state.accounts.mainuser.inbox.repos.find((repo) => repo.full_name === forbiddenName);
+    const issue = threadOfKind(state.accounts.mainuser.inbox, 'issue');
+    if (forbiddenRepo) {
+      issue.thread.notification.repository = forbiddenRepo;
+    }
+
+    const { status, body } = await run(state, 'IssueConversation', { ...split(forbiddenName), number: issue.conversation.number });
+
+    expect(status).toBe(200);
+    expect(body.data?.repository.issue).toBeNull();
+    expect(body.errors?.[0]).toMatchObject({ type: 'FORBIDDEN', path: ['repository', 'issue'] });
+  });
+
+  it('should keep answering normally for other repositories', async () => {
+    const state = createState();
+    state.scenario = 'forbidden-repo';
+    const forbiddenName = findForbiddenRepo(state.accounts.mainuser.inbox);
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, 'issue');
+    const publicIssue = state.accounts.mainuser.inbox.threads.find((thread) => thread.conversation.kind === 'issue' && thread.notification.repository.full_name !== forbiddenName);
+    const target = publicIssue ? { ...split(publicIssue.notification.repository.full_name), number: (publicIssue.conversation as typeof conversation).number } : { owner, name, number: conversation.number };
+
+    const { body } = await run(state, 'IssueConversation', target);
+
+    expect(body.errors).toBeUndefined();
+    expect(body.data?.repository.issue).not.toBeNull();
+  });
+});
+
+describe('StateBatch', () => {
+  const runState = (state: MockState, targets: BatchTarget[]) => runBatch(state, targets, 'StateBatch');
+
+  it('should answer authorship and state with no timeline under each alias', async () => {
+    const state = createState();
+    const issue = threadOfKind(state.accounts.mainuser.inbox, 'issue');
+    const pullRequest = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest');
+    const discussion = threadOfKind(state.accounts.mainuser.inbox, 'discussion');
+
+    const { status, body } = await runState(state, [
+      { owner: issue.owner, name: issue.name, number: issue.conversation.number, field: 'issueOrPullRequest' },
+      { owner: discussion.owner, name: discussion.name, number: discussion.conversation.number, field: 'discussion' },
+      { owner: pullRequest.owner, name: pullRequest.name, number: pullRequest.conversation.number, field: 'issueOrPullRequest' },
+    ]);
+
+    expect(status).toBe(200);
+    expect(body.errors).toBeUndefined();
+    expect(body.data?.rateLimit).toMatchObject({ cost: 1 });
+    const issueNode = body.data?.t0.issueOrPullRequest as Record<string, unknown>;
+    expect(issueNode).toMatchObject({ __typename: 'Issue', viewerDidAuthor: expect.any(Boolean), state: issue.conversation.state });
+    expect(issueNode).toHaveProperty('stateReason');
+    expect(issueNode).not.toHaveProperty('timelineItems');
+    expect(body.data?.t1.discussion).toEqual({ viewerDidAuthor: expect.any(Boolean) });
+    expect(body.data?.t2.issueOrPullRequest).toEqual({ __typename: 'PullRequest', viewerDidAuthor: expect.any(Boolean), state: pullRequest.conversation.state, isDraft: expect.any(Boolean) });
+  });
+});

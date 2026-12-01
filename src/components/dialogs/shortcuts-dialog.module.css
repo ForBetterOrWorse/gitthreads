@@ -1,0 +1,62 @@
+/* Fixed layout keeps the key column at one width, so the descriptions line up. The width sits on a col because the hidden header row would otherwise set equal columns. */
+.table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--text-body-size-medium);
+}
+
+/* Radius goes on the cells because a collapsed table ignores it on rows. */
+.table tbody tr:nth-child(even) td {
+  background-color: var(--bgColor-muted);
+}
+
+.table tbody tr:nth-child(even) td:first-child {
+  border-start-start-radius: var(--borderRadius-medium);
+  border-end-start-radius: var(--borderRadius-medium);
+}
+
+.table tbody tr:nth-child(even) td:last-child {
+  border-start-end-radius: var(--borderRadius-medium);
+  border-end-end-radius: var(--borderRadius-medium);
+}
+
+.table td {
+  padding-block: var(--base-size-6);
+  padding-inline: var(--base-size-8);
+  vertical-align: middle;
+}
+
+.keysColumn {
+  inline-size: 6rem;
+}
+
+/*
+ * KeybindingHint draws its text in --fgColor-muted and has no color prop, which reads faint on the dialog surface.
+ * Redefining the token in this cell raises the hint text to the default foreground. The extra end padding sets the gap before the description.
+ */
+.table td.keys {
+  --fgColor-muted: var(--fgColor-default);
+  padding-inline-end: var(--base-size-16);
+  white-space: nowrap;
+}
+
+.key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+  margin-inline-end: var(--base-size-4);
+}
+
+.visuallyHidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.banner {
+  margin-block-end: var(--base-size-16);
+}

@@ -1,0 +1,320 @@
+import { describe, expect, it } from 'vitest';
+import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
+import type { Thread } from '../ipc/bindings/Thread';
+import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
+import type { NavKey } from '../store/view-store';
+import { buildNavTree } from './build-nav-tree';
+import { itemKey, listNoun, parseItemKey, resolveItem, selectItems, showsRepoName } from './select-items';
+
+let nextId = 0;
+function makeThread(overrides: Partial<Thread> = {}): Thread {
+  nextId += 1;
+  return {
+    id: `t${nextId}`,
+    repoFullName: 'acme/web',
+    orgLogin: 'acme',
+    orgAvatarUrl: '',
+    repoName: 'web',
+    isPrivate: false,
+    subjectType: 'Issue',
+    title: 'Title',
+    number: 1,
+    reason: 'subscribed',
+    ownerType: 'organization',
+    attention: [],
+    isAuthor: false,
+    subjectState: null,
+    isDraft: false,
+    closeReason: null,
+    unread: true,
+    updatedAt: '2026-01-01T00:00:00Z',
+    bookmarked: false,
+    unsubscribed: false,
+    isDone: false,
+    newSince: null,
+    ...overrides,
+  };
+}
+
+function item(category: AttentionCategory, overrides: Partial<ThreadAttention> = {}): ThreadAttention {
+  return { category, events: [{ id: 'e1', createdAt: '2026-01-01T00:00:00Z' }], latestEventAt: '2026-01-01T00:00:00Z', unread: true, ...overrides };
+}
+
+function select(threads: Thread[], options: Partial<Parameters<typeof selectItems>[1]> = {}): string[] {
+  return selectItems(threads, { nav: { kind: 'inbox' }, unreadOnly: false, stateFilter: 'open', query: '', scope: 'view', ...options }).map((entry) => entry.key);
+}
+
+describe('selectItems', () => {
+  describe('Inbox', () => {
+    it('should list a thread with a mention twice and an approval request once, leaving out Done threads', () => {
+      const mentioned = makeThread({ attention: [item('mention')] });
+      const approval = makeThread({ attention: [item('approval-requested')] });
+      const authored = makeThread({ isAuthor: true, subjectType: 'PullRequest', subjectState: 'merged' });
+      const done = makeThread({ isDone: true, attention: [item('mention')] });
+
+      expect(select([mentioned, approval, authored, done]).sort()).toEqual([mentioned.id, `${mentioned.id}:mention`, `${approval.id}:approval-requested`, authored.id].sort());
+    });
+
+    it('should order attention items by latest event and thread items by update, newest first', () => {
+      const thread = makeThread({ updatedAt: '2026-01-02T00:00:00Z', attention: [item('mention', { latestEventAt: '2026-01-03T00:00:00Z' })] });
+      const older = makeThread({ updatedAt: '2026-01-01T00:00:00Z' });
+
+      expect(select([older, thread])).toEqual([`${thread.id}:mention`, thread.id, older.id]);
+    });
+
+    it('should keep only unread attention items and unread threads with the Unread filter', () => {
+      const readThreadUnreadItem = makeThread({ unread: false, attention: [item('mention')] });
+      const read = makeThread({ unread: false });
+
+      expect(select([readThreadUnreadItem, read], { unreadOnly: true })).toEqual([`${readThreadUnreadItem.id}:mention`]);
+    });
+
+    it('should have as many unread rows as the Inbox count', () => {
+      const threads = [
+        makeThread({ attention: [item('mention'), item('assign', { unread: false })] }),
+        makeThread({ unread: false, attention: [item('approval-requested')] }),
+        makeThread({ attention: [item('security-alert', { unread: false })] }),
+        makeThread({ isAuthor: true, subjectType: 'PullRequest' }),
+        makeThread({ isAuthor: true, subjectType: 'Issue', unread: false }),
+        makeThread({ orgLogin: 'me', repoFullName: 'me/dots' }),
+        makeThread({ isDone: true, bookmarked: true }),
+      ];
+
+      expect(select(threads, { unreadOnly: true })).toHaveLength(buildNavTree(threads, 'me').inboxUnread);
+    });
+  });
+
+  describe('attention views', () => {
+    it('should give one item per thread and category in the parent view', () => {
+      const both = makeThread({ attention: [item('mention'), item('review-requested')] });
+      const one = makeThread({ attention: [item('mention')] });
+      const plain = makeThread();
+
+      expect(select([both, one, plain], { nav: { kind: 'attention' } })).toEqual([`${both.id}:mention`, `${both.id}:review-requested`, `${one.id}:mention`]);
+    });
+
+    it('should give one item per thread in a category view, carrying that category', () => {
+      const both = makeThread({ attention: [item('mention'), item('review-requested')] });
+      const team = makeThread({ attention: [item('team-mention')] });
+
+      const items = selectItems([both, team], { nav: { kind: 'attention', category: 'review-requested' }, unreadOnly: false, stateFilter: 'open', query: '', scope: 'view' });
+
+      expect(items.map((entry) => [entry.key, entry.attention?.category])).toEqual([[`${both.id}:review-requested`, 'review-requested']]);
+    });
+
+    it('should leave out Done threads', () => {
+      const done = makeThread({ attention: [item('mention')], isDone: true });
+
+      expect(select([done], { nav: { kind: 'attention' } })).toEqual([]);
+    });
+
+    it('should sort by the newest event, not by the thread update time', () => {
+      const old = makeThread({ updatedAt: '2026-05-01T00:00:00Z', attention: [item('mention', { latestEventAt: '2026-01-01T00:00:00Z' })] });
+      const fresh = makeThread({ updatedAt: '2026-02-01T00:00:00Z', attention: [item('mention', { latestEventAt: '2026-03-01T00:00:00Z' })] });
+
+      expect(select([old, fresh], { nav: { kind: 'attention' } })).toEqual([`${fresh.id}:mention`, `${old.id}:mention`]);
+    });
+
+    it('should filter Unread by the item, not by the thread', () => {
+      const readItem = makeThread({ unread: true, attention: [item('mention', { unread: false })] });
+      const unreadItem = makeThread({ unread: false, attention: [item('mention', { unread: true })] });
+
+      expect(select([readItem, unreadItem], { nav: { kind: 'attention' }, unreadOnly: true })).toEqual([`${unreadItem.id}:mention`]);
+    });
+  });
+
+  it('should include Done threads in Bookmarked, one item per thread', () => {
+    const done = makeThread({ bookmarked: true, isDone: true });
+    const open = makeThread({ bookmarked: true, attention: [item('mention'), item('assign')] });
+    const other = makeThread();
+
+    expect(select([done, open, other], { nav: { kind: 'bookmarked' } })).toEqual([done.id, open.id]);
+  });
+
+  describe('repo views', () => {
+    it('should list every non-Done thread whose home is the repo', () => {
+      const inRepo = makeThread();
+      const withEvent = makeThread({ attention: [item('mention')], updatedAt: '2026-01-02T00:00:00Z' });
+      const otherRepo = makeThread({ repoFullName: 'acme/api', repoName: 'api' });
+      const done = makeThread({ isDone: true });
+
+      expect(select([inRepo, withEvent, otherRepo, done], { nav: { kind: 'repo', repo: 'acme/web' } })).toEqual([withEvent.id, inRepo.id]);
+    });
+
+    it('should leave out threads lifted to Need attention, Your PRs, and Your issues', () => {
+      const approval = makeThread({ attention: [item('approval-requested')] });
+      const authoredPr = makeThread({ subjectType: 'PullRequest', isAuthor: true });
+      const authoredIssue = makeThread({ isAuthor: true });
+
+      expect(select([approval, authoredPr, authoredIssue], { nav: { kind: 'repo', repo: 'acme/web' } })).toEqual([]);
+    });
+  });
+
+  describe('authored views', () => {
+    const pr = (overrides: Partial<Thread> = {}) => makeThread({ subjectType: 'PullRequest', isAuthor: true, subjectState: 'open', ...overrides });
+    const issue = (overrides: Partial<Thread> = {}) => makeThread({ subjectType: 'Issue', isAuthor: true, subjectState: 'open', ...overrides });
+
+    it('should list authored threads of the subject, read or unread, and nothing else', () => {
+      const unread = pr();
+      const read = pr({ unread: false });
+      const notAuthor = pr({ isAuthor: false });
+      const done = pr({ isDone: true });
+      const lifted = pr({ attention: [item('security-alert')] });
+      const anIssue = issue();
+
+      expect(select([unread, read, notAuthor, done, lifted, anIssue], { nav: { kind: 'authored', subject: 'pr' } })).toEqual([unread.id, read.id]);
+      expect(select([unread, anIssue], { nav: { kind: 'authored', subject: 'issue' } })).toEqual([anIssue.id]);
+    });
+
+    it('should count a thread whose state is not checked yet as Open', () => {
+      const unchecked = pr({ subjectState: null });
+      const merged = pr({ subjectState: 'merged' });
+
+      expect(select([unchecked, merged], { nav: { kind: 'authored', subject: 'pr' }, stateFilter: 'open' })).toEqual([unchecked.id]);
+    });
+
+    it.each<['pr' | 'issue', 'all' | 'open' | 'merged' | 'completed' | 'closed', string[]]>([
+      ['pr', 'all', ['open', 'merged', 'closed']],
+      ['pr', 'open', ['open']],
+      ['pr', 'merged', ['merged']],
+      ['pr', 'closed', ['closed']],
+      ['issue', 'all', ['open', 'completed', 'notPlanned', 'duplicate', 'noReason']],
+      ['issue', 'open', ['open']],
+      ['issue', 'completed', ['completed']],
+      ['issue', 'closed', ['notPlanned', 'duplicate', 'noReason']],
+    ])('should filter %s threads by %s', (subject, stateFilter, expected) => {
+      const byName: Record<string, Thread> =
+        subject === 'pr'
+          ? { open: pr(), merged: pr({ subjectState: 'merged' }), closed: pr({ subjectState: 'closed' }) }
+          : {
+              open: issue(),
+              completed: issue({ subjectState: 'closed', closeReason: 'completed' }),
+              notPlanned: issue({ subjectState: 'closed', closeReason: 'not-planned' }),
+              duplicate: issue({ subjectState: 'closed', closeReason: 'duplicate' }),
+              noReason: issue({ subjectState: 'closed', closeReason: null }),
+            };
+
+      const keys = select(Object.values(byName), { nav: { kind: 'authored', subject }, stateFilter });
+
+      expect([...keys].sort()).toEqual(expected.map((name) => byName[name].id).sort());
+    });
+  });
+
+  it('should keep only unread threads when unreadOnly is set', () => {
+    const unread = makeThread();
+    const read = makeThread({ unread: false });
+
+    expect(select([unread, read], { nav: { kind: 'repo', repo: 'acme/web' }, unreadOnly: true })).toEqual([unread.id]);
+  });
+
+  it('should match every query term against the title ignoring case', () => {
+    const both = makeThread({ title: 'Fix the Login BUG' });
+    const one = makeThread({ title: 'Fix the layout' });
+
+    expect(select([both, one], { nav: { kind: 'repo', repo: 'acme/web' }, query: '  bug   FIX ' })).toEqual([both.id]);
+    const matching = makeThread({ title: 'Fix a', attention: [item('mention')] });
+    const other = makeThread({ title: 'Other', attention: [item('mention')] });
+    expect(select([matching, other], { nav: { kind: 'attention' }, query: 'fix' })).toEqual([`${matching.id}:mention`]);
+  });
+
+  it('should search every non-Done thread once when scope is all, ignoring nav', () => {
+    const inView = makeThread({ title: 'fix a' });
+    const elsewhere = makeThread({ title: 'fix b', orgLogin: 'beta', repoFullName: 'beta/x' });
+    const attentionOnly = makeThread({ title: 'fix c', orgLogin: 'gamma', attention: [item('approval-requested'), item('mention')] });
+    const done = makeThread({ title: 'fix d', isDone: true });
+    const options = { query: 'fix', scope: 'all' as const };
+
+    expect(select([inView, elsewhere, attentionOnly, done], { ...options, nav: { kind: 'attention' } })).toEqual([inView.id, elsewhere.id, attentionOnly.id]);
+    expect(select([inView, elsewhere, attentionOnly, done], { ...options, nav: { kind: 'inbox' } })).toEqual([inView.id, elsewhere.id, attentionOnly.id]);
+  });
+
+  it('should ignore scope all when the query is empty', () => {
+    expect(select([makeThread()], { nav: { kind: 'attention' }, scope: 'all', query: ' ' })).toEqual([]);
+  });
+
+  it('should sort threads by updatedAt descending without mutating the input', () => {
+    const old = makeThread({ updatedAt: '2026-01-01T00:00:00Z' });
+    const newest = makeThread({ updatedAt: '2026-03-01T00:00:00Z' });
+    const mid = makeThread({ updatedAt: '2026-02-01T00:00:00Z' });
+    const input = [old, newest, mid];
+
+    expect(select(input, { nav: { kind: 'repo', repo: 'acme/web' } })).toEqual([newest.id, mid.id, old.id]);
+    expect(input).toEqual([old, newest, mid]);
+  });
+
+  it('should select 1,000 threads with a median under 4 ms', () => {
+    const threads = Array.from({ length: 1000 }, (_, index) =>
+      makeThread({
+        title: `Thread number ${index} about the login flow`,
+        repoFullName: `acme/repo-${index % 10}`,
+        updatedAt: new Date(Date.UTC(2026, 0, 1) + index * 60_000).toISOString(),
+        unread: index % 2 === 0,
+      })
+    );
+    const durations: number[] = [];
+    for (let run = 0; run < 100; run += 1) {
+      const start = performance.now();
+      selectItems(threads, { nav: { kind: 'repo', repo: 'acme/web' }, unreadOnly: true, stateFilter: 'open', query: 'login FLOW', scope: 'view' });
+      durations.push(performance.now() - start);
+    }
+    durations.sort((a, b) => a - b);
+
+    expect(durations[50]).toBeLessThan(4);
+  });
+});
+
+describe('list item keys', () => {
+  it('should build and parse thread keys and attention item keys', () => {
+    expect(itemKey('12', null)).toBe('12');
+    expect(itemKey('12', 'team-mention')).toBe('12:team-mention');
+    expect(parseItemKey('12')).toEqual({ threadId: '12', category: null });
+    expect(parseItemKey('12:team-mention')).toEqual({ threadId: '12', category: 'team-mention' });
+  });
+
+  it('should fail on an unknown category', () => {
+    expect(() => parseItemKey('12:nope')).toThrow();
+  });
+
+  it('should resolve a key to its thread and attention item, or null once either is gone', () => {
+    const thread = makeThread({ attention: [item('mention')] });
+
+    expect(resolveItem([thread], thread.id)?.attention).toBeNull();
+    expect(resolveItem([thread], `${thread.id}:mention`)?.attention?.category).toBe('mention');
+    expect(resolveItem([thread], `${thread.id}:assign`)).toBeNull();
+    expect(resolveItem([], thread.id)).toBeNull();
+  });
+});
+
+describe('showsRepoName', () => {
+  const cases: [string, NavKey, 'view' | 'all', string, boolean][] = [
+    ['attention', { kind: 'attention' }, 'view', '', true],
+    ['bookmarked', { kind: 'bookmarked' }, 'view', '', true],
+    ['repo', { kind: 'repo', repo: 'acme/web' }, 'view', '', false],
+    ['authored', { kind: 'authored', subject: 'pr' }, 'view', '', true],
+    ['Inbox', { kind: 'inbox' }, 'view', '', true],
+    ['a repo with an all-scope query', { kind: 'repo', repo: 'acme/web' }, 'all', 'fix', true],
+    ['a repo with an all-scope blank query', { kind: 'repo', repo: 'acme/web' }, 'all', '  ', false],
+  ];
+
+  it.each(cases)('should return the expected value for %s', (_label, nav, scope, query, expected) => {
+    expect(showsRepoName(nav, scope, query)).toBe(expected);
+  });
+});
+
+describe('listNoun', () => {
+  const cases: [string, NavKey, 'view' | 'all', string, 'item' | 'thread'][] = [
+    ['Need attention', { kind: 'attention' }, 'view', '', 'item'],
+    ['an attention category', { kind: 'attention', category: 'mention' }, 'view', '', 'item'],
+    ['a search within Need attention', { kind: 'attention' }, 'view', 'fix', 'item'],
+    ['a search of all repositories from Need attention', { kind: 'attention' }, 'all', 'fix', 'thread'],
+    ['Bookmarked', { kind: 'bookmarked' }, 'view', '', 'thread'],
+    ['Your PRs', { kind: 'authored', subject: 'pr' }, 'view', '', 'thread'],
+    ['a repo', { kind: 'repo', repo: 'acme/web' }, 'view', '', 'thread'],
+    ['Inbox', { kind: 'inbox' }, 'view', '', 'item'],
+    ['a search of all repositories from Inbox', { kind: 'inbox' }, 'all', 'fix', 'thread'],
+  ];
+
+  it.each(cases)('should name entries for %s', (_label, nav, scope, query, expected) => {
+    expect(listNoun(nav, scope, query)).toBe(expected);
+  });
+});

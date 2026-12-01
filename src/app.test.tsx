@@ -1,0 +1,270 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from './app';
+import { makeThread } from './components/conversation/conversation-fixtures';
+import type { AlertRule } from './ipc/bindings/AlertRule';
+import type { LaunchState } from './ipc/bindings/LaunchState';
+import type { Session } from './ipc/bindings/Session';
+import { useInboxStore } from './store/inbox-store';
+import type { ColorMode } from './ipc/bindings/ColorMode';
+import { usePreferencesStore } from './store/preferences-store';
+import { useSessionStore } from './store/session-store';
+import { useViewStore } from './store/view-store';
+import { emitMockEvent, installTauriMocks } from './test/tauri-mocks';
+
+const signedOut: Session = { status: 'signedOut', account: null, authMethod: null, tokenExpiresAt: null, mockMode: true };
+const account = { id: 1, login: 'octocat', avatarUrl: 'https://example.test/a.png' };
+const signedIn: Session = { ...signedOut, status: 'signedIn', account, authMethod: 'pat' };
+const inbox = { threads: [], sync: { state: 'idle' as const, lastUpdatedAt: null } };
+const ready = (): LaunchState => 'ready';
+const alertRules: AlertRule[] = [
+  { scope: 'group', key: 'need-attention', enabled: true },
+  { scope: 'group', key: 'your-prs', enabled: false },
+  { scope: 'group', key: 'your-issues', enabled: false },
+  { scope: 'group', key: 'bookmarked', enabled: false },
+  { scope: 'group', key: 'viewer', enabled: false },
+  { scope: 'group', key: 'organizations', enabled: false },
+  { scope: 'group', key: 'people', enabled: false },
+  { scope: 'category', key: 'mention', enabled: true },
+];
+
+describe('App', () => {
+  beforeEach(() => {
+    useSessionStore.setState({ session: null });
+    useInboxStore.setState({ loaded: false });
+    usePreferencesStore.setState({ singleKeyShortcuts: false, colorMode: 'auto' });
+    useViewStore.setState({ screen: 'inbox', settingsSection: 'general' });
+  });
+
+  it('should show only the out-of-date screen and never read the session when the data file is newer', async () => {
+    const getSession = vi.fn(() => signedOut);
+    installTauriMocks({ get_launch_state: () => 'outOfDate', get_session: getSession });
+
+    render(<App />);
+
+    expect(await screen.findByRole('button', { name: 'Get the latest version' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sign in with GitHub' })).not.toBeInTheDocument();
+    expect(getSession).not.toHaveBeenCalled();
+  });
+
+  it('should show the GitHub sign-in when signed out', async () => {
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedOut });
+
+    render(<App />);
+
+    expect(await screen.findByRole('button', { name: 'Sign in with GitHub' })).toBeInTheDocument();
+  });
+
+  it('should report the first screen once the sign-in screen shows', async () => {
+    const firstScreenRendered = vi.fn();
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedOut, first_screen_rendered: firstScreenRendered });
+
+    render(<App />);
+
+    await screen.findByRole('button', { name: 'Sign in with GitHub' });
+    await waitFor(() => expect(firstScreenRendered).toHaveBeenCalled());
+  });
+
+  it('should report the first screen only after the inbox has loaded when signed in', async () => {
+    let finishInbox!: (value: typeof inbox) => void;
+    const firstScreenRendered = vi.fn();
+    installTauriMocks({
+      get_launch_state: ready,
+      get_session: () => signedIn,
+      get_inbox: () => new Promise((resolve) => (finishInbox = resolve)),
+      first_screen_rendered: firstScreenRendered,
+    });
+
+    render(<App />);
+
+    await screen.findByRole('navigation', { name: 'Inbox navigation' });
+    expect(firstScreenRendered).not.toHaveBeenCalled();
+    finishInbox(inbox);
+    await waitFor(() => expect(firstScreenRendered).toHaveBeenCalled());
+  });
+
+  it('should show the GitHub sign-in when the session cannot be read at launch', async () => {
+    installTauriMocks({
+      get_launch_state: ready,
+      get_session: () => {
+        throw new Error('boom');
+      },
+    });
+
+    render(<App />);
+
+    expect(await screen.findByRole('button', { name: 'Sign in with GitHub' })).toBeInTheDocument();
+  });
+
+  it('should show the main view after a successful sign-in', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedOut, sign_in: () => signedIn, get_inbox: () => inbox });
+    render(<App />);
+
+    await user.click(await screen.findByRole('button', { name: 'Use a personal access token' }));
+    await user.type(await screen.findByLabelText('Personal access token'), 'ghp_mock');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await screen.findByRole('navigation', { name: 'Inbox navigation' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Personal access token')).not.toBeInTheDocument();
+  });
+
+  it('should return to the GitHub sign-in with a banner when the token is revoked', async () => {
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox });
+    render(<App />);
+    await screen.findByRole('navigation', { name: 'Inbox navigation' });
+
+    await emitMockEvent('session-changed', { ...signedOut, status: 'tokenInvalid' });
+
+    expect(await screen.findByText(/Your sign-in stopped working/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeInTheDocument();
+  });
+
+  it('should open the token form in Settings from the no-expiration banner and return focus on Back', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox });
+    render(<App />);
+
+    const trigger = (await screen.findAllByRole('button', { name: 'Replace token' }))[0];
+    await user.click(trigger);
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toHaveFocus();
+    expect(screen.getByRole('heading', { level: 2, name: 'Replace token' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Personal access token')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Back to inbox' }));
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('should open the token form from an OAuth organization restriction and hide it on a later ordinary Settings visit', async () => {
+    const user = userEvent.setup();
+    const thread = makeThread();
+    installTauriMocks({
+      get_launch_state: ready,
+      get_session: () => ({ ...signedIn, authMethod: 'oauth' }),
+      get_inbox: () => ({ ...inbox, threads: [thread] }),
+      get_cached_conversation: () => null,
+      fetch_conversation: () => Promise.reject({ kind: 'restricted', org: 'acme' }),
+    });
+    render(<App />);
+    await screen.findByRole('navigation', { name: 'Inbox navigation' });
+    useViewStore.getState().setOpenId(thread.id);
+
+    await user.click((await screen.findAllByRole('button', { name: 'Use a token' }))[0]);
+    expect(await screen.findByRole('heading', { level: 2, name: 'Replace token' })).toBeInTheDocument();
+    expect(await screen.findByLabelText('Personal access token')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Back to inbox' }));
+    await user.click(await screen.findByRole('button', { name: 'octocat' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Personal access token')).not.toBeInTheDocument();
+  });
+
+  it('should clear an unsubmitted token after leaving Settings', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox });
+    render(<App />);
+
+    await user.click(await screen.findByRole('button', { name: 'octocat' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Replace token' }));
+    await user.type(await screen.findByLabelText('Personal access token'), 'ghp_mock');
+    await user.click(screen.getByRole('button', { name: 'Back to inbox' }));
+    await waitFor(() => expect(screen.queryByLabelText('Personal access token', { selector: 'input' })).not.toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'octocat' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Replace token' }));
+
+    expect(await screen.findByLabelText('Personal access token')).toHaveValue('');
+  });
+
+  it('should open the shortcuts dialog from the account menu and with ?', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox });
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'octocat' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Keyboard shortcuts' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    usePreferencesStore.setState({ singleKeyShortcuts: true });
+    await user.keyboard('?');
+
+    expect(await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
+  });
+
+  it.each<{ stored: ColorMode; initial: string; option: string; colorMode: string; darkTheme: string }>([
+    { stored: 'auto', initial: 'auto', option: 'Dark', colorMode: 'dark', darkTheme: 'dark' },
+    { stored: 'auto', initial: 'auto', option: 'Dark dimmed', colorMode: 'dark', darkTheme: 'dark_dimmed' },
+    { stored: 'dark_dimmed', initial: 'dark', option: 'System', colorMode: 'auto', darkTheme: 'dark' },
+  ])('should set the html color mode to $colorMode and the dark theme to $darkTheme when $option is chosen over $stored', async ({ stored, initial, option, colorMode, darkTheme }) => {
+    const user = userEvent.setup();
+    usePreferencesStore.setState({ colorMode: stored });
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox, get_alert_rules: () => alertRules });
+    render(<App />);
+    expect(document.documentElement.dataset.colorMode).toBe(initial);
+
+    await user.click(await screen.findByRole('button', { name: 'octocat' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Theme' }), option);
+
+    expect(document.documentElement.dataset.colorMode).toBe(colorMode);
+    expect(document.documentElement.dataset.darkTheme).toBe(darkTheme);
+  });
+
+  it('should open the Settings page from the account menu and return focus to the account menu trigger on Back to inbox', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox, get_alert_rules: () => alertRules });
+    render(<App />);
+
+    await user.click(await screen.findByRole('button', { name: 'octocat' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toHaveFocus();
+    expect(screen.queryByRole('navigation', { name: 'Inbox navigation' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Back to inbox' }));
+
+    await waitFor(() => expect(screen.queryByRole('heading', { level: 1, name: 'Settings', hidden: true })).not.toBeInTheDocument());
+    expect(screen.getByRole('navigation', { name: 'Inbox navigation' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'octocat' })).toHaveFocus();
+  });
+
+  it('should open Settings from the shortcuts banner and return focus to the account menu trigger on close', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox, get_alert_rules: () => alertRules });
+    render(<App />);
+
+    await user.click(await screen.findByRole('button', { name: 'octocat' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Keyboard shortcuts' }));
+    await user.click((await screen.findAllByRole('button', { name: 'Go to Settings' }))[0]);
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Back to inbox' }));
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'octocat' })).toHaveFocus());
+  });
+
+  it('should open General after leaving Desktop alerts and reopening Settings from the account menu', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox, get_alert_rules: () => alertRules });
+    render(<App />);
+
+    await user.click(await screen.findByRole('button', { name: 'octocat' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
+    await user.click(await screen.findByRole('button', { name: 'Desktop alerts' }));
+    await user.click(screen.getByRole('button', { name: 'Priority' }));
+    expect(await screen.findByRole('heading', { level: 2, name: 'Desktop alerts: Priority' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Back to inbox' }));
+    await user.click(await screen.findByRole('button', { name: 'octocat' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'General' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'General' })).toHaveAttribute('aria-current', 'page');
+  });
+});

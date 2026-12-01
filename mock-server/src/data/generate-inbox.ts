@@ -1,0 +1,1265 @@
+import type { components } from '@octokit/openapi-types';
+import { mockAvatarUrl } from './avatar';
+import { escapeHtml, paragraphHtml } from './markdown';
+import { discussionPost, issuePost, pullRequestPost } from './posts';
+import { createRandom, type Random, type WeightedEntry } from './random';
+
+type ThreadSchema = components['schemas']['thread'];
+type Repository = components['schemas']['minimal-repository'];
+type SimpleUser = components['schemas']['simple-user'];
+
+export const subjectTypes = ['Issue', 'PullRequest', 'Discussion', 'Release', 'Commit', 'CheckSuite', 'WorkflowRun', 'RepositoryVulnerabilityAlert', 'RepositoryDependabotAlertsThread', 'RepositoryInvitation', 'Other'] as const;
+
+export type SubjectType = (typeof subjectTypes)[number];
+
+export type MockNotification = Omit<ThreadSchema, 'subject'> & {
+  subject: Omit<ThreadSchema['subject'], 'url' | 'latest_comment_url'> & {
+    url: string | null;
+    latest_comment_url: string | null;
+  };
+};
+
+export interface MockUser {
+  id: number;
+  login: string;
+  avatarUrl: string;
+}
+
+export interface MockAuthor {
+  login: string;
+  avatarUrl: string;
+}
+
+export interface MockComment {
+  id: string;
+  author: MockAuthor;
+  createdAt: string;
+  body: string;
+  bodyHtml: string;
+}
+
+export interface MockReviewComment extends MockComment {
+  path: string;
+  diffHunk: string;
+  /** The id of the first comment of the thread this one answers. Every comment of a thread shares its starter's path and diff hunk. */
+  replyTo?: string;
+}
+
+export type MockReviewState = 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED';
+
+export interface MockReview extends MockComment {
+  state: MockReviewState;
+  comments: MockReviewComment[];
+}
+
+export interface MockStateEvent {
+  id: string;
+  event: 'merged' | 'closed' | 'reopened';
+  actor: string | null;
+  /** Set on `closed` events. GitHub sends `COMPLETED` on every pull request's closed event. */
+  stateReason?: MockCloseReason;
+  createdAt: string;
+}
+
+export type MockCloseReason = 'COMPLETED' | 'NOT_PLANNED' | 'DUPLICATE';
+
+/** One state event for `buildTimeline`. `withPrevious` gives it the time and actor of the event before it, as GitHub records a merge's closed event. */
+interface TimelineEvent {
+  event: MockStateEvent['event'];
+  stateReason?: MockCloseReason;
+  withPrevious?: true;
+}
+
+/** A review request naming one user or one team (`org/slug`). */
+export interface MockReviewRequest {
+  id: string;
+  actor: string;
+  reviewer: { kind: 'user'; login: string } | { kind: 'team'; slug: string };
+  createdAt: string;
+}
+
+export interface MockAssignment {
+  id: string;
+  actor: string;
+  assignee: string;
+  createdAt: string;
+}
+
+export type MockTimelineItem = ({ type: 'comment' } & MockComment) | ({ type: 'review' } & MockReview) | ({ type: 'event' } & MockStateEvent) | ({ type: 'review-requested' } & MockReviewRequest) | ({ type: 'assigned' } & MockAssignment);
+
+export type MockIssueStateReason = MockCloseReason | 'REOPENED';
+
+export interface MockDiscussionComment extends MockComment {
+  replies: MockComment[];
+}
+
+export interface MockHeadRef {
+  id: string;
+  name: string;
+  target: { oid: string };
+}
+
+export interface MockIssueConversation {
+  kind: 'issue';
+  title: string;
+  number: number;
+  state: 'OPEN' | 'CLOSED';
+  stateReason: MockIssueStateReason | null;
+  htmlUrl: string;
+  body: string;
+  bodyHtml: string;
+  author: MockAuthor;
+  createdAt: string;
+  timeline: MockTimelineItem[];
+}
+
+export interface MockPullRequestConversation {
+  kind: 'pullRequest';
+  title: string;
+  number: number;
+  state: 'OPEN' | 'CLOSED' | 'MERGED';
+  isDraft: boolean;
+  merged: boolean;
+  htmlUrl: string;
+  body: string;
+  bodyHtml: string;
+  author: MockAuthor;
+  createdAt: string;
+  headRefName: string;
+  headRefOid: string;
+  headRef: MockHeadRef | null;
+  headRepository: { nameWithOwner: string; defaultBranchRef: { name: string } };
+  timeline: MockTimelineItem[];
+}
+
+export interface MockDiscussionConversation {
+  kind: 'discussion';
+  title: string;
+  number: number;
+  closed: boolean;
+  htmlUrl: string;
+  body: string;
+  bodyHtml: string;
+  author: MockAuthor;
+  createdAt: string;
+  updatedAt: string;
+  comments: MockDiscussionComment[];
+}
+
+export interface MockCommitConversation {
+  kind: 'commit';
+  title: string;
+  oid: string;
+  htmlUrl: string;
+  messageHeadline: string;
+  messageBody: string;
+  messageBodyHtml: string;
+  author: MockAuthor;
+  committedDate: string;
+  comments: MockComment[];
+}
+
+export interface MockReleaseConversation {
+  kind: 'release';
+  title: string;
+  id: number;
+  name: string;
+  tagName: string;
+  htmlUrl: string;
+  bodyHtml: string;
+  author: MockAuthor;
+  publishedAt: string;
+  draft: boolean;
+  prerelease: boolean;
+}
+
+export interface MockNoConversation {
+  kind: 'none';
+  title: string;
+}
+
+export type MockConversation = MockIssueConversation | MockPullRequestConversation | MockDiscussionConversation | MockCommitConversation | MockReleaseConversation | MockNoConversation;
+
+export interface MockThread {
+  notification: MockNotification;
+  conversation: MockConversation;
+  latestCommentBody: string | null;
+}
+
+export interface MockInbox {
+  user: MockUser;
+  teams: string[];
+  repos: Repository[];
+  threads: MockThread[];
+}
+
+export interface GenerateInboxOptions {
+  seed?: number;
+  threadCount?: number;
+  /** Login of the signed-in user. */
+  login: string;
+  /** GitHub user id of the signed-in user. */
+  userId: number;
+  teams?: string[];
+}
+
+type PullRequestOutcome = 'open' | 'draft' | 'closed' | 'merged-live' | 'merged-deleted';
+
+interface ThreadPlan {
+  reason: string;
+  type: SubjectType;
+  outcome?: PullRequestOutcome;
+  reviewState?: MockReviewState;
+  mentionFollowup?: boolean;
+  /** Who the review request names. Every `review_requested` plan names the user unless this says otherwise. */
+  reviewers?: readonly ('user' | 'team')[];
+  /** Closes an issue with this reason. */
+  issueClose?: MockCloseReason;
+  /** The user read the thread after the mention and before a newer plain comment. Needs `mentionFollowup`. */
+  readAfterMention?: boolean;
+  /** Puts the thread in a repository of the signed-in user (`self`) or of another person (`person`). */
+  owner?: 'self' | 'person';
+  /** Two mentions with other comments between them, and a plain comment last. */
+  separatedMentions?: boolean;
+  /** Puts the mention in the middle of a long review of many comment threads, so opening the mention hides the rest. Needs `mentionFollowup`. */
+  mentionInReview?: boolean;
+  /** Also requests the user's review on a mention thread, so one thread holds a mention and a review request. */
+  alsoReviewRequested?: boolean;
+  /** Keeps the thread unread and never read, so every event counts toward Need attention. */
+  neverRead?: boolean;
+  /**
+   * The notification is for the opening of the issue, pull request, or discussion: it is open, the post is its only entry
+   * (holding the mention of a mention plan), it was created at the notification time or seconds before any review request
+   * or assignment, and it was never read.
+   */
+  justOpened?: boolean;
+}
+
+interface Context {
+  r: Random;
+  login: string;
+  teams: readonly string[];
+  repos: Repository[];
+  users: MockAuthor[];
+  numbers: Map<string, number>;
+  releases: Map<string, number>;
+  idCounter: number;
+}
+
+const BASE_TIME_MS = Date.UTC(2026, 10, 16, 12, 0, 0);
+const SECOND_MS = 1000;
+const MINUTE_MS = 60 * SECOND_MS;
+const DAY_MINUTES = 24 * 60;
+const UNREAD_PROBABILITY = 0.6;
+
+const reasonWeights: readonly WeightedEntry<string>[] = [
+  ['subscribed', 0.35],
+  ['mention', 0.15],
+  ['review_requested', 0.15],
+  ['author', 0.1],
+  ['comment', 0.08],
+  ['assign', 0.05],
+  ['state_change', 0.03],
+  ['team_mention', 0.02],
+  ['ci_activity', 0.02],
+  ['security_alert', 0.02],
+  ['approval_requested', 0.02],
+  ['invitation', 0.01],
+];
+
+const typeWeightsByReason: Record<string, readonly WeightedEntry<SubjectType>[]> = {
+  subscribed: [
+    ['Issue', 40],
+    ['PullRequest', 40],
+    ['Release', 8],
+    ['Discussion', 6],
+    ['Commit', 3],
+    ['Other', 3],
+  ],
+  mention: [
+    ['Issue', 40],
+    ['PullRequest', 40],
+    ['Discussion', 12],
+    ['Commit', 4],
+    ['Release', 4],
+  ],
+  team_mention: [
+    ['Issue', 40],
+    ['PullRequest', 40],
+    ['Discussion', 12],
+    ['Commit', 4],
+    ['Release', 4],
+  ],
+  review_requested: [['PullRequest', 1]],
+  author: [
+    ['Issue', 40],
+    ['PullRequest', 50],
+    ['Discussion', 10],
+  ],
+  comment: [
+    ['Issue', 45],
+    ['PullRequest', 45],
+    ['Discussion', 7],
+    ['Commit', 3],
+  ],
+  assign: [
+    ['Issue', 50],
+    ['PullRequest', 50],
+  ],
+  state_change: [
+    ['Issue', 50],
+    ['PullRequest', 50],
+  ],
+  ci_activity: [
+    ['CheckSuite', 1],
+    ['WorkflowRun', 1],
+  ],
+  security_alert: [
+    ['RepositoryVulnerabilityAlert', 1],
+    ['RepositoryDependabotAlertsThread', 1],
+  ],
+  approval_requested: [['WorkflowRun', 1]],
+  invitation: [['RepositoryInvitation', 1]],
+};
+
+const coveragePlans: readonly ThreadPlan[] = [
+  { reason: 'assign', type: 'Issue' },
+  { reason: 'assign', type: 'PullRequest' },
+  { reason: 'review_requested', type: 'PullRequest', reviewState: 'COMMENTED' },
+  { reason: 'author', type: 'PullRequest', outcome: 'open' },
+  { reason: 'author', type: 'Issue' },
+  { reason: 'author', type: 'Discussion' },
+  { reason: 'mention', type: 'Issue' },
+  { reason: 'mention', type: 'PullRequest' },
+  { reason: 'mention', type: 'Discussion' },
+  { reason: 'mention', type: 'Commit' },
+  { reason: 'mention', type: 'Release' },
+  { reason: 'mention', type: 'Issue', mentionFollowup: true },
+  { reason: 'mention', type: 'PullRequest', mentionFollowup: true },
+  { reason: 'mention', type: 'Discussion', mentionFollowup: true },
+  { reason: 'team_mention', type: 'Issue' },
+  { reason: 'team_mention', type: 'PullRequest' },
+  { reason: 'team_mention', type: 'Discussion' },
+  { reason: 'team_mention', type: 'Commit' },
+  { reason: 'team_mention', type: 'Issue', mentionFollowup: true },
+  { reason: 'approval_requested', type: 'WorkflowRun' },
+  { reason: 'security_alert', type: 'RepositoryVulnerabilityAlert' },
+  { reason: 'security_alert', type: 'RepositoryDependabotAlertsThread' },
+  { reason: 'ci_activity', type: 'CheckSuite' },
+  { reason: 'ci_activity', type: 'WorkflowRun' },
+  { reason: 'invitation', type: 'RepositoryInvitation' },
+  { reason: 'subscribed', type: 'Other' },
+  { reason: 'subscribed', type: 'Release' },
+  { reason: 'subscribed', type: 'Commit' },
+  { reason: 'subscribed', type: 'Discussion' },
+  { reason: 'subscribed', type: 'PullRequest', outcome: 'merged-live' },
+  { reason: 'subscribed', type: 'PullRequest', outcome: 'merged-deleted' },
+  { reason: 'subscribed', type: 'PullRequest', outcome: 'draft' },
+  { reason: 'subscribed', type: 'PullRequest', outcome: 'closed' },
+  { reason: 'state_change', type: 'Issue' },
+  { reason: 'comment', type: 'Issue' },
+  { reason: 'review_requested', type: 'PullRequest', reviewers: ['user'], neverRead: true },
+  { reason: 'review_requested', type: 'PullRequest', reviewers: ['team'], neverRead: true },
+  { reason: 'review_requested', type: 'PullRequest', reviewers: ['team', 'user'], neverRead: true },
+  { reason: 'assign', type: 'Issue', neverRead: true },
+  { reason: 'mention', type: 'Issue', mentionFollowup: true, readAfterMention: true },
+  { reason: 'author', type: 'PullRequest', outcome: 'merged-live', neverRead: true },
+  { reason: 'author', type: 'PullRequest', outcome: 'merged-live', owner: 'self' },
+  { reason: 'author', type: 'PullRequest', outcome: 'merged-deleted' },
+  { reason: 'author', type: 'PullRequest', outcome: 'closed', neverRead: true },
+  { reason: 'author', type: 'Issue', issueClose: 'COMPLETED', neverRead: true },
+  { reason: 'author', type: 'Issue', issueClose: 'NOT_PLANNED', neverRead: true },
+  { reason: 'author', type: 'Issue', issueClose: 'DUPLICATE', neverRead: true },
+  { reason: 'author', type: 'PullRequest', outcome: 'open', owner: 'self', neverRead: true },
+  { reason: 'author', type: 'PullRequest', outcome: 'draft', neverRead: true },
+  { reason: 'subscribed', type: 'Issue', owner: 'person' },
+  { reason: 'mention', type: 'PullRequest', owner: 'person', neverRead: true },
+  { reason: 'mention', type: 'PullRequest', mentionFollowup: true, separatedMentions: true, neverRead: true },
+  { reason: 'mention', type: 'PullRequest', alsoReviewRequested: true, neverRead: true },
+  { reason: 'mention', type: 'PullRequest', mentionFollowup: true, mentionInReview: true, neverRead: true },
+  { reason: 'subscribed', type: 'Issue', justOpened: true },
+  { reason: 'subscribed', type: 'PullRequest', justOpened: true },
+  { reason: 'subscribed', type: 'Discussion', justOpened: true },
+  { reason: 'review_requested', type: 'PullRequest', justOpened: true },
+  { reason: 'assign', type: 'Issue', justOpened: true },
+  { reason: 'mention', type: 'Issue', justOpened: true },
+  { reason: 'team_mention', type: 'PullRequest', justOpened: true },
+];
+
+const orgs: readonly { login: string; repos: readonly (readonly [name: string, isPrivate: boolean])[] }[] = [
+  {
+    login: 'mock-org',
+    repos: [
+      ['web-app', false],
+      ['api-server', true],
+      ['design-system', false],
+    ],
+  },
+  {
+    login: 'acme-labs',
+    repos: [
+      ['rocket', false],
+      ['telemetry', true],
+    ],
+  },
+  {
+    login: 'octo-widgets',
+    repos: [
+      ['widget-kit', false],
+      ['docs', false],
+      ['billing', true],
+    ],
+  },
+  {
+    login: 'night-owl-dev',
+    repos: [
+      ['cli-tools', false],
+      ['dotfiles', true],
+    ],
+  },
+];
+
+const otherUserLogins = ['alice-dev', 'bob-codes', 'carol-eng', 'dave-ops', 'erin-ui', 'frank-qa', 'grace-docs', 'henry-sec', 'iris-design', 'jack-infra'];
+
+/** Repositories owned by other people's personal accounts. */
+const peopleRepos: readonly (readonly [login: string, name: string, isPrivate: boolean])[] = [
+  ['alice-dev', 'dotfiles', false],
+  ['bob-codes', 'tiny-http', false],
+];
+
+const genericBodies = [
+  'Thanks for the context, this makes sense now.',
+  'LGTM! Merging once CI is green.',
+  'Can you clarify the expected behaviour here?',
+  'Left some inline comments, nothing blocking.',
+  'Good catch. Fixed in the latest commit.',
+  'I can reproduce this on the latest main.',
+  'Rebased and pushed, please take another look.',
+];
+
+const reviewCommentBodies = ['Could this be a named constant?', 'Nit: this branch can return early.', 'Please add a test for this case.', 'This looks off by one.'];
+
+const reviewReplyBodies = ['Good point, I will change it.', 'That reads better, thanks.', 'I would keep it as is, the other callers rely on it.', 'Agreed, fixed in the next push.'];
+
+const diffHunks = [
+  '@@ -1,2 +1,2 @@\n-const limit = 10;\n+const MAX_LIMIT = 10;\n export { MAX_LIMIT };',
+  '@@ -10,3 +10,4 @@\n function format(value: string) {\n-  return value.trim();\n+  const trimmed = value.trim();\n+  return trimmed.toLowerCase();\n }',
+  '@@ -4,2 +4,3 @@\n export function load(id: string) {\n+  if (!id) return null;\n   return cache.get(id);',
+];
+
+const filePaths = ['src/index.ts', 'src/utils/format.ts', 'README.md', 'src/components/button.tsx'];
+
+const issueTitles = [
+  'Add new feature request',
+  'Fix critical bug in authentication',
+  'Update documentation for API changes',
+  'Improve performance for large datasets',
+  'Add support for TypeScript',
+  'Fix memory leak in worker threads',
+  'Enhancement: Better error handling',
+  'Bug: Login form validation fails',
+  'Feature request: Dark mode support',
+  'Security: Update vulnerable dependencies',
+];
+
+const pullRequestTitles = [
+  'feat: add user authentication system',
+  'fix: resolve memory leak in data processing',
+  'docs: update API documentation',
+  'refactor: improve code organization',
+  'test: add comprehensive unit tests',
+  'chore: update dependencies to latest versions',
+  'style: fix linting issues and formatting',
+  'perf: optimize database queries',
+  'ci: update GitHub Actions workflow',
+  'security: patch known vulnerabilities',
+];
+
+const discussionTitles = ['How should we structure the plugin API?', 'Roadmap for the next quarter', 'Question about deployment best practices', 'Show and tell: what are you building?', 'Proposal: switch to a monorepo layout'];
+
+const commitHeadlines = ['Initial commit', 'Add README.md', 'Update package.json', 'Fix typos in documentation', 'Bump version to 1.2.3', 'Hot fix for production issue', 'Add unit tests for core functions'];
+
+const releasePhrases = ['Major release', 'Bug fixes and improvements', 'Beta release', 'New features', 'Patch release'];
+
+const checkSuiteTitles = ['CI workflow run failed for main', 'Lint workflow run failed for a pull request', 'Tests workflow run cancelled'];
+
+function toIso(ms: number): string {
+  return `${new Date(ms).toISOString().slice(0, 19)}Z`;
+}
+
+function hex40(r: Random): string {
+  let value = '';
+  for (let i = 0; i < 40; i += 1) {
+    value += r.int(0, 15).toString(16);
+  }
+  return value;
+}
+
+function nextId(ctx: Context, prefix: string): string {
+  ctx.idCounter += 1;
+  return `${prefix}_kwDO${String(ctx.idCounter).padStart(6, '0')}`;
+}
+
+function ascendingTimes(r: Random, count: number, endMs: number): number[] {
+  const times: number[] = [];
+  let current = endMs;
+  for (let i = 0; i < count; i += 1) {
+    times.unshift(current);
+    current -= r.int(10, 1500) * MINUTE_MS;
+  }
+  return times;
+}
+
+/** `count` times ending at `endMs`, each 2 to 30 seconds after the one before. */
+function secondsApart(r: Random, count: number, endMs: number): number[] {
+  const times: number[] = [];
+  let current = endMs;
+  for (let i = 0; i < count; i += 1) {
+    times.unshift(current);
+    current -= r.int(2, 30) * SECOND_MS;
+  }
+  return times;
+}
+
+function buildUser(login: string, id: number): MockAuthor & { id: number } {
+  return { id, login, avatarUrl: mockAvatarUrl(login) };
+}
+
+function buildSimpleUser(login: string, id: number, type: 'User' | 'Organization'): SimpleUser {
+  const api = `https://api.github.com/users/${login}`;
+  return {
+    login,
+    id,
+    node_id: `U_kgDO${id}`,
+    avatar_url: mockAvatarUrl(login),
+    gravatar_id: '',
+    url: api,
+    html_url: `https://github.com/${login}`,
+    followers_url: `${api}/followers`,
+    following_url: `${api}/following{/other_user}`,
+    gists_url: `${api}/gists{/gist_id}`,
+    starred_url: `${api}/starred{/owner}{/repo}`,
+    subscriptions_url: `${api}/subscriptions`,
+    organizations_url: `${api}/orgs`,
+    repos_url: `${api}/repos`,
+    events_url: `${api}/events{/privacy}`,
+    received_events_url: `${api}/received_events`,
+    type,
+    site_admin: false,
+  };
+}
+
+function buildRepository(owner: SimpleUser, name: string, id: number, isPrivate: boolean): Repository {
+  const fullName = `${owner.login}/${name}`;
+  const api = `https://api.github.com/repos/${fullName}`;
+  return {
+    id,
+    node_id: `R_kgDO${id}`,
+    name,
+    full_name: fullName,
+    owner,
+    private: isPrivate,
+    html_url: `https://github.com/${fullName}`,
+    description: null,
+    fork: false,
+    url: api,
+    archive_url: `${api}/{archive_format}{/ref}`,
+    assignees_url: `${api}/assignees{/user}`,
+    blobs_url: `${api}/git/blobs{/sha}`,
+    branches_url: `${api}/branches{/branch}`,
+    collaborators_url: `${api}/collaborators{/collaborator}`,
+    comments_url: `${api}/comments{/number}`,
+    commits_url: `${api}/commits{/sha}`,
+    compare_url: `${api}/compare/{base}...{head}`,
+    contents_url: `${api}/contents/{+path}`,
+    contributors_url: `${api}/contributors`,
+    deployments_url: `${api}/deployments`,
+    downloads_url: `${api}/downloads`,
+    events_url: `${api}/events`,
+    forks_url: `${api}/forks`,
+    git_commits_url: `${api}/git/commits{/sha}`,
+    git_refs_url: `${api}/git/refs{/sha}`,
+    git_tags_url: `${api}/git/tags{/sha}`,
+    issue_comment_url: `${api}/issues/comments{/number}`,
+    issue_events_url: `${api}/issues/events{/number}`,
+    issues_url: `${api}/issues{/number}`,
+    keys_url: `${api}/keys{/key_id}`,
+    labels_url: `${api}/labels{/name}`,
+    languages_url: `${api}/languages`,
+    merges_url: `${api}/merges`,
+    milestones_url: `${api}/milestones{/number}`,
+    notifications_url: `${api}/notifications{?since,all,participating}`,
+    pulls_url: `${api}/pulls{/number}`,
+    releases_url: `${api}/releases{/id}`,
+    stargazers_url: `${api}/stargazers`,
+    statuses_url: `${api}/statuses/{sha}`,
+    subscribers_url: `${api}/subscribers`,
+    subscription_url: `${api}/subscription`,
+    tags_url: `${api}/tags`,
+    teams_url: `${api}/teams`,
+    trees_url: `${api}/git/trees{/sha}`,
+    hooks_url: `${api}/hooks`,
+    default_branch: 'main',
+  };
+}
+
+/** Repositories owned by the signed-in user's own account, so the inbox also holds threads outside any organization. */
+const personalRepos: readonly (readonly [name: string, isPrivate: boolean])[] = [
+  ['notes', true],
+  ['side-project', false],
+];
+
+function buildRepositories(r: Random, login: string): Repository[] {
+  const repos: Repository[] = [];
+  orgs.forEach((org) => {
+    const owner = buildSimpleUser(org.login, r.int(10_000_000, 99_999_999), 'Organization');
+    org.repos.forEach(([name, isPrivate]) => {
+      repos.push(buildRepository(owner, name, r.int(100_000_000, 999_999_999), isPrivate));
+    });
+  });
+  const self = buildSimpleUser(login, r.int(10_000_000, 99_999_999), 'User');
+  personalRepos.forEach(([name, isPrivate]) => {
+    repos.push(buildRepository(self, name, r.int(100_000_000, 999_999_999), isPrivate));
+  });
+  peopleRepos.forEach(([owner, name, isPrivate]) => {
+    repos.push(buildRepository(buildSimpleUser(owner, r.int(10_000_000, 99_999_999), 'User'), name, r.int(100_000_000, 999_999_999), isPrivate));
+  });
+  return repos;
+}
+
+function apiUrl(repo: Repository): string {
+  return `https://api.github.com/repos/${repo.full_name}`;
+}
+
+function nextNumber(ctx: Context, repo: Repository): number {
+  const current = ctx.numbers.get(repo.full_name) ?? ctx.r.int(1, 40);
+  const next = current + ctx.r.int(1, 5);
+  ctx.numbers.set(repo.full_name, next);
+  return next;
+}
+
+function toAuthor(user: MockAuthor): MockAuthor {
+  return { login: user.login, avatarUrl: user.avatarUrl };
+}
+
+function pickOther(ctx: Context): MockAuthor {
+  return toAuthor(ctx.r.pick(ctx.users));
+}
+
+function selfAuthor(ctx: Context): MockAuthor {
+  return { login: ctx.login, avatarUrl: mockAvatarUrl(ctx.login) };
+}
+
+function isMention(plan: ThreadPlan): boolean {
+  return plan.reason === 'mention' || plan.reason === 'team_mention';
+}
+
+function mentionText(ctx: Context, plan: ThreadPlan): string | null {
+  const { r } = ctx;
+  if (plan.reason === 'mention') {
+    return r.pick([
+      `Hey @${ctx.login}, could you take a look at this?`,
+      `@${ctx.login} I think this is in your area, thoughts?`,
+      `Pinging @${ctx.login} for review.`,
+      `@${ctx.login} does this match what you had in mind?`,
+      `/cc @${ctx.login} you dealt with something similar before.`,
+    ]);
+  }
+  if (plan.reason === 'team_mention') {
+    const handle = `@${r.pick(ctx.teams)}`;
+    return r.pick([`${handle} can someone verify this approach?`, `Reaching out to ${handle} for an opinion here.`, `${handle} please review the security implications.`]);
+  }
+  return null;
+}
+
+const SEPARATED_MENTION_COMMENTS = 5;
+
+function minimumCommentCount(plan: ThreadPlan): number {
+  if (!isMention(plan)) {
+    return 0;
+  }
+  if (plan.separatedMentions) {
+    return SEPARATED_MENTION_COMMENTS;
+  }
+  return plan.mentionFollowup ? 2 : 1;
+}
+
+function mentionIndex(plan: ThreadPlan, count: number): number {
+  return count - (plan.mentionFollowup ? 2 : 1);
+}
+
+function fillBodies(ctx: Context, plan: ThreadPlan, count: number, mentionAt: number | null): string[] {
+  const bodies = Array.from({ length: count }, () => ctx.r.pick(genericBodies));
+  const mention = mentionText(ctx, plan);
+  if (mentionAt !== null && mention !== null) {
+    bodies[mentionAt] = mention;
+  }
+  if (plan.separatedMentions) {
+    bodies[0] = mentionText(ctx, plan) ?? bodies[0];
+  }
+  return bodies;
+}
+
+/** Whether the plan's mention goes in a comment. A just-opened plan has no comments, so its mention goes in the post. */
+function mentionsInComments(plan: ThreadPlan): boolean {
+  return isMention(plan) && !plan.justOpened;
+}
+
+/** The post's mention, for a just-opened mention plan. */
+function postMention(ctx: Context, plan: ThreadPlan): string | null {
+  return plan.justOpened ? mentionText(ctx, plan) : null;
+}
+
+function commentCount(ctx: Context, plan: ThreadPlan): number {
+  if (plan.justOpened) {
+    return 0;
+  }
+  if (plan.separatedMentions) {
+    return SEPARATED_MENTION_COMMENTS;
+  }
+  if (plan.reviewState !== undefined) {
+    return Math.max(2, minimumCommentCount(plan));
+  }
+  const minimum = minimumCommentCount(plan);
+  if (minimum === 0 && ctx.r.chance(0.15)) {
+    return 0;
+  }
+  return Math.max(minimum, ctx.r.int(1, 4));
+}
+
+const LONG_REVIEW_COMMENTS = 9;
+
+/**
+ * A review's inline comments as threads: each starts with the reviewer's comment, and other participants may reply to it
+ * (same path and hunk, `replyTo` the starter). `mention` replaces the body of the comment in the middle, so a long review hides comments on both sides of it.
+ */
+function buildReviewComments(ctx: Context, reviewer: MockAuthor, createdAtMs: number, count: number, mention: string | null): MockReviewComment[] {
+  const { r } = ctx;
+  const mentionAt = mention === null ? -1 : Math.floor(count / 2);
+  const comments: MockReviewComment[] = [];
+  const add = (author: MockAuthor, bodies: readonly string[], thread: Pick<MockReviewComment, 'path' | 'diffHunk' | 'replyTo'>) => {
+    const body = comments.length === mentionAt && mention !== null ? mention : r.pick(bodies);
+    // A second apart, so the comments of a review keep their order.
+    comments.push({ ...buildComment(ctx, body, createdAtMs + comments.length * 1000, author), ...thread });
+  };
+  while (comments.length < count) {
+    const path = r.pick(filePaths);
+    const diffHunk = r.pick(diffHunks);
+    add(reviewer, reviewCommentBodies, { path, diffHunk });
+    const starter = comments[comments.length - 1];
+    const replies = Math.min(r.int(0, 2), count - comments.length);
+    for (let reply = 0; reply < replies; reply += 1) {
+      add(pickOther(ctx), reviewReplyBodies, { path, diffHunk, replyTo: starter.id });
+    }
+  }
+  return comments;
+}
+
+function buildComment(ctx: Context, body: string, createdAtMs: number, author: MockAuthor): MockComment {
+  return { id: nextId(ctx, 'IC'), author, createdAt: toIso(createdAtMs), body, bodyHtml: paragraphHtml(body) };
+}
+
+interface Timeline {
+  items: MockTimelineItem[];
+  createdAtMs: number;
+  lastCommentBody: string | null;
+}
+
+type AttentionEvent = { type: 'review-requested'; reviewer: MockReviewRequest['reviewer'] } | { type: 'assigned' };
+
+/** The review requests and assignments a plan's reason implies. */
+function attentionEvents(ctx: Context, plan: ThreadPlan): AttentionEvent[] {
+  if (plan.reason === 'assign') {
+    return [{ type: 'assigned' }];
+  }
+  if (plan.alsoReviewRequested) {
+    return [{ type: 'review-requested', reviewer: { kind: 'user', login: ctx.login } }];
+  }
+  if (plan.reason !== 'review_requested') {
+    return [];
+  }
+  return (plan.reviewers ?? ['user']).map((reviewer) =>
+    reviewer === 'user' || ctx.teams.length === 0 ? { type: 'review-requested', reviewer: { kind: 'user', login: ctx.login } } : { type: 'review-requested', reviewer: { kind: 'team', slug: ctx.teams[0] } }
+  );
+}
+
+/** Comments, then the plan's review requests or assignments, then state events, all in time order and ending at `updatedMs`. */
+function buildTimeline(ctx: Context, plan: ThreadPlan, updatedMs: number, allowReviews: boolean, events: readonly TimelineEvent[]): Timeline {
+  const { r } = ctx;
+  const count = commentCount(ctx, plan);
+  const kinds: ('comment' | 'review')[] = Array.from({ length: count }, () => (allowReviews && r.chance(0.3) ? 'review' : 'comment'));
+  if (count > 0) {
+    kinds[count - 1] = 'comment';
+  }
+  if (plan.separatedMentions) {
+    kinds[0] = 'comment';
+  }
+  if (isMention(plan) && plan.mentionFollowup) {
+    kinds[count - 2] = plan.mentionInReview && allowReviews ? 'review' : 'comment';
+  }
+  if (plan.reviewState !== undefined && allowReviews) {
+    kinds[0] = 'review';
+  }
+  const mentionAt = mentionsInComments(plan) ? mentionIndex(plan, count) : null;
+  const bodies = fillBodies(ctx, plan, count, mentionAt);
+  const extras = attentionEvents(ctx, plan);
+  const total = count + extras.length + events.filter((spec) => spec.withPrevious === undefined).length;
+  // A just-opened thread gets one more time than it has items: the first is the opening, and the events follow within seconds.
+  const opening = plan.justOpened ? secondsApart(r, total + 1, updatedMs) : null;
+  const times = opening === null ? ascendingTimes(r, total, updatedMs) : opening.slice(1);
+
+  const items: MockTimelineItem[] = kinds.map((kind, index) => {
+    const author = pickOther(ctx);
+    const mentionInReview = kind === 'review' && plan.mentionInReview === true && index === mentionAt;
+    const comment = buildComment(ctx, mentionInReview ? r.pick(genericBodies) : bodies[index], times[index], author);
+    if (kind === 'comment') {
+      return { type: 'comment', ...comment };
+    }
+    const comments = buildReviewComments(ctx, author, times[index], mentionInReview ? LONG_REVIEW_COMMENTS : r.int(1, 4), mentionInReview ? bodies[index] : null);
+    const state =
+      plan.reviewState ??
+      r.weighted<MockReviewState>([
+        ['APPROVED', 4],
+        ['CHANGES_REQUESTED', 2],
+        ['COMMENTED', 3],
+      ]);
+    return { type: 'review', ...comment, state, comments };
+  });
+
+  extras.forEach((extra, index) => {
+    const createdAt = toIso(times[count + index]);
+    const id = nextId(ctx, 'EV');
+    const actor = pickOther(ctx).login;
+    items.push(extra.type === 'assigned' ? { type: 'assigned', id, actor, assignee: ctx.login, createdAt } : { type: 'review-requested', id, actor, reviewer: extra.reviewer, createdAt });
+  });
+
+  let slot = count + extras.length;
+  let previous: MockStateEvent | null = null;
+  for (const spec of events) {
+    const stateReason = spec.stateReason === undefined ? {} : { stateReason: spec.stateReason };
+    let event: MockStateEvent;
+    if (spec.withPrevious !== undefined && previous !== null) {
+      event = { id: `${previous.id}-${spec.event}`, event: spec.event, actor: previous.actor, ...stateReason, createdAt: previous.createdAt };
+    } else {
+      event = { id: nextId(ctx, 'EV'), event: spec.event, actor: pickOther(ctx).login, ...stateReason, createdAt: toIso(times[slot]) };
+      slot += 1;
+    }
+    items.push({ type: 'event', ...event });
+    previous = event;
+  }
+
+  return {
+    items,
+    createdAtMs: opening === null ? (times[0] ?? updatedMs) - r.int(60, 20_000) * MINUTE_MS : opening[0],
+    lastCommentBody: count > 0 ? bodies[count - 1] : null,
+  };
+}
+
+function authorFor(ctx: Context, plan: ThreadPlan): MockAuthor {
+  return plan.reason === 'author' ? selfAuthor(ctx) : pickOther(ctx);
+}
+
+/** GitHub points `latest_comment_url` at the subject itself while the post is the only entry, and at the newest comment after that. */
+function latestCommentUrl(ctx: Context, plan: ThreadPlan, repo: Repository, subjectUrl: string, timeline: Timeline): string | null {
+  if (plan.justOpened) {
+    return subjectUrl;
+  }
+  return timeline.lastCommentBody === null ? null : `${apiUrl(repo)}/issues/comments/${ctx.r.int(100_000_000, 999_999_999)}`;
+}
+
+interface Built {
+  title: string;
+  subjectUrl: string | null;
+  latestCommentUrl: string | null;
+  conversation: MockConversation;
+  latestCommentBody: string | null;
+}
+
+function buildIssue(ctx: Context, plan: ThreadPlan, repo: Repository, updatedMs: number): Built {
+  const { r } = ctx;
+  const number = nextNumber(ctx, repo);
+  const title = r.pick(issueTitles);
+  const closed = !plan.justOpened && (plan.issueClose !== undefined || plan.reason === 'state_change' || (plan.reason !== 'author' && r.chance(0.3)));
+  const reopened = !closed && !plan.justOpened && r.chance(0.2);
+  let stateReason: MockIssueStateReason | null = null;
+  let events: TimelineEvent[] = [];
+  if (closed) {
+    const closeReason =
+      plan.issueClose ??
+      r.weighted<MockCloseReason>([
+        ['COMPLETED', 3],
+        ['NOT_PLANNED', 1],
+      ]);
+    stateReason = closeReason;
+    events = [{ event: 'closed', stateReason: closeReason }];
+  } else if (reopened) {
+    stateReason = 'REOPENED';
+    events = [{ event: 'closed', stateReason: 'COMPLETED' }, { event: 'reopened' }];
+  }
+  const timeline = buildTimeline(ctx, plan, updatedMs, false, events);
+  const { body, bodyHtml } = issuePost(r, postMention(ctx, plan));
+  const subjectUrl = `${apiUrl(repo)}/issues/${number}`;
+  return {
+    title,
+    subjectUrl,
+    latestCommentUrl: latestCommentUrl(ctx, plan, repo, subjectUrl, timeline),
+    latestCommentBody: timeline.lastCommentBody,
+    conversation: {
+      kind: 'issue',
+      title,
+      number,
+      state: closed ? 'CLOSED' : 'OPEN',
+      stateReason,
+      htmlUrl: `${repo.html_url}/issues/${number}`,
+      body,
+      bodyHtml,
+      author: authorFor(ctx, plan),
+      createdAt: toIso(timeline.createdAtMs),
+      timeline: timeline.items,
+    },
+  };
+}
+
+function pickOutcome(ctx: Context, plan: ThreadPlan): PullRequestOutcome {
+  if (plan.outcome) {
+    return plan.outcome;
+  }
+  if (plan.reason === 'review_requested' || plan.justOpened) {
+    return 'open';
+  }
+  const entries: WeightedEntry<PullRequestOutcome>[] = [
+    ['open', 45],
+    ['draft', 8],
+    ['merged-live', 12],
+    ['merged-deleted', 18],
+    ['closed', 17],
+  ];
+  if (plan.reason === 'state_change') {
+    return ctx.r.weighted(entries.filter(([outcome]) => outcome !== 'open' && outcome !== 'draft'));
+  }
+  // The user deletes their own head branch after merging, so their merged pull requests keep it. One seeded plan covers a repository that deletes branches on merge.
+  if (plan.reason === 'author') {
+    return ctx.r.weighted(entries.filter(([outcome]) => outcome !== 'merged-deleted'));
+  }
+  return ctx.r.weighted(entries);
+}
+
+function buildPullRequest(ctx: Context, plan: ThreadPlan, repo: Repository, updatedMs: number): Built {
+  const { r } = ctx;
+  const number = nextNumber(ctx, repo);
+  const title = r.pick(pullRequestTitles);
+  const outcome = pickOutcome(ctx, plan);
+  const merged = outcome === 'merged-live' || outcome === 'merged-deleted';
+  let events: TimelineEvent[] = [];
+  if (merged) {
+    events = [{ event: 'merged' }, { event: 'closed', stateReason: 'COMPLETED', withPrevious: true }];
+  } else if (outcome === 'closed') {
+    events = [{ event: 'closed', stateReason: 'COMPLETED' }];
+  } else if (outcome === 'open' && !plan.justOpened && r.chance(0.1)) {
+    events = [{ event: 'closed', stateReason: 'COMPLETED' }, { event: 'reopened' }];
+  }
+  const timeline = buildTimeline(ctx, plan, updatedMs, true, events);
+  const { body, bodyHtml } = pullRequestPost(r, postMention(ctx, plan));
+  const subjectUrl = `${apiUrl(repo)}/pulls/${number}`;
+  const headRefName = `${r.pick(['feat', 'fix', 'chore', 'docs'])}/${r.pick(['auth', 'cache', 'layout', 'deps', 'lint'])}-${number}`;
+  const headRefOid = hex40(r);
+  const headRef: MockHeadRef | null = outcome === 'merged-deleted' ? null : { id: nextId(ctx, 'REF'), name: headRefName, target: { oid: headRefOid } };
+  let state: MockPullRequestConversation['state'] = 'OPEN';
+  if (merged) {
+    state = 'MERGED';
+  } else if (outcome === 'closed') {
+    state = 'CLOSED';
+  }
+  return {
+    title,
+    subjectUrl,
+    latestCommentUrl: latestCommentUrl(ctx, plan, repo, subjectUrl, timeline),
+    latestCommentBody: timeline.lastCommentBody,
+    conversation: {
+      kind: 'pullRequest',
+      title,
+      number,
+      state,
+      isDraft: outcome === 'draft',
+      merged,
+      htmlUrl: `${repo.html_url}/pull/${number}`,
+      body,
+      bodyHtml,
+      author: authorFor(ctx, plan),
+      createdAt: toIso(timeline.createdAtMs),
+      headRefName,
+      headRefOid,
+      headRef,
+      headRepository: { nameWithOwner: repo.full_name, defaultBranchRef: { name: 'main' } },
+      timeline: timeline.items,
+    },
+  };
+}
+
+function buildDiscussion(ctx: Context, plan: ThreadPlan, repo: Repository, updatedMs: number): Built {
+  const { r } = ctx;
+  const number = nextNumber(ctx, repo);
+  const title = r.pick(discussionTitles);
+  const replyCounts: number[] = [];
+  let total = 0;
+  const wanted = commentCount(ctx, plan);
+  while (total < wanted) {
+    const replies = r.int(0, 4);
+    replyCounts.push(replies);
+    total += 1 + replies;
+  }
+  const mentionAt = mentionsInComments(plan) ? mentionIndex(plan, total) : null;
+  const bodies = fillBodies(ctx, plan, total, mentionAt);
+  const times = ascendingTimes(r, total, updatedMs);
+  let cursor = 0;
+  const comments: MockDiscussionComment[] = replyCounts.map((replyCount) => {
+    const comment = buildComment(ctx, bodies[cursor], times[cursor], pickOther(ctx));
+    cursor += 1;
+    const replies: MockComment[] = [];
+    for (let i = 0; i < replyCount; i += 1) {
+      replies.push(buildComment(ctx, bodies[cursor], times[cursor], pickOther(ctx)));
+      cursor += 1;
+    }
+    return { ...comment, replies };
+  });
+  const { body, bodyHtml } = discussionPost(r, postMention(ctx, plan));
+  const createdAtMs = plan.justOpened ? updatedMs : (times[0] ?? updatedMs) - r.int(60, 20_000) * MINUTE_MS;
+  return {
+    title,
+    subjectUrl: null,
+    latestCommentUrl: null,
+    latestCommentBody: total > 0 ? bodies[total - 1] : null,
+    conversation: {
+      kind: 'discussion',
+      title,
+      number,
+      closed: !plan.justOpened && r.chance(0.15),
+      htmlUrl: `${repo.html_url}/discussions/${number}`,
+      body,
+      bodyHtml,
+      author: authorFor(ctx, plan),
+      createdAt: toIso(createdAtMs),
+      updatedAt: toIso(updatedMs),
+      comments,
+    },
+  };
+}
+
+function buildCommit(ctx: Context, plan: ThreadPlan, repo: Repository, updatedMs: number): Built {
+  const { r } = ctx;
+  const oid = hex40(r);
+  const title = r.pick(commitHeadlines);
+  const count = Math.max(minimumCommentCount(plan), r.int(0, 3));
+  const bodies = fillBodies(ctx, plan, count, isMention(plan) ? mentionIndex(plan, count) : null);
+  const times = ascendingTimes(r, count, updatedMs);
+  const messageBody = 'Follow-up to the previous change. See the linked issue for background.';
+  return {
+    title,
+    subjectUrl: `${apiUrl(repo)}/commits/${oid}`,
+    latestCommentUrl: count > 0 ? `${apiUrl(repo)}/comments/${r.int(100_000_000, 999_999_999)}` : null,
+    latestCommentBody: null,
+    conversation: {
+      kind: 'commit',
+      title,
+      oid,
+      htmlUrl: `${repo.html_url}/commit/${oid}`,
+      messageHeadline: title,
+      messageBody,
+      messageBodyHtml: paragraphHtml(messageBody),
+      author: pickOther(ctx),
+      committedDate: toIso(updatedMs - r.int(60, 5000) * MINUTE_MS),
+      comments: bodies.map((body, index) => buildComment(ctx, body, times[index], pickOther(ctx))),
+    },
+  };
+}
+
+function buildRelease(ctx: Context, repo: Repository, updatedMs: number): Built {
+  const { r } = ctx;
+  const minor = (ctx.releases.get(repo.full_name) ?? 0) + 1;
+  ctx.releases.set(repo.full_name, minor);
+  const tagName = `v1.${minor}.0`;
+  const id = r.int(100_000_000, 999_999_999);
+  const name = `${tagName} - ${r.pick(releasePhrases)}`;
+  return {
+    title: name,
+    subjectUrl: `${apiUrl(repo)}/releases/${id}`,
+    latestCommentUrl: null,
+    latestCommentBody: null,
+    conversation: {
+      kind: 'release',
+      title: name,
+      id,
+      name,
+      tagName,
+      htmlUrl: `${repo.html_url}/releases/tag/${tagName}`,
+      bodyHtml: `<h2>What's changed</h2><ul><li>${escapeHtml(r.pick(pullRequestTitles))}</li><li>${escapeHtml(r.pick(pullRequestTitles))}</li></ul><p>Full notes are in the <a href="${repo.html_url}/blob/main/CHANGELOG.md">changelog</a>.</p><pre><code>npm install widget-kit@latest</code></pre><table><thead><tr><th>Package</th><th>Version</th></tr></thead><tbody><tr><td>widget-kit</td><td>${escapeHtml(tagName)}</td></tr></tbody></table>`,
+      author: pickOther(ctx),
+      publishedAt: toIso(updatedMs),
+      draft: false,
+      prerelease: r.chance(0.2),
+    },
+  };
+}
+
+function buildOther(ctx: Context, plan: ThreadPlan, repo: Repository): Built {
+  const { r } = ctx;
+  let title = 'Repository activity';
+  let subjectUrl: string | null = null;
+  switch (plan.type) {
+    case 'CheckSuite':
+      title = r.pick(checkSuiteTitles);
+      subjectUrl = `${apiUrl(repo)}/check-suites/${r.int(100_000_000, 999_999_999)}`;
+      break;
+    case 'WorkflowRun':
+      title = plan.reason === 'approval_requested' ? 'deploy-production workflow run is waiting for approval' : 'CI workflow run succeeded';
+      break;
+    case 'RepositoryVulnerabilityAlert':
+      title = 'Potential security vulnerability found in a dependency';
+      subjectUrl = `${apiUrl(repo)}/dependabot/alerts/${r.int(1, 40)}`;
+      break;
+    case 'RepositoryDependabotAlertsThread':
+      title = 'Your repository has new Dependabot alerts';
+      break;
+    case 'RepositoryInvitation':
+      title = `Invitation to join ${repo.full_name}`;
+      subjectUrl = `https://api.github.com/user/repository_invitations/${r.int(100_000_000, 999_999_999)}`;
+      break;
+    default:
+      break;
+  }
+  return { title, subjectUrl, latestCommentUrl: null, latestCommentBody: null, conversation: { kind: 'none', title } };
+}
+
+function buildSubject(ctx: Context, plan: ThreadPlan, repo: Repository, updatedMs: number): Built {
+  switch (plan.type) {
+    case 'Issue':
+      return buildIssue(ctx, plan, repo, updatedMs);
+    case 'PullRequest':
+      return buildPullRequest(ctx, plan, repo, updatedMs);
+    case 'Discussion':
+      return buildDiscussion(ctx, plan, repo, updatedMs);
+    case 'Commit':
+      return buildCommit(ctx, plan, repo, updatedMs);
+    case 'Release':
+      return buildRelease(ctx, repo, updatedMs);
+    default:
+      return buildOther(ctx, plan, repo);
+  }
+}
+
+function randomPlan(ctx: Context): ThreadPlan {
+  const { r } = ctx;
+  const entries = ctx.teams.length > 0 ? reasonWeights : reasonWeights.filter(([reason]) => reason !== 'team_mention');
+  const reason = r.weighted(entries);
+  const type = r.weighted(typeWeightsByReason[reason]);
+  return { reason, type, mentionFollowup: isMention({ reason, type }) && r.chance(0.3) };
+}
+
+function resolvePlan(ctx: Context, index: number): ThreadPlan {
+  const covered = coveragePlans[index];
+  if (!covered) {
+    return randomPlan(ctx);
+  }
+  if (covered.reason === 'team_mention' && ctx.teams.length === 0) {
+    return { ...covered, reason: 'mention' };
+  }
+  return covered;
+}
+
+function itemTimes(conversation: MockConversation): number[] {
+  if ('timeline' in conversation) {
+    return conversation.timeline.map((item) => Date.parse(item.createdAt));
+  }
+  if ('comments' in conversation) {
+    return conversation.comments.map((comment) => Date.parse(comment.createdAt));
+  }
+  return [];
+}
+
+/** A read time just after the older half of the conversation's distinct times, so the app has newer items to mark "New". Null when there is too little to split. */
+function readPartWay(conversation: MockConversation): string | null {
+  const times = [...new Set(itemTimes(conversation))].sort((a, b) => a - b);
+  if (times.length < 2) {
+    return null;
+  }
+  return toIso(times[Math.floor(times.length / 2) - 1] + 1000);
+}
+
+function pickRepository(ctx: Context, plan: ThreadPlan): Repository {
+  const { owner } = plan;
+  if (owner === undefined) {
+    return ctx.r.pick(ctx.repos);
+  }
+  const pool = ctx.repos.filter((repo) => repo.owner.type === 'User' && (repo.owner.login === ctx.login) === (owner === 'self'));
+  return ctx.r.pick(pool);
+}
+
+/** A read time between the mention and the plain comment after it, so only the plain comment is new. */
+function readBetweenLastComments(conversation: MockConversation): string {
+  if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') {
+    throw new Error('readAfterMention needs an issue or pull request');
+  }
+  const times = conversation.timeline.flatMap((item) => (item.type === 'comment' ? [Date.parse(item.createdAt)] : []));
+  const [mention, followup] = times.slice(-2);
+  return toIso(mention + Math.floor((followup - mention) / 2));
+}
+
+function readState(ctx: Context, plan: ThreadPlan, index: number, conversation: MockConversation, updatedMs: number): { unread: boolean; lastReadAt: string | null } {
+  if (plan.neverRead || plan.justOpened) {
+    return { unread: true, lastReadAt: null };
+  }
+  if (plan.readAfterMention) {
+    return { unread: true, lastReadAt: readBetweenLastComments(conversation) };
+  }
+  const { r } = ctx;
+  const unread = r.chance(UNREAD_PROBABILITY);
+  const readBefore = !unread && r.chance(0.8) ? toIso(updatedMs - r.int(1, 7 * DAY_MINUTES) * MINUTE_MS) : null;
+  return { unread, lastReadAt: unread && index % 2 === 0 ? readPartWay(conversation) : readBefore };
+}
+
+function buildThread(ctx: Context, index: number): MockThread {
+  const { r } = ctx;
+  const plan = resolvePlan(ctx, index);
+  const repo = pickRepository(ctx, plan);
+  const updatedMs = BASE_TIME_MS - r.int(1, 30 * DAY_MINUTES) * MINUTE_MS;
+  const built = buildSubject(ctx, plan, repo, updatedMs);
+  const id = String(2_000_000_000 + index * 1000 + r.int(0, 999));
+  const { unread, lastReadAt } = readState(ctx, plan, index, built.conversation, updatedMs);
+  const url = `https://api.github.com/notifications/threads/${id}`;
+  return {
+    notification: {
+      id,
+      repository: repo,
+      subject: {
+        title: built.title,
+        url: built.subjectUrl,
+        latest_comment_url: built.latestCommentUrl,
+        type: plan.type,
+      },
+      reason: plan.reason,
+      unread,
+      updated_at: toIso(updatedMs),
+      last_read_at: lastReadAt,
+      url,
+      subscription_url: `${url}/subscription`,
+    },
+    conversation: built.conversation,
+    latestCommentBody: built.latestCommentBody,
+  };
+}
+
+export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
+  const r = createRandom(seed);
+  const repos = buildRepositories(r, login);
+  const users = otherUserLogins.map((name) => buildUser(name, r.int(1_000_000, 9_999_999)));
+  const ctx: Context = { r, login, teams, repos, users, numbers: new Map(), releases: new Map(), idCounter: 0 };
+
+  const threads = Array.from({ length: threadCount }, (_, index) => buildThread(ctx, index)).sort((a, b) => b.notification.updated_at.localeCompare(a.notification.updated_at) || a.notification.id.localeCompare(b.notification.id));
+
+  return {
+    user: buildUser(login, userId),
+    teams: [...teams],
+    repos,
+    threads,
+  };
+}

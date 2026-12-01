@@ -1,0 +1,19 @@
+/* Primer themes scope their tokens to [data-color-mode], set on <html> in index.html. */
+body {
+  background-color: var(--bgColor-default);
+}
+
+/* github.com styles @mentions of the signed-in user with --color-user-mention-fg. Primer does not ship it (checked in @primer/primitives 11.10), so it is defined here from the closest Primer tokens: default text in light, attention text in dark. Delete this block once Primer adds the token. */
+:root {
+  --color-user-mention-fg: var(--fgColor-default);
+}
+
+[data-color-mode='dark'] {
+  --color-user-mention-fg: var(--fgColor-attention);
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-color-mode='auto'] {
+    --color-user-mention-fg: var(--fgColor-attention);
+  }
+}

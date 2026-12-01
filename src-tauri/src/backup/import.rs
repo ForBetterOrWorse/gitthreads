@@ -1,0 +1,685 @@
+use rusqlite::{ErrorCode, OptionalExtension, Transaction, params};
+use serde_json::{Value, error::Category};
+
+use super::format::{
+    BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupError, BackupThread, ImportSummary,
+};
+use crate::db::threads::is_newer;
+use crate::db::{account, alert_rules};
+use crate::dto::OwnerType;
+
+const GITHUB_PREFIX: &str = "https://github.com/";
+const AVATAR_PREFIX: &str = "https://avatars.githubusercontent.com/";
+const SVG_AVATAR_PREFIX: &str = "data:image/svg+xml";
+
+/// Which imported URLs are accepted. The caller builds this from its config, so this module needs
+/// no config types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UrlRules {
+    /// Accepts `data:image/svg+xml` avatars, which the mock server uses.
+    pub allow_data_svg_avatars: bool,
+}
+
+/// Parses and checks a backup file. A file that is not JSON or has no backup marker is
+/// `NotABackup`, a newer version is `TooNew`, and a marked file with truncated or invalid content
+/// is `Damaged`.
+pub fn validate(bytes: &[u8], rules: &UrlRules) -> Result<Backup, BackupError> {
+    let value: Value = serde_json::from_slice(bytes).map_err(|error| {
+        if error.classify() == Category::Eof {
+            BackupError::Damaged
+        } else {
+            BackupError::NotABackup
+        }
+    })?;
+    if value.get("format").and_then(Value::as_str) != Some(BACKUP_FORMAT) {
+        return Err(BackupError::NotABackup);
+    }
+    match value.get("version").and_then(Value::as_u64) {
+        Some(version) if version > u64::from(BACKUP_VERSION) => return Err(BackupError::TooNew),
+        Some(_) => {}
+        None => return Err(BackupError::Damaged),
+    }
+    let backup: Backup = serde_json::from_value(value).map_err(|_| BackupError::Damaged)?;
+    for account in &backup.accounts {
+        check_account(account, rules)?;
+    }
+    Ok(backup)
+}
+
+fn check_account(account: &BackupAccount, rules: &UrlRules) -> Result<(), BackupError> {
+    if !avatar_allowed(&account.avatar_url, rules) {
+        return Err(BackupError::Damaged);
+    }
+    account
+        .threads
+        .iter()
+        .try_for_each(|t| check_thread(t, rules))
+}
+
+fn check_thread(thread: &BackupThread, rules: &UrlRules) -> Result<(), BackupError> {
+    let urls_ok = thread.repo_html_url.starts_with(GITHUB_PREFIX)
+        && thread
+            .subject_html_url
+            .as_deref()
+            .is_none_or(|url| url.starts_with(GITHUB_PREFIX))
+        && (thread.repo_owner_avatar_url.is_empty()
+            || avatar_allowed(&thread.repo_owner_avatar_url, rules));
+    if urls_ok && OwnerType::from_db(&thread.owner_type).is_ok() {
+        Ok(())
+    } else {
+        Err(BackupError::Damaged)
+    }
+}
+
+fn avatar_allowed(url: &str, rules: &UrlRules) -> bool {
+    url.starts_with(AVATAR_PREFIX)
+        || (rules.allow_data_svg_avatars && url.starts_with(SVG_AVATAR_PREFIX))
+}
+
+fn earlier(a: Option<String>, b: Option<&String>) -> Option<String> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(if is_newer(&a, b) { b.clone() } else { a }),
+        (Some(a), None) => Some(a),
+        (None, b) => b.cloned(),
+    }
+}
+
+/// A constraint failure comes from the data (an attention event with no thread). Anything else is
+/// the database failing.
+fn map_db(error: rusqlite::Error) -> BackupError {
+    match error.sqlite_error_code() {
+        Some(ErrorCode::ConstraintViolation) => BackupError::Damaged,
+        _ => BackupError::Other,
+    }
+}
+
+/// Merges a validated backup into the database inside the caller's transaction. The caller rolls
+/// back when this returns an error. A backup made for another account is refused before any write.
+pub fn merge(tx: &Transaction, backup: &Backup) -> Result<ImportSummary, BackupError> {
+    let signed_in = account::get(tx)
+        .map_err(map_db)?
+        .expect("an open account database holds its account row")
+        .account;
+    if backup.accounts.iter().any(|a| a.id != signed_in.id) {
+        return Err(BackupError::OtherAccount {
+            signed_in: signed_in.login,
+        });
+    }
+    for account in &backup.accounts {
+        merge_account(tx, account).map_err(map_db)?;
+    }
+    Ok(ImportSummary {
+        preferences: backup.preferences,
+    })
+}
+
+fn merge_account(tx: &Transaction, account: &BackupAccount) -> rusqlite::Result<()> {
+    for rule in &account.alert_rules {
+        alert_rules::set(tx, rule.scope, &rule.key, rule.enabled)?;
+    }
+    for thread in &account.threads {
+        merge_thread(tx, thread)?;
+    }
+    for event in &account.attention_events {
+        tx.execute(
+            "INSERT INTO attention_event
+                (thread_id, event_id, category, created_at, read, cleared, fragment)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (thread_id, event_id) DO UPDATE SET
+                read = read OR excluded.read, cleared = cleared OR excluded.cleared",
+            params![
+                event.thread_id,
+                event.event_id,
+                event.category.as_str(),
+                event.created_at,
+                event.read,
+                event.cleared,
+                event.fragment,
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+fn merge_thread(tx: &Transaction, t: &BackupThread) -> rusqlite::Result<()> {
+    let existing: Option<(String, bool, Option<String>)> = tx
+        .query_row(
+            "SELECT updated_at, bookmarked, bookmarked_at FROM thread
+             WHERE id = ?1",
+            params![t.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((local_updated_at, local_bookmarked, local_bookmarked_at)) = existing else {
+        tx.execute(
+            "INSERT INTO thread (
+                id, repo_full_name, repo_owner, repo_name, repo_private, repo_html_url,
+                subject_type, subject_title, subject_url, subject_number, reason,
+                unread_remote, local_unread, updated_at, last_read_at, bookmarked, bookmarked_at,
+                is_done, subject_html_url, unread_since, repo_owner_avatar_url, owner_type,
+                is_author, subject_state, close_reason, is_draft, unsubscribed, checked_for
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                       ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, NULL)",
+            params![
+                t.id,
+                t.repo_full_name,
+                t.repo_owner,
+                t.repo_name,
+                t.repo_private,
+                t.repo_html_url,
+                t.subject_type.as_str(),
+                t.subject_title,
+                t.subject_url,
+                t.subject_number,
+                t.reason,
+                t.unread_remote,
+                t.local_unread,
+                t.updated_at,
+                t.last_read_at,
+                t.bookmarked,
+                t.bookmarked_at,
+                t.is_done,
+                t.subject_html_url,
+                t.unread_since,
+                t.repo_owner_avatar_url,
+                t.owner_type,
+                t.is_author,
+                t.subject_state.map(|state| state.as_str()),
+                t.close_reason.map(|reason| reason.as_str()),
+                t.is_draft,
+                t.unsubscribed,
+            ],
+        )?;
+        return Ok(());
+    };
+    let backup_wins = is_newer(&t.updated_at, &local_updated_at);
+    tx.execute(
+        "UPDATE thread SET
+            bookmarked = ?2, bookmarked_at = ?3,
+            local_unread = CASE WHEN ?4 THEN ?5 ELSE local_unread END,
+            unread_since = CASE WHEN ?4 THEN ?6 ELSE unread_since END,
+            unsubscribed = CASE WHEN ?4 THEN ?7 ELSE unsubscribed END,
+            is_done = CASE WHEN ?4 THEN ?8 ELSE is_done END
+         WHERE id = ?1",
+        params![
+            t.id,
+            local_bookmarked || t.bookmarked,
+            earlier(local_bookmarked_at, t.bookmarked_at.as_ref()),
+            backup_wins,
+            t.local_unread,
+            t.unread_since,
+            t.unsubscribed,
+            t.is_done,
+        ],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::Connection;
+    use serde_json::json;
+
+    use super::*;
+    use crate::backup::export::build;
+    use crate::backup::format::{BackupPreferences, ColorMode};
+    use crate::db::test_support::temp_db;
+    use crate::dto::Account;
+
+    const RULES: UrlRules = UrlRules {
+        allow_data_svg_avatars: false,
+    };
+    const PREFS: BackupPreferences = BackupPreferences {
+        color_mode: ColorMode::DarkDimmed,
+        single_key_shortcuts: false,
+    };
+
+    fn add_account(conn: &Connection, id: i64, login: &str) {
+        account::upsert(
+            conn,
+            &Account {
+                id,
+                login: login.to_owned(),
+                avatar_url: "https://avatars.githubusercontent.com/u/1".to_owned(),
+            },
+        )
+        .unwrap();
+    }
+
+    fn add_thread(conn: &Connection, id: &str, updated_at: &str) {
+        conn.execute(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at,
+                repo_owner_avatar_url, subject_html_url, subject_state, latest_comment_body, checked_for)
+             VALUES (?1, 'octo/repo', 'octo', 'repo', 1, 'https://github.com/octo/repo',
+                'PullRequest', 'Private title', 'mention', 1, ?2,
+                'https://avatars.githubusercontent.com/u/9', 'https://github.com/octo/repo/pull/1',
+                'open', 'a comment', ?2)",
+            params![id, updated_at],
+        )
+        .unwrap();
+    }
+
+    fn add_event(conn: &Connection, thread_id: &str, event_id: &str) {
+        conn.execute(
+            "INSERT INTO attention_event (thread_id, event_id, category, created_at, fragment)
+             VALUES (?1, ?2, 'mention', '2026-01-01T00:00:00Z', 'issuecomment-1')",
+            params![thread_id, event_id],
+        )
+        .unwrap();
+    }
+
+    fn populated() -> (tempfile::TempDir, Connection) {
+        let (dir, conn) = temp_db();
+        add_account(&conn, 1, "octo");
+        add_thread(&conn, "t1", "2026-01-02T00:00:00Z");
+        add_thread(&conn, "t2", "2026-01-03T00:00:00Z");
+        conn.execute(
+            "UPDATE thread SET bookmarked = 1, bookmarked_at = '2026-01-05T00:00:00Z',
+                local_unread = 1, unread_since = '2026-01-01T12:00:00Z', unsubscribed = 1
+             WHERE id = 't1'",
+            [],
+        )
+        .unwrap();
+        add_event(&conn, "t1", "e1");
+        conn.execute("UPDATE attention_event SET read = 1, cleared = 1", [])
+            .unwrap();
+        alert_rules::set(&conn, crate::dto::AlertScope::Group, "your-prs", true).unwrap();
+        alert_rules::set(&conn, crate::dto::AlertScope::Repo, "octo/repo", false).unwrap();
+        (dir, conn)
+    }
+
+    fn export_bytes(conn: &Connection, prefs: BackupPreferences) -> Vec<u8> {
+        serde_json::to_vec(&build(conn, prefs).unwrap()).unwrap()
+    }
+
+    fn merge_into(conn: &mut Connection, backup: &Backup) -> Result<ImportSummary, BackupError> {
+        let tx = conn.transaction().unwrap();
+        let summary = merge(&tx, backup)?;
+        tx.commit().unwrap();
+        Ok(summary)
+    }
+
+    fn count(conn: &Connection, table: &str) -> i64 {
+        conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn should_round_trip_into_an_empty_database() {
+        for prefs in [
+            PREFS,
+            BackupPreferences {
+                color_mode: ColorMode::Auto,
+                single_key_shortcuts: true,
+            },
+        ] {
+            let (_a, source) = populated();
+            let bytes = export_bytes(&source, prefs);
+            let (_b, mut target) = temp_db();
+            add_account(&target, 1, "octo");
+
+            let backup = validate(&bytes, &RULES).unwrap();
+            let summary = merge_into(&mut target, &backup).unwrap();
+
+            assert_eq!(summary.preferences, prefs);
+            let exported = build(&target, prefs).unwrap();
+            let original = build(&source, prefs).unwrap();
+            assert_eq!(exported.accounts, original.accounts);
+            let t1 = &exported.accounts[0].threads[0];
+            assert!(t1.bookmarked && t1.local_unread && t1.unsubscribed);
+            assert_eq!(t1.bookmarked_at.as_deref(), Some("2026-01-05T00:00:00Z"));
+            assert!(exported.accounts[0].attention_events[0].read);
+            assert!(exported.accounts[0].attention_events[0].cleared);
+            assert_eq!(exported.accounts[0].alert_rules.len(), 2);
+        }
+    }
+
+    #[test]
+    fn should_insert_threads_without_the_rebuilt_columns() {
+        let (_a, source) = populated();
+        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+
+        merge_into(&mut target, &backup).unwrap();
+
+        let (checked_for, body): (Option<String>, Option<String>) = target
+            .query_row(
+                "SELECT checked_for, latest_comment_body FROM thread WHERE id = 't1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((checked_for, body), (None, None));
+    }
+
+    #[test]
+    fn should_change_nothing_when_merged_a_second_time() {
+        let (_a, source) = populated();
+        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+
+        merge_into(&mut target, &backup).unwrap();
+        let first = build(&target, PREFS).unwrap().accounts;
+        merge_into(&mut target, &backup).unwrap();
+
+        assert_eq!(build(&target, PREFS).unwrap().accounts, first);
+    }
+
+    #[test]
+    fn should_keep_local_read_state_when_the_local_thread_is_newer() {
+        let (_a, source) = populated();
+        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+        add_thread(&target, "t1", "2026-02-01T00:00:00Z");
+
+        merge_into(&mut target, &backup).unwrap();
+
+        let (unread, since, unsub): (bool, Option<String>, bool) = target
+            .query_row(
+                "SELECT local_unread, unread_since, unsubscribed FROM thread WHERE id = 't1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((unread, since, unsub), (false, None, false));
+    }
+
+    #[test]
+    fn should_take_the_backup_read_state_when_the_backup_thread_is_newer() {
+        let (_a, source) = populated();
+        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+        add_thread(&target, "t1", "2025-12-01T00:00:00Z");
+
+        merge_into(&mut target, &backup).unwrap();
+
+        let (unread, unsub): (bool, bool) = target
+            .query_row(
+                "SELECT local_unread, unsubscribed FROM thread WHERE id = 't1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert!(unread && unsub);
+    }
+
+    #[test]
+    fn should_keep_a_mark_as_unread_made_after_the_export_when_updated_at_is_equal() {
+        let (_a, mut source) = populated();
+        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        // t2 was exported read. Mark as unread leaves updated_at alone.
+        source
+            .execute("UPDATE thread SET local_unread = 1 WHERE id = 't2'", [])
+            .unwrap();
+
+        merge_into(&mut source, &backup).unwrap();
+
+        let unread: bool = source
+            .query_row("SELECT local_unread FROM thread WHERE id = 't2'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(unread);
+    }
+
+    #[test]
+    fn should_or_bookmarks_and_event_flags_and_keep_the_earlier_bookmark_time() {
+        let (_a, source) = populated();
+        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+        add_thread(&target, "t1", "2026-01-02T00:00:00Z");
+        add_thread(&target, "t2", "2026-01-03T00:00:00Z");
+        add_event(&target, "t1", "e1");
+        target
+            .execute(
+                "UPDATE thread SET bookmarked = 1, bookmarked_at = '2026-01-04T00:00:00Z' WHERE id = 't2'",
+                [],
+            )
+            .unwrap();
+        target
+            .execute(
+                "UPDATE thread SET bookmarked_at = '2026-01-09T00:00:00Z', bookmarked = 1 WHERE id = 't1'",
+                [],
+            )
+            .unwrap();
+
+        merge_into(&mut target, &backup).unwrap();
+
+        let t = |id: &str| -> (bool, Option<String>) {
+            target
+                .query_row(
+                    "SELECT bookmarked, bookmarked_at FROM thread WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(t("t1"), (true, Some("2026-01-05T00:00:00Z".to_owned())));
+        assert_eq!(t("t2"), (true, Some("2026-01-04T00:00:00Z".to_owned())));
+        let (read, cleared): (bool, bool) = target
+            .query_row("SELECT read, cleared FROM attention_event", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert!(read && cleared);
+    }
+
+    #[test]
+    fn should_replace_alert_rules_by_key_and_keep_local_only_keys() {
+        let (_a, source) = populated();
+        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+        alert_rules::set(&target, crate::dto::AlertScope::Group, "your-prs", false).unwrap();
+        alert_rules::set(&target, crate::dto::AlertScope::Owner, "local-only", false).unwrap();
+
+        merge_into(&mut target, &backup).unwrap();
+
+        let rules = build(&target, PREFS)
+            .unwrap()
+            .accounts
+            .remove(0)
+            .alert_rules;
+        let enabled = |key: &str| rules.iter().find(|r| r.key == key).map(|r| r.enabled);
+        assert_eq!(enabled("your-prs"), Some(true));
+        assert_eq!(enabled("octo/repo"), Some(false));
+        assert_eq!(enabled("local-only"), Some(false));
+    }
+
+    #[test]
+    fn should_refuse_another_accounts_backup_and_write_nothing() {
+        let (_a, source) = populated();
+        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 2, "other");
+        add_thread(&target, "o1", "2026-01-02T00:00:00Z");
+        let before = build(&target, PREFS).unwrap();
+        let changes_before = target.total_changes();
+
+        let result = merge_into(&mut target, &backup);
+
+        assert_eq!(
+            result,
+            Err(BackupError::OtherAccount {
+                signed_in: "other".to_owned()
+            })
+        );
+        assert_eq!(target.total_changes(), changes_before);
+        assert_eq!(build(&target, PREFS).unwrap(), before);
+        assert_eq!(count(&target, "account"), 1);
+        assert_eq!(count(&target, "thread"), 1);
+        assert_eq!(count(&target, "attention_event"), 0);
+        assert_eq!(count(&target, "alert_rule"), 0);
+    }
+
+    #[test]
+    fn should_refuse_a_backup_that_holds_the_signed_in_account_and_another() {
+        let (_a, source) = populated();
+        let mut backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let mut other = backup.accounts[0].clone();
+        other.id = 2;
+        other.login = "other".to_owned();
+        backup.accounts.push(other);
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+        let changes_before = target.total_changes();
+
+        let result = merge_into(&mut target, &backup);
+
+        assert_eq!(
+            result,
+            Err(BackupError::OtherAccount {
+                signed_in: "octo".to_owned()
+            })
+        );
+        assert_eq!(target.total_changes(), changes_before);
+        assert_eq!(count(&target, "account"), 1);
+        assert_eq!(count(&target, "thread"), 0);
+    }
+
+    #[test]
+    fn should_leave_the_credential_out_of_the_export() {
+        let (_a, conn) = populated();
+        let token = "ghp_fixture_secret_token";
+        account::set_token_expires_at(&conn, Some("2027-01-01T00:00:00Z")).unwrap();
+
+        let text = String::from_utf8(export_bytes(&conn, PREFS)).unwrap();
+
+        assert!(!text.contains(token));
+        assert!(!text.contains("\"token"));
+        assert!(!text.contains("2027-01-01"));
+    }
+
+    #[test]
+    fn should_report_not_a_backup_for_a_file_that_is_not_one() {
+        let inputs: [(&str, &[u8]); 3] = [
+            ("a file that is not json", b"hello, world"),
+            (
+                "an object without the marker",
+                br#"{"name": "package", "version": 1}"#,
+            ),
+            ("an array", b"[1, 2]"),
+        ];
+        for (name, bytes) in inputs {
+            assert_eq!(
+                validate(bytes, &RULES),
+                Err(BackupError::NotABackup),
+                "case {name}"
+            );
+        }
+    }
+
+    fn value_of(conn: &Connection) -> Value {
+        serde_json::from_slice(&export_bytes(conn, PREFS)).unwrap()
+    }
+
+    fn validate_value(value: &Value) -> Result<Backup, BackupError> {
+        validate(&serde_json::to_vec(value).unwrap(), &RULES)
+    }
+
+    #[test]
+    fn should_report_too_new_for_a_newer_version() {
+        let (_a, conn) = populated();
+        let mut value = value_of(&conn);
+        value["version"] = json!(BACKUP_VERSION + 1);
+        value["accounts"] = json!("a shape this version cannot read");
+        assert_eq!(validate_value(&value), Err(BackupError::TooNew));
+    }
+
+    #[test]
+    fn should_report_damaged_for_a_truncated_backup() {
+        let (_a, conn) = populated();
+        let bytes = export_bytes(&conn, PREFS);
+        assert_eq!(
+            validate(&bytes[..bytes.len() / 2], &RULES),
+            Err(BackupError::Damaged)
+        );
+    }
+
+    #[test]
+    fn should_report_damaged_for_a_bad_enum_value_or_a_missing_preference() {
+        let (_a, conn) = populated();
+        let paths: [fn(&mut Value); 6] = [
+            |v| v["preferences"]["colorMode"] = json!("sepia"),
+            |v| v["accounts"][0]["threads"][0]["subjectType"] = json!("Nope"),
+            |v| v["accounts"][0]["threads"][0]["ownerType"] = json!("organization"),
+            |v| v["accounts"][0]["attentionEvents"][0]["category"] = json!("nope"),
+            |v| v["accounts"][0]["alertRules"][0]["scope"] = json!("nope"),
+            |v| {
+                v["preferences"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("singleKeyShortcuts");
+            },
+        ];
+        for edit in paths {
+            let mut value = value_of(&conn);
+            edit(&mut value);
+            assert_eq!(validate_value(&value), Err(BackupError::Damaged));
+        }
+    }
+
+    #[test]
+    fn should_report_damaged_for_a_foreign_url() {
+        let (_a, conn) = populated();
+        let edits: [fn(&mut Value); 3] = [
+            |v| v["accounts"][0]["threads"][0]["repoHtmlUrl"] = json!("https://evil.example/x"),
+            |v| v["accounts"][0]["threads"][0]["subjectHtmlUrl"] = json!("javascript:alert(1)"),
+            |v| {
+                v["accounts"][0]["threads"][0]["repoOwnerAvatarUrl"] =
+                    json!("https://evil.example/a.png")
+            },
+        ];
+        for edit in edits {
+            let mut value = value_of(&conn);
+            edit(&mut value);
+            assert_eq!(validate_value(&value), Err(BackupError::Damaged));
+        }
+    }
+
+    #[test]
+    fn should_allow_data_svg_avatars_only_when_the_rules_say_so() {
+        let (_a, conn) = populated();
+        let mut value = value_of(&conn);
+        value["accounts"][0]["threads"][0]["repoOwnerAvatarUrl"] =
+            json!("data:image/svg+xml,<svg/>");
+        let bytes = serde_json::to_vec(&value).unwrap();
+        assert_eq!(validate(&bytes, &RULES), Err(BackupError::Damaged));
+        let mock = UrlRules {
+            allow_data_svg_avatars: true,
+        };
+        assert!(validate(&bytes, &mock).is_ok());
+    }
+
+    #[test]
+    fn should_accept_an_empty_owner_avatar() {
+        let (_a, conn) = populated();
+        let mut value = value_of(&conn);
+        value["accounts"][0]["threads"][0]["repoOwnerAvatarUrl"] = json!("");
+        assert!(validate_value(&value).is_ok());
+    }
+
+    #[test]
+    fn should_report_damaged_and_roll_back_for_an_attention_event_with_no_thread() {
+        let (_a, conn) = populated();
+        let mut value = value_of(&conn);
+        value["accounts"][0]["attentionEvents"][0]["threadId"] = json!("missing");
+        let backup = validate_value(&value).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+
+        let tx = target.transaction().unwrap();
+        let result = merge(&tx, &backup);
+        drop(tx);
+
+        assert_eq!(result, Err(BackupError::Damaged));
+        assert_eq!(count(&target, "thread"), 0);
+        assert_eq!(count(&target, "alert_rule"), 0);
+    }
+}

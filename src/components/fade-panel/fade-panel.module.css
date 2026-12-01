@@ -1,0 +1,25 @@
+.stack {
+  display: grid;
+}
+
+/* Hidden panels keep their layout box, so resizable panels inside them are not measured at zero. */
+.panel {
+  grid-area: 1 / 1;
+  min-inline-size: 0;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 150ms ease-out,
+    visibility 150ms;
+}
+
+.panel[data-active='false'] {
+  opacity: 0;
+  visibility: hidden;
+}
+
+@starting-style {
+  .panel {
+    opacity: 0;
+  }
+}

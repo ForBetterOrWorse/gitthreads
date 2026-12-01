@@ -1,0 +1,184 @@
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Thread } from '../../ipc/bindings/Thread';
+import type { Session } from '../../ipc/bindings/Session';
+import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
+import { useInboxStore } from '../../store/inbox-store';
+import { useSessionStore } from '../../store/session-store';
+import { useSyncStore } from '../../store/sync-store';
+import { useViewStore } from '../../store/view-store';
+import { emitMockEvent, installTauriMocks } from '../../test/tauri-mocks';
+import { setAnnouncer } from '../live-region/announce';
+import { AppShell } from './app-shell';
+
+const session: Session = { status: 'signedIn', account: null, authMethod: 'pat', tokenExpiresAt: '2099-01-01T00:00:00Z', mockMode: true };
+const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' };
+
+// jsdom has no layout, so the list's virtualizer reads its viewport size from `clientHeight`.
+const originalHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 600 });
+});
+afterAll(() => {
+  if (originalHeight) {
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', originalHeight);
+  }
+});
+
+describe('AppShell', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    useSessionStore.setState({ session });
+    useSyncStore.setState({ syncStatus: null });
+    installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle }), check_now: () => undefined });
+  });
+
+  afterEach(() => {
+    setAnnouncer(null);
+  });
+
+  it('should render the landmarks with the thread list and conversation inside main', async () => {
+    render(<AppShell />);
+    await vi.waitFor(() => expect(useSyncStore.getState().syncStatus).toEqual(idle));
+
+    expect(screen.getByRole('navigation', { name: 'Inbox navigation' })).toBeInTheDocument();
+    const main = screen.getByRole('main');
+    expect(main).toContainElement(screen.getByRole('region', { name: 'Thread list' }));
+    expect(main).toContainElement(screen.getByRole('region', { name: 'Conversation' }));
+  });
+
+  it('should put the account and inbox updates in a labeled region outside the navigation', async () => {
+    render(<AppShell />);
+    await vi.waitFor(() => expect(useSyncStore.getState().syncStatus).toEqual(idle));
+
+    const footer = screen.getByRole('region', { name: 'Account and inbox updates' });
+    expect(screen.getByRole('navigation', { name: 'Inbox navigation' })).not.toContainElement(footer);
+    expect(within(footer).getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
+  });
+
+  it('should load the inbox and render the navigation tree', async () => {
+    useInboxStore.setState({ threads: [] });
+    const thread = {
+      id: '1',
+      repoFullName: 'acme/web',
+      orgLogin: 'acme',
+      orgAvatarUrl: '',
+      repoName: 'web',
+      isPrivate: false,
+      subjectType: 'Issue',
+      title: 'T',
+      number: 1,
+      reason: 'mention',
+      ownerType: 'organization',
+      attention: [],
+      isAuthor: false,
+      subjectState: null,
+      isDraft: false,
+      closeReason: null,
+      unread: true,
+      updatedAt: '2026-06-01T12:00:00Z',
+      bookmarked: false,
+      unsubscribed: false,
+      isDone: false,
+      newSince: null,
+    } satisfies Thread;
+    installTauriMocks({ get_inbox: () => ({ threads: [thread], sync: idle }), check_now: () => undefined });
+    render(<AppShell />);
+
+    const nav = screen.getByRole('navigation', { name: 'Inbox navigation' });
+    expect(within(nav).getByRole('tree', { name: 'Priority' })).toBeInTheDocument();
+    expect(await within(nav).findByRole('treeitem', { name: 'acme, 1 unread' })).toBeInTheDocument();
+  });
+
+  it('should open a thread in the conversation pane and keep focus on its list row', async () => {
+    const user = userEvent.setup();
+    const thread = {
+      id: 'a',
+      repoFullName: 'acme/web',
+      orgLogin: 'acme',
+      orgAvatarUrl: '',
+      repoName: 'web',
+      isPrivate: false,
+      subjectType: 'Issue',
+      title: 'Crash on start',
+      number: 7,
+      reason: 'mention',
+      ownerType: 'organization',
+      attention: [],
+      isAuthor: false,
+      subjectState: null,
+      isDraft: false,
+      closeReason: null,
+      unread: false,
+      updatedAt: '2026-06-01T12:00:00Z',
+      bookmarked: true,
+      unsubscribed: false,
+      isDone: false,
+      newSince: null,
+    } satisfies Thread;
+    installTauriMocks({
+      get_inbox: () => ({ threads: [thread], sync: idle }),
+      check_now: () => undefined,
+      get_cached_conversation: () => null,
+      fetch_conversation: () => ({ threadId: 'a', kind: 'issue', title: 'Crash on start', number: 7, state: 'open', closeReason: null, htmlUrl: 'https://github.com/acme/web/issues/7', items: [], branch: null, fetchedForUpdatedAt: thread.updatedAt }),
+    });
+    useViewStore.setState({ nav: { kind: 'bookmarked' }, openId: null });
+    render(<AppShell />);
+
+    // jsdom has no layout, so a pointer click lands on the panel separator. Enter opens the focused row the same way.
+    const row = await screen.findByRole('row', { name: /Crash on start/ });
+    act(() => row.focus());
+    await user.keyboard('{Enter}');
+    const pane = screen.getByRole('region', { name: 'Conversation' });
+
+    expect(await within(pane).findByRole('heading', { name: 'Crash on start #7' })).toBeInTheDocument();
+    expect(row).toHaveFocus();
+  });
+
+  it('should move focus to the refresh button when the no-expiration banner is dismissed', async () => {
+    const user = userEvent.setup();
+    useSessionStore.setState({ session: { ...session, tokenExpiresAt: null } });
+    render(<AppShell />);
+
+    await user.click(screen.getByRole('button', { name: 'Dismiss banner' }));
+
+    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveFocus();
+  });
+
+  it('should check for updates when the browser comes back online', async () => {
+    const checkNow = vi.fn();
+    installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle }), check_now: checkNow });
+    render(<AppShell />);
+
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+
+    await vi.waitFor(() => expect(checkNow).toHaveBeenCalledOnce());
+  });
+
+  it('should announce offline, online, and rate limit changes but not the initial status', async () => {
+    const announcer = vi.fn();
+    setAnnouncer(announcer);
+    render(<AppShell />);
+    await vi.waitFor(() => expect(useSyncStore.getState().syncStatus).toEqual(idle));
+    expect(announcer).not.toHaveBeenCalled();
+
+    await emitMockEvent('sync-status', { ...idle, state: 'offline' });
+    await vi.waitFor(() => expect(announcer).toHaveBeenLastCalledWith("You're offline. Showing the last loaded inbox. Actions are unavailable."));
+    await emitMockEvent('sync-status', idle);
+    await vi.waitFor(() => expect(announcer).toHaveBeenLastCalledWith('Back online.'));
+    await emitMockEvent('sync-status', { lastUpdatedAt: idle.lastUpdatedAt, state: 'rateLimited', resumeAt: '2026-06-01T15:30:00Z' });
+
+    await vi.waitFor(() => expect(announcer).toHaveBeenLastCalledWith(expect.stringMatching(/^GitHub rate limit reached\. Checking resumes at /)));
+  });
+
+  it('should put the sync status and refresh button in the navigation footer', () => {
+    render(<AppShell navFooter={<button type="button">Account</button>} />);
+
+    const footer = screen.getByRole('region', { name: 'Account and inbox updates' });
+    expect(footer).toContainElement(screen.getByRole('button', { name: 'Account' }));
+    expect(footer).toContainElement(screen.getByRole('button', { name: 'Refresh' }));
+  });
+});

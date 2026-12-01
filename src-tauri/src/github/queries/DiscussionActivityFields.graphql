@@ -1,0 +1,24 @@
+fragment DiscussionActivityFields on Discussion {
+  viewerDidAuthor
+  body
+  createdAt
+  comments(last: 10) {
+    pageInfo {
+      hasPreviousPage
+    }
+    nodes {
+      id
+      body
+      createdAt
+      url
+      replies(last: 10) {
+        nodes {
+          id
+          body
+          createdAt
+          url
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,348 @@
+use url::Url;
+
+use crate::dto::SubjectType;
+use crate::error::AppError;
+
+const GITHUB_PREFIX: &str = "https://github.com/";
+
+pub fn validate_external_url(url: &str) -> Result<Url, AppError> {
+    let parsed = Url::parse(url).map_err(|_| AppError::InvalidLink)?;
+    match parsed.scheme() {
+        "http" | "https" => Ok(parsed),
+        _ => Err(AppError::InvalidLink),
+    }
+}
+
+fn is_safe_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment != "."
+        && segment != ".."
+        && segment
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// `(owner, repo, kind, id)` from an API subject URL path `/repos/{o}/{r}/{kind}/{id}`.
+fn parse_subject_path(subject_url: &str) -> Option<(String, String, String, String)> {
+    let parsed = Url::parse(subject_url).ok()?;
+    let segments: Vec<&str> = parsed.path_segments()?.collect();
+    let [repos, owner, repo, kind, id] = segments.as_slice() else {
+        return None;
+    };
+    if *repos != "repos"
+        || ![owner, repo, kind, id]
+            .into_iter()
+            .all(|s| is_safe_segment(s))
+    {
+        return None;
+    }
+    Some((
+        (*owner).to_owned(),
+        (*repo).to_owned(),
+        (*kind).to_owned(),
+        (*id).to_owned(),
+    ))
+}
+
+/// The id (last path segment) of an API subject URL `/repos/{o}/{r}/{kind}/{id}` whose `kind`
+/// segment equals `kind`. Only the path is read, so the host is never used.
+pub fn subject_id(subject_url: &str, kind: &str) -> Option<String> {
+    let (_, _, found, id) = parse_subject_path(subject_url)?;
+    (found == kind).then_some(id)
+}
+
+/// The github.com page for a thread, from stored fields only. A release links to
+/// `subject_html_url` (stored by the release fetch) when that starts with `https://github.com/`,
+/// else to the repo's releases page. A result that is not on `https://github.com/` is refused.
+pub fn thread_html_url(
+    repo_html_url: &str,
+    subject_type: SubjectType,
+    subject_url: Option<&str>,
+    subject_number: Option<i64>,
+    subject_html_url: Option<&str>,
+) -> Result<String, AppError> {
+    let repo = repo_html_url.trim_end_matches('/');
+    let from_subject = || {
+        let (owner, name, kind, id) = parse_subject_path(subject_url?)?;
+        let page = match (subject_type, kind.as_str()) {
+            (SubjectType::Issue, "issues") => "issues",
+            (SubjectType::PullRequest, "pulls") => "pull",
+            (SubjectType::Commit, "commits") => "commit",
+            _ => return None,
+        };
+        Some(format!("{GITHUB_PREFIX}{owner}/{name}/{page}/{id}"))
+    };
+    let url = match subject_type {
+        SubjectType::Issue | SubjectType::PullRequest | SubjectType::Commit => {
+            let numbered = match (subject_type, subject_number) {
+                (SubjectType::Issue, Some(n)) => Some(format!("{repo}/issues/{n}")),
+                (SubjectType::PullRequest, Some(n)) => Some(format!("{repo}/pull/{n}")),
+                _ => None,
+            };
+            from_subject()
+                .or(numbered)
+                .unwrap_or_else(|| repo.to_owned())
+        }
+        SubjectType::Release => subject_html_url
+            .filter(|stored| stored.starts_with(GITHUB_PREFIX))
+            .map_or_else(|| format!("{repo}/releases"), str::to_owned),
+        SubjectType::Discussion => match subject_number {
+            Some(n) => format!("{repo}/discussions/{n}"),
+            None => format!("{repo}/discussions"),
+        },
+        SubjectType::CheckSuite => format!("{repo}/actions"),
+        // GitHub sends a WorkflowRun notification for a deployment waiting on review. It names no run.
+        SubjectType::WorkflowRun => format!("{repo}/actions?query=is%3Awaiting"),
+        SubjectType::RepositoryVulnerabilityAlert
+        | SubjectType::RepositoryDependabotAlertsThread => format!("{repo}/security/dependabot"),
+        SubjectType::RepositoryInvitation | SubjectType::Other => repo.to_owned(),
+    };
+    let on_github = url.starts_with(GITHUB_PREFIX)
+        && Url::parse(&url).is_ok_and(|parsed| {
+            parsed.scheme() == "https" && parsed.host_str() == Some("github.com")
+        });
+    if on_github {
+        Ok(url)
+    } else {
+        Err(AppError::ForeignLink)
+    }
+}
+
+const FRAGMENT_PREFIXES: [&str; 4] = [
+    "issuecomment-",
+    "pullrequestreview-",
+    "discussion_r",
+    "discussioncomment-",
+];
+
+/// The anchor of a comment URL from GitHub (`#issuecomment-123`, `#pullrequestreview-123`,
+/// `#discussion_r123`, `#discussioncomment-123`), without the `#`. Any other fragment, or none,
+/// gives `None`, so a stored fragment always has a known shape.
+pub fn event_fragment(url: &str) -> Option<String> {
+    let parsed = Url::parse(url).ok()?;
+    let fragment = parsed.fragment()?;
+    FRAGMENT_PREFIXES
+        .iter()
+        .filter_map(|prefix| fragment.strip_prefix(prefix))
+        .any(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| fragment.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_accept_the_four_comment_fragment_shapes() {
+        for fragment in [
+            "issuecomment-987",
+            "pullrequestreview-12",
+            "discussion_r345",
+            "discussioncomment-6789",
+        ] {
+            let url = format!("https://github.com/o/r/issues/7#{fragment}");
+            assert_eq!(event_fragment(&url), Some(fragment.to_owned()), "{url}");
+        }
+    }
+
+    #[test]
+    fn should_reject_urls_without_a_known_fragment() {
+        for url in [
+            "https://github.com/o/r/issues/7",
+            "https://github.com/o/r/issues/7#",
+            "https://github.com/o/r/issues/7#issuecomment-",
+            "https://github.com/o/r/issues/7#top",
+            "https://github.com/o/r/issues/7#issuecomment-1x",
+            "https://github.com/o/r/issues/7#discussion_r",
+            "not a url#issuecomment-1",
+        ] {
+            assert_eq!(event_fragment(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn should_refuse_non_http_schemes() {
+        for url in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "gitthreads://x",
+        ] {
+            assert!(validate_external_url(url).is_err(), "{url} was accepted");
+        }
+    }
+
+    #[test]
+    fn should_accept_https_url() {
+        let url = "https://github.com/settings/tokens/new?scopes=notifications,read:org,repo&description=GitThreads";
+        assert_eq!(validate_external_url(url).unwrap().as_str(), url);
+        assert!(validate_external_url("http://example.com").is_ok());
+    }
+
+    const REPO: &str = "https://github.com/o/r";
+    const API: &str = "https://api.github.com/repos/o/r";
+
+    #[test]
+    fn should_map_each_subject_type_to_its_github_page() {
+        let cases: [(SubjectType, Option<String>, Option<i64>, &str); 18] = [
+            (
+                SubjectType::Issue,
+                Some(format!("{API}/issues/12")),
+                Some(12),
+                "https://github.com/o/r/issues/12",
+            ),
+            (
+                SubjectType::PullRequest,
+                Some(format!("{API}/pulls/7")),
+                Some(7),
+                "https://github.com/o/r/pull/7",
+            ),
+            (
+                SubjectType::Commit,
+                Some(format!("{API}/commits/abc123")),
+                None,
+                "https://github.com/o/r/commit/abc123",
+            ),
+            (
+                SubjectType::Issue,
+                None,
+                Some(5),
+                "https://github.com/o/r/issues/5",
+            ),
+            (SubjectType::PullRequest, None, None, REPO),
+            (
+                SubjectType::Issue,
+                Some(format!("{API}/issues/../../x")),
+                None,
+                REPO,
+            ),
+            (
+                SubjectType::Release,
+                Some(format!("{API}/releases/9")),
+                None,
+                "https://github.com/o/r/releases",
+            ),
+            (
+                SubjectType::Discussion,
+                None,
+                Some(3),
+                "https://github.com/o/r/discussions/3",
+            ),
+            (
+                SubjectType::Discussion,
+                None,
+                None,
+                "https://github.com/o/r/discussions",
+            ),
+            (
+                SubjectType::CheckSuite,
+                None,
+                None,
+                "https://github.com/o/r/actions",
+            ),
+            (
+                SubjectType::WorkflowRun,
+                None,
+                None,
+                "https://github.com/o/r/actions?query=is%3Awaiting",
+            ),
+            (
+                SubjectType::RepositoryVulnerabilityAlert,
+                None,
+                None,
+                "https://github.com/o/r/security/dependabot",
+            ),
+            (
+                SubjectType::RepositoryDependabotAlertsThread,
+                None,
+                None,
+                "https://github.com/o/r/security/dependabot",
+            ),
+            (SubjectType::RepositoryInvitation, None, None, REPO),
+            (SubjectType::Other, None, None, REPO),
+            (SubjectType::Issue, Some("not a url".to_owned()), None, REPO),
+            (
+                SubjectType::Issue,
+                Some(format!("{API}/pulls/7")),
+                None,
+                REPO,
+            ),
+            (
+                SubjectType::Commit,
+                Some(format!("{API}/commits/abc?x=1")),
+                None,
+                "https://github.com/o/r/commit/abc",
+            ),
+        ];
+        for (kind, subject_url, number, expected) in cases {
+            let url = thread_html_url(REPO, kind, subject_url.as_deref(), number, None).unwrap();
+            assert_eq!(url, expected, "{kind:?} {subject_url:?}");
+        }
+    }
+
+    #[test]
+    fn should_link_a_release_to_its_stored_url_when_it_is_on_github() {
+        let cases: [(Option<&str>, &str); 5] = [
+            (
+                Some("https://github.com/o/r/releases/tag/v1.0"),
+                "https://github.com/o/r/releases/tag/v1.0",
+            ),
+            (None, "https://github.com/o/r/releases"),
+            (Some(""), "https://github.com/o/r/releases"),
+            (
+                Some("https://evil.example/o/r/releases/tag/v1"),
+                "https://github.com/o/r/releases",
+            ),
+            (
+                Some("http://github.com/o/r/releases/tag/v1"),
+                "https://github.com/o/r/releases",
+            ),
+        ];
+        for (stored, expected) in cases {
+            let url = thread_html_url(
+                REPO,
+                SubjectType::Release,
+                Some(&format!("{API}/releases/9")),
+                None,
+                stored,
+            )
+            .unwrap();
+            assert_eq!(url, expected, "{stored:?}");
+        }
+    }
+
+    #[test]
+    fn should_read_the_id_of_a_subject_url_by_kind() {
+        assert_eq!(
+            subject_id(&format!("{API}/commits/abc123"), "commits").as_deref(),
+            Some("abc123")
+        );
+        assert_eq!(subject_id(&format!("{API}/releases/9"), "commits"), None);
+        assert_eq!(subject_id("not a url", "commits"), None);
+    }
+
+    #[test]
+    fn should_refuse_a_result_outside_github() {
+        for repo in [
+            "https://evil.example/o/r",
+            "http://github.com/o/r",
+            "https://github.com.evil.example/o/r",
+            "https://github.com@evil.example/o/r",
+            "javascript:alert(1)",
+        ] {
+            for kind in [
+                SubjectType::Other,
+                SubjectType::Release,
+                SubjectType::Discussion,
+            ] {
+                assert!(
+                    matches!(
+                        thread_html_url(repo, kind, None, Some(1), None),
+                        Err(AppError::ForeignLink)
+                    ),
+                    "{repo} {kind:?}"
+                );
+            }
+        }
+    }
+}

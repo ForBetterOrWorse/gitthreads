@@ -1,0 +1,147 @@
+query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $after: String) {
+  rateLimit {
+    cost
+    remaining
+  }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      title
+      number
+      state
+      isDraft
+      merged
+      url
+      bodyHTML
+      createdAt
+      author {
+        login
+        avatarUrl
+      }
+      headRefName
+      headRefOid
+      headRef {
+        id
+        name
+        target {
+          oid
+        }
+      }
+      headRepository {
+        nameWithOwner
+        defaultBranchRef {
+          name
+        }
+      }
+      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          __typename
+          ... on IssueComment {
+            id
+            bodyHTML
+            createdAt
+            author {
+              login
+              avatarUrl
+            }
+          }
+          ... on PullRequestReview {
+            id
+            state
+            bodyHTML
+            createdAt
+            author {
+              login
+              avatarUrl
+            }
+            comments(first: 50) {
+              totalCount
+              nodes {
+                id
+                bodyHTML
+                path
+                diffHunk
+                replyTo {
+                  id
+                }
+                createdAt
+                author {
+                  login
+                  avatarUrl
+                }
+              }
+            }
+          }
+          ... on MergedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+          }
+          ... on ClosedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+          }
+          ... on ReopenedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+          }
+          ... on ReviewRequestedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            requestedReviewer {
+              __typename
+              ... on User {
+                login
+              }
+              ... on Bot {
+                login
+              }
+              ... on Mannequin {
+                login
+              }
+              ... on Team {
+                slug
+              }
+            }
+          }
+          ... on AssignedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            assignee {
+              __typename
+              ... on User {
+                login
+              }
+              ... on Bot {
+                login
+              }
+              ... on Mannequin {
+                login
+              }
+              ... on Organization {
+                login
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+fragment IssueStateFields on IssueOrPullRequest {
+  __typename
+  ... on Issue {
+    viewerDidAuthor
+    state
+    stateReason
+  }
+  ... on PullRequest {
+    viewerDidAuthor
+    state
+    isDraft
+  }
+}

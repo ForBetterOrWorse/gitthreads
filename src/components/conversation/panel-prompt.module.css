@@ -1,0 +1,104 @@
+.root {
+  /* The tile's placement follows the pane's width, not the window's, because the pane resizes. */
+  container-type: inline-size;
+  margin-block-end: var(--stack-gap-normal);
+  animation: appear 150ms ease-out;
+}
+
+.tile {
+  flex: none;
+  /* Inside the box by default; the wide layout moves it out. */
+  display: grid;
+  place-items: center;
+  inline-size: var(--base-size-32);
+  block-size: var(--base-size-32);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-done-emphasis);
+  color: var(--fgColor-onEmphasis);
+}
+
+/* The icon's size follows the tile, so the callers' `size` prop does not matter. */
+.tile svg {
+  inline-size: var(--base-size-16);
+  block-size: var(--base-size-16);
+}
+
+.tileCritical {
+  background-color: var(--bgColor-danger-emphasis);
+}
+
+.box {
+  position: relative;
+  min-inline-size: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--base-size-16);
+  padding: var(--base-size-16);
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-default);
+}
+
+.box:focus-visible {
+  outline: 2px solid var(--focus-outlineColor);
+  outline-offset: 2px;
+}
+
+.text {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--text-body-size-large);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
+}
+
+.description {
+  margin: var(--base-size-4) 0 0;
+  font-size: var(--text-body-size-medium);
+  color: var(--fgColor-muted);
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--base-size-8);
+}
+
+/* From 768px (Primer's medium breakpoint) the tile leaves the box and sits in the gutter beside it. */
+@container (min-width: 768px) {
+  .root:has(.tile) {
+    padding-inline-start: calc(var(--base-size-40) + var(--base-size-16));
+  }
+
+  .tile {
+    inline-size: var(--base-size-40);
+    block-size: var(--base-size-40);
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: calc(100% + var(--base-size-16) + var(--borderWidth-thin));
+  }
+
+  .tile svg {
+    inline-size: var(--base-size-24);
+    block-size: var(--base-size-24);
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root {
+    animation-duration: 100ms;
+  }
+}

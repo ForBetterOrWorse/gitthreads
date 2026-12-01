@@ -1,0 +1,92 @@
+fragment IssueActivityFields on IssueOrPullRequest {
+  __typename
+  ... on Issue {
+    viewerDidAuthor
+    state
+    stateReason
+    body
+    createdAt
+    timelineItems(last: 25, itemTypes: [ISSUE_COMMENT, ASSIGNED_EVENT]) {
+      pageInfo {
+        hasPreviousPage
+      }
+      nodes {
+        __typename
+        ... on IssueComment {
+          id
+          body
+          createdAt
+          url
+        }
+        ... on AssignedEvent {
+          id
+          createdAt
+          assignee {
+            __typename
+            ... on User {
+              login
+            }
+          }
+        }
+      }
+    }
+  }
+  ... on PullRequest {
+    viewerDidAuthor
+    state
+    isDraft
+    body
+    createdAt
+    timelineItems(last: 25, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) {
+      pageInfo {
+        hasPreviousPage
+      }
+      nodes {
+        __typename
+        ... on IssueComment {
+          id
+          body
+          createdAt
+          url
+        }
+        ... on PullRequestReview {
+          id
+          body
+          createdAt
+          url
+          comments(last: 10) {
+            nodes {
+              id
+              body
+              createdAt
+              url
+            }
+          }
+        }
+        ... on ReviewRequestedEvent {
+          id
+          createdAt
+          requestedReviewer {
+            __typename
+            ... on User {
+              login
+            }
+            ... on Team {
+              slug
+            }
+          }
+        }
+        ... on AssignedEvent {
+          id
+          createdAt
+          assignee {
+            __typename
+            ... on User {
+              login
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,46 @@
+.image {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  border-radius: var(--borderRadius-medium);
+  box-shadow: var(--shadow-floating-small);
+}
+
+.frame {
+  fill: var(--bgColor-default);
+  stroke: var(--borderColor-default);
+}
+
+.divider {
+  stroke: var(--borderColor-muted);
+}
+
+.box {
+  fill: var(--bgColor-default);
+  stroke: var(--borderColor-emphasis);
+}
+
+.boxChecked {
+  fill: var(--bgColor-accent-emphasis);
+  stroke: var(--bgColor-accent-emphasis);
+}
+
+.check {
+  fill: none;
+  stroke: var(--fgColor-onEmphasis);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.name {
+  fill: var(--fgColor-default);
+  font-family: var(--fontStack-monospace);
+  font-size: var(--text-codeBlock-size);
+}
+
+.description {
+  fill: var(--fgColor-muted);
+  font-family: var(--fontStack-sansSerif);
+  font-size: var(--text-body-size-small);
+}

@@ -1,0 +1,550 @@
+import {
+  CheckCircleFillIcon,
+  CheckIcon,
+  CircleSlashIcon,
+  CommentIcon,
+  DiffAddedIcon,
+  EyeIcon,
+  FileDiffIcon,
+  GitMergeIcon,
+  GitPullRequestClosedIcon,
+  IssueClosedIcon,
+  IssueReopenedIcon,
+  PersonIcon,
+  SkipIcon,
+  XCircleFillIcon,
+} from '@primer/octicons-react';
+import { Avatar, Label, RelativeTime, Stack, Timeline, VisuallyHidden } from '@primer/react';
+import '@primer/css/dist/markdown.css';
+import { Fragment, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { useSessionStore } from '../../store/session-store';
+import type { AttentionEventRef } from '../../ipc/bindings/AttentionEventRef';
+import type { CloseReason } from '../../ipc/bindings/CloseReason';
+import type { Conversation } from '../../ipc/bindings/Conversation';
+import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
+import type { ConversationEvent } from '../../ipc/bindings/ConversationEvent';
+import type { ConversationKind } from '../../ipc/bindings/ConversationKind';
+import type { ConversationItem } from '../../ipc/bindings/ConversationItem';
+import type { EventKind } from '../../ipc/bindings/EventKind';
+import { openLink } from '../../ipc/commands';
+import { collapseToEvents, expandRuns, isEntry, type Segment, showAll } from './collapse-to-events';
+import { markMentions } from './mark-mentions';
+import { showOpenFailure } from './open-on-github';
+import { Link } from '../link';
+import { type DiffLine, parseDiffHunk } from './diff-hunk';
+import styles from './conversation-timeline.module.css';
+
+const GHOST = { login: 'ghost', avatarUrl: 'https://github.com/ghost.png' };
+
+const EVENT_ICONS: Record<EventKind, ReactNode> = {
+  merged: <GitMergeIcon />,
+  closed: <IssueClosedIcon />,
+  reopened: <IssueReopenedIcon />,
+  reviewRequested: <EyeIcon />,
+  assigned: <PersonIcon />,
+};
+
+/** GitHub's state colors: merged is purple, a closed pull request is red, an issue closed as completed is purple, and an issue closed any other way is gray. */
+function EventBadge({ kind, event }: { kind: ConversationKind; event: ConversationEvent }) {
+  if (event.event === 'merged') {
+    return (
+      <Timeline.Badge variant="done">
+        <GitMergeIcon />
+      </Timeline.Badge>
+    );
+  }
+  if (event.event === 'closed' && kind === 'pullRequest') {
+    return (
+      <Timeline.Badge variant="closed">
+        <GitPullRequestClosedIcon />
+      </Timeline.Badge>
+    );
+  }
+  if (event.event === 'closed' && kind === 'issue') {
+    if (event.closeReason === 'completed') {
+      return (
+        <Timeline.Badge variant="done">
+          <IssueClosedIcon />
+        </Timeline.Badge>
+      );
+    }
+    return <Timeline.Badge>{event.closeReason === null ? <IssueClosedIcon /> : <SkipIcon />}</Timeline.Badge>;
+  }
+  return <Timeline.Badge>{EVENT_ICONS[event.event]}</Timeline.Badge>;
+}
+
+const CLOSED_AS: Record<CloseReason, string> = {
+  completed: 'completed',
+  'not-planned': 'not planned',
+  duplicate: 'duplicate',
+};
+
+/** GitHub's timeline wording. A reviewer or assignee GitHub no longer returns reads as ghost, like a deleted account. */
+function eventVerb(event: ConversationEvent): ReactNode {
+  const subject = event.subject ?? GHOST.login;
+  switch (event.event) {
+    case 'merged':
+      return 'merged this';
+    case 'closed':
+      if (event.closeReason === null) {
+        return 'closed this';
+      }
+      return (
+        <>
+          closed this as {event.closeReason === 'duplicate' ? 'a ' : null}
+          <span className={styles.closeReason}>{CLOSED_AS[event.closeReason]}</span>
+        </>
+      );
+    case 'reopened':
+      return 'reopened this';
+    case 'reviewRequested':
+      return (
+        <>
+          requested a review from <span className={styles.identity}>{subject}</span>
+        </>
+      );
+    case 'assigned':
+      return event.subject !== null && event.subject === event.actor ? (
+        'self-assigned this'
+      ) : (
+        <>
+          assigned <span className={styles.identity}>{subject}</span>
+        </>
+      );
+  }
+}
+
+const REVIEW_STATES: Record<string, { text: string; variant: 'success' | 'danger' | 'default'; icon: ReactNode }> = {
+  APPROVED: { text: 'Approved', variant: 'success', icon: <CheckCircleFillIcon size={12} /> },
+  CHANGES_REQUESTED: { text: 'Changes requested', variant: 'danger', icon: <XCircleFillIcon size={12} /> },
+  COMMENTED: { text: 'Commented', variant: 'default', icon: <CommentIcon size={12} /> },
+  DISMISSED: { text: 'Dismissed', variant: 'default', icon: <XCircleFillIcon size={12} /> },
+  PENDING: { text: 'Pending', variant: 'default', icon: <CommentIcon size={12} /> },
+};
+
+const REVIEW_ACTIVITIES: Record<string, { text: string; variant?: 'success' | 'danger'; icon: ReactNode }> = {
+  APPROVED: { text: 'approved these changes', variant: 'success', icon: <CheckIcon /> },
+  CHANGES_REQUESTED: { text: 'requested changes', variant: 'danger', icon: <DiffAddedIcon /> },
+  COMMENTED: { text: 'reviewed', icon: <EyeIcon /> },
+};
+
+function reviewState(raw: string) {
+  return REVIEW_STATES[raw] ?? { text: raw.toLowerCase().replace(/_/g, ' '), variant: 'default' as const, icon: <FileDiffIcon size={12} /> };
+}
+
+function reviewActivity(entry: ConversationEntry) {
+  return entry.type === 'review' && entry.reviewState !== null ? (REVIEW_ACTIVITIES[entry.reviewState] ?? null) : null;
+}
+
+const NEW_DIVIDER_TEXT = 'New since you last read';
+
+/** Returns the id of the first item, in reading order, created after `newSince`. Replies and review comments count. */
+function firstNewItemId(items: ConversationItem[], newSince: string | null): string | null {
+  if (newSince === null) {
+    return null;
+  }
+  const since = Date.parse(newSince);
+  for (const item of items) {
+    if (Date.parse(item.createdAt) > since) {
+      return item.id;
+    }
+    const nested = isEntry(item) ? firstNewItemId(item.children, newSince) : null;
+    if (nested !== null) {
+      return nested;
+    }
+  }
+  return null;
+}
+
+function NewDivider() {
+  return (
+    <div role="separator" aria-label={NEW_DIVIDER_TEXT} className={styles.newDivider}>
+      {NEW_DIVIDER_TEXT}
+    </div>
+  );
+}
+
+function MoreOnGithub({ href }: { href: string }) {
+  return (
+    <p className={styles.more}>
+      <Link underline href={href}>
+        More on GitHub
+      </Link>
+    </p>
+  );
+}
+
+function segmentKey(segment: Segment): string {
+  switch (segment.kind) {
+    case 'shown':
+      return segment.item.id;
+    case 'hidden':
+      return `hidden:${segment.items[0].id}`;
+    case 'unavailable':
+      return `unavailable:${segment.event.id}`;
+  }
+}
+
+type Expansion = {
+  onExpand: (firstId: string) => void;
+  /** The first item of the run expanded last. It takes focus, since the Load more button that held it is gone. */
+  focusId: string | null;
+};
+
+function focusProps(id: string, focusId: string | null) {
+  return { 'data-item-id': id, tabIndex: id === focusId ? -1 : undefined };
+}
+
+const UNAVAILABLE_TEXT = 'This activity is no longer available.';
+
+/** GitHub's centered "N hidden items" box on a line across the timeline, with Load more under the count. */
+function HiddenRun({ items, onExpand }: { items: ConversationItem[]; onExpand: (firstId: string) => void }) {
+  return (
+    <div className={styles.hiddenRun}>
+      <div className={styles.hiddenBox}>
+        <span>{items.length === 1 ? '1 hidden item' : `${items.length} hidden items`}</span>
+        <Link as="button" onClick={() => onExpand(items[0].id)}>
+          Load more
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+const DIFF_LINE_CLASS = { hunk: styles.diffHunk, added: styles.diffAdded, removed: styles.diffRemoved, context: styles.diffLine } as const;
+
+function DiffLineText({ line }: { line: DiffLine }) {
+  let cursor = line.marker.length;
+  const parts: ReactNode[] = [];
+  line.changed.forEach(([start, end]) => {
+    parts.push(line.text.slice(cursor, start));
+    parts.push(
+      <span key={start} className={line.kind === 'added' ? styles.diffWordAdded : styles.diffWordRemoved}>
+        {line.text.slice(start, end)}
+      </span>
+    );
+    cursor = end;
+  });
+  parts.push(line.text.slice(cursor));
+  return <>{parts}</>;
+}
+
+function ReviewDiff({ hunk }: { hunk: string }) {
+  return (
+    <pre className={styles.diff} role="region" aria-label="Diff">
+      <code>
+        {parseDiffHunk(hunk).map((line, index) => (
+          <span key={index} className={DIFF_LINE_CLASS[line.kind]}>
+            <span className={styles.diffGutter} data-diff-gutter>
+              <span aria-hidden="true" className={styles.diffNumber}>
+                {line.oldNumber}
+              </span>
+              <span aria-hidden="true" className={styles.diffNumber}>
+                {line.newNumber}
+              </span>
+              {line.label && <VisuallyHidden>{line.label}, </VisuallyHidden>}
+            </span>
+            <span className={styles.diffMarker}>{line.marker}</span>
+            <DiffLineText line={line} />
+            {'\n'}
+          </span>
+        ))}
+      </code>
+    </pre>
+  );
+}
+
+type SegmentContext = { htmlUrl: string; firstNewId: string | null; expansion: Expansion };
+
+type CommentBoxProps = SegmentContext & { entry: ConversationEntry; childSegments: Segment[]; reviewCommentHeader?: boolean; headerAvatar?: boolean };
+
+function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, reviewCommentHeader = false, headerAvatar = false }: CommentBoxProps) {
+  const author = entry.author ?? GHOST;
+  const state = entry.reviewState === null || reviewCommentHeader ? null : reviewState(entry.reviewState);
+  const login = useSessionStore((store) => store.session?.account?.login ?? null);
+  const isReview = entry.type === 'review';
+  // A review's own box holds only its comment. Its threads go below it, unless this box is the review activity's card, which draws them itself.
+  const threadsBelow = isReview && !reviewCommentHeader;
+  return (
+    <>
+      <div className={styles.box}>
+        <Stack direction="horizontal" wrap="wrap" align="center" gap="condensed" paddingBlock="condensed" paddingInline="normal" className={styles.boxHeader}>
+          {/* The avatar beside the box takes over from 768px. This one is decorative: the login follows it. */}
+          {headerAvatar && <Avatar className={styles.headerAvatar} src={author.avatarUrl} size={24} alt="" />}
+          <span className={styles.identity}>{author.login}</span>
+          {reviewCommentHeader ? <span>left a comment</span> : <RelativeTime date={new Date(entry.createdAt)} />}
+          {state && (
+            <Label variant={state.variant}>
+              <span className={styles.stateLabel}>
+                {state.icon}
+                {state.text}
+              </span>
+            </Label>
+          )}
+        </Stack>
+        {entry.bodyHtml.trim() !== '' && <CommentBody html={entry.bodyHtml} login={login} />}
+        {!isReview && childSegments.length > 0 && (
+          <ul className={styles.children} aria-label="Replies">
+            {childSegments.map((segment) => (
+              <ChildSegment key={segmentKey(segment)} segment={segment} firstNewId={firstNewId} expansion={expansion} />
+            ))}
+          </ul>
+        )}
+        {!isReview && entry.truncated && <MoreOnGithub href={htmlUrl} />}
+      </div>
+      {threadsBelow && <ReviewComments entry={entry} childSegments={childSegments} htmlUrl={htmlUrl} firstNewId={firstNewId} expansion={expansion} />}
+    </>
+  );
+}
+
+function CommentBody({ html, login, inThread = false }: { html: string; login: string | null; inThread?: boolean }) {
+  // The only raw-HTML site in the app. The HTML is sanitized in Rust (conversation/sanitize.rs) before it reaches the webview.
+  return <div className={inThread ? `markdown-body ${styles.markdown} ${styles.threadBody}` : `markdown-body ${styles.markdown}`} dangerouslySetInnerHTML={{ __html: markMentions(html, login) }} />;
+}
+
+/** A review's comment threads, each its own box under the review's comment box, as on github.com. */
+function ReviewComments({ entry, childSegments, htmlUrl, firstNewId, expansion }: SegmentContext & { entry: ConversationEntry; childSegments: Segment[] }) {
+  return (
+    <>
+      {childSegments.length > 0 && (
+        <ul className={styles.threads} aria-label="Review comments">
+          {childSegments.map((segment) => (
+            <ThreadSegment key={segmentKey(segment)} segment={segment} firstNewId={firstNewId} expansion={expansion} />
+          ))}
+        </ul>
+      )}
+      {entry.truncated && <MoreOnGithub href={htmlUrl} />}
+    </>
+  );
+}
+
+function ThreadSegment({ segment, firstNewId, expansion }: { segment: Segment; firstNewId: string | null; expansion: Expansion }) {
+  switch (segment.kind) {
+    case 'hidden':
+      return (
+        <li>
+          <HiddenRun items={segment.items} onExpand={expansion.onExpand} />
+        </li>
+      );
+    case 'unavailable':
+      return (
+        <li>
+          <span className={styles.eventText}>{UNAVAILABLE_TEXT}</span>
+        </li>
+      );
+    case 'shown': {
+      const { item } = segment;
+      if (!isEntry(item)) {
+        throw new Error('A review holds only comments');
+      }
+      return (
+        <li {...focusProps(item.id, expansion.focusId)}>
+          {item.id === firstNewId && <NewDivider />}
+          <ReviewThread entry={item} replies={segment.children} firstNewId={firstNewId} expansion={expansion} />
+        </li>
+      );
+    }
+  }
+}
+
+/** One thread: the file and diff once, then the first comment and its replies in a row, joined by a line between their avatars. */
+function ReviewThread({ entry, replies, firstNewId, expansion }: { entry: ConversationEntry; replies: Segment[]; firstNewId: string | null; expansion: Expansion }) {
+  return (
+    <div className={styles.threadCard}>
+      {entry.path && <code className={styles.path}>{entry.path}</code>}
+      {entry.diffHunk && <ReviewDiff hunk={entry.diffHunk} />}
+      <ul className={styles.threadComments} aria-label="Thread">
+        <ThreadComment entry={entry} />
+        {replies.map((segment) => {
+          if (segment.kind === 'hidden') {
+            return (
+              <li key={segmentKey(segment)}>
+                <HiddenRun items={segment.items} onExpand={expansion.onExpand} />
+              </li>
+            );
+          }
+          if (segment.kind === 'unavailable' || !isEntry(segment.item)) {
+            throw new Error('A thread holds only comments');
+          }
+          return <ThreadComment key={segment.item.id} entry={segment.item} focusId={expansion.focusId} isFirstNew={segment.item.id === firstNewId} />;
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function ThreadComment({ entry, focusId = null, isFirstNew = false }: { entry: ConversationEntry; focusId?: string | null; isFirstNew?: boolean }) {
+  const author = entry.author ?? GHOST;
+  const login = useSessionStore((store) => store.session?.account?.login ?? null);
+  return (
+    <li {...(focusId === null && !isFirstNew ? {} : focusProps(entry.id, focusId))} className={styles.threadComment}>
+      {isFirstNew && <NewDivider />}
+      <Avatar className={styles.threadAvatar} src={author.avatarUrl} size={24} alt="" />
+      <div className={styles.threadHeader}>
+        <span className={styles.identity}>{author.login}</span> <RelativeTime date={new Date(entry.createdAt)} />
+      </div>
+      {entry.bodyHtml.trim() !== '' && <CommentBody html={entry.bodyHtml} login={login} inThread />}
+    </li>
+  );
+}
+
+function ReviewActivity({ entry, childSegments, htmlUrl, firstNewId, expansion, focusId, activity }: CommentBoxProps & { focusId: string | null; activity: NonNullable<ReturnType<typeof reviewActivity>> }) {
+  const author = entry.author ?? GHOST;
+  return (
+    <Timeline.Item {...focusProps(entry.id, focusId)} className={styles.reviewItem}>
+      <Timeline.Avatar className={styles.reviewAvatar}>
+        <Avatar src={author.avatarUrl} size={40} alt={author.login} />
+      </Timeline.Avatar>
+      <Timeline.Badge variant={activity.variant}>{activity.icon}</Timeline.Badge>
+      <Timeline.Body className={styles.reviewBody}>
+        <div className={styles.reviewSummary}>
+          <span className={styles.identity}>{author.login}</span>{' '}
+          <span>
+            {activity.text} <RelativeTime date={new Date(entry.createdAt)} />
+          </span>
+        </div>
+        {entry.bodyHtml.trim() !== '' && (
+          <div className={styles.reviewCard}>
+            <CommentBox entry={entry} childSegments={[]} htmlUrl={htmlUrl} firstNewId={firstNewId} expansion={expansion} reviewCommentHeader headerAvatar />
+          </div>
+        )}
+        <ReviewComments entry={entry} childSegments={childSegments} htmlUrl={htmlUrl} firstNewId={firstNewId} expansion={expansion} />
+      </Timeline.Body>
+    </Timeline.Item>
+  );
+}
+
+function ChildSegment({ segment, firstNewId, expansion }: { segment: Segment; firstNewId: string | null; expansion: Expansion }) {
+  switch (segment.kind) {
+    case 'hidden':
+      return (
+        <li>
+          <HiddenRun items={segment.items} onExpand={expansion.onExpand} />
+        </li>
+      );
+    case 'unavailable':
+      return (
+        <li>
+          <span className={styles.eventText}>{UNAVAILABLE_TEXT}</span>
+        </li>
+      );
+    case 'shown': {
+      const { item } = segment;
+      if (isEntry(item)) {
+        return <ThreadComment entry={item} focusId={expansion.focusId} isFirstNew={item.id === firstNewId} />;
+      }
+      return (
+        <li {...focusProps(item.id, expansion.focusId)}>
+          {item.id === firstNewId && <NewDivider />}
+          <EventLine event={item} />
+        </li>
+      );
+    }
+  }
+}
+
+function EventLine({ event }: { event: ConversationEvent }) {
+  return (
+    <span className={styles.eventText}>
+      <span className={styles.identity}>{event.actor ?? GHOST.login}</span> {eventVerb(event)} <RelativeTime date={new Date(event.createdAt)} />
+    </span>
+  );
+}
+
+type ConversationTimelineProps = {
+  conversation: Conversation;
+  /** The thread's read time when it was opened. A divider sits before the first item created after it. */
+  newSince?: string | null;
+  /** An attention item's events. When set, only they show, and the rest of the conversation collapses into hidden runs. */
+  events?: AttentionEventRef[];
+};
+
+export function ConversationTimeline({ conversation, newSince = null, events }: ConversationTimelineProps) {
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const segments = useMemo(() => expandRuns(events ? collapseToEvents(conversation.items, events) : showAll(conversation.items), expanded), [conversation.items, events, expanded]);
+
+  useEffect(() => {
+    if (focusId !== null) {
+      rootRef.current?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(focusId)}"]`)?.focus();
+    }
+  }, [focusId]);
+
+  const expansion: Expansion = {
+    onExpand: (firstId) => {
+      setExpanded((current) => new Set(current).add(firstId));
+      setFocusId(firstId);
+    },
+    focusId,
+  };
+
+  // Link clicks never navigate the webview. The system browser opens them. A failure offers the link to copy in the list pane's banner.
+  function handleClick(event: MouseEvent<HTMLDivElement>) {
+    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    const href = link?.getAttribute('href');
+    if (!href) {
+      return;
+    }
+    event.preventDefault();
+    openLink(href).catch(() => showOpenFailure(href));
+  }
+
+  const firstNewId = firstNewItemId(conversation.items, newSince);
+
+  return (
+    // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- delegates clicks that bubble from real links
+    <div ref={rootRef} onClick={handleClick}>
+      <Timeline className={styles.timeline}>
+        {(conversation.branch !== null || events !== undefined) && segments.length > 0 && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
+        {segments.map((segment, index) => {
+          if (segment.kind === 'hidden') {
+            return <HiddenRun key={segmentKey(segment)} items={segment.items} onExpand={expansion.onExpand} />;
+          }
+          if (segment.kind === 'unavailable') {
+            return (
+              <Timeline.Item key={segmentKey(segment)} className={styles.eventItem}>
+                <Timeline.Badge>
+                  <CircleSlashIcon />
+                </Timeline.Badge>
+                <Timeline.Body>
+                  <span className={styles.eventText}>{UNAVAILABLE_TEXT}</span>
+                </Timeline.Body>
+              </Timeline.Item>
+            );
+          }
+          const { item } = segment;
+          const activity = isEntry(item) ? reviewActivity(item) : null;
+          return (
+            <Fragment key={item.id}>
+              {index > 0 && item.id === firstNewId && <NewDivider />}
+              {isEntry(item) ? (
+                activity !== null ? (
+                  <ReviewActivity entry={item} childSegments={segment.children} htmlUrl={conversation.htmlUrl} firstNewId={firstNewId} expansion={expansion} focusId={focusId} activity={activity} />
+                ) : (
+                  <Timeline.Item {...focusProps(item.id, focusId)} className={styles.avatarItem}>
+                    <Timeline.Badge className={styles.avatarBadge}>
+                      <Avatar src={(item.author ?? GHOST).avatarUrl} size={40} alt={(item.author ?? GHOST).login} />
+                    </Timeline.Badge>
+                    <Timeline.Body className={styles.avatarBody}>
+                      <div className={styles.avatarPointer}>
+                        <CommentBox entry={item} childSegments={segment.children} htmlUrl={conversation.htmlUrl} firstNewId={firstNewId} expansion={expansion} headerAvatar />
+                      </div>
+                    </Timeline.Body>
+                  </Timeline.Item>
+                )
+              ) : (
+                <Timeline.Item {...focusProps(item.id, focusId)} className={styles.eventItem}>
+                  <EventBadge kind={conversation.kind} event={item} />
+                  <Timeline.Body>
+                    <EventLine event={item} />
+                  </Timeline.Body>
+                </Timeline.Item>
+              )}
+            </Fragment>
+          );
+        })}
+      </Timeline>
+    </div>
+  );
+}

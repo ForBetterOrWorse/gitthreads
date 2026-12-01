@@ -1,0 +1,11 @@
+.button {
+  color: var(--fgColor-accent);
+}
+
+.dot {
+  display: block;
+  inline-size: var(--base-size-8);
+  block-size: var(--base-size-8);
+  border-radius: 50%;
+  background-color: var(--fgColor-accent);
+}

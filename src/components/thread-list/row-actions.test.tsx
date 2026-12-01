@@ -1,0 +1,138 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Thread } from '../../ipc/bindings/Thread';
+import type { TriageKind } from '../../store/inbox-store';
+import { usePreferencesStore } from '../../store/preferences-store';
+import { RowActions } from './row-actions';
+
+function makeThread(overrides: Partial<Thread> = {}): Thread {
+  return {
+    id: 't1',
+    repoFullName: 'acme/web',
+    orgLogin: 'acme',
+    orgAvatarUrl: '',
+    repoName: 'web',
+    isPrivate: false,
+    subjectType: 'Issue',
+    title: 'A thread',
+    number: 1,
+    reason: 'subscribed',
+    ownerType: 'organization',
+    attention: [],
+    isAuthor: false,
+    subjectState: null,
+    isDraft: false,
+    closeReason: null,
+    unread: true,
+    updatedAt: '2026-01-01T00:00:00Z',
+    bookmarked: false,
+    unsubscribed: false,
+    isDone: false,
+    newSince: null,
+    ...overrides,
+  };
+}
+
+function renderActions(thread: Thread, options: { tabbable?: boolean; unavailableReason?: string | null; onAction?: (kind: TriageKind, id: string) => void } = {}) {
+  const { tabbable = true, unavailableReason = null, onAction = vi.fn() } = options;
+  render(<RowActions thread={thread} tabbable={tabbable} unavailableReason={unavailableReason} onAction={onAction} />);
+}
+
+describe('RowActions', () => {
+  beforeEach(() => {
+    usePreferencesStore.setState({ singleKeyShortcuts: false });
+  });
+
+  it.each([
+    { name: 'an unread thread', thread: makeThread(), labels: ['Mark as done', 'Mark as read', 'Bookmark', 'Unsubscribe'] },
+    { name: 'a read, bookmarked thread', thread: makeThread({ unread: false, bookmarked: true }), labels: ['Mark as done', 'Mark as unread', 'Remove bookmark', 'Unsubscribe'] },
+    { name: 'an unsubscribed thread', thread: makeThread({ unsubscribed: true }), labels: ['Mark as done', 'Mark as read', 'Bookmark', 'Subscribe'] },
+    { name: 'a Done, bookmarked thread', thread: makeThread({ isDone: true, bookmarked: true }), labels: ['Remove bookmark'] },
+  ])('should offer $labels for $name', ({ thread, labels }) => {
+    renderActions(thread);
+
+    expect(screen.getAllByRole('button')).toHaveLength(labels.length);
+    for (const label of labels) {
+      expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
+    }
+  });
+
+  it.each<[string, TriageKind, Partial<Thread>]>([
+    ['Mark as done', 'done', {}],
+    ['Mark as read', 'read', {}],
+    ['Bookmark', 'bookmark', {}],
+    ['Unsubscribe', 'unsubscribe', {}],
+    ['Subscribe', 'subscribe', { unsubscribed: true }],
+  ])('should call onAction with the kind and thread id when %s is chosen', async (label, kind, overrides) => {
+    const user = userEvent.setup();
+    const onAction = vi.fn();
+    renderActions(makeThread(overrides), { onAction });
+
+    await user.click(screen.getByRole('button', { name: label }));
+
+    expect(onAction).toHaveBeenCalledExactlyOnceWith(kind, 't1');
+  });
+
+  it('should make every action unavailable with the reason and ignore activation', async () => {
+    const user = userEvent.setup();
+    const onAction = vi.fn();
+    renderActions(makeThread(), { unavailableReason: 'Unavailable offline', onAction });
+
+    for (const button of screen.getAllByRole('button')) {
+      await user.click(button);
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).not.toBeDisabled();
+      expect(button).toHaveAccessibleDescription('Unavailable offline');
+    }
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { tabbable: true, tabIndex: '0' },
+    { tabbable: false, tabIndex: '-1' },
+  ])('should set tabindex $tabIndex on the buttons when tabbable is $tabbable', ({ tabbable, tabIndex }) => {
+    renderActions(makeThread(), { tabbable });
+
+    for (const button of screen.getAllByRole('button')) {
+      expect(button).toHaveAttribute('tabindex', tabIndex);
+    }
+  });
+
+  describe('shortcut hints', () => {
+    const hints = [
+      { label: 'Mark as done', thread: makeThread(), hint: 'e' },
+      { label: 'Mark as read', thread: makeThread(), hint: 'r' },
+      { label: 'Mark as unread', thread: makeThread({ unread: false }), hint: 'shift r' },
+      { label: 'Bookmark', thread: makeThread(), hint: 'b' },
+      { label: 'Remove bookmark', thread: makeThread({ bookmarked: true }), hint: 'shift b' },
+      { label: 'Unsubscribe', thread: makeThread(), hint: 'm' },
+      { label: 'Subscribe', thread: makeThread({ unsubscribed: true }), hint: 'shift m' },
+    ];
+
+    it.each(hints)('should name $label with no key while single-key shortcuts are off', ({ label, thread }) => {
+      renderActions(thread);
+
+      const button = screen.getByRole('button', { name: label });
+      expect(button).toHaveAccessibleName(label);
+      expect(button).toHaveAccessibleDescription('');
+    });
+
+    it.each(hints)('should add the $hint key to the name of $label once, with no description, while single-key shortcuts are on', ({ label, thread, hint }) => {
+      usePreferencesStore.setState({ singleKeyShortcuts: true });
+      renderActions(thread);
+
+      const button = screen.getByRole('button', { name: new RegExp(`^${label}`) });
+      expect(button).toHaveAccessibleName(new RegExp(`^${label}\\s*\\(${hint}\\)$`, 'i'));
+      expect(button).toHaveAccessibleDescription('');
+    });
+
+    it('should keep the label as the name and add the key to the offline reason while single-key shortcuts are on', () => {
+      usePreferencesStore.setState({ singleKeyShortcuts: true });
+      renderActions(makeThread(), { unavailableReason: 'Unavailable offline' });
+
+      const button = screen.getByRole('button', { name: 'Mark as done' });
+      expect(button).toHaveAccessibleDescription(/^Unavailable offline\s*\(e\)$/i);
+    });
+  });
+});

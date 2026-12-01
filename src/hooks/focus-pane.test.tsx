@@ -1,0 +1,130 @@
+import { TreeView } from '@primer/react';
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { usePreferencesStore } from '../store/preferences-store';
+import { useKeyboardShortcuts } from './use-keyboard-shortcuts';
+
+function Panes() {
+  useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
+  return (
+    <>
+      <nav aria-label="Inbox navigation">
+        <TreeView aria-label="Tree">
+          <TreeView.Item id="first">First</TreeView.Item>
+          <TreeView.Item id="current" current>
+            Current
+          </TreeView.Item>
+        </TreeView>
+      </nav>
+      <section id="thread-list" tabIndex={-1} aria-label="Thread list">
+        <div role="row" data-item-key="a" tabIndex={-1}>
+          Alpha
+        </div>
+        <div role="row" data-item-key="b" tabIndex={0}>
+          Beta
+        </div>
+      </section>
+      <section id="conversation-pane" tabIndex={-1} aria-label="Conversation" />
+    </>
+  );
+}
+
+function SplitNav({ currentInSecond }: { currentInSecond: boolean }) {
+  useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
+  return (
+    <nav aria-label="Inbox navigation">
+      <TreeView aria-label="First tree">
+        <TreeView.Item id="a">A</TreeView.Item>
+      </TreeView>
+      <TreeView aria-label="Second tree">
+        <TreeView.Item id="b">B</TreeView.Item>
+        <TreeView.Item id="c" current={currentInSecond}>
+          C
+        </TreeView.Item>
+      </TreeView>
+    </nav>
+  );
+}
+
+describe('pane shortcuts', () => {
+  beforeEach(() => {
+    usePreferencesStore.setState({ singleKeyShortcuts: true });
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('should focus the current tree item with 1 even after another item had focus', async () => {
+    const user = userEvent.setup();
+    render(<Panes />);
+    act(() => screen.getByRole('treeitem', { name: 'Current' }).focus());
+    await user.keyboard('{ArrowUp}');
+    expect(screen.getByRole('treeitem', { name: 'First' })).toHaveAttribute('tabindex', '0');
+    act(() => screen.getByRole('region', { name: 'Conversation' }).focus());
+
+    await user.keyboard('1');
+
+    expect(screen.getByRole('treeitem', { name: 'Current' })).toHaveFocus();
+  });
+
+  it('should focus the current item of a later tree with 1', async () => {
+    const user = userEvent.setup();
+    render(<SplitNav currentInSecond />);
+
+    await user.keyboard('1');
+
+    expect(screen.getByRole('treeitem', { name: 'C' })).toHaveFocus();
+  });
+
+  it('should focus the first tree entry with 1 when no item is current', async () => {
+    const user = userEvent.setup();
+    render(<SplitNav currentInSecond={false} />);
+
+    await user.keyboard('1');
+
+    expect(screen.getByRole('treeitem', { name: 'A' })).toHaveFocus();
+  });
+
+  it('should focus the current row with 2 and the list itself when it has none', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<Panes />);
+
+    await user.keyboard('2');
+    expect(screen.getByRole('row', { name: 'Beta' })).toHaveFocus();
+    unmount();
+
+    render(<Panes />);
+    screen.getAllByRole('row').forEach((row) => row.remove());
+    await user.keyboard('2');
+    expect(screen.getByRole('region', { name: 'Thread list' })).toHaveFocus();
+  });
+
+  it('should focus the conversation with 3', async () => {
+    const user = userEvent.setup();
+    render(<Panes />);
+
+    await user.keyboard('3');
+
+    expect(screen.getByRole('region', { name: 'Conversation' })).toHaveFocus();
+  });
+
+  it.each(['1', '2', '3'])('should ask for a visible focus ring when %s moves focus', async (key) => {
+    const user = userEvent.setup();
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    render(<Panes />);
+
+    await user.keyboard(key);
+
+    expect(focus).toHaveBeenCalledWith(expect.objectContaining({ focusVisible: true }));
+  });
+
+  it('should do nothing when single-key shortcuts are off', async () => {
+    const user = userEvent.setup();
+    usePreferencesStore.setState({ singleKeyShortcuts: false });
+    render(<Panes />);
+
+    await user.keyboard('123');
+
+    expect(document.body).toHaveFocus();
+  });
+});

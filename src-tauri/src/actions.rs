@@ -1,0 +1,2255 @@
+//! Triage actions, decoupled from Tauri so they can be tested.
+//!
+//! Network actions (`mark_read`, `mark_done`, `unsubscribe`, `subscribe`) only record the wanted
+//! state in `action_queue` (`enqueue`). One worker per signed-in session (`ActionQueue`) sends the
+//! difference between wanted and GitHub's state, one request at a time, at least `REQUEST_SPACING`
+//! apart and never before an entry's `due_at`. A success runs the local write and drops the entry;
+//! a refusal drops the entry, which reverts the overlay, and is reported through `ActionEvents`.
+//! Offline, a rejected sign-in, and a rate limit keep every entry. Local actions touch only the
+//! database.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use reqwest::Method;
+use rusqlite::Connection;
+use tauri::async_runtime::JoinHandle;
+use tauri::{AppHandle, Emitter};
+use tokio::sync::{Notify, watch};
+
+use crate::alerts;
+use crate::auth::refresh::{
+    Auth, AuthError, fresh_access_token, invalidate_rejected_token, refresh_after_unauthorized,
+};
+use crate::db::action_queue::{self, QueueEntry, Wanted};
+use crate::db::{account, threads};
+use crate::dto::{
+    ActionFailure, ActionOutcome, ActionsFailed, SyncState, SyncStatus, Thread, TriageKind,
+};
+use crate::error::AppError;
+use crate::github::GitHubClient;
+use crate::github::limits::RequestError;
+use crate::github::rest::RestResponse;
+use crate::state::{ClosableDb, lock_db};
+use crate::sync::poller::Sleeper;
+
+pub const REQUEST_SPACING: Duration = Duration::from_secs(1);
+/// How long a thread stays in `RecentlyDone` after its `DELETE` succeeded. It outlasts the 20 s
+/// HTTP timeout, so a poll whose GET began before the `DELETE` cannot reinsert the thread when it
+/// applies.
+pub const PENDING_DONE_GRACE: Duration = Duration::from_secs(30);
+
+pub const ACTIONS_FAILED_EVENT: &str = "actions-failed";
+
+const REASON_NOT_FOUND: &str = "thread not found on GitHub";
+const REASON_FORBIDDEN: &str = "GitHub refused the request";
+const REASON_BAD_RESPONSE: &str = "GitHub sent an unexpected response";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkAction {
+    MarkRead,
+    MarkDone,
+    Unsubscribe,
+    Subscribe,
+}
+
+impl NetworkAction {
+    fn method(self) -> Method {
+        match self {
+            NetworkAction::MarkRead => Method::PATCH,
+            NetworkAction::MarkDone => Method::DELETE,
+            NetworkAction::Unsubscribe | NetworkAction::Subscribe => Method::PUT,
+        }
+    }
+
+    fn path(self, id: &str) -> String {
+        match self {
+            NetworkAction::MarkRead | NetworkAction::MarkDone => {
+                format!("/notifications/threads/{id}")
+            }
+            NetworkAction::Unsubscribe | NetworkAction::Subscribe => {
+                format!("/notifications/threads/{id}/subscription")
+            }
+        }
+    }
+
+    fn body(self) -> Option<serde_json::Value> {
+        match self {
+            NetworkAction::Unsubscribe => Some(serde_json::json!({ "ignored": true })),
+            NetworkAction::Subscribe => Some(serde_json::json!({ "ignored": false })),
+            _ => None,
+        }
+    }
+
+    pub fn kind(self) -> TriageKind {
+        match self {
+            NetworkAction::MarkRead => TriageKind::Read,
+            NetworkAction::MarkDone => TriageKind::Done,
+            NetworkAction::Unsubscribe => TriageKind::Unsubscribe,
+            NetworkAction::Subscribe => TriageKind::Subscribe,
+        }
+    }
+
+    /// The queued field a command sets for this action.
+    pub fn wanted(self) -> Wanted {
+        match self {
+            NetworkAction::MarkRead => Wanted::Read,
+            NetworkAction::MarkDone => Wanted::Done,
+            NetworkAction::Unsubscribe => Wanted::Ignored(true),
+            NetworkAction::Subscribe => Wanted::Ignored(false),
+        }
+    }
+}
+
+/// The requests that move GitHub from the entry's base to its wanted state, in sending order.
+/// The subscription goes first, so its local write lands while the thread row still exists.
+pub fn requests_for(entry: &QueueEntry) -> Vec<NetworkAction> {
+    let mut requests = Vec::new();
+    match entry.want_ignored {
+        Some(true) if !entry.base_ignored => requests.push(NetworkAction::Unsubscribe),
+        Some(false) if entry.base_ignored => requests.push(NetworkAction::Subscribe),
+        _ => {}
+    }
+    if entry.want_done {
+        requests.push(NetworkAction::MarkDone);
+    } else if entry.want_read == Some(true) && entry.base_unread {
+        requests.push(NetworkAction::MarkRead);
+    }
+    requests
+}
+
+fn failure(thread_id: &str, reason: &str) -> ActionFailure {
+    ActionFailure {
+        thread_id: thread_id.to_owned(),
+        reason: reason.to_owned(),
+    }
+}
+
+fn dedup(ids: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    ids.into_iter()
+        .filter(|id| seen.insert(id.clone()))
+        .collect()
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn has_account(db: &ClosableDb) -> Result<bool, AppError> {
+    let db = lock_db(db);
+    match db.as_ref() {
+        Some(conn) => Ok(account::get(conn)?.is_some()),
+        None => Ok(false),
+    }
+}
+
+/// Runs `write` for the active account. Signed out, it fails with `SignedOut`.
+pub fn in_account<T>(
+    db: &ClosableDb,
+    write: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> Result<T, AppError> {
+    let db = lock_db(db);
+    let conn = db.as_ref().ok_or(AppError::SignedOut)?;
+    account::get(conn)?.ok_or(AppError::SignedOut)?;
+    Ok(write(conn)?)
+}
+
+/// The rows of `ids` as they list now, with the queue applied. An id that no longer lists (queued
+/// as done, or removed by a sync) is named in `removed_thread_ids`.
+pub fn outcome(conn: &Connection, ids: &[String]) -> rusqlite::Result<ActionOutcome> {
+    let wanted: HashSet<&String> = ids.iter().collect();
+    let threads: Vec<Thread> = threads::list_for_ui(conn)?
+        .into_iter()
+        .filter(|thread| wanted.contains(&thread.id))
+        .collect();
+    let listed: HashSet<&String> = threads.iter().map(|thread| &thread.id).collect();
+    let removed_thread_ids = ids
+        .iter()
+        .filter(|id| !listed.contains(id))
+        .cloned()
+        .collect();
+    Ok(ActionOutcome {
+        threads,
+        removed_thread_ids,
+    })
+}
+
+/// Records the wanted state of each id for the worker. A thread a sync removed since the UI listed
+/// it is skipped: GitHub no longer lists it, so there is nothing to send. Fails with `SignedOut`, or
+/// with the database error when a write fails, in which case nothing is queued.
+pub fn enqueue(
+    db: &ClosableDb,
+    ids: Vec<String>,
+    wanted: Wanted,
+    now: DateTime<Utc>,
+) -> Result<ActionOutcome, AppError> {
+    let ids = dedup(ids);
+    in_account(db, |conn| {
+        let tx = conn.unchecked_transaction()?;
+        for id in &ids {
+            match action_queue::set_wanted(&tx, id, wanted, now) {
+                Ok(()) | Err(rusqlite::Error::QueryReturnedNoRows) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        tx.commit()?;
+        outcome(conn, &ids)
+    })
+}
+
+/// Sets `local_unread` and drops any queued read, so the queue sends no `PATCH` for it. No request
+/// is sent.
+pub fn mark_unread(db: &ClosableDb, ids: Vec<String>) -> Result<ActionOutcome, AppError> {
+    local_write(db, ids, |conn, ids| {
+        for id in ids {
+            action_queue::clear_want_read(conn, id)?;
+        }
+        threads::set_local_unread(conn, ids, true)
+    })
+}
+
+/// Sets or clears the bookmark. No request is sent.
+pub fn set_bookmarked(
+    db: &ClosableDb,
+    ids: Vec<String>,
+    bookmarked: bool,
+) -> Result<ActionOutcome, AppError> {
+    local_write(db, ids, |conn, ids| {
+        threads::set_bookmarked(conn, ids, bookmarked)
+    })
+}
+
+fn local_write(
+    db: &ClosableDb,
+    ids: Vec<String>,
+    write: impl FnOnce(&Connection, &[String]) -> rusqlite::Result<()>,
+) -> Result<ActionOutcome, AppError> {
+    let ids = dedup(ids);
+    in_account(db, |conn| {
+        write(conn, &ids)?;
+        outcome(conn, &ids)
+    })
+}
+
+/// The time the worker schedules by, injectable so tests move it with their `Sleeper`.
+pub trait Clock: Send + Sync {
+    fn now(&self) -> DateTime<Utc>;
+}
+
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> DateTime<Utc> {
+        Utc::now()
+    }
+}
+
+/// One refused request, with the thread as it now lists (the entry dropped). `threads` is empty
+/// and `removed_thread_ids` names the thread when it no longer lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub action: NetworkAction,
+    pub failures: Vec<ActionFailure>,
+    pub threads: Vec<Thread>,
+    pub removed_thread_ids: Vec<String>,
+}
+
+impl From<&Refusal> for ActionsFailed {
+    fn from(refusal: &Refusal) -> Self {
+        Self {
+            kind: refusal.action.kind(),
+            failures: refusal.failures.clone(),
+            threads: refusal.threads.clone(),
+            removed_thread_ids: refusal.removed_thread_ids.clone(),
+        }
+    }
+}
+
+/// Where the worker reports: Tauri in the app, a recorder in tests.
+pub trait ActionEvents: Send + Sync {
+    fn refused(&self, refusal: &Refusal);
+    fn badge(&self, unread: i64);
+}
+
+pub struct TauriActionEvents {
+    app: AppHandle,
+}
+
+impl TauriActionEvents {
+    pub fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
+}
+
+impl ActionEvents for TauriActionEvents {
+    fn refused(&self, refusal: &Refusal) {
+        let _ = self
+            .app
+            .emit(ACTIONS_FAILED_EVENT, ActionsFailed::from(refusal));
+    }
+
+    fn badge(&self, unread: i64) {
+        alerts::update_badge(&self.app, unread);
+    }
+}
+
+/// Threads whose `DELETE` succeeded in the last `PENDING_DONE_GRACE`. A sync skips them, with the
+/// queued Done threads.
+#[derive(Default)]
+pub struct RecentlyDone {
+    holds: Mutex<HashMap<String, u64>>,
+    next_hold: AtomicU64,
+}
+
+impl RecentlyDone {
+    pub fn ids(&self) -> Vec<String> {
+        lock(&self.holds).keys().cloned().collect()
+    }
+
+    /// A later hold on the same id outlives this one: the earlier timer removes only its own hold.
+    pub fn hold(self: &Arc<Self>, id: &str, sleeper: &Arc<dyn Sleeper>) {
+        let hold = self.next_hold.fetch_add(1, Ordering::Relaxed);
+        lock(&self.holds).insert(id.to_owned(), hold);
+        let wait = sleeper.sleep(PENDING_DONE_GRACE);
+        let this = Arc::clone(self);
+        let id = id.to_owned();
+        tauri::async_runtime::spawn(async move {
+            wait.await;
+            let mut holds = lock(&this.holds);
+            if holds.get(&id) == Some(&hold) {
+                holds.remove(&id);
+            }
+        });
+    }
+}
+
+/// Everything the worker reads or writes.
+#[derive(Clone)]
+pub struct QueueShared {
+    pub github: GitHubClient,
+    pub auth: Arc<Auth>,
+    pub db: Arc<ClosableDb>,
+    /// The poller's status. While it is offline the worker sends nothing and waits for a wake.
+    pub status: Arc<Mutex<SyncStatus>>,
+    pub recently_done: Arc<RecentlyDone>,
+    pub events: Arc<dyn ActionEvents>,
+    pub sleeper: Arc<dyn Sleeper>,
+    pub clock: Arc<dyn Clock>,
+}
+
+/// Why the worker stopped sending. Every entry stays queued.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pause {
+    Offline,
+    /// No usable token: GitHub rejected it, the refresh was refused, or the credential could not be
+    /// read or saved.
+    SignIn,
+    RateLimited,
+    /// The queue or a local write failed in the database.
+    Storage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerState {
+    Running,
+    /// Waits for `ActionQueue::notify`, or for the rate limit to end.
+    Paused(Pause),
+}
+
+/// The running worker of one signed-in session.
+pub struct ActionQueue {
+    handle: QueueHandle,
+    stopped: Arc<AtomicBool>,
+    task: JoinHandle<()>,
+}
+
+impl ActionQueue {
+    pub fn start(shared: QueueShared) -> Self {
+        Self::spawn_with(shared, |worker| tauri::async_runtime::spawn(worker.run()))
+    }
+
+    fn spawn_with(shared: QueueShared, spawn: impl FnOnce(Worker) -> JoinHandle<()>) -> Self {
+        let wake = Arc::new(Notify::new());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (state_tx, state) = watch::channel(WorkerState::Running);
+        let handle = QueueHandle {
+            wake: Arc::clone(&wake),
+            state,
+            db: Arc::clone(&shared.db),
+            clock: Arc::clone(&shared.clock),
+        };
+        let worker = Worker::new(shared, wake, Arc::clone(&stopped), state_tx);
+        Self {
+            handle,
+            stopped,
+            task: spawn(worker),
+        }
+    }
+
+    /// A clone to await on without holding the `AppState.action_queue` lock.
+    pub fn handle(&self) -> QueueHandle {
+        self.handle.clone()
+    }
+
+    /// The wake the poller fires after a successful sync, so a paused worker retries.
+    pub fn wake(&self) -> Arc<Notify> {
+        Arc::clone(&self.handle.wake)
+    }
+
+    pub fn notify(&self) {
+        self.handle.notify();
+    }
+
+    /// The flag stops writes at once, even before the task reaches its next await.
+    pub fn stop(self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        self.task.abort();
+    }
+}
+
+/// Wakes and watches one worker. Once the worker stops, `settled` returns at once.
+#[derive(Clone)]
+pub struct QueueHandle {
+    wake: Arc<Notify>,
+    state: watch::Receiver<WorkerState>,
+    db: Arc<ClosableDb>,
+    clock: Arc<dyn Clock>,
+}
+
+impl QueueHandle {
+    /// Wakes the worker after an enqueue. Wakes that arrive while it is busy collapse into one.
+    pub fn notify(&self) {
+        self.wake.notify_one();
+    }
+
+    /// Makes every entry of the active account due now and wakes the worker.
+    pub fn send_all_now(&self) -> Result<(), AppError> {
+        {
+            let db = lock_db(&self.db);
+            if let Some(conn) = db.as_ref()
+                && account::get(conn)?.is_some()
+            {
+                action_queue::make_all_due(conn, self.clock.now())?;
+            }
+        }
+        self.notify();
+        Ok(())
+    }
+
+    /// Sends everything queued now and waits at most `timeout` for the worker to finish or stop.
+    /// Returns how many entries are left, which after a timeout includes the request in flight.
+    pub async fn send_all(&self, timeout: Duration) -> Result<u32, AppError> {
+        self.send_all_now()?;
+        match tokio::time::timeout(timeout, self.settled()).await {
+            Ok(remaining) => remaining,
+            Err(_elapsed) => queued_count(&self.db),
+        }
+    }
+
+    /// After `send_all_now`: resolves when the queue is empty, the worker is paused, or the worker
+    /// stopped, and returns how many entries are left. A pause other than a rate limit that was
+    /// published before the call is stale, because the wake makes the worker try again; a rate
+    /// limit holds until its resume time either way.
+    pub async fn settled(&self) -> Result<u32, AppError> {
+        let mut state = self.state.clone();
+        let mut fresh = !matches!(
+            *state.borrow_and_update(),
+            WorkerState::Paused(pause) if pause != Pause::RateLimited
+        );
+        loop {
+            let paused = fresh && matches!(*state.borrow_and_update(), WorkerState::Paused(_));
+            let remaining = queued_count(&self.db)?;
+            if paused || remaining == 0 {
+                return Ok(remaining);
+            }
+            if state.changed().await.is_err() {
+                return Ok(remaining);
+            }
+            fresh = true;
+        }
+    }
+}
+
+/// The entries of the active account. A closed database (signed out) has none.
+pub fn queued_count(db: &ClosableDb) -> Result<u32, AppError> {
+    let db = lock_db(db);
+    let Some(conn) = db.as_ref() else {
+        return Ok(0);
+    };
+    if account::get(conn)?.is_none() {
+        return Ok(0);
+    }
+    Ok(action_queue::queued_count(conn)?)
+}
+
+/// GitHub's `ignored` is the stored truth, so a response without it cannot be applied.
+fn response_ignored(response: &RestResponse) -> Option<bool> {
+    serde_json::from_str::<serde_json::Value>(&response.body)
+        .ok()?
+        .get("ignored")?
+        .as_bool()
+}
+
+fn until(time: DateTime<Utc>, now: DateTime<Utc>) -> Duration {
+    (time - now).to_std().unwrap_or_default()
+}
+
+/// Rounded up, so the retry never lands before `retry-after` has passed.
+fn round_up(wait: Duration) -> Duration {
+    Duration::from_secs(wait.as_secs() + u64::from(wait.subsec_nanos() > 0))
+}
+
+fn pause_for(error: &AuthError) -> Pause {
+    match error {
+        AuthError::Network => Pause::Offline,
+        AuthError::SignedOut | AuthError::Rejected | AuthError::Storage(_) => Pause::SignIn,
+    }
+}
+
+/// What one step of the worker leads to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Continue,
+    /// Until the next entry is due or the spacing has passed. A wake ends it early.
+    Wait(Duration),
+    /// The queue is empty.
+    Idle,
+    Paused(Pause),
+    RateLimited(DateTime<Utc>),
+    Stopped,
+}
+
+enum Halt {
+    Stopped,
+    Storage,
+}
+
+impl From<Halt> for Step {
+    fn from(halt: Halt) -> Self {
+        match halt {
+            Halt::Stopped => Step::Stopped,
+            Halt::Storage => Step::Paused(Pause::Storage),
+        }
+    }
+}
+
+/// The token for the requests between two waits. A `401` refreshes it once, never once per entry.
+struct Token {
+    value: String,
+    refreshed: bool,
+}
+
+enum Next {
+    Due(QueueEntry),
+    Later(DateTime<Utc>),
+    Empty,
+}
+
+struct Worker {
+    shared: QueueShared,
+    signed_in: bool,
+    wake: Arc<Notify>,
+    stopped: Arc<AtomicBool>,
+    state: watch::Sender<WorkerState>,
+    token: Option<Token>,
+    last_sent_at: Option<DateTime<Utc>>,
+}
+
+impl Worker {
+    fn new(
+        shared: QueueShared,
+        wake: Arc<Notify>,
+        stopped: Arc<AtomicBool>,
+        state: watch::Sender<WorkerState>,
+    ) -> Self {
+        let signed_in = has_account(&shared.db).unwrap_or(false);
+        Self {
+            shared,
+            signed_in,
+            wake,
+            stopped,
+            state,
+            token: None,
+            last_sent_at: None,
+        }
+    }
+
+    async fn run(mut self) {
+        loop {
+            let step = self.step().await;
+            if !self.settle(step).await {
+                return;
+            }
+        }
+    }
+
+    /// Publishes the state and waits as `step` asks. Returns false when the worker ends.
+    async fn settle(&mut self, step: Step) -> bool {
+        let sleeper = Arc::clone(&self.shared.sleeper);
+        match step {
+            Step::Continue => {
+                self.state.send_replace(WorkerState::Running);
+            }
+            Step::Wait(wait) => {
+                self.state.send_replace(WorkerState::Running);
+                tokio::select! {
+                    () = self.wake.notified() => {}
+                    () = sleeper.sleep(wait) => {}
+                }
+            }
+            Step::Idle => {
+                self.state.send_replace(WorkerState::Running);
+                self.token = None;
+                self.wake.notified().await;
+            }
+            Step::Paused(pause) => {
+                self.state.send_replace(WorkerState::Paused(pause));
+                self.token = None;
+                self.wake.notified().await;
+            }
+            // A wake does not end it: nothing may be sent before GitHub's resume time.
+            Step::RateLimited(resume_at) => {
+                self.state
+                    .send_replace(WorkerState::Paused(Pause::RateLimited));
+                self.token = None;
+                let wait = round_up(until(resume_at, self.shared.clock.now()));
+                sleeper.sleep(wait).await;
+            }
+            Step::Stopped => return false,
+        }
+        true
+    }
+
+    /// Runs `f` under the DB lock. A stopped worker or a closed DB (signed out) never writes.
+    fn with_db<T>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> rusqlite::Result<T>,
+    ) -> Result<T, Halt> {
+        let mut db = lock_db(&self.shared.db);
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err(Halt::Stopped);
+        }
+        let Some(conn) = db.as_mut() else {
+            return Err(Halt::Stopped);
+        };
+        f(conn).map_err(|_| Halt::Storage)
+    }
+
+    async fn step(&mut self) -> Step {
+        self.try_step().await.unwrap_or_else(Step::from)
+    }
+
+    async fn try_step(&mut self) -> Result<Step, Halt> {
+        if !self.signed_in {
+            return Ok(Step::Stopped);
+        }
+        let now = self.shared.clock.now();
+        let next = self.with_db(|conn| {
+            if let Some(entry) = action_queue::due_entries(conn, now)?.into_iter().next() {
+                return Ok(Next::Due(entry));
+            }
+            Ok(match action_queue::earliest_due_at(conn)? {
+                Some(due_at) => Next::Later(due_at),
+                None => Next::Empty,
+            })
+        })?;
+        let entry = match next {
+            Next::Due(entry) => entry,
+            Next::Later(due_at) => return Ok(Step::Wait(until(due_at, now))),
+            Next::Empty => return Ok(Step::Idle),
+        };
+        let Some(&action) = requests_for(&entry).first() else {
+            self.with_db(|conn| action_queue::delete(conn, &entry.thread_id))?;
+            return Ok(Step::Continue);
+        };
+        if let Some(last) = self.last_sent_at {
+            let ready = last + REQUEST_SPACING;
+            if ready > now {
+                return Ok(Step::Wait(until(ready, now)));
+            }
+        }
+        if self.poller_offline() {
+            return Ok(Step::Paused(Pause::Offline));
+        }
+        let token = match self.token().await {
+            Ok(token) => token,
+            Err(error) => return Ok(Step::Paused(pause_for(&error))),
+        };
+        let id = entry.thread_id.as_str();
+        let sent = self
+            .shared
+            .github
+            .rest_send(action.method(), &action.path(id), &token, action.body())
+            .await;
+        self.last_sent_at = Some(self.shared.clock.now());
+        match sent {
+            Ok(response) => self.applied(id, action, &response),
+            Err(RequestError::RateLimited { resume_at }) => Ok(Step::RateLimited(resume_at)),
+            Err(RequestError::Offline) => Ok(Step::Paused(Pause::Offline)),
+            Err(RequestError::Unauthorized) => Ok(self.unauthorized().await),
+            Err(RequestError::NotFound) => self.refuse(id, REASON_NOT_FOUND),
+            Err(RequestError::Forbidden(_)) => self.refuse(id, REASON_FORBIDDEN),
+            Err(RequestError::Http { status, .. }) => {
+                self.refuse(id, &format!("GitHub returned HTTP {status}"))
+            }
+            Err(RequestError::GraphQl(_)) => self.refuse(id, "GitHub returned an error"),
+        }
+    }
+
+    fn poller_offline(&self) -> bool {
+        matches!(lock(&self.shared.status).state, SyncState::Offline)
+    }
+
+    async fn token(&mut self) -> Result<String, AuthError> {
+        if let Some(token) = &self.token {
+            return Ok(token.value.clone());
+        }
+        let value = fresh_access_token(&self.shared.auth).await?;
+        self.token = Some(Token {
+            value: value.clone(),
+            refreshed: false,
+        });
+        Ok(value)
+    }
+
+    /// One OAuth refresh per token; the entry is sent again on the next step.
+    async fn unauthorized(&mut self) -> Step {
+        let token = self
+            .token
+            .take()
+            .expect("a request was just sent with this token");
+        if token.refreshed {
+            invalidate_rejected_token(&self.shared.auth, &token.value).await;
+            return Step::Paused(Pause::SignIn);
+        }
+        match refresh_after_unauthorized(&self.shared.auth, &token.value).await {
+            Ok(Some(fresh)) => {
+                self.token = Some(Token {
+                    value: fresh,
+                    refreshed: true,
+                });
+                Step::Continue
+            }
+            Ok(None) => Step::Paused(Pause::SignIn),
+            Err(error) => Step::Paused(pause_for(&error)),
+        }
+    }
+
+    /// Runs the local write for a request GitHub accepted, then drops the entry when nothing is left
+    /// to send. A Mark as unread that landed while the `PATCH` was in flight keeps the thread unread.
+    fn applied(
+        &mut self,
+        thread_id: &str,
+        action: NetworkAction,
+        response: &RestResponse,
+    ) -> Result<Step, Halt> {
+        let ignored = match action {
+            NetworkAction::Unsubscribe | NetworkAction::Subscribe => {
+                match response_ignored(response) {
+                    Some(ignored) => Some(ignored),
+                    None => return self.refuse(thread_id, REASON_BAD_RESPONSE),
+                }
+            }
+            NetworkAction::MarkRead | NetworkAction::MarkDone => None,
+        };
+        // Before the entry loses `want_done`, so a sync never sees the thread unguarded.
+        if action == NetworkAction::MarkDone {
+            self.shared
+                .recently_done
+                .hold(thread_id, &self.shared.sleeper);
+        }
+        let ids = [thread_id.to_owned()];
+        self.with_db(|conn| {
+            match action {
+                NetworkAction::MarkRead => {
+                    if action_queue::stored_entry(conn, thread_id)?.want_read == Some(true) {
+                        let read_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+                        threads::mark_read_local(conn, &ids, &read_at)?;
+                    }
+                }
+                NetworkAction::MarkDone => threads::mark_done_local(conn, &ids)?,
+                NetworkAction::Unsubscribe | NetworkAction::Subscribe => {
+                    let ignored = ignored.expect("a subscription response carries `ignored`");
+                    threads::set_unsubscribed(conn, &ids, ignored)?;
+                }
+            }
+            action_queue::rebase(conn, thread_id, action.wanted(), ignored)?;
+            if requests_for(&action_queue::stored_entry(conn, thread_id)?).is_empty() {
+                action_queue::delete(conn, thread_id)?;
+            }
+            Ok(Step::Continue)
+        })
+    }
+
+    /// Drops the entry, which reverts the overlay, and reports every request it still wanted.
+    fn refuse(&mut self, thread_id: &str, reason: &str) -> Result<Step, Halt> {
+        let (dropped, reverted, unread) = self.with_db(|conn| {
+            let entry = action_queue::stored_entry(conn, thread_id)?;
+            action_queue::delete(conn, thread_id)?;
+            let reverted = outcome(conn, &[thread_id.to_owned()])?;
+            let unread = threads::unread_item_count(conn)?;
+            Ok((requests_for(&entry), reverted, unread))
+        })?;
+        for action in dropped {
+            self.shared.events.refused(&Refusal {
+                action,
+                failures: vec![failure(thread_id, reason)],
+                threads: reverted.threads.clone(),
+                removed_thread_ids: reverted.removed_thread_ids.clone(),
+            });
+        }
+        self.shared.events.badge(unread);
+        Ok(Step::Continue)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::ready;
+    use std::sync::Arc;
+
+    use serde_json::json;
+    use tempfile::TempDir;
+    use wiremock::matchers::{body_json, method, path};
+    use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+    use super::*;
+    use crate::auth::credentials::{Credential, CredentialStore, FileStore};
+    use crate::auth::refresh::test_support::auth_at;
+    use crate::db::test_support::temp_db;
+    use crate::dto::Account;
+    use crate::github::notification::Notification;
+    use crate::github::test_support::mock_client;
+    use crate::sync::apply::{SyncContext, apply_page};
+    use crate::sync::poller::SleepFuture;
+
+    const ACCOUNT: i64 = 1;
+
+    /// A clock that moves only when the worker sleeps. The grace wait does not move it and lasts until
+    /// `release_grace`.
+    struct FakeTime {
+        now: Mutex<DateTime<Utc>>,
+        slept: Mutex<Vec<Duration>>,
+        grace_gate: Arc<tokio::sync::Notify>,
+    }
+
+    impl FakeTime {
+        /// Starts at a whole millisecond, the precision of `due_at`.
+        fn new() -> Self {
+            let now = DateTime::from_timestamp_millis(Utc::now().timestamp_millis()).unwrap();
+            Self {
+                now: Mutex::new(now),
+                slept: Mutex::new(Vec::new()),
+                grace_gate: Arc::new(tokio::sync::Notify::new()),
+            }
+        }
+
+        fn advance(&self, by: Duration) {
+            let mut now = self.now.lock().unwrap();
+            *now += chrono::Duration::from_std(by).unwrap();
+        }
+
+        fn durations(&self) -> Vec<Duration> {
+            self.slept
+                .lock()
+                .unwrap()
+                .iter()
+                .copied()
+                .filter(|d| *d != PENDING_DONE_GRACE)
+                .collect()
+        }
+
+        fn grace_waits(&self) -> usize {
+            self.slept
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|d| **d == PENDING_DONE_GRACE)
+                .count()
+        }
+
+        fn release_grace(&self) {
+            self.grace_gate.notify_one();
+        }
+    }
+
+    impl Clock for FakeTime {
+        fn now(&self) -> DateTime<Utc> {
+            *self.now.lock().unwrap()
+        }
+    }
+
+    impl Sleeper for FakeTime {
+        fn sleep(&self, duration: Duration) -> SleepFuture {
+            self.slept.lock().unwrap().push(duration);
+            if duration == PENDING_DONE_GRACE {
+                let gate = Arc::clone(&self.grace_gate);
+                return Box::pin(async move { gate.notified().await });
+            }
+            self.advance(duration);
+            Box::pin(ready(()))
+        }
+    }
+
+    #[derive(Default)]
+    struct Recorder {
+        refusals: Mutex<Vec<Refusal>>,
+        badges: Mutex<Vec<i64>>,
+    }
+
+    impl ActionEvents for Recorder {
+        fn refused(&self, refusal: &Refusal) {
+            self.refusals.lock().unwrap().push(refusal.clone());
+        }
+
+        fn badge(&self, unread: i64) {
+            self.badges.lock().unwrap().push(unread);
+        }
+    }
+
+    /// Method, path, and fake time of each request.
+    type RequestLog = Arc<Mutex<Vec<(String, String, DateTime<Utc>)>>>;
+
+    /// Answers with `response` and logs each request.
+    struct Timed {
+        time: Arc<FakeTime>,
+        log: RequestLog,
+        response: ResponseTemplate,
+    }
+
+    impl Respond for Timed {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            self.log.lock().unwrap().push((
+                request.method.to_string(),
+                request.url.path().to_owned(),
+                self.time.now(),
+            ));
+            self.response.clone()
+        }
+    }
+
+    fn notification(id: &str, updated_at: &str) -> Notification {
+        serde_json::from_value(json!({
+            "id": id, "unread": true, "reason": "subscribed", "updated_at": updated_at,
+            "last_read_at": null,
+            "subject": { "title": "t", "url": null, "latest_comment_url": null, "type": "Issue" },
+            "repository": {
+                "name": "r", "full_name": "o/r", "private": false,
+                "html_url": "https://github.com/o/r", "owner": { "login": "o", "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4", "type": "Organization" }
+            }
+        }))
+        .unwrap()
+    }
+
+    struct Harness {
+        _dir: TempDir,
+        _db_dir: TempDir,
+        server: MockServer,
+        credentials: Arc<FileStore>,
+        time: Arc<FakeTime>,
+        recorder: Arc<Recorder>,
+        shared: QueueShared,
+        log: RequestLog,
+    }
+
+    impl Harness {
+        async fn new(thread_ids: &[&str]) -> Self {
+            let server = MockServer::start().await;
+            Self::with_api(thread_ids, server, None).await
+        }
+
+        async fn with_api(
+            thread_ids: &[&str],
+            server: MockServer,
+            api_url: Option<String>,
+        ) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let credentials = Arc::new(FileStore::in_dir(dir.path()));
+            credentials
+                .set(ACCOUNT, &Credential::pat("ghp_mock"))
+                .unwrap();
+            let (db_dir, mut conn) = temp_db();
+            account::upsert(
+                &conn,
+                &Account {
+                    id: ACCOUNT,
+                    login: "octo".to_owned(),
+                    avatar_url: "https://a/1".to_owned(),
+                },
+            )
+            .unwrap();
+            let ctx = SyncContext::new("octo", &[], HashSet::new());
+            let page: Vec<Notification> = thread_ids
+                .iter()
+                .map(|id| notification(id, "2026-11-16T06:00:00Z"))
+                .collect();
+            let tx = conn.transaction().unwrap();
+            apply_page(&tx, &ctx, &page, None).unwrap();
+            tx.commit().unwrap();
+            let time = Arc::new(FakeTime::new());
+            let recorder = Arc::new(Recorder::default());
+            let api_url = api_url.unwrap_or_else(|| server.uri());
+            let shared = QueueShared {
+                github: mock_client(&api_url),
+                auth: Arc::new(auth_at(
+                    &server.uri(),
+                    Arc::clone(&credentials) as Arc<dyn CredentialStore>,
+                )),
+                db: Arc::new(Mutex::new(Some(conn))),
+                status: Arc::new(Mutex::new(SyncStatus::idle(None))),
+                recently_done: Arc::new(RecentlyDone::default()),
+                events: Arc::clone(&recorder) as Arc<dyn ActionEvents>,
+                sleeper: Arc::clone(&time) as Arc<dyn Sleeper>,
+                clock: Arc::clone(&time) as Arc<dyn Clock>,
+            };
+            Self {
+                _dir: dir,
+                _db_dir: db_dir,
+                server,
+                credentials,
+                time,
+                recorder,
+                shared,
+                log: Arc::new(Mutex::new(Vec::new())),
+            }
+        }
+
+        fn worker(&self) -> Worker {
+            let (state, _) = watch::channel(WorkerState::Running);
+            Worker::new(
+                self.shared.clone(),
+                Arc::new(Notify::new()),
+                Arc::new(AtomicBool::new(false)),
+                state,
+            )
+        }
+
+        fn queue(&self, action: NetworkAction, ids: &[&str]) -> ActionOutcome {
+            let ids = ids.iter().map(|id| (*id).to_owned()).collect();
+            enqueue(&self.shared.db, ids, action.wanted(), self.time.now()).unwrap()
+        }
+
+        /// Queues `ids` and runs the worker until nothing is left to send.
+        async fn run(&self, action: NetworkAction, ids: &[&str]) -> Step {
+            self.queue(action, ids);
+            drain(&mut self.worker()).await
+        }
+
+        async fn respond(&self, verb: &str, response: ResponseTemplate) {
+            Mock::given(method(verb))
+                .respond_with(Timed {
+                    time: Arc::clone(&self.time),
+                    log: Arc::clone(&self.log),
+                    response,
+                })
+                .mount(&self.server)
+                .await;
+        }
+
+        fn sent(&self) -> Vec<(String, String, DateTime<Utc>)> {
+            self.log.lock().unwrap().clone()
+        }
+
+        fn row(&self, id: &str) -> Option<(bool, bool, bool, bool)> {
+            let db = lock_db(&self.shared.db);
+            db.as_ref()
+                .unwrap()
+                .query_row(
+                    "SELECT unread_remote, local_unread, bookmarked, is_done FROM thread WHERE id = ?1",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .ok()
+        }
+
+        fn queued(&self) -> Vec<QueueEntry> {
+            let db = lock_db(&self.shared.db);
+            action_queue::due_entries(db.as_ref().unwrap(), Utc::now() + chrono::Duration::days(1))
+                .unwrap()
+        }
+
+        fn grace_ids(&self) -> Vec<String> {
+            let mut ids = self.shared.recently_done.ids();
+            ids.sort();
+            ids
+        }
+
+        async fn wait_until_grace_is_empty(&self) {
+            for _ in 0..200 {
+                if self.grace_ids().is_empty() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+
+        fn unsubscribed(&self, id: &str) -> bool {
+            let db = lock_db(&self.shared.db);
+            db.as_ref()
+                .unwrap()
+                .query_row(
+                    "SELECT unsubscribed FROM thread WHERE id = ?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        }
+
+        fn set_bookmarked_direct(&self, id: &str) {
+            let db = lock_db(&self.shared.db);
+            threads::set_bookmarked(db.as_ref().unwrap(), &[id.to_owned()], true).unwrap();
+        }
+
+        fn refusals(&self) -> Vec<Refusal> {
+            self.recorder.refusals.lock().unwrap().clone()
+        }
+
+        async fn request_count(&self) -> usize {
+            self.server.received_requests().await.unwrap().len()
+        }
+
+        async fn requests_to(&self, prefix: &str) -> Vec<Request> {
+            self.server
+                .received_requests()
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|request| request.url.path().starts_with(prefix))
+                .collect()
+        }
+    }
+
+    /// Steps the worker, sleeping through every wait, until it is idle, paused, or rate limited.
+    async fn drain(worker: &mut Worker) -> Step {
+        loop {
+            let step = worker.step().await;
+            match step {
+                Step::Continue | Step::Wait(_) => {
+                    worker.settle(step).await;
+                }
+                other => return other,
+            }
+        }
+    }
+
+    fn reasons(refusals: &[Refusal]) -> Vec<(NetworkAction, &str, &str)> {
+        refusals
+            .iter()
+            .flat_map(|refusal| {
+                refusal
+                    .failures
+                    .iter()
+                    .map(|f| (refusal.action, f.thread_id.as_str(), f.reason.as_str()))
+            })
+            .collect()
+    }
+
+    fn entry(want_read: Option<bool>, want_done: bool, want_ignored: Option<bool>) -> QueueEntry {
+        QueueEntry {
+            thread_id: "t".to_owned(),
+            want_read,
+            want_done,
+            want_ignored,
+            base_unread: true,
+            base_ignored: false,
+            due_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn should_send_only_the_differences_from_the_base() {
+        use NetworkAction::*;
+        assert_eq!(requests_for(&entry(Some(true), false, None)), [MarkRead]);
+        assert_eq!(requests_for(&entry(Some(true), true, None)), [MarkDone]);
+        assert_eq!(
+            requests_for(&entry(None, true, Some(true))),
+            [Unsubscribe, MarkDone]
+        );
+        assert!(requests_for(&entry(None, false, Some(false))).is_empty());
+        let read = QueueEntry {
+            base_unread: false,
+            ..entry(Some(true), false, None)
+        };
+        assert!(requests_for(&read).is_empty());
+        let ignored = QueueEntry {
+            base_ignored: true,
+            ..entry(None, false, Some(false))
+        };
+        assert_eq!(requests_for(&ignored), [Subscribe]);
+        assert!(requests_for(&entry(None, false, None)).is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_patch_the_thread_and_clear_both_unread_flags_on_mark_read() {
+        let h = Harness::new(&["t1"]).await;
+        Mock::given(method("PATCH"))
+            .and(path("/notifications/threads/t1"))
+            .respond_with(ResponseTemplate::new(205))
+            .expect(1)
+            .mount(&h.server)
+            .await;
+
+        assert_eq!(h.run(NetworkAction::MarkRead, &["t1"]).await, Step::Idle);
+
+        assert_eq!(h.row("t1"), Some((false, false, false, false)));
+        assert!(h.queued().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_record_the_read_time_on_mark_read() {
+        let h = Harness::new(&["t1"]).await;
+        h.respond("PATCH", ResponseTemplate::new(205)).await;
+        let before = Utc::now().timestamp();
+
+        h.run(NetworkAction::MarkRead, &["t1"]).await;
+
+        let read_at: String = {
+            let db = lock_db(&h.shared.db);
+            db.as_ref()
+                .unwrap()
+                .query_row(
+                    "SELECT last_read_at FROM thread WHERE id = 't1'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        let read_at = DateTime::parse_from_rfc3339(&read_at).unwrap().timestamp();
+        assert!(read_at >= before && read_at <= Utc::now().timestamp());
+    }
+
+    #[tokio::test]
+    async fn should_delete_the_thread_and_remove_the_row_on_mark_done() {
+        let h = Harness::new(&["t1"]).await;
+        Mock::given(method("DELETE"))
+            .and(path("/notifications/threads/t1"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&h.server)
+            .await;
+
+        h.run(NetworkAction::MarkDone, &["t1"]).await;
+
+        assert_eq!(h.row("t1"), None);
+        assert!(h.queued().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_keep_a_bookmarked_thread_as_done() {
+        let h = Harness::new(&["t1"]).await;
+        h.set_bookmarked_direct("t1");
+        h.respond("DELETE", ResponseTemplate::new(204)).await;
+
+        h.run(NetworkAction::MarkDone, &["t1"]).await;
+
+        assert_eq!(h.row("t1"), Some((true, false, true, true)));
+    }
+
+    #[tokio::test]
+    async fn should_put_ignored_true_and_keep_the_thread_on_unsubscribe() {
+        let h = Harness::new(&["t1"]).await;
+        Mock::given(method("PUT"))
+            .and(path("/notifications/threads/t1/subscription"))
+            .and(body_json(json!({ "ignored": true })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ignored": true })))
+            .expect(1)
+            .mount(&h.server)
+            .await;
+
+        h.run(NetworkAction::Unsubscribe, &["t1"]).await;
+
+        assert_eq!(h.row("t1"), Some((true, false, false, false)));
+        assert!(h.unsubscribed("t1"));
+        assert!(h.queued().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_put_ignored_false_and_clear_the_stored_flag_on_subscribe() {
+        let h = Harness::new(&["t1"]).await;
+        {
+            let db = lock_db(&h.shared.db);
+            threads::set_unsubscribed(db.as_ref().unwrap(), &["t1".to_owned()], true).unwrap();
+        }
+        Mock::given(method("PUT"))
+            .and(path("/notifications/threads/t1/subscription"))
+            .and(body_json(json!({ "ignored": false })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ignored": false })))
+            .expect(1)
+            .mount(&h.server)
+            .await;
+
+        h.run(NetworkAction::Subscribe, &["t1"]).await;
+
+        assert!(!h.unsubscribed("t1"));
+    }
+
+    #[tokio::test]
+    async fn should_store_the_ignored_value_from_the_response() {
+        let h = Harness::new(&["t1"]).await;
+        h.respond(
+            "PUT",
+            ResponseTemplate::new(200).set_body_json(json!({ "ignored": false })),
+        )
+        .await;
+
+        assert_eq!(h.run(NetworkAction::Unsubscribe, &["t1"]).await, Step::Idle);
+
+        assert!(!h.unsubscribed("t1"));
+        assert!(h.queued().is_empty());
+        assert_eq!(h.request_count().await, 1);
+    }
+
+    #[tokio::test]
+    async fn should_refuse_the_entry_when_the_subscription_response_lacks_ignored() {
+        let h = Harness::new(&["t1"]).await;
+        h.respond(
+            "PUT",
+            ResponseTemplate::new(200).set_body_json(json!({ "subscribed": true })),
+        )
+        .await;
+
+        h.run(NetworkAction::Unsubscribe, &["t1"]).await;
+
+        assert_eq!(
+            reasons(&h.refusals()),
+            vec![(
+                NetworkAction::Unsubscribe,
+                "t1",
+                "GitHub sent an unexpected response"
+            )]
+        );
+        assert!(!h.unsubscribed("t1"));
+        assert!(h.queued().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_refuse_only_the_rejected_thread_and_report_its_reverted_row() {
+        let h = Harness::new(&["t1", "t2", "t3"]).await;
+        Mock::given(method("DELETE"))
+            .and(path("/notifications/threads/t2"))
+            .respond_with(
+                ResponseTemplate::new(422).set_body_json(json!({ "message": "secret detail" })),
+            )
+            .mount(&h.server)
+            .await;
+        h.respond("DELETE", ResponseTemplate::new(204)).await;
+
+        h.run(NetworkAction::MarkDone, &["t1", "t2", "t3"]).await;
+
+        let refusals = h.refusals();
+        assert_eq!(
+            reasons(&refusals),
+            vec![(NetworkAction::MarkDone, "t2", "GitHub returned HTTP 422")]
+        );
+        assert_eq!(
+            refusals[0]
+                .threads
+                .iter()
+                .map(|t| (t.id.as_str(), t.is_done))
+                .collect::<Vec<_>>(),
+            [("t2", false)]
+        );
+        assert!(refusals[0].removed_thread_ids.is_empty());
+        assert_eq!(*h.recorder.badges.lock().unwrap(), vec![1]);
+        assert_eq!(h.row("t1"), None);
+        assert!(h.row("t2").is_some());
+        assert_eq!(h.row("t3"), None);
+        assert!(h.queued().is_empty());
+        assert_eq!(h.grace_ids(), vec!["t1", "t3"]);
+    }
+
+    #[tokio::test]
+    async fn should_report_a_refused_thread_that_no_longer_lists_as_removed() {
+        let h = Harness::new(&["t1"]).await;
+        h.respond("PATCH", ResponseTemplate::new(404)).await;
+        h.queue(NetworkAction::MarkRead, &["t1"]);
+        {
+            let db = lock_db(&h.shared.db);
+            threads::mark_done_local(db.as_ref().unwrap(), &["t1".to_owned()]).unwrap();
+        }
+
+        drain(&mut h.worker()).await;
+
+        let refusals = h.refusals();
+        assert_eq!(
+            reasons(&refusals),
+            vec![(NetworkAction::MarkRead, "t1", "thread not found on GitHub")]
+        );
+        assert!(refusals[0].threads.is_empty());
+        assert_eq!(refusals[0].removed_thread_ids, ["t1"]);
+    }
+
+    #[tokio::test]
+    async fn should_send_actions_queued_100_ms_apart_one_second_apart_and_none_before_due() {
+        let h = Harness::new(&["t1", "t2"]).await;
+        h.respond("PATCH", ResponseTemplate::new(205)).await;
+        let start = h.time.now();
+        h.queue(NetworkAction::MarkRead, &["t1"]);
+        h.time.advance(Duration::from_millis(100));
+        h.queue(NetworkAction::MarkRead, &["t2"]);
+        h.time.advance(Duration::from_millis(200));
+
+        assert_eq!(drain(&mut h.worker()).await, Step::Idle);
+
+        let sent = h.sent();
+        let offsets: Vec<(&str, i64)> = sent
+            .iter()
+            .map(|(_, path, at)| (path.as_str(), (*at - start).num_milliseconds()))
+            .collect();
+        assert_eq!(
+            offsets,
+            [
+                ("/notifications/threads/t1", 1000),
+                ("/notifications/threads/t2", 2000)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_send_a_bulk_action_one_second_apart_in_thread_order() {
+        let h = Harness::new(&["t3", "t1", "t2"]).await;
+        h.respond("PATCH", ResponseTemplate::new(205)).await;
+        let start = h.time.now();
+
+        h.run(NetworkAction::MarkRead, &["t3", "t1", "t2"]).await;
+
+        let offsets: Vec<(String, i64)> = h
+            .sent()
+            .into_iter()
+            .map(|(_, path, at)| (path, (at - start).num_milliseconds()))
+            .collect();
+        assert_eq!(
+            offsets,
+            [
+                ("/notifications/threads/t1".to_owned(), 1000),
+                ("/notifications/threads/t2".to_owned(), 2000),
+                ("/notifications/threads/t3".to_owned(), 3000)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_send_nothing_for_read_then_unread() {
+        let h = Harness::new(&["t1"]).await;
+        h.queue(NetworkAction::MarkRead, &["t1"]);
+        mark_unread(&h.shared.db, vec!["t1".to_owned()]).unwrap();
+
+        assert_eq!(drain(&mut h.worker()).await, Step::Idle);
+
+        assert_eq!(h.request_count().await, 0);
+        assert!(h.queued().is_empty());
+        assert_eq!(h.row("t1"), Some((true, true, false, false)));
+    }
+
+    #[tokio::test]
+    async fn should_send_one_delete_for_read_then_done() {
+        let h = Harness::new(&["t1"]).await;
+        h.respond("DELETE", ResponseTemplate::new(204)).await;
+        h.queue(NetworkAction::MarkRead, &["t1"]);
+
+        h.run(NetworkAction::MarkDone, &["t1"]).await;
+
+        let sent: Vec<String> = h.sent().into_iter().map(|(verb, ..)| verb).collect();
+        assert_eq!(sent, ["DELETE"]);
+        assert_eq!(h.request_count().await, 1);
+        assert!(h.queued().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_send_nothing_for_unsubscribe_then_subscribe() {
+        let h = Harness::new(&["t1"]).await;
+        h.queue(NetworkAction::Unsubscribe, &["t1"]);
+
+        h.run(NetworkAction::Subscribe, &["t1"]).await;
+
+        assert_eq!(h.request_count().await, 0);
+        assert!(h.queued().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_keep_every_entry_through_a_long_rate_limit_and_resume_at_resume_at() {
+        let h = Harness::new(&["t1", "t2"]).await;
+        Mock::given(method("PATCH"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "600"))
+            .up_to_n_times(1)
+            .mount(&h.server)
+            .await;
+        h.respond("PATCH", ResponseTemplate::new(205)).await;
+        let mut worker = h.worker();
+
+        h.queue(NetworkAction::MarkRead, &["t1", "t2"]);
+        let step = drain(&mut worker).await;
+
+        let Step::RateLimited(resume_at) = step else {
+            panic!("expected a rate limit, got {step:?}");
+        };
+        assert_eq!(h.queued().len(), 2);
+        assert!(h.refusals().is_empty());
+        let expected = round_up(until(resume_at, h.time.now()));
+        assert!(expected >= Duration::from_secs(590));
+        worker.settle(step).await;
+        assert_eq!(h.time.durations().last(), Some(&expected));
+        assert!(h.time.now() >= resume_at);
+
+        assert_eq!(drain(&mut worker).await, Step::Idle);
+        assert_eq!(h.request_count().await, 3);
+        assert!(h.queued().is_empty());
+        assert!(h.refusals().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_keep_waiting_when_the_retry_is_rate_limited_again() {
+        let h = Harness::new(&["t1"]).await;
+        Mock::given(method("PATCH"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "1"))
+            .mount(&h.server)
+            .await;
+        let mut worker = h.worker();
+        h.queue(NetworkAction::MarkRead, &["t1"]);
+
+        for _ in 0..2 {
+            let step = drain(&mut worker).await;
+            assert!(matches!(step, Step::RateLimited(_)), "{step:?}");
+            worker.settle(step).await;
+        }
+
+        assert_eq!(h.request_count().await, 2);
+        assert_eq!(h.queued().len(), 1);
+        assert!(h.refusals().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_pause_without_failing_on_unauthorized() {
+        let h = Harness::new(&["t1", "t2", "t3"]).await;
+        mount_refresh(&h.server).await;
+        Mock::given(method("PATCH"))
+            .and(path("/notifications/threads/t1"))
+            .respond_with(ResponseTemplate::new(205))
+            .mount(&h.server)
+            .await;
+        h.respond("PATCH", ResponseTemplate::new(401)).await;
+
+        let step = h.run(NetworkAction::MarkRead, &["t1", "t2", "t3"]).await;
+
+        assert_eq!(step, Step::Paused(Pause::SignIn));
+        assert!(h.refusals().is_empty());
+        let left: Vec<String> = h.queued().into_iter().map(|e| e.thread_id).collect();
+        assert_eq!(left, ["t2", "t3"]);
+        assert_eq!(h.requests_to("/notifications").await.len(), 2);
+        assert!(h.requests_to("/login/oauth").await.is_empty());
+    }
+
+    fn expiring_oauth(access_left_secs: i64) -> Credential {
+        let at = |secs: i64| {
+            (Utc::now() + chrono::Duration::seconds(secs))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+        };
+        Credential::OAuth {
+            access_token: "gho_old".to_owned(),
+            access_expires_at: Some(at(access_left_secs)),
+            refresh_token: Some("ghr_old".to_owned()),
+            refresh_expires_at: Some(at(15_897_600)),
+        }
+    }
+
+    async fn mount_refresh(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(path("/login/oauth/access_token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "access_token": "gho_new", "refresh_token": "ghr_new",
+                "expires_in": 28_800, "refresh_token_expires_in": 15_897_600,
+            })))
+            .mount(server)
+            .await;
+    }
+
+    fn bearer(request: &Request) -> String {
+        request.headers["authorization"]
+            .to_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[tokio::test]
+    async fn should_refresh_once_and_retry_after_a_401_on_an_oauth_token() {
+        let h = Harness::new(&["t1", "t2"]).await;
+        h.credentials.set(ACCOUNT, &expiring_oauth(28_000)).unwrap();
+        mount_refresh(&h.server).await;
+        Mock::given(method("PATCH"))
+            .respond_with(ResponseTemplate::new(401))
+            .up_to_n_times(1)
+            .mount(&h.server)
+            .await;
+        h.respond("PATCH", ResponseTemplate::new(205)).await;
+
+        assert_eq!(
+            h.run(NetworkAction::MarkRead, &["t1", "t2"]).await,
+            Step::Idle
+        );
+
+        assert!(h.refusals().is_empty());
+        assert_eq!(h.requests_to("/login/oauth").await.len(), 1);
+        let patches = h.requests_to("/notifications").await;
+        assert_eq!(
+            patches.iter().map(bearer).collect::<Vec<_>>(),
+            vec!["Bearer gho_old", "Bearer gho_new", "Bearer gho_new"]
+        );
+        assert_eq!(
+            h.credentials.get(ACCOUNT).unwrap().unwrap().access_token(),
+            "gho_new"
+        );
+    }
+
+    #[tokio::test]
+    async fn should_refresh_once_and_pause_when_the_new_token_also_gets_401() {
+        let h = Harness::new(&["t1", "t2", "t3"]).await;
+        h.credentials.set(ACCOUNT, &expiring_oauth(28_000)).unwrap();
+        mount_refresh(&h.server).await;
+        h.respond("PATCH", ResponseTemplate::new(401)).await;
+
+        let step = h.run(NetworkAction::MarkRead, &["t1", "t2", "t3"]).await;
+
+        assert_eq!(step, Step::Paused(Pause::SignIn));
+        assert!(h.refusals().is_empty());
+        assert_eq!(h.queued().len(), 3);
+        assert_eq!(h.requests_to("/login/oauth").await.len(), 1);
+        assert_eq!(h.requests_to("/notifications").await.len(), 2);
+    }
+
+    /// Reads a fixed credential and refuses every write.
+    struct ReadOnlyStore(Credential);
+
+    impl CredentialStore for ReadOnlyStore {
+        fn get(
+            &self,
+            _: i64,
+        ) -> Result<Option<Credential>, crate::auth::credentials::CredentialError> {
+            Ok(Some(self.0.clone()))
+        }
+        fn set(
+            &self,
+            _: i64,
+            _: &Credential,
+        ) -> Result<(), crate::auth::credentials::CredentialError> {
+            Err(crate::auth::credentials::CredentialError::Write)
+        }
+        fn delete(&self, _: i64) -> Result<(), crate::auth::credentials::CredentialError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn should_send_no_api_request_when_the_refreshed_token_cannot_be_saved() {
+        let mut h = Harness::new(&["t1"]).await;
+        mount_refresh(&h.server).await;
+        h.respond("PATCH", ResponseTemplate::new(205)).await;
+        h.shared.auth = Arc::new(auth_at(
+            &h.server.uri(),
+            Arc::new(ReadOnlyStore(expiring_oauth(60))),
+        ));
+
+        let step = h.run(NetworkAction::MarkRead, &["t1"]).await;
+
+        assert_eq!(step, Step::Paused(Pause::SignIn));
+        assert!(h.refusals().is_empty());
+        assert_eq!(h.queued().len(), 1);
+        assert_eq!(h.requests_to("/login/oauth").await.len(), 1);
+        assert!(h.requests_to("/notifications").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_send_nothing_and_keep_every_entry_while_the_poller_is_offline() {
+        let h = Harness::new(&["t1", "t2"]).await;
+        h.shared.status.lock().unwrap().state = SyncState::Offline;
+
+        let step = h.run(NetworkAction::MarkDone, &["t1", "t2"]).await;
+
+        assert_eq!(step, Step::Paused(Pause::Offline));
+        assert_eq!(h.request_count().await, 0);
+        assert_eq!(h.queued().len(), 2);
+        assert!(h.row("t1").is_some());
+        assert!(h.refusals().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_pause_and_keep_every_entry_when_a_request_cannot_reach_github() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let h = Harness::with_api(&["t1", "t2"], MockServer::start().await, Some(closed)).await;
+
+        let step = h.run(NetworkAction::MarkRead, &["t1", "t2"]).await;
+
+        assert_eq!(step, Step::Paused(Pause::Offline));
+        assert_eq!(h.queued().len(), 2);
+        assert!(h.refusals().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_pause_without_a_token() {
+        let h = Harness::new(&["t1"]).await;
+        h.credentials.delete(ACCOUNT).unwrap();
+
+        let step = h.run(NetworkAction::MarkRead, &["t1"]).await;
+
+        assert_eq!(step, Step::Paused(Pause::SignIn));
+        assert_eq!(h.request_count().await, 0);
+        assert_eq!(h.queued().len(), 1);
+    }
+
+    /// Applies a sync page while the request is in flight, as the poller would.
+    struct ConcurrentSync {
+        db: Arc<ClosableDb>,
+        recently_done: Arc<RecentlyDone>,
+        saw_pending: Arc<Mutex<Option<bool>>>,
+        status: u16,
+    }
+
+    impl Respond for ConcurrentSync {
+        fn respond(&self, _request: &Request) -> ResponseTemplate {
+            let mut ctx = SyncContext::new("octo", &[], HashSet::new());
+            let page = [notification("t1", "2026-11-17T06:00:00Z")];
+            let mut db = lock_db(&self.db);
+            let conn = db.as_mut().unwrap();
+            ctx.read_pending_done(conn, &self.recently_done).unwrap();
+            *self.saw_pending.lock().unwrap() = Some(ctx.pending_done.contains("t1"));
+            let tx = conn.transaction().unwrap();
+            apply_page(&tx, &ctx, &page, None).unwrap();
+            tx.commit().unwrap();
+            ResponseTemplate::new(self.status)
+        }
+    }
+
+    #[tokio::test]
+    async fn should_keep_a_concurrent_sync_from_touching_a_thread_while_done_is_in_flight() {
+        let h = Harness::new(&["t1"]).await;
+        let saw_pending = Arc::new(Mutex::new(None));
+        Mock::given(method("DELETE"))
+            .respond_with(ConcurrentSync {
+                db: Arc::clone(&h.shared.db),
+                recently_done: Arc::clone(&h.shared.recently_done),
+                saw_pending: Arc::clone(&saw_pending),
+                status: 204,
+            })
+            .mount(&h.server)
+            .await;
+
+        h.run(NetworkAction::MarkDone, &["t1"]).await;
+
+        assert_eq!(*saw_pending.lock().unwrap(), Some(true));
+        assert_eq!(h.row("t1"), None);
+    }
+
+    #[tokio::test]
+    async fn should_hold_only_done_threads_in_the_grace_set() {
+        let h = Harness::new(&["t1"]).await;
+        h.respond("PATCH", ResponseTemplate::new(205)).await;
+
+        h.run(NetworkAction::MarkRead, &["t1"]).await;
+
+        assert!(h.grace_ids().is_empty());
+        assert_eq!(h.time.grace_waits(), 0);
+    }
+
+    #[tokio::test]
+    async fn should_drop_a_refused_done_from_every_guard() {
+        let h = Harness::new(&["t1"]).await;
+        h.respond("DELETE", ResponseTemplate::new(500)).await;
+
+        h.run(NetworkAction::MarkDone, &["t1"]).await;
+
+        assert_eq!(h.refusals().len(), 1);
+        assert!(h.grace_ids().is_empty());
+        let db = lock_db(&h.shared.db);
+        assert!(
+            action_queue::wanted_done_ids(db.as_ref().unwrap())
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn should_keep_a_done_thread_in_the_grace_set_until_the_grace_period_ends() {
+        let h = Harness::new(&["t1"]).await;
+        h.respond("DELETE", ResponseTemplate::new(204)).await;
+
+        h.run(NetworkAction::MarkDone, &["t1"]).await;
+
+        assert_eq!(h.grace_ids(), vec!["t1"]);
+        assert_eq!(h.time.grace_waits(), 1);
+        h.time.release_grace();
+        h.wait_until_grace_is_empty().await;
+        assert!(h.grace_ids().is_empty());
+    }
+
+    /// The first wait ends when `gate` fires; every later wait never ends.
+    struct FirstWaitGated {
+        calls: std::sync::atomic::AtomicUsize,
+        gate: Arc<tokio::sync::Notify>,
+    }
+
+    impl Sleeper for FirstWaitGated {
+        fn sleep(&self, _duration: Duration) -> SleepFuture {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                let gate = Arc::clone(&self.gate);
+                return Box::pin(async move { gate.notified().await });
+            }
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[tokio::test]
+    async fn should_keep_a_newer_grace_hold_when_an_older_one_ends() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let sleeper: Arc<dyn Sleeper> = Arc::new(FirstWaitGated {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            gate: Arc::clone(&gate),
+        });
+        let recently_done = Arc::new(RecentlyDone::default());
+
+        recently_done.hold("t1", &sleeper);
+        recently_done.hold("t1", &sleeper);
+        gate.notify_one();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        assert_eq!(recently_done.ids(), ["t1"]);
+    }
+
+    /// Runs `during` while the request is in flight, then answers with `response`.
+    struct During<F: Fn() + Send + Sync + 'static> {
+        during: F,
+        response: ResponseTemplate,
+    }
+
+    impl<F: Fn() + Send + Sync + 'static> Respond for During<F> {
+        fn respond(&self, _request: &Request) -> ResponseTemplate {
+            (self.during)();
+            self.response.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn should_keep_a_thread_unread_when_mark_unread_lands_while_its_read_is_in_flight() {
+        let h = Harness::new(&["t1"]).await;
+        let db = Arc::clone(&h.shared.db);
+        Mock::given(method("PATCH"))
+            .respond_with(During {
+                during: move || {
+                    mark_unread(&db, vec!["t1".to_owned()]).unwrap();
+                },
+                response: ResponseTemplate::new(205),
+            })
+            .expect(1)
+            .mount(&h.server)
+            .await;
+
+        assert_eq!(h.run(NetworkAction::MarkRead, &["t1"]).await, Step::Idle);
+
+        assert_eq!(h.row("t1"), Some((true, true, false, false)));
+        assert!(h.queued().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_send_done_after_a_read_when_done_lands_while_the_read_is_in_flight() {
+        let h = Harness::new(&["t1"]).await;
+        let db = Arc::clone(&h.shared.db);
+        let time = Arc::clone(&h.time);
+        Mock::given(method("PATCH"))
+            .respond_with(During {
+                during: move || {
+                    let ids = vec!["t1".to_owned()];
+                    enqueue(&db, ids, Wanted::Done, time.now()).unwrap();
+                },
+                response: ResponseTemplate::new(205),
+            })
+            .mount(&h.server)
+            .await;
+        h.respond("DELETE", ResponseTemplate::new(204)).await;
+
+        assert_eq!(h.run(NetworkAction::MarkRead, &["t1"]).await, Step::Idle);
+
+        let verbs: Vec<String> = h
+            .server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.method.to_string())
+            .collect();
+        assert_eq!(verbs, ["PATCH", "DELETE"]);
+        assert_eq!(h.row("t1"), None);
+        assert!(h.queued().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_send_subscribe_when_it_lands_while_unsubscribe_is_in_flight() {
+        let h = Harness::new(&["t1"]).await;
+        let db = Arc::clone(&h.shared.db);
+        let time = Arc::clone(&h.time);
+        Mock::given(method("PUT"))
+            .and(body_json(json!({ "ignored": true })))
+            .respond_with(During {
+                during: move || {
+                    let ids = vec!["t1".to_owned()];
+                    let wanted = Wanted::Ignored(false);
+                    enqueue(&db, ids, wanted, time.now()).unwrap();
+                },
+                response: ResponseTemplate::new(200).set_body_json(json!({ "ignored": true })),
+            })
+            .expect(1)
+            .mount(&h.server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(body_json(json!({ "ignored": false })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ignored": false })))
+            .expect(1)
+            .mount(&h.server)
+            .await;
+
+        assert_eq!(h.run(NetworkAction::Unsubscribe, &["t1"]).await, Step::Idle);
+
+        assert!(!h.unsubscribed("t1"));
+        assert!(h.queued().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_set_local_unread_without_any_request() {
+        let h = Harness::new(&["t1"]).await;
+        lock_db(&h.shared.db)
+            .as_ref()
+            .unwrap()
+            .execute("UPDATE thread SET unread_remote = 0", [])
+            .unwrap();
+
+        let result = mark_unread(&h.shared.db, vec!["t1".to_owned()]).unwrap();
+
+        assert_eq!(result.threads.len(), 1);
+        assert!(result.threads[0].unread);
+        assert_eq!(h.row("t1"), Some((false, true, false, false)));
+        assert_eq!(h.request_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn should_clear_only_the_queued_read_on_mark_unread() {
+        let h = Harness::new(&["t1"]).await;
+        h.queue(NetworkAction::MarkRead, &["t1"]);
+        h.queue(NetworkAction::Unsubscribe, &["t1"]);
+
+        mark_unread(&h.shared.db, vec!["t1".to_owned()]).unwrap();
+
+        let queued = h.queued();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].want_read, None);
+        assert_eq!(queued[0].want_ignored, Some(true));
+    }
+
+    #[tokio::test]
+    async fn should_set_and_clear_the_bookmark_without_any_request() {
+        let h = Harness::new(&["t1"]).await;
+
+        set_bookmarked(&h.shared.db, vec!["t1".to_owned()], true).unwrap();
+        assert_eq!(h.row("t1").map(|row| row.2), Some(true));
+        let stamped: Option<String> = lock_db(&h.shared.db)
+            .as_ref()
+            .unwrap()
+            .query_row(
+                "SELECT bookmarked_at FROM thread WHERE id = 't1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(stamped.is_some());
+
+        set_bookmarked(&h.shared.db, vec!["t1".to_owned()], false).unwrap();
+        assert_eq!(h.row("t1").map(|row| row.2), Some(false));
+        assert_eq!(h.request_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn should_fail_local_actions_and_enqueues_when_signed_out() {
+        let db: ClosableDb = Mutex::new(None);
+        assert!(matches!(
+            mark_unread(&db, vec!["t1".to_owned()]),
+            Err(AppError::SignedOut)
+        ));
+        assert!(matches!(
+            set_bookmarked(&db, vec!["t1".to_owned()], true),
+            Err(AppError::SignedOut)
+        ));
+        assert!(matches!(
+            enqueue(&db, vec!["t1".to_owned()], Wanted::Read, Utc::now()),
+            Err(AppError::SignedOut)
+        ));
+    }
+
+    #[tokio::test]
+    async fn should_skip_a_thread_the_sync_removed_when_enqueuing() {
+        let h = Harness::new(&["t1"]).await;
+
+        let result = h.queue(NetworkAction::MarkRead, &["gone", "t1"]);
+
+        assert_eq!(result.removed_thread_ids, ["gone"]);
+        let queued: Vec<String> = h.queued().into_iter().map(|e| e.thread_id).collect();
+        assert_eq!(queued, ["t1"]);
+    }
+
+    #[tokio::test]
+    async fn should_send_each_duplicate_id_once() {
+        let h = Harness::new(&["t1"]).await;
+        h.respond("PATCH", ResponseTemplate::new(205)).await;
+
+        h.run(NetworkAction::MarkRead, &["t1", "t1"]).await;
+
+        assert_eq!(h.request_count().await, 1);
+    }
+
+    fn spawn_queue(h: &Harness) -> ActionQueue {
+        ActionQueue::spawn_with(h.shared.clone(), |worker| {
+            JoinHandle::Tokio(tokio::spawn(worker.run()))
+        })
+    }
+
+    async fn settled(handle: &QueueHandle) -> u32 {
+        tokio::time::timeout(Duration::from_secs(5), handle.settled())
+            .await
+            .expect("the queue did not settle")
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn should_send_a_queued_action_after_a_wake_and_settle_empty() {
+        let h = Harness::new(&["t1"]).await;
+        h.respond("PATCH", ResponseTemplate::new(205)).await;
+        let queue = spawn_queue(&h);
+        let handle = queue.handle();
+        assert_eq!(settled(&handle).await, 0);
+
+        h.queue(NetworkAction::MarkRead, &["t1"]);
+        handle.notify();
+
+        assert_eq!(settled(&handle).await, 0);
+        assert_eq!(h.request_count().await, 1);
+        queue.stop();
+    }
+
+    #[tokio::test]
+    async fn should_settle_with_the_entries_left_when_paused_offline() {
+        let h = Harness::new(&["t1", "t2"]).await;
+        h.shared.status.lock().unwrap().state = SyncState::Offline;
+        let queue = spawn_queue(&h);
+        let handle = queue.handle();
+        h.queue(NetworkAction::MarkRead, &["t1", "t2"]);
+
+        handle.send_all_now().unwrap();
+
+        assert_eq!(settled(&handle).await, 2);
+        assert_eq!(h.request_count().await, 0);
+        queue.stop();
+    }
+
+    #[tokio::test]
+    async fn should_retry_before_settling_when_the_last_pause_is_stale() {
+        let h = Harness::new(&["t1", "t2"]).await;
+        h.respond("PATCH", ResponseTemplate::new(205)).await;
+        h.shared.status.lock().unwrap().state = SyncState::Offline;
+        let queue = spawn_queue(&h);
+        let handle = queue.handle();
+        h.queue(NetworkAction::MarkRead, &["t1", "t2"]);
+        handle.send_all_now().unwrap();
+        assert_eq!(settled(&handle).await, 2);
+        h.shared.status.lock().unwrap().state = SyncState::Idle;
+
+        handle.send_all_now().unwrap();
+
+        assert_eq!(settled(&handle).await, 0);
+        assert_eq!(h.request_count().await, 2);
+        queue.stop();
+    }
+
+    #[tokio::test]
+    async fn should_settle_at_once_with_the_entries_left_once_the_worker_stops() {
+        let h = Harness::new(&["t1"]).await;
+        h.shared.status.lock().unwrap().state = SyncState::Offline;
+        let queue = spawn_queue(&h);
+        let handle = queue.handle();
+        h.queue(NetworkAction::MarkRead, &["t1"]);
+        handle.send_all_now().unwrap();
+        assert_eq!(settled(&handle).await, 1);
+
+        queue.stop();
+        handle.send_all_now().unwrap();
+
+        assert_eq!(settled(&handle).await, 1);
+    }
+
+    #[tokio::test]
+    async fn should_make_every_entry_due_at_once() {
+        let h = Harness::new(&["t1"]).await;
+        let queue = spawn_queue(&h);
+        h.shared.status.lock().unwrap().state = SyncState::Offline;
+        h.queue(NetworkAction::MarkRead, &["t1"]);
+        let due_before = {
+            let db = lock_db(&h.shared.db);
+            action_queue::due_entries(db.as_ref().unwrap(), h.time.now())
+                .unwrap()
+                .len()
+        };
+
+        queue.handle().send_all_now().unwrap();
+
+        let db = lock_db(&h.shared.db);
+        let due = action_queue::due_entries(db.as_ref().unwrap(), h.time.now()).unwrap();
+        assert_eq!((due_before, due.len()), (0, 1));
+        drop(db);
+        queue.stop();
+    }
+
+    #[tokio::test]
+    async fn should_send_every_entry_and_report_none_left_on_send_all() {
+        let h = Harness::new(&["t1", "t2", "t3"]).await;
+        h.respond("PATCH", ResponseTemplate::new(205)).await;
+        let queue = spawn_queue(&h);
+        let handle = queue.handle();
+        h.queue(NetworkAction::MarkRead, &["t1", "t2", "t3"]);
+
+        let remaining = handle.send_all(Duration::from_secs(5)).await.unwrap();
+
+        assert_eq!(remaining, 0);
+        assert_eq!(h.request_count().await, 3);
+        assert!(h.queued().is_empty());
+        queue.stop();
+    }
+
+    #[tokio::test]
+    async fn should_return_at_once_with_the_count_left_when_offline_on_send_all() {
+        let h = Harness::new(&["t1", "t2"]).await;
+        h.shared.status.lock().unwrap().state = SyncState::Offline;
+        let queue = spawn_queue(&h);
+        let handle = queue.handle();
+        h.queue(NetworkAction::MarkRead, &["t1", "t2"]);
+
+        let started = std::time::Instant::now();
+        let remaining = handle.send_all(Duration::from_secs(30)).await.unwrap();
+
+        assert_eq!(remaining, 2);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(h.request_count().await, 0);
+        queue.stop();
+    }
+
+    #[tokio::test]
+    async fn should_return_at_the_timeout_with_the_count_left_when_the_server_is_slow() {
+        let h = Harness::new(&["t1", "t2"]).await;
+        h.respond(
+            "PATCH",
+            ResponseTemplate::new(205).set_delay(Duration::from_secs(10)),
+        )
+        .await;
+        let queue = spawn_queue(&h);
+        let handle = queue.handle();
+        h.queue(NetworkAction::MarkRead, &["t1", "t2"]);
+
+        let started = std::time::Instant::now();
+        let remaining = handle.send_all(Duration::from_millis(300)).await.unwrap();
+
+        assert_eq!(remaining, 2);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        queue.stop();
+    }
+
+    #[tokio::test]
+    async fn should_count_no_entries_when_signed_out() {
+        let db: ClosableDb = Mutex::new(None);
+        assert_eq!(queued_count(&db).unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn should_count_the_queued_entries() {
+        let h = Harness::new(&["t1", "t2"]).await;
+        h.queue(NetworkAction::MarkRead, &["t1", "t2"]);
+        assert_eq!(queued_count(&h.shared.db).unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn should_return_the_overlaid_rows_and_name_a_thread_queued_as_done_as_removed() {
+        let h = Harness::new(&["t1", "t2"]).await;
+
+        let read = h.queue(NetworkAction::MarkRead, &["t1"]);
+        assert_eq!(read.threads.len(), 1);
+        assert!(!read.threads[0].unread);
+        assert!(read.removed_thread_ids.is_empty());
+
+        let done = h.queue(NetworkAction::MarkDone, &["t1", "t2"]);
+        assert!(done.threads.is_empty());
+        assert_eq!(done.removed_thread_ids, ["t1", "t2"]);
+
+        let unsubscribed = h.queue(NetworkAction::Unsubscribe, &["t1"]);
+        assert!(unsubscribed.threads.is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_keep_a_bookmarked_thread_queued_as_done_in_the_outcome() {
+        let h = Harness::new(&["t1"]).await;
+        h.set_bookmarked_direct("t1");
+
+        let outcome = h.queue(NetworkAction::MarkDone, &["t1"]);
+
+        assert_eq!(outcome.threads.len(), 1);
+        assert!(outcome.threads[0].is_done);
+        assert!(outcome.removed_thread_ids.is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_queue_nothing_when_a_queue_write_fails() {
+        let h = Harness::new(&["t1", "t2"]).await;
+        lock_db(&h.shared.db)
+            .as_ref()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER fail_second BEFORE INSERT ON action_queue
+                 WHEN NEW.thread_id = 't2' BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+            )
+            .unwrap();
+
+        let result = enqueue(
+            &h.shared.db,
+            vec!["t1".to_owned(), "t2".to_owned()],
+            Wanted::Read,
+            h.time.now(),
+        );
+
+        assert!(matches!(result, Err(AppError::Database(_))));
+        assert!(h.queued().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_turn_a_refusal_into_an_actions_failed_payload_with_the_reverted_rows() {
+        let h = Harness::new(&["t1"]).await;
+        h.respond("DELETE", ResponseTemplate::new(422)).await;
+
+        h.run(NetworkAction::MarkDone, &["t1"]).await;
+
+        let payload = ActionsFailed::from(&h.refusals()[0]);
+        assert_eq!(payload.kind, TriageKind::Done);
+        assert_eq!(payload.failures[0].thread_id, "t1");
+        assert_eq!(payload.threads.len(), 1);
+        assert!(!payload.threads[0].is_done);
+        assert!(payload.removed_thread_ids.is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_write_nothing_once_stopped() {
+        let h = Harness::new(&["t1"]).await;
+        let mut worker = h.worker();
+        worker.stopped.store(true, Ordering::SeqCst);
+        h.queue(NetworkAction::MarkRead, &["t1"]);
+
+        assert_eq!(worker.step().await, Step::Stopped);
+        assert_eq!(h.request_count().await, 0);
+        assert_eq!(h.queued().len(), 1);
+    }
+}

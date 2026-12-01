@@ -1,0 +1,13 @@
+.trigger {
+  min-inline-size: 0;
+}
+
+.login {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shortcutHint {
+  margin-inline-start: var(--base-size-8);
+}

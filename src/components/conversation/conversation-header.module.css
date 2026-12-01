@@ -1,0 +1,45 @@
+/* The minimum height is one medium control, one small control, and the spacing and borders around them, so the header's bottom border lines up with the list column's search and toolbar strip. */
+.header {
+  min-block-size: calc(var(--control-medium-size) + var(--control-small-size) + 5 * var(--base-size-8) + 2 * var(--borderWidth-thin));
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.title {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.number {
+  color: var(--fgColor-muted);
+  font-weight: var(--base-text-weight-normal);
+}
+
+/* The repository name gives way before the state label or the remaining metadata. */
+.meta {
+  display: flex;
+  flex: 1 1 20rem;
+  align-items: center;
+  gap: var(--stack-gap-condensed);
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--fgColor-muted);
+  font: var(--text-body-shorthand-medium);
+}
+
+.meta > * {
+  flex-shrink: 0;
+}
+
+.meta > .repo {
+  flex-shrink: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.actions {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+}

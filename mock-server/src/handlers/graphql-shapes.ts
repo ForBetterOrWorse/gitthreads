@@ -1,0 +1,360 @@
+import type {
+  MockAssignment,
+  MockAuthor,
+  MockComment,
+  MockCommitConversation,
+  MockDiscussionComment,
+  MockDiscussionConversation,
+  MockIssueConversation,
+  MockPullRequestConversation,
+  MockReview,
+  MockReviewRequest,
+  MockStateEvent,
+  MockTimelineItem,
+} from '../data/generate-inbox';
+
+type ConversationItem = MockTimelineItem;
+
+export const PAGE_SIZE = 100;
+export const NESTED_PAGE_SIZE = 50;
+/** The windows the `IssueActivityFields` and `DiscussionActivityFields` fragments read: the last 25 timeline items, and the last 10 review comments, discussion comments, and replies. */
+export const ACTIVITY_TIMELINE_ITEMS = 25;
+export const ACTIVITY_NESTED_ITEMS = 10;
+
+const CURSOR_PREFIX = 'cursor:';
+
+export interface Page<T> {
+  pageInfo: { hasNextPage: boolean; endCursor: string | null };
+  nodes: T[];
+}
+
+export function encodeCursor(index: number): string {
+  return Buffer.from(`${CURSOR_PREFIX}${index}`).toString('base64');
+}
+
+export function decodeCursor(cursor: string | null | undefined): number {
+  if (typeof cursor !== 'string') {
+    return -1;
+  }
+  const decoded = Buffer.from(cursor, 'base64').toString('utf8');
+  if (!decoded.startsWith(CURSOR_PREFIX)) {
+    return -1;
+  }
+  const index = Number(decoded.slice(CURSOR_PREFIX.length));
+  return Number.isInteger(index) && index >= 0 ? index : -1;
+}
+
+export function paginate<T, N>(items: readonly T[], after: string | null | undefined, map: (item: T) => N, pageSize = PAGE_SIZE): Page<N> {
+  const start = decodeCursor(after) + 1;
+  const slice = items.slice(start, start + pageSize);
+  const lastIndex = start + slice.length - 1;
+  return {
+    pageInfo: {
+      hasNextPage: start + slice.length < items.length,
+      endCursor: slice.length > 0 ? encodeCursor(lastIndex) : null,
+    },
+    nodes: slice.map(map),
+  };
+}
+
+function author(value: MockAuthor): { login: string; avatarUrl: string } {
+  return { login: value.login, avatarUrl: value.avatarUrl };
+}
+
+const eventTypenames: Record<MockStateEvent['event'], string> = {
+  merged: 'MergedEvent',
+  closed: 'ClosedEvent',
+  reopened: 'ReopenedEvent',
+};
+
+function commentNode(comment: MockComment) {
+  return {
+    __typename: 'IssueComment',
+    id: comment.id,
+    bodyHTML: comment.bodyHtml,
+    createdAt: comment.createdAt,
+    author: author(comment.author),
+  };
+}
+
+function reviewNode(review: MockReview) {
+  return {
+    __typename: 'PullRequestReview',
+    id: review.id,
+    state: review.state,
+    bodyHTML: review.bodyHtml,
+    createdAt: review.createdAt,
+    author: author(review.author),
+    comments: {
+      nodes: review.comments.slice(0, NESTED_PAGE_SIZE).map((comment) => ({
+        id: comment.id,
+        bodyHTML: comment.bodyHtml,
+        author: author(comment.author),
+        path: comment.path,
+        diffHunk: comment.diffHunk,
+        replyTo: comment.replyTo === undefined ? null : { id: comment.replyTo },
+        createdAt: comment.createdAt,
+      })),
+    },
+  };
+}
+
+function eventNode(event: MockStateEvent) {
+  return {
+    __typename: eventTypenames[event.event],
+    id: event.id,
+    createdAt: event.createdAt,
+    actor: event.actor === null ? null : { login: event.actor },
+    ...(event.event === 'closed' ? { stateReason: event.stateReason } : {}),
+  };
+}
+
+/** The login of a user reviewer, or the slug of a team reviewer (a mock team is `org/slug`). */
+function requestedReviewerNode(reviewer: MockReviewRequest['reviewer']) {
+  return reviewer.kind === 'user' ? { __typename: 'User', login: reviewer.login } : { __typename: 'Team', slug: reviewer.slug.split('/').at(-1) };
+}
+
+function reviewRequestedNode(item: MockReviewRequest) {
+  return { __typename: 'ReviewRequestedEvent', id: item.id, createdAt: item.createdAt, actor: { login: item.actor }, requestedReviewer: requestedReviewerNode(item.reviewer) };
+}
+
+function assignedNode(item: MockAssignment) {
+  return { __typename: 'AssignedEvent', id: item.id, createdAt: item.createdAt, actor: { login: item.actor }, assignee: { __typename: 'User', login: item.assignee } };
+}
+
+function timelineNode(item: ConversationItem) {
+  switch (item.type) {
+    case 'comment':
+      return commentNode(item);
+    case 'review':
+      return reviewNode(item);
+    case 'event':
+      return eventNode(item);
+    case 'review-requested':
+      return reviewRequestedNode(item);
+    case 'assigned':
+      return assignedNode(item);
+  }
+}
+
+const issueEvents: readonly MockStateEvent['event'][] = ['closed', 'reopened'];
+const pullRequestEvents: readonly MockStateEvent['event'][] = ['merged', 'closed', 'reopened'];
+
+/** The timeline item types the `IssueConversation` and `PullRequestConversation` queries ask for. */
+function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly MockStateEvent['event'][], pullRequest: boolean): ConversationItem[] {
+  return timeline.filter((item) => {
+    switch (item.type) {
+      case 'comment':
+      case 'assigned':
+        return true;
+      case 'review':
+      case 'review-requested':
+        return pullRequest;
+      case 'event':
+        return events.includes(item.event);
+    }
+  });
+}
+
+export function issueShape(issue: MockIssueConversation, after: string | null | undefined) {
+  return {
+    title: issue.title,
+    number: issue.number,
+    state: issue.state,
+    stateReason: issue.stateReason,
+    url: issue.htmlUrl,
+    bodyHTML: issue.bodyHtml,
+    createdAt: issue.createdAt,
+    author: author(issue.author),
+    timelineItems: paginate(filterTimeline(issue.timeline, issueEvents, false), after, timelineNode),
+  };
+}
+
+export function pullRequestShape(pullRequest: MockPullRequestConversation, after: string | null | undefined) {
+  return {
+    title: pullRequest.title,
+    number: pullRequest.number,
+    state: pullRequest.state,
+    isDraft: pullRequest.isDraft,
+    merged: pullRequest.merged,
+    url: pullRequest.htmlUrl,
+    bodyHTML: pullRequest.bodyHtml,
+    createdAt: pullRequest.createdAt,
+    author: author(pullRequest.author),
+    headRefName: pullRequest.headRefName,
+    headRefOid: pullRequest.headRefOid,
+    headRef: pullRequest.headRef === null ? null : { id: pullRequest.headRef.id, name: pullRequest.headRef.name, target: { oid: pullRequest.headRef.target.oid } },
+    headRepository: {
+      nameWithOwner: pullRequest.headRepository.nameWithOwner,
+      defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name },
+    },
+    timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true), after, timelineNode),
+  };
+}
+
+function discussionCommentNode(comment: MockDiscussionComment) {
+  return {
+    id: comment.id,
+    bodyHTML: comment.bodyHtml,
+    createdAt: comment.createdAt,
+    author: author(comment.author),
+    replies: {
+      nodes: comment.replies.slice(0, NESTED_PAGE_SIZE).map((reply) => ({
+        id: reply.id,
+        bodyHTML: reply.bodyHtml,
+        createdAt: reply.createdAt,
+        author: author(reply.author),
+      })),
+    },
+  };
+}
+
+export function discussionShape(discussion: MockDiscussionConversation, after: string | null | undefined) {
+  return {
+    title: discussion.title,
+    number: discussion.number,
+    url: discussion.htmlUrl,
+    bodyHTML: discussion.bodyHtml,
+    createdAt: discussion.createdAt,
+    closed: discussion.closed,
+    author: author(discussion.author),
+    comments: paginate(discussion.comments, after, discussionCommentNode),
+  };
+}
+
+export function discussionSearchNode(discussion: MockDiscussionConversation) {
+  return { __typename: 'Discussion', number: discussion.number, title: discussion.title, updatedAt: discussion.updatedAt };
+}
+
+export function commitShape(commit: MockCommitConversation) {
+  return {
+    __typename: 'Commit',
+    messageHeadline: commit.messageHeadline,
+    messageBodyHTML: commit.messageBodyHtml,
+    url: commit.htmlUrl,
+    author: { user: author(commit.author) },
+    committedDate: commit.committedDate,
+    comments: {
+      nodes: commit.comments.slice(0, PAGE_SIZE).map((comment) => ({
+        bodyHTML: comment.bodyHtml,
+        author: author(comment.author),
+        createdAt: comment.createdAt,
+      })),
+    },
+  };
+}
+
+/** The repository and number of the conversation an activity shape describes, which its comment URLs name. */
+export interface ActivityRef {
+  owner: string;
+  name: string;
+  number: number;
+}
+
+/** A mock id that is already numeric is kept. Any other id gets a numeric suffix from `position`, the item's place in the fixture. */
+function numericId(id: string, position: number): string {
+  return /^\d+$/.test(id) ? id : String(position + 1);
+}
+
+/** A nested item's position within its parent's, kept apart from every top-level position so a reply and its parent never share a suffix. */
+function nestedPosition(parentPosition: number, index: number): number {
+  return (parentPosition + 1) * 1000 + index;
+}
+
+function baseUrl(ref: ActivityRef, segment: string): string {
+  return `https://github.com/${ref.owner}/${ref.name}/${segment}/${ref.number}`;
+}
+
+function bodyAndTime(item: { id: string; body: string; createdAt: string }) {
+  return { id: item.id, body: item.body, createdAt: item.createdAt };
+}
+
+function activityNode(item: MockTimelineItem, position: number, pageUrl: string) {
+  switch (item.type) {
+    case 'comment':
+      return { __typename: 'IssueComment', ...bodyAndTime(item), url: `${pageUrl}#issuecomment-${numericId(item.id, position)}` };
+    case 'review':
+      return {
+        __typename: 'PullRequestReview',
+        ...bodyAndTime(item),
+        url: `${pageUrl}#pullrequestreview-${numericId(item.id, position)}`,
+        comments: {
+          nodes: item.comments.map((comment, index) => ({ ...bodyAndTime(comment), url: `${pageUrl}#discussion_r${numericId(comment.id, nestedPosition(position, index))}` })).slice(-ACTIVITY_NESTED_ITEMS),
+        },
+      };
+    case 'review-requested':
+      return { __typename: 'ReviewRequestedEvent', id: item.id, createdAt: item.createdAt, requestedReviewer: requestedReviewerNode(item.reviewer) };
+    case 'assigned':
+      return { __typename: 'AssignedEvent', id: item.id, createdAt: item.createdAt, assignee: { __typename: 'User', login: item.assignee } };
+    case 'event':
+      throw new Error('ActivityBatch never asks for state events');
+  }
+}
+
+function isActivityItem(item: MockTimelineItem, pullRequest: boolean): boolean {
+  switch (item.type) {
+    case 'comment':
+    case 'assigned':
+      return true;
+    case 'review':
+    case 'review-requested':
+      return pullRequest;
+    case 'event':
+      return false;
+  }
+}
+
+/** `issueOrPullRequest` for an `ActivityBatch` alias. `viewerDidAuthor` compares the author with the signed-in login. */
+export function issueActivityShape(conversation: MockIssueConversation | MockPullRequestConversation, login: string, ref: ActivityRef) {
+  const pullRequest = conversation.kind === 'pullRequest';
+  const pageUrl = baseUrl(ref, pullRequest ? 'pull' : 'issues');
+  const items = conversation.timeline.map((item, position) => ({ item, position })).filter(({ item }) => isActivityItem(item, pullRequest));
+  const nodes = items.slice(-ACTIVITY_TIMELINE_ITEMS).map(({ item, position }) => activityNode(item, position, pageUrl));
+  return {
+    __typename: pullRequest ? 'PullRequest' : 'Issue',
+    viewerDidAuthor: conversation.author.login === login,
+    state: conversation.state,
+    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft }),
+    body: conversation.body,
+    createdAt: conversation.createdAt,
+    timelineItems: { pageInfo: { hasPreviousPage: items.length > ACTIVITY_TIMELINE_ITEMS }, nodes },
+  };
+}
+
+/** `discussion` for an `ActivityBatch` alias. */
+export function discussionActivityShape(discussion: MockDiscussionConversation, login: string, ref: ActivityRef) {
+  const pageUrl = baseUrl(ref, 'discussions');
+  const commentUrl = (id: string, position: number) => `${pageUrl}#discussioncomment-${numericId(id, position)}`;
+  return {
+    viewerDidAuthor: discussion.author.login === login,
+    body: discussion.body,
+    createdAt: discussion.createdAt,
+    comments: {
+      pageInfo: { hasPreviousPage: discussion.comments.length > ACTIVITY_NESTED_ITEMS },
+      nodes: discussion.comments
+        .map((comment, position) => ({
+          ...bodyAndTime(comment),
+          url: commentUrl(comment.id, position),
+          replies: {
+            nodes: comment.replies.map((reply, index) => ({ ...bodyAndTime(reply), url: commentUrl(reply.id, nestedPosition(position, index)) })).slice(-ACTIVITY_NESTED_ITEMS),
+          },
+        }))
+        .slice(-ACTIVITY_NESTED_ITEMS),
+    },
+  };
+}
+
+/** `issueOrPullRequest` for a `StateBatch` alias: the fields of `IssueStateFields`, with no timeline. */
+export function issueStateShape(conversation: MockIssueConversation | MockPullRequestConversation, login: string) {
+  return {
+    __typename: conversation.kind === 'pullRequest' ? 'PullRequest' : 'Issue',
+    viewerDidAuthor: conversation.author.login === login,
+    state: conversation.state,
+    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft }),
+  };
+}
+
+/** `discussion` for a `StateBatch` alias. */
+export function discussionStateShape(discussion: MockDiscussionConversation, login: string) {
+  return { viewerDidAuthor: discussion.author.login === login };
+}

@@ -1,0 +1,239 @@
+use std::path::PathBuf;
+
+#[cfg(debug_assertions)]
+use url::Url;
+
+/// `identifier` in `tauri.conf.json`.
+const APP_IDENTIFIER: &str = "com.forbetterorworse.gitthreads";
+const DEFAULT_API_URL: &str = "https://api.github.com";
+const DEFAULT_GRAPHQL_URL: &str = "https://api.github.com/graphql";
+const DEFAULT_OAUTH_URL: &str = "https://github.com";
+/// The registered OAuth App's `client_id`. Public by design: the device flow sends it in the
+/// clear, and it ships in the binary. The app has no client secret.
+const OAUTH_CLIENT_ID: &str = "Ov23liLracz0Zli8AKuG";
+#[cfg(debug_assertions)]
+const MOCK_OAUTH_CLIENT_ID: &str = "mock-client-id";
+const KEYCHAIN_SERVICE: &str = "com.forbetterorworse.gitthreads";
+const ACCOUNTS_DIR_NAME: &str = "accounts";
+const ACTIVE_ACCOUNT_FILE_NAME: &str = "active-account";
+#[cfg(debug_assertions)]
+const MOCK_ACCOUNTS_DIR_NAME: &str = "accounts-mock";
+#[cfg(debug_assertions)]
+const MOCK_ACTIVE_ACCOUNT_FILE_NAME: &str = "active-account-mock";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Config {
+    pub api_url: String,
+    pub graphql_url: String,
+    /// Base URL for the device flow (`/login/device/code`, `/login/oauth/access_token`).
+    /// `Authorization` is never sent here.
+    pub oauth_url: String,
+    pub oauth_client_id: String,
+    pub mock_mode: bool,
+    /// Mock mode only: `open_link` and `open_on_github` fail as if no browser could open.
+    pub mock_open_link_fails: bool,
+    pub keychain_service: String,
+    /// Directory under the app data directory that holds one folder per account.
+    pub accounts_dir_name: String,
+    /// File under the app data directory that names the signed-in account.
+    pub active_account_file_name: String,
+}
+
+impl Config {
+    fn live() -> Self {
+        Self {
+            api_url: DEFAULT_API_URL.to_owned(),
+            graphql_url: DEFAULT_GRAPHQL_URL.to_owned(),
+            oauth_url: DEFAULT_OAUTH_URL.to_owned(),
+            oauth_client_id: OAUTH_CLIENT_ID.to_owned(),
+            mock_mode: false,
+            mock_open_link_fails: false,
+            keychain_service: KEYCHAIN_SERVICE.to_owned(),
+            accounts_dir_name: ACCOUNTS_DIR_NAME.to_owned(),
+            active_account_file_name: ACTIVE_ACCOUNT_FILE_NAME.to_owned(),
+        }
+    }
+
+    pub fn from_env() -> Self {
+        Self::from_vars(|name| std::env::var(name).ok())
+    }
+
+    /// Debug builds read the mock overrides. Release builds ignore `get` entirely.
+    #[cfg(debug_assertions)]
+    pub fn from_vars(get: impl Fn(&str) -> Option<String>) -> Self {
+        let mut config = Self::live();
+        if get("GITTHREADS_MOCK").as_deref() != Some("1") {
+            return config;
+        }
+        config.mock_mode = true;
+        config.mock_open_link_fails = get("GITTHREADS_OPEN_LINK_FAILS").as_deref() == Some("1");
+        config.accounts_dir_name = MOCK_ACCOUNTS_DIR_NAME.to_owned();
+        config.active_account_file_name = MOCK_ACTIVE_ACCOUNT_FILE_NAME.to_owned();
+        config.oauth_client_id = MOCK_OAUTH_CLIENT_ID.to_owned();
+        if let Some(url) = get("GITTHREADS_API_URL").filter(|url| is_loopback(url)) {
+            config.api_url = url;
+        }
+        if let Some(url) = get("GITTHREADS_GRAPHQL_URL").filter(|url| is_loopback(url)) {
+            config.graphql_url = url;
+        }
+        if let Some(url) = get("GITTHREADS_OAUTH_URL").filter(|url| is_loopback(url)) {
+            config.oauth_url = url;
+        }
+        config
+    }
+
+    #[cfg(not(debug_assertions))]
+    pub fn from_vars(_get: impl Fn(&str) -> Option<String>) -> Self {
+        Self::live()
+    }
+}
+
+/// The app data directory for a process started without Tauri (`--mcp`). It matches Tauri's
+/// `app_data_dir()` on macOS.
+pub fn standalone_data_dir() -> Option<PathBuf> {
+    Some(dirs::data_dir()?.join(APP_IDENTIFIER))
+}
+
+#[cfg(debug_assertions)]
+fn is_loopback(raw: &str) -> bool {
+    Url::parse(raw).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vars<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn should_resolve_the_standalone_dir_like_tauri_app_data_dir() {
+        let dir = standalone_data_dir().unwrap();
+        assert!(dir.ends_with("Application Support/com.forbetterorworse.gitthreads"));
+    }
+
+    #[test]
+    fn should_match_the_identifier_in_tauri_conf() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(conf["identifier"], APP_IDENTIFIER);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_keep_defaults_when_override_is_set_without_mock_flag() {
+        let config = Config::from_vars(vars(&[
+            ("GITTHREADS_API_URL", "http://127.0.0.1:4010"),
+            ("GITTHREADS_GRAPHQL_URL", "http://127.0.0.1:4010/graphql"),
+            ("GITTHREADS_OAUTH_URL", "http://127.0.0.1:4010"),
+        ]));
+        assert_eq!(config, Config::live());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_keep_defaults_when_mock_flag_is_not_one() {
+        let config = Config::from_vars(vars(&[
+            ("GITTHREADS_MOCK", "true"),
+            ("GITTHREADS_API_URL", "http://127.0.0.1:4010"),
+        ]));
+        assert_eq!(config, Config::live());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_keep_default_urls_for_non_loopback_hosts() {
+        let config = Config::from_vars(vars(&[
+            ("GITTHREADS_MOCK", "1"),
+            ("GITTHREADS_API_URL", "https://evil.example.com"),
+            (
+                "GITTHREADS_GRAPHQL_URL",
+                "http://127.0.0.1.evil.example.com/graphql",
+            ),
+            (
+                "GITTHREADS_OAUTH_URL",
+                "https://github.com.evil.example.com",
+            ),
+        ]));
+        assert!(config.mock_mode);
+        assert_eq!(config.api_url, "https://api.github.com");
+        assert_eq!(config.graphql_url, "https://api.github.com/graphql");
+        assert_eq!(config.oauth_url, "https://github.com");
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_reject_loopback_lookalikes_and_unparseable_urls() {
+        let config = Config::from_vars(vars(&[
+            ("GITTHREADS_MOCK", "1"),
+            ("GITTHREADS_API_URL", "http://127.0.0.1@evil.example.com"),
+            ("GITTHREADS_GRAPHQL_URL", "not a url"),
+        ]));
+        assert_eq!(config.api_url, "https://api.github.com");
+        assert_eq!(config.graphql_url, "https://api.github.com/graphql");
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_apply_loopback_overrides_in_mock_mode() {
+        let config = Config::from_vars(vars(&[
+            ("GITTHREADS_MOCK", "1"),
+            ("GITTHREADS_API_URL", "http://127.0.0.1:4010"),
+            ("GITTHREADS_GRAPHQL_URL", "http://localhost:4010/graphql"),
+            ("GITTHREADS_OAUTH_URL", "http://127.0.0.1:4010"),
+        ]));
+        assert!(config.mock_mode);
+        assert_eq!(config.api_url, "http://127.0.0.1:4010");
+        assert_eq!(config.graphql_url, "http://localhost:4010/graphql");
+        assert_eq!(config.oauth_url, "http://127.0.0.1:4010");
+        assert_eq!(config.oauth_client_id, "mock-client-id");
+        assert_eq!(config.accounts_dir_name, "accounts-mock");
+        assert_eq!(config.active_account_file_name, "active-account-mock");
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_fail_opening_links_only_when_asked_in_mock_mode() {
+        assert!(!Config::from_vars(vars(&[("GITTHREADS_MOCK", "1")])).mock_open_link_fails);
+        assert!(
+            Config::from_vars(vars(&[
+                ("GITTHREADS_MOCK", "1"),
+                ("GITTHREADS_OPEN_LINK_FAILS", "1"),
+            ]))
+            .mock_open_link_fails
+        );
+        assert!(
+            !Config::from_vars(vars(&[("GITTHREADS_OPEN_LINK_FAILS", "1")])).mock_open_link_fails
+        );
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn should_ignore_overrides_in_release_builds() {
+        let config = Config::from_vars(vars(&[
+            ("GITTHREADS_MOCK", "1"),
+            ("GITTHREADS_API_URL", "http://127.0.0.1:4010"),
+            ("GITTHREADS_GRAPHQL_URL", "http://127.0.0.1:4010/graphql"),
+            ("GITTHREADS_OAUTH_URL", "http://127.0.0.1:4010"),
+        ]));
+        assert_eq!(config.api_url, "https://api.github.com");
+        assert_eq!(config.graphql_url, "https://api.github.com/graphql");
+        assert_eq!(config.oauth_url, "https://github.com");
+        assert_eq!(config.oauth_client_id, "Ov23liLracz0Zli8AKuG");
+        assert!(!config.mock_mode);
+        assert_eq!(config.accounts_dir_name, "accounts");
+        assert_eq!(config.active_account_file_name, "active-account");
+        assert_eq!(config.keychain_service, "com.forbetterorworse.gitthreads");
+        assert_eq!(config, Config::live());
+    }
+}

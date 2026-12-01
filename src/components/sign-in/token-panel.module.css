@@ -1,0 +1,95 @@
+.steps,
+.scopes {
+  margin-block: 0;
+  padding-inline-start: var(--base-size-24);
+}
+
+.steps > li + li,
+.scopes > li {
+  margin-block-start: var(--base-size-8);
+}
+
+.scopes {
+  margin-block-start: var(--base-size-8);
+}
+
+.fallback {
+  margin-block-start: var(--base-size-8);
+}
+
+.code {
+  padding-inline: var(--base-size-4);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-neutral-muted);
+  font-family: var(--fontStack-monospace);
+  font-size: var(--text-codeInline-size);
+}
+
+.disclosure {
+  /* The list's own indent plus a little, so the card sits under the bullets of step 2. */
+  margin-inline-start: calc(var(--base-size-24) + var(--base-size-2));
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  interpolate-size: allow-keywords;
+}
+
+.summary {
+  display: flex;
+  gap: var(--base-size-4);
+  align-items: center;
+  padding: var(--base-size-8) var(--base-size-12);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-muted);
+  cursor: pointer;
+}
+
+.disclosure[open] .summary {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-default);
+}
+
+.caret {
+  transition: transform var(--motion-duration-short) var(--motion-easing-hover);
+}
+
+.disclosure[open] .caret {
+  transform: rotate(90deg);
+}
+
+.disclosure::details-content {
+  block-size: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition:
+    block-size var(--motion-duration-short) var(--motion-easing-hover),
+    opacity var(--motion-duration-short) var(--motion-easing-hover),
+    content-visibility var(--motion-duration-short) allow-discrete;
+}
+
+.disclosure[open]::details-content {
+  block-size: auto;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .caret {
+    transition: none;
+  }
+
+  .disclosure::details-content {
+    transition:
+      opacity var(--motion-duration-short) var(--motion-easing-hover),
+      content-visibility var(--motion-duration-short) allow-discrete;
+  }
+}
+
+.paragraph {
+  margin: 0;
+}
+
+.well {
+  border-end-start-radius: var(--borderRadius-medium);
+  border-end-end-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-muted);
+}

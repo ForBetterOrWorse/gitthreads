@@ -1,0 +1,464 @@
+import { TreeView } from '@primer/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ThreadList } from '../components/thread-list/thread-list';
+import { setAnnouncer } from '../components/live-region/announce';
+import type { Thread } from '../ipc/bindings/Thread';
+import { useInboxStore, type TriageKind, type TriageOptions } from '../store/inbox-store';
+import { useSyncStore } from '../store/sync-store';
+import { usePreferencesStore } from '../store/preferences-store';
+import { useViewStore } from '../store/view-store';
+import { installTauriMocks } from '../test/tauri-mocks';
+import { useKeyboardShortcuts } from './use-keyboard-shortcuts';
+
+function thread(overrides: Partial<Thread>): Thread {
+  return {
+    id: 't',
+    repoFullName: 'acme/frontend',
+    orgLogin: 'acme',
+    orgAvatarUrl: '',
+    repoName: 'frontend',
+    isPrivate: false,
+    subjectType: 'PullRequest',
+    title: 'A thread',
+    number: 1,
+    reason: 'review_requested',
+    ownerType: 'organization',
+    attention: [],
+    isAuthor: false,
+    subjectState: null,
+    isDraft: false,
+    closeReason: null,
+    unread: true,
+    updatedAt: '2026-06-01T12:00:00Z',
+    bookmarked: false,
+    unsubscribed: false,
+    isDone: false,
+    newSince: null,
+    ...overrides,
+  };
+}
+
+// jsdom has no layout, so the virtualizer reads its viewport size from `clientHeight`.
+const originalHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 600 });
+});
+afterAll(() => {
+  if (originalHeight) {
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', originalHeight);
+  }
+});
+
+const onShowShortcuts = vi.fn();
+const applyAction = vi.fn((_kind: TriageKind, _ids: string[], _options?: TriageOptions) => Promise.resolve());
+
+/** The kind and ids of each `applyAction` call. */
+function actions() {
+  return applyAction.mock.calls.map(([kind, ids]) => [kind, ids]);
+}
+
+function Harness() {
+  useKeyboardShortcuts({ onShowShortcuts });
+  return (
+    <section id="thread-list">
+      <ThreadList />
+    </section>
+  );
+}
+
+function focusRow(title: string) {
+  act(() => screen.getByRole('row', { name: new RegExp(title) }).focus());
+}
+
+describe('useKeyboardShortcuts', () => {
+  beforeEach(() => {
+    onShowShortcuts.mockClear();
+    applyAction.mockClear();
+    useInboxStore.setState({
+      threads: [thread({ id: 'a', title: 'Alpha' }), thread({ id: 'b', title: 'Beta', unread: false, bookmarked: true, updatedAt: '2026-05-01T12:00:00Z' })],
+      incoming: null,
+      pending: new Map(),
+      applyAction,
+    });
+    useSyncStore.setState({ syncStatus: null });
+    usePreferencesStore.setState({ singleKeyShortcuts: true });
+    useViewStore.setState({ screen: 'inbox', nav: { kind: 'repo', repo: 'acme/frontend' }, unreadOnly: false, stateFilter: 'open', query: '', scope: 'view', selection: new Set(), focusedId: null, openId: null, failure: null });
+  });
+
+  afterEach(() => setAnnouncer(null));
+
+  describe('N', () => {
+    function holdNewThread() {
+      useInboxStore.setState({ incoming: [...useInboxStore.getState().threads, thread({ id: 'c', title: 'Gamma', updatedAt: '2026-06-02T12:00:00Z' })] });
+    }
+
+    it('should load the held items and focus the first new Inbox row', async () => {
+      const user = userEvent.setup();
+      render(<Harness />);
+      holdNewThread();
+
+      await user.keyboard('n');
+
+      expect(useViewStore.getState().nav).toEqual({ kind: 'inbox' });
+      expect(useInboxStore.getState().newItemCount()).toBe(0);
+      await vi.waitFor(() => expect(screen.getByRole('row', { name: /Gamma/ })).toHaveFocus());
+    });
+
+    it('should do nothing while single-key shortcuts are off', async () => {
+      const user = userEvent.setup();
+      usePreferencesStore.setState({ singleKeyShortcuts: false });
+      render(<Harness />);
+      holdNewThread();
+
+      await user.keyboard('n');
+
+      expect(useInboxStore.getState().newItemCount()).toBe(1);
+      expect(useViewStore.getState().nav).toEqual({ kind: 'repo', repo: 'acme/frontend' });
+    });
+
+    it('should do nothing when nothing is held', async () => {
+      const user = userEvent.setup();
+      render(<Harness />);
+
+      await user.keyboard('n');
+
+      expect(useViewStore.getState().nav).toEqual({ kind: 'repo', repo: 'acme/frontend' });
+    });
+  });
+
+  // Alpha is unread and not bookmarked, Beta is read and bookmarked: each key does the same thing whatever the state.
+  it.each([
+    ['e', 'Alpha', 'done'],
+    ['r', 'Alpha', 'read'],
+    ['r', 'Beta', 'read'],
+    ['{Shift>}R{/Shift}', 'Alpha', 'unread'],
+    ['{Shift>}R{/Shift}', 'Beta', 'unread'],
+    ['b', 'Alpha', 'bookmark'],
+    ['b', 'Beta', 'bookmark'],
+    ['{Shift>}B{/Shift}', 'Alpha', 'unbookmark'],
+    ['{Shift>}B{/Shift}', 'Beta', 'unbookmark'],
+    ['m', 'Alpha', 'unsubscribe'],
+    ['{Shift>}M{/Shift}', 'Alpha', 'subscribe'],
+    ['{Shift>}M{/Shift}', 'Beta', 'subscribe'],
+  ])('should apply the action for %s on %s', async (keys, title, kind) => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    focusRow(title);
+
+    await user.keyboard(keys);
+
+    expect(actions()).toEqual([[kind, [title === 'Alpha' ? 'a' : 'b']]]);
+  });
+
+  it.each(['e', 'r', 'b', 'm', 'x', '1', '/', '?'])('should ignore %s while Settings shows', async (key) => {
+    const user = userEvent.setup();
+    useViewStore.setState({ screen: 'settings' });
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard(key);
+
+    expect(actions()).toEqual([]);
+    expect(onShowShortcuts).not.toHaveBeenCalled();
+    expect(useViewStore.getState().selection.size).toBe(0);
+  });
+
+  it('should mark as read when Caps Lock sends R without Shift', () => {
+    render(<Harness />);
+    focusRow('Alpha');
+
+    fireEvent.keyDown(screen.getByRole('row', { name: /Alpha/ }), { key: 'R', shiftKey: false });
+
+    expect(actions()).toEqual([['read', ['a']]]);
+  });
+
+  it.each([
+    ['e', 'done'],
+    ['r', 'read'],
+    ['{Shift>}R{/Shift}', 'unread'],
+    ['b', 'bookmark'],
+    ['{Shift>}B{/Shift}', 'unbookmark'],
+    ['m', 'unsubscribe'],
+    ['{Shift>}M{/Shift}', 'subscribe'],
+  ])('should apply %s to every selected thread instead of the focused one', async (keys, kind) => {
+    const user = userEvent.setup();
+    useInboxStore.setState({ threads: [...useInboxStore.getState().threads, thread({ id: 'c', title: 'Gamma', updatedAt: '2026-04-01T12:00:00Z' })] });
+    useViewStore.setState({ selection: new Set(['a', 'c']) });
+    render(<Harness />);
+    focusRow('Beta');
+
+    await user.keyboard(keys);
+
+    expect(actions()).toEqual([[kind, ['a', 'c']]]);
+  });
+
+  it('should apply a key to the selection when no row has focus and no thread is open', async () => {
+    const user = userEvent.setup();
+    useViewStore.setState({ selection: new Set(['b']) });
+    render(<Harness />);
+
+    await user.keyboard('e');
+
+    expect(actions()).toEqual([['done', ['b']]]);
+  });
+
+  it('should act on the open thread when no row has focus', async () => {
+    const user = userEvent.setup();
+    useViewStore.setState({ openId: 'b' });
+    render(<Harness />);
+
+    await user.keyboard('e');
+
+    expect(actions()).toEqual([['done', ['b']]]);
+  });
+
+  it('should ignore an open thread that is not in the list', async () => {
+    const user = userEvent.setup();
+    useViewStore.setState({ openId: 'elsewhere' });
+    render(<Harness />);
+
+    await user.keyboard('e');
+
+    expect(applyAction).not.toHaveBeenCalled();
+  });
+
+  it.each(['e', 'r', '{Shift>}R{/Shift}', 'b', '{Shift>}B{/Shift}', 'm'])('should announce that the action is unavailable and not run it for %s while offline', async (key) => {
+    const user = userEvent.setup();
+    const messages: string[] = [];
+    setAnnouncer((message) => messages.push(message));
+    useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard(key);
+
+    expect(applyAction).not.toHaveBeenCalled();
+    expect(messages).toEqual(['This action is unavailable offline.']);
+  });
+
+  it('should still toggle the selection with x while offline', async () => {
+    const user = userEvent.setup();
+    const messages: string[] = [];
+    setAnnouncer((message) => messages.push(message));
+    useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard('x');
+
+    expect(messages).toEqual(['1 selected']);
+  });
+
+  it('should open the focused thread on GitHub with o', async () => {
+    const user = userEvent.setup();
+    const openOnGithub = vi.fn();
+    installTauriMocks({ open_on_github: openOnGithub });
+    render(<Harness />);
+    focusRow('Beta');
+
+    await user.keyboard('o');
+
+    expect(openOnGithub).toHaveBeenCalledWith({ threadId: 'b', target: { kind: 'thread', newSince: null } });
+  });
+
+  it('should open every selected thread on GitHub with o', async () => {
+    const user = userEvent.setup();
+    const openOnGithub = vi.fn();
+    installTauriMocks({ open_on_github: openOnGithub });
+    useViewStore.setState({ selection: new Set(['a', 'b']) });
+    render(<Harness />);
+    focusRow('Beta');
+
+    await user.keyboard('o');
+
+    expect(openOnGithub).toHaveBeenCalledTimes(2);
+    expect(openOnGithub).toHaveBeenCalledWith({ threadId: 'a', target: { kind: 'thread', newSince: null } });
+    expect(openOnGithub).toHaveBeenCalledWith({ threadId: 'b', target: { kind: 'thread', newSince: null } });
+  });
+
+  it('should toggle the focused thread in the selection and announce the count with x', async () => {
+    const user = userEvent.setup();
+    const messages: string[] = [];
+    setAnnouncer((message) => messages.push(message));
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard('x');
+    expect([...useViewStore.getState().selection]).toEqual(['a']);
+    await user.keyboard('x');
+
+    expect(useViewStore.getState().selection.size).toBe(0);
+    expect(messages).toEqual(['1 selected', 'Selection cleared']);
+  });
+
+  it('should focus the search field with /', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard('/');
+
+    expect(screen.getByRole('textbox', { name: 'Search thread titles' })).toHaveFocus();
+    expect(useViewStore.getState().query).toBe('');
+  });
+
+  it('should open the shortcuts dialog with ?', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard('?');
+
+    expect(onShowShortcuts).toHaveBeenCalledWith(screen.getByRole('row', { name: /Alpha/ }));
+  });
+
+  it('should ignore every shortcut while focus is in the search field', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(screen.getByRole('textbox', { name: 'Search thread titles' }));
+    useViewStore.setState({ focusedId: 'a' });
+
+    await user.keyboard('ersmox?/');
+
+    expect(applyAction).not.toHaveBeenCalled();
+    expect(onShowShortcuts).not.toHaveBeenCalled();
+    expect(useViewStore.getState().query).toBe('ersmox?/');
+  });
+
+  describe("while a tree item has focus and Primer's tree type-ahead takes printable keys", () => {
+    function renderWithTree() {
+      render(
+        <>
+          <nav aria-label="Inbox navigation">
+            <TreeView aria-label="Inbox">
+              <TreeView.Item id="attention" current>
+                Need attention
+              </TreeView.Item>
+              <TreeView.Item id="elsewhere">Elsewhere</TreeView.Item>
+            </TreeView>
+          </nav>
+          <section id="thread-list">
+            <Harness />
+          </section>
+        </>
+      );
+      act(() => screen.getByRole('treeitem', { name: 'Need attention' }).focus());
+    }
+
+    it('should move focus to the list with 2', async () => {
+      const user = userEvent.setup();
+      renderWithTree();
+
+      await user.keyboard('2');
+
+      expect(screen.getByRole('row', { name: /Alpha/ })).toHaveFocus();
+    });
+
+    it('should focus the search field with /', async () => {
+      const user = userEvent.setup();
+      renderWithTree();
+
+      await user.keyboard('/');
+
+      expect(screen.getByRole('textbox', { name: 'Search thread titles' })).toHaveFocus();
+    });
+
+    it('should open the shortcuts dialog with ?', async () => {
+      const user = userEvent.setup();
+      renderWithTree();
+
+      await user.keyboard('?');
+
+      expect(onShowShortcuts).toHaveBeenCalledTimes(1);
+    });
+
+    it('should leave a letter such as e to the type-ahead instead of running a triage action', async () => {
+      const user = userEvent.setup();
+      useViewStore.setState({ openId: 'a' });
+      renderWithTree();
+
+      await user.keyboard('e');
+
+      expect(applyAction).not.toHaveBeenCalled();
+      expect(screen.getByRole('treeitem', { name: 'Elsewhere' })).toHaveFocus();
+    });
+
+    it.each([
+      ['{Shift>}R{/Shift}', 'unread'],
+      ['{Shift>}B{/Shift}', 'unbookmark'],
+    ])('should let %s through the capture-phase keys to a focused row', async (keys, kind) => {
+      const user = userEvent.setup();
+      renderWithTree();
+      focusRow('Alpha');
+
+      await user.keyboard(keys);
+
+      expect(actions()).toEqual([[kind, ['a']]]);
+    });
+  });
+
+  it.each([
+    ['Meta', '{Meta>}e{/Meta}'],
+    ['Ctrl', '{Control>}e{/Control}'],
+    ['Alt', '{Alt>}e{/Alt}'],
+  ])('should ignore a shortcut pressed with %s', async (_name, keys) => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard(keys);
+
+    expect(applyAction).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('should clear the selection with Escape and keep the query when single-key shortcuts are %s', async (enabled) => {
+    const user = userEvent.setup();
+    usePreferencesStore.setState({ singleKeyShortcuts: enabled });
+    useViewStore.setState({ query: 'alp', selection: new Set(['a']) });
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard('{Escape}');
+
+    expect(useViewStore.getState().selection.size).toBe(0);
+    expect(useViewStore.getState().query).toBe('alp');
+  });
+
+  it.each(['e', 'r', 'b', 'm', 'o', 'x', '/', '?'])('should do nothing for %s when single-key shortcuts are off', async (key) => {
+    const user = userEvent.setup();
+    const openOnGithub = vi.fn();
+    installTauriMocks({ open_on_github: openOnGithub });
+    usePreferencesStore.setState({ singleKeyShortcuts: false });
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard(key);
+
+    expect(applyAction).not.toHaveBeenCalled();
+    expect(openOnGithub).not.toHaveBeenCalled();
+    expect(onShowShortcuts).not.toHaveBeenCalled();
+    expect(useViewStore.getState().selection.size).toBe(0);
+    expect(screen.getByRole('row', { name: /Alpha/ })).toHaveFocus();
+  });
+
+  it('should ignore shortcuts typed inside a dialog', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <Harness />
+        <div role="dialog" aria-label="Example">
+          <button type="button">Inside</button>
+        </div>
+      </>
+    );
+    useViewStore.setState({ focusedId: 'a' });
+    act(() => screen.getByRole('button', { name: 'Inside' }).focus());
+
+    await user.keyboard('e?');
+
+    expect(applyAction).not.toHaveBeenCalled();
+    expect(onShowShortcuts).not.toHaveBeenCalled();
+  });
+});

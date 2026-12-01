@@ -1,0 +1,294 @@
+import { invoke } from '@tauri-apps/api/core';
+import type { ActionOutcome } from './bindings/ActionOutcome';
+import type { AlertRule } from './bindings/AlertRule';
+import type { AlertScope } from './bindings/AlertScope';
+import type { AttentionCategory } from './bindings/AttentionCategory';
+import type { BackupError } from './bindings/BackupError';
+import type { BackupPreferences } from './bindings/BackupPreferences';
+import type { Conversation } from './bindings/Conversation';
+import type { ConversationError } from './bindings/ConversationError';
+import type { DeleteBranchError } from './bindings/DeleteBranchError';
+import type { DeviceCode } from './bindings/DeviceCode';
+import type { DeviceSignInFailure } from './bindings/DeviceSignInFailure';
+import type { ExportError } from './bindings/ExportError';
+import type { ExportResult } from './bindings/ExportResult';
+import type { ImportOutcome } from './bindings/ImportOutcome';
+import type { Inbox } from './bindings/Inbox';
+import type { LaunchState } from './bindings/LaunchState';
+import type { LinkTarget } from './bindings/LinkTarget';
+import type { SendQueuedResult } from './bindings/SendQueuedResult';
+import type { Session } from './bindings/Session';
+import type { SignInError } from './bindings/SignInError';
+import type { SignOutError } from './bindings/SignOutError';
+import type { TokenCheck } from './bindings/TokenCheck';
+
+export type CommandTable = {
+  get_launch_state: { args: undefined; result: LaunchState };
+  get_session: { args: undefined; result: Session };
+  validate_token: { args: { token: string }; result: TokenCheck };
+  sign_in: { args: { token: string }; result: Session };
+  sign_out: { args: undefined; result: void };
+  erase_account_data: { args: undefined; result: void };
+  start_device_sign_in: { args: undefined; result: DeviceCode };
+  cancel_device_sign_in: { args: undefined; result: void };
+  get_inbox: { args: undefined; result: Inbox };
+  refresh_inbox: { args: undefined; result: void };
+  check_now: { args: undefined; result: void };
+  mark_read: { args: { ids: string[] }; result: ActionOutcome };
+  mark_unread: { args: { ids: string[] }; result: ActionOutcome };
+  mark_done: { args: { ids: string[] }; result: ActionOutcome };
+  unsubscribe: { args: { ids: string[] }; result: ActionOutcome };
+  subscribe: { args: { ids: string[] }; result: ActionOutcome };
+  set_bookmarked: { args: { ids: string[]; bookmarked: boolean }; result: ActionOutcome };
+  set_attention_read: { args: { threadId: string; category: AttentionCategory; read: boolean; eventIds: string[] }; result: ActionOutcome };
+  clear_attention: { args: { threadId: string; category: AttentionCategory; eventIds: string[] }; result: ActionOutcome };
+  queued_action_count: { args: undefined; result: number };
+  send_queued_actions: { args: { timeoutMs: number }; result: SendQueuedResult };
+  get_cached_conversation: { args: { threadId: string }; result: Conversation | null };
+  fetch_conversation: { args: { threadId: string }; result: Conversation };
+  delete_branch: { args: { threadId: string }; result: void };
+  open_link: { args: { url: string }; result: void };
+  open_on_github: { args: { threadId: string; target: LinkTarget }; result: void };
+  thread_link: { args: { threadId: string; target: LinkTarget }; result: string };
+  get_alert_rules: { args: undefined; result: AlertRule[] };
+  set_alert_rule: { args: { scope: AlertScope; key: string; enabled: boolean }; result: void };
+  export_data: { args: { preferences: BackupPreferences }; result: ExportResult };
+  import_data: { args: undefined; result: ImportOutcome };
+  first_screen_rendered: { args: undefined; result: void };
+};
+
+export type CommandName = keyof CommandTable;
+
+/** Calls a Tauri command with its argument and result types from `CommandTable`, so a wrapper that sends a wrong argument key or expects the wrong result fails the type check. */
+function call<K extends CommandName>(name: K, ...args: CommandTable[K]['args'] extends undefined ? [] : [CommandTable[K]['args']]): Promise<CommandTable[K]['result']> {
+  return invoke<CommandTable[K]['result']>(name, args[0]);
+}
+
+// A record, so adding a kind to `SignInError` fails the type check until it is listed here.
+const SIGN_IN_ERROR_KIND_RECORD: Record<SignInError['kind'], true> = {
+  invalid: true,
+  notClassic: true,
+  missingScopes: true,
+  extraScopes: true,
+  network: true,
+  storage: true,
+  otherAccount: true,
+};
+const SIGN_IN_ERROR_KINDS: ReadonlySet<string> = new Set(Object.keys(SIGN_IN_ERROR_KIND_RECORD));
+
+/** Commands that fail with a `SignInError` reject with that value as is. Use this guard in a `catch`. */
+export function isSignInError(value: unknown): value is SignInError {
+  return typeof value === 'object' && value !== null && 'kind' in value && typeof value.kind === 'string' && SIGN_IN_ERROR_KINDS.has(value.kind);
+}
+
+const SIGN_OUT_ERROR_KINDS: ReadonlySet<string> = new Set(['credentialAccess', 'other']);
+
+/** `signOut` and `eraseAccountData` reject with a `SignOutError`. Use this guard in a `catch`. */
+export function isSignOutError(value: unknown): value is SignOutError {
+  return typeof value === 'object' && value !== null && 'kind' in value && typeof value.kind === 'string' && SIGN_OUT_ERROR_KINDS.has(value.kind);
+}
+
+// A record, so adding a kind to `DeviceSignInFailure` fails the type check until it is listed here.
+const DEVICE_SIGN_IN_FAILURE_KIND_RECORD: Record<DeviceSignInFailure['kind'], true> = {
+  denied: true,
+  expired: true,
+  disabled: true,
+  network: true,
+  storage: true,
+  otherAccount: true,
+  scopeMismatch: true,
+  other: true,
+};
+const DEVICE_SIGN_IN_FAILURE_KINDS: ReadonlySet<string> = new Set(Object.keys(DEVICE_SIGN_IN_FAILURE_KIND_RECORD));
+
+/** `startDeviceSignIn` rejects with a `DeviceSignInFailure`. Use this guard in a `catch`. */
+export function isDeviceSignInFailure(value: unknown): value is DeviceSignInFailure {
+  return typeof value === 'object' && value !== null && 'kind' in value && typeof value.kind === 'string' && DEVICE_SIGN_IN_FAILURE_KINDS.has(value.kind);
+}
+
+const CONVERSATION_ERROR_KINDS: ReadonlySet<string> = new Set(['offline', 'notFound', 'forbidden', 'rateLimited', 'restricted', 'gone', 'other']);
+
+/** `fetchConversation` rejects with a `ConversationError`. Use this guard in a `catch`. */
+export function isConversationError(value: unknown): value is ConversationError {
+  return typeof value === 'object' && value !== null && 'kind' in value && typeof value.kind === 'string' && CONVERSATION_ERROR_KINDS.has(value.kind);
+}
+
+/** `deleteBranch` rejects with a `DeleteBranchError`. Use this guard in a `catch`. */
+export function isDeleteBranchError(value: unknown): value is DeleteBranchError {
+  return typeof value === 'object' && value !== null && 'reason' in value && typeof value.reason === 'string' && 'pullRequestUrl' in value && typeof value.pullRequestUrl === 'string';
+}
+
+const EXPORT_ERROR_KINDS: ReadonlySet<string> = new Set(['diskFull', 'noAccess', 'other']);
+
+/** `exportData` rejects with an `ExportError`. Use this guard in a `catch`. */
+export function isExportError(value: unknown): value is ExportError {
+  return typeof value === 'object' && value !== null && 'kind' in value && typeof value.kind === 'string' && EXPORT_ERROR_KINDS.has(value.kind);
+}
+
+const BACKUP_ERROR_KINDS: ReadonlySet<string> = new Set(['notABackup', 'tooNew', 'damaged', 'otherAccount', 'other']);
+
+/** `importData` rejects with a `BackupError`. Use this guard in a `catch`. */
+export function isBackupError(value: unknown): value is BackupError {
+  return typeof value === 'object' && value !== null && 'kind' in value && typeof value.kind === 'string' && BACKUP_ERROR_KINDS.has(value.kind);
+}
+
+export function getLaunchState(): Promise<LaunchState> {
+  return call('get_launch_state');
+}
+
+export function getSession(): Promise<Session> {
+  return call('get_session');
+}
+
+/** Rejects with a `SignInError`. */
+export function validateToken(token: string): Promise<TokenCheck> {
+  return call('validate_token', { token });
+}
+
+/** Rejects with a `SignInError`. */
+export function signIn(token: string): Promise<Session> {
+  return call('sign_in', { token });
+}
+
+/** Keeps all local data. Rejects with a `SignOutError`. */
+export function signOut(): Promise<void> {
+  return call('sign_out');
+}
+
+/**
+ * Erases the signed-in account's saved sign-in, inbox, and settings on this computer, then signs
+ * out. Rejects with a `SignOutError`.
+ */
+export function eraseAccountData(): Promise<void> {
+  return call('erase_account_data');
+}
+
+/**
+ * Starts the device flow and resolves with the code to show. Opens nothing. Polling continues in Rust
+ * and ends with `session-changed` or `device-sign-in-failed`. Rejects with a
+ * `DeviceSignInFailure`.
+ */
+export function startDeviceSignIn(): Promise<DeviceCode> {
+  return call('start_device_sign_in');
+}
+
+/** Stops polling. Emits nothing. */
+export function cancelDeviceSignIn(): Promise<void> {
+  return call('cancel_device_sign_in');
+}
+
+/** Rejects with the error message string. */
+export function getInbox(): Promise<Inbox> {
+  return call('get_inbox');
+}
+
+export function refreshInbox(): Promise<void> {
+  return call('refresh_inbox');
+}
+
+export function checkNow(): Promise<void> {
+  return call('check_now');
+}
+
+/** Rejects with the error message string. */
+export function openLink(url: string): Promise<void> {
+  return call('open_link', { url });
+}
+
+/**
+ * Each triage wrapper resolves with the rows of the ids it was given as they list now, with queued changes applied;
+ * a thread that no longer lists is in `removedThreadIds`. It rejects with the error message string, for example when signed out.
+ */
+export function markRead(ids: string[]): Promise<ActionOutcome> {
+  return call('mark_read', { ids });
+}
+
+export function markUnread(ids: string[]): Promise<ActionOutcome> {
+  return call('mark_unread', { ids });
+}
+
+export function markDone(ids: string[]): Promise<ActionOutcome> {
+  return call('mark_done', { ids });
+}
+
+export function unsubscribe(ids: string[]): Promise<ActionOutcome> {
+  return call('unsubscribe', { ids });
+}
+
+export function subscribe(ids: string[]): Promise<ActionOutcome> {
+  return call('subscribe', { ids });
+}
+
+/** Local only: sets `read` on the listed attention events of one category of a thread. Other events keep their state. */
+export function setAttentionRead(threadId: string, category: AttentionCategory, read: boolean, eventIds: string[]): Promise<ActionOutcome> {
+  return call('set_attention_read', { threadId, category, read, eventIds });
+}
+
+/** Local only: clears the listed attention events of one category of a thread. The thread stays in its home list. */
+export function clearAttention(threadId: string, category: AttentionCategory, eventIds: string[]): Promise<ActionOutcome> {
+  return call('clear_attention', { threadId, category, eventIds });
+}
+
+/** How many triage actions wait in the queue for GitHub. */
+export function queuedActionCount(): Promise<number> {
+  return call('queued_action_count');
+}
+
+/** Sends every queued action now. Resolves when the queue is empty, sending stops (offline, signed-in state rejected, rate limit), or `timeoutMs` passes, with how many are left. */
+export function sendQueuedActions(timeoutMs: number): Promise<SendQueuedResult> {
+  return call('send_queued_actions', { timeoutMs });
+}
+
+export function setBookmarked(ids: string[], bookmarked: boolean): Promise<ActionOutcome> {
+  return call('set_bookmarked', { ids, bookmarked });
+}
+
+/** Rejects with the error message string. */
+export function openOnGithub(threadId: string, target: LinkTarget): Promise<void> {
+  return call('open_on_github', { threadId, target });
+}
+
+/** The github.com address `openOnGithub` opens, for copying when the browser will not open. Rejects with the error message string. */
+export function getThreadLink(threadId: string, target: LinkTarget): Promise<string> {
+  return call('thread_link', { threadId, target });
+}
+
+/** Reads SQLite only. Resolves `null` when nothing is stored. Rejects with the error message string. */
+export function getCachedConversation(threadId: string): Promise<Conversation | null> {
+  return call('get_cached_conversation', { threadId });
+}
+
+/** Asks GitHub only when the cache is older than the thread. Rejects with a `ConversationError`. */
+export function fetchConversation(threadId: string): Promise<Conversation> {
+  return call('fetch_conversation', { threadId });
+}
+
+/** Deletes a merged pull request's head branch after Rust re-checks it. Rejects with a `DeleteBranchError`. */
+export function deleteBranch(threadId: string): Promise<void> {
+  return call('delete_branch', { threadId });
+}
+
+/** Every group and category rule with its default applied, then every stored owner and repo rule. An owner or repo with no rule is On. Rejects with the error message string. */
+export function getAlertRules(): Promise<AlertRule[]> {
+  return call('get_alert_rules');
+}
+
+/** The next sync tick uses the new rule. Rejects with the error message string. */
+export function setAlertRule(scope: AlertScope, key: string, enabled: boolean): Promise<void> {
+  return call('set_alert_rule', { scope, key, enabled });
+}
+
+/** Opens the save dialog from Rust and writes the active account's backup with the given preferences. Resolves `cancelled` when the dialog is dismissed. Rejects with an `ExportError`. */
+export function exportData(preferences: BackupPreferences): Promise<ExportResult> {
+  return call('export_data', { preferences });
+}
+
+/** Opens the file dialog from Rust and merges the chosen backup. Resolves `cancelled` when the dialog is dismissed, else the summary whose preferences the caller applies. Rejects with a `BackupError`. */
+export function importData(): Promise<ImportOutcome> {
+  return call('import_data');
+}
+
+/** Tells Rust that this page's first screen has rendered, so it can show the page. A new page stays out of sight until then. */
+export function firstScreenRendered(): Promise<void> {
+  return call('first_screen_rendered');
+}

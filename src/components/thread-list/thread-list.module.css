@@ -1,0 +1,40 @@
+.list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  min-block-size: 0;
+}
+
+.scroller {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+}
+
+.grid {
+  position: relative;
+  inline-size: 100%;
+  /* The virtualizer sets --list-size, the second inline style in this list. */
+  block-size: var(--list-size);
+}
+
+.skeleton {
+  padding: var(--base-size-12);
+}
+
+.empty {
+  /* Covers the whole column, so the text centers on the same line as the conversation pane's empty state. */
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.empty > * {
+  pointer-events: auto;
+}
+
+/* Primer's Blankslate ignores its size prop here and renders every heading at 1rem. */
+.empty h2 {
+  font: var(--text-title-shorthand-medium);
+}

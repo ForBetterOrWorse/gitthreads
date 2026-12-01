@@ -1,0 +1,162 @@
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use rusqlite::Connection;
+use tauri::AppHandle;
+use tauri::async_runtime::RwLock;
+
+use crate::actions::{
+    ActionQueue, QueueHandle, QueueShared, RecentlyDone, SystemClock, TauriActionEvents,
+};
+use crate::auth::credentials::CredentialStore;
+use crate::auth::device_flow::Cancel;
+use crate::auth::refresh::Auth;
+use crate::auth::session::SessionContext;
+use crate::config::Config;
+use crate::dto::{LaunchState, Session, SyncStatus};
+use crate::github::GitHubClient;
+use crate::sync::poller::{SyncCommand, SyncHandle, SyncShared, TauriEvents, TokioSleeper};
+
+pub type ClosableDb = Mutex<Option<Connection>>;
+
+pub fn lock_db(db: &ClosableDb) -> MutexGuard<'_, Option<Connection>> {
+    db.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The running device sign-in. `id` tells a finishing flow whether a newer one has replaced it.
+pub struct ActiveDeviceFlow {
+    pub id: u64,
+    pub cancel: Cancel,
+}
+
+pub struct AppState {
+    pub launch: LaunchState,
+    pub config: Config,
+    pub github: GitHubClient,
+    pub credentials: Arc<dyn CredentialStore>,
+    /// The one token source every unit of work shares. Its lock makes OAuth refresh single flight.
+    pub auth: Arc<Auth>,
+    pub db: Arc<ClosableDb>,
+    pub data_dir: PathBuf,
+    pub session: Arc<RwLock<Session>>,
+    pub sync: Mutex<Option<SyncHandle>>,
+    /// The action queue worker. It runs exactly while the poller runs.
+    pub action_queue: Mutex<Option<ActionQueue>>,
+    pub recently_done: Arc<RecentlyDone>,
+    pub sync_status: Arc<Mutex<SyncStatus>>,
+    pub device_flow: Mutex<Option<ActiveDeviceFlow>>,
+    pub next_device_flow_id: AtomicU64,
+}
+
+impl AppState {
+    pub fn session_context(&self) -> SessionContext<'_> {
+        SessionContext {
+            config: &self.config,
+            github: &self.github,
+            credentials: self.credentials.as_ref(),
+            db: &self.db,
+            data_dir: &self.data_dir,
+        }
+    }
+
+    /// Starts the poller and the action queue worker, stopping any running ones first, so two never
+    /// run at once. A new worker sends what an earlier session of the account left queued.
+    pub fn start_sync(&self, app: &AppHandle) {
+        self.stop_sync();
+        let queue = ActionQueue::start(QueueShared {
+            github: self.github.clone(),
+            auth: Arc::clone(&self.auth),
+            db: Arc::clone(&self.db),
+            status: Arc::clone(&self.sync_status),
+            recently_done: Arc::clone(&self.recently_done),
+            events: Arc::new(TauriActionEvents::new(app.clone())),
+            sleeper: Arc::new(TokioSleeper),
+            clock: Arc::new(SystemClock),
+        });
+        let shared = SyncShared {
+            github: self.github.clone(),
+            auth: Arc::clone(&self.auth),
+            db: Arc::clone(&self.db),
+            session: Arc::clone(&self.session),
+            recently_done: Arc::clone(&self.recently_done),
+            status: Arc::clone(&self.sync_status),
+            events: Arc::new(TauriEvents::new(app.clone())),
+            sleeper: Arc::new(TokioSleeper),
+            action_wake: queue.wake(),
+        };
+        if let Some(previous) = lock(&self.action_queue).replace(queue) {
+            previous.stop();
+        }
+        if let Some(previous) = lock(&self.sync).replace(SyncHandle::start(shared)) {
+            previous.stop();
+        }
+    }
+
+    pub fn stop_sync(&self) {
+        if let Some(handle) = lock(&self.sync).take() {
+            handle.stop();
+        }
+        if let Some(queue) = lock(&self.action_queue).take() {
+            queue.stop();
+        }
+    }
+
+    /// Wakes the action queue worker after an enqueue. Signed out, there is none.
+    pub fn notify_action_queue(&self) {
+        if let Some(queue) = lock(&self.action_queue).as_ref() {
+            queue.notify();
+        }
+    }
+
+    /// The running worker's handle, taken out of the lock so a caller can await on it.
+    pub fn action_queue(&self) -> Option<QueueHandle> {
+        lock(&self.action_queue).as_ref().map(ActionQueue::handle)
+    }
+
+    pub fn send_sync(&self, command: SyncCommand) {
+        if let Some(handle) = lock(&self.sync).as_ref() {
+            handle.send(command);
+        }
+    }
+
+    /// Cancels any running device sign-in and registers a new flow.
+    pub fn begin_device_flow(&self) -> (u64, Cancel) {
+        let id = self.next_device_flow_id.fetch_add(1, Ordering::Relaxed);
+        let cancel = Cancel::default();
+        let previous = lock(&self.device_flow).replace(ActiveDeviceFlow {
+            id,
+            cancel: cancel.clone(),
+        });
+        if let Some(previous) = previous {
+            previous.cancel.cancel();
+        }
+        (id, cancel)
+    }
+
+    pub fn cancel_device_flow(&self) {
+        if let Some(active) = lock(&self.device_flow).take() {
+            active.cancel.cancel();
+        }
+    }
+
+    /// Clears the registration only when flow `id` is still the current one.
+    pub fn end_device_flow(&self, id: u64) {
+        let mut active = lock(&self.device_flow);
+        if active.as_ref().is_some_and(|flow| flow.id == id) {
+            *active = None;
+        }
+    }
+
+    pub fn sync_status(&self) -> SyncStatus {
+        lock(&self.sync_status).clone()
+    }
+
+    pub fn reset_sync_status(&self) {
+        *lock(&self.sync_status) = SyncStatus::idle(None);
+    }
+}

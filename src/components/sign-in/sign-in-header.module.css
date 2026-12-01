@@ -1,0 +1,4 @@
+.back {
+  --button-invisible-iconColor-rest: var(--fgColor-default);
+  --button-invisible-iconColor-hover: var(--fgColor-default);
+}

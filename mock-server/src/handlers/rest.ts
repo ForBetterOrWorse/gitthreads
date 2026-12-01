@@ -1,0 +1,306 @@
+import { createHash } from 'node:crypto';
+import { delay, http, HttpResponse, type RequestHandler } from 'msw';
+import type { AccountName } from '../accounts';
+import type { MockNotification } from '../data/generate-inbox';
+import type { MockState } from '../mock-state';
+import { authenticate, tokenKind } from './accepted-token';
+
+const DAY_MS = 86_400_000;
+const SLOW_DELAY_MS = 3000;
+const RATE_LIMIT = 5000;
+const NOTIFICATIONS_MAX_PER_PAGE = 50;
+const TEAMS_MAX_PER_PAGE = 100;
+const TEAMS_DEFAULT_PER_PAGE = 30;
+const ALL_SCOPES = 'notifications, read:org, repo';
+
+type AuthResult = { ok: true; token: string; account: AccountName } | { ok: false };
+
+function readToken(request: Request, state: MockState): AuthResult {
+  const header = request.headers.get('authorization');
+  const match = header ? /^(?:Bearer|token)\s+(\S+)$/i.exec(header.trim()) : null;
+  const account = match ? authenticate(state, match[1]) : null;
+  if (!match || account === null) {
+    return { ok: false };
+  }
+  return { ok: true, token: match[1], account };
+}
+
+function formatExpiry(date: Date): string {
+  return `${date.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
+}
+
+function tokenHeaders(token: string, now: Date): Record<string, string> {
+  const kind = tokenKind(token);
+  if (kind === 'ghp_no_expiry') {
+    return { 'x-oauth-scopes': ALL_SCOPES };
+  }
+  if (kind === 'ghp_missing_repo') {
+    return { 'x-oauth-scopes': 'notifications, read:org', 'github-authentication-token-expiration': formatExpiry(new Date(now.getTime() + 60 * DAY_MS)) };
+  }
+  if (kind === 'ghp_extra_scopes') {
+    return { 'x-oauth-scopes': `${ALL_SCOPES}, user, workflow`, 'github-authentication-token-expiration': formatExpiry(new Date(now.getTime() + 60 * DAY_MS)) };
+  }
+  if (kind === 'ghp_expiring') {
+    return { 'x-oauth-scopes': ALL_SCOPES, 'github-authentication-token-expiration': formatExpiry(new Date(now.getTime() + 3 * DAY_MS)) };
+  }
+  if (token.startsWith('gho_')) {
+    return { 'x-oauth-scopes': ALL_SCOPES };
+  }
+  if (token.startsWith('github_pat_')) {
+    return { 'github-authentication-token-expiration': formatExpiry(new Date(now.getTime() + 60 * DAY_MS)) };
+  }
+  return { 'x-oauth-scopes': ALL_SCOPES, 'github-authentication-token-expiration': formatExpiry(new Date(now.getTime() + 60 * DAY_MS)) };
+}
+
+function rateLimitHeaders(resetFrom: Date, remaining = RATE_LIMIT - 1): Record<string, string> {
+  return {
+    'x-ratelimit-limit': String(RATE_LIMIT),
+    'x-ratelimit-remaining': String(remaining),
+    'x-ratelimit-reset': String(Math.floor((resetFrom.getTime() + 3_600_000) / 1000)),
+  };
+}
+
+function parsePositiveInt(value: string | null, fallback: number): number {
+  const parsed = value === null ? NaN : Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : fallback;
+}
+
+function buildLinkHeader(url: URL, page: number, perPage: number, total: number): string | null {
+  const last = Math.max(1, Math.ceil(total / perPage));
+  const pageUrl = (target: number) => {
+    const next = new URL(url);
+    next.searchParams.set('page', String(target));
+    next.searchParams.set('per_page', String(perPage));
+    return `${url.origin}${next.pathname}${next.search}`;
+  };
+  const links: string[] = [];
+  if (page > 1) {
+    links.push(`<${pageUrl(page - 1)}>; rel="prev"`);
+  }
+  if (page < last) {
+    links.push(`<${pageUrl(page + 1)}>; rel="next"`, `<${pageUrl(last)}>; rel="last"`);
+  }
+  if (page > 1) {
+    links.push(`<${pageUrl(1)}>; rel="first"`);
+  }
+  return links.length > 0 ? links.join(', ') : null;
+}
+
+function strongEtag(version: number, url: URL): string {
+  return `"${createHash('sha256').update(`${version}:${url.pathname}${url.search}`).digest('hex')}"`;
+}
+
+function matchesEtag(header: string | null, etag: string): boolean {
+  return header !== null && header.split(',').some((candidate) => candidate.trim() === etag);
+}
+
+function teamObject(entry: string, index: number) {
+  const [org, slug] = entry.split('/');
+  return {
+    id: 1000 + index,
+    node_id: `T_${index}`,
+    name: slug,
+    slug,
+    description: null,
+    privacy: 'closed',
+    permission: 'pull',
+    html_url: `https://github.com/orgs/${org}/teams/${slug}`,
+    organization: { login: org, id: 2000 + index },
+  };
+}
+
+export function createRestHandlers(state: MockState): RequestHandler[] {
+  const done = new WeakSet<MockNotification>();
+
+  const findNotification = (account: AccountName, id: string) => state.accounts[account].inbox.threads.find((thread) => thread.notification.id === id && !done.has(thread.notification))?.notification;
+
+  type Context = { request: Request; params: Record<string, string | readonly string[] | undefined> };
+  type Options = { threadWrite?: boolean };
+
+  const guarded = (resolve: (context: Context, auth: { token: string; account: AccountName }) => Response | Promise<Response>, { threadWrite = false }: Options = {}) => {
+    return async (context: Context): Promise<Response> => {
+      if (state.scenario === 'slow') {
+        await delay(SLOW_DELAY_MS);
+      }
+      if (state.scenario === 'server-error') {
+        return HttpResponse.json({ message: 'Server Error' }, { status: 500 });
+      }
+      if (state.scenario === 'rate-limited') {
+        return HttpResponse.json({ message: 'API rate limit exceeded' }, { status: 403, headers: { 'retry-after': '120', ...rateLimitHeaders(state.now(), 0) } });
+      }
+      const auth = readToken(context.request, state);
+      if (state.scenario === 'auth-revoked' || !auth.ok) {
+        return HttpResponse.json({ message: 'Bad credentials' }, { status: 401 });
+      }
+      if (threadWrite && state.scenario === 'action-failure') {
+        return HttpResponse.json({ message: 'Unprocessable Entity' }, { status: 422 });
+      }
+      return resolve(context, auth);
+    };
+  };
+
+  const notFound = () => HttpResponse.json({ message: 'Not Found' }, { status: 404 });
+
+  return [
+    http.get(
+      '/user',
+      guarded((_context, { token, account }) => {
+        const { inbox, lastModified } = state.accounts[account];
+        const { user } = inbox;
+        return HttpResponse.json(
+          {
+            id: user.id,
+            login: user.login,
+            avatar_url: user.avatarUrl,
+            html_url: `https://github.com/${user.login}`,
+            type: 'User',
+            name: user.login,
+          },
+          { headers: { ...tokenHeaders(token, lastModified), ...rateLimitHeaders(lastModified) } }
+        );
+      })
+    ),
+
+    http.get(
+      '/user/teams',
+      guarded(({ request }, { account }) => {
+        const { inbox, lastModified } = state.accounts[account];
+        const url = new URL(request.url);
+        const perPage = Math.min(parsePositiveInt(url.searchParams.get('per_page'), TEAMS_DEFAULT_PER_PAGE), TEAMS_MAX_PER_PAGE);
+        const page = parsePositiveInt(url.searchParams.get('page'), 1);
+        const all = inbox.teams.map(teamObject);
+        const headers: Record<string, string> = rateLimitHeaders(lastModified);
+        const link = buildLinkHeader(url, page, perPage, all.length);
+        if (link) {
+          headers.link = link;
+        }
+        return HttpResponse.json(all.slice((page - 1) * perPage, page * perPage), { headers });
+      })
+    ),
+
+    http.get(
+      '/notifications',
+      guarded(({ request }, { account }) => {
+        const { inbox, version, lastModified } = state.accounts[account];
+        const url = new URL(request.url);
+        const showAll = url.searchParams.get('all') === 'true';
+        const perPage = Math.min(parsePositiveInt(url.searchParams.get('per_page'), NOTIFICATIONS_MAX_PER_PAGE), NOTIFICATIONS_MAX_PER_PAGE);
+        const page = parsePositiveInt(url.searchParams.get('page'), 1);
+        const etag = strongEtag(version, url);
+        const headers: Record<string, string> = {
+          etag,
+          'last-modified': lastModified.toUTCString(),
+          'x-poll-interval': String(state.pollInterval),
+          ...rateLimitHeaders(lastModified),
+        };
+        if (matchesEtag(request.headers.get('if-none-match'), etag)) {
+          return new Response(null, { status: 304, headers });
+        }
+        const visible =
+          state.scenario === 'empty'
+            ? []
+            : inbox.threads
+                .map((thread) => thread.notification)
+                .filter((notification) => !done.has(notification) && (showAll || notification.unread))
+                .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+        const link = buildLinkHeader(url, page, perPage, visible.length);
+        if (link) {
+          headers.link = link;
+        }
+        return HttpResponse.json(visible.slice((page - 1) * perPage, page * perPage), { headers });
+      })
+    ),
+
+    http.patch(
+      '/notifications/threads/:id',
+      guarded(
+        ({ params }, { account }) => {
+          const notification = findNotification(account, String(params.id));
+          if (!notification) {
+            return notFound();
+          }
+          notification.unread = false;
+          state.touch(account);
+          const { lastModified } = state.accounts[account];
+          notification.last_read_at = lastModified.toISOString();
+          return new Response(null, { status: 205, headers: rateLimitHeaders(lastModified) });
+        },
+        { threadWrite: true }
+      )
+    ),
+
+    http.delete(
+      '/notifications/threads/:id',
+      guarded(
+        ({ params }, { account }) => {
+          const notification = findNotification(account, String(params.id));
+          if (!notification) {
+            return notFound();
+          }
+          done.add(notification);
+          state.touch(account);
+          return new Response(null, { status: 204, headers: rateLimitHeaders(state.accounts[account].lastModified) });
+        },
+        { threadWrite: true }
+      )
+    ),
+
+    http.put(
+      '/notifications/threads/:id/subscription',
+      guarded(
+        async ({ request, params }, { account }) => {
+          const notification = findNotification(account, String(params.id));
+          if (!notification) {
+            return notFound();
+          }
+          const body: unknown = await request.json().catch(() => ({}));
+          const ignored = typeof body === 'object' && body !== null && 'ignored' in body && body.ignored === true;
+          state.touch(account);
+          const { lastModified } = state.accounts[account];
+          const base = `https://api.github.com/notifications/threads/${notification.id}`;
+          return HttpResponse.json(
+            {
+              subscribed: !ignored,
+              ignored,
+              reason: null,
+              created_at: lastModified.toISOString(),
+              url: `${base}/subscription`,
+              thread_url: base,
+            },
+            { headers: rateLimitHeaders(lastModified) }
+          );
+        },
+        { threadWrite: true }
+      )
+    ),
+
+    http.get(
+      '/repos/:owner/:repo/releases/:id',
+      guarded(({ params }, { account }) => {
+        const { inbox, lastModified } = state.accounts[account];
+        const fullName = `${String(params.owner)}/${String(params.repo)}`;
+        const id = Number(params.id);
+        for (const thread of inbox.threads) {
+          const { conversation, notification } = thread;
+          if (conversation.kind === 'release' && conversation.id === id && notification.repository.full_name === fullName) {
+            return HttpResponse.json(
+              {
+                id: conversation.id,
+                name: conversation.name,
+                tag_name: conversation.tagName,
+                html_url: conversation.htmlUrl,
+                body_html: conversation.bodyHtml,
+                author: { login: conversation.author.login, avatar_url: conversation.author.avatarUrl },
+                published_at: conversation.publishedAt,
+                draft: conversation.draft,
+                prerelease: conversation.prerelease,
+              },
+              { headers: rateLimitHeaders(lastModified) }
+            );
+          }
+        }
+        return notFound();
+      })
+    ),
+  ];
+}

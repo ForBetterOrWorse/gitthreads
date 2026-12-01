@@ -1,0 +1,1598 @@
+use std::sync::Mutex;
+
+use chrono::{DateTime, Duration, Utc};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use super::limits::{RequestError, classify, explicit_resume_at, fallback_resume_at};
+use super::{GitHubClient, body_message, read_response};
+use crate::classify::attention::is_after;
+use crate::classify::{ActivityEvent, ActivityFacts};
+use crate::dto::{CloseReason, SubjectState};
+
+const ISSUE_ACTIVITY_FIELDS: &str = include_str!("queries/IssueActivityFields.graphql");
+const DISCUSSION_ACTIVITY_FIELDS: &str = include_str!("queries/DiscussionActivityFields.graphql");
+const ISSUE_STATE_FIELDS: &str = include_str!("queries/IssueStateFields.graphql");
+const DISCUSSION_STATE_FIELDS: &str = include_str!("queries/DiscussionStateFields.graphql");
+const FIND_DISCUSSION: &str = include_str!("queries/FindDiscussion.graphql");
+pub const ISSUE_CONVERSATION: &str = include_str!("queries/IssueConversation.graphql");
+pub const PULL_REQUEST_CONVERSATION: &str = include_str!("queries/PullRequestConversation.graphql");
+pub const DISCUSSION_CONVERSATION: &str = include_str!("queries/DiscussionConversation.graphql");
+pub const COMMIT_CONVERSATION: &str = include_str!("queries/CommitConversation.graphql");
+pub const DELETE_REF: &str = include_str!("queries/DeleteRef.graphql");
+
+/// GitHub resets the GraphQL budget hourly, so an observation older than this no longer applies.
+const BUDGET_WINDOW_MINUTES: i64 = 60;
+
+/// The last `rateLimit.remaining` a GraphQL response reported.
+#[derive(Debug, Default)]
+pub struct GraphqlBudget {
+    observed: Mutex<Option<(i64, DateTime<Utc>)>>,
+}
+
+impl GraphqlBudget {
+    pub fn record(&self, remaining: i64) {
+        *self
+            .observed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((remaining, Utc::now()));
+    }
+
+    pub fn remaining(&self) -> Option<i64> {
+        let observed = *self
+            .observed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        observed
+            .filter(|(_, at)| Utc::now() - *at < Duration::minutes(BUDGET_WINDOW_MINUTES))
+            .map(|(remaining, _)| remaining)
+    }
+}
+
+#[derive(Deserialize)]
+struct Envelope {
+    data: Option<Value>,
+    errors: Option<Vec<GraphQlError>>,
+}
+
+#[derive(Deserialize)]
+struct GraphQlError {
+    message: String,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    /// Response keys from the root to the failed field. List indices are numbers.
+    path: Option<Vec<Value>>,
+}
+
+impl GraphQlError {
+    fn root_key(&self) -> Option<&str> {
+        self.path.as_ref()?.first()?.as_str()
+    }
+}
+
+/// A GraphQL response that passed the transport, status, and rate-limit checks.
+struct GraphQlResponse {
+    data: Option<Value>,
+    errors: Vec<GraphQlError>,
+}
+
+fn unexpected_body() -> RequestError {
+    RequestError::Http {
+        status: 200,
+        message: "unexpected response body".to_owned(),
+    }
+}
+
+/// Maps a non-empty list of errors that are not `RATE_LIMITED`.
+fn map_errors(errors: Vec<GraphQlError>) -> RequestError {
+    if let Some(error) = errors
+        .iter()
+        .find(|error| error.kind.as_deref() == Some("FORBIDDEN"))
+    {
+        return RequestError::Forbidden(error.message.clone());
+    }
+    if errors
+        .iter()
+        .all(|error| error.kind.as_deref() == Some("NOT_FOUND"))
+    {
+        return RequestError::NotFound;
+    }
+    RequestError::GraphQl(errors.into_iter().map(|error| error.message).collect())
+}
+
+/// Whether a batched thread is an issue or pull request, or a discussion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivityKind {
+    IssueOrPullRequest,
+    Discussion,
+}
+
+impl ActivityKind {
+    const ALL: [Self; 2] = [Self::IssueOrPullRequest, Self::Discussion];
+
+    fn field(self) -> &'static str {
+        match self {
+            Self::IssueOrPullRequest => "issueOrPullRequest",
+            Self::Discussion => "discussion",
+        }
+    }
+
+    fn fragment_name(self, shape: Shape) -> &'static str {
+        match (shape, self) {
+            (Shape::Activity, Self::IssueOrPullRequest) => "IssueActivityFields",
+            (Shape::Activity, Self::Discussion) => "DiscussionActivityFields",
+            (Shape::State, Self::IssueOrPullRequest) => "IssueStateFields",
+            (Shape::State, Self::Discussion) => "DiscussionStateFields",
+        }
+    }
+
+    fn fragment(self, shape: Shape) -> &'static str {
+        match (shape, self) {
+            (Shape::Activity, Self::IssueOrPullRequest) => ISSUE_ACTIVITY_FIELDS,
+            (Shape::Activity, Self::Discussion) => DISCUSSION_ACTIVITY_FIELDS,
+            (Shape::State, Self::IssueOrPullRequest) => ISSUE_STATE_FIELDS,
+            (Shape::State, Self::Discussion) => DISCUSSION_STATE_FIELDS,
+        }
+    }
+}
+
+/// What a batch reads from each thread: the timeline too, or authorship and state only.
+#[derive(Debug, Clone, Copy)]
+enum Shape {
+    Activity,
+    State,
+}
+
+/// One thread of an activity batch.
+#[derive(Debug, Clone, Copy)]
+pub struct ActivityItem<'a> {
+    pub owner: &'a str,
+    pub name: &'a str,
+    pub number: i64,
+    pub kind: ActivityKind,
+}
+
+fn alias(index: usize) -> String {
+    format!("t{index}")
+}
+
+/// The `ActivityBatch` query and its variables.
+fn activity_batch_query(items: &[ActivityItem<'_>]) -> (String, Value) {
+    batch_query("ActivityBatch", Shape::Activity, items)
+}
+
+/// The `StateBatch` query and its variables.
+fn state_batch_query(items: &[ActivityItem<'_>]) -> (String, Value) {
+    batch_query("StateBatch", Shape::State, items)
+}
+
+/// A batch query and its variables: one aliased `repository` field per item, then the fragments the
+/// items use. Owner, name, and number travel only as variables.
+fn batch_query(operation: &str, shape: Shape, items: &[ActivityItem<'_>]) -> (String, Value) {
+    assert!(!items.is_empty(), "a batch needs at least one item");
+    let mut params = Vec::with_capacity(items.len());
+    let mut fields = String::new();
+    let mut variables = serde_json::Map::new();
+    for (index, item) in items.iter().enumerate() {
+        params.push(format!(
+            "$o{index}: String!, $n{index}: String!, $k{index}: Int!"
+        ));
+        fields.push_str(&format!(
+            "  {alias}: repository(owner: $o{index}, name: $n{index}) {{ {field}(number: $k{index}) {{ ...{fragment} }} }}\n",
+            alias = alias(index),
+            field = item.kind.field(),
+            fragment = item.kind.fragment_name(shape),
+        ));
+        variables.insert(format!("o{index}"), json!(item.owner));
+        variables.insert(format!("n{index}"), json!(item.name));
+        variables.insert(format!("k{index}"), json!(item.number));
+    }
+    let mut query = format!(
+        "query {operation}({}) {{\n  rateLimit {{ cost remaining }}\n{fields}}}\n",
+        params.join(", ")
+    );
+    for kind in ActivityKind::ALL {
+        if items.iter().any(|item| item.kind == kind) {
+            query.push('\n');
+            query.push_str(kind.fragment(shape));
+        }
+    }
+    (query, Value::Object(variables))
+}
+
+/// The node of one alias's value, read as the repository `R` holds it. A null repository or node is
+/// `NotFound`.
+fn read_alias<R: DeserializeOwned, N>(
+    value: Value,
+    node: impl FnOnce(R) -> Option<N>,
+) -> Result<N, RequestError> {
+    serde_json::from_value::<Option<R>>(value)
+        .map_err(|_| unexpected_body())?
+        .and_then(node)
+        .ok_or(RequestError::NotFound)
+}
+
+/// The facts of one alias's value of an `ActivityBatch` answer.
+fn alias_facts(kind: ActivityKind, value: Value) -> Result<ActivityFacts, RequestError> {
+    match kind {
+        ActivityKind::IssueOrPullRequest => read_alias(value, |repository: IssueRepository| {
+            repository.issue_or_pull_request
+        })
+        .map(IssueOrPullRequest::into_facts),
+        ActivityKind::Discussion => read_alias(value, |repository: DiscussionRepository| {
+            repository.discussion
+        })
+        .map(DiscussionNode::into_facts),
+    }
+}
+
+/// The state facts of one alias's value of a `StateBatch` answer.
+fn alias_state(kind: ActivityKind, value: Value) -> Result<StateFacts, RequestError> {
+    match kind {
+        ActivityKind::IssueOrPullRequest => {
+            read_alias(value, |repository: IssueStateRepository| {
+                repository.issue_or_pull_request
+            })
+            .map(IssueState::into_facts)
+        }
+        ActivityKind::Discussion => read_alias(value, |repository: DiscussionStateRepository| {
+            repository.discussion
+        })
+        .map(|discussion| StateFacts {
+            is_author: discussion.viewer_did_author,
+            state: None,
+            close_reason: None,
+            is_draft: false,
+        }),
+    }
+}
+
+/// Splits a batch response into one result per item, converting each alias's value with `convert`.
+/// Errors under an alias belong to that item. Errors under no alias end the whole batch only when
+/// `data` is null.
+fn split_batch<T>(
+    items: &[ActivityItem<'_>],
+    response: GraphQlResponse,
+    convert: fn(ActivityKind, Value) -> Result<T, RequestError>,
+) -> Result<Vec<Result<T, RequestError>>, RequestError> {
+    let aliases: Vec<String> = (0..items.len()).map(alias).collect();
+    let (scoped, unscoped): (Vec<GraphQlError>, Vec<GraphQlError>) =
+        response.errors.into_iter().partition(|error| {
+            error
+                .root_key()
+                .is_some_and(|key| aliases.iter().any(|alias| alias == key))
+        });
+    let mut data = match response.data {
+        Some(Value::Object(data)) => data,
+        Some(Value::Null) | None => {
+            if !unscoped.is_empty() {
+                return Err(map_errors(unscoped));
+            }
+            if scoped.is_empty() {
+                return Err(unexpected_body());
+            }
+            serde_json::Map::new()
+        }
+        Some(_) => return Err(unexpected_body()),
+    };
+    let mut scoped: Vec<Option<GraphQlError>> = scoped.into_iter().map(Some).collect();
+    Ok(items
+        .iter()
+        .zip(&aliases)
+        .map(|(item, alias)| {
+            let errors: Vec<GraphQlError> = scoped
+                .iter_mut()
+                .filter(|error| error.as_ref().and_then(GraphQlError::root_key) == Some(alias))
+                .filter_map(Option::take)
+                .collect();
+            if !errors.is_empty() {
+                return Err(map_errors(errors));
+            }
+            let value = data.remove(alias).ok_or_else(unexpected_body)?;
+            convert(item.kind, value)
+        })
+        .collect())
+}
+
+impl GitHubClient {
+    /// Sends one GraphQL request and returns its envelope. Transport, HTTP status, an unreadable
+    /// envelope, and `RATE_LIMITED` errors fail here; other GraphQL errors are left to the caller.
+    async fn send_graphql(
+        &self,
+        operation: &str,
+        query: &str,
+        variables: Value,
+        token: &str,
+    ) -> Result<GraphQlResponse, RequestError> {
+        let url = self.graphql_url.clone();
+        let request = self
+            .authorize(self.http.post(url.clone()), &url, token)?
+            .json(&json!({
+                "query": query,
+                "operationName": operation,
+                "variables": variables,
+            }));
+
+        let raw = read_response(request, Some(operation)).await?;
+        let now = Utc::now();
+        let message = body_message(&raw.body);
+        if let Some(error) = classify(raw.status, &raw.headers, now, &message) {
+            return Err(error);
+        }
+        if raw.status != 200 {
+            return Err(RequestError::Http {
+                status: raw.status,
+                message: "unexpected response".to_owned(),
+            });
+        }
+
+        let envelope: Envelope = serde_json::from_str(&raw.body).map_err(|_| unexpected_body())?;
+        if let Some(remaining) = envelope
+            .data
+            .as_ref()
+            .and_then(|data| data.pointer("/rateLimit/remaining"))
+            .and_then(Value::as_i64)
+        {
+            self.budget.record(remaining);
+        }
+        let errors = envelope.errors.unwrap_or_default();
+        if errors
+            .iter()
+            .any(|error| error.kind.as_deref() == Some("RATE_LIMITED"))
+        {
+            let resume_at =
+                explicit_resume_at(&raw.headers, now).unwrap_or_else(|| fallback_resume_at(now));
+            return Err(RequestError::RateLimited { resume_at });
+        }
+        Ok(GraphQlResponse {
+            data: envelope.data,
+            errors,
+        })
+    }
+
+    pub async fn graphql<T: DeserializeOwned>(
+        &self,
+        operation: &'static str,
+        query: &'static str,
+        variables: Value,
+        token: &str,
+    ) -> Result<T, RequestError> {
+        let response = self
+            .send_graphql(operation, query, variables, token)
+            .await?;
+        if !response.errors.is_empty() {
+            return Err(map_errors(response.errors));
+        }
+        let data = response.data.ok_or_else(unexpected_body)?;
+        serde_json::from_value(data).map_err(|_| unexpected_body())
+    }
+
+    /// The last GraphQL `rateLimit.remaining` seen, or `None` when none was seen in the past hour.
+    pub fn graphql_remaining(&self) -> Option<i64> {
+        self.budget.remaining()
+    }
+
+    /// Reads authorship, state, and the latest timeline events of every item in one query. The outer
+    /// error fails the whole batch; otherwise each item gets its own result, in order.
+    pub async fn activity_batch(
+        &self,
+        token: &str,
+        items: &[ActivityItem<'_>],
+    ) -> Result<Vec<Result<ActivityFacts, RequestError>>, RequestError> {
+        let (query, variables) = activity_batch_query(items);
+        let response = self
+            .send_graphql("ActivityBatch", &query, variables, token)
+            .await?;
+        split_batch(items, response, alias_facts)
+    }
+
+    /// Reads authorship and state of every item in one query, with no timeline. Errors split as in
+    /// `activity_batch`.
+    pub async fn state_batch(
+        &self,
+        token: &str,
+        items: &[ActivityItem<'_>],
+    ) -> Result<Vec<Result<StateFacts, RequestError>>, RequestError> {
+        let (query, variables) = state_batch_query(items);
+        let response = self
+            .send_graphql("StateBatch", &query, variables, token)
+            .await?;
+        split_batch(items, response, alias_state)
+    }
+}
+
+/// The authorship and state of one thread, without its timeline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateFacts {
+    pub is_author: bool,
+    pub state: Option<SubjectState>,
+    pub close_reason: Option<CloseReason>,
+    /// True only while the state is open.
+    pub is_draft: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct IssueStateRepository {
+    #[serde(rename = "issueOrPullRequest")]
+    issue_or_pull_request: Option<IssueState>,
+}
+
+#[derive(Debug, Deserialize)]
+struct IssueState {
+    #[serde(rename = "viewerDidAuthor")]
+    viewer_did_author: bool,
+    state: String,
+    /// Only a pull request has it.
+    #[serde(rename = "isDraft", default)]
+    is_draft: bool,
+    #[serde(rename = "stateReason")]
+    state_reason: Option<String>,
+}
+
+impl IssueState {
+    fn into_facts(self) -> StateFacts {
+        let (state, close_reason, is_draft) =
+            issue_state(&self.state, self.state_reason.as_deref(), self.is_draft);
+        StateFacts {
+            is_author: self.viewer_did_author,
+            state,
+            close_reason,
+            is_draft,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct DiscussionStateRepository {
+    discussion: Option<DiscussionState>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DiscussionState {
+    #[serde(rename = "viewerDidAuthor")]
+    viewer_did_author: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Nodes<T> {
+    nodes: Option<Vec<Option<T>>>,
+    #[serde(rename = "pageInfo")]
+    page_info: Option<PageInfo>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PageInfo {
+    #[serde(rename = "hasPreviousPage")]
+    has_previous_page: bool,
+}
+
+impl<T> Nodes<T> {
+    fn into_items(self) -> Vec<T> {
+        self.nodes.into_iter().flatten().flatten().collect()
+    }
+}
+
+fn items<T>(nodes: Option<Nodes<T>>) -> Vec<T> {
+    nodes.map(Nodes::into_items).unwrap_or_default()
+}
+
+/// The items of a `last: N` connection, plus the `created_at` of its oldest item when GitHub has
+/// older items that were not fetched.
+fn items_with_window_start<T>(
+    nodes: Option<Nodes<T>>,
+    created_at: impl Fn(&T) -> &str,
+) -> (Vec<T>, Option<String>) {
+    let truncated = nodes
+        .as_ref()
+        .and_then(|nodes| nodes.page_info.as_ref())
+        .is_some_and(|page_info| page_info.has_previous_page);
+    let items = items(nodes);
+    let window_start = if truncated {
+        items
+            .iter()
+            .map(&created_at)
+            .reduce(|oldest, candidate| {
+                if is_after(oldest, candidate) {
+                    candidate
+                } else {
+                    oldest
+                }
+            })
+            .map(str::to_owned)
+    } else {
+        None
+    };
+    (items, window_start)
+}
+
+#[derive(Debug, Deserialize)]
+struct BodyNode {
+    id: String,
+    body: String,
+    #[serde(rename = "createdAt")]
+    created_at: String,
+    url: Option<String>,
+}
+
+impl BodyNode {
+    fn into_event(self) -> ActivityEvent {
+        ActivityEvent::Comment {
+            id: self.id,
+            body: self.body,
+            created_at: self.created_at,
+            url: self.url,
+        }
+    }
+}
+
+/// A `User` carries `login`; a team, bot, or other actor does not.
+#[derive(Debug, Deserialize)]
+struct Actor {
+    login: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TimelineNode {
+    #[serde(rename = "__typename")]
+    typename: String,
+    id: String,
+    body: Option<String>,
+    #[serde(rename = "createdAt")]
+    created_at: String,
+    url: Option<String>,
+    comments: Option<Nodes<BodyNode>>,
+    #[serde(rename = "requestedReviewer")]
+    requested_reviewer: Option<Actor>,
+    assignee: Option<Actor>,
+}
+
+impl TimelineNode {
+    /// A review gives its body as a comment when it has one, else a `Review` that anchors its URL,
+    /// then each of its comments.
+    fn into_events(self) -> Vec<ActivityEvent> {
+        match self.typename.as_str() {
+            "ReviewRequestedEvent" => vec![ActivityEvent::ReviewRequested {
+                id: self.id,
+                user_login: self.requested_reviewer.and_then(|actor| actor.login),
+                created_at: self.created_at,
+            }],
+            "AssignedEvent" => vec![ActivityEvent::Assigned {
+                id: self.id,
+                user_login: self.assignee.and_then(|actor| actor.login),
+                created_at: self.created_at,
+            }],
+            _ => {
+                let head = match self.body.filter(|body| !body.is_empty()) {
+                    Some(body) => Some(ActivityEvent::Comment {
+                        id: self.id,
+                        body,
+                        created_at: self.created_at,
+                        url: self.url,
+                    }),
+                    None if self.typename == "PullRequestReview" => Some(ActivityEvent::Review {
+                        id: self.id,
+                        url: self.url,
+                        created_at: self.created_at,
+                    }),
+                    None => None,
+                };
+                head.into_iter()
+                    .chain(items(self.comments).into_iter().map(BodyNode::into_event))
+                    .collect()
+            }
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct IssueRepository {
+    #[serde(rename = "issueOrPullRequest")]
+    issue_or_pull_request: Option<IssueOrPullRequest>,
+}
+
+#[derive(Debug, Deserialize)]
+struct IssueOrPullRequest {
+    #[serde(rename = "viewerDidAuthor")]
+    viewer_did_author: bool,
+    state: String,
+    /// Only a pull request has it.
+    #[serde(rename = "isDraft", default)]
+    is_draft: bool,
+    #[serde(rename = "stateReason")]
+    state_reason: Option<String>,
+    body: String,
+    #[serde(rename = "createdAt")]
+    created_at: String,
+    #[serde(rename = "timelineItems")]
+    timeline_items: Option<Nodes<TimelineNode>>,
+}
+
+/// The event id of the opening post, the same id the conversation gives it.
+const OPENING_POST_ID: &str = "post";
+
+fn subject_state(state: &str) -> Option<SubjectState> {
+    match state {
+        "OPEN" => Some(SubjectState::Open),
+        "CLOSED" => Some(SubjectState::Closed),
+        "MERGED" => Some(SubjectState::Merged),
+        _ => None,
+    }
+}
+
+pub(crate) fn close_reason(state_reason: Option<&str>) -> Option<CloseReason> {
+    match state_reason? {
+        "COMPLETED" => Some(CloseReason::Completed),
+        "NOT_PLANNED" => Some(CloseReason::NotPlanned),
+        "DUPLICATE" => Some(CloseReason::Duplicate),
+        _ => None,
+    }
+}
+
+fn is_later(candidate: &str, baseline: &str) -> bool {
+    match (
+        DateTime::parse_from_rfc3339(candidate),
+        DateTime::parse_from_rfc3339(baseline),
+    ) {
+        (Ok(candidate), Ok(baseline)) => candidate >= baseline,
+        _ => candidate >= baseline,
+    }
+}
+
+/// The body of the newest comment event, by `createdAt`.
+fn newest_comment_body(events: &[ActivityEvent]) -> Option<String> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ActivityEvent::Comment {
+                body, created_at, ..
+            } => Some((body, created_at)),
+            _ => None,
+        })
+        .reduce(|newest, candidate| {
+            if is_later(candidate.1, newest.1) {
+                candidate
+            } else {
+                newest
+            }
+        })
+        .map(|(body, _)| body.clone())
+}
+
+fn facts(
+    is_author: bool,
+    state: Option<SubjectState>,
+    is_draft: bool,
+    close_reason: Option<CloseReason>,
+    opening_post: ActivityEvent,
+    later: Vec<ActivityEvent>,
+    window_start: Option<String>,
+) -> ActivityFacts {
+    let events: Vec<ActivityEvent> = std::iter::once(opening_post).chain(later).collect();
+    ActivityFacts {
+        is_author,
+        state,
+        is_draft,
+        close_reason,
+        latest_comment_body: newest_comment_body(&events),
+        events,
+        window_start,
+    }
+}
+
+/// The state, close reason, and draft flag of an issue or pull request. Only a closed subject has a
+/// close reason, and GitHub keeps `isDraft` on a closed draft, which is no longer waiting for review.
+fn issue_state(
+    state: &str,
+    state_reason: Option<&str>,
+    is_draft: bool,
+) -> (Option<SubjectState>, Option<CloseReason>, bool) {
+    let state = subject_state(state);
+    let close_reason = (state == Some(SubjectState::Closed))
+        .then(|| close_reason(state_reason))
+        .flatten();
+    (
+        state,
+        close_reason,
+        is_draft && state == Some(SubjectState::Open),
+    )
+}
+
+impl IssueOrPullRequest {
+    fn into_facts(self) -> ActivityFacts {
+        let subject = self;
+        let (state, close_reason, is_draft) = issue_state(
+            &subject.state,
+            subject.state_reason.as_deref(),
+            subject.is_draft,
+        );
+        let (timeline, window_start) =
+            items_with_window_start(subject.timeline_items, |node| &node.created_at);
+        let later = timeline
+            .into_iter()
+            .flat_map(TimelineNode::into_events)
+            .collect();
+        let opening_post = ActivityEvent::Comment {
+            id: OPENING_POST_ID.to_owned(),
+            body: subject.body,
+            created_at: subject.created_at,
+            url: None,
+        };
+        facts(
+            subject.viewer_did_author,
+            state,
+            is_draft,
+            close_reason,
+            opening_post,
+            later,
+            window_start,
+        )
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct DiscussionRepository {
+    discussion: Option<DiscussionNode>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DiscussionNode {
+    #[serde(rename = "viewerDidAuthor")]
+    viewer_did_author: bool,
+    body: String,
+    #[serde(rename = "createdAt")]
+    created_at: String,
+    comments: Option<Nodes<DiscussionComment>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DiscussionComment {
+    id: String,
+    body: String,
+    #[serde(rename = "createdAt")]
+    created_at: String,
+    url: Option<String>,
+    replies: Option<Nodes<BodyNode>>,
+}
+
+impl DiscussionNode {
+    fn into_facts(self) -> ActivityFacts {
+        let discussion = self;
+        let (comments, window_start) =
+            items_with_window_start(discussion.comments, |comment| &comment.created_at);
+        let later = comments
+            .into_iter()
+            .flat_map(|comment| {
+                let replies = items(comment.replies);
+                std::iter::once(ActivityEvent::Comment {
+                    id: comment.id,
+                    body: comment.body,
+                    created_at: comment.created_at,
+                    url: comment.url,
+                })
+                .chain(replies.into_iter().map(BodyNode::into_event))
+            })
+            .collect();
+        let opening_post = ActivityEvent::Comment {
+            id: OPENING_POST_ID.to_owned(),
+            body: discussion.body,
+            created_at: discussion.created_at,
+            url: None,
+        };
+        facts(
+            discussion.viewer_did_author,
+            None,
+            false,
+            None,
+            opening_post,
+            later,
+            window_start,
+        )
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct FindDiscussionData {
+    search: Option<Nodes<FoundDiscussion>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FoundDiscussion {
+    number: Option<i64>,
+    title: Option<String>,
+    #[serde(rename = "updatedAt")]
+    updated_at: Option<String>,
+}
+
+fn search_query(owner: &str, name: &str, title: &str) -> String {
+    let escaped = title.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("repo:{owner}/{name} in:title \"{escaped}\"")
+}
+
+fn distance_secs(a: &str, b: &str) -> i64 {
+    match (
+        DateTime::parse_from_rfc3339(a),
+        DateTime::parse_from_rfc3339(b),
+    ) {
+        (Ok(a), Ok(b)) => (a - b).num_seconds().abs(),
+        _ => i64::MAX,
+    }
+}
+
+/// The number of the discussion whose title matches exactly, preferring the one updated closest to
+/// `updated_at`. Costs one GraphQL point.
+pub async fn find_discussion_number(
+    client: &GitHubClient,
+    token: &str,
+    owner: &str,
+    name: &str,
+    title: &str,
+    updated_at: &str,
+) -> Result<Option<i64>, RequestError> {
+    let data: FindDiscussionData = client
+        .graphql(
+            "FindDiscussion",
+            FIND_DISCUSSION,
+            json!({"query": search_query(owner, name, title)}),
+            token,
+        )
+        .await?;
+    Ok(data
+        .search
+        .map(Nodes::into_items)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|found| found.title.as_deref() == Some(title))
+        .filter_map(|found| {
+            let number = found.number?;
+            let distance = found
+                .updated_at
+                .as_deref()
+                .map_or(i64::MAX, |found_at| distance_secs(found_at, updated_at));
+            Some((distance, number))
+        })
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, number)| number))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::github::test_support::mock_client;
+    use wiremock::matchers::{body_partial_json, header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[derive(Deserialize, Debug, PartialEq)]
+    struct Viewer {
+        viewer: Login,
+    }
+
+    #[derive(Deserialize, Debug, PartialEq)]
+    struct Login {
+        login: String,
+    }
+
+    const QUERY: &str = "query Viewer { viewer { login } }";
+
+    #[tokio::test]
+    async fn should_post_the_operation_and_return_typed_data() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(header("authorization", "Bearer ghp_mock"))
+            .and(header("x-github-api-version", "2026-03-10"))
+            .and(header("user-agent", "GitThreads"))
+            .and(body_partial_json(json!({
+                "operationName": "Viewer",
+                "query": QUERY,
+                "variables": {"a": 1},
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"viewer": {"login": "mockuser"}}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = mock_client(&server.uri());
+        let viewer: Viewer = client
+            .graphql("Viewer", QUERY, json!({"a": 1}), "ghp_mock")
+            .await
+            .unwrap();
+        assert_eq!(viewer.viewer.login, "mockuser");
+    }
+
+    #[tokio::test]
+    async fn should_map_an_errors_array_to_graphql() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": null,
+                "errors": [{"message": "Field 'x' missing"}, {"message": "Second", "type": "NOT_FOUND"}]
+            })))
+            .mount(&server)
+            .await;
+        let client = mock_client(&server.uri());
+        let error = client
+            .graphql::<Viewer>("Viewer", QUERY, json!({}), "ghp_mock")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            RequestError::GraphQl(vec!["Field 'x' missing".to_owned(), "Second".to_owned()])
+        );
+    }
+
+    #[tokio::test]
+    async fn should_map_typed_graphql_errors_to_forbidden_and_not_found() {
+        for (kind, expected) in [
+            ("FORBIDDEN", RequestError::Forbidden("No access".to_owned())),
+            ("NOT_FOUND", RequestError::NotFound),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": null,
+                    "errors": [{"message": "No access", "type": kind}]
+                })))
+                .mount(&server)
+                .await;
+            let client = mock_client(&server.uri());
+            let error = client
+                .graphql::<Viewer>("Viewer", QUERY, json!({}), "ghp_mock")
+                .await
+                .unwrap_err();
+            assert_eq!(error, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn should_map_a_rate_limited_error_type_to_rate_limited() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]
+            })))
+            .mount(&server)
+            .await;
+        let client = mock_client(&server.uri());
+        let error = client
+            .graphql::<Viewer>("Viewer", QUERY, json!({}), "ghp_mock")
+            .await
+            .unwrap_err();
+        assert!(matches!(error, RequestError::RateLimited { .. }));
+    }
+
+    fn compact(query: &str) -> String {
+        query.split_whitespace().collect()
+    }
+
+    fn item(owner: &'static str, number: i64, kind: ActivityKind) -> ActivityItem<'static> {
+        ActivityItem {
+            owner,
+            name: "r",
+            number,
+            kind,
+        }
+    }
+
+    #[test]
+    fn should_build_one_alias_per_item_with_variables_and_only_the_used_fragments() {
+        let (query, variables) = activity_batch_query(&[
+            item("o", 7, ActivityKind::IssueOrPullRequest),
+            item("x\") { evil }", 9, ActivityKind::Discussion),
+            item("o", 8, ActivityKind::IssueOrPullRequest),
+        ]);
+
+        let compacted = compact(&query);
+        assert!(query.starts_with(
+            "query ActivityBatch($o0: String!, $n0: String!, $k0: Int!, $o1: String!, $n1: String!, $k1: Int!, $o2: String!, $n2: String!, $k2: Int!) {"
+        ));
+        assert!(compacted.contains("rateLimit{costremaining}"));
+        assert!(compacted.contains(
+            "t0:repository(owner:$o0,name:$n0){issueOrPullRequest(number:$k0){...IssueActivityFields}}"
+        ));
+        assert!(compacted.contains(
+            "t1:repository(owner:$o1,name:$n1){discussion(number:$k1){...DiscussionActivityFields}}"
+        ));
+        assert!(compacted.contains(
+            "t2:repository(owner:$o2,name:$n2){issueOrPullRequest(number:$k2){...IssueActivityFields}}"
+        ));
+        assert_eq!(
+            query
+                .matches("fragment IssueActivityFields on IssueOrPullRequest")
+                .count(),
+            1
+        );
+        assert_eq!(
+            query
+                .matches("fragment DiscussionActivityFields on Discussion")
+                .count(),
+            1
+        );
+        assert!(!query.contains("evil"));
+        assert_eq!(
+            variables,
+            json!({
+                "o0": "o", "n0": "r", "k0": 7,
+                "o1": "x\") { evil }", "n1": "r", "k1": 9,
+                "o2": "o", "n2": "r", "k2": 8,
+            })
+        );
+    }
+
+    #[test]
+    fn should_leave_out_the_fragment_of_a_kind_the_batch_does_not_use() {
+        let (issues, _) = activity_batch_query(&[item("o", 1, ActivityKind::IssueOrPullRequest)]);
+        let (discussions, _) = activity_batch_query(&[item("o", 1, ActivityKind::Discussion)]);
+
+        assert!(issues.contains("fragment IssueActivityFields"));
+        assert!(!issues.contains("DiscussionActivityFields"));
+        assert!(discussions.contains("fragment DiscussionActivityFields"));
+        assert!(!discussions.contains("IssueActivityFields"));
+    }
+
+    #[test]
+    fn should_keep_the_fragment_selections_and_windows() {
+        let issue = compact(ISSUE_ACTIVITY_FIELDS);
+        assert!(issue.starts_with("fragmentIssueActivityFieldsonIssueOrPullRequest{__typename"));
+        for needle in [
+            "...onIssue{viewerDidAuthorstatestateReasonbodycreatedAttimelineItems(last:25,itemTypes:[ISSUE_COMMENT,ASSIGNED_EVENT]){pageInfo{hasPreviousPage}",
+            "...onPullRequest{viewerDidAuthorstateisDraftbodycreatedAttimelineItems(last:25,itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,REVIEW_REQUESTED_EVENT,ASSIGNED_EVENT]){pageInfo{hasPreviousPage}",
+            "...onIssueComment{idbodycreatedAturl}",
+            "...onPullRequestReview{idbodycreatedAturlcomments(last:10){nodes{idbodycreatedAturl}}}",
+            "...onReviewRequestedEvent{idcreatedAtrequestedReviewer{__typename...onUser{login}...onTeam{slug}}}",
+            "...onAssignedEvent{idcreatedAtassignee{__typename...onUser{login}}}",
+        ] {
+            assert!(issue.contains(needle), "{needle}");
+        }
+        assert_eq!(
+            compact(DISCUSSION_ACTIVITY_FIELDS),
+            "fragmentDiscussionActivityFieldsonDiscussion{viewerDidAuthorbodycreatedAtcomments(last:10){pageInfo{hasPreviousPage}nodes{idbodycreatedAturlreplies(last:10){nodes{idbodycreatedAturl}}}}}"
+        );
+    }
+
+    fn open_issue(body: &str) -> Value {
+        json!({"issueOrPullRequest": {
+            "__typename": "Issue", "viewerDidAuthor": false, "state": "OPEN", "stateReason": null,
+            "body": body, "createdAt": "2026-11-01T00:00:00Z", "timelineItems": {"nodes": []}
+        }})
+    }
+
+    async fn batch_with(
+        response: Value,
+        items: &[ActivityItem<'_>],
+    ) -> Result<Vec<Result<ActivityFacts, RequestError>>, RequestError> {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "ActivityBatch"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .expect(1)
+            .mount(&server)
+            .await;
+        mock_client(&server.uri())
+            .activity_batch("ghp_mock", items)
+            .await
+    }
+
+    #[tokio::test]
+    async fn should_give_each_alias_its_own_result_in_order() {
+        let issue = |number| item("o", number, ActivityKind::IssueOrPullRequest);
+        let items = [
+            issue(1),
+            issue(2),
+            issue(3),
+            item("o", 4, ActivityKind::Discussion),
+            issue(5),
+            issue(6),
+            issue(7),
+        ];
+        let results = batch_with(
+            json!({
+                "data": {
+                    "rateLimit": {"cost": 1, "remaining": 4000},
+                    "t0": open_issue("first"),
+                    "t1": {"issueOrPullRequest": null},
+                    "t2": null,
+                    "t3": {"discussion": {
+                        "viewerDidAuthor": true, "body": "post", "createdAt": "2026-11-01T00:00:00Z",
+                        "comments": {"pageInfo": {"hasPreviousPage": true}, "nodes": [
+                            {"id": "DC_2", "body": "later", "createdAt": "2026-11-04T00:00:00Z", "replies": null},
+                            {"id": "DC_1", "body": "c", "createdAt": "2026-11-02T00:00:00Z",
+                            "url": "https://github.com/o/r/discussions/4#discussioncomment-1",
+                            "replies": {"nodes": [{"id": "DR_1", "body": "reply", "createdAt": "2026-11-03T00:00:00Z",
+                                "url": "https://github.com/o/r/discussions/4#discussioncomment-2"}]}}]}
+                    }},
+                    "t4": {"issueOrPullRequest": null},
+                    "t5": {"issueOrPullRequest": {"__typename": "Issue"}},
+                    "t6": open_issue("last"),
+                },
+                "errors": [
+                    {"type": "NOT_FOUND", "message": "No issue", "path": ["t1", "issueOrPullRequest"]},
+                    {"type": "FORBIDDEN", "message": "No access", "path": ["t2"]},
+                    {"type": "SOMETHING", "message": "Not tied to an alias", "path": ["rateLimit", 0]},
+                    {"message": "No path"}
+                ]
+            }),
+            &items,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(results.len(), 7);
+        assert_eq!(
+            results[0].as_ref().unwrap().latest_comment_body.as_deref(),
+            Some("first")
+        );
+        assert_eq!(results[1], Err(RequestError::NotFound));
+        assert_eq!(
+            results[2],
+            Err(RequestError::Forbidden("No access".to_owned()))
+        );
+        let discussion = results[3].as_ref().unwrap();
+        assert!(discussion.is_author);
+        let ids: Vec<&str> = discussion.events.iter().map(ActivityEvent::id).collect();
+        assert_eq!(ids, ["post", "DC_2", "DC_1", "DR_1"]);
+        assert_eq!(
+            urls_of(discussion),
+            [
+                None,
+                None,
+                Some("https://github.com/o/r/discussions/4#discussioncomment-1"),
+                Some("https://github.com/o/r/discussions/4#discussioncomment-2")
+            ]
+        );
+        assert_eq!(
+            discussion.window_start.as_deref(),
+            Some("2026-11-02T00:00:00Z")
+        );
+        assert_eq!(discussion.latest_comment_body.as_deref(), Some("later"));
+        assert_eq!(results[4], Err(RequestError::NotFound));
+        assert_eq!(
+            results[5],
+            Err(RequestError::Http {
+                status: 200,
+                message: "unexpected response body".to_owned()
+            })
+        );
+        assert_eq!(
+            results[6].as_ref().unwrap().latest_comment_body.as_deref(),
+            Some("last")
+        );
+    }
+
+    #[tokio::test]
+    async fn should_carry_node_ids_of_every_timeline_shape_into_events() {
+        let timeline = json!([
+            {"__typename": "IssueComment", "id": "IC_1", "body": "hi", "createdAt": "2026-11-02T00:00:00Z",
+                "url": "https://github.com/o/r/pull/1#issuecomment-1"},
+            null,
+            {"__typename": "PullRequestReview", "id": "PRR_1", "body": "", "createdAt": "2026-11-03T00:00:00Z",
+                "url": "https://github.com/o/r/pull/1#pullrequestreview-2",
+                "comments": {"nodes": [{"id": "PRRC_1", "body": "inline", "createdAt": "2026-11-03T00:00:01Z",
+                    "url": "https://github.com/o/r/pull/1#discussion_r3"}]}},
+            {"__typename": "PullRequestReview", "id": "PRR_2", "body": "looks good", "createdAt": "2026-11-03T01:00:00Z",
+                "url": "https://github.com/o/r/pull/1#pullrequestreview-4",
+                "comments": {"nodes": []}},
+            {"__typename": "ReviewRequestedEvent", "id": "RRE_1", "createdAt": "2026-11-04T00:00:00Z",
+                "requestedReviewer": {"__typename": "User", "login": "me"}},
+            {"__typename": "ReviewRequestedEvent", "id": "RRE_2", "createdAt": "2026-11-04T00:00:00Z",
+                "requestedReviewer": {"__typename": "Team", "slug": "web"}},
+            {"__typename": "ReviewRequestedEvent", "id": "RRE_3", "createdAt": "2026-11-04T00:00:00Z",
+                "requestedReviewer": {"__typename": "Bot"}},
+            {"__typename": "ReviewRequestedEvent", "id": "RRE_4", "createdAt": "2026-11-04T00:00:00Z",
+                "requestedReviewer": null},
+            {"__typename": "AssignedEvent", "id": "AE_1", "createdAt": "2026-11-05T00:00:00Z",
+                "assignee": {"__typename": "User", "login": "me"}}
+        ]);
+        let results = batch_with(
+            json!({"data": {"t0": {"issueOrPullRequest": {
+                "__typename": "PullRequest", "viewerDidAuthor": false, "state": "OPEN",
+                "body": "opening", "createdAt": "2026-11-01T00:00:00Z",
+                "timelineItems": {"nodes": timeline}
+            }}}}),
+            &[item("o", 1, ActivityKind::IssueOrPullRequest)],
+        )
+        .await
+        .unwrap();
+
+        let facts = results[0].as_ref().unwrap();
+        let expected_urls = [
+            None,
+            Some("https://github.com/o/r/pull/1#issuecomment-1"),
+            Some("https://github.com/o/r/pull/1#discussion_r3"),
+            Some("https://github.com/o/r/pull/1#pullrequestreview-4"),
+        ];
+        let ids: Vec<&str> = facts.events.iter().map(ActivityEvent::id).collect();
+        assert_eq!(
+            ids,
+            [
+                "post", "IC_1", "PRR_1", "PRRC_1", "PRR_2", "RRE_1", "RRE_2", "RRE_3", "RRE_4",
+                "AE_1"
+            ]
+        );
+        assert_eq!(urls_of(facts), expected_urls);
+        assert!(facts.events.contains(&ActivityEvent::Review {
+            id: "PRR_1".to_owned(),
+            url: Some("https://github.com/o/r/pull/1#pullrequestreview-2".to_owned()),
+            created_at: "2026-11-03T00:00:00Z".to_owned(),
+        }));
+        let anchor = Some("2026-11-02T12:00:00Z");
+        assert_eq!(
+            crate::classify::first_new_fragment(&facts.events, anchor, None).as_deref(),
+            Some("pullrequestreview-2")
+        );
+        assert_eq!(facts.latest_comment_body.as_deref(), Some("looks good"));
+    }
+
+    fn urls_of(facts: &ActivityFacts) -> Vec<Option<&str>> {
+        facts
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                ActivityEvent::Comment { url, .. } => Some(url.as_deref()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn should_parse_a_comment_without_a_url_as_none() {
+        let results = batch_with(
+            json!({"data": {"t0": {"issueOrPullRequest": {
+                "__typename": "Issue", "viewerDidAuthor": false, "state": "OPEN", "stateReason": null,
+                "body": "b", "createdAt": "2026-11-01T00:00:00Z",
+                "timelineItems": {"nodes": [
+                    {"__typename": "IssueComment", "id": "IC_1", "body": "x", "createdAt": "2026-11-02T00:00:00Z"}
+                ]}
+            }}}}),
+            &[item("o", 1, ActivityKind::IssueOrPullRequest)],
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(urls_of(results[0].as_ref().unwrap()), [None, None]);
+    }
+
+    async fn window_start_of(timeline_items: Value) -> Option<String> {
+        let results = batch_with(
+            json!({"data": {"t0": {"issueOrPullRequest": {
+                "__typename": "Issue", "viewerDidAuthor": false, "state": "OPEN", "stateReason": null,
+                "body": "b", "createdAt": "2026-11-01T00:00:00Z",
+                "timelineItems": timeline_items
+            }}}}),
+            &[item("o", 1, ActivityKind::IssueOrPullRequest)],
+        )
+        .await
+        .unwrap();
+        results[0].as_ref().unwrap().window_start.clone()
+    }
+
+    #[tokio::test]
+    async fn should_report_the_oldest_timeline_item_only_when_older_items_exist() {
+        let nodes = json!([
+            {"__typename": "IssueComment", "id": "IC_2", "body": "b", "createdAt": "2026-11-04T00:00:00Z"},
+            {"__typename": "IssueComment", "id": "IC_1", "body": "a", "createdAt": "2026-11-03T00:00:00Z"}
+        ]);
+        assert_eq!(
+            window_start_of(json!({"pageInfo": {"hasPreviousPage": true}, "nodes": nodes})).await,
+            Some("2026-11-03T00:00:00Z".to_owned())
+        );
+        assert_eq!(
+            window_start_of(json!({"pageInfo": {"hasPreviousPage": false}, "nodes": nodes})).await,
+            None
+        );
+        assert_eq!(window_start_of(json!({"nodes": nodes})).await, None);
+    }
+
+    #[tokio::test]
+    async fn should_fail_a_thread_whose_timeline_node_has_no_id() {
+        let results = batch_with(
+            json!({"data": {"t0": {"issueOrPullRequest": {
+                "__typename": "Issue", "viewerDidAuthor": false, "state": "OPEN", "stateReason": null,
+                "body": "b", "createdAt": "2026-11-01T00:00:00Z",
+                "timelineItems": {"nodes": [{"__typename": "IssueComment", "body": "x", "createdAt": "2026-11-02T00:00:00Z"}]}
+            }}}}),
+            &[item("o", 1, ActivityKind::IssueOrPullRequest)],
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            results[0],
+            Err(RequestError::Http { status: 200, .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn should_map_a_non_typed_alias_error_to_graphql() {
+        let results = batch_with(
+            json!({
+                "data": {"t0": null},
+                "errors": [{"message": "Something went wrong", "path": ["t0", "issueOrPullRequest"]}]
+            }),
+            &[item("o", 1, ActivityKind::IssueOrPullRequest)],
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            results,
+            vec![Err(RequestError::GraphQl(vec![
+                "Something went wrong".to_owned()
+            ]))]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_fail_the_whole_batch_on_a_rate_limited_error() {
+        let error = batch_with(
+            json!({
+                "data": {"rateLimit": {"cost": 1, "remaining": 0}, "t0": null},
+                "errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]
+            }),
+            &[item("o", 1, ActivityKind::IssueOrPullRequest)],
+        )
+        .await
+        .unwrap_err();
+
+        assert!(matches!(error, RequestError::RateLimited { .. }));
+    }
+
+    #[tokio::test]
+    async fn should_fail_the_whole_batch_on_an_unscoped_error_with_null_data() {
+        let items = [
+            item("o", 1, ActivityKind::IssueOrPullRequest),
+            item("o", 2, ActivityKind::Discussion),
+        ];
+        for (errors, expected) in [
+            (
+                json!([{"type": "FORBIDDEN", "message": "SAML enforcement"}]),
+                RequestError::Forbidden("SAML enforcement".to_owned()),
+            ),
+            (
+                json!([{"type": "NOT_FOUND", "message": "Gone"}]),
+                RequestError::NotFound,
+            ),
+            (
+                json!([{"message": "Parse error"}]),
+                RequestError::GraphQl(vec!["Parse error".to_owned()]),
+            ),
+        ] {
+            let error = batch_with(json!({"data": null, "errors": errors}), &items)
+                .await
+                .unwrap_err();
+
+            assert_eq!(error, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn should_record_the_budget_from_a_batch() {
+        for (name, remaining, body) in [
+            ("activity batch", 321, json!({"t0": open_issue("x")})),
+            (
+                "state batch",
+                4321,
+                json!({"t0": {"discussion": {"viewerDidAuthor": false}}}),
+            ),
+        ] {
+            let mut data = body;
+            data["rateLimit"] = json!({"cost": 1, "remaining": remaining});
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": data})))
+                .mount(&server)
+                .await;
+            let client = mock_client(&server.uri());
+
+            if name == "activity batch" {
+                client
+                    .activity_batch(
+                        "ghp_mock",
+                        &[item("o", 1, ActivityKind::IssueOrPullRequest)],
+                    )
+                    .await
+                    .unwrap();
+            } else {
+                client
+                    .state_batch("ghp_mock", &[item("o", 1, ActivityKind::Discussion)])
+                    .await
+                    .unwrap();
+            }
+
+            assert_eq!(client.graphql_remaining(), Some(remaining), "case {name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn should_map_http_failures_like_rest() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let client = mock_client(&server.uri());
+        let error = client
+            .graphql::<Viewer>("Viewer", QUERY, json!({}), "ghp_mock")
+            .await
+            .unwrap_err();
+        assert_eq!(error, RequestError::Unauthorized);
+    }
+
+    #[test]
+    fn should_build_a_state_batch_with_the_same_aliases_variables_and_state_fragments() {
+        let (query, variables) = state_batch_query(&[
+            item("o", 7, ActivityKind::IssueOrPullRequest),
+            item("o", 9, ActivityKind::Discussion),
+        ]);
+
+        let compacted = compact(&query);
+        assert!(query.starts_with(
+            "query StateBatch($o0: String!, $n0: String!, $k0: Int!, $o1: String!, $n1: String!, $k1: Int!) {"
+        ));
+        assert!(compacted.contains("rateLimit{costremaining}"));
+        assert!(compacted.contains(
+            "t0:repository(owner:$o0,name:$n0){issueOrPullRequest(number:$k0){...IssueStateFields}}"
+        ));
+        assert!(compacted.contains(
+            "t1:repository(owner:$o1,name:$n1){discussion(number:$k1){...DiscussionStateFields}}"
+        ));
+        assert!(!query.contains("Activity"));
+        assert!(!query.contains("timelineItems"));
+        assert_eq!(
+            variables,
+            json!({"o0": "o", "n0": "r", "k0": 7, "o1": "o", "n1": "r", "k1": 9})
+        );
+    }
+
+    #[test]
+    fn should_keep_the_state_fragment_selections() {
+        assert_eq!(
+            compact(ISSUE_STATE_FIELDS),
+            "fragmentIssueStateFieldsonIssueOrPullRequest{__typename...onIssue{viewerDidAuthorstatestateReason}...onPullRequest{viewerDidAuthorstateisDraft}}"
+        );
+        assert_eq!(
+            compact(DISCUSSION_STATE_FIELDS),
+            "fragmentDiscussionStateFieldsonDiscussion{viewerDidAuthor}"
+        );
+    }
+
+    async fn state_with(
+        response: Value,
+        items: &[ActivityItem<'_>],
+    ) -> Result<Vec<Result<StateFacts, RequestError>>, RequestError> {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "StateBatch"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .expect(1)
+            .mount(&server)
+            .await;
+        mock_client(&server.uri())
+            .state_batch("ghp_mock", items)
+            .await
+    }
+
+    fn state_facts(
+        is_author: bool,
+        state: SubjectState,
+        close_reason: Option<CloseReason>,
+        is_draft: bool,
+    ) -> StateFacts {
+        StateFacts {
+            is_author,
+            state: Some(state),
+            close_reason,
+            is_draft,
+        }
+    }
+
+    #[tokio::test]
+    async fn should_read_every_state_batch_shape() {
+        let issue = |number| item("o", number, ActivityKind::IssueOrPullRequest);
+        let items = [
+            issue(1),
+            issue(2),
+            issue(3),
+            issue(4),
+            issue(5),
+            item("o", 6, ActivityKind::Discussion),
+            issue(7),
+            item("o", 8, ActivityKind::Discussion),
+        ];
+        let subject = |value: Value| json!({"issueOrPullRequest": value});
+        let response = json!({"data": {
+            "rateLimit": {"cost": 1, "remaining": 4900},
+            "t0": subject(json!({"__typename": "Issue", "viewerDidAuthor": true, "state": "CLOSED", "stateReason": "NOT_PLANNED"})),
+            "t1": subject(json!({"__typename": "Issue", "viewerDidAuthor": false, "state": "OPEN", "stateReason": null})),
+            "t2": subject(json!({"__typename": "PullRequest", "viewerDidAuthor": true, "state": "OPEN", "isDraft": true})),
+            "t3": subject(json!({"__typename": "PullRequest", "viewerDidAuthor": true, "state": "CLOSED", "isDraft": true})),
+            "t4": subject(json!({"__typename": "PullRequest", "viewerDidAuthor": false, "state": "MERGED", "isDraft": false})),
+            "t5": {"discussion": {"viewerDidAuthor": true}},
+            "t6": null,
+            "t7": {"discussion": null},
+        }});
+
+        let outcomes = state_with(response, &items).await.unwrap();
+
+        assert_eq!(outcomes.len(), 8);
+        assert_eq!(
+            outcomes[0],
+            Ok(state_facts(
+                true,
+                SubjectState::Closed,
+                Some(CloseReason::NotPlanned),
+                false
+            ))
+        );
+        assert_eq!(
+            outcomes[1],
+            Ok(state_facts(false, SubjectState::Open, None, false))
+        );
+        assert_eq!(
+            outcomes[2],
+            Ok(state_facts(true, SubjectState::Open, None, true))
+        );
+        assert_eq!(
+            outcomes[3],
+            Ok(state_facts(true, SubjectState::Closed, None, false))
+        );
+        assert_eq!(
+            outcomes[4],
+            Ok(state_facts(false, SubjectState::Merged, None, false))
+        );
+        assert_eq!(
+            outcomes[5],
+            Ok(StateFacts {
+                is_author: true,
+                state: None,
+                close_reason: None,
+                is_draft: false
+            })
+        );
+        assert!(matches!(outcomes[6], Err(RequestError::NotFound)));
+        assert!(matches!(outcomes[7], Err(RequestError::NotFound)));
+    }
+
+    #[tokio::test]
+    async fn should_give_a_state_alias_error_to_its_item_only() {
+        let items = [
+            item("o", 1, ActivityKind::IssueOrPullRequest),
+            item("o", 2, ActivityKind::IssueOrPullRequest),
+        ];
+        let response = json!({
+            "data": {
+                "rateLimit": {"cost": 1, "remaining": 4900},
+                "t0": null,
+                "t1": {"issueOrPullRequest": {"__typename": "Issue", "viewerDidAuthor": false, "state": "OPEN", "stateReason": null}}
+            },
+            "errors": [{"type": "FORBIDDEN", "message": "no access", "path": ["t0"]}]
+        });
+
+        let outcomes = state_with(response, &items).await.unwrap();
+
+        assert!(matches!(outcomes[0], Err(RequestError::Forbidden(_))));
+        assert!(outcomes[1].is_ok());
+    }
+
+    #[test]
+    fn should_skip_a_newer_bare_review_for_the_latest_comment_body() {
+        let events = [
+            ActivityEvent::Comment {
+                id: "IC_1".to_owned(),
+                body: "Looks close".to_owned(),
+                created_at: "2026-11-20T10:00:00Z".to_owned(),
+                url: None,
+            },
+            ActivityEvent::Review {
+                id: "PRR_1".to_owned(),
+                url: Some("https://github.com/o/r/pull/1#pullrequestreview-2".to_owned()),
+                created_at: "2026-11-21T10:00:00Z".to_owned(),
+            },
+        ];
+
+        assert_eq!(newest_comment_body(&events).as_deref(), Some("Looks close"));
+    }
+}

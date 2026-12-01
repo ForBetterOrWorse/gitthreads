@@ -1,0 +1,46 @@
+import type { Conversation } from '../../ipc/bindings/Conversation';
+import type { Thread } from '../../ipc/bindings/Thread';
+
+export function makeThread(overrides: Partial<Thread> = {}): Thread {
+  return {
+    id: 't1',
+    repoFullName: 'acme/frontend',
+    orgLogin: 'acme',
+    orgAvatarUrl: '',
+    repoName: 'frontend',
+    isPrivate: false,
+    subjectType: 'PullRequest',
+    title: 'Fix the flaky test',
+    number: 42,
+    reason: 'review_requested',
+    ownerType: 'organization',
+    attention: [],
+    isAuthor: false,
+    subjectState: null,
+    isDraft: false,
+    closeReason: null,
+    unread: false,
+    updatedAt: '2026-06-01T12:00:00Z',
+    bookmarked: false,
+    unsubscribed: false,
+    isDone: false,
+    newSince: null,
+    ...overrides,
+  };
+}
+
+export function makeConversation(overrides: Partial<Conversation> = {}): Conversation {
+  return {
+    threadId: 't1',
+    kind: 'pullRequest',
+    title: 'Fix the flaky test',
+    number: 42,
+    state: 'open',
+    closeReason: null,
+    htmlUrl: 'https://github.com/acme/frontend/pull/42',
+    items: [],
+    branch: null,
+    fetchedForUpdatedAt: '2026-06-01T12:00:00Z',
+    ...overrides,
+  };
+}

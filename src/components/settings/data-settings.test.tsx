@@ -1,0 +1,126 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ExportResult } from '../../ipc/bindings/ExportResult';
+import type { ImportOutcome } from '../../ipc/bindings/ImportOutcome';
+import { type CommandTableImpl, installTauriMocks } from '../../test/tauri-mocks';
+import { usePreferencesStore } from '../../store/preferences-store';
+import { useSessionStore } from '../../store/session-store';
+import { setAnnouncer } from '../live-region/announce';
+import { DataSettings } from './data-settings';
+
+const SAVED: ExportResult = { kind: 'saved' };
+const preferences = { colorMode: 'dark', singleKeyShortcuts: true } as const;
+const IMPORTED: ImportOutcome = { kind: 'imported', summary: { preferences } };
+
+function fail(error: unknown): () => never {
+  return () => {
+    throw error;
+  };
+}
+
+async function click(name: string) {
+  await userEvent.setup().click(screen.getByRole('button', { name }));
+}
+
+describe('DataSettings', () => {
+  const messages: string[] = [];
+
+  beforeEach(() => {
+    messages.length = 0;
+    setAnnouncer((message) => messages.push(message));
+    usePreferencesStore.setState({ colorMode: 'auto', singleKeyShortcuts: false });
+    useSessionStore.setState({ session: { status: 'signedIn', account: { id: 1, login: 'octocat', avatarUrl: '' }, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
+  });
+
+  afterEach(() => {
+    setAnnouncer(null);
+  });
+
+  it('should send the current preferences when exporting', async () => {
+    usePreferencesStore.setState({ colorMode: 'dark_dimmed', singleKeyShortcuts: true });
+    const exportData = vi.fn(() => SAVED);
+    installTauriMocks({ export_data: exportData });
+    render(<DataSettings />);
+
+    await click('Export data');
+
+    await waitFor(() => expect(exportData).toHaveBeenCalledWith({ preferences: { colorMode: 'dark_dimmed', singleKeyShortcuts: true } }));
+  });
+
+  it.each<[string, Partial<CommandTableImpl>, string, string]>([
+    ['a saved export', { export_data: () => SAVED }, 'Export data', 'Backup saved.'],
+    ['an import', { import_data: () => IMPORTED }, 'Import data', 'Backup imported.'],
+    ['an import of a backup made for another account', { import_data: fail({ kind: 'otherAccount', signedIn: 'octocat' }) }, 'Import data', "Couldn't import because this backup isn't for octocat. Pick a backup you exported from octocat."],
+    ['an export with a full disk', { export_data: fail({ kind: 'diskFull' }) }, 'Export data', "Couldn't save the backup because the disk is full. Free up some space, then export again."],
+    ['an export to a folder without access', { export_data: fail({ kind: 'noAccess' }) }, 'Export data', "Couldn't save the backup because GitThreads can't save files to that folder. Pick a different folder and export again."],
+    ['an export that fails otherwise', { export_data: fail({ kind: 'other' }) }, 'Export data', "Couldn't save the backup because something went wrong. Try exporting again."],
+    ['an export that fails without a typed error', { export_data: fail('ipc failed') }, 'Export data', "Couldn't save the backup because something went wrong. Try exporting again."],
+    ['an import of a file that is not a backup', { import_data: fail({ kind: 'notABackup' }) }, 'Import data', "Couldn't import because that file isn't a GitThreads backup. Pick a file you exported from GitThreads."],
+    ['an import of a backup from a newer version', { import_data: fail({ kind: 'tooNew' }) }, 'Import data', "Couldn't import because a newer version of GitThreads made this backup. Update GitThreads, then import it again."],
+    ['an import of a damaged backup', { import_data: fail({ kind: 'damaged' }) }, 'Import data', "Couldn't import because the backup file is damaged. Your current data is unchanged."],
+    ['an import that fails otherwise', { import_data: fail({ kind: 'other' }) }, 'Import data', "Couldn't import because something went wrong. Your current data is unchanged. Try importing again."],
+    ['an import that fails without a typed error', { import_data: fail('ipc failed') }, 'Import data', "Couldn't import because something went wrong. Your current data is unchanged. Try importing again."],
+  ])('should show and announce the message for %s', async (_name, handlers, button, text) => {
+    installTauriMocks(handlers);
+    render(<DataSettings />);
+
+    await click(button);
+
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(messages).toEqual([text]);
+    expect(screen.getByRole('button', { name: button })).toHaveFocus();
+  });
+
+  it('should replace the previous message with the next result', async () => {
+    installTauriMocks({ export_data: () => SAVED, import_data: fail({ kind: 'damaged' }) });
+    render(<DataSettings />);
+
+    await click('Export data');
+    expect(await screen.findByText('Backup saved.')).toBeInTheDocument();
+    await click('Import data');
+
+    expect(await screen.findByText("Couldn't import because the backup file is damaged. Your current data is unchanged.")).toBeInTheDocument();
+    expect(screen.queryByText('Backup saved.')).not.toBeInTheDocument();
+  });
+
+  it('should show nothing when a dialog is cancelled and keep an earlier message', async () => {
+    const outcomes: ExportResult[] = [SAVED, { kind: 'cancelled' }];
+    installTauriMocks({ export_data: () => outcomes.shift() ?? { kind: 'cancelled' }, import_data: () => ({ kind: 'cancelled' }) });
+    render(<DataSettings />);
+
+    await click('Import data');
+    expect(screen.queryByText(/Backup/)).not.toBeInTheDocument();
+    await click('Export data');
+    expect(await screen.findByText('Backup saved.')).toBeInTheDocument();
+    await click('Export data');
+    await click('Import data');
+
+    expect(screen.getByText('Backup saved.')).toBeInTheDocument();
+    expect(messages).toEqual(['Backup saved.']);
+  });
+
+  it('should apply the backup theme and keyboard shortcuts setting when importing', async () => {
+    installTauriMocks({ import_data: () => IMPORTED });
+    render(<DataSettings />);
+
+    await click('Import data');
+
+    expect(await screen.findByText('Backup imported.')).toBeInTheDocument();
+    expect(usePreferencesStore.getState()).toMatchObject({ colorMode: 'dark', singleKeyShortcuts: true });
+  });
+
+  it('should open the erase dialog from the danger zone, erase nothing on Cancel, and return focus to the button', async () => {
+    const erase = vi.fn();
+    installTauriMocks({ erase_account_data: erase });
+    render(<DataSettings />);
+
+    await click('Erase account data');
+    expect(await screen.findByRole('alertdialog', { name: "Erase octocat's data?" })).toBeInTheDocument();
+    await click('Cancel');
+
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(erase).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Erase account data' })).toHaveFocus());
+  });
+});

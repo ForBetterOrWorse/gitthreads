@@ -1,0 +1,116 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
+import type { Thread } from '../ipc/bindings/Thread';
+import { useInboxStore } from '../store/inbox-store';
+import { useViewStore } from '../store/view-store';
+import { useWindowFocusStore } from '../store/window-focus-store';
+import { handleAlertClick } from './handle-alert-click';
+
+function attentionItem(category: AttentionCategory): Thread['attention'][number] {
+  return { category, events: [{ id: 'e', createdAt: '2026-01-02T00:00:00Z' }], latestEventAt: '2026-01-02T00:00:00Z', unread: true };
+}
+
+function thread(id: string, overrides: Partial<Thread> = {}): Thread {
+  return {
+    id,
+    repoFullName: 'acme/web',
+    orgLogin: 'acme',
+    orgAvatarUrl: '',
+    repoName: 'web',
+    isPrivate: false,
+    subjectType: 'Issue',
+    title: id,
+    number: 1,
+    reason: 'subscribed',
+    ownerType: 'organization',
+    attention: [],
+    isAuthor: false,
+    subjectState: null,
+    isDraft: false,
+    closeReason: null,
+    unread: true,
+    updatedAt: '2026-01-01T00:00:00Z',
+    bookmarked: false,
+    unsubscribed: false,
+    isDone: false,
+    newSince: null,
+    ...overrides,
+  };
+}
+
+describe('handleAlertClick', () => {
+  beforeEach(() => {
+    useInboxStore.setState(useInboxStore.getInitialState(), true);
+    useViewStore.setState(useViewStore.getInitialState(), true);
+    useWindowFocusStore.setState({ focused: true });
+  });
+
+  it('should open Need attention Mentioned you with the item open and the query cleared when a mention desktop alert is clicked', () => {
+    useInboxStore.setState({ threads: [thread('t1', { attention: [attentionItem('mention')] })] });
+    useViewStore.setState({ query: 'fix', nav: { kind: 'bookmarked' } });
+
+    handleAlertClick({ target: { kind: 'thread', threadId: 't1', category: 'mention' } });
+
+    const view = useViewStore.getState();
+    expect(view.nav).toEqual({ kind: 'attention', category: 'mention' });
+    expect(view.openId).toBe('t1:mention');
+    expect(view.focusedId).toBe('t1:mention');
+    expect(view.query).toBe('');
+  });
+
+  it('should open the repo list when a repo thread desktop alert is clicked', () => {
+    useInboxStore.setState({ threads: [thread('t1')] });
+
+    handleAlertClick({ target: { kind: 'thread', threadId: 't1', category: null } });
+
+    const view = useViewStore.getState();
+    expect(view.nav).toEqual({ kind: 'repo', repo: 'acme/web' });
+    expect(view.openId).toBe('t1');
+    expect(view.focusedId).toBe('t1');
+  });
+
+  it('should show Inbox when the thread of the desktop alert is unknown', () => {
+    useViewStore.setState({ nav: { kind: 'bookmarked' } });
+
+    handleAlertClick({ target: { kind: 'thread', threadId: 'gone', category: null } });
+
+    expect(useViewStore.getState().nav).toEqual({ kind: 'inbox' });
+    expect(useViewStore.getState().openId).toBeNull();
+  });
+
+  it('should show Inbox when a summary desktop alert is clicked', () => {
+    useViewStore.setState({ nav: { kind: 'bookmarked' } });
+
+    handleAlertClick({ target: { kind: 'summary' } });
+
+    expect(useViewStore.getState().nav).toEqual({ kind: 'inbox' });
+  });
+
+  it('should return to the inbox screen when a desktop alert is clicked while Settings is open', () => {
+    useViewStore.getState().openSettings('data');
+
+    handleAlertClick({ target: { kind: 'summary' } });
+
+    expect(useViewStore.getState().screen).toBe('inbox');
+  });
+
+  it('should find a held thread when its desktop alert is clicked', () => {
+    useInboxStore.setState({ threads: [], incoming: [thread('held')] });
+
+    handleAlertClick({ target: { kind: 'thread', threadId: 'held', category: null } });
+
+    expect(useInboxStore.getState().incoming).toBeNull();
+    expect(useViewStore.getState().nav).toEqual({ kind: 'repo', repo: 'acme/web' });
+    expect(useViewStore.getState().openId).toBe('held');
+  });
+
+  it('should show Inbox when the attention item of the desktop alert no longer exists', () => {
+    useInboxStore.setState({ threads: [thread('t1')] });
+    useViewStore.setState({ nav: { kind: 'bookmarked' } });
+
+    handleAlertClick({ target: { kind: 'thread', threadId: 't1', category: 'mention' } });
+
+    expect(useViewStore.getState().nav).toEqual({ kind: 'inbox' });
+    expect(useViewStore.getState().openId).toBeNull();
+  });
+});

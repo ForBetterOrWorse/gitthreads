@@ -1,0 +1,146 @@
+use tauri::{AppHandle, Manager};
+
+use crate::actions::in_account;
+use crate::db::alert_rules::{self, GROUP_KEYS};
+use crate::dto::{AlertRule, AlertScope, AttentionCategory};
+use crate::error::AppError;
+use crate::state::{AppState, ClosableDb};
+
+/// The scope's keys are fixed except for owners and repos, which are any login or `owner/name`.
+fn validate(scope: AlertScope, key: &str) -> Result<(), AppError> {
+    let valid = match scope {
+        AlertScope::Group => GROUP_KEYS.contains(&key),
+        AlertScope::Category => key.parse::<AttentionCategory>().is_ok(),
+        AlertScope::Owner => !key.is_empty(),
+        AlertScope::Repo => key
+            .split_once('/')
+            .is_some_and(|(owner, name)| !owner.is_empty() && !name.is_empty()),
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(AppError::InvalidAlertRule)
+    }
+}
+
+pub fn read_alert_rules(db: &ClosableDb) -> Result<Vec<AlertRule>, AppError> {
+    in_account(db, alert_rules::list)
+}
+
+pub fn write_alert_rule(
+    db: &ClosableDb,
+    scope: AlertScope,
+    key: &str,
+    enabled: bool,
+) -> Result<(), AppError> {
+    validate(scope, key)?;
+    in_account(db, |conn| alert_rules::set(conn, scope, key, enabled))
+}
+
+/// Every group and category rule with its default applied, then every stored owner and
+/// repo rule. An owner or repo with no rule is On.
+#[tauri::command]
+pub async fn get_alert_rules(app: AppHandle) -> Result<Vec<AlertRule>, AppError> {
+    read_alert_rules(&app.state::<AppState>().db)
+}
+
+/// The poller reads the rules on its next tick.
+#[tauri::command]
+pub async fn set_alert_rule(
+    app: AppHandle,
+    scope: AlertScope,
+    key: String,
+    enabled: bool,
+) -> Result<(), AppError> {
+    write_alert_rule(&app.state::<AppState>().db, scope, &key, enabled)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::db::account;
+    use crate::db::test_support::temp_db;
+    use crate::dto::Account;
+
+    fn signed_in_db() -> (tempfile::TempDir, ClosableDb) {
+        let (dir, conn) = temp_db();
+        account::upsert(
+            &conn,
+            &Account {
+                id: 7,
+                login: "octo".to_owned(),
+                avatar_url: "https://avatars/7".to_owned(),
+            },
+        )
+        .unwrap();
+        (dir, Mutex::new(Some(conn)))
+    }
+
+    fn rule(scope: AlertScope, key: &str, enabled: bool) -> AlertRule {
+        AlertRule {
+            scope,
+            key: key.to_owned(),
+            enabled,
+        }
+    }
+
+    #[test]
+    fn should_read_back_written_rules() {
+        let (_dir, db) = signed_in_db();
+        write_alert_rule(&db, AlertScope::Category, "assign", false).unwrap();
+        write_alert_rule(&db, AlertScope::Repo, "acme/web", false).unwrap();
+        let rules = read_alert_rules(&db).unwrap();
+        assert!(rules.contains(&rule(AlertScope::Category, "assign", false)));
+        assert!(rules.contains(&rule(AlertScope::Repo, "acme/web", false)));
+    }
+
+    #[test]
+    fn should_accept_every_valid_rule_shape() {
+        let (_dir, db) = signed_in_db();
+        for key in GROUP_KEYS {
+            write_alert_rule(&db, AlertScope::Group, key, false).unwrap();
+        }
+        for category in AttentionCategory::ALL {
+            write_alert_rule(&db, AlertScope::Category, category.as_str(), false).unwrap();
+        }
+        write_alert_rule(&db, AlertScope::Owner, "acme", true).unwrap();
+        write_alert_rule(&db, AlertScope::Repo, "acme/web", true).unwrap();
+    }
+
+    #[test]
+    fn should_reject_invalid_rules() {
+        let (_dir, db) = signed_in_db();
+        let invalid = [
+            (AlertScope::Group, "archived"),
+            (AlertScope::Group, "merged-and-closed"),
+            (AlertScope::Category, "mentions"),
+            (AlertScope::Category, "authored-pr"),
+            (AlertScope::Owner, ""),
+            (AlertScope::Repo, "web"),
+            (AlertScope::Repo, "acme/"),
+            (AlertScope::Repo, "/web"),
+        ];
+        for (scope, key) in invalid {
+            assert!(
+                matches!(
+                    write_alert_rule(&db, scope, key, true),
+                    Err(AppError::InvalidAlertRule)
+                ),
+                "{scope:?} {key:?}"
+            );
+        }
+        assert_eq!(read_alert_rules(&db).unwrap(), alert_rules::defaults());
+    }
+
+    #[test]
+    fn should_fail_when_signed_out() {
+        let db: ClosableDb = Mutex::new(None);
+        assert!(matches!(read_alert_rules(&db), Err(AppError::SignedOut)));
+        assert!(matches!(
+            write_alert_rule(&db, AlertScope::Owner, "acme", true),
+            Err(AppError::SignedOut)
+        ));
+    }
+}

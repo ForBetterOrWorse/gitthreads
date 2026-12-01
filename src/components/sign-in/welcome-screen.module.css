@@ -1,0 +1,14 @@
+.screen {
+  min-block-size: 100vh;
+  /* Keeps the app skeleton's negative z-index behind this screen's content. */
+  isolation: isolate;
+}
+
+.content {
+  flex: 1;
+}
+
+.column {
+  inline-size: 100%;
+  max-inline-size: 28rem;
+}

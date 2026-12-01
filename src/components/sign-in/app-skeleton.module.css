@@ -1,0 +1,246 @@
+/*
+ * Decoration only: hidden from assistive tech, so its faint colors are exempt from contrast
+ * minimums and stay low on purpose to keep attention on the sign-in controls.
+ * The parent screen sets `isolation: isolate` so `z-index: -1` keeps this behind its content.
+ */
+.skeleton {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  display: grid;
+  grid-template-columns: 1fr;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0.2;
+  transition: opacity var(--motion-duration-short) var(--motion-easing-hover);
+}
+
+.hidden {
+  opacity: 0;
+}
+
+.nav,
+.list,
+.conversation {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  overflow: hidden;
+}
+
+.nav,
+.conversation {
+  display: none;
+}
+
+.nav {
+  gap: var(--base-size-28);
+  /* Starts below the sign-in header so its lines don't run behind the app name. */
+  padding: var(--base-size-80) var(--base-size-20) var(--base-size-24);
+  border-inline-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.inbox {
+  padding-block-end: var(--base-size-20);
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--base-size-16);
+}
+
+.navItem {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--base-size-12);
+}
+
+.dot,
+.badge,
+.heading,
+.label {
+  flex-shrink: 0;
+  border-radius: var(--borderRadius-full);
+  background-color: var(--bgColor-neutral-muted);
+}
+
+.dot {
+  inline-size: var(--base-size-16);
+  block-size: var(--base-size-16);
+}
+
+.label {
+  inline-size: 55%;
+  block-size: var(--base-size-8);
+}
+
+.section > .navItem:nth-child(3n + 2) .label {
+  inline-size: 40%;
+}
+
+.section > .navItem:nth-child(4n + 3) .label {
+  inline-size: 50%;
+}
+
+.badge {
+  inline-size: var(--base-size-24);
+  block-size: var(--base-size-16);
+  margin-inline-start: auto;
+}
+
+.heading {
+  inline-size: 30%;
+  block-size: var(--base-size-6);
+}
+
+.list {
+  /* Room for the search bar in the real list, and for the sign-in header when the list is the first column. */
+  padding-block-start: var(--base-size-64);
+  border-inline-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--base-size-8);
+  padding: var(--base-size-16) var(--base-size-24);
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.conversation {
+  gap: var(--base-size-20);
+  padding: var(--base-size-24);
+}
+
+.timeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--base-size-20);
+  isolation: isolate;
+}
+
+/* The line that joins the comments, as in the real conversation pane. Cards paint over it. */
+.timeline::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: var(--base-size-24);
+  z-index: -1;
+  border-inline-start: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--base-size-12);
+  padding: var(--base-size-20);
+  border: var(--borderWidth-thin) solid var(--borderColor-muted);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-default);
+}
+
+.event {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-12);
+  /* Centers the icon on the timeline line, which sits 1.5rem in. */
+  padding-inline-start: var(--base-size-8);
+}
+
+.eventIcon {
+  flex-shrink: 0;
+  inline-size: var(--base-size-32);
+  block-size: var(--base-size-32);
+  border-radius: var(--borderRadius-full);
+  /* The muted fill is translucent, so it sits on an opaque page-colored layer to hide the line behind it. */
+  background: linear-gradient(var(--bgColor-neutral-muted), var(--bgColor-neutral-muted)), var(--bgColor-default);
+}
+
+.eventActor,
+.eventText {
+  block-size: var(--base-size-8);
+  border-radius: var(--borderRadius-full);
+  background-color: var(--bgColor-neutral-muted);
+}
+
+.eventActor {
+  inline-size: 15%;
+}
+
+.eventText {
+  inline-size: 30%;
+}
+
+.line,
+.title {
+  flex-shrink: 0;
+  block-size: var(--base-size-8);
+  border-radius: var(--borderRadius-full);
+  background-color: var(--bgColor-neutral-muted);
+}
+
+.title {
+  inline-size: 55%;
+  block-size: var(--base-size-16);
+}
+
+/* Varied lengths so the lines read as text rather than a pattern. */
+.line {
+  inline-size: 70%;
+}
+
+.line:nth-child(3n + 2) {
+  inline-size: 45%;
+}
+
+.line:nth-child(4n + 3) {
+  inline-size: 85%;
+}
+
+.line:nth-child(5n + 4) {
+  inline-size: 60%;
+}
+
+.row > .line:first-child {
+  inline-size: 65%;
+}
+
+.row:nth-child(3n + 2) > .line:first-child {
+  inline-size: 80%;
+}
+
+.row:nth-child(4n + 3) > .line:first-child {
+  inline-size: 50%;
+}
+
+.row > .line:last-child {
+  inline-size: 30%;
+}
+
+.card > .line:last-child:not(:first-child) {
+  inline-size: 40%;
+}
+
+@media (min-width: 768px) {
+  .skeleton {
+    grid-template-columns: 1fr 1.2fr;
+  }
+
+  .conversation {
+    display: flex;
+  }
+}
+
+@media (min-width: 1012px) {
+  .skeleton {
+    grid-template-columns: 16rem 1fr 1.2fr;
+  }
+
+  .nav {
+    display: flex;
+  }
+}

@@ -1,0 +1,206 @@
+pub mod actions;
+pub mod alerts;
+pub mod auth;
+pub mod backup;
+pub mod classify;
+pub mod commands;
+pub mod config;
+pub mod conversation;
+pub mod db;
+pub mod dto;
+pub mod error;
+pub mod github;
+pub mod links;
+pub mod mcp;
+pub mod state;
+pub mod storage;
+pub mod sync;
+mod window;
+
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex};
+
+use tauri::async_runtime::RwLock;
+use tauri::{Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
+
+use dto::{SessionStatus, SyncStatus};
+
+use auth::credentials::{CredentialStore, FileStore, KeychainStore};
+use auth::refresh::Auth;
+use auth::session::{Launch, ensure_data_dir};
+use commands::session::SESSION_CHANGED_EVENT;
+use config::Config;
+use dto::Session;
+use github::GitHubClient;
+use state::AppState;
+use sync::poller::stored_status;
+
+fn build_state(app: &tauri::AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
+    let config = Config::from_env();
+    let data_dir = app.path().app_data_dir()?;
+    ensure_data_dir(&data_dir)?;
+    let credentials: Arc<dyn CredentialStore> = if config.mock_mode {
+        Arc::new(FileStore::in_dir(&data_dir))
+    } else {
+        Arc::new(KeychainStore::new(&config.keychain_service))
+    };
+    let Launch {
+        state: launch,
+        db: conn,
+        session,
+    } = auth::session::launch(&config, &data_dir, credentials.as_ref())?;
+    let github = GitHubClient::new(&config)?;
+    let session = Arc::new(RwLock::new(session));
+    let emitter = app.clone();
+    let auth = Auth::new(
+        &config,
+        Arc::clone(&credentials),
+        Arc::clone(&session),
+        Arc::new(move |session: &Session| {
+            let _ = emitter.emit(SESSION_CHANGED_EVENT, session);
+        }),
+    )?;
+    let sync_status = conn
+        .as_ref()
+        .map_or_else(|| SyncStatus::idle(None), stored_status);
+    Ok(AppState {
+        launch,
+        config,
+        github,
+        credentials,
+        auth: Arc::new(auth),
+        db: Arc::new(Mutex::new(conn)),
+        data_dir,
+        session,
+        sync: Mutex::new(None),
+        action_queue: Mutex::new(None),
+        recently_done: Arc::new(actions::RecentlyDone::default()),
+        sync_status: Arc::new(Mutex::new(sync_status)),
+        device_flow: Mutex::new(None),
+        next_device_flow_id: AtomicU64::new(1),
+    })
+}
+
+/// Finishes erases a previous run left unfinished. Runs after the main window's first webview
+/// exists, since WebKit's store calls crash the process before then. Launch never opens a marked
+/// account, so no webview uses these stores.
+fn finish_pending_erases(app: &tauri::AppHandle, state: &AppState) {
+    let app = app.clone();
+    let config = state.config.clone();
+    let data_dir = state.data_dir.clone();
+    let credentials = Arc::clone(&state.credentials);
+    let session = Arc::clone(&state.session);
+    tauri::async_runtime::spawn(async move {
+        // A sign-in into a marked folder finishes the same erase under this lock.
+        let _session = session.write().await;
+        let remove_store = |account_id| {
+            let app = app.clone();
+            let store = storage::webview_store_id(config.mock_mode, Some(account_id));
+            async move { window::remove_store(&app, store).await }
+        };
+        let finished = auth::session::finish_pending_erases(
+            &config,
+            &data_dir,
+            credentials.as_ref(),
+            remove_store,
+        )
+        .await;
+        match finished {
+            Ok(outcomes) => {
+                for (account_id, outcome) in outcomes {
+                    match outcome {
+                        Ok(()) => eprintln!(
+                            "gitthreads: erased account {account_id}'s store and folder at launch"
+                        ),
+                        Err(error) => eprintln!(
+                            "gitthreads: could not finish erasing account {account_id}, the next \
+                             launch retries: {error}"
+                        ),
+                    }
+                }
+            }
+            Err(error) => eprintln!("gitthreads: could not list unfinished erases: {error}"),
+        }
+    });
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            window::show_main(app);
+        }))
+        .plugin(window::window_state_plugin());
+    let builder = builder.plugin(window::navigation_guard_plugin());
+    builder
+        .manage(window::MainWindowState::default())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let state = build_state(app.handle())?;
+            let (signed_in, store) = {
+                let session = state
+                    .session
+                    .try_read()
+                    .expect("nothing else holds the session during setup");
+                (
+                    session.status == SessionStatus::SignedIn,
+                    window::store_for(&session),
+                )
+            };
+            window::open_main_window(app.handle(), store)?;
+            finish_pending_erases(app.handle(), &state);
+            app.notification().on_action({
+                let app = app.handle().clone();
+                move |performed| alerts::on_alert_action(&app, performed)
+            })?;
+            if signed_in {
+                state.start_sync(app.handle());
+            }
+            app.manage(state);
+            alerts::refresh_badge(app.handle());
+            Ok(())
+        })
+        .on_window_event(window::on_window_event)
+        .invoke_handler(tauri::generate_handler![
+            commands::session::get_launch_state,
+            commands::session::get_session,
+            commands::session::validate_token,
+            commands::session::sign_in,
+            commands::session::sign_out,
+            commands::session::erase_account_data,
+            commands::device_sign_in::start_device_sign_in,
+            commands::device_sign_in::cancel_device_sign_in,
+            commands::inbox::get_inbox,
+            commands::inbox::refresh_inbox,
+            commands::inbox::check_now,
+            commands::inbox::mark_read,
+            commands::inbox::mark_unread,
+            commands::inbox::mark_done,
+            commands::inbox::unsubscribe,
+            commands::inbox::subscribe,
+            commands::inbox::set_bookmarked,
+            commands::inbox::set_attention_read,
+            commands::inbox::clear_attention,
+            commands::inbox::queued_action_count,
+            commands::inbox::send_queued_actions,
+            commands::conversation::get_cached_conversation,
+            commands::conversation::fetch_conversation,
+            commands::conversation::delete_branch,
+            commands::links::open_link,
+            commands::links::open_on_github,
+            commands::links::thread_link,
+            commands::settings::get_alert_rules,
+            commands::settings::set_alert_rule,
+            commands::backup::export_data,
+            commands::backup::import_data,
+            commands::window::first_screen_rendered,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(window::on_run_event);
+}

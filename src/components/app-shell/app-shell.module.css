@@ -1,0 +1,72 @@
+.shell {
+  display: flex;
+  flex-direction: column;
+  block-size: 100vh;
+  background-color: var(--bgColor-default);
+}
+
+.group {
+  flex: 1;
+  min-block-size: 0;
+}
+
+.main {
+  display: flex;
+  block-size: 100%;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  background-color: var(--bgColor-default);
+}
+
+.navBody {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  padding-block: var(--base-size-4);
+  padding-inline: var(--base-size-16);
+}
+
+.navFooter {
+  border-block-start: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.account {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+/* The account button shrinks with the footer so a long name truncates instead of running under the sync status. */
+.account button {
+  max-inline-size: 100%;
+  overflow: hidden;
+}
+
+.account :global([data-component='text']) {
+  min-inline-size: 0;
+  overflow: hidden;
+}
+
+.region {
+  block-size: 100%;
+  overflow: hidden;
+}
+
+/* The region clips anything outside its box, so the ring is drawn inset. */
+.region:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outlineColor);
+  outline-offset: var(--focus-outline-offset);
+}
+
+.separator {
+  inline-size: var(--base-size-4);
+  background-color: var(--borderColor-muted);
+}
+
+.separator:hover,
+.separator[data-separator='active'] {
+  background-color: var(--borderColor-accent-emphasis);
+}

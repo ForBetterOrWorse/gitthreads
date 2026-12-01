@@ -1,0 +1,49 @@
+.search {
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.scope {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--motion-duration-short) var(--motion-easing-exit),
+    opacity var(--motion-duration-short) var(--motion-easing-exit),
+    visibility 0s linear var(--motion-duration-short);
+}
+
+.scope[data-visible='true'] {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--motion-duration-short) var(--motion-easing-enter),
+    opacity var(--motion-duration-short) var(--motion-easing-enter),
+    visibility 0s linear 0s;
+}
+
+.scopeContent {
+  min-block-size: 0;
+  padding-block-start: var(--base-size-8);
+  padding-inline: var(--base-size-4);
+  margin-inline: calc(var(--base-size-4) * -1);
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scope,
+  .scope[data-visible='true'] {
+    transition-property: opacity, visibility;
+    transition-duration: var(--motion-duration-micro), 0s;
+    transition-timing-function: var(--motion-easing-linear);
+  }
+
+  .scope {
+    transition-delay: 0s, var(--motion-duration-micro);
+  }
+
+  .scope[data-visible='true'] {
+    transition-delay: 0s, 0s;
+  }
+}

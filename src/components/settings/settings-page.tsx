@@ -1,0 +1,110 @@
+import { ArrowLeftIcon, BellIcon, DatabaseIcon, GearIcon, KeyIcon } from '@primer/octicons-react';
+import { Heading, IconButton, NavList, PageLayout, Stack } from '@primer/react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { useSessionStore } from '../../store/session-store';
+import { useViewStore, type AlertPage, type SettingsSection } from '../../store/view-store';
+import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
+import { AlertSettings } from './alert-settings';
+import { DataSettings } from './data-settings';
+import { GeneralSettings } from './general-settings';
+import { ReplaceTokenForm } from './replace-token-form';
+import styles from './settings-page.module.css';
+
+type Section = { id: SettingsSection; label: string; alertPage?: AlertPage };
+
+const GENERAL: Section = { id: 'general', label: 'General' };
+const DATA: Section = { id: 'data', label: 'Data' };
+const REPLACE_TOKEN: Section = { id: 'replace-token', label: 'Replace token' };
+
+/** One page per part of the inbox sidebar, so each page stays short. */
+const ALERT_SECTIONS: Section[] = [
+  { id: 'alerts-priority', label: 'Priority', alertPage: 'priority' },
+  { id: 'alerts-viewer', label: 'Your repositories', alertPage: 'viewer' },
+  { id: 'alerts-organizations', label: 'Organizations', alertPage: 'organizations' },
+  { id: 'alerts-people', label: 'People', alertPage: 'people' },
+];
+
+function SectionItem({ id, label, current, children }: { id: SettingsSection; label: string; current: SettingsSection; children?: ReactNode }) {
+  return (
+    <NavList.Item as="button" aria-current={current === id ? 'page' : undefined} onClick={() => useViewStore.getState().openSettings(id)}>
+      {children}
+      {label}
+    </NavList.Item>
+  );
+}
+
+export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?: boolean }) {
+  const section = useViewStore((state) => state.settingsSection);
+  const authMethod = useSessionStore((state) => state.session?.authMethod);
+  const showToken = authMethod !== 'oauth' || showTokenForOAuth;
+  const sections = [GENERAL, ...ALERT_SECTIONS, DATA, ...(showToken ? [REPLACE_TOKEN] : [])];
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  // The inbox that held focus is hidden behind the page, so focus starts at the page heading.
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, []);
+
+  return (
+    <PageLayout containerWidth="large" padding="normal">
+      <PageLayout.Header>
+        <Stack direction="horizontal" align="center" gap="condensed">
+          <IconButton icon={ArrowLeftIcon} aria-label="Back to inbox" variant="invisible" onClick={() => useViewStore.getState().closeSettings()} />
+          <Heading as="h1" ref={headingRef} tabIndex={-1} className={styles.heading}>
+            Settings
+          </Heading>
+        </Stack>
+      </PageLayout.Header>
+      <PageLayout.Pane position="start" sticky>
+        <NavList className={styles.nav}>
+          <NavList.Heading as="h2" visuallyHidden>
+            Settings sections
+          </NavList.Heading>
+          <SectionItem id={GENERAL.id} label={GENERAL.label} current={section}>
+            <NavList.LeadingVisual>
+              <GearIcon />
+            </NavList.LeadingVisual>
+          </SectionItem>
+          {/* Primer opens the sub-list on its own while one of its pages is current. */}
+          <NavList.Item>
+            <NavList.LeadingVisual>
+              <BellIcon />
+            </NavList.LeadingVisual>
+            Desktop alerts
+            <NavList.SubNav>
+              {ALERT_SECTIONS.map(({ id, label }) => (
+                <SectionItem key={id} id={id} label={label} current={section} />
+              ))}
+            </NavList.SubNav>
+          </NavList.Item>
+          <SectionItem id={DATA.id} label={DATA.label} current={section}>
+            <NavList.LeadingVisual>
+              <DatabaseIcon />
+            </NavList.LeadingVisual>
+          </SectionItem>
+          {showToken ? (
+            <SectionItem id={REPLACE_TOKEN.id} label={REPLACE_TOKEN.label} current={section}>
+              <NavList.LeadingVisual>
+                <KeyIcon />
+              </NavList.LeadingVisual>
+            </SectionItem>
+          ) : null}
+        </NavList>
+      </PageLayout.Pane>
+      <PageLayout.Content as="main">
+        <FadeStack>
+          {sections.map(({ id, label, alertPage }) => (
+            <FadePanel key={id} active={section === id} unmountWhenHidden>
+              <Stack gap="spacious" className={styles.section}>
+                <Heading as="h2" variant="medium">
+                  {alertPage ? `Desktop alerts: ${label}` : label}
+                </Heading>
+                {alertPage ? <AlertSettings page={alertPage} /> : id === 'replace-token' ? <ReplaceTokenForm /> : id === 'data' ? <DataSettings /> : <GeneralSettings />}
+              </Stack>
+            </FadePanel>
+          ))}
+        </FadeStack>
+      </PageLayout.Content>
+    </PageLayout>
+  );
+}

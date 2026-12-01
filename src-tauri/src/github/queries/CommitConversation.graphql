@@ -1,0 +1,33 @@
+query CommitConversation($owner: String!, $name: String!, $oid: GitObjectID!) {
+  rateLimit {
+    cost
+    remaining
+  }
+  repository(owner: $owner, name: $name) {
+    object(oid: $oid) {
+      ... on Commit {
+        messageHeadline
+        messageBodyHTML
+        url
+        committedDate
+        author {
+          user {
+            login
+            avatarUrl
+          }
+        }
+        comments(first: 100) {
+          nodes {
+            id
+            bodyHTML
+            createdAt
+            author {
+              login
+              avatarUrl
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,106 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { useSessionStore } from '../../store/session-store';
+import { useViewStore } from '../../store/view-store';
+import { installTauriMocks } from '../../test/tauri-mocks';
+import { SettingsPage } from './settings-page';
+
+describe('SettingsPage', () => {
+  beforeEach(() => {
+    useViewStore.setState({ screen: 'settings', settingsSection: 'general' });
+    useSessionStore.setState({ session: { status: 'signedIn', account: { id: 1, login: 'octocat', avatarUrl: '' }, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
+    installTauriMocks({ get_alert_rules: () => [{ scope: 'group', key: 'need-attention', enabled: true }] });
+  });
+
+  it('should show the Settings heading and focus it', () => {
+    render(<SettingsPage />);
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toHaveFocus();
+  });
+
+  it.each([
+    ['pat', true],
+    ['oauth', false],
+    [null, true],
+  ] as const)('should show the token section for authMethod %s: %s', (authMethod, visible) => {
+    useSessionStore.setState((state) => ({ session: { ...state.session!, authMethod } }));
+    render(<SettingsPage />);
+
+    const sidebar = screen.getByRole('navigation', { name: 'Settings sections' });
+    expect(within(sidebar).queryByRole('button', { name: 'Replace token' }) !== null).toBe(visible);
+  });
+
+  it('should show the token section for an OAuth restriction recovery action', () => {
+    useSessionStore.setState((state) => ({ session: { ...state.session!, authMethod: 'oauth' } }));
+    useViewStore.setState({ settingsSection: 'replace-token' });
+    render(<SettingsPage showTokenForOAuth />);
+
+    expect(screen.getByRole('heading', { level: 2, name: 'Replace token' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Personal access token')).toBeInTheDocument();
+  });
+
+  it('should open the token form in its own settings section', async () => {
+    const user = userEvent.setup();
+    render(<SettingsPage />);
+
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Replace token' }));
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'Replace token' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Personal access token')).toBeInTheDocument();
+    expect(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Replace token' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('should list General and Desktop alerts in the sidebar and mark the current one', () => {
+    render(<SettingsPage />);
+
+    expect(screen.getByRole('button', { name: 'General' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: 'Desktop alerts' })).not.toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('combobox', { name: 'Theme' })).toBeInTheDocument();
+  });
+
+  it('should show the Desktop alerts list open when one of its pages is current', () => {
+    useViewStore.setState({ settingsSection: 'alerts-people' });
+    render(<SettingsPage />);
+
+    expect(screen.getByRole('button', { name: 'Desktop alerts' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'People' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('should show only the chosen Desktop alerts page', async () => {
+    const user = userEvent.setup();
+    render(<SettingsPage />);
+
+    const desktopAlerts = screen.getByRole('button', { name: 'Desktop alerts' });
+    expect(desktopAlerts).toHaveAttribute('aria-expanded', 'false');
+    await user.click(desktopAlerts);
+    expect(desktopAlerts).toHaveAttribute('aria-expanded', 'true');
+    await user.click(screen.getByRole('button', { name: 'Priority' }));
+
+    expect(useViewStore.getState().settingsSection).toBe('alerts-priority');
+    expect(await screen.findByRole('heading', { level: 2, name: 'Desktop alerts: Priority' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Need attention' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Theme', hidden: true })).not.toBeInTheDocument());
+  });
+
+  it('should open the Data section from the sidebar', async () => {
+    const user = userEvent.setup();
+    render(<SettingsPage />);
+
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Data' }));
+
+    expect(useViewStore.getState().settingsSection).toBe('data');
+    expect(await screen.findByRole('heading', { level: 2, name: 'Data' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export data' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Data' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('should go back to the inbox from the Back to inbox button', async () => {
+    const user = userEvent.setup();
+    render(<SettingsPage />);
+
+    await user.click(screen.getByRole('button', { name: 'Back to inbox' }));
+
+    expect(useViewStore.getState().screen).toBe('inbox');
+  });
+});

@@ -1,0 +1,15 @@
+query FindDiscussion($query: String!) {
+  rateLimit {
+    cost
+    remaining
+  }
+  search(type: DISCUSSION, first: 5, query: $query) {
+    nodes {
+      ... on Discussion {
+        number
+        title
+        updatedAt
+      }
+    }
+  }
+}

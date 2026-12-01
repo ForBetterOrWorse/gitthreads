@@ -1,0 +1,440 @@
+pub mod account;
+pub mod action_queue;
+pub mod alert_rules;
+pub mod attention_events;
+pub mod conversations;
+pub mod threads;
+
+use std::path::Path;
+use std::time::Duration;
+
+use rusqlite::{Connection, OpenFlags};
+
+pub const SCHEMA_VERSION: i32 = 1;
+
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [include_str!("migrations/0001_initial.sql")];
+
+/// Why opening the app's database failed.
+#[derive(Debug, thiserror::Error)]
+pub enum OpenError {
+    /// A newer GitThreads saved the file. It is left untouched.
+    #[error("database schema version {found} is newer than supported version {SCHEMA_VERSION}")]
+    SchemaTooNew { found: i32 },
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+}
+
+pub fn open(path: &Path) -> Result<Connection, OpenError> {
+    let conn = Connection::open(path)?;
+    init(&conn)?;
+    Ok(conn)
+}
+
+/// Why a read-only open failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ReadOnlyOpenError {
+    #[error("the database file does not exist")]
+    Missing,
+    #[error("database schema version {found} differs from supported version {SCHEMA_VERSION}")]
+    VersionMismatch { found: i32 },
+    #[error("database error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+}
+
+/// Opens an existing database for reading only. Runs no migration and never creates the file.
+pub fn open_read_only(path: &Path) -> Result<Connection, ReadOnlyOpenError> {
+    if !path.is_file() {
+        return Err(ReadOnlyOpenError::Missing);
+    }
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(Duration::from_secs(2))?;
+    let found = user_version(&conn)?;
+    if found != SCHEMA_VERSION {
+        return Err(ReadOnlyOpenError::VersionMismatch { found });
+    }
+    Ok(conn)
+}
+
+pub fn open_in_memory() -> Result<Connection, OpenError> {
+    let conn = Connection::open_in_memory()?;
+    init(&conn)?;
+    Ok(conn)
+}
+
+/// Checks the version before anything else, because switching the journal mode writes to the file.
+fn init(conn: &Connection) -> Result<(), OpenError> {
+    let current = user_version(conn)?;
+    if current > SCHEMA_VERSION {
+        return Err(OpenError::SchemaTooNew { found: current });
+    }
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    migrate(conn, &MIGRATIONS, current)
+}
+
+/// Runs the migrations after `current`, each in its own transaction, then turns foreign keys on.
+///
+/// SQLite ignores `PRAGMA foreign_keys` inside a transaction, and with foreign keys on, dropping
+/// `thread` during a create-copy-drop-rename rebuild deletes every row that references it through
+/// `ON DELETE CASCADE`. So foreign keys stay off while migrations run, and
+/// `PRAGMA foreign_key_check` inside each transaction rolls back a migration that leaves an orphan.
+fn migrate(conn: &Connection, migrations: &[&str], current: i32) -> Result<(), OpenError> {
+    conn.pragma_update(None, "foreign_keys", false)?;
+    let result = run_migrations(conn, migrations, current);
+    conn.pragma_update(None, "foreign_keys", true)?;
+    result
+}
+
+fn run_migrations(conn: &Connection, migrations: &[&str], current: i32) -> Result<(), OpenError> {
+    for (index, sql) in migrations.iter().enumerate().skip(current.max(0) as usize) {
+        let version = index as i32 + 1;
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(sql)?;
+        let has_orphan = tx
+            .prepare("PRAGMA foreign_key_check")?
+            .query([])?
+            .next()?
+            .is_some();
+        if has_orphan {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY),
+                Some(format!(
+                    "migration {version} left rows that break a foreign key"
+                )),
+            )
+            .into());
+        }
+        tx.pragma_update(None, "user_version", version)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+pub fn user_version(conn: &Connection) -> rusqlite::Result<i32> {
+    conn.pragma_query_value(None, "user_version", |row| row.get(0))
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::path::Path;
+
+    use rusqlite::Connection;
+    use tempfile::TempDir;
+
+    pub fn temp_db() -> (TempDir, Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = super::open(&dir.path().join("test.sqlite3")).unwrap();
+        (dir, conn)
+    }
+
+    /// A file saved by a newer GitThreads, in the default rollback journal mode so any write on open
+    /// would change its bytes.
+    pub fn write_newer_database(path: &Path) {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch("CREATE TABLE future (id INTEGER PRIMARY KEY);")
+            .unwrap();
+        conn.pragma_update(None, "user_version", super::SCHEMA_VERSION + 1)
+            .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::test_support::{temp_db, write_newer_database};
+
+    #[test]
+    fn should_enable_wal() {
+        let (_dir, conn) = temp_db();
+        let mode: String = conn
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+    }
+
+    #[test]
+    fn should_migrate_twice_without_changing_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.sqlite3");
+        {
+            let conn = open(&path).unwrap();
+            assert_eq!(user_version(&conn).unwrap(), SCHEMA_VERSION);
+            conn.execute(
+                "INSERT INTO account (id, login, avatar_url) VALUES (1, 'octo', 'https://a/1')",
+                [],
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        init(&conn).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), SCHEMA_VERSION);
+        let login: String = conn
+            .query_row("SELECT login FROM account WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(login, "octo");
+    }
+
+    #[test]
+    fn should_open_read_only_and_refuse_writes() {
+        let (dir, writer) = temp_db();
+        drop(writer);
+        let conn = open_read_only(&dir.path().join("test.sqlite3")).unwrap();
+        let result = conn.execute(
+            "INSERT INTO account (id, login, avatar_url) VALUES (1, 'octo', 'https://a/1')",
+            [],
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn should_report_a_missing_file_without_creating_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("absent.sqlite3");
+        assert!(matches!(
+            open_read_only(&path),
+            Err(ReadOnlyOpenError::Missing)
+        ));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn should_report_a_different_schema_version_on_read_only_open() {
+        let (dir, writer) = temp_db();
+        writer
+            .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        drop(writer);
+        assert!(matches!(
+            open_read_only(&dir.path().join("test.sqlite3")),
+            Err(ReadOnlyOpenError::VersionMismatch { found }) if found == SCHEMA_VERSION + 1
+        ));
+    }
+
+    #[test]
+    fn should_refuse_a_database_from_a_newer_schema_without_changing_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.sqlite3");
+        write_newer_database(&path);
+        let before = std::fs::read(&path).unwrap();
+
+        let result = open(&path);
+
+        assert!(matches!(
+            result,
+            Err(OpenError::SchemaTooNew { found }) if found == SCHEMA_VERSION + 1
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    const INITIAL_SCHEMA: &str = include_str!("migrations/0001_initial.sql");
+    const SNAPSHOT_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/db/schema_snapshot.sql");
+
+    /// Every object a fresh database holds, as stored in `sqlite_master`, in a stable order.
+    fn current_schema(conn: &Connection) -> String {
+        let statements: Vec<String> = conn
+            .prepare(
+                "SELECT sql FROM sqlite_master
+                 WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL
+                 ORDER BY type, name",
+            )
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let mut text = statements
+            .iter()
+            .map(|sql| format!("{};", sql.trim()))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        text.push('\n');
+        text
+    }
+
+    /// Regenerate the snapshot with `GITTHREADS_UPDATE_SNAPSHOT=1 cargo test --manifest-path
+    /// src-tauri/Cargo.toml should_match_the_schema_snapshot`.
+    #[test]
+    fn should_match_the_schema_snapshot() {
+        let (_dir, conn) = temp_db();
+        let schema = current_schema(&conn);
+        if std::env::var_os("GITTHREADS_UPDATE_SNAPSHOT").is_some() {
+            std::fs::write(SNAPSHOT_PATH, &schema).unwrap();
+        }
+        let snapshot = std::fs::read_to_string(SNAPSHOT_PATH).unwrap();
+        assert!(
+            snapshot == schema,
+            "The database schema and src/db/schema_snapshot.sql differ. After a schema change, \
+             regenerate the snapshot with `GITTHREADS_UPDATE_SNAPSHOT=1 cargo test \
+             --manifest-path src-tauri/Cargo.toml should_match_the_schema_snapshot` and commit it.\n\
+             Expected (fresh database):\n{schema}"
+        );
+    }
+
+    const VERSION_1_DATA: &str = "
+        INSERT INTO account (id, login, avatar_url) VALUES (1, 'octo', 'https://a/1');
+        INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+            repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at,
+            local_unread, unread_since, bookmarked, bookmarked_at, unsubscribed)
+        VALUES ('t1', 'o/r', 'o', 'r', 0, 'https://g/o/r', 'Issue', 'One', 'mention', 0,
+            '2026-11-01T00:00:00Z', 1, '2026-10-31T00:00:00Z', 1, '2026-11-02T00:00:00Z', 1);
+        INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+            repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at)
+        VALUES ('t2', 'o/r', 'o', 'r', 0, 'https://g/o/r', 'Issue', 'Two', 'mention', 0,
+            '2026-11-01T00:00:00Z');
+        INSERT INTO attention_event (thread_id, event_id, category, created_at, read, cleared)
+        VALUES ('t1', 'e1', 'mention', '2026-11-01T00:00:00Z', 1, 1);
+        INSERT INTO attention_event (thread_id, event_id, category, created_at)
+        VALUES ('t1', 'e2', 'mention', '2026-11-01T00:00:00Z');
+        INSERT INTO conversation (thread_id, fetched_for_updated_at, payload_json)
+        VALUES ('t1', '2026-11-01T00:00:00Z', '{\"items\":[]}');
+        INSERT INTO alert_rule (scope, key, enabled) VALUES ('group', 'g', 0);
+        INSERT INTO alert_rule (scope, key, enabled) VALUES ('repo', 'o/r', 1);
+    ";
+
+    #[test]
+    fn should_open_a_version_1_database_at_the_current_version_with_its_data_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v1.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(INITIAL_SCHEMA).unwrap();
+            conn.execute_batch(VERSION_1_DATA).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+        }
+
+        let conn = open(&path).unwrap();
+
+        assert_eq!(user_version(&conn).unwrap(), SCHEMA_VERSION);
+        let fk: i32 = conn
+            .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+            .unwrap();
+        assert_eq!(fk, 1);
+        let thread: (i64, i64, String, i64, String, i64) = conn
+            .query_row(
+                "SELECT bookmarked, local_unread, unread_since, unsubscribed, bookmarked_at, 1
+                 FROM thread WHERE id = 't1'",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            thread,
+            (
+                1,
+                1,
+                "2026-10-31T00:00:00Z".to_owned(),
+                1,
+                "2026-11-02T00:00:00Z".to_owned(),
+                1
+            )
+        );
+        let flags = |event: &str| -> (i64, i64) {
+            conn.query_row(
+                "SELECT read, cleared FROM attention_event WHERE event_id = ?1",
+                [event],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(flags("e1"), (1, 1));
+        assert_eq!(flags("e2"), (0, 0));
+        let payload: String = conn
+            .query_row(
+                "SELECT payload_json FROM conversation WHERE thread_id = 't1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(payload, "{\"items\":[]}");
+        let rules: Vec<(String, i64)> = conn
+            .prepare("SELECT scope, enabled FROM alert_rule ORDER BY scope")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(rules, vec![("group".to_owned(), 0), ("repo".to_owned(), 1)]);
+        let threads: i64 = conn
+            .query_row("SELECT COUNT(*) FROM thread", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(threads, 2);
+    }
+
+    fn version_1_connection() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(INITIAL_SCHEMA).unwrap();
+        conn.execute_batch(VERSION_1_DATA).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        conn
+    }
+
+    fn count(conn: &Connection, table: &str) -> i64 {
+        conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn should_fail_and_roll_back_a_migration_that_leaves_an_orphan_row() {
+        let conn = version_1_connection();
+        let orphan = "
+            INSERT INTO attention_event (thread_id, event_id, category, created_at)
+            VALUES ('missing', 'e9', 'mention', '2026-11-01T00:00:00Z');
+        ";
+
+        let result = migrate(&conn, &[INITIAL_SCHEMA, orphan], 1);
+
+        assert!(matches!(
+            result,
+            Err(OpenError::Sqlite(rusqlite::Error::SqliteFailure(error, _)))
+                if error.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY
+        ));
+        assert_eq!(user_version(&conn).unwrap(), 1);
+        assert_eq!(count(&conn, "attention_event"), 2);
+    }
+
+    #[test]
+    fn should_keep_linked_rows_when_a_migration_rebuilds_thread() {
+        let conn = version_1_connection();
+        let thread_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE name = 'thread'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let rebuild = format!(
+            "{};
+             INSERT INTO thread_new SELECT * FROM thread;
+             DROP TABLE thread;
+             ALTER TABLE thread_new RENAME TO thread;",
+            thread_sql.replacen("CREATE TABLE thread (", "CREATE TABLE thread_new (", 1)
+        );
+
+        migrate(&conn, &[INITIAL_SCHEMA, &rebuild], 1).unwrap();
+
+        assert_eq!(user_version(&conn).unwrap(), 2);
+        assert_eq!(count(&conn, "thread"), 2);
+        assert_eq!(count(&conn, "attention_event"), 2);
+        assert_eq!(count(&conn, "conversation"), 1);
+        let fk: i32 = conn
+            .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+            .unwrap();
+        assert_eq!(fk, 1);
+    }
+}

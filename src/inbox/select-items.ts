@@ -1,0 +1,146 @@
+import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
+import type { Thread } from '../ipc/bindings/Thread';
+import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
+import type { NavKey, StateFilter } from '../store/view-store';
+import { ATTENTION_ORDER } from './build-nav-tree';
+import { homeOf } from './home-of';
+
+/**
+ * One entry in a list. An attention item (`attention` set) is one thread's uncleared events of one category;
+ * every other item is a whole thread. `key` is `<threadId>:<category>` for the first and the thread id for the second.
+ */
+export type ListItem = { key: string; thread: Thread; attention: ThreadAttention | null };
+
+type SelectOptions = { nav: NavKey; unreadOnly: boolean; stateFilter: StateFilter; query: string; scope: 'view' | 'all' };
+
+export function itemKey(threadId: string, category: AttentionCategory | null | undefined): string {
+  return category ? `${threadId}:${category}` : threadId;
+}
+
+/** Splits a list item key. Fails on a key with an unknown category, since only `itemKey` builds keys. */
+export function parseItemKey(key: string): { threadId: string; category: AttentionCategory | null } {
+  const separator = key.indexOf(':');
+  if (separator < 0) {
+    return { threadId: key, category: null };
+  }
+  const category = key.slice(separator + 1);
+  if (!(ATTENTION_ORDER as string[]).includes(category)) {
+    throw new Error(`Unknown attention category in list item key ${key}`);
+  }
+  return { threadId: key.slice(0, separator), category: category as AttentionCategory };
+}
+
+/** The item a key names, looked up in every thread rather than one list. `null` when the thread or the attention item is gone. */
+export function resolveItem(threads: Thread[], key: string): ListItem | null {
+  const { threadId, category } = parseItemKey(key);
+  const thread = threads.find((candidate) => candidate.id === threadId);
+  if (thread === undefined) {
+    return null;
+  }
+  if (category === null) {
+    return { key, thread, attention: null };
+  }
+  const attention = thread.attention.find((candidate) => candidate.category === category);
+  return attention === undefined ? null : { key, thread, attention };
+}
+
+function parseTerms(query: string): string[] {
+  return query.toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/** A thread not checked yet (`NULL` state) is Open, and a closed issue without a completed reason is Closed. */
+function stateOf(thread: Thread): StateFilter {
+  switch (thread.subjectState) {
+    case null:
+    case 'open':
+      return 'open';
+    case 'merged':
+      return 'merged';
+    case 'closed':
+      return thread.subjectType === 'Issue' && thread.closeReason === 'completed' ? 'completed' : 'closed';
+  }
+}
+
+function matchesThreadNav(thread: Thread, nav: Exclude<NavKey, { kind: 'attention' }>, stateFilter: StateFilter): boolean {
+  switch (nav.kind) {
+    case 'inbox':
+      return !thread.isDone && homeOf(thread) !== 'attention';
+    case 'bookmarked':
+      return thread.bookmarked;
+    case 'repo':
+      return !thread.isDone && thread.repoFullName === nav.repo && homeOf(thread) === 'repo';
+    case 'authored':
+      return !thread.isDone && homeOf(thread) === (nav.subject === 'pr' ? 'your-prs' : 'your-issues') && (stateFilter === 'all' || stateOf(thread) === stateFilter);
+  }
+}
+
+function matchesQuery(thread: Thread, terms: string[]): boolean {
+  const title = thread.title.toLowerCase();
+  return terms.every((term) => title.includes(term));
+}
+
+function byNewest(a: string, b: string): number {
+  return a < b ? 1 : a > b ? -1 : 0;
+}
+
+type AttentionListItem = ListItem & { attention: ThreadAttention };
+
+function attentionItems(threads: Thread[], category: AttentionCategory | undefined, unreadOnly: boolean, terms: string[]): AttentionListItem[] {
+  const items: AttentionListItem[] = [];
+  for (const thread of threads) {
+    if (thread.isDone || !matchesQuery(thread, terms)) {
+      continue;
+    }
+    for (const attention of thread.attention) {
+      if ((category === undefined || attention.category === category) && (!unreadOnly || attention.unread)) {
+        items.push({ key: itemKey(thread.id, attention.category), thread, attention });
+      }
+    }
+  }
+  return items;
+}
+
+function threadItems(threads: Thread[], matches: (thread: Thread) => boolean, unreadOnly: boolean, terms: string[]): ListItem[] {
+  return threads.filter((thread) => matches(thread) && (!unreadOnly || thread.unread) && matchesQuery(thread, terms)).map((thread) => ({ key: thread.id, thread, attention: null }));
+}
+
+/** An attention item is as new as its latest event, a thread item as its thread's last update. */
+function itemTime(item: ListItem): string {
+  return item.attention?.latestEventAt ?? item.thread.updatedAt;
+}
+
+/**
+ * Attention views give one item per uncleared attention item, and the other views one item per thread whose home is that list.
+ * Inbox gives both: every Need attention item plus the thread items of Your PRs, Your issues, and every repository, so a thread
+ * with a mention shows twice. Every list is newest first. Searching all repositories gives every non-Done thread once.
+ */
+export function selectItems(threads: Thread[], options: SelectOptions): ListItem[] {
+  const { nav, unreadOnly, stateFilter, query, scope } = options;
+  const terms = parseTerms(query);
+  let items: ListItem[];
+  if (scope === 'all' && terms.length > 0) {
+    items = threadItems(threads, (thread) => !thread.isDone, unreadOnly, terms);
+  } else if (nav.kind === 'attention') {
+    items = attentionItems(threads, nav.category, unreadOnly, terms);
+  } else {
+    items = threadItems(threads, (thread) => matchesThreadNav(thread, nav, stateFilter), unreadOnly, terms);
+    if (nav.kind === 'inbox') {
+      items.push(...attentionItems(threads, undefined, unreadOnly, terms));
+    }
+  }
+  return items.sort((a, b) => byNewest(itemTime(a), itemTime(b)));
+}
+
+export type ListNoun = 'item' | 'thread';
+
+/** UI copy calls an entry an item in Inbox and the Need attention views, and a thread in every other view, including a search of all repositories. */
+export function listNoun(nav: NavKey, scope: 'view' | 'all', query: string): ListNoun {
+  return (nav.kind === 'inbox' || nav.kind === 'attention') && !(scope === 'all' && query.trim() !== '') ? 'item' : 'thread';
+}
+
+export function showsRepoName(nav: NavKey, scope: 'view' | 'all', query: string): boolean {
+  if (scope === 'all' && query.trim() !== '') {
+    return true;
+  }
+  return nav.kind !== 'repo';
+}

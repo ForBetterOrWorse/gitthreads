@@ -1,0 +1,215 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Session } from '../../ipc/bindings/Session';
+import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
+import { setAnnouncer } from '../live-region/announce';
+import { useSessionStore } from '../../store/session-store';
+import { installTauriMocks } from '../../test/tauri-mocks';
+import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
+import { AppBanners } from './app-banners';
+import { formatTime } from './format-time';
+
+const NOW = new Date('2026-06-01T12:00:00Z');
+const inDays = (days: number) => new Date(NOW.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
+
+const session: Session = { status: 'signedIn', account: null, authMethod: 'pat', tokenExpiresAt: inDays(60), mockMode: false };
+const sync = (state: 'idle' | 'offline' | 'rateLimited', resumeAt = '2026-06-01T15:30:00Z'): SyncStatus => (state === 'rateLimited' ? { state, lastUpdatedAt: null, resumeAt } : { state, lastUpdatedAt: null });
+
+const OFFLINE = /You're offline/;
+const RATE_LIMITED = /rate limit reached/;
+const EXPIRING = /Your GitHub token expires on/;
+const EXPIRED = /Your GitHub token expired on/;
+const NO_EXPIRY = /Your GitHub token never expires/;
+
+describe('AppBanners', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    localStorage.clear();
+    useSessionStore.setState({ signOutError: null });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    { name: 'a healthy session', session, sync: sync('idle'), shown: [] },
+    { name: 'offline', session, sync: sync('offline'), shown: [OFFLINE] },
+    { name: 'rate limited', session, sync: sync('rateLimited', inDays(0.01)), shown: [RATE_LIMITED] },
+    { name: 'a token expiring in 6 days', session: { ...session, tokenExpiresAt: inDays(6) }, sync: sync('idle'), shown: [EXPIRING] },
+    { name: 'a token that expired yesterday', session: { ...session, tokenExpiresAt: inDays(-1) }, sync: sync('idle'), shown: [EXPIRED] },
+    { name: 'a token expiring in 8 days', session: { ...session, tokenExpiresAt: inDays(8) }, sync: sync('idle'), shown: [] },
+    { name: 'a token without an expiration', session: { ...session, tokenExpiresAt: null }, sync: sync('idle'), shown: [NO_EXPIRY] },
+    { name: 'a signed-out session without an expiration', session: { ...session, status: 'signedOut' as const, tokenExpiresAt: null }, sync: sync('idle'), shown: [] },
+    { name: 'a GitHub sign-in, which has no token expiry', session: { ...session, authMethod: 'oauth' as const, tokenExpiresAt: null }, sync: sync('idle'), shown: [] },
+    { name: 'a GitHub sign-in with a stale expiry value', session: { ...session, authMethod: 'oauth' as const, tokenExpiresAt: inDays(1) }, sync: sync('idle'), shown: [] },
+    { name: 'offline with an expiring token', session: { ...session, tokenExpiresAt: inDays(3) }, sync: sync('offline'), shown: [OFFLINE, EXPIRING] },
+  ])('should show only the matching banners for $name', ({ session: current, sync: status, shown }) => {
+    render(<AppBanners session={current} syncStatus={status} onNoExpiryDismissed={() => {}} />);
+
+    const visible = [OFFLINE, RATE_LIMITED, EXPIRING, EXPIRED, NO_EXPIRY].filter((text) => screen.queryByText(text) !== null);
+
+    expect(visible).toEqual(shown);
+  });
+
+  describe('first sync', () => {
+    const FIRST_SYNC = /Loading your inbox from GitHub/;
+    const announcer = vi.fn();
+    const props = { session, onNoExpiryDismissed: () => {} };
+    const syncing = (lastUpdatedAt: string | null): SyncStatus => ({ state: 'syncing', lastUpdatedAt });
+
+    const showAfterDelay = () => act(() => vi.advanceTimersByTime(1000));
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+      vi.setSystemTime(NOW);
+      announcer.mockClear();
+      setAnnouncer(announcer);
+    });
+
+    afterEach(() => {
+      setAnnouncer(null);
+    });
+
+    it('should show the banner and announce its text during the first sync', () => {
+      render(<AppBanners {...props} syncStatus={syncing(null)} />);
+      showAfterDelay();
+
+      expect(screen.getByText(FIRST_SYNC)).toBeInTheDocument();
+      expect(announcer).toHaveBeenCalledExactlyOnceWith('Loading your inbox from GitHub. This can take a few minutes.');
+    });
+
+    it('should announce Inbox loaded when the first sync ends', () => {
+      const { rerender } = render(<AppBanners {...props} syncStatus={syncing(null)} />);
+      showAfterDelay();
+      announcer.mockClear();
+
+      rerender(<AppBanners {...props} syncStatus={{ state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' }} />);
+
+      expect(announcer).toHaveBeenCalledExactlyOnceWith('Inbox loaded');
+    });
+
+    it('should show no banner and announce nothing when the first sync ends within a second', () => {
+      const { rerender } = render(<AppBanners {...props} syncStatus={syncing(null)} />);
+      act(() => vi.advanceTimersByTime(500));
+      rerender(<AppBanners {...props} syncStatus={{ state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' }} />);
+      showAfterDelay();
+
+      expect(screen.queryByText(FIRST_SYNC)).not.toBeInTheDocument();
+      expect(announcer).not.toHaveBeenCalled();
+    });
+
+    it('should show no banner and announce nothing during a regular sync', () => {
+      const { rerender } = render(<AppBanners {...props} syncStatus={sync('idle')} />);
+      announcer.mockClear();
+      rerender(<AppBanners {...props} syncStatus={syncing('2026-06-01T12:00:00Z')} />);
+      rerender(<AppBanners {...props} syncStatus={{ state: 'idle', lastUpdatedAt: '2026-06-01T12:01:00Z' }} />);
+
+      expect(screen.queryByText(FIRST_SYNC)).not.toBeInTheDocument();
+      expect(announcer).not.toHaveBeenCalled();
+    });
+
+    it('should announce nothing when the app launches after a sync completed', () => {
+      render(<AppBanners {...props} syncStatus={{ state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' }} />);
+
+      expect(announcer).not.toHaveBeenCalled();
+    });
+
+    it('should leave the offline banner to announce when the first sync ends offline', () => {
+      const { rerender } = render(<AppBanners {...props} syncStatus={syncing(null)} />);
+      showAfterDelay();
+      announcer.mockClear();
+
+      rerender(<AppBanners {...props} syncStatus={sync('offline')} />);
+
+      expect(announcer).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(OFFLINE));
+    });
+  });
+
+  it('should show the formatted resume time in the rate limited banner', () => {
+    render(<AppBanners session={session} syncStatus={sync('rateLimited', '2026-06-01T15:30:00Z')} onNoExpiryDismissed={() => {}} />);
+
+    expect(screen.getByText(`GitHub rate limit reached. Checking resumes at ${formatTime('2026-06-01T15:30:00Z')}.`)).toBeInTheDocument();
+  });
+
+  it('should not claim that actions are paused in the rate limited banner', () => {
+    render(<AppBanners session={session} syncStatus={sync('rateLimited', '2026-06-01T15:30:00Z')} onNoExpiryDismissed={() => {}} />);
+
+    expect(screen.queryByText(/Actions are/)).not.toBeInTheDocument();
+  });
+
+  it('should list the offline or rate limited banner before the token banner', () => {
+    render(<AppBanners session={{ ...session, tokenExpiresAt: inDays(3) }} syncStatus={sync('offline')} onNoExpiryDismissed={() => {}} />);
+
+    const offline = screen.getByText(OFFLINE);
+    const expiring = screen.getByText(EXPIRING);
+
+    expect(offline.compareDocumentPosition(expiring) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('should only offer Replace token when a handler is given', () => {
+    const expiring = { ...session, tokenExpiresAt: inDays(3) };
+    const { rerender } = render(<AppBanners session={expiring} syncStatus={sync('idle')} onNoExpiryDismissed={() => {}} />);
+    expect(screen.queryAllByRole('button', { name: 'Replace token' })).toHaveLength(0);
+
+    rerender(<AppBanners session={expiring} syncStatus={sync('idle')} onReplaceToken={() => {}} onNoExpiryDismissed={() => {}} />);
+
+    expect(screen.getAllByRole('button', { name: 'Replace token' })[0]).toBeInTheDocument();
+  });
+
+  it('should keep the no-expiration banner hidden after it is dismissed, including after a remount', async () => {
+    const user = userEvent.setup();
+    const onDismissed = vi.fn();
+    const noExpiry = { ...session, tokenExpiresAt: null };
+    const view = render(<AppBanners session={noExpiry} syncStatus={sync('idle')} onNoExpiryDismissed={onDismissed} />);
+
+    await user.click(screen.getByRole('button', { name: 'Dismiss banner' }));
+    view.unmount();
+    render(<AppBanners session={noExpiry} syncStatus={sync('idle')} onNoExpiryDismissed={onDismissed} />);
+
+    expect(onDismissed).toHaveBeenCalledOnce();
+    expect(screen.queryByText(NO_EXPIRY)).not.toBeInTheDocument();
+  });
+
+  it('should show the no-expiration banner again after the token is replaced', async () => {
+    const user = userEvent.setup();
+    const noExpiry = { ...session, tokenExpiresAt: null };
+    const { rerender } = render(<AppBanners session={noExpiry} syncStatus={sync('idle')} onNoExpiryDismissed={() => {}} />);
+    await user.click(screen.getByRole('button', { name: 'Dismiss banner' }));
+
+    localStorage.removeItem(NO_EXPIRY_DISMISSED_KEY);
+    rerender(<AppBanners session={{ ...noExpiry }} syncStatus={sync('idle')} onNoExpiryDismissed={() => {}} />);
+
+    expect(screen.getByText(NO_EXPIRY)).toBeInTheDocument();
+  });
+
+  it('should show the no-expiration banner when storage is unavailable', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+
+    render(<AppBanners session={{ ...session, tokenExpiresAt: null }} syncStatus={sync('idle')} onNoExpiryDismissed={() => {}} />);
+
+    expect(screen.getByText(NO_EXPIRY)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['credentialAccess', "Couldn't sign out. Allow access when your computer asks, so GitThreads can remove your saved sign-in."],
+    ['other', "Couldn't sign out."],
+  ] as const)('should show the %s sign-out failure and retry sign-out from Try again', async (kind, text) => {
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    const signOut = vi.fn();
+    installTauriMocks({ sign_out: signOut });
+    useSessionStore.setState({ signOutError: { kind } });
+    render(<AppBanners session={session} syncStatus={sync('idle')} onNoExpiryDismissed={() => {}} />);
+
+    expect(screen.getByText(text)).toBeInTheDocument();
+    await user.click(screen.getAllByRole('button', { name: 'Try again' })[0]);
+
+    await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1));
+  });
+});

@@ -1,0 +1,121 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeThread } from '../components/conversation/conversation-fixtures';
+import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
+import { useInboxStore } from '../store/inbox-store';
+import { useSyncStore } from '../store/sync-store';
+import { useViewStore } from '../store/view-store';
+import { installTauriMocks } from '../test/tauri-mocks';
+import { runTriageAction } from './run-triage-action';
+
+const item = (category: AttentionCategory) => ({ category, events: [{ id: 'e', createdAt: '2026-06-02T00:00:00Z' }], latestEventAt: '2026-06-02T00:00:00Z', unread: true });
+
+const ok = { threads: [], removedThreadIds: [] };
+
+describe('runTriageAction', () => {
+  beforeEach(() => {
+    useSyncStore.setState({ syncStatus: null });
+    useInboxStore.setState(useInboxStore.getInitialState(), true);
+    useViewStore.setState({ ...useViewStore.getInitialState(), nav: { kind: 'attention' } });
+    installTauriMocks({ clear_attention: () => new Promise(() => undefined), mark_done: () => new Promise(() => undefined) });
+  });
+
+  it('should close the open item and drop it from the selection when Done clears it, and keep the other item of the thread', () => {
+    useInboxStore.setState({ threads: [makeThread({ id: 'a', attention: [item('mention'), item('assign')] })], pending: new Map() });
+    useViewStore.setState({ openId: 'a:mention', selection: new Set(['a:mention', 'a:assign']) });
+
+    runTriageAction('done', ['a:mention']);
+
+    expect(useViewStore.getState().openId).toBeNull();
+    expect([...useViewStore.getState().selection]).toEqual(['a:assign']);
+  });
+
+  it('should keep another item of the thread open when Done clears a different item', () => {
+    useInboxStore.setState({ threads: [makeThread({ id: 'a', attention: [item('mention'), item('assign')] })], pending: new Map() });
+    useViewStore.setState({ openId: 'a:assign' });
+
+    runTriageAction('done', ['a:mention']);
+
+    expect(useViewStore.getState().openId).toBe('a:assign');
+  });
+
+  it('should close every open item of a thread that Done removes', () => {
+    useInboxStore.setState({ threads: [makeThread({ id: 'a', attention: [item('approval-requested'), item('mention')] })], pending: new Map() });
+    useViewStore.setState({ openId: 'a:mention', selection: new Set(['a:mention']) });
+
+    runTriageAction('done', ['a:approval-requested']);
+
+    expect(useViewStore.getState().openId).toBeNull();
+    expect(useViewStore.getState().selection.size).toBe(0);
+  });
+
+  describe('with new updates held', () => {
+    const shownA = makeThread({ id: 'a', attention: [item('mention')] });
+    const commands = () => ({
+      mark_done: vi.fn(() => ok),
+      mark_read: vi.fn(() => ok),
+      clear_attention: vi.fn(() => ok),
+      unsubscribe: vi.fn(() => ok),
+    });
+
+    beforeEach(() => {
+      useInboxStore.setState({
+        threads: [shownA, makeThread({ id: 'b' })],
+        incoming: [makeThread({ id: 'a', unread: true, updatedAt: '2026-06-03T00:00:00Z', attention: [item('mention')] }), makeThread({ id: 'b' })],
+      });
+    });
+
+    it.each([
+      ['done', ['a'], "Can't mark as done because this thread has new updates."],
+      ['read', ['a'], "Can't mark as read because this thread has new updates."],
+      ['done', ['b', 'a'], "Can't mark as done because some of these threads have new updates."],
+      ['read', ['a:security-alert'], "Can't mark as read because this thread has new updates."],
+      ['done', ['b:mention', 'a'], "Can't mark as done because some of these threads have new updates."],
+    ] as const)('should send nothing for %s on %j and offer to load the updates', (kind, keys, message) => {
+      const mocks = commands();
+      installTauriMocks(mocks);
+
+      runTriageAction(kind, [...keys]);
+
+      expect(mocks.mark_done).not.toHaveBeenCalled();
+      expect(mocks.mark_read).not.toHaveBeenCalled();
+      expect(mocks.clear_attention).not.toHaveBeenCalled();
+      expect(useInboxStore.getState().pending.size).toBe(0);
+      expect(useViewStore.getState().failure).toMatchObject({ message, blocked: true, action: { label: 'Load updates' } });
+    });
+
+    it('should load the held items and select Inbox from the banner action', () => {
+      installTauriMocks(commands());
+      runTriageAction('done', ['a']);
+
+      useViewStore.getState().failure?.action?.onAction();
+
+      expect(useInboxStore.getState().incoming).toBeNull();
+      expect(useInboxStore.getState().threads[0].updatedAt).toBe('2026-06-03T00:00:00Z');
+      expect(useViewStore.getState().nav).toEqual({ kind: 'inbox' });
+    });
+
+    it('should let Done go through on a thread whose held update is already read', () => {
+      useInboxStore.setState({ incoming: [makeThread({ id: 'a', unread: false, updatedAt: '2026-06-03T00:00:00Z', attention: [] }), makeThread({ id: 'b' })] });
+      const mocks = commands();
+      installTauriMocks(mocks);
+
+      runTriageAction('done', ['a']);
+
+      expect(mocks.mark_done).toHaveBeenCalledOnce();
+      expect(useViewStore.getState().failure).toBeNull();
+    });
+
+    it.each([
+      ['done', 'a:mention', 'clear_attention'],
+      ['unsubscribe', 'a', 'unsubscribe'],
+    ] as const)('should let %s on %s go through', (kind, key, command) => {
+      const mocks = commands();
+      installTauriMocks(mocks);
+
+      runTriageAction(kind, [key]);
+
+      expect(mocks[command]).toHaveBeenCalledOnce();
+      expect(useViewStore.getState().failure).toBeNull();
+    });
+  });
+});

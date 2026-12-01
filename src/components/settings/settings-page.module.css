@@ -1,0 +1,36 @@
+.heading:focus-visible {
+  outline: 2px solid var(--focus-outlineColor);
+  outline-offset: var(--base-size-4);
+}
+
+/* Keeps each label close to its control, so a switch is read with the row it belongs to. */
+.section {
+  max-inline-size: 32rem;
+}
+
+/* Primer hides a closed sub-list with `display: none` and no transition. */
+.nav :global([data-component='NavList.SubNav']) {
+  opacity: 1;
+  transition:
+    opacity 150ms ease-out,
+    display 150ms allow-discrete;
+}
+
+@starting-style {
+  .nav :global([data-component='NavList.SubNav']) {
+    opacity: 0;
+  }
+}
+
+.nav :global([aria-expanded='false'] ~ [data-component='NavList.SubNav']) {
+  opacity: 0;
+}
+
+/*
+ * Primer indents a sub-item by one 8px step, which leaves its label left of the parent's label
+ * when the parent has a leading icon. The extra 16px lines it up with the parent's label, as
+ * GitHub's own settings sidebar does.
+ */
+.nav :global([data-component='NavList.SubNav'] [data-component='ActionList.Item.Label']) {
+  margin-inline-start: var(--base-size-16);
+}

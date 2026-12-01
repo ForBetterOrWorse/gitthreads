@@ -1,0 +1,79 @@
+.enter,
+.exit {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.enter {
+  animation: grow var(--motion-duration-short) var(--motion-easing-enter);
+}
+
+.exit {
+  animation: shrink var(--motion-duration-short) var(--motion-easing-exit) forwards;
+}
+
+.content {
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.enter .content {
+  animation: slide-in var(--motion-duration-short) var(--motion-easing-enter);
+}
+
+.exit .content {
+  animation: slide-out var(--motion-duration-short) var(--motion-easing-exit) forwards;
+}
+
+@keyframes grow {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+@keyframes shrink {
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+@keyframes slide-in {
+  from {
+    transform: translateY(-100%);
+  }
+}
+
+@keyframes slide-out {
+  to {
+    transform: translateY(-100%);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .enter {
+    animation: fade-in var(--motion-duration-micro) var(--motion-easing-linear);
+  }
+
+  .exit {
+    animation: fade-out var(--motion-duration-micro) var(--motion-easing-linear) forwards;
+  }
+
+  .enter .content,
+  .exit .content {
+    animation: none;
+  }
+}

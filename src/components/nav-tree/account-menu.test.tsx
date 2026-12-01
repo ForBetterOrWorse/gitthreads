@@ -1,0 +1,116 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { usePreferencesStore } from '../../store/preferences-store';
+import { useSessionStore } from '../../store/session-store';
+import { installTauriMocks } from '../../test/tauri-mocks';
+import { LiveRegion } from '../live-region/live-region';
+import { AccountMenu } from './account-menu';
+
+const account = { id: 1, login: 'octocat', avatarUrl: 'https://example.test/a.png' };
+
+function renderMenu(props: Partial<Parameters<typeof AccountMenu>[0]> = {}) {
+  return render(
+    <>
+      <LiveRegion />
+      <AccountMenu account={account} onShowSettings={vi.fn()} {...props} />
+    </>
+  );
+}
+
+async function openMenu(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'octocat' }));
+}
+
+describe('AccountMenu', () => {
+  beforeEach(() => {
+    usePreferencesStore.setState({ singleKeyShortcuts: false });
+    useSessionStore.setState({ session: { status: 'signedIn', account, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
+  });
+
+  it('should show the Keyboard shortcuts item only when a handler is given', async () => {
+    const user = userEvent.setup();
+    const onShowShortcuts = vi.fn();
+    const { unmount } = renderMenu();
+    await openMenu(user);
+    expect(screen.queryByRole('menuitem', { name: 'Keyboard shortcuts' })).not.toBeInTheDocument();
+    unmount();
+
+    renderMenu({ onShowShortcuts });
+    await openMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: 'Keyboard shortcuts' }));
+
+    expect(onShowShortcuts).toHaveBeenCalledWith(screen.getByRole('button', { name: /octocat/ }));
+  });
+
+  it('should sign out in one select with no dialog', async () => {
+    const user = userEvent.setup();
+    const signOut = vi.fn();
+    installTauriMocks({ sign_out: signOut, queued_action_count: () => 0 });
+    renderMenu();
+
+    await openMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+
+    await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('should open the sign-out dialog when changes are queued, and return focus to the trigger on Cancel', async () => {
+    const user = userEvent.setup();
+    const signOut = vi.fn();
+    installTauriMocks({ queued_action_count: () => 2, send_queued_actions: () => new Promise(() => {}), sign_out: signOut });
+    renderMenu();
+
+    await openMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+    expect(await screen.findByRole('dialog', { name: 'Sign out' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(signOut).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'octocat' })).toHaveFocus();
+  });
+
+  it('should hold the sign-out failure in the session store when signing out fails', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({
+      queued_action_count: () => 0,
+      sign_out: () => {
+        throw { kind: 'credentialAccess' };
+      },
+    });
+    renderMenu();
+
+    await openMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+
+    await waitFor(() => expect(useSessionStore.getState().signOutError).toEqual({ kind: 'credentialAccess' }));
+  });
+
+  it('should pass the trigger to onShowSettings when Settings is chosen', async () => {
+    const user = userEvent.setup();
+    const onShowSettings = vi.fn();
+    renderMenu({ onShowSettings });
+
+    await openMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
+
+    expect(onShowSettings).toHaveBeenCalledWith(screen.getByRole('button', { name: 'octocat' }));
+  });
+
+  it.each([
+    ['on', true, true],
+    ['off', false, false],
+  ])('should show the Shift+/ key hint on Keyboard shortcuts only when shortcuts are %s', async (_name, singleKeyShortcuts, shown) => {
+    const user = userEvent.setup();
+    usePreferencesStore.setState({ singleKeyShortcuts });
+    renderMenu({ onShowShortcuts: vi.fn() });
+
+    await openMenu(user);
+
+    const menuItem = within(screen.getByRole('menuitem', { name: /Keyboard shortcuts/ }));
+    expect(menuItem.queryByText('⇧') !== null && menuItem.queryByText('/') !== null).toBe(shown);
+  });
+});
