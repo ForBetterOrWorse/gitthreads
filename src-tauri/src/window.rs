@@ -656,7 +656,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
-pub fn on_run_event(app: &AppHandle, event: RunEvent) {
+pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
     #[cfg(target_os = "macos")]
     if let RunEvent::Reopen { .. } = event {
         show_main(app);

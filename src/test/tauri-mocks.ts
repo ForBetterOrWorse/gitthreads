@@ -10,6 +10,7 @@ export type CommandTableImpl = {
 /** Commands the UI calls on its own whose result no test reads. A test that checks them passes its own handler. */
 const DEFAULT_HANDLERS: Partial<CommandTableImpl> = {
   first_screen_rendered: () => undefined,
+  get_app_update: () => ({ currentVersion: '0.1.0', ready: null }),
 };
 
 export function installTauriMocks(overrides: Partial<CommandTableImpl>): void {

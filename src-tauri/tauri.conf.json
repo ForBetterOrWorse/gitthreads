@@ -13,6 +13,13 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.githubusercontent.com https://github.githubassets.com https://github.com; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVGREZEOUE2NTE2QTc4RjYKUldUMmVHcFJwdG5mWHplaU9XVVdCY3lmUGhwSnFvT2RVTXBjc3k5b08wdGsxNHNoZGJTbjJNWVcK",
+      "endpoints": ["https://github.com/ForBetterOrWorse/gitthreads/releases/latest/download/latest.json"],
+      "requireSignedVersion": true
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",

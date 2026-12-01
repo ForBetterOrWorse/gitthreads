@@ -39,6 +39,8 @@
     "allow-export-data",
     "allow-import-data",
     "allow-first-screen-rendered",
-    "allow-quit-app"
+    "allow-quit-app",
+    "allow-get-app-update",
+    "allow-restart-to-update"
   ]
 }

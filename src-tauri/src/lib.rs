@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod alerts;
+pub mod app_update;
 pub mod auth;
 pub mod backup;
 pub mod classify;
@@ -134,7 +135,8 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             window::show_main(app);
         }))
-        .plugin(window::window_state_plugin());
+        .plugin(window::window_state_plugin())
+        .plugin(tauri_plugin_updater::Builder::new().build());
     let builder = builder.plugin(window::navigation_guard_plugin());
     builder
         .manage(window::MainWindowState::default())
@@ -164,6 +166,7 @@ pub fn run() {
                 eprintln!("gitthreads: could not add the tray icon: {error}");
             }
             finish_pending_erases(app.handle(), &state);
+            app_update::start(app.handle(), state.config.update_endpoint.clone())?;
             app.notification().on_action({
                 let app = app.handle().clone();
                 move |performed| alerts::on_alert_action(&app, performed)
@@ -210,8 +213,15 @@ pub fn run() {
             commands::backup::import_data,
             commands::window::first_screen_rendered,
             commands::window::quit_app,
+            commands::app_update::get_app_update,
+            commands::app_update::restart_to_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(window::on_run_event);
+        .run(|app, event| {
+            window::on_run_event(app, &event);
+            if matches!(event, tauri::RunEvent::Exit) {
+                app_update::install_on_exit(app);
+            }
+        });
 }

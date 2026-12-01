@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { ActionOutcome } from './bindings/ActionOutcome';
 import type { AlertRule } from './bindings/AlertRule';
 import type { AlertScope } from './bindings/AlertScope';
+import type { AppUpdate } from './bindings/AppUpdate';
 import type { AttentionCategory } from './bindings/AttentionCategory';
 import type { BackupError } from './bindings/BackupError';
 import type { BackupPreferences } from './bindings/BackupPreferences';
@@ -56,6 +57,8 @@ export type CommandTable = {
   import_data: { args: undefined; result: ImportOutcome };
   first_screen_rendered: { args: undefined; result: void };
   quit_app: { args: undefined; result: void };
+  get_app_update: { args: undefined; result: AppUpdate };
+  restart_to_update: { args: undefined; result: void };
 };
 
 export type CommandName = keyof CommandTable;
@@ -297,4 +300,14 @@ export function firstScreenRendered(): Promise<void> {
 /** Quits the app. Changes still waiting to reach GitHub stay queued and go out at the next launch. */
 export function quitApp(): Promise<void> {
   return call('quit_app');
+}
+
+/** The running version, and the downloaded version waiting to install, if any. */
+export function getAppUpdate(): Promise<AppUpdate> {
+  return call('get_app_update');
+}
+
+/** Installs the ready version. Rejects with an `AppUpdateError`. On success the app closes and reopens. */
+export function restartToUpdate(): Promise<void> {
+  return call('restart_to_update');
 }

@@ -608,6 +608,41 @@ pub struct DeviceCode {
     pub expires_at: String,
 }
 
+/// What the app knows about its own updates: the running version, and a newer version that is
+/// downloaded, verified, and waiting to be installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct AppUpdate {
+    pub current_version: String,
+    pub ready: Option<ReadyUpdate>,
+}
+
+/// A downloaded version. `installs_on_quit` is false where installing would ask for a password
+/// (a `.deb` install, a macOS app folder the user cannot write), so the UI offers
+/// **Restart to update** only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ReadyUpdate {
+    pub version: String,
+    pub installs_on_quit: bool,
+}
+
+/// Why `restart_to_update` failed. The reason goes to the log, never to the UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, thiserror::Error, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AppUpdateError {
+    /// Nothing is ready, or an install is already running.
+    #[error("no new version is ready to install")]
+    NotReady,
+    /// The install did not finish: the user cancelled the administrator prompt, the disk is full,
+    /// the app runs from a read-only location, or the package file is gone.
+    #[error("the new version could not be installed")]
+    InstallFailed,
+}
+
 /// Why a device sign-in ended without a session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(

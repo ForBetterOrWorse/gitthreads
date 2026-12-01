@@ -32,6 +32,8 @@ const APP_COMMANDS: &[&str] = &[
     "import_data",
     "first_screen_rendered",
     "quit_app",
+    "get_app_update",
+    "restart_to_update",
 ];
 
 const CAPABILITY_FILE: &str = "capabilities/default.json";

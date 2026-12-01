@@ -1,6 +1,7 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { ActionsFailed } from './bindings/ActionsFailed';
 import type { AlertClicked } from './bindings/AlertClicked';
+import type { AppUpdate } from './bindings/AppUpdate';
 import type { DeviceSignInFailed } from './bindings/DeviceSignInFailed';
 import type { InboxChanged } from './bindings/InboxChanged';
 import type { Session } from './bindings/Session';
@@ -13,6 +14,7 @@ export type EventTable = {
   'sync-status': SyncStatus;
   'session-changed': Session;
   'device-sign-in-failed': DeviceSignInFailed;
+  'app-update-changed': AppUpdate;
 };
 
 export type EventName = keyof EventTable;
@@ -43,4 +45,8 @@ export function onSessionChanged(callback: (payload: Session) => void): Promise<
 
 export function onDeviceSignInFailed(callback: (payload: DeviceSignInFailed) => void): Promise<UnlistenFn> {
   return subscribe('device-sign-in-failed', callback);
+}
+
+export function onAppUpdateChanged(callback: (payload: AppUpdate) => void): Promise<UnlistenFn> {
+  return subscribe('app-update-changed', callback);
 }

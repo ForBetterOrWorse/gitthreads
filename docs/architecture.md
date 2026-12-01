@@ -8,26 +8,27 @@ The Rust core owns everything that touches GitHub or the disk: the token, all HT
 
 Rust core, `src-tauri/src/`:
 
-| Path                                                                                                                                | Owns                                                                                                   |
-| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `main.rs`, `lib.rs`                                                                                                                 | Entry point (`--mcp` branches off before any Tauri code), builder, plugins, `setup`, command handlers  |
-| `config.rs`                                                                                                                         | `Config`: API, GraphQL, and OAuth URLs, OAuth `client_id`, mock mode, credential service, file names   |
-| `storage.rs`                                                                                                                        | Per-account paths, the active-account pointer, webview data store ids                                  |
-| `state.rs`, `error.rs`, `dto.rs`                                                                                                    | `AppState`; `AppError` and the serializable error enums; types the UI sees (serde camelCase, ts-rs)    |
-| `github/` (`mod.rs`, `rest.rs`, `graphql.rs`, `limits.rs`, `notification.rs`, `teams.rs`, `queries/`)                               | `GitHubClient`, REST and GraphQL calls, rate-limit mapping, notification types, GraphQL query text     |
-| `auth/` (`token.rs`, `credentials.rs`, `session.rs`, `refresh.rs`, `device_flow.rs`)                                                | Token validation and scope check, credential stores, session and launch, OAuth refresh, device sign-in |
-| `db/` (`mod.rs`, `migrations/`, `schema_snapshot.sql`, and one file per table)                                                      | SQLite connection, schema and migrations, queries                                                      |
-| `sync/` (`apply.rs`, `poller.rs`, `activity_check.rs`)                                                                              | Merging notification pages, the poll loop, activity checks                                             |
-| `classify/` (`mod.rs`, `attention.rs`)                                                                                              | Attention categories for events and notifications                                                      |
-| `conversation/` (`fetch.rs`, `normalize.rs`, `sanitize.rs`, `delete_branch.rs`)                                                     | Conversation fetch and cache, GraphQL to DTO, HTML sanitizing, branch deletion                         |
-| `backup/` (`format.rs`, `export.rs`, `import.rs`)                                                                                   | Backup file format, export, validation and merge                                                       |
-| `actions.rs`                                                                                                                        | Action queue worker and local triage writes                                                            |
-| `alerts.rs`                                                                                                                         | Desktop alert triggers, posting, clicks, the dock badge                                                |
-| `links.rs`                                                                                                                          | GitHub page URLs for threads and event fragments                                                       |
-| `window.rs`                                                                                                                         | The main window, its content webviews, store switching and removal                                     |
-| `tray.rs`                                                                                                                           | Tray icon and its Open and Quit menu, built on Windows and Linux only                                  |
-| `commands/` (`session.rs`, `device_sign_in.rs`, `inbox.rs`, `conversation.rs`, `links.rs`, `settings.rs`, `backup.rs`, `window.rs`) | `#[tauri::command]` wrappers                                                                           |
-| `mcp/` (`mod.rs`, `queries.rs`, `tools.rs`)                                                                                         | Read-only MCP server. Imports only `config`, `db`, `dto`, `links`, `storage`.                          |
+| Path                                                                                                                                                 | Owns                                                                                                   |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `main.rs`, `lib.rs`                                                                                                                                  | Entry point (`--mcp` branches off before any Tauri code), builder, plugins, `setup`, command handlers  |
+| `config.rs`                                                                                                                                          | `Config`: API, GraphQL, and OAuth URLs, OAuth `client_id`, mock mode, credential service, file names   |
+| `storage.rs`                                                                                                                                         | Per-account paths, the active-account pointer, webview data store ids                                  |
+| `state.rs`, `error.rs`, `dto.rs`                                                                                                                     | `AppState`; `AppError` and the serializable error enums; types the UI sees (serde camelCase, ts-rs)    |
+| `github/` (`mod.rs`, `rest.rs`, `graphql.rs`, `limits.rs`, `notification.rs`, `teams.rs`, `queries/`)                                                | `GitHubClient`, REST and GraphQL calls, rate-limit mapping, notification types, GraphQL query text     |
+| `auth/` (`token.rs`, `credentials.rs`, `session.rs`, `refresh.rs`, `device_flow.rs`)                                                                 | Token validation and scope check, credential stores, session and launch, OAuth refresh, device sign-in |
+| `db/` (`mod.rs`, `migrations/`, `schema_snapshot.sql`, and one file per table)                                                                       | SQLite connection, schema and migrations, queries                                                      |
+| `sync/` (`apply.rs`, `poller.rs`, `activity_check.rs`)                                                                                               | Merging notification pages, the poll loop, activity checks                                             |
+| `classify/` (`mod.rs`, `attention.rs`)                                                                                                               | Attention categories for events and notifications                                                      |
+| `conversation/` (`fetch.rs`, `normalize.rs`, `sanitize.rs`, `delete_branch.rs`)                                                                      | Conversation fetch and cache, GraphQL to DTO, HTML sanitizing, branch deletion                         |
+| `backup/` (`format.rs`, `export.rs`, `import.rs`)                                                                                                    | Backup file format, export, validation and merge                                                       |
+| `actions.rs`                                                                                                                                         | Action queue worker and local triage writes                                                            |
+| `alerts.rs`                                                                                                                                          | Desktop alert triggers, posting, clicks, the dock badge                                                |
+| `links.rs`                                                                                                                                           | GitHub page URLs for threads and event fragments                                                       |
+| `app_update.rs`                                                                                                                                      | New versions: check loop, state, package folder, install at quit                                       |
+| `window.rs`                                                                                                                                          | The main window, its content webviews, store switching and removal                                     |
+| `tray.rs`                                                                                                                                            | Tray icon and its Open and Quit menu, built on Windows and Linux only                                  |
+| `commands/` (`session.rs`, `device_sign_in.rs`, `inbox.rs`, `conversation.rs`, `links.rs`, `settings.rs`, `backup.rs`, `window.rs`, `app_update.rs`) | `#[tauri::command]` wrappers                                                                           |
+| `mcp/` (`mod.rs`, `queries.rs`, `tools.rs`)                                                                                                          | Read-only MCP server. Imports only `config`, `db`, `dto`, `links`, `storage`.                          |
 
 `src-tauri/build.rs` fails the build when a command in `APP_COMMANDS` has no matching `allow-<command>` permission in `capabilities/default.json`.
 
@@ -153,6 +154,7 @@ Commands are wrapped in `src/ipc/commands.ts`, where `CommandTable` maps each co
 | Conversations       | `get_cached_conversation`, `fetch_conversation`, `delete_branch`                                                                                  |
 | Settings and backup | `get_alert_rules`, `set_alert_rule`, `export_data`, `import_data`                                                                                 |
 | Window              | `first_screen_rendered`, `quit_app`                                                                                                               |
+| App updates         | `get_app_update`, `restart_to_update`                                                                                                             |
 
 | Event                   | Payload              | Sent when                                                             |
 | ----------------------- | -------------------- | --------------------------------------------------------------------- |
@@ -162,6 +164,7 @@ Commands are wrapped in `src/ipc/commands.ts`, where `CommandTable` maps each co
 | `session-changed`       | `Session`            | Sign-in, sign-out, erase, a token turning invalid, a new token expiry |
 | `device-sign-in-failed` | `DeviceSignInFailed` | The device flow ended without signing in                              |
 | `alert-clicked`         | `AlertClicked`       | The user clicked a desktop alert                                      |
+| `app-update-changed`    | `AppUpdate`          | A new version finished downloading and is ready to install            |
 
 A command that waits on the network, disk, or a timer is `async`, because a synchronous command runs on the main thread and freezes the window.
 
@@ -243,6 +246,18 @@ A backup is a JSON file of the signed-in account's local data: threads, attentio
 - **Trust boundary.** An imported file is untrusted. `import::validate` parses it with typed structs, and URL fields must start with `https://github.com/` (or `https://avatars.githubusercontent.com/` for avatars), so a hand-edited file cannot make `open_link` open another site.
 - **Merge.** One transaction, and nothing local is deleted. The file must belong to the signed-in account. Conflicts resolve as described in `docs/features.md` ("Data"). Import stops sync during the merge, then emits `inbox-changed` with `source: 'import'`.
 - **Versions.** `BACKUP_VERSION` is 1. A newer file is refused as `tooNew`. A migration that changes a user-owned column updates the backup code too (`AGENTS.md`, "Database schema").
+
+## App updates (`app_update.rs`, `commands/app_update.rs`)
+
+Rust checks for a new version, downloads it, and installs it. The decisions and their alternatives are in `docs/adr/2026-12-02-app-updates.md`. Only `tauri-plugin-updater` is used, and the webview has no `updater:*` permission: it calls `get_app_update` and `restart_to_update` and listens for `app-update-changed`.
+
+- **Checks.** `app_update::run` checks at launch, then 4 hours after the start of each check by the wall clock (`Clock`), sleeping at most 15 minutes at a time so a computer that slept does not delay the next check. It runs whatever the session state. A failed check or download logs one line and waits for the next check, with no UI.
+- **State.** `UpdateState` holds the running version, the ready version, and whether an install runs. The running version is `app.package_info().version`, not `CARGO_PKG_VERSION`, because a build with `--config '{"version":...}'` changes only the first, and the updater compares against it. The ready version has to be newer than the running one, and a newer download replaces it only after it verifies, so a failed download keeps the ready one.
+- **Package.** A download is written to `<app cache dir>/updates/<version>.update` (`PackageStore`, created with `storage::create_private_dir`) and the folder is deleted at launch. `Update::install` verifies the bytes again before installing.
+- **Source.** `VersionSource` hides the network from the loop. `PluginSource` builds the updater on every check, with a version comparator that accepts only a version newer than the newest the app has, and `requireSignedVersion` on in `tauri.conf.json`, which makes the plugin reject a package signed for another version than the one `latest.json` announces. Endpoint and public key are in `plugins.updater` in `tauri.conf.json`; `releases/latest` skips drafts and prereleases.
+- **Where it checks.** `Config.update_endpoint`: `Release` in release builds; `Off` in debug builds, so an unbundled dev binary is never replaced. A debug build in mock mode uses `Loopback(url)` when `GITTHREADS_UPDATE_URL` is a loopback URL. Release builds ignore the variable.
+- **Install at quit.** The `RunEvent::Exit` handler calls `install_on_exit`, which installs the ready version when `installs_on_quit` is true. It is false for a `.deb` install (`pkexec` asks for a password) and for a macOS app whose bundle or folder the user cannot write (the plugin falls back to an administrator prompt). Windows installs with `restart_after_install(false)` so the installer does not reopen the app.
+- **Restart to update.** `restart_to_update` runs `begin_install` (`NotReady` when nothing is ready or an install already runs), installs inside `spawn_blocking`, then calls `AppHandle::request_restart()`. A failure clears the install flag and returns `InstallFailed`; the reason goes to the log only. Because the install flag stays set, the restart's own `Exit` does not install a second time. On Windows a successful install exits the process, and the installer reopens the app.
 
 ## Desktop alerts (`alerts.rs`, `db/alert_rules.rs`)
 

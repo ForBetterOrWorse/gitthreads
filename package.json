@@ -24,7 +24,7 @@
     "dev:mock": "tsx mock-server/src/dev-mock.ts",
     "dev:mock-app": "GITTHREADS_MOCK=1 GITTHREADS_API_URL=http://127.0.0.1:4010 GITTHREADS_GRAPHQL_URL=http://127.0.0.1:4010/graphql GITTHREADS_OAUTH_URL=http://127.0.0.1:4010 tauri dev",
     "debug:mock": "tsx mock-server/src/dev-mock.ts debug",
-    "debug:mock-app": "pnpm build:debug && GITTHREADS_MOCK=1 GITTHREADS_API_URL=http://127.0.0.1:4010 GITTHREADS_GRAPHQL_URL=http://127.0.0.1:4010/graphql GITTHREADS_OAUTH_URL=http://127.0.0.1:4010 src-tauri/target/debug/bundle/macos/GitThreads.app/Contents/MacOS/GitThreads"
+    "debug:mock-app": "pnpm build:debug && GITTHREADS_MOCK=1 GITTHREADS_API_URL=http://127.0.0.1:4010 GITTHREADS_GRAPHQL_URL=http://127.0.0.1:4010/graphql GITTHREADS_OAUTH_URL=http://127.0.0.1:4010 GITTHREADS_UPDATE_URL=http://127.0.0.1:4010/updates/latest.json src-tauri/target/debug/bundle/macos/GitThreads.app/Contents/MacOS/GitThreads"
   },
   "dependencies": {
     "@primer/css": "22.3.3",

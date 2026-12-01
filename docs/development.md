@@ -197,14 +197,29 @@ Start the app with `GITTHREADS_OPEN_LINK_FAILS=1` (for example `GITTHREADS_OPEN_
 
 ### Environment variables
 
-| Variable            | Default | Meaning                                                                            |
-| ------------------- | ------- | ---------------------------------------------------------------------------------- |
-| `MOCK_PORT`         | `4010`  | Port for the API server, which the app calls                                       |
-| `MOCK_CONTROL_PORT` | `4011`  | Port for the control listener (`/__mock/*`), which `mock:tick` and `dev:mock` call |
-| `MOCK_SEED`         | `1`     | Seed for the generated inboxes (`mainuser` uses it, `otheruser` uses it plus 1000) |
-| `MOCK_THREADS`      | `200`   | Number of generated threads                                                        |
+| Variable              | Default | Meaning                                                                             |
+| --------------------- | ------- | ----------------------------------------------------------------------------------- |
+| `MOCK_PORT`           | `4010`  | Port for the API server, which the app calls                                        |
+| `MOCK_CONTROL_PORT`   | `4011`  | Port for the control listener (`/__mock/*`), which `mock:tick` and `dev:mock` call  |
+| `MOCK_SEED`           | `1`     | Seed for the generated inboxes (`mainuser` uses it, `otheruser` uses it plus 1000)  |
+| `MOCK_THREADS`        | `200`   | Number of generated threads                                                         |
+| `MOCK_UPDATE_DIR`     | unset   | Folder of signed packages for the update route (below). Needs `MOCK_UPDATE_VERSION` |
+| `MOCK_UPDATE_VERSION` | unset   | The version `latest.json` announces. Needs `MOCK_UPDATE_DIR`                        |
 
 Invalid values fall back to the default.
+
+### New versions
+
+Debug builds never look for a new version, so `pnpm dev` and `pnpm dev:mock` never replace the dev binary. The one exception is mock mode with `GITTHREADS_UPDATE_URL` set to a loopback URL: the app then checks that URL instead of the release endpoint. `pnpm debug:mock-app` sets it to `http://127.0.0.1:4010/updates/latest.json`; `pnpm dev:mock-app` does not. Release builds ignore the variable.
+
+The mock server answers two routes on the API listener:
+
+| Route                      | Answer                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /updates/latest.json` | `204` (no update) unless `MOCK_UPDATE_DIR` and `MOCK_UPDATE_VERSION` are both set. Then a manifest built from the folder on each request: one entry per package that has a `<package>.sig` file, keyed by the server's own system and architecture (`darwin`, `windows`, or `linux`, then `aarch64` or `x86_64`). `*.app.tar.gz`, `*-setup.exe`, and `*.AppImage` go under `<os>-<arch>`, and `*.deb` under `<os>-<arch>-deb`. |
+| `GET /updates/<name>`      | The package, only when `<name>` is a package file listed in the folder. `404` otherwise.                                                                                                                                                                                                                                                                                                                                       |
+
+The app installs only a package signed with the private key that matches `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`. A maintainer who holds the project's updater key signs the test package with it and builds the app under test as it is. A contributor without that key generates a throwaway pair (`pnpm tauri signer generate`) and passes its public key with `--config '{"plugins":{"updater":{"pubkey":"<public key>"}}}'` to both builds. Put the packages and their `.sig` files in one folder, start the server with both variables, and run `pnpm debug:mock-app`. With no folder set, the app logs nothing about new versions.
 
 ### Scenarios
 

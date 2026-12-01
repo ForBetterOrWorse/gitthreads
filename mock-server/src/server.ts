@@ -8,6 +8,7 @@ import { createControlHandlers, type ControlHooks } from './control';
 import { createGraphqlHandlers } from './handlers/graphql';
 import { createOAuthHandlers } from './handlers/oauth';
 import { createRestHandlers } from './handlers/rest';
+import { createUpdateHandlers, readUpdateOptions, type UpdateOptions } from './handlers/updates';
 import { createMockState, type MockState } from './mock-state';
 
 export const DEFAULT_PORT = 4010;
@@ -22,6 +23,8 @@ export interface MockServerOptions {
   controlPort?: number;
   seed?: number;
   threadCount?: number;
+  /** Serves a locally signed update at `/updates/*`. Without it `/updates/latest.json` answers `204`. */
+  update?: UpdateOptions;
   /** Receives one line per API request: `<METHOD> <path>`, plus the GraphQL operation name. Off by default. */
   log?: (line: string) => void;
 }
@@ -74,7 +77,7 @@ function stop(server: Server): Promise<void> {
   });
 }
 
-export async function startMockServer({ port = DEFAULT_PORT, controlPort = 0, seed = DEFAULT_SEED, threadCount = DEFAULT_THREAD_COUNT, log }: MockServerOptions = {}): Promise<RunningMockServer> {
+export async function startMockServer({ port = DEFAULT_PORT, controlPort = 0, seed = DEFAULT_SEED, threadCount = DEFAULT_THREAD_COUNT, update, log }: MockServerOptions = {}): Promise<RunningMockServer> {
   const state = createMockState({ seed, threadCount });
   let boundPort = port;
   const hooks: ControlHooks = {
@@ -90,7 +93,7 @@ export async function startMockServer({ port = DEFAULT_PORT, controlPort = 0, se
       state.offline = on;
     },
   };
-  const server = createServer(...(log ? [createLogHandler(log)] : []), ...createRestHandlers(state), ...createGraphqlHandlers(state), ...createOAuthHandlers(state), ...createControlHandlers(state, hooks));
+  const server = createServer(...(log ? [createLogHandler(log)] : []), ...createRestHandlers(state), ...createGraphqlHandlers(state), ...createOAuthHandlers(state), ...createUpdateHandlers(update), ...createControlHandlers(state, hooks));
   const controlServer = createServer(...createControlHandlers(state, hooks));
   boundPort = await listen(server, port);
   let boundControlPort: number;
@@ -124,6 +127,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     controlPort: readEnvInt(env.MOCK_CONTROL_PORT, DEFAULT_CONTROL_PORT, 0),
     seed: readEnvInt(env.MOCK_SEED, DEFAULT_SEED, 0),
     threadCount: readEnvInt(env.MOCK_THREADS, DEFAULT_THREAD_COUNT, 0),
+    update: readUpdateOptions(env),
     log: console.log,
   });
   console.log(`GitThreads mock server listening on ${url} (control on ${controlUrl})`);

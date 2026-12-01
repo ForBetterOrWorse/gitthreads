@@ -1,0 +1,884 @@
+//! New versions of GitThreads. Rust checks for a version at launch and every four hours,
+//! downloads it to a file in the cache folder, and installs it on `restart_to_update` or at quit.
+//! `UpdateState` and `run` hold the logic without Tauri or the network, so tests drive them with a
+//! fake `VersionSource`. `PluginSource` is the real source, backed by `tauri-plugin-updater`.
+
+use std::future::Future;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use semver::Version;
+use tauri::utils::config::BundleType;
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_updater::{Update, UpdaterExt};
+
+use crate::actions::Clock;
+use crate::auth::session::remove_dir_if_present;
+use crate::commands::app_update::APP_UPDATE_CHANGED_EVENT;
+use crate::config::UpdateEndpoint;
+use crate::dto::{AppUpdate, AppUpdateError, ReadyUpdate};
+use crate::storage::create_private_dir;
+use crate::sync::poller::{Sleeper, TokioSleeper};
+
+const CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
+/// The longest single sleep. The wait rereads the wall clock after each step, so a computer that
+/// slept through part of the interval does not delay the next check by that long.
+const WAIT_STEP: Duration = Duration::from_secs(15 * 60);
+const PACKAGE_DIR_NAME: &str = "updates";
+const PACKAGE_EXTENSION: &str = "update";
+
+/// A downloaded version waiting to install. `handle` is what installs it (the plugin's `Update`),
+/// and `package` is the file that holds its bytes.
+#[derive(Debug, Clone)]
+pub struct Ready<H> {
+    pub version: Version,
+    pub handle: H,
+    pub package: PathBuf,
+}
+
+#[derive(Debug)]
+pub struct UpdateState<H: Clone> {
+    current: Version,
+    ready: Option<Ready<H>>,
+    installing: bool,
+}
+
+impl<H: Clone> UpdateState<H> {
+    pub fn new(current: Version) -> Self {
+        Self {
+            current,
+            ready: None,
+            installing: false,
+        }
+    }
+
+    /// The version a new one has to beat: the ready version when there is one, else the running one.
+    pub fn newest(&self) -> &Version {
+        self.ready
+            .as_ref()
+            .map_or(&self.current, |ready| &ready.version)
+    }
+
+    pub fn wants(&self, found: &Version) -> bool {
+        found > self.newest()
+    }
+
+    /// Replaces the ready version and returns the replaced package's path, for deletion.
+    pub fn set_ready(&mut self, ready: Ready<H>) -> Option<PathBuf> {
+        assert!(
+            self.wants(&ready.version),
+            "a ready version must be newer than the one it replaces"
+        );
+        self.ready.replace(ready).map(|replaced| replaced.package)
+    }
+
+    pub fn begin_install(&mut self) -> Result<Ready<H>, AppUpdateError> {
+        match &self.ready {
+            Some(ready) if !self.installing => {
+                self.installing = true;
+                Ok(ready.clone())
+            }
+            _ => Err(AppUpdateError::NotReady),
+        }
+    }
+
+    pub fn install_failed(&mut self) {
+        self.installing = false;
+    }
+
+    /// The ready version, marked as installing, unless an install already runs or installing at
+    /// quit would ask for a password.
+    pub fn take_for_quit(&mut self, installs_on_quit: bool) -> Option<Ready<H>> {
+        if self.installing || !installs_on_quit {
+            return None;
+        }
+        let ready = self.ready.clone()?;
+        self.installing = true;
+        Some(ready)
+    }
+
+    pub fn status(&self, installs_on_quit: bool) -> AppUpdate {
+        AppUpdate {
+            current_version: self.current.to_string(),
+            ready: self.ready.as_ref().map(|ready| ReadyUpdate {
+                version: ready.version.to_string(),
+                installs_on_quit,
+            }),
+        }
+    }
+}
+
+/// Whether the app installs a ready version when the user quits. A `.deb` install runs through
+/// `pkexec`, and a macOS app the user cannot write falls back to an administrator prompt. Both
+/// would ask for a password after the user quit.
+pub fn installs_on_quit(bundle: Option<BundleType>, writable: impl Fn() -> bool) -> bool {
+    if bundle == Some(BundleType::Deb) {
+        return false;
+    }
+    if cfg!(target_os = "macos") {
+        return writable();
+    }
+    true
+}
+
+/// On macOS, whether the user can replace the running `.app`: the update renames the bundle within
+/// its folder, so both need write access. Elsewhere the answer is not used.
+pub fn app_folder_writable() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        // `<folder>/GitThreads.app/Contents/MacOS/GitThreads`
+        let mut ancestors = exe.ancestors().skip(3);
+        match (ancestors.next(), ancestors.next()) {
+            (Some(bundle), Some(folder)) => is_writable(bundle) && is_writable(folder),
+            _ => false,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn is_writable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let path =
+        std::ffi::CString::new(path.as_os_str().as_bytes()).expect("a file path holds no NUL byte");
+    // SAFETY: `path` is a valid NUL-terminated string that outlives the call.
+    unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
+}
+
+/// The folder that holds downloaded packages, one file per version.
+#[derive(Debug, Clone)]
+pub struct PackageStore {
+    dir: PathBuf,
+}
+
+impl PackageStore {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    /// Deletes every package. A folder that is not there counts as cleared.
+    pub fn clear(&self) -> io::Result<()> {
+        remove_dir_if_present(&self.dir)
+    }
+
+    pub fn write(&self, version: &Version, bytes: &[u8]) -> io::Result<PathBuf> {
+        create_private_dir(&self.dir)?;
+        let path = self.dir.join(format!("{version}.{PACKAGE_EXTENSION}"));
+        std::fs::write(&path, bytes)?;
+        Ok(path)
+    }
+
+    pub fn read(path: &Path) -> io::Result<Vec<u8>> {
+        std::fs::read(path)
+    }
+
+    pub fn remove(path: &Path) -> io::Result<()> {
+        std::fs::remove_file(path)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Found<H> {
+    pub version: Version,
+    pub handle: H,
+}
+
+pub type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
+
+/// Where new versions come from. Errors are the reason text for the log.
+pub trait VersionSource: Send + Sync {
+    type Handle: Clone + Send + Sync;
+
+    /// A version newer than `newer_than`, or `None`.
+    fn check(&self, newer_than: Version) -> SourceFuture<'_, Option<Found<Self::Handle>>>;
+
+    /// The verified package bytes.
+    fn download<'a>(&'a self, found: &'a Found<Self::Handle>) -> SourceFuture<'a, Vec<u8>>;
+}
+
+/// Checks at once, then four hours after the start of each check by the wall clock. Every failure
+/// is logged and the next check tries again.
+pub async fn run<S: VersionSource>(
+    state: Arc<Mutex<UpdateState<S::Handle>>>,
+    source: S,
+    store: PackageStore,
+    clock: impl Clock,
+    sleeper: impl Sleeper,
+    installs_on_quit: bool,
+    emit: impl Fn(AppUpdate),
+) {
+    loop {
+        let started = clock.now();
+        check_once(&state, &source, &store, installs_on_quit, &emit).await;
+        wait_until_next_check(started, &clock, &sleeper).await;
+    }
+}
+
+async fn check_once<S: VersionSource>(
+    state: &Mutex<UpdateState<S::Handle>>,
+    source: &S,
+    store: &PackageStore,
+    installs_on_quit: bool,
+    emit: &impl Fn(AppUpdate),
+) {
+    let newer_than = lock(state).newest().clone();
+    let found = match source.check(newer_than).await {
+        Ok(Some(found)) => found,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("gitthreads: could not check for a new version: {error}");
+            return;
+        }
+    };
+    if !lock(state).wants(&found.version) {
+        return;
+    }
+    let version = &found.version;
+    let download_failed = |error: String| {
+        eprintln!("gitthreads: could not download GitThreads {version}: {error}");
+    };
+    let bytes = match source.download(&found).await {
+        Ok(bytes) => bytes,
+        Err(error) => return download_failed(error),
+    };
+    let package = match store.write(version, &bytes) {
+        Ok(package) => package,
+        Err(error) => return download_failed(error.to_string()),
+    };
+    let (replaced, status) = {
+        let mut state = lock(state);
+        let replaced = state.set_ready(Ready {
+            version: found.version.clone(),
+            handle: found.handle.clone(),
+            package,
+        });
+        (replaced, state.status(installs_on_quit))
+    };
+    if let Some(replaced) = replaced
+        && let Err(error) = PackageStore::remove(&replaced)
+    {
+        eprintln!("gitthreads: could not delete the old package: {error}");
+    }
+    emit(status);
+}
+
+async fn wait_until_next_check(started: DateTime<Utc>, clock: &impl Clock, sleeper: &impl Sleeper) {
+    loop {
+        // A clock set back counts as no time passed.
+        let elapsed = clock
+            .now()
+            .signed_duration_since(started)
+            .to_std()
+            .unwrap_or(Duration::ZERO);
+        if elapsed >= CHECK_INTERVAL {
+            return;
+        }
+        sleeper
+            .sleep((CHECK_INTERVAL - elapsed).min(WAIT_STEP))
+            .await;
+    }
+}
+
+fn lock<H: Clone>(state: &Mutex<UpdateState<H>>) -> MutexGuard<'_, UpdateState<H>> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The state the app and its commands share.
+pub struct AppUpdates {
+    state: Arc<Mutex<UpdateState<Update>>>,
+    installs_on_quit: bool,
+}
+
+impl AppUpdates {
+    pub fn status(&self) -> AppUpdate {
+        lock(&self.state).status(self.installs_on_quit)
+    }
+
+    pub fn begin_install(&self) -> Result<Ready<Update>, AppUpdateError> {
+        lock(&self.state).begin_install()
+    }
+
+    pub fn install_failed(&self) {
+        lock(&self.state).install_failed();
+    }
+
+    fn take_for_quit(&self) -> Option<Ready<Update>> {
+        lock(&self.state).take_for_quit(self.installs_on_quit)
+    }
+}
+
+/// The real source: the updater plugin, built fresh on every check.
+struct PluginSource {
+    app: AppHandle,
+    endpoint: UpdateEndpoint,
+}
+
+impl VersionSource for PluginSource {
+    type Handle = Update;
+
+    fn check(&self, newer_than: Version) -> SourceFuture<'_, Option<Found<Update>>> {
+        Box::pin(async move {
+            let mut builder = self.app.updater_builder();
+            if let UpdateEndpoint::Loopback(url) = &self.endpoint {
+                let url = url.parse().map_err(|error| format!("{error}"))?;
+                builder = builder
+                    .endpoints(vec![url])
+                    .map_err(|error| error.to_string())?;
+            }
+            // The plugin skips every version that is not newer than the newest one the app has.
+            let updater = builder
+                .version_comparator(move |_, release| release.version > newer_than)
+                .build()
+                .map_err(|error| error.to_string())?;
+            let update = updater.check().await.map_err(|error| error.to_string())?;
+            update
+                .map(|update| {
+                    let version =
+                        Version::parse(&update.version).map_err(|error| error.to_string())?;
+                    Ok(Found {
+                        version,
+                        handle: update,
+                    })
+                })
+                .transpose()
+        })
+    }
+
+    fn download<'a>(&'a self, found: &'a Found<Update>) -> SourceFuture<'a, Vec<u8>> {
+        Box::pin(async move {
+            found
+                .handle
+                .download(|_, _| {}, || {})
+                .await
+                .map_err(|error| error.to_string())
+        })
+    }
+}
+
+/// Registers the shared state, clears packages a previous run left, and starts the checks unless
+/// the endpoint is off.
+pub fn start(app: &AppHandle, endpoint: UpdateEndpoint) -> tauri::Result<()> {
+    let installs_on_quit =
+        installs_on_quit(tauri::utils::platform::bundle_type(), app_folder_writable);
+    // The updater compares against this version, which a `--config` override can change and
+    // `CARGO_PKG_VERSION` would not follow.
+    let current = app.package_info().version.clone();
+    let updates = AppUpdates {
+        state: Arc::new(Mutex::new(UpdateState::new(current))),
+        installs_on_quit,
+    };
+    let state = Arc::clone(&updates.state);
+    app.manage(updates);
+    let store = PackageStore::new(app.path().app_cache_dir()?.join(PACKAGE_DIR_NAME));
+    if let Err(error) = store.clear() {
+        eprintln!("gitthreads: could not clear old new-version packages: {error}");
+    }
+    if endpoint == UpdateEndpoint::Off {
+        return Ok(());
+    }
+    let emitter = app.clone();
+    let source = PluginSource {
+        app: app.clone(),
+        endpoint,
+    };
+    tauri::async_runtime::spawn(run(
+        state,
+        source,
+        store,
+        crate::actions::SystemClock,
+        TokioSleeper,
+        installs_on_quit,
+        move |status| {
+            let _ = emitter.emit(APP_UPDATE_CHANGED_EVENT, status);
+        },
+    ));
+    Ok(())
+}
+
+/// Installs `package` with the plugin. The plugin verifies the bytes again first. On Windows a
+/// successful install exits the process after launching the installer, which reopens the app only
+/// when `reopen` is true.
+pub fn install_package(update: Update, package: &Path, reopen: bool) -> Result<(), String> {
+    let bytes = PackageStore::read(package).map_err(|error| error.to_string())?;
+    update
+        .restart_after_install(reopen)
+        .install(bytes)
+        .map_err(|error| error.to_string())
+}
+
+/// Installs the ready version when the app exits, unless that would ask for a password or a
+/// restart already installs it.
+pub fn install_on_exit(app: &AppHandle) {
+    // Setup may have failed before the state was registered.
+    let Some(updates) = app.try_state::<AppUpdates>() else {
+        return;
+    };
+    let Some(ready) = updates.take_for_quit() else {
+        return;
+    };
+    if let Err(error) = install_package(ready.handle, &ready.package, false) {
+        eprintln!(
+            "gitthreads: could not install GitThreads {} at quit: {error}",
+            ready.version
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::future::{pending, ready};
+
+    use chrono::TimeZone;
+
+    use super::*;
+    use crate::sync::poller::SleepFuture;
+
+    fn v(version: &str) -> Version {
+        Version::parse(version).unwrap()
+    }
+
+    fn ready_at(version: &str) -> Ready<&'static str> {
+        Ready {
+            version: v(version),
+            handle: "handle",
+            package: PathBuf::from(format!("{version}.update")),
+        }
+    }
+
+    fn state(current: &str) -> UpdateState<&'static str> {
+        UpdateState::new(v(current))
+    }
+
+    #[test]
+    fn should_want_only_versions_newer_than_the_running_one() {
+        let state = state("1.2.0");
+        assert!(state.wants(&v("1.2.1")));
+        assert!(state.wants(&v("2.0.0")));
+        assert!(!state.wants(&v("1.2.0")));
+        assert!(!state.wants(&v("1.1.9")));
+    }
+
+    #[test]
+    fn should_not_want_the_version_already_ready() {
+        let mut state = state("1.0.0");
+        state.set_ready(ready_at("1.1.0"));
+        assert!(!state.wants(&v("1.1.0")));
+        assert!(!state.wants(&v("1.0.5")));
+    }
+
+    #[test]
+    fn should_want_a_version_newer_than_the_ready_one() {
+        let mut state = state("1.0.0");
+        state.set_ready(ready_at("1.1.0"));
+        assert!(state.wants(&v("1.2.0")));
+    }
+
+    #[test]
+    fn should_return_the_replaced_package_when_a_newer_version_is_ready() {
+        let mut state = state("1.0.0");
+        assert_eq!(state.set_ready(ready_at("1.1.0")), None);
+        assert_eq!(
+            state.set_ready(ready_at("1.2.0")),
+            Some(PathBuf::from("1.1.0.update"))
+        );
+        assert_eq!(state.status(true).ready.unwrap().version, "1.2.0");
+    }
+
+    #[test]
+    fn should_report_the_running_version_and_the_ready_one() {
+        let mut state = state("1.0.0");
+        assert_eq!(
+            state.status(true),
+            AppUpdate {
+                current_version: "1.0.0".to_owned(),
+                ready: None
+            }
+        );
+        state.set_ready(ready_at("1.1.0"));
+        assert_eq!(
+            state.status(false).ready,
+            Some(ReadyUpdate {
+                version: "1.1.0".to_owned(),
+                installs_on_quit: false
+            })
+        );
+    }
+
+    #[test]
+    fn should_refuse_an_install_when_nothing_is_ready() {
+        assert_eq!(
+            state("1.0.0").begin_install().unwrap_err(),
+            AppUpdateError::NotReady
+        );
+    }
+
+    #[test]
+    fn should_refuse_a_second_install_while_one_runs() {
+        let mut state = state("1.0.0");
+        state.set_ready(ready_at("1.1.0"));
+        assert_eq!(state.begin_install().unwrap().version, v("1.1.0"));
+        assert_eq!(state.begin_install().unwrap_err(), AppUpdateError::NotReady);
+    }
+
+    #[test]
+    fn should_allow_another_install_after_a_failed_one() {
+        let mut state = state("1.0.0");
+        state.set_ready(ready_at("1.1.0"));
+        state.begin_install().unwrap();
+        state.install_failed();
+        assert!(state.begin_install().is_ok());
+    }
+
+    #[test]
+    fn should_not_install_at_quit_while_a_restart_install_runs() {
+        let mut state = state("1.0.0");
+        state.set_ready(ready_at("1.1.0"));
+        state.begin_install().unwrap();
+        assert!(state.take_for_quit(true).is_none());
+    }
+
+    #[test]
+    fn should_not_install_at_quit_when_installs_on_quit_is_false() {
+        let mut state = state("1.0.0");
+        state.set_ready(ready_at("1.1.0"));
+        assert!(state.take_for_quit(false).is_none());
+        assert!(state.begin_install().is_ok());
+    }
+
+    #[test]
+    fn should_install_the_ready_version_at_quit_once() {
+        let mut state = state("1.0.0");
+        assert!(state.take_for_quit(true).is_none());
+        state.set_ready(ready_at("1.1.0"));
+        assert_eq!(state.take_for_quit(true).unwrap().version, v("1.1.0"));
+        assert!(state.take_for_quit(true).is_none());
+    }
+
+    #[test]
+    fn should_not_install_a_deb_at_quit() {
+        assert!(!installs_on_quit(Some(BundleType::Deb), || true));
+    }
+
+    #[test]
+    fn should_install_an_appimage_and_nsis_at_quit() {
+        assert!(installs_on_quit(Some(BundleType::AppImage), || true));
+        assert!(installs_on_quit(Some(BundleType::Nsis), || true));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn should_not_install_at_quit_when_the_app_folder_is_not_writable() {
+        assert!(!installs_on_quit(Some(BundleType::App), || false));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn should_install_at_quit_when_the_app_folder_is_writable() {
+        assert!(installs_on_quit(Some(BundleType::App), || true));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn should_tell_a_read_only_folder_from_a_writable_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        assert!(is_writable(dir.path()));
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let writable = is_writable(dir.path());
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!writable);
+    }
+
+    #[test]
+    fn should_clear_packages_left_from_the_last_run() {
+        let root = tempfile::tempdir().unwrap();
+        let store = PackageStore::new(root.path().join("updates"));
+        let package = store.write(&v("1.1.0"), b"old").unwrap();
+        store.clear().unwrap();
+        assert!(!package.exists());
+        store.clear().unwrap();
+    }
+
+    #[test]
+    fn should_write_and_read_a_package() {
+        let root = tempfile::tempdir().unwrap();
+        let store = PackageStore::new(root.path().join("updates"));
+        let package = store.write(&v("1.1.0"), b"bytes").unwrap();
+        assert_eq!(package.file_name().unwrap(), "1.1.0.update");
+        assert_eq!(PackageStore::read(&package).unwrap(), b"bytes");
+    }
+
+    struct FakeTime {
+        now: Mutex<DateTime<Utc>>,
+        sleeps: Mutex<Vec<Duration>>,
+        /// Extra wall-clock time that passes during the nth sleep, as when the computer sleeps.
+        suspend_during: Option<(usize, Duration)>,
+    }
+
+    impl FakeTime {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                now: Mutex::new(Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()),
+                sleeps: Mutex::new(Vec::new()),
+                suspend_during: None,
+            })
+        }
+
+        fn suspending(nth_sleep: usize, extra: Duration) -> Arc<Self> {
+            Arc::new(Self {
+                suspend_during: Some((nth_sleep, extra)),
+                ..Arc::into_inner(Self::new()).unwrap()
+            })
+        }
+
+        fn elapsed(&self) -> Duration {
+            let start = Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap();
+            (*self.now.lock().unwrap() - start).to_std().unwrap()
+        }
+    }
+
+    impl Clock for Arc<FakeTime> {
+        fn now(&self) -> DateTime<Utc> {
+            *self.now.lock().unwrap()
+        }
+    }
+
+    impl Sleeper for Arc<FakeTime> {
+        fn sleep(&self, duration: Duration) -> SleepFuture {
+            let mut sleeps = self.sleeps.lock().unwrap();
+            sleeps.push(duration);
+            let mut advance = duration;
+            if let Some((nth, extra)) = self.suspend_during
+                && sleeps.len() == nth
+            {
+                advance += extra;
+            }
+            *self.now.lock().unwrap() += chrono::Duration::from_std(advance).unwrap();
+            Box::pin(ready(()))
+        }
+    }
+
+    type Outcome = Result<Option<&'static str>, &'static str>;
+
+    /// Answers each check from `checks` in order, then never answers.
+    struct FakeSource {
+        time: Arc<FakeTime>,
+        checks: Mutex<VecDeque<Outcome>>,
+        downloads: Mutex<VecDeque<Result<Vec<u8>, &'static str>>>,
+        check_times: Mutex<Vec<Duration>>,
+        newer_than: Mutex<Vec<Version>>,
+        downloaded: Mutex<Vec<Version>>,
+    }
+
+    impl FakeSource {
+        fn new(
+            time: &Arc<FakeTime>,
+            checks: Vec<Outcome>,
+            downloads: Vec<Result<Vec<u8>, &'static str>>,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                time: Arc::clone(time),
+                checks: Mutex::new(checks.into()),
+                downloads: Mutex::new(downloads.into()),
+                check_times: Mutex::default(),
+                newer_than: Mutex::default(),
+                downloaded: Mutex::default(),
+            })
+        }
+    }
+
+    impl VersionSource for Arc<FakeSource> {
+        type Handle = &'static str;
+
+        fn check(&self, newer_than: Version) -> SourceFuture<'_, Option<Found<&'static str>>> {
+            self.check_times.lock().unwrap().push(self.time.elapsed());
+            self.newer_than.lock().unwrap().push(newer_than);
+            let next = self.checks.lock().unwrap().pop_front();
+            Box::pin(async move {
+                match next {
+                    None => pending().await,
+                    Some(Err(error)) => Err(error.to_owned()),
+                    Some(Ok(found)) => Ok(found.map(|version| Found {
+                        version: v(version),
+                        handle: "handle",
+                    })),
+                }
+            })
+        }
+
+        fn download<'a>(&'a self, found: &'a Found<&'static str>) -> SourceFuture<'a, Vec<u8>> {
+            self.downloaded.lock().unwrap().push(found.version.clone());
+            let next = self.downloads.lock().unwrap().pop_front().unwrap();
+            Box::pin(ready(next.map_err(str::to_owned)))
+        }
+    }
+
+    struct Run {
+        state: Arc<Mutex<UpdateState<&'static str>>>,
+        source: Arc<FakeSource>,
+        time: Arc<FakeTime>,
+        emitted: Arc<Mutex<Vec<AppUpdate>>>,
+        dir: tempfile::TempDir,
+    }
+
+    /// Runs the loop until it waits on a check the source never answers.
+    async fn run_loop(
+        time: Arc<FakeTime>,
+        checks: Vec<Outcome>,
+        downloads: Vec<Result<Vec<u8>, &'static str>>,
+    ) -> Run {
+        let dir = tempfile::tempdir().unwrap();
+        let state = Arc::new(Mutex::new(UpdateState::new(v("1.0.0"))));
+        let source = FakeSource::new(&time, checks, downloads);
+        let emitted = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&emitted);
+        let finished = tokio::time::timeout(
+            Duration::from_millis(50),
+            run(
+                Arc::clone(&state),
+                Arc::clone(&source),
+                PackageStore::new(dir.path().join("updates")),
+                Arc::clone(&time),
+                Arc::clone(&time),
+                true,
+                move |status| sink.lock().unwrap().push(status),
+            ),
+        )
+        .await;
+        assert!(finished.is_err(), "the loop never ends");
+        Run {
+            state,
+            source,
+            time,
+            emitted,
+            dir,
+        }
+    }
+
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    #[tokio::test]
+    async fn should_check_at_launch_without_waiting() {
+        let run = run_loop(FakeTime::new(), vec![], vec![]).await;
+        assert_eq!(
+            *run.source.check_times.lock().unwrap(),
+            vec![Duration::ZERO]
+        );
+        assert!(run.time.sleeps.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_check_again_four_hours_after_the_last_check_by_the_wall_clock() {
+        // The computer sleeps for two hours during the third wait. Waits of 15 minutes add up to
+        // 45 minutes, so only a loop that rereads the wall clock checks again at 4 hours.
+        let time = FakeTime::suspending(3, 2 * HOUR + Duration::from_secs(15 * 60));
+        let run = run_loop(time, vec![Ok(None), Ok(None)], vec![]).await;
+        let slept = run.time.sleeps.lock().unwrap().len();
+        assert_eq!(
+            *run.source.check_times.lock().unwrap(),
+            vec![Duration::ZERO, 4 * HOUR, 8 * HOUR]
+        );
+        assert!(slept < 32, "{slept} waits");
+        assert!(
+            run.time
+                .sleeps
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|s| *s <= Duration::from_secs(15 * 60))
+        );
+    }
+
+    #[tokio::test]
+    async fn should_mark_a_downloaded_version_ready_and_emit_once() {
+        let run = run_loop(
+            FakeTime::new(),
+            vec![Ok(Some("1.1.0")), Ok(None)],
+            vec![Ok(b"package".to_vec())],
+        )
+        .await;
+        let emitted = run.emitted.lock().unwrap();
+        assert_eq!(emitted.len(), 1);
+        assert_eq!(
+            emitted[0].ready,
+            Some(ReadyUpdate {
+                version: "1.1.0".to_owned(),
+                installs_on_quit: true
+            })
+        );
+        let ready = run.state.lock().unwrap().begin_install().unwrap();
+        assert_eq!(PackageStore::read(&ready.package).unwrap(), b"package");
+        assert_eq!(
+            *run.source.newer_than.lock().unwrap(),
+            vec![v("1.0.0"), v("1.1.0"), v("1.1.0")]
+        );
+        drop(run.dir);
+    }
+
+    #[tokio::test]
+    async fn should_keep_nothing_ready_after_a_failed_download() {
+        let run = run_loop(FakeTime::new(), vec![Ok(Some("1.1.0"))], vec![Err("disk")]).await;
+        assert!(run.emitted.lock().unwrap().is_empty());
+        assert_eq!(run.state.lock().unwrap().status(true).ready, None);
+    }
+
+    #[tokio::test]
+    async fn should_keep_the_ready_version_when_a_newer_download_fails() {
+        let run = run_loop(
+            FakeTime::new(),
+            vec![Ok(Some("1.1.0")), Ok(Some("1.2.0"))],
+            vec![Ok(b"one".to_vec()), Err("bad signature")],
+        )
+        .await;
+        assert_eq!(run.emitted.lock().unwrap().len(), 1);
+        let ready = run.state.lock().unwrap().begin_install().unwrap();
+        assert_eq!(ready.version, v("1.1.0"));
+        assert!(ready.package.exists());
+    }
+
+    #[tokio::test]
+    async fn should_replace_the_ready_version_and_delete_its_package_when_a_newer_one_downloads() {
+        let run = run_loop(
+            FakeTime::new(),
+            vec![Ok(Some("1.1.0")), Ok(Some("1.2.0"))],
+            vec![Ok(b"one".to_vec()), Ok(b"two".to_vec())],
+        )
+        .await;
+        assert_eq!(run.emitted.lock().unwrap().len(), 2);
+        assert!(!run.dir.path().join("updates/1.1.0.update").exists());
+        assert!(run.dir.path().join("updates/1.2.0.update").exists());
+    }
+
+    #[tokio::test]
+    async fn should_try_again_at_the_next_interval_after_a_failed_check() {
+        let run = run_loop(
+            FakeTime::new(),
+            vec![Err("offline"), Ok(Some("1.1.0"))],
+            vec![Ok(b"package".to_vec())],
+        )
+        .await;
+        assert_eq!(
+            *run.source.check_times.lock().unwrap(),
+            vec![Duration::ZERO, 4 * HOUR, 8 * HOUR]
+        );
+        assert_eq!(run.emitted.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_not_download_a_version_the_state_does_not_want() {
+        let run = run_loop(FakeTime::new(), vec![Ok(Some("1.0.0"))], vec![]).await;
+        assert!(run.source.downloaded.lock().unwrap().is_empty());
+        assert!(run.emitted.lock().unwrap().is_empty());
+    }
+}

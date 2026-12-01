@@ -21,6 +21,17 @@ const MOCK_ACCOUNTS_DIR_NAME: &str = "accounts-mock";
 #[cfg(debug_assertions)]
 const MOCK_ACTIVE_ACCOUNT_FILE_NAME: &str = "active-account-mock";
 
+/// Where the app looks for new versions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateEndpoint {
+    /// Never looks. Debug builds, so an unbundled dev binary is never replaced.
+    Off,
+    /// The endpoint in `tauri.conf.json`.
+    Release,
+    /// Mock mode in a debug build: this loopback URL replaces the configured endpoint.
+    Loopback(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub api_url: String,
@@ -37,6 +48,7 @@ pub struct Config {
     pub accounts_dir_name: String,
     /// File under the app data directory that names the signed-in account.
     pub active_account_file_name: String,
+    pub update_endpoint: UpdateEndpoint,
 }
 
 impl Config {
@@ -51,6 +63,11 @@ impl Config {
             keychain_service: KEYCHAIN_SERVICE.to_owned(),
             accounts_dir_name: ACCOUNTS_DIR_NAME.to_owned(),
             active_account_file_name: ACTIVE_ACCOUNT_FILE_NAME.to_owned(),
+            update_endpoint: if cfg!(debug_assertions) {
+                UpdateEndpoint::Off
+            } else {
+                UpdateEndpoint::Release
+            },
         }
     }
 
@@ -78,6 +95,9 @@ impl Config {
         }
         if let Some(url) = get("GITTHREADS_OAUTH_URL").filter(|url| is_loopback(url)) {
             config.oauth_url = url;
+        }
+        if let Some(url) = get("GITTHREADS_UPDATE_URL").filter(|url| is_loopback(url)) {
+            config.update_endpoint = UpdateEndpoint::Loopback(url);
         }
         config
     }
@@ -217,6 +237,58 @@ mod tests {
         );
     }
 
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_not_check_for_versions_in_debug_builds_by_default() {
+        assert_eq!(
+            Config::from_vars(vars(&[])).update_endpoint,
+            UpdateEndpoint::Off
+        );
+        assert_eq!(
+            Config::from_vars(vars(&[("GITTHREADS_MOCK", "1")])).update_endpoint,
+            UpdateEndpoint::Off
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_ignore_the_update_url_without_mock_mode() {
+        let config = Config::from_vars(vars(&[(
+            "GITTHREADS_UPDATE_URL",
+            "http://127.0.0.1:4010/updates/latest.json",
+        )]));
+        assert_eq!(config.update_endpoint, UpdateEndpoint::Off);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_ignore_a_non_loopback_update_url() {
+        let config = Config::from_vars(vars(&[
+            ("GITTHREADS_MOCK", "1"),
+            (
+                "GITTHREADS_UPDATE_URL",
+                "https://evil.example.com/latest.json",
+            ),
+        ]));
+        assert_eq!(config.update_endpoint, UpdateEndpoint::Off);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_use_a_loopback_update_url_in_mock_mode() {
+        let config = Config::from_vars(vars(&[
+            ("GITTHREADS_MOCK", "1"),
+            (
+                "GITTHREADS_UPDATE_URL",
+                "http://127.0.0.1:4010/updates/latest.json",
+            ),
+        ]));
+        assert_eq!(
+            config.update_endpoint,
+            UpdateEndpoint::Loopback("http://127.0.0.1:4010/updates/latest.json".to_owned())
+        );
+    }
+
     #[cfg(not(debug_assertions))]
     #[test]
     fn should_ignore_overrides_in_release_builds() {
@@ -225,7 +297,12 @@ mod tests {
             ("GITTHREADS_API_URL", "http://127.0.0.1:4010"),
             ("GITTHREADS_GRAPHQL_URL", "http://127.0.0.1:4010/graphql"),
             ("GITTHREADS_OAUTH_URL", "http://127.0.0.1:4010"),
+            (
+                "GITTHREADS_UPDATE_URL",
+                "http://127.0.0.1:4010/updates/latest.json",
+            ),
         ]));
+        assert_eq!(config.update_endpoint, UpdateEndpoint::Release);
         assert_eq!(config.api_url, "https://api.github.com");
         assert_eq!(config.graphql_url, "https://api.github.com/graphql");
         assert_eq!(config.oauth_url, "https://github.com");
