@@ -14,6 +14,7 @@ import { useKeyboardShortcuts } from './hooks/use-keyboard-shortcuts';
 import type { LaunchState } from './ipc/bindings/LaunchState';
 import { firstScreenRendered, getLaunchState } from './ipc/commands';
 import { onAlertClicked } from './ipc/events';
+import { useAppUpdateStore } from './store/app-update-store';
 import { useInboxStore } from './store/inbox-store';
 import { usePreferencesStore, type ColorModePreference } from './store/preferences-store';
 import { useSessionStore } from './store/session-store';
@@ -135,6 +136,16 @@ export function App() {
       void unlisten.then((stop) => stop());
     };
   }, [launch]);
+
+  // Independent of the session: a version that becomes ready while signed out shows after sign-in.
+  useEffect(() => {
+    const { load, subscribe } = useAppUpdateStore.getState();
+    const unlisten = subscribe();
+    void load();
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
 
   useEffect(() => {
     if (launch !== 'ready') {

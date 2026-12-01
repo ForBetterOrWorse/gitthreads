@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { useAppUpdateStore } from '../../store/app-update-store';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
@@ -11,6 +12,20 @@ describe('SettingsPage', () => {
     useViewStore.setState({ screen: 'settings', settingsSection: 'general' });
     useSessionStore.setState({ session: { status: 'signedIn', account: { id: 1, login: 'octocat', avatarUrl: '' }, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
     installTauriMocks({ get_alert_rules: () => [{ scope: 'group', key: 'need-attention', enabled: true }] });
+  });
+
+  it('should show the update banner above the Settings title in every section while a version is ready', async () => {
+    const user = userEvent.setup();
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } } });
+    render(<SettingsPage />);
+    expect(screen.getByText('GitThreads 0.1.1 is ready.')).toBeInTheDocument();
+
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Data' }));
+
+    await screen.findByRole('heading', { level: 2, name: 'Data' });
+    expect(screen.getByText('GitThreads 0.1.1 is ready.')).toBeInTheDocument();
+    const banner = screen.getByText('GitThreads 0.1.1 is ready.');
+    expect(banner.compareDocumentPosition(screen.getByRole('heading', { level: 1, name: 'Settings' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('should show the Settings heading and focus it', () => {

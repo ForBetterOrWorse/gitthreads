@@ -1,0 +1,24 @@
+.dot {
+  display: inline-block;
+  vertical-align: middle;
+  flex: none;
+  inline-size: var(--base-size-8);
+  block-size: var(--base-size-8);
+  margin-inline-start: var(--base-size-8);
+  border-radius: var(--borderRadius-full);
+  background-color: var(--fgColor-accent);
+  opacity: 1;
+  transition: opacity var(--motion-duration-micro) var(--motion-easing-linear);
+}
+
+@starting-style {
+  .dot {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot {
+    transition: none;
+  }
+}

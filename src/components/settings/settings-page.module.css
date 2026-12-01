@@ -8,6 +8,11 @@
   max-inline-size: 32rem;
 }
 
+/* The empty slot has no box, so no gap shows above the title while there is no banner. */
+.banner:not(:empty) {
+  margin-block-end: var(--stack-gap-spacious);
+}
+
 /* Primer hides a closed sub-list with `display: none` and no transition. */
 .nav :global([data-component='NavList.SubNav']) {
   opacity: 1;

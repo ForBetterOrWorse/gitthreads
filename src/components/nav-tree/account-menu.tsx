@@ -1,12 +1,14 @@
-import { ActionList, ActionMenu, Avatar, Stack } from '@primer/react';
+import { ActionList, ActionMenu, Avatar, Stack, VisuallyHidden } from '@primer/react';
 import { KeybindingHint } from '@primer/react/experimental';
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect, useRef, useState } from 'react';
 import type { Account } from '../../ipc/bindings/Account';
 import { queuedActionCount, quitApp } from '../../ipc/commands';
 import { usePreferencesStore } from '../../store/preferences-store';
+import { useAppUpdateStore } from '../../store/app-update-store';
 import { useSessionStore } from '../../store/session-store';
 import { SignOutDialog } from '../dialogs/sign-out-dialog';
+import { UpdateDot } from '../update-dot/update-dot';
 import styles from './account-menu.module.css';
 
 type AccountMenuProps = {
@@ -21,6 +23,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
   const triggerRef = useRef<HTMLButtonElement>(null);
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
   const signOut = useSessionStore((state) => state.signOut);
+  const versionReady = useAppUpdateStore((state) => state.appUpdate?.ready != null);
 
   const [signOutOpen, setSignOutOpen] = useState(false);
   // macOS quits from the app menu and Cmd+Q. Elsewhere closing the window only hides it, and a
@@ -47,10 +50,15 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
   return (
     <>
       <ActionMenu anchorRef={triggerRef}>
-        <ActionMenu.Button variant="invisible" alignContent="start">
+        <ActionMenu.Button variant="invisible" alignContent="start" className={styles.button} leadingVisual={<Avatar src={account.avatarUrl} size={20} alt="" />} notificationIndicator={versionReady ? 'leadingVisual' : undefined}>
           <Stack as="span" direction="horizontal" align="center" gap="condensed" className={styles.trigger}>
-            <Avatar src={account.avatarUrl} size={20} alt="" />
             <span className={styles.login}>{account.login}</span>
+            {versionReady ? (
+              <>
+                {' '}
+                <VisuallyHidden>New version ready</VisuallyHidden>
+              </>
+            ) : null}
           </Stack>
         </ActionMenu.Button>
         <ActionMenu.Overlay side="outside-top" align="start">
@@ -65,7 +73,10 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
                 ) : null}
               </ActionList.Item>
             ) : null}
-            <ActionList.Item onSelect={() => onShowSettings(triggerRef.current)}>Settings</ActionList.Item>
+            <ActionList.Item onSelect={() => onShowSettings(triggerRef.current)}>
+              Settings
+              {versionReady ? <UpdateDot /> : null}
+            </ActionList.Item>
             <ActionList.Divider />
             <ActionList.Item onSelect={() => void handleSignOut()}>Sign out</ActionList.Item>
             {showQuit ? <ActionList.Item onSelect={() => void quitApp()}>Quit GitThreads</ActionList.Item> : null}

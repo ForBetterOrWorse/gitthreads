@@ -1,7 +1,8 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { platform } from '@tauri-apps/plugin-os';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useAppUpdateStore } from '../../store/app-update-store';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
@@ -26,6 +27,7 @@ async function openMenu(user: ReturnType<typeof userEvent.setup>) {
 describe('AccountMenu', () => {
   beforeEach(() => {
     usePreferencesStore.setState({ singleKeyShortcuts: false });
+    useAppUpdateStore.setState({ appUpdate: null });
     useSessionStore.setState({ session: { status: 'signedIn', account, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
   });
 
@@ -42,6 +44,22 @@ describe('AccountMenu', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Keyboard shortcuts' }));
 
     expect(onShowShortcuts).toHaveBeenCalledWith(screen.getByRole('button', { name: /octocat/ }));
+  });
+
+  it('should name the menu button and the Settings item with New version ready only while a version is ready', async () => {
+    const user = userEvent.setup();
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } } });
+    renderMenu();
+    expect(screen.getByRole('button', { name: 'octocat New version ready' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /octocat/ }));
+    expect(screen.getByRole('menuitem', { name: 'Settings New version ready' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    act(() => useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: null } }));
+    await user.click(screen.getByRole('button', { name: /octocat/ }));
+
+    expect(screen.getByRole('button', { name: 'octocat' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeInTheDocument();
   });
 
   it('should sign out in one select with no dialog', async () => {

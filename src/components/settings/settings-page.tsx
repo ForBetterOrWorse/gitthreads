@@ -8,6 +8,7 @@ import { AlertSettings } from './alert-settings';
 import { DataSettings } from './data-settings';
 import { GeneralSettings } from './general-settings';
 import { ReplaceTokenForm } from './replace-token-form';
+import { UpdateBanner } from './update-banner';
 import styles from './settings-page.module.css';
 
 type Section = { id: SettingsSection; label: string; alertPage?: AlertPage };
@@ -48,6 +49,10 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
   return (
     <PageLayout containerWidth="large" padding="normal">
       <PageLayout.Header>
+        {/* Above the page title and outside the panels, so it shows in every section and stays put while the section changes. */}
+        <div className={styles.banner}>
+          <UpdateBanner />
+        </div>
         <Stack direction="horizontal" align="center" gap="condensed">
           <IconButton icon={ArrowLeftIcon} aria-label="Back to inbox" variant="invisible" onClick={() => useViewStore.getState().closeSettings()} />
           <Heading as="h1" ref={headingRef} tabIndex={-1} className={styles.heading}>

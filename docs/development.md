@@ -221,6 +221,23 @@ The mock server answers two routes on the API listener:
 
 The app installs only a package signed with the private key that matches `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`. A maintainer who holds the project's updater key signs the test package with it and builds the app under test as it is. A contributor without that key generates a throwaway pair (`pnpm tauri signer generate`) and passes its public key with `--config '{"plugins":{"updater":{"pubkey":"<public key>"}}}'` to both builds. Put the packages and their `.sig` files in one folder, start the server with both variables, and run `pnpm debug:mock-app`. With no folder set, the app logs nothing about new versions.
 
+#### Check a new version end to end
+
+Run this on macOS. The maintainer runs `prepare` because only the maintainer holds the updater private key. The script asks for the key's path (default `~/.tauri/gitthreads.key`) and gives it to that one build only. The Tauri CLI asks for the key's password, so it never lands in shell history. Never put the key in a shell profile, a file in the repo, or an agent session.
+
+Each step is `pnpm check:new-version <step>`, and it prints what to look for. Run `serve` in one terminal and `app` in another.
+
+1. `prepare`: builds the signed next patch version (`0.1.1` when `src-tauri/Cargo.toml` says `0.1.0`) and copies its package and `.sig` file to `$TMPDIR/gitthreads-update`.
+2. `serve` in one terminal: starts the mock server with that package.
+3. `app` in another: rebuilds the debug app at the current version (`0.1.0`) and starts it pointed at the mock server. Sign in with `ghp_mainuser` if the sign-in screen shows.
+4. Within a few seconds the account menu button shows a dot, and so does the menu's Settings item. Settings opens at General with the banner "GitThreads 0.1.1 is ready." and **Restart to update** at the top, with no second line because this Mac installs at quit. Switch to Data: the banner stays. VoiceOver reads "New version ready" on the menu button.
+5. Click **Restart to update**. The button shows its spinner, the app closes, and a new window opens. macOS relaunches the app through `open`, which drops the mock variables, so the new copy opens the real accounts' data: expect the sign-in screen, or the real inbox and a Keychain prompt if a real account is signed in (Deny is fine). If a real account is signed in, it shows no banner and no dot. If no window opens after the restart, the relaunch failed.
+6. Quit the new copy, then run `version`. It prints `0.1.1`.
+7. Run `app` again (back to `0.1.0`). When the dot shows, quit with Cmd+Q. `version` prints `0.1.1`.
+8. Refusals. Stop the server and run `serve 0.1.2` (the signature says `0.1.1`), then `app`. No dot shows, and the app's terminal logs `gitthreads: could not download GitThreads 0.1.2: ...`. Then stop the server, run `tamper` (it corrupts the prepared package), and run `serve` and `app` again: no dot, and the same kind of log line. `prepare` restores the package.
+9. Offline: with the server running, run `pnpm mock:tick offline`, then `app`. The app logs `gitthreads: could not check for a new version: ...` and shows no dot. Run `pnpm mock:tick online` afterwards.
+10. `clean`: deletes the update folder and rebuilds the debug bundle, so it is back at the current version.
+
 ### Scenarios
 
 Set one with `pnpm mock:tick scenario <name>` or `POST /__mock/scenario {"name": "<name>"}`. `none` clears it.

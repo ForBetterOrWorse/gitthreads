@@ -267,6 +267,19 @@ On Windows and Linux, the account menu ends with a **Quit GitThreads** item. Clo
 
 Closing the window hides it, and the app keeps checking GitHub and sending desktop alerts. On macOS, the Dock icon opens it again. On Windows and Linux, a tray icon stays in the notification area. Its menu has **Open GitThreads** and **Quit GitThreads**, and on Windows a left click on the icon also opens the window. Stock GNOME shows no tray icons without the AppIndicator extension; there, launching GitThreads again shows the window, and **Quit GitThreads** in the account menu quits.
 
+## New versions
+
+GitThreads keeps itself up to date on macOS, Windows, and Linux (AppImage and `.deb`). There is no setting to turn this off, and development builds never look for a new version.
+
+- The app looks for a new version when it starts and every 4 hours while it runs, whether or not anyone is signed in. It downloads a new version in the background and shows nothing while it looks or downloads.
+- The app installs only a version signed with the GitThreads release key, and only when the signed version number matches the announced one. It refuses anything else and shows nothing.
+- While a new version is ready, a dot appears on the account menu button and on its "Settings" item, and a banner sits at the top of the Settings page, above its title, whichever section is open: "GitThreads <version> is ready." with a **Restart to update** button. Settings opens at General, as always. The banner has no close button and stays until the new version is installed. Screen readers hear "New version ready" as part of the name of each control that carries a dot. Nothing is announced when the version becomes ready.
+- The app never restarts on its own. **Restart to update** installs the new version and opens it again. Changes waiting to reach GitHub stay queued and are sent after the restart, as after any quit.
+- A version that is ready also installs when the user quits, and the next launch runs it. The exception is an install that would ask for a password after the user quit: a `.deb` install, and a Mac where GitThreads sits in a folder the user can't change without an administrator password. Those install only from the button, and the banner adds "Your computer will ask for a password to install it."
+- When a newer version comes out while one is ready, the app downloads it and replaces the ready one once the download is verified. Until then the ready version stays ready.
+- A failed check or download (offline, GitHub unavailable, a release with no file for this system, a bad signature, a full disk) shows nothing. The app tries again at the next check.
+- When **Restart to update** fails (the user cancels the password prompt, or the disk is full), the banner turns red with "Couldn't install the new version." and a line that says what to try. On a Mac the line asks the user to check that GitThreads is in the Applications folder. The same text is announced to screen readers. The button stays, so the user can try again.
+
 ## Data
 
 Settings has a Data page with two buttons, **Export data** and **Import data**. Each opens the operating system's file dialog. Dismissing the dialog does nothing. The result of a finished export or import shows below the buttons as one message, and a newer result replaces the older one. A red-bordered **Danger zone** below them holds **Erase account data** (see "Accounts and sign-out").

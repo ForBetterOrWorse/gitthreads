@@ -1,3 +1,24 @@
+/*
+ * Primer draws the indicator as a ::before on the leading visual's wrapper, with no transition. The wrapper has no
+ * stable attribute to select, so the rule matches its class by name.
+ */
+.button[data-notification-indicator='leadingVisual'] :global([class*='LeadingVisual'])::before {
+  opacity: 1;
+  transition: opacity var(--motion-duration-micro) var(--motion-easing-linear);
+}
+
+@starting-style {
+  .button[data-notification-indicator='leadingVisual'] :global([class*='LeadingVisual'])::before {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button[data-notification-indicator='leadingVisual'] :global([class*='LeadingVisual'])::before {
+    transition: none;
+  }
+}
+
 .trigger {
   min-inline-size: 0;
 }
