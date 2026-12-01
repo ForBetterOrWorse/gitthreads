@@ -1,6 +1,8 @@
 # Platform notes
 
-How WKWebView, webview data stores, desktop alerts, the dock badge, and the window behave on macOS, and the rule each fact sets for the code. These are facts about systems outside the repo, so each can go stale when they update. Observed in November 2026 on macOS 26.6 with Tauri 2.12.5 (tauri-runtime-wry 2.12.3, wry 0.57.2, tao 0.37.2) and tauri-plugin-window-state 2.5.0. Recheck a fact after upgrading the component it names. "Webview data folders on Windows and Linux" is the exception: it comes from reading the sources, not from running the app on those systems.
+How the webview, desktop alerts, the badge, and the window behave on each system, and the rule each fact sets for the code. These are facts about systems outside the repo, so each can go stale when they update. Recheck a fact after upgrading the component it names.
+
+Every section but the last describes macOS, observed in November 2026 on macOS 26.6 with Tauri 2.12.5 (tauri-runtime-wry 2.12.3, wry 0.57.2, tao 0.37.2) and tauri-plugin-window-state 2.5.0. "Windows and Linux" comes from reading sources, not from running the app on those systems.
 
 ## Keyboard
 
@@ -54,17 +56,6 @@ How WKWebView, webview data stores, desktop alerts, the dock badge, and the wind
 - **When a closed webview lets go of its store.** WebKit closes a page only when its `WKWebView` is deallocated, and `Webview::close()` only drops wry's references to it. Other references can keep it alive. One always does: for each IPC request a page sends, wry's responder holds the `WKWebView` until Tauri answers, which for a command is after the command returns. So a command cannot remove the store of the webview that invoked it. Neither Tauri, wry, nor WebKit reports a webview's release. Even after the dealloc, WebKit refuses the removal for a few hundred milliseconds while it finishes tearing down the page, fails at once instead of waiting, and sends no event when the store is free.
 - **Rule:** remove a store only after every webview that used it is gone (for a child webview, after its `WKWebView` is deallocated, which the app detects with an associated object) and only after the process has created its first webview. Do it outside any command the closed webview invoked, and retry for a few seconds. If the removal still fails, log it and leave the account's `erase-pending` marker for the next launch.
 
-## Webview data folders on Windows and Linux
-
-Read in the sources of Tauri 2.12.5, tauri-runtime-wry 2.12.3, and wry 0.57.2 in December 2026. No one has observed these on a running system yet.
-
-- **No named stores.** Tauri documents `data_store_identifier` as unsupported on Windows and Linux, and `AppHandle::remove_data_store` exists only on Apple systems. Every webview built without a data folder shares one default store.
-- **Data folders instead.** `WebviewBuilder::data_directory(path)` gives a webview its own data. wry makes `path` the WebView2 user data folder on Windows, and a WebKitGTK `WebContext` with its own data and cache folders on Linux. `localStorage`, cookies, and the HTTP cache are per folder.
-- **Windows locks the folder.** WebView2 runs one browser process per user data folder and keeps the folder's files open until that process exits, a moment after the last webview using it closes. Windows refuses to delete a file another handle holds, so a delete in that window fails with a sharing violation.
-- **Linux keeps the context.** tauri-runtime-wry drops a data folder's `WebContext` when its last webview closes on Windows, but keeps it until the app quits on Linux, because WebKitGTK does not end its network process (tauri-apps/tauri#14626). Deleting the folder does not clear what that context holds in memory. A webview built later with the same folder reuses the context.
-- **Clearing data.** `Webview::clear_all_browsing_data` clears the webview's profile on Windows (`ClearBrowsingDataAll`) and its context's website data manager on Linux. Both return before the clear finishes and report no completion.
-- **Rule:** open each store's webview with `data_directory` set to its own folder, created by the app. On erase, clear the account's webview's data while it is still the current page, then delete the folder only after the window has left the store, retrying for a few seconds and treating a missing folder as removed. A delete still failing keeps the account's `erase-pending` marker for the next launch.
-
 ## One window, child webviews
 
 Why the app keeps one native window and swaps only its webview:
@@ -78,3 +69,33 @@ Why the app keeps one native window and swaps only its webview:
 ## Tooltips
 
 - **Disabled `ActionBar` buttons.** A Primer `ActionBar.IconButton` with a `description` shows the not-allowed cursor and no visible tooltip on hover while it is unavailable. The reason is exposed only as the accessible description.
+
+## Windows and Linux
+
+Read in the sources of Tauri 2.12.5, tauri-runtime-wry 2.12.3, wry 0.57.2, tauri-cli 2.12.4, and tauri-plugin-notification 2.8.1, and in Tauri's documentation, in December 2026. No one has observed these on a running system yet.
+
+### Closing and the tray icon
+
+- **No way back by default.** Tauri builds its default menu, which holds Quit, only on macOS, and `RunEvent::Reopen` (a Dock click) exists only on macOS. With close hiding the window, nothing else reopens or quits the app.
+- **Tray clicks.** Windows reports clicks on a tray icon. Linux reports none, so only the tray's menu works there.
+- **GNOME.** Stock GNOME (Debian, Fedora) shows no tray icons without the AppIndicator extension. Ubuntu ships that extension turned on. KDE users of other apps report tray icons that never appear.
+- **Library.** The tray needs `libayatana-appindicator3-1` at run time. tauri-cli adds it to the `.deb` dependencies when the build machine has its development package.
+- **Rule:** every tray action also works without a tray. Launching the app again shows the window (`tauri-plugin-single-instance`), and the account menu has **Quit GitThreads**. A tray that fails to build is logged (`gitthreads: could not add the tray icon: …`) and does not stop the launch.
+
+### Taskbar badge
+
+- `set_badge_count` is unsupported on Windows, and on Linux it depends on the desktop environment. The app ignores its error, so Windows shows no unread count. Tauri's alternative, `set_overlay_icon`, needs a drawn number icon.
+
+### Desktop alerts
+
+- **Name and icon.** Windows shows an alert under the app's name and icon only for an installed app. A build run from `target/` shows PowerShell's.
+- **Clicks.** The notification plugin reports a click as the `tap` action on Windows (through `notify-rust`'s `wait_for_response`) and on Linux (the D-Bus `default` action), so one handler serves every system.
+
+### Webview data folders
+
+- **No named stores.** Tauri documents `data_store_identifier` as unsupported on Windows and Linux, and `AppHandle::remove_data_store` exists only on Apple systems. Every webview built without a data folder shares one default store.
+- **Data folders instead.** `WebviewBuilder::data_directory(path)` gives a webview its own data. wry makes `path` the WebView2 user data folder on Windows, and a WebKitGTK `WebContext` with its own data and cache folders on Linux. `localStorage`, cookies, and the HTTP cache are per folder.
+- **Windows locks the folder.** WebView2 runs one browser process per user data folder and keeps the folder's files open until that process exits, a moment after the last webview using it closes. Windows refuses to delete a file another handle holds, so a delete in that window fails with a sharing violation.
+- **Linux keeps the context.** tauri-runtime-wry drops a data folder's `WebContext` when its last webview closes on Windows, but keeps it until the app quits on Linux, because WebKitGTK does not end its network process (tauri-apps/tauri#14626). Deleting the folder does not clear what that context holds in memory. A webview built later with the same folder reuses the context.
+- **Clearing data.** `Webview::clear_all_browsing_data` clears the webview's profile on Windows (`ClearBrowsingDataAll`) and its context's website data manager on Linux. Both return before the clear finishes and report no completion.
+- **Rule:** open each store's webview with `data_directory` set to its own folder, created by the app. On erase, clear the account's webview's data while it is still the current page, then delete the folder only after the window has left the store, retrying for a few seconds and treating a missing folder as removed. A delete still failing keeps the account's `erase-pending` marker for the next launch.

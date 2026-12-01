@@ -4,11 +4,10 @@ How to build, run, and check GitThreads. Conventions for code and docs are in `A
 
 ## Supported systems
 
-GitThreads ships for macOS only, so macOS is the development system every script and check here is known to work on.
+GitThreads is developed on macOS, so macOS is the system every script and check here is known to work on.
 
 - **macOS 14 or newer:** fully supported.
-- **Linux and Windows:** CI builds the Rust core and runs its tests on both (see "CI"), but no one has run the app there, so treat the steps below as untested. Known gaps in the app on both:
-  - Closing the window hides it to a tray icon, whose menu opens the window or quits the app. Stock GNOME shows no tray icons without the AppIndicator extension; there, launch the app again to show the window, and quit from the account menu.
+- **Linux and Windows:** CI builds the Rust core and runs its tests on both (see "CI"), but the app there is checked only through user reports, so treat the steps below as untested. How the app differs there (tray icon, badge, alerts, webview data): `docs/platform-notes.md`, "Windows and Linux".
 
 On Windows, the app creates its files without Unix permission modes. The data folder under `%APPDATA%` inherits the user profile's access list, which already keeps other standard users out.
 

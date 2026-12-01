@@ -263,6 +263,10 @@ Each account also keeps its own theme, keyboard shortcuts toggle, panel widths, 
 
 On Windows and Linux, the account menu ends with a **Quit GitThreads** item. Closing the window only hides it there, so on a Linux desktop with no tray this item is the exit that always works. It quits at once, with no confirmation. Changes waiting to reach GitHub are kept and sent at the next launch. macOS has no such item: the app quits from the app menu or with Cmd+Q, as other Mac apps do.
 
+## Closing the window
+
+Closing the window hides it, and the app keeps checking GitHub and sending desktop alerts. On macOS, the Dock icon opens it again. On Windows and Linux, a tray icon stays in the notification area. Its menu has **Open GitThreads** and **Quit GitThreads**, and on Windows a left click on the icon also opens the window. Stock GNOME shows no tray icons without the AppIndicator extension; there, launching GitThreads again shows the window, and **Quit GitThreads** in the account menu quits.
+
 ## Data
 
 Settings has a Data page with two buttons, **Export data** and **Import data**. Each opens the operating system's file dialog. Dismissing the dialog does nothing. The result of a finished export or import shows below the buttons as one message, and a newer result replaces the older one. A red-bordered **Danger zone** below them holds **Erase account data** (see "Accounts and sign-out").

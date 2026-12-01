@@ -1,6 +1,6 @@
 # GitThreads
 
-A macOS desktop inbox for GitHub notifications.
+A desktop inbox for GitHub notifications, for macOS, Windows, and Linux.
 
 ## Features
 
@@ -49,6 +49,13 @@ A macOS desktop inbox for GitHub notifications.
 
 See [Features](docs/features.md) for the full list.
 
+## Windows and Linux
+
+The Windows and Linux builds are tested through user reports. If something doesn't work, open an issue that names your system, your desktop environment on Linux, and how you installed GitThreads (installer, AppImage, or `.deb`).
+
+- **Windows:** the installer isn't signed, so SmartScreen warns about it the first time. Choose **More info**, then **Run anyway**.
+- **Linux:** GitThreads saves your sign-in through the Secret Service, so a keyring such as GNOME Keyring or KWallet must be running.
+
 ## Signing in
 
 GitThreads supports two sign-in methods:
@@ -74,17 +81,28 @@ GitThreads offers an MCP (Model Context Protocol) server, so an AI agent can rea
 
 ### Set up
 
-- **Claude Code:** run the following command:
+The server is the GitThreads program started with `--mcp`. Where the program is:
+
+| System           | Program                                                             |
+| ---------------- | ------------------------------------------------------------------- |
+| macOS            | `/Applications/GitThreads.app/Contents/MacOS/GitThreads`            |
+| Windows          | `C:\Users\<your user name>\AppData\Local\GitThreads\GitThreads.exe` |
+| Linux (`.deb`)   | `/usr/bin/GitThreads`                                               |
+| Linux (AppImage) | The AppImage file, wherever you saved it                            |
+
+- **Claude Code:** run the following command, with your program path in place of `<program>`:
+
+  ```bash
+  claude mcp add --scope user --transport stdio gitthreads -- <program> --mcp
+  ```
+
+  On macOS, for example:
 
   ```bash
   claude mcp add --scope user --transport stdio gitthreads -- /Applications/GitThreads.app/Contents/MacOS/GitThreads --mcp
   ```
 
-- **Other MCP clients:** add a local (stdio) server that runs the following command:
-
-  ```bash
-  /Applications/GitThreads.app/Contents/MacOS/GitThreads --mcp
-  ```
+- **Other MCP clients:** add a local (stdio) server that runs `<program> --mcp`.
 
 ### Updating
 
