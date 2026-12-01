@@ -472,6 +472,13 @@ fn build_content(app: &AppHandle, content: &Content) -> tauri::Result<()> {
     let builder = WebviewBuilder::new(&content.label, WebviewUrl::default())
         .data_store_identifier(content.store)
         .focused(false);
+    // Off macOS nothing else resizes a child webview, so Tauri follows the window's resize events.
+    // On macOS the autoresizing mask below does it, and the two would fight.
+    let builder = if cfg!(target_os = "macos") {
+        builder
+    } else {
+        builder.auto_resize()
+    };
     let webview = window.add_child(builder, PhysicalPosition::new(0, 0), size)?;
     #[cfg(target_os = "macos")]
     let (release_sender, released) = oneshot::channel::<()>();

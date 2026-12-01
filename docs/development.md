@@ -8,7 +8,6 @@ GitThreads ships for macOS only, so macOS is the development system every script
 
 - **macOS 14 or newer:** fully supported.
 - **Linux and Windows:** CI builds the Rust core and runs its tests on both (see "CI"), but no one has run the app there, so treat the steps below as untested. Known gaps in the app on both:
-  - The page does not follow the window when it is resized.
   - Closing the window hides it, and there is no tray or menu to bring it back. Launch the app again to show it, or press Ctrl+C in the terminal that started it to quit.
   - All accounts share one webview data store, so theme and panel widths are shared, and Erase account data leaves that store behind.
 
