@@ -9,7 +9,6 @@ GitThreads ships for macOS only, so macOS is the development system every script
 - **macOS 14 or newer:** fully supported.
 - **Linux and Windows:** CI builds the Rust core and runs its tests on both (see "CI"), but no one has run the app there, so treat the steps below as untested. Known gaps in the app on both:
   - Closing the window hides it to a tray icon, whose menu opens the window or quits the app. Stock GNOME shows no tray icons without the AppIndicator extension; there, launch the app again to show the window, and quit from the account menu.
-  - All accounts share one webview data store, so theme and panel widths are shared, and Erase account data leaves that store behind.
 
 On Windows, the app creates its files without Unix permission modes. The data folder under `%APPDATA%` inherits the user profile's access list, which already keeps other standard users out.
 
@@ -128,7 +127,7 @@ cd "$HOME/.local/share/com.forbetterorworse.gitthreads" && gio trash accounts-mo
 
 Start `pnpm dev:mock` again. With no pointer file, the app opens at the sign-in screen. Sign in with `ghp_mainuser`, `ghp_otheruser`, or `ghp_emptyuser` to create that account's folder and sync its mock inbox. The reset deletes every mock account's data. Leave `accounts` and `active-account` alone unless you mean to reset the real accounts' inboxes.
 
-The reset leaves each account's webview data store (theme, keyboard shortcuts toggle, panel widths, cached avatars), so an account keeps its settings after it signs in again. On macOS, the stores of `pnpm dev` and `pnpm dev:mock` live in `~/Library/WebKit/GitThreads/WebsiteDataStore/<uuid>/`, one folder per account and one for the sign-in screen (`docs/platform-notes.md`, "Webview data stores"). With the app quit, move that `WebsiteDataStore` folder to the trash to reset them too; it holds the stores of real and mock accounts alike. On Linux and Windows, every account shares one store (see "Supported systems").
+The reset leaves each account's webview data store (theme, keyboard shortcuts toggle, panel widths, cached avatars), so an account keeps its settings after it signs in again. On macOS, the stores of `pnpm dev` and `pnpm dev:mock` live in `~/Library/WebKit/GitThreads/WebsiteDataStore/<uuid>/`, one folder per account and one for the sign-in screen (`docs/platform-notes.md`, "Webview data stores"). With the app quit, move that `WebsiteDataStore` folder to the trash to reset them too; it holds the stores of real and mock accounts alike.
 
 To erase one mock account while the app runs, sign in as it and choose **Erase account data** in the Danger zone of Settings, Data. It deletes that account's `mock-token-<id>` file, its `accounts-mock/<id>/` folder, and its webview data store, and clears `active-account-mock`. Other accounts' folders and stores stay. It works on a database whose rows the app can no longer read, such as one whose schema no longer matches the code. It leaves `.window-state.json`, which the window-state plugin writes again when the app quits. When the app quits before the store is removed, the folder keeps an `erase-pending` file, and the next launch finishes the erase.
 

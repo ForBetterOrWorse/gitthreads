@@ -145,6 +145,8 @@ pub async fn erase_account_data(app: AppHandle) -> Result<(), SignOutError> {
         }
         return Err(failure.error);
     }
+    // Before the window leaves the account's store: the account's webview is still the current one.
+    window::clear_content_data(&app);
     finish_sign_out(&app, state.inner(), current).await;
     let released = window::store_released(&app, account_store);
     let paths = session::account_paths(&state.config, &state.data_dir, account_id);

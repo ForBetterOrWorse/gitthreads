@@ -516,7 +516,8 @@ where
     Ok(outcomes)
 }
 
-fn remove_dir_if_present(dir: &Path) -> io::Result<()> {
+/// Deletes `dir` and everything in it. A folder that is already gone counts as deleted.
+pub(crate) fn remove_dir_if_present(dir: &Path) -> io::Result<()> {
     match fs::remove_dir_all(dir) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),

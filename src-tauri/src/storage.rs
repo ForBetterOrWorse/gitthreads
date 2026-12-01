@@ -53,24 +53,29 @@ impl AccountPaths {
 }
 
 /// Creates the accounts directory and the account directory, both with mode 0700 on Unix.
-///
-/// Windows has no mode bits to set. The app data folder under `%APPDATA%` inherits the user
-/// profile's ACL, which already limits access to the user.
 pub fn ensure_account_dir(paths: &AccountPaths) -> io::Result<()> {
-    for dir in [paths.root.as_path(), paths.dir()] {
-        let mut builder = fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(DIR_MODE);
-        }
-        builder.create(dir)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(dir, fs::Permissions::from_mode(DIR_MODE))?;
-        }
+    create_private_dir(paths.root.as_path())?;
+    create_private_dir(paths.dir())
+}
+
+/// Creates `dir` and its missing parents with mode 0700 on Unix, and sets 0700 on `dir` itself
+/// even when it already existed.
+///
+/// Windows has no mode bits to set. The app data folder under `%APPDATA%` and `%LOCALAPPDATA%`
+/// inherits the user profile's ACL, which already limits access to the user.
+pub fn create_private_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(DIR_MODE);
+    }
+    builder.create(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(DIR_MODE))?;
     }
     Ok(())
 }
@@ -170,6 +175,23 @@ pub fn webview_store_id(mock_mode: bool, account: Option<i64>) -> [u8; 16] {
     store_id
 }
 
+/// The webview data folder for `store` under `root` (`<root>/webview/<uuid>`), for the systems
+/// that keep webview data in a folder instead of a named store (Windows and Linux). The folders
+/// sit beside the account folders, not inside them, because the sign-in screen's store has no
+/// account to own a folder.
+pub fn webview_data_dir(root: &Path, store: [u8; 16]) -> PathBuf {
+    let hex: String = store.iter().map(|byte| format!("{byte:02x}")).collect();
+    let uuid = format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    );
+    root.join("webview").join(uuid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,6 +209,45 @@ mod tests {
         if marked {
             fs::write(paths.erase_marker(), "").unwrap();
         }
+    }
+
+    #[test]
+    fn should_give_distinct_stores_distinct_webview_folders() {
+        let root = Path::new("/data");
+        let signed_out = webview_data_dir(root, webview_store_id(false, None));
+        let account = webview_data_dir(root, webview_store_id(false, Some(7)));
+        assert_ne!(signed_out, account);
+    }
+
+    #[test]
+    fn should_give_the_same_store_the_same_webview_folder() {
+        let root = Path::new("/data");
+        let store = webview_store_id(false, Some(7));
+        assert_eq!(webview_data_dir(root, store), webview_data_dir(root, store));
+    }
+
+    #[test]
+    fn should_name_the_webview_folder_with_the_store_as_a_hyphenated_uuid() {
+        let store = [
+            0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
+            0xee, 0xff,
+        ];
+        let dir = webview_data_dir(Path::new("/data"), store);
+        assert_eq!(dir.parent(), Some(Path::new("/data/webview")));
+        assert_eq!(
+            dir.file_name().unwrap(),
+            "00112233-4455-6677-8899-aabbccddeeff"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn should_create_a_private_dir_and_its_parents_with_mode_0700() {
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path().join("webview").join("store");
+        create_private_dir(&dir).unwrap();
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(dir.parent().unwrap()), 0o700);
     }
 
     #[test]

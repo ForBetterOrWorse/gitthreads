@@ -15,10 +15,10 @@ use tauri::{
 };
 use tokio::sync::oneshot;
 
-use crate::auth::session::held_account;
+use crate::auth::session::{held_account, remove_dir_if_present};
 use crate::dto::Session;
 use crate::state::AppState;
-use crate::storage::webview_store_id;
+use crate::storage::{create_private_dir, webview_data_dir, webview_store_id};
 use crate::sync::poller::SyncCommand;
 
 const MAIN_WINDOW: &str = "main";
@@ -302,10 +302,34 @@ pub fn store_released(app: &AppHandle, store: [u8; 16]) -> impl Future<Output = 
     releases(app).take(store)
 }
 
-/// Removes a webview data store, waiting up to about five seconds for WebKit to free it (see
-/// `remove_store_when_free`). WebKit refuses while any webview still holds the store.
-#[cfg(target_vendor = "apple")]
+/// Removes a webview data store, waiting up to about five seconds for the system to free it (see
+/// `remove_store_when_free`). On Apple systems that is the WebKit data store, which WebKit refuses
+/// to remove while any webview still holds it. Elsewhere it is the store's data folder
+/// (`webview_data_dir`), where a folder that is already gone counts as removed, so a crash
+/// between this and the account folder's delete does not fail the next launch's cleanup too.
+///
+/// The retry matters on Windows: WebView2 runs one browser process per user data folder and keeps
+/// its files locked until that process exits, a moment after its last webview closes, so a delete
+/// in that window fails with a sharing violation.
 pub async fn remove_store(app: &AppHandle, store: [u8; 16]) -> tauri::Result<()> {
+    if cfg!(target_vendor = "apple") {
+        return remove_named_store(app, store).await;
+    }
+    let dir = webview_data_dir(&app.path().app_local_data_dir()?, store);
+    remove_store_when_free(
+        || {
+            let result = remove_dir_if_present(&dir);
+            async move { result }
+        },
+        STORE_REMOVAL_INTERVAL,
+        STORE_REMOVAL_ATTEMPTS,
+    )
+    .await
+    .map_err(tauri::Error::Io)
+}
+
+#[cfg(target_vendor = "apple")]
+async fn remove_named_store(app: &AppHandle, store: [u8; 16]) -> tauri::Result<()> {
     remove_store_when_free(
         || app.remove_data_store(store),
         STORE_REMOVAL_INTERVAL,
@@ -314,25 +338,21 @@ pub async fn remove_store(app: &AppHandle, store: [u8; 16]) -> tauri::Result<()>
     .await
 }
 
-/// Only WebKit keeps a data store per identifier; elsewhere there is nothing to remove.
 #[cfg(not(target_vendor = "apple"))]
-pub async fn remove_store(_app: &AppHandle, _store: [u8; 16]) -> tauri::Result<()> {
-    Ok(())
+async fn remove_named_store(_app: &AppHandle, _store: [u8; 16]) -> tauri::Result<()> {
+    unreachable!("only Apple systems keep named webview data stores")
 }
 
 /// How often, and how many times, `remove_store_when_free` tries: about five seconds in all.
-#[cfg(target_vendor = "apple")]
 const STORE_REMOVAL_INTERVAL: Duration = Duration::from_millis(50);
-#[cfg(target_vendor = "apple")]
 const STORE_REMOVAL_ATTEMPTS: u32 = 100;
 
 /// Runs `remove` until it succeeds or `attempts` runs out, waiting `interval` between runs, and
-/// returns the last result. WebKit frees a store a moment after the last webview using it is
+/// returns the last result. The system frees a store a moment after the last webview using it is
 /// released and refuses a removal until then, fails at once instead of waiting, and sends no event
 /// when the store is free. Polling is the only way to wait for it. The first refusal arrives within
 /// a millisecond of the release and the removal is accepted within about 300 ms. A store still
 /// refused after the last attempt is left to the launch cleanup.
-#[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
 async fn remove_store_when_free<F, Fut, E>(
     mut remove: F,
     interval: Duration,
@@ -351,6 +371,28 @@ where
         result = remove().await;
     }
     result
+}
+
+/// Clears the cookies, cache, and storage held in memory by the current content webview, off
+/// Apple systems. On Linux, tauri-runtime-wry keeps each data directory's web context alive for the
+/// app's life (tauri issue #14626), so deleting the folder alone could leave an erased account's
+/// data in memory and bring it back if the same account signs in again before the app quits.
+/// Apple systems remove the whole store instead. A failure is logged, not returned: the folder
+/// delete still runs.
+pub fn clear_content_data(app: &AppHandle) {
+    if cfg!(target_vendor = "apple") {
+        return;
+    }
+    let label = content_webviews(app)
+        .current
+        .as_ref()
+        .map(|content| content.label.clone());
+    let Some(webview) = label.and_then(|label| app.get_webview(&label)) else {
+        return;
+    };
+    if let Err(error) = webview.clear_all_browsing_data() {
+        eprintln!("gitthreads: could not clear the webview's browsing data: {error}");
+    }
 }
 
 /// The app's one native window. `None` only before `open_main_window` runs in `setup`.
@@ -472,6 +514,14 @@ fn build_content(app: &AppHandle, content: &Content) -> tauri::Result<()> {
     let builder = WebviewBuilder::new(&content.label, WebviewUrl::default())
         .data_store_identifier(content.store)
         .focused(false);
+    // Off Apple systems the identifier above is ignored, so each store gets a folder of its own.
+    let builder = if cfg!(target_vendor = "apple") {
+        builder
+    } else {
+        let dir = webview_data_dir(&app.path().app_local_data_dir()?, content.store);
+        create_private_dir(&dir).map_err(tauri::Error::Io)?;
+        builder.data_directory(dir)
+    };
     // Off macOS nothing else resizes a child webview, so Tauri follows the window's resize events.
     // On macOS the autoresizing mask below does it, and the two would fight.
     let builder = if cfg!(target_os = "macos") {
@@ -640,6 +690,7 @@ fn should_check_on_focus(last: Option<Instant>, now: Instant, min_gap: Duration)
 mod tests {
     use super::*;
     use crate::dto::{Account, SessionStatus};
+    use std::io;
 
     const A: [u8; 16] = [1; 16];
     const B: [u8; 16] = [2; 16];
@@ -808,6 +859,38 @@ mod tests {
         )
         .await;
         (result, calls.get())
+    }
+
+    async fn remove_dir_when_free(dir: &std::path::Path) -> io::Result<()> {
+        remove_store_when_free(
+            || {
+                let result = remove_dir_if_present(dir);
+                async move { result }
+            },
+            Duration::from_millis(1),
+            3,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn should_remove_a_store_folder_that_is_present() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let dir = temp.path().join("webview").join("store");
+        std::fs::create_dir_all(dir.join("EBWebView")).unwrap();
+        std::fs::write(dir.join("EBWebView").join("Cookies"), "x").unwrap();
+        assert!(remove_dir_when_free(&dir).await.is_ok());
+        assert!(!dir.exists());
+    }
+
+    #[tokio::test]
+    async fn should_treat_a_missing_store_folder_as_removed() {
+        let temp = tempfile::TempDir::new().unwrap();
+        assert!(
+            remove_dir_when_free(&temp.path().join("missing"))
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]
