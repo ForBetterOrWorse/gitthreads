@@ -55,6 +55,7 @@ export type CommandTable = {
   export_data: { args: { preferences: BackupPreferences }; result: ExportResult };
   import_data: { args: undefined; result: ImportOutcome };
   first_screen_rendered: { args: undefined; result: void };
+  quit_app: { args: undefined; result: void };
 };
 
 export type CommandName = keyof CommandTable;
@@ -291,4 +292,9 @@ export function importData(): Promise<ImportOutcome> {
 /** Tells Rust that this page's first screen has rendered, so it can show the page. A new page stays out of sight until then. */
 export function firstScreenRendered(): Promise<void> {
   return call('first_screen_rendered');
+}
+
+/** Quits the app. Changes still waiting to reach GitHub stay queued and go out at the next launch. */
+export function quitApp(): Promise<void> {
+  return call('quit_app');
 }

@@ -8,7 +8,7 @@ GitThreads ships for macOS only, so macOS is the development system every script
 
 - **macOS 14 or newer:** fully supported.
 - **Linux and Windows:** CI builds the Rust core and runs its tests on both (see "CI"), but no one has run the app there, so treat the steps below as untested. Known gaps in the app on both:
-  - Closing the window hides it to a tray icon, whose menu opens the window or quits the app. Stock GNOME shows no tray icons without the AppIndicator extension; there, launch the app again to show the window, or press Ctrl+C in the terminal that started it to quit.
+  - Closing the window hides it to a tray icon, whose menu opens the window or quits the app. Stock GNOME shows no tray icons without the AppIndicator extension; there, launch the app again to show the window, and quit from the account menu.
   - All accounts share one webview data store, so theme and panel widths are shared, and Erase account data leaves that store behind.
 
 On Windows, the app creates its files without Unix permission modes. The data folder under `%APPDATA%` inherits the user profile's access list, which already keeps other standard users out.

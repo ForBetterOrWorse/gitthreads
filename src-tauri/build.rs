@@ -31,6 +31,7 @@ const APP_COMMANDS: &[&str] = &[
     "export_data",
     "import_data",
     "first_screen_rendered",
+    "quit_app",
 ];
 
 const CAPABILITY_FILE: &str = "capabilities/default.json";

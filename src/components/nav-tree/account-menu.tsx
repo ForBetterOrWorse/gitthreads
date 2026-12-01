@@ -1,8 +1,9 @@
 import { ActionList, ActionMenu, Avatar, Stack } from '@primer/react';
 import { KeybindingHint } from '@primer/react/experimental';
+import { platform } from '@tauri-apps/plugin-os';
 import { useEffect, useRef, useState } from 'react';
 import type { Account } from '../../ipc/bindings/Account';
-import { queuedActionCount } from '../../ipc/commands';
+import { queuedActionCount, quitApp } from '../../ipc/commands';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
 import { SignOutDialog } from '../dialogs/sign-out-dialog';
@@ -22,6 +23,9 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
   const signOut = useSessionStore((state) => state.signOut);
 
   const [signOutOpen, setSignOutOpen] = useState(false);
+  // macOS quits from the app menu and Cmd+Q. Elsewhere closing the window only hides it, and a
+  // Linux desktop may show no tray, so the menu carries the exit.
+  const showQuit = platform() !== 'macos';
 
   // The dialog opens from a menu item that is gone by the time it closes, so focus goes back to the trigger by hand.
   const wasSignOutOpen = useRef(false);
@@ -64,6 +68,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
             <ActionList.Item onSelect={() => onShowSettings(triggerRef.current)}>Settings</ActionList.Item>
             <ActionList.Divider />
             <ActionList.Item onSelect={() => void handleSignOut()}>Sign out</ActionList.Item>
+            {showQuit ? <ActionList.Item onSelect={() => void quitApp()}>Quit GitThreads</ActionList.Item> : null}
           </ActionList>
         </ActionMenu.Overlay>
       </ActionMenu>

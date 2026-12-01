@@ -141,6 +141,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_os::init())
         .setup(|app| {
             let state = build_state(app.handle())?;
             let (signed_in, store) = {
@@ -208,6 +209,7 @@ pub fn run() {
             commands::backup::export_data,
             commands::backup::import_data,
             commands::window::first_screen_rendered,
+            commands::window::quit_app,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { platform } from '@tauri-apps/plugin-os';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
@@ -98,6 +99,32 @@ describe('AccountMenu', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
 
     expect(onShowSettings).toHaveBeenCalledWith(screen.getByRole('button', { name: 'octocat' }));
+  });
+
+  it('should quit from the Quit GitThreads item, the last item, off macOS', async () => {
+    const user = userEvent.setup();
+    const quitApp = vi.fn();
+    installTauriMocks({ quit_app: quitApp });
+    vi.mocked(platform).mockReturnValue('windows');
+    renderMenu();
+
+    await openMenu(user);
+    const items = screen.getAllByRole('menuitem');
+    expect(items[items.length - 1]).toHaveAccessibleName('Quit GitThreads');
+    await user.click(screen.getByRole('menuitem', { name: 'Quit GitThreads' }));
+
+    await waitFor(() => expect(quitApp).toHaveBeenCalledTimes(1));
+  });
+
+  it('should leave Quit GitThreads out of the menu on macOS', async () => {
+    const user = userEvent.setup();
+    vi.mocked(platform).mockReturnValue('macos');
+    renderMenu();
+
+    await openMenu(user);
+
+    expect(screen.getByRole('menuitem', { name: 'Sign out' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Quit GitThreads' })).not.toBeInTheDocument();
   });
 
   it.each([

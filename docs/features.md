@@ -261,6 +261,8 @@ Each account's data stays on this computer beside the others' after a sign-out a
 
 Each account also keeps its own theme, keyboard shortcuts toggle, panel widths, and cached images, and the sign-in screen keeps its own theme. Signing in shows the inbox in that account's theme, and signing out shows the sign-in screen in its theme. The app window stays in place, in full screen too, and only its screen changes.
 
+On Windows and Linux, the account menu ends with a **Quit GitThreads** item. Closing the window only hides it there, so on a Linux desktop with no tray this item is the exit that always works. It quits at once, with no confirmation. Changes waiting to reach GitHub are kept and sent at the next launch. macOS has no such item: the app quits from the app menu or with Cmd+Q, as other Mac apps do.
+
 ## Data
 
 Settings has a Data page with two buttons, **Export data** and **Import data**. Each opens the operating system's file dialog. Dismissing the dialog does nothing. The result of a finished export or import shows below the buttons as one message, and a newer result replaces the older one. A red-bordered **Danger zone** below them holds **Erase account data** (see "Accounts and sign-out").
