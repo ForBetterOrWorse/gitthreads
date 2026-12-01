@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod state;
 pub mod storage;
 pub mod sync;
+mod tray;
 mod window;
 
 use std::sync::atomic::AtomicU64;
@@ -153,6 +154,14 @@ pub fn run() {
                 )
             };
             window::open_main_window(app.handle(), store)?;
+            // The app stays usable without a tray (the account menu quits, a second launch shows
+            // the window), so a tray that fails to build, such as a Linux icon file that cannot be
+            // written, does not stop the launch.
+            if cfg!(not(target_os = "macos"))
+                && let Err(error) = tray::build(app.handle())
+            {
+                eprintln!("gitthreads: could not add the tray icon: {error}");
+            }
             finish_pending_erases(app.handle(), &state);
             app.notification().on_action({
                 let app = app.handle().clone();

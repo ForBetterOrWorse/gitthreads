@@ -25,7 +25,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 # Pinned exactly: the `unstable` window APIs (`WindowBuilder`, `Window::add_child`) have no semver promise.
-tauri = { version = "=2.12.5", features = ["unstable"] }
+tauri = { version = "=2.12.5", features = ["unstable", "tray-icon"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
