@@ -1,0 +1,245 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+# One release run at a time. A run in progress is never cancelled: a cancelled publish
+# would leave a draft release with only some of its files.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  # Holds the release bot's key, so it runs no repository code: no checkout, only two pinned actions.
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-bot
+    permissions: {}
+    outputs:
+      created: ${{ steps.rp.outputs.release_created }}
+      tag: ${{ steps.rp.outputs.tag_name }}
+    steps:
+      - id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - id: rp
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  # Runs repository code (pnpm install, the build), so it gets a read-only token.
+  build:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    strategy:
+      # publish needs every leg, so a failed leg already blocks the release.
+      # Letting the others finish shows every platform's failure in one run.
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            artifact: release-macos
+            bundles: app,dmg
+            rust-target: aarch64-apple-darwin
+          - os: windows-latest
+            artifact: release-windows
+            bundles: nsis
+            rust-target: ''
+          - os: ubuntu-22.04
+            artifact: release-linux
+            bundles: appimage,deb
+            rust-target: ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: read # check out the tag
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the tag
+        env:
+          TAG: ${{ needs.release-please.outputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected release tag: $TAG"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.release-please.outputs.tag }}
+          persist-credentials: false
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+      # No caches anywhere in this job: a cache written by another run could poison a release build.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ matrix.rust-target }}
+      - run: pnpm install --frozen-lockfile
+      # createUpdaterArtifacts lives here, not in tauri.conf.json, so local builds need no signing key.
+      # It goes in a file because inline JSON loses its quotes through pnpm's .cmd shim on Windows.
+      - name: Write the updater build config
+        run: printf '%s\n' '{"bundle":{"createUpdaterArtifacts":true}}' > "$RUNNER_TEMP/updater.conf.json"
+      - name: Build
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+          RUST_TARGET: ${{ matrix.rust-target }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          args=(--bundles "$BUNDLES" --config "$RUNNER_TEMP/updater.conf.json")
+          if [[ -n "$RUST_TARGET" ]]; then args+=(--target "$RUST_TARGET"); fi
+          pnpm tauri build "${args[@]}"
+      # Exact names: a version in Cargo.toml that doesn't match the tag fails here.
+      - name: Collect release files
+        env:
+          TAG: ${{ needs.release-please.outputs.tag }}
+        run: |
+          version="${TAG#v}"
+          mkdir release-files
+          case "$RUNNER_OS" in
+            macOS)
+              bundle=src-tauri/target/aarch64-apple-darwin/release/bundle
+              mv "$bundle/dmg/GitThreads_${version}_aarch64.dmg" release-files/
+              # ditto keeps the code signature intact; a plain zip can break it.
+              ditto -c -k --keepParent "$bundle/macos/GitThreads.app" "release-files/GitThreads_${version}_aarch64.app.zip"
+              mv "$bundle/macos/GitThreads.app.tar.gz" "$bundle/macos/GitThreads.app.tar.gz.sig" release-files/
+              ;;
+            Windows)
+              bundle=src-tauri/target/release/bundle
+              mv "$bundle/nsis/GitThreads_${version}_x64-setup.exe" "$bundle/nsis/GitThreads_${version}_x64-setup.exe.sig" release-files/
+              ;;
+            Linux)
+              bundle=src-tauri/target/release/bundle
+              mv "$bundle/appimage/GitThreads_${version}_amd64.AppImage" "$bundle/appimage/GitThreads_${version}_amd64.AppImage.sig" release-files/
+              mv "$bundle/deb/GitThreads_${version}_amd64.deb" "$bundle/deb/GitThreads_${version}_amd64.deb.sig" release-files/
+              ;;
+          esac
+          ls -l release-files
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: release-files/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # Holds a write token, so it runs no repository code: no checkout. It accepts only the exact
+  # files it expects from the build legs and builds every URL in latest.json itself.
+  publish:
+    needs: [release-please, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # attach files to the draft release, edit its notes, publish it
+    steps:
+      - name: Check the tag
+        env:
+          TAG: ${{ needs.release-please.outputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected release tag: $TAG"; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release-files
+      - name: Attach files and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          TAG: ${{ needs.release-please.outputs.tag }}
+        run: |
+          version="${TAG#v}"
+          cd release-files
+
+          # 10 files from the build legs: macOS 4, Windows 2, Linux 4.
+          expected=(
+            "GitThreads_${version}_aarch64.dmg"
+            "GitThreads_${version}_aarch64.app.zip"
+            "GitThreads.app.tar.gz"
+            "GitThreads.app.tar.gz.sig"
+            "GitThreads_${version}_x64-setup.exe"
+            "GitThreads_${version}_x64-setup.exe.sig"
+            "GitThreads_${version}_amd64.AppImage"
+            "GitThreads_${version}_amd64.AppImage.sig"
+            "GitThreads_${version}_amd64.deb"
+            "GitThreads_${version}_amd64.deb.sig"
+          )
+          actual="$(find . -mindepth 1 -printf '%P\n' | sort)"
+          wanted="$(printf '%s\n' "${expected[@]}" | sort)"
+          if [[ "$actual" != "$wanted" ]]; then
+            echo "The build files don't match the expected list."
+            diff <(echo "$wanted") <(echo "$actual") || true
+            exit 1
+          fi
+          for file in "${expected[@]}"; do
+            [[ -f "$file" && ! -L "$file" ]] || { echo "Not a regular file: $file"; exit 1; }
+          done
+
+          # A .sig is one line of base64. Check it before it goes into latest.json.
+          # Plain assignments, so a failed check stops the script (errexit skips $(...) inside arguments).
+          signature() {
+            local sig
+            sig="$(tr -d '\r\n' < "$1")"
+            [[ "$sig" =~ ^[A-Za-z0-9+/]+=*$ ]] || { echo "Unexpected signature format in $1" >&2; return 1; }
+            printf '%s' "$sig"
+          }
+          mac_sig="$(signature GitThreads.app.tar.gz.sig)"
+          win_sig="$(signature "GitThreads_${version}_x64-setup.exe.sig")"
+          appimage_sig="$(signature "GitThreads_${version}_amd64.AppImage.sig")"
+          deb_sig="$(signature "GitThreads_${version}_amd64.deb.sig")"
+
+          notes="$(gh release view "$TAG" --json body --jq .body)"
+          pub_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          download="$REPO_URL/releases/download/$TAG"
+          jq -n \
+            --arg version "$version" \
+            --arg notes "$notes" \
+            --arg pub_date "$pub_date" \
+            --arg download "$download" \
+            --arg mac "GitThreads.app.tar.gz" \
+            --arg mac_sig "$mac_sig" \
+            --arg win "GitThreads_${version}_x64-setup.exe" \
+            --arg win_sig "$win_sig" \
+            --arg appimage "GitThreads_${version}_amd64.AppImage" \
+            --arg appimage_sig "$appimage_sig" \
+            --arg deb "GitThreads_${version}_amd64.deb" \
+            --arg deb_sig "$deb_sig" \
+            '{
+              version: $version,
+              notes: $notes,
+              pub_date: $pub_date,
+              platforms: {
+                "darwin-aarch64": {signature: $mac_sig, url: "\($download)/\($mac)"},
+                "windows-x86_64": {signature: $win_sig, url: "\($download)/\($win)"},
+                "linux-x86_64": {signature: $appimage_sig, url: "\($download)/\($appimage)"},
+                "linux-x86_64-deb": {signature: $deb_sig, url: "\($download)/\($deb)"}
+              }
+            }' > latest.json
+
+          # 11 files: the 10 build files and latest.json. --clobber lets a re-run of this job finish.
+          gh release upload "$TAG" "${expected[@]}" latest.json --clobber
+
+          install_line="Install steps: $REPO_URL#install"
+          if [[ "$notes" == *"$install_line"* ]]; then
+            printf '%s\n' "$notes" > "$RUNNER_TEMP/notes.md"
+          else
+            printf '%s\n\n%s\n' "$notes" "$install_line" > "$RUNNER_TEMP/notes.md"
+          fi
+          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --draft=false --latest
