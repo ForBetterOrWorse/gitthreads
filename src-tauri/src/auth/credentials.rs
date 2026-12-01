@@ -1,6 +1,5 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -11,6 +10,7 @@ use crate::dto::AuthMethod;
 /// `mock-token-<id>`.
 const TOKEN_ITEM_STEM: &str = "github-token";
 const MOCK_TOKEN_FILE_STEM: &str = "mock-token";
+#[cfg(unix)]
 const PRIVATE_FILE_MODE: u32 = 0o600;
 
 /// Messages are fixed strings: neither the token nor the store's raw error ever reaches them.
@@ -160,13 +160,21 @@ impl FileStore {
 
     fn write(&self, account_id: i64, value: &str) -> io::Result<()> {
         let path = self.path(account_id);
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(PRIVATE_FILE_MODE)
-            .open(&path)?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(PRIVATE_FILE_MODE))?;
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        // Windows has no mode bits to set. The app data folder under `%APPDATA%` inherits the user
+        // profile's ACL, which already limits access to the user.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(PRIVATE_FILE_MODE);
+        }
+        let mut file = options.open(&path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(PRIVATE_FILE_MODE))?;
+        }
         file.write_all(value.as_bytes())
     }
 }
@@ -242,7 +250,18 @@ mod tests {
     }
 
     #[test]
+    fn should_replace_the_token_file_when_it_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FileStore::in_dir(dir.path());
+        fs::write(store.path(ID), "old").unwrap();
+        store.set(ID, &Credential::pat("ghp_mock")).unwrap();
+        assert_eq!(store.get(ID), Ok(Some(Credential::pat("ghp_mock"))));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn should_write_the_token_file_with_mode_0600_even_when_it_exists() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let store = FileStore::in_dir(dir.path());
         fs::write(store.path(ID), "old").unwrap();

@@ -3,12 +3,13 @@
 
 use std::fs;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+#[cfg(unix)]
 const DIR_MODE: u32 = 0o700;
+#[cfg(unix)]
 const POINTER_MODE: u32 = 0o600;
 const DATABASE_FILE_NAME: &str = "gitthreads.sqlite3";
 const ERASE_MARKER_FILE_NAME: &str = "erase-pending";
@@ -51,14 +52,25 @@ impl AccountPaths {
     }
 }
 
-/// Creates the accounts directory and the account directory, both with mode 0700.
+/// Creates the accounts directory and the account directory, both with mode 0700 on Unix.
+///
+/// Windows has no mode bits to set. The app data folder under `%APPDATA%` inherits the user
+/// profile's ACL, which already limits access to the user.
 pub fn ensure_account_dir(paths: &AccountPaths) -> io::Result<()> {
     for dir in [paths.root.as_path(), paths.dir()] {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(DIR_MODE)
-            .create(dir)?;
-        fs::set_permissions(dir, fs::Permissions::from_mode(DIR_MODE))?;
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(DIR_MODE);
+        }
+        builder.create(dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(dir, fs::Permissions::from_mode(DIR_MODE))?;
+        }
     }
     Ok(())
 }
@@ -88,7 +100,6 @@ pub fn pending_erases(root: &Path) -> io::Result<Vec<i64>> {
 pub mod active_account {
     use super::*;
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
 
     pub fn read(path: &Path) -> Option<i64> {
         let text = fs::read_to_string(path).ok()?;
@@ -105,13 +116,19 @@ pub mod active_account {
             .to_owned();
         temp_name.push(".tmp");
         let temp = path.with_file_name(temp_name);
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(POINTER_MODE)
-            .open(&temp)?;
-        fs::set_permissions(&temp, fs::Permissions::from_mode(POINTER_MODE))?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(POINTER_MODE);
+        }
+        let mut file = options.open(&temp)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&temp, fs::Permissions::from_mode(POINTER_MODE))?;
+        }
         writeln!(file, "{id}")?;
         file.sync_all()?;
         fs::rename(&temp, path)
@@ -158,7 +175,9 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    #[cfg(unix)]
     fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
         fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
 
@@ -191,6 +210,18 @@ mod tests {
     }
 
     #[test]
+    fn should_create_account_directories_and_tolerate_a_second_call() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("accounts");
+        let paths = AccountPaths::new(&root, 7);
+        ensure_account_dir(&paths).unwrap();
+        assert!(root.is_dir());
+        assert!(paths.dir().is_dir());
+        ensure_account_dir(&paths).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn should_create_account_directories_with_mode_0700() {
         let temp = TempDir::new().unwrap();
         let root = temp.path().join("accounts");
@@ -212,6 +243,17 @@ mod tests {
         assert!(!temp.path().join("active-account.tmp").exists());
     }
 
+    #[test]
+    fn should_overwrite_a_stale_temp_file_when_writing_the_pointer() {
+        let temp = TempDir::new().unwrap();
+        let pointer = temp.path().join("active-account");
+        fs::write(temp.path().join("active-account.tmp"), "stale").unwrap();
+        active_account::write(&pointer, 1).unwrap();
+        assert_eq!(active_account::read(&pointer), Some(1));
+        assert!(!temp.path().join("active-account.tmp").exists());
+    }
+
+    #[cfg(unix)]
     #[test]
     fn should_write_the_pointer_with_mode_0600() {
         let temp = TempDir::new().unwrap();

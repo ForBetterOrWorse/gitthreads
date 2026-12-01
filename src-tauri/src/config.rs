@@ -89,7 +89,7 @@ impl Config {
 }
 
 /// The app data directory for a process started without Tauri (`--mcp`). It matches Tauri's
-/// `app_data_dir()` on macOS.
+/// `app_data_dir()`.
 pub fn standalone_data_dir() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join(APP_IDENTIFIER))
 }

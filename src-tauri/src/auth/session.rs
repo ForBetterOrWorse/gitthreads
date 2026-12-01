@@ -1,6 +1,5 @@
 use std::fs::{self, OpenOptions};
 use std::io;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension};
@@ -19,8 +18,11 @@ use crate::github::teams::fetch_team_handles;
 use crate::state::{ClosableDb, lock_db};
 use crate::storage::{AccountPaths, active_account, ensure_account_dir, pending_erases};
 
+#[cfg(unix)]
 const DATA_DIR_MODE: u32 = 0o700;
+#[cfg(unix)]
 const DB_FILE_MODE: u32 = 0o600;
+#[cfg(unix)]
 const DB_SIDE_FILE_SUFFIXES: [&str; 2] = ["-wal", "-shm"];
 
 pub struct SessionContext<'a> {
@@ -156,28 +158,45 @@ fn assert_database_belongs_to(conn: &Connection, account_id: i64) {
     }
 }
 
+/// Creates the data directory, with mode 0700 on Unix.
+///
+/// Windows has no mode bits to set. The app data folder under `%APPDATA%` inherits the user
+/// profile's ACL, which already limits access to the user.
 pub fn ensure_data_dir(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(DATA_DIR_MODE))
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(DATA_DIR_MODE))?;
+    }
+    Ok(())
 }
 
-/// Creates the file with mode 0600 before SQLite opens it; SQLite gives `-wal` and `-shm` the same mode.
+/// Creates the file before SQLite opens it, with mode 0600 on Unix; SQLite gives `-wal` and `-shm`
+/// the same mode.
 pub fn open_database(path: &Path) -> Result<Connection, AppError> {
-    OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(DB_FILE_MODE)
-        .open(path)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(DB_FILE_MODE);
+    }
+    options.open(path)?;
     let conn = db::open(path)?;
-    for file in database_files(path) {
-        if file.exists() {
-            fs::set_permissions(&file, fs::Permissions::from_mode(DB_FILE_MODE))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for file in database_files(path) {
+            if file.exists() {
+                fs::set_permissions(&file, fs::Permissions::from_mode(DB_FILE_MODE))?;
+            }
         }
     }
     Ok(conn)
 }
 
+#[cfg(unix)]
 fn database_files(path: &Path) -> Vec<PathBuf> {
     let mut files = vec![path.to_path_buf()];
     files.extend(DB_SIDE_FILE_SUFFIXES.iter().map(|suffix| {
@@ -742,7 +761,9 @@ mod tests {
         server
     }
 
+    #[cfg(unix)]
     fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
         fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
 
@@ -848,12 +869,15 @@ mod tests {
             fixture.credentials.get(99),
             Ok(Some(Credential::pat("ghp_other")))
         );
-        for id in [42, 99] {
-            let paths = fixture.paths(id);
-            assert_eq!(mode(paths.dir()), 0o700);
-            assert_eq!(mode(&paths.database()), 0o600);
+        #[cfg(unix)]
+        {
+            for id in [42, 99] {
+                let paths = fixture.paths(id);
+                assert_eq!(mode(paths.dir()), 0o700);
+                assert_eq!(mode(&paths.database()), 0o600);
+            }
+            assert_eq!(mode(&fixture.root()), 0o700);
         }
-        assert_eq!(mode(&fixture.root()), 0o700);
     }
 
     #[tokio::test]
@@ -1712,6 +1736,18 @@ mod tests {
     }
 
     #[test]
+    fn should_create_the_data_dir_and_the_database() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("app-data");
+        ensure_data_dir(&dir).unwrap();
+        assert!(dir.is_dir());
+        let db_path = dir.join("test.sqlite3");
+        let _conn = open_database(&db_path).unwrap();
+        assert!(db_path.is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn should_create_the_data_dir_0700_and_the_database_0600() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("app-data");
@@ -1727,8 +1763,10 @@ mod tests {
         assert_eq!(mode(&db_path), 0o600);
     }
 
+    #[cfg(unix)]
     #[test]
     fn should_tighten_an_existing_data_dir_and_database() {
+        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("app-data");
         fs::create_dir(&dir).unwrap();

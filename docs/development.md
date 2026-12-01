@@ -7,11 +7,12 @@ How to build, run, and check GitThreads. Conventions for code and docs are in `A
 GitThreads ships for macOS only, so macOS is the development system every script and check here is known to work on.
 
 - **macOS 14 or newer:** fully supported.
-- **Linux:** the Rust core is written to compile there, but no one has run it, so treat the steps below as untested. Known gaps in the app on Linux:
+- **Linux and Windows:** CI builds the Rust core and runs its tests on both (see "CI"), but no one has run the app there, so treat the steps below as untested. Known gaps in the app on both:
   - The page does not follow the window when it is resized.
   - Closing the window hides it, and there is no tray or menu to bring it back. Launch the app again to show it, or press Ctrl+C in the terminal that started it to quit.
   - All accounts share one webview data store, so theme and panel widths are shared, and Erase account data leaves that store behind.
-- **Windows:** does not build yet. `src-tauri/src/storage.rs`, `src-tauri/src/auth/session.rs`, and `src-tauri/src/auth/credentials.rs` use Unix-only file permission APIs with no Windows branch.
+
+On Windows, the app creates its files without Unix permission modes. The data folder under `%APPDATA%` inherits the user profile's access list, which already keeps other standard users out.
 
 `pnpm dev:web` runs the UI in a browser with no Rust core, so it works on any system with Node.
 
@@ -34,6 +35,8 @@ System packages:
 
   For other distributions, see the Linux section of Tauri's [prerequisites](https://tauri.app/start/prerequisites/).
 
+- **Windows:** Microsoft C++ Build Tools with the "Desktop development with C++" workload, and WebView2, which Windows 10 (version 1803 and later) and Windows 11 already include. See the Windows section of Tauri's [prerequisites](https://tauri.app/start/prerequisites/).
+
 Install dependencies with `pnpm install`.
 
 ## Scripts
@@ -55,7 +58,7 @@ Run from the repository root.
 
 ## Free disk space
 
-Each `pnpm build` and `pnpm build:debug` writes Rust build output to `src-tauri/target/`. It grows to tens of gigabytes and no script removes it. To delete it, run from `projects/gitthreads/`:
+Each `pnpm build` and `pnpm build:debug` writes Rust build output to `src-tauri/target/`. It grows to tens of gigabytes and no script removes it. To delete it, run from the repository root:
 
 ```bash
 cargo clean --manifest-path src-tauri/Cargo.toml
@@ -76,14 +79,29 @@ pnpm test:rust
 
 After a change to a Rust type that the UI receives, run `pnpm gen:types`. It regenerates `src/ipc/bindings/*.ts` but leaves the file of a removed type behind, so delete that file by hand.
 
+## CI
+
+`.github/workflows/ci.yml` runs on every pull request and every push to `main`:
+
+| Job    | Runs on                                           | What it checks                                                                                                                                                                                |
+| ------ | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `web`  | Ubuntu                                            | `pnpm lint`, `pnpm typecheck`, `pnpm test`                                                                                                                                                    |
+| `rust` | macOS, Windows, and Ubuntu 22.04, each on its own | `pnpm build:web`, then `pnpm test:rust`. On macOS it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding that was not regenerated and committed fails the run |
+
+- **`pnpm build:web` comes first** because `tauri::generate_context!` embeds `dist/` at compile time, and a fresh checkout has none.
+- **Ubuntu 22.04** is the oldest Linux base the app supports. Building there keeps the Linux binary's glibc requirement low.
+- **Each OS compiles different code:** `objc2` on macOS, and a different credential store on each OS through `keyring`. A Rust change that passes locally on macOS can still fail on the other two.
+- **No Rust test opens the system credential store.** Runners have no unlocked Keychain or running Secret Service, so tests use `FileStore` in a temporary folder.
+
 ## Local data
 
 The app keeps its data in a folder named after the `identifier` in `src-tauri/tauri.conf.json`, inside the system's per-user data folder:
 
-| System | Data folder                                                      | Saved sign-in of a real account                                       |
-| ------ | ---------------------------------------------------------------- | --------------------------------------------------------------------- |
-| macOS  | `~/Library/Application Support/com.forbetterorworse.gitthreads/` | Keychain                                                              |
-| Linux  | `~/.local/share/com.forbetterorworse.gitthreads/`                | Secret Service (GNOME Keyring, KWallet, or KeePassXC must be running) |
+| System  | Data folder                                                      | Saved sign-in of a real account                                       |
+| ------- | ---------------------------------------------------------------- | --------------------------------------------------------------------- |
+| macOS   | `~/Library/Application Support/com.forbetterorworse.gitthreads/` | Keychain                                                              |
+| Linux   | `~/.local/share/com.forbetterorworse.gitthreads/`                | Secret Service (GNOME Keyring, KWallet, or KeePassXC must be running) |
+| Windows | `%APPDATA%\com.forbetterorworse.gitthreads\`                     | Windows Credential Manager                                            |
 
 Mock mode keeps its sign-ins in files in the data folder, so it needs no credential store on any system. On macOS, Finder search does not look inside `~/Library`; to open the folder, press Cmd+Shift+G in Finder and paste the path.
 
@@ -111,7 +129,7 @@ cd "$HOME/.local/share/com.forbetterorworse.gitthreads" && gio trash accounts-mo
 
 Start `pnpm dev:mock` again. With no pointer file, the app opens at the sign-in screen. Sign in with `ghp_mainuser`, `ghp_otheruser`, or `ghp_emptyuser` to create that account's folder and sync its mock inbox. The reset deletes every mock account's data. Leave `accounts` and `active-account` alone unless you mean to reset the real accounts' inboxes.
 
-The reset leaves each account's webview data store (theme, keyboard shortcuts toggle, panel widths, cached avatars), so an account keeps its settings after it signs in again. On macOS, the stores of `pnpm dev` and `pnpm dev:mock` live in `~/Library/WebKit/GitThreads/WebsiteDataStore/<uuid>/`, one folder per account and one for the sign-in screen (`docs/platform-notes.md`, "Webview data stores"). With the app quit, move that `WebsiteDataStore` folder to the trash to reset them too; it holds the stores of real and mock accounts alike. On Linux, every account shares one store (see "Supported systems").
+The reset leaves each account's webview data store (theme, keyboard shortcuts toggle, panel widths, cached avatars), so an account keeps its settings after it signs in again. On macOS, the stores of `pnpm dev` and `pnpm dev:mock` live in `~/Library/WebKit/GitThreads/WebsiteDataStore/<uuid>/`, one folder per account and one for the sign-in screen (`docs/platform-notes.md`, "Webview data stores"). With the app quit, move that `WebsiteDataStore` folder to the trash to reset them too; it holds the stores of real and mock accounts alike. On Linux and Windows, every account shares one store (see "Supported systems").
 
 To erase one mock account while the app runs, sign in as it and choose **Erase account data** in the Danger zone of Settings, Data. It deletes that account's `mock-token-<id>` file, its `accounts-mock/<id>/` folder, and its webview data store, and clears `active-account-mock`. Other accounts' folders and stores stay. It works on a database whose rows the app can no longer read, such as one whose schema no longer matches the code. It leaves `.window-state.json`, which the window-state plugin writes again when the app quits. When the app quits before the store is removed, the folder keeps an `erase-pending` file, and the next launch finishes the erase.
 
