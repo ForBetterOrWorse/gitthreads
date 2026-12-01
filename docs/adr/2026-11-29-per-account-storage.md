@@ -3,6 +3,8 @@ date: 2026-11-29
 status: accepted
 amends:
   - 2026-11-26-local-data-retention.md
+amended-by:
+  - 2026-12-02-webview-data-folders.md
 ---
 
 # ADR: Per-account storage
