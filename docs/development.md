@@ -38,7 +38,7 @@ Install dependencies with `pnpm install`.
 
 ## Scripts
 
-Run from `projects/gitthreads/`.
+Run from the repository root.
 
 | Script             | Purpose                                                                                                                                       |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -117,7 +117,7 @@ To erase one mock account while the app runs, sign in as it and choose **Erase a
 
 ### Regenerate the schema snapshot
 
-`src-tauri/src/db/schema_snapshot.sql` holds the `sqlite_master` SQL of a fresh database. The test `should_match_the_schema_snapshot` fails when the schema and the snapshot differ. After a schema change, regenerate the file from `projects/gitthreads/` and commit it:
+`src-tauri/src/db/schema_snapshot.sql` holds the `sqlite_master` SQL of a fresh database. The test `should_match_the_schema_snapshot` fails when the schema and the snapshot differ. After a schema change, regenerate the file from the repository root and commit it:
 
 ```bash
 GITTHREADS_UPDATE_SNAPSHOT=1 cargo test --manifest-path src-tauri/Cargo.toml should_match_the_schema_snapshot
@@ -290,4 +290,4 @@ Mock mode for development reads the signed-in mock account's database: the `acti
 claude mcp add --env GITTHREADS_MOCK=1 --transport stdio gitthreads-mock -- "$PWD/src-tauri/target/debug/GitThreads" --mcp
 ```
 
-Run that from `projects/gitthreads/` so `$PWD` expands to the absolute path. Tool errors: not signed in (no active account, or no account data), data older than the server (GitThreads was updated; restart GitThreads), data newer than the server (restart the MCP server in the MCP client), and thread not found. Tools and result shapes: `docs/architecture.md`, "Agent access".
+Run that from the repository root so `$PWD` expands to the absolute path. Tool errors: not signed in (no active account, or no account data), data older than the server (GitThreads was updated; restart GitThreads), data newer than the server (restart the MCP server in the MCP client), and thread not found. Tools and result shapes: `docs/architecture.md`, "Agent access".
