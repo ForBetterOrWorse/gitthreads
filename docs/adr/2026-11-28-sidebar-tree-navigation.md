@@ -9,7 +9,7 @@ status: accepted
 
 The inbox sidebar (`src/components/nav-tree/nav-tree.tsx`) switches the thread list between views: Inbox, Bookmarked, Your PRs, Your issues, Need attention and its six categories, and one row per repository under owner rows grouped into Your repositories, Organizations, and People. A user with many subscriptions has dozens of repositories under several owners. Selecting a row changes the view in the same window. The app has no in-app addresses.
 
-The sidebar is built from Primer `TreeView` components, one tree per section (Inbox, Priority, and each owner group), all inside `<nav aria-label="Inbox navigation">` in `src/components/app-shell/app-shell.tsx`. The current row has `aria-current="true"`. Need attention is a selectable row that also expands to its categories. Owner rows only expand.
+The sidebar uses Primer `TreeView` components, one tree per section (Inbox, Priority, and each owner group), all inside `<nav aria-label="Inbox navigation">` in `src/components/app-shell/app-shell.tsx`. The current row has `aria-current="true"`. Need attention is a selectable row that also expands to its categories. Owner rows only expand.
 
 Guidance, read on 2026-11-28:
 

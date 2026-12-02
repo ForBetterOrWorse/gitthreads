@@ -7,7 +7,7 @@ How to build, run, and check GitThreads. Conventions for code and docs are in `A
 GitThreads is developed on macOS, so macOS is the system every script and check here is known to work on.
 
 - **macOS 14 or newer:** fully supported.
-- **Linux and Windows:** CI builds the Rust core and runs its tests on both (see "CI"), but the app there is checked only through user reports, so treat the steps below as untested. How the app differs there (tray icon, badge, alerts, webview data): `docs/platform-notes.md`, "Windows and Linux".
+- **Linux and Windows:** CI builds the Rust core and runs its tests on both (see "CI"), but only user reports check the app there, so treat the steps below as untested. `docs/platform-notes.md`, "Windows and Linux", lists how the app differs there: tray icon, badge, alerts, and webview data.
 
 On Windows, the app creates its files without Unix permission modes. The data folder under `%APPDATA%` inherits the user profile's access list, which already keeps other standard users out.
 
@@ -80,57 +80,17 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 
 `.github/workflows/ci.yml` runs on every pull request and every push to `main`:
 
-| Job    | Runs on                                           | What it checks                                                                                                                                                                                |
-| ------ | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `web`  | Ubuntu                                            | `pnpm lint`, `pnpm typecheck`, `pnpm test`                                                                                                                                                    |
-| `rust` | macOS, Windows, and Ubuntu 22.04, each on its own | `pnpm build:web`, then `pnpm test:rust`. On macOS it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding that was not regenerated and committed fails the run |
+| Job    | Runs on                                           | What it checks                                                                                                                                                                           |
+| ------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `web`  | Ubuntu                                            | `pnpm lint`, `pnpm typecheck`, `pnpm test`                                                                                                                                               |
+| `rust` | macOS, Windows, and Ubuntu 22.04, each on its own | `pnpm build:web`, then `pnpm test:rust`. On macOS it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding you did not regenerate and commit fails the run |
 
 - **`pnpm build:web` comes first** because `tauri::generate_context!` embeds `dist/` at compile time, and a fresh checkout has none.
 - **Ubuntu 22.04** is the oldest Linux base the app supports. Building there keeps the Linux binary's glibc requirement low.
 - **Each OS compiles different code:** `objc2` on macOS, and a different credential store on each OS through `keyring`. A Rust change that passes locally on macOS can still fail on the other two.
 - **No Rust test opens the system credential store.** Runners have no unlocked Keychain or running Secret Service, so tests use `FileStore` in a temporary folder.
 
-## Releasing
-
-Releases come from `.github/workflows/release.yml`, which runs on every push to `main`. Versions follow the commit titles on `main` (Conventional Commits): before `1.0.0`, `feat:` and breaking changes raise the minor version, and `fix:` the patch version. release-please keeps the current version in `.release-please-manifest.json` and writes each new one into `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/Cargo.lock`. `src-tauri/tauri.conf.json` has no `version`, so the app takes its version from `Cargo.toml`.
-
-| Job              | Runs on                                                 | What it does                                                                                                                                                                                                                                                                                   |
-| ---------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `release-please` | Ubuntu, environment `release-bot`                       | Opens or updates the release pull request. When that pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Runs no repository code, because it holds the release bot's key                                                                     |
-| `build`          | macOS, Windows, and Ubuntu 22.04, environment `release` | Only after a release was created. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                      |
-| `publish`        | Ubuntu                                                  | Checks that the build legs produced exactly the 10 expected files, writes `latest.json` from them, attaches all 11 files, adds a line linking to the README's install steps to the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
-
-### What GitHub needs
-
-The workflow needs a GitHub App, two environments, and a ruleset. Without the App and the `release-bot` environment, every push to `main` fails the `release-please` job.
-
-- **The release bot (GitHub App).** A pull request opened with the workflow's own `GITHUB_TOKEN` triggers no workflows, so the release pull request would never run CI and the ruleset would block it. The App is owned by the organization that owns the repository and installed on this repository only. Its webhook is off. Its repository permissions are **Contents: Read and write**, **Pull requests: Read and write**, and **Issues: Read and write** (release-please labels its pull request `autorelease: pending`, and finds the merged one by that label), nothing else; without **Workflows**, a leaked token can't change `.github/workflows/`. Each run turns the App's key into a token that expires after an hour.
-- **The `release-bot` environment** holds the variable `RELEASE_APP_CLIENT_ID` (the App's Client ID, not its App ID) and the secret `RELEASE_APP_PRIVATE_KEY` (the contents of a private key `.pem` generated in the App's settings). Delete the downloaded `.pem` once the secret is set; the App can generate a new key at any time.
-- **The `release` environment** holds the updater signing key and its password. Set both with `gh`, which reads the password from a prompt so it stays out of shell history:
-
-  ```bash
-  gh secret set TAURI_SIGNING_PRIVATE_KEY --env release < ~/.tauri/gitthreads.key
-  gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --env release
-  ```
-
-- **Both environments** allow deployments from the `main` branch only, so a workflow run on any other branch can't read their secrets.
-- **The ruleset on `main`** requires a pull request, allows squash merges only, and requires the checks `workflows`, `web`, `rust (macos-latest)`, `rust (windows-latest)`, and `rust (ubuntu-22.04)`, with no bypass list. In the repository's general settings, squash merging is the only merge method and its default commit message is the pull request title. Together they make each pull request title the one commit release-please reads; GitHub's own default would use a single-commit pull request's commit title instead.
-
-### Make a release
-
-1. Merge pull requests into `main` as usual. After each merge, the release bot updates the open release pull request (`chore(main): release X.Y.Z`) with the next version and the changelog.
-2. When ready to release, check that the release pull request's CI passed, then merge it.
-3. Watch the Release workflow run. When it finishes, the release on GitHub is marked Latest and has 11 files: the macOS `.dmg`, `.app.zip`, `GitThreads.app.tar.gz`, and its `.sig`; the Windows `-setup.exe` and its `.sig`; the Linux `.AppImage`, `.deb`, and their `.sig` files; and `latest.json` with the entries `darwin-aarch64`, `windows-x86_64`, `linux-x86_64`, and `linux-x86_64-deb`.
-4. Installed copies find the new version within four hours (see "New versions" for how to test the updater locally).
-
-If a build leg fails, the release stays a draft and users see nothing. When a re-run can fix it (a runner or network problem), re-run the failed jobs; `publish` replaces files that are already attached, so a re-run can also finish a half-uploaded release. When the code needs a fix, merge the fix and release the next version from the new release pull request, then delete the failed draft release but keep its tag, which release-please uses to find where the next changelog starts.
-
-To choose a version instead of the computed one, such as `1.0.0`, add the line `Release-As: 1.0.0` to the commit message in the merge dialog of any pull request, as the message's last line. The next release pull request then uses that version.
-
-### Rotate the keys
-
-- **The release bot's key.** Rotate it once a year, or at once if it may have leaked: generate a new private key in the App's settings, replace `RELEASE_APP_PRIVATE_KEY`, then delete the old key in the App's settings.
-- **The updater signing key.** Installed copies accept only updates signed with the key that matches the `plugins.updater.pubkey` built into them, so this key can't simply be replaced. Back it up outside GitHub; if it is lost, installed copies never update again and their users must reinstall by hand. To change it, generate a new pair (`pnpm tauri signer generate`), put the new public key in `src-tauri/tauri.conf.json`, and release that version still signed with the old key. Once users have had time to update, replace the `release` environment's secrets with the new key. Copies that skipped the bridge release must reinstall by hand.
+Releases are covered in `docs/releasing.md`.
 
 ## Local data
 
@@ -142,12 +102,12 @@ The app keeps its data in a folder named after the `identifier` in `src-tauri/ta
 | Linux   | `~/.local/share/com.forbetterorworse.gitthreads/`                | Secret Service (GNOME Keyring, KWallet, or KeePassXC must be running) |
 | Windows | `%APPDATA%\com.forbetterorworse.gitthreads\`                     | Windows Credential Manager                                            |
 
-Mock mode keeps its sign-ins in files in the data folder, so it needs no credential store on any system. On macOS, Finder search does not look inside `~/Library`; to open the folder, press Cmd+Shift+G in Finder and paste the path.
+Mock mode keeps its sign-ins in files in the data folder, so it needs no credential store on any system. On macOS, Finder search does not look inside `~/Library`. To open the folder, press Cmd+Shift+G in Finder and paste the path.
 
 | File                                                     | What it holds                                                                                                                                          |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `accounts/<id>/gitthreads.sqlite3` (plus `-shm`, `-wal`) | The inbox of the real GitHub account with user id `<id>`. Each account that has signed in on this computer has its own folder                          |
-| `accounts-mock/<id>/gitthreads.sqlite3` (and side files) | The same per account in mock mode (a debug build with `GITTHREADS_MOCK=1`, which `pnpm dev:mock` sets)                                                 |
+| `accounts-mock/<id>/gitthreads.sqlite3` (and side files) | The same per account in mock mode, a debug build with `GITTHREADS_MOCK=1`. `pnpm dev:mock` sets it                                                     |
 | `active-account`                                         | The user id of the signed-in real account. Missing while signed out                                                                                    |
 | `active-account-mock`                                    | The user id of the signed-in account in mock mode                                                                                                      |
 | `mock-token-<id>`                                        | The mock-mode sign-in of the account with GitHub user id `<id>`. A real sign-in lives in the system credential store, as the item `github-token-<id>`. |
@@ -180,9 +140,16 @@ $data = "$env:APPDATA\com.forbetterorworse.gitthreads"
 
 Start `pnpm dev:mock` again. With no pointer file, the app opens at the sign-in screen. Sign in with `ghp_mainuser`, `ghp_otheruser`, or `ghp_emptyuser` to create that account's folder and sync its mock inbox. The reset deletes every mock account's data. Leave `accounts` and `active-account` alone unless you mean to reset the real accounts' inboxes.
 
-The reset leaves each account's webview data store (theme, keyboard shortcuts toggle, panel widths, cached avatars), so an account keeps its settings after it signs in again. On macOS, the stores of `pnpm dev` and `pnpm dev:mock` live in `~/Library/WebKit/GitThreads/WebsiteDataStore/<uuid>/`, one folder per account and one for the sign-in screen (`docs/platform-notes.md`, "Webview data stores"). With the app quit, move that `WebsiteDataStore` folder to the trash to reset them too; it holds the stores of real and mock accounts alike. On Linux and Windows, each store is a folder in `webview/` (see "Local data"); with the app quit, move that folder to the trash instead. It holds the stores of real and mock accounts too.
+The reset leaves each account's webview data store, which holds the theme, keyboard shortcuts toggle, panel widths, and cached avatars. An account keeps its settings after it signs in again. On macOS, the stores of `pnpm dev` and `pnpm dev:mock` live in `~/Library/WebKit/GitThreads/WebsiteDataStore/<uuid>/`, one folder per account and one for the sign-in screen (`docs/platform-notes.md`, "Webview data stores"). To reset them too, quit the app and move that `WebsiteDataStore` folder to the trash. It holds the stores of real and mock accounts alike. On Linux and Windows, each store is a folder in `webview/` (see "Local data"). Quit the app and move that folder to the trash instead. It holds the stores of real and mock accounts too.
 
-To erase one mock account while the app runs, sign in as it and choose **Erase account data** in the Danger zone of Settings, Data. It deletes that account's `mock-token-<id>` file, its `accounts-mock/<id>/` folder, and its webview data store, and clears `active-account-mock`. Other accounts' folders and stores stay. It works on a database whose rows the app can no longer read, such as one whose schema no longer matches the code. It leaves `.window-state.json`, which the window-state plugin writes again when the app quits. When the app quits before the store is removed, the folder keeps an `erase-pending` file, and the next launch finishes the erase.
+To erase one mock account while the app runs, sign in as it and choose **Erase account data** in the Danger zone of Settings, Data. It:
+
+- Deletes that account's `mock-token-<id>` file.
+- Deletes its `accounts-mock/<id>/` folder.
+- Deletes its webview data store.
+- Clears `active-account-mock`.
+
+Other accounts' folders and stores stay. It works on a database whose rows the app can no longer read, such as one whose schema no longer matches the code. It leaves `.window-state.json`, which the window-state plugin writes again when the app quits. When the app quits before the store is removed, the folder keeps an `erase-pending` file, and the next launch finishes the erase.
 
 ### Regenerate the schema snapshot
 
@@ -236,7 +203,7 @@ When stdin is not a terminal, the launcher skips the key controls. Use `pnpm moc
 
 ### Debug build against the mock server
 
-This section is macOS only: the scripts build and start a `.app` bundle. On macOS, desktop alerts work only in a `pnpm build:debug` app (`docs/platform-notes.md`, "Desktop alerts"). `pnpm debug:mock` runs that check from one terminal: it starts the mock server, builds the debug `.app` (so the check never runs an old build), and starts the app's executable with the mock variables. The single-key controls post ticks, and the app picks each one up on its next check, within 60 seconds. Quitting the app or pressing Ctrl+C stops both. Quit `pnpm dev:mock` first, because both use port 4010 and the mock accounts' data.
+This section is macOS only: the scripts build and start a `.app` bundle. On macOS, desktop alerts work only in a `pnpm build:debug` app (`docs/platform-notes.md`, "Desktop alerts"). `pnpm debug:mock` runs that check from one terminal: it starts the mock server, builds the debug `.app` so the check never runs an old build, and starts the app's executable with the mock variables. The single-key controls post ticks, and the app picks each one up on its next check, within 60 seconds. Quitting the app or pressing Ctrl+C stops both. Quit `pnpm dev:mock` first, because both use port 4010 and the mock accounts' data.
 
 Opening the `.app` from Finder, or a click on a desktop alert after the app has quit, starts it without the mock variables, so it opens the real accounts' data (`accounts/` and `active-account`) instead of the mock data.
 
@@ -244,7 +211,7 @@ Opening the `.app` from Finder, or a click on a desktop alert after the app has 
 
 `pnpm mock:tick offline` (or `o`) closes the API listener, so the app's requests get a refused connection and it shows the offline banner. `pnpm mock:tick online` (or `o` again) listens on the same port again. A `5xx` scenario does not count as offline. The control listener stays up while the API is offline.
 
-Start the app with `GITTHREADS_OPEN_LINK_FAILS=1` (for example `GITTHREADS_OPEN_LINK_FAILS=1 pnpm dev:mock`) to make every link the app opens fail, as if no browser could open it. It applies in mock mode only (the app ignores it without `GITTHREADS_MOCK=1`). The app then shows its copy-link fallback: the "Couldn't open the link." banner in the conversation pane, or "Couldn't open GitHub" on the sign-in screens. Restart without the variable to open links again.
+Start the app with `GITTHREADS_OPEN_LINK_FAILS=1` (for example `GITTHREADS_OPEN_LINK_FAILS=1 pnpm dev:mock`) to make every link the app opens fail, as if no browser could open it. It applies in mock mode only, so the app ignores it without `GITTHREADS_MOCK=1`. The app then shows its copy-link fallback, which is the "Couldn't open the link." banner in the conversation pane, or "Couldn't open GitHub" on the sign-in screens. Restart without the variable to open links again.
 
 ### Environment variables
 
@@ -261,7 +228,7 @@ Invalid values fall back to the default.
 
 ### New versions
 
-Debug builds never look for a new version, so `pnpm dev` and `pnpm dev:mock` never replace the dev binary. The one exception is mock mode with `GITTHREADS_UPDATE_URL` set to a loopback URL: the app then checks that URL instead of the release endpoint. `pnpm debug:mock-app` sets it to `http://127.0.0.1:4010/updates/latest.json`; `pnpm dev:mock-app` does not. Release builds ignore the variable.
+Debug builds never look for a new version, so `pnpm dev` and `pnpm dev:mock` never replace the dev binary. The one exception is mock mode with `GITTHREADS_UPDATE_URL` set to a loopback URL. The app then checks that URL instead of the release endpoint. `pnpm debug:mock-app` sets it to `http://127.0.0.1:4010/updates/latest.json`; `pnpm dev:mock-app` does not. Release builds ignore the variable.
 
 The mock server answers two routes on the API listener:
 
@@ -407,4 +374,11 @@ Mock mode for development reads the signed-in mock account's database: the `acti
 claude mcp add --env GITTHREADS_MOCK=1 --transport stdio gitthreads-mock -- "$PWD/src-tauri/target/debug/GitThreads" --mcp
 ```
 
-Run that from the repository root so `$PWD` expands to the absolute path. Tool errors: not signed in (no active account, or no account data), data older than the server (GitThreads was updated; restart GitThreads), data newer than the server (restart the MCP server in the MCP client), and thread not found. Tools and result shapes: `docs/architecture.md`, "Agent access".
+Run that from the repository root so `$PWD` expands to the absolute path. The tool errors are:
+
+- Not signed in: no active account, or no account data.
+- Data older than the server: GitThreads was updated, so restart GitThreads.
+- Data newer than the server: restart the MCP server in the MCP client.
+- Thread not found.
+
+Tools and result shapes: `docs/architecture.md`, "Agent access".

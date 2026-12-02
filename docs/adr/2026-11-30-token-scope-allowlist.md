@@ -22,10 +22,10 @@ GitHub's documentation, checked on 2026-11-30:
 ## Decision
 
 1. Sign-in accepts a token only when every granted scope is one of `notifications`, `read:org`, and `repo`. Any other scope, including a parent of an allowed one (`write:org`, `admin:org`), refuses the sign-in with `SignInError::ExtraScopes { extra }`, which lists the extra scopes.
-2. Extra scopes are reported before missing ones. GitHub's token page checks a parent's children along with it and the header then lists only the parent, so a token with `admin:org` would otherwise be told it lacks `read:org`, which it already has.
+2. Sign-in reports extra scopes before missing ones. GitHub's token page checks a parent's children along with it, and the header then lists only the parent. A token with `admin:org` would otherwise be told it lacks `read:org`, which it already has.
 3. `repo` without `notifications` is still accepted. It is narrower, and `repo` reads notifications.
 4. The device flow applies the same rule to the granted `scope` and refuses a different grant as `scopeMismatch`. A user who authorized the app before gets the scopes of that earlier authorization, and the `client_id` is public, so another tool can widen them. The message tells the user to revoke GitThreads on GitHub, which clears those scopes, and sign in again.
-5. The check runs at sign-in and at Replace token. A session restored at launch is not checked again.
+5. The check runs at sign-in and at Replace token. The app does not check a session restored at launch again.
 
 ## Alternatives considered
 

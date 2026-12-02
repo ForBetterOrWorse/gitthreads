@@ -1,6 +1,6 @@
 # GitThreads architecture
 
-How the code is put together: which module owns what, how data flows between them, and the rules that hold across modules. What the app does, in user terms, is in `docs/features.md`. Facts about the webviews, the operating systems, and Tauri that shape the code are in `docs/platform-notes.md`. Behavior that unit tests pin down (edge cases, exact strings, per-field rules) is left to the tests; this doc names the module that owns it.
+This doc covers which module owns what, how data flows between modules, and the rules that hold across them. `docs/features.md` describes what the app does in user terms. `docs/platform-notes.md` holds the facts about the webviews, the operating systems, and Tauri that shape the code. Unit tests pin down edge cases, exact strings, and per-field rules, so this doc names the module that owns each and leaves the detail to the tests.
 
 The Rust core owns everything that touches GitHub or the disk: the token, all HTTP, the SQLite database, background polling, classification, desktop alerts, and the dock badge. The React UI holds an inbox snapshot in Zustand stores, calls typed Tauri commands, and listens to events.
 
@@ -45,19 +45,19 @@ UI, `src/`:
 | `release-page.ts`     | `LATEST_RELEASE_URL`, the only place the release address lives                                                  |
 | `test/`               | Test setup and the `mockIPC` helper                                                                             |
 
-Mock server, `mock-server/`: a seeded generator, in-memory state, and MSW handlers for REST, GraphQL, and the OAuth device flow, served on `127.0.0.1:4010`. How to use it is in `docs/development.md`.
+The mock server, `mock-server/`, is a seeded generator, in-memory state, and MSW handlers for REST, GraphQL, and the OAuth device flow, served on `127.0.0.1:4010`. `docs/development.md` explains how to use it.
 
 ## GitHub access
 
 Only Rust calls GitHub. `src-tauri/src/github/` holds one `GitHubClient`, built from `Config`, with a shared `reqwest::Client`. These rules are the security boundary for the token:
 
-- **Origins.** `Authorization: Bearer` is attached per request, and only when the URL's origin equals the configured API or GraphQL origin. A URL from a GitHub response (`Link`, `subject.url`, a release URL) is reduced to path and query by `rebase_url` and rebuilt on `config.api_url`. The OAuth origin (`oauth_url`) never receives `Authorization`.
-- **Transport.** `https_only(true)` in live mode (off in mock mode, because the mock server is plain HTTP). Redirects are followed only within the same origin. 20 s timeout.
-- **Secrets in output.** The token is never logged, returned to the webview, or put in an error. Debug builds log one line per request (method, path, status, rate-limit headers) from `read_response` in `github/mod.rs`, with no token, other headers, or body. Errors shown to the user carry fixed text, never a response body.
+- **Origins.** `Authorization: Bearer` is attached per request, and only when the URL's origin equals the configured API or GraphQL origin. `rebase_url` reduces a URL from a GitHub response (`Link`, `subject.url`, a release URL) to path and query and rebuilds it on `config.api_url`. The OAuth origin (`oauth_url`) never receives `Authorization`.
+- **Transport.** `https_only(true)` in live mode (off in mock mode, because the mock server is plain HTTP). The client follows redirects only within the same origin. The timeout is 20 s.
+- **Secrets in output.** The app never logs the token, returns it to the webview, or puts it in an error. Debug builds log one line per request (method, path, status, rate-limit headers) from `read_response` in `github/mod.rs`, with no token, other headers, or body. Errors shown to the user carry fixed text, never a response body.
 - **Overrides.** `Config::from_vars` holds the override rules. Only debug builds with `GITTHREADS_MOCK=1` accept the `GITTHREADS_*` URL overrides, and only for loopback hosts. Release builds ignore every variable. Mock mode refuses real-shaped tokens (`has_real_token_shape` in `auth/token.rs`).
 - **Headers.** `Accept: application/vnd.github+json` (overridable per request for release HTML), `X-GitHub-Api-Version: 2026-03-10`, `User-Agent: GitThreads`.
-- **Errors.** `limits::classify` maps every response to a `RequestError`: `Offline`, `RateLimited { resume_at }`, `Forbidden`, `Unauthorized`, `NotFound`, or `Http`. A GraphQL `errors` array maps the same way (`RATE_LIMITED`, `NOT_FOUND`, `FORBIDDEN`). Every GraphQL response's `rateLimit.remaining` is recorded and read back with `GitHubClient::graphql_remaining()`, which the activity check budgets against.
-- **Queries.** GraphQL text lives in `github/queries/*.graphql`, loaded with `include_str!`. Every query selects `rateLimit { cost remaining }`. The activity check builds its batched queries from the `*ActivityFields` and `*StateFields` fragments.
+- **Errors.** `limits::classify` maps every response to a `RequestError`: `Offline`, `RateLimited { resume_at }`, `Forbidden`, `Unauthorized`, `NotFound`, or `Http`. A GraphQL `errors` array maps the same way (`RATE_LIMITED`, `NOT_FOUND`, `FORBIDDEN`). The client records every GraphQL response's `rateLimit.remaining`, and the activity check budgets against it through `GitHubClient::graphql_remaining()`.
+- **Queries.** GraphQL text lives in `github/queries/*.graphql`, and `include_str!` loads it. Every query selects `rateLimit { cost remaining }`. The activity check builds its batched queries from the `*ActivityFields` and `*StateFields` fragments.
 
 Response shapes observed from the live API are in `docs/api-notes.md`.
 
@@ -86,12 +86,12 @@ Mock mode uses `active-account-mock` and `accounts-mock/` (`Config.active_accoun
 
 `build_state` (`lib.rs`) calls `auth::session::launch`, which resolves the pointer, opens that account's database, and loads the session. The session is signed in only when both the `account` row and its credential exist. With no usable pointer, the app starts signed out without reading the credential store.
 
-- **Out of date.** When the database's `user_version` is above `db::SCHEMA_VERSION`, `launch` returns `LaunchState::OutOfDate`. Policy: fix forward. An older GitThreads never reads, migrates, or backs up a file a newer one saved. `AppState` is still built, with the database closed and the session signed out, so every command keeps working against a closed database instead of panicking, and the UI shows only `OutOfDateScreen`, which offers the in-place update (see "App updates") and a link to `LATEST_RELEASE_URL`. `App` calls `get_launch_state` before reading the session. The decisions are `docs/adr/2026-11-23-out-of-date-launch.md` and `docs/adr/2026-12-02-update-from-out-of-date-screen.md`.
+- **Out of date.** When the database's `user_version` is above `db::SCHEMA_VERSION`, `launch` returns `LaunchState::OutOfDate`. Policy: fix forward. An older GitThreads never reads, migrates, or backs up a file a newer one saved. `AppState` is still built, with the database closed and the session signed out, so every command works against a closed database instead of panicking. The UI shows only `OutOfDateScreen`, which offers the in-place update (see "App updates") and a link to `LATEST_RELEASE_URL`. `App` calls `get_launch_state` before reading the session. The decisions are `docs/adr/2026-11-23-out-of-date-launch.md` and `docs/adr/2026-12-02-update-from-out-of-date-screen.md`.
 - **Unfinished erases.** After the main window opens, `setup` runs `session::finish_pending_erases`, which finishes each account folder that still holds `erase-pending`: delete its credential, clear the pointer if it names it, remove its webview store, delete the folder. It waits for the window because WebKit's store calls crash the process before its first webview exists (`docs/platform-notes.md`).
 
 ## Data model
 
-SQLite via `rusqlite` (bundled), code in `src-tauri/src/db/`. Booleans are `INTEGER` 0/1, timestamps are RFC 3339 `TEXT`, and enums store their `as_str()` text.
+The database is SQLite through `rusqlite` (bundled), and the code is in `src-tauri/src/db/`. Booleans are `INTEGER` 0/1, timestamps are RFC 3339 `TEXT`, and enums store their `as_str()` text.
 
 | Table             | Primary key           | Holds                                                                                                                                                                      |
 | ----------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -105,20 +105,20 @@ SQLite via `rusqlite` (bundled), code in `src-tauri/src/db/`. Booleans are `INTE
 
 ### Migrations
 
-`db::open` reads `PRAGMA user_version` first and returns `SchemaTooNew` before writing anything (switching to WAL is a write). Otherwise it runs every migration in `db::MIGRATIONS` after `user_version`, each in its own transaction that also sets `user_version`.
+`db::open` reads `PRAGMA user_version` first and returns `SchemaTooNew` before writing anything, because switching to WAL is a write. Otherwise it runs every migration in `db::MIGRATIONS` after `user_version`, each in its own transaction that also sets `user_version`.
 
-- The runner turns `foreign_keys` off before migrating, because SQLite ignores that pragma inside a transaction, and with it on, the drop step of a create-copy-drop-rename rebuild of `thread` would cascade-delete every event and conversation. Each migration runs `PRAGMA foreign_key_check` before it commits.
+- The runner turns `foreign_keys` off before migrating. SQLite ignores that pragma inside a transaction, and with it on, the drop step of a create-copy-drop-rename rebuild of `thread` would cascade-delete every event and conversation. Each migration runs `PRAGMA foreign_key_check` before it commits.
 - `schema_snapshot.sql` holds the schema of a fresh database. A test fails when it drifts. Regeneration is in `docs/development.md`.
 - The rules for changing the schema before and after the first release are in `AGENTS.md` ("Database schema").
 
 ### Thread rules
 
-`db/threads.rs` owns the rules that combine GitHub's state with the user's local state. Its tests cover each rule; the ideas are:
+`db/threads.rs` owns the rules that combine GitHub's state with the user's local state. Its tests cover each rule. In short:
 
 - **Effective unread** is `local_unread OR unread_remote`. Mark as unread sets `local_unread`, and it survives an upsert until newer activity arrives that GitHub reports as read.
 - **Anchor.** `threads::attention_anchor` is `COALESCE(unread_since, last_read_at)`: the time the user last read the thread. Marking a thread read in the app saves the old `last_read_at` in `unread_since`, so marking it unread again keeps the same anchor. The activity check filters events by the anchor, and the conversation draws its "New since you last read" divider at it (`Thread.newSince`).
 - **Done.** Marking a thread Done deletes its row (cascading to events and conversation) unless it is bookmarked, which keeps the row with `is_done = 1`. GitHub returning the thread again revives it. Bookmarks exist only locally, because GitHub's API cannot save a notification (`docs/adr/2026-11-18-local-bookmarks.md`).
-- **Subscription.** GitHub's notification list carries no subscription state, so `thread.unsubscribed` stores the `ignored` value of the app's last `PUT .../subscription`, and newer activity resets it, because GitHub notifies an ignored thread only after an @mention, assignment, or review request lifts the ignore (`docs/adr/2026-11-26-local-subscription-state.md`).
+- **Subscription.** GitHub's notification list carries no subscription state, so `thread.unsubscribed` stores the `ignored` value of the app's last `PUT .../subscription`. Newer activity resets it, because GitHub notifies an ignored thread only after an @mention, assignment, or review request lifts the ignore (`docs/adr/2026-11-26-local-subscription-state.md`).
 - **Queue overlay.** `list_for_ui` and `unread_item_count` left-join `action_queue` and show the wanted state without writing the thread row, so deleting a queue row reverts the screen.
 - **Preserved on upsert.** Local state and activity-check results survive a notification upsert. Only an activity check changes the activity-check columns.
 - **Unread item count.** `threads::unread_item_count` counts unread list items the way the sidebar does. It is the dock badge, the MCP summary's `unreadCount`, and Inbox's badge from `buildNavTree` when nothing is held.
@@ -128,21 +128,35 @@ SQLite via `rusqlite` (bundled), code in `src-tauri/src/db/`. Booleans are `INTE
 The two sign-in methods are decided in `docs/adr/2026-11-17-sign-in-methods.md`, and the scope rule in `docs/adr/2026-11-30-token-scope-allowlist.md`.
 
 - **Store.** One item per account in a `CredentialStore`: `KeychainStore` (the system credential store) in live mode, `FileStore` (mode 0600 files in the data directory) in mock mode. Items are keyed by GitHub user id. Each holds a JSON `Credential`, either `Pat { token }` or `OAuth { access token and expiry, refresh token and expiry }`. The database never holds a token. `Credential`'s `Debug` prints only the variant.
-- **Who reads it.** Only `auth/refresh.rs` and the sign-in path in `auth/session.rs` read the store. Every unit of work (a poll, a queued action, a conversation fetch) calls `auth::refresh::fresh_access_token(&Auth)` at its start and never keeps the result. A credential is always read under the signed-in account's id.
-- **Scope check.** `auth::token::check_scopes` runs at sign-in and Replace token, for tokens and device-flow grants alike: every granted scope must be in `ALLOWED_SCOPES` (`notifications`, `read:org`, `repo`), then missing scopes are reported. A restored session is not checked again.
-- **Device flow** (`auth/device_flow.rs`). Uses its own HTTP client with no redirects and no `Authorization`. The `device_code` stays in Rust; the UI gets only the user code and URL. `AppState.device_flow` holds at most one flow, and starting another cancels it. Success goes through the same `commit_sign_in` path as a token. Failures arrive as the `device-sign-in-failed` event.
+- **Who reads it.** Only `auth/refresh.rs` and the sign-in path in `auth/session.rs` read the store. Every unit of work (a poll, a queued action, a conversation fetch) calls `auth::refresh::fresh_access_token(&Auth)` at its start and never keeps the result. The app always reads a credential under the signed-in account's id.
+- **Scope check.** `auth::token::check_scopes` runs at sign-in and Replace token, for tokens and device-flow grants alike. Every granted scope must be in `ALLOWED_SCOPES` (`notifications`, `read:org`, `repo`), and then it reports missing scopes. A restored session skips the check.
+- **Device flow** (`auth/device_flow.rs`):
+  - It uses its own HTTP client with no redirects and no `Authorization`.
+  - The `device_code` stays in Rust; the UI gets only the user code and URL.
+  - `AppState.device_flow` holds at most one flow, and starting another cancels it.
+  - Success goes through the same `commit_sign_in` path as a token.
+  - Failures arrive as the `device-sign-in-failed` event.
 - **OAuth refresh** (`auth/refresh.rs`). `Auth` is shared by sync, the action queue, and conversation fetch. A refresh rotates both tokens and kills the old pair, so:
   - **Single flight.** The refresher takes `refresh_lock`, re-reads the credential, and refreshes only if it still needs to. Waiters get the token the first caller stored.
-  - **Save first.** The new pair is written to the store before the new access token is used. A failed write sends nothing.
+  - **Save first.** The refresher writes the new pair to the store before it uses the new access token. A failed write sends nothing.
   - **Lock order.** Session lock, then the refresh lock. `commit_sign_in` and `sign_out` hold `Auth::lock_credential()` while they change the credential, so a refresh in flight never writes an old pair over a new sign-in.
   - **401.** Each unit of work refreshes once and retries once after a `401`. A second `401`, a refused refresh, or a PAT with a `401` sets the session to `tokenInvalid`, and the sign-in screen replaces the app.
-- **Sign-in** (`commit_sign_in` in `commands/session.rs`, `session::complete_sign_in`). Under the session write lock: refuse a different account than the one the session holds (`SignInError::OtherAccount`), finish an unfinished erase of this account, open or create the account's database, save the credential, write the `account` row, and write the pointer last. A failure restores the previous credential and leaves the pointer and connection as they were. Because launch needs both the pointer and the credential, a crash midway starts signed out, never signed in to the wrong account. Then the app switches to the account's webview store, emits `session-changed`, and starts sync.
+- **Sign-in** (`commit_sign_in` in `commands/session.rs`, `session::complete_sign_in`). Under the session write lock, in order:
+  1. Refuse a different account than the one the session holds (`SignInError::OtherAccount`).
+  2. Finish an unfinished erase of this account.
+  3. Open or create the account's database.
+  4. Save the credential.
+  5. Write the `account` row.
+  6. Write the pointer last.
+
+  A failure restores the previous credential and leaves the pointer and connection as they were. Because launch needs both the pointer and the credential, a crash midway starts signed out, never signed in to the wrong account. Then the app switches to the account's webview store, emits `session-changed`, and starts sync.
+
 - **Sign-out** (`session::sign_out`). Stops sync, then in one transaction resets `first_sync_done`, drops the action queue, and deletes the credential, committing only when the delete succeeded. A refused delete (the user denied the credential store's prompt) rolls back and leaves the user signed in (`SignOutError::CredentialAccess`). Then it closes the database and clears the pointer. The account folder and its webview store stay, so signing back in finds everything (`docs/adr/2026-11-26-local-data-retention.md`).
-- **Erase account data** (`session::erase_account_data`). Erases only the account the session holds; the command takes no arguments, so a page cannot name another account. It writes `erase-pending`, deletes the credential, closes the database, and clears the pointer, without reading the database, so a damaged one is erased too. On Windows and Linux it also clears the current webview's browsing data before the window leaves the account's store (`window::clear_content_data`), because Linux keeps a data folder's web context in memory until the app quits (`docs/platform-notes.md`, "Windows and Linux"). A spawned task then waits for the old webview to be released, removes its store (`window::remove_store`), and deletes the folder. Any failed step leaves the marker, which keeps the account signed out until the next launch finishes the erase.
+- **Erase account data** (`session::erase_account_data`). Erases only the account the session holds. The command takes no arguments, so a page cannot name another account. It writes `erase-pending`, deletes the credential, closes the database, and clears the pointer, without reading the database, so a damaged one is erased too. On Windows and Linux it also clears the current webview's browsing data before the window leaves the account's store (`window::clear_content_data`), because Linux keeps a data folder's web context in memory until the app quits (`docs/platform-notes.md`, "Windows and Linux"). A spawned task then waits for the old webview to be released, removes its store (`window::remove_store`), and deletes the folder. Any failed step leaves the marker, which keeps the account signed out until the next launch finishes the erase.
 
 ## Commands and events
 
-Commands are wrapped in `src/ipc/commands.ts`, where `CommandTable` maps each command name to its arguments and result. Events are wrapped in `src/ipc/events.ts`. Tauri rejects with the serialized Rust error, so a typed error such as `SignInError` arrives as a plain tagged object; the wrappers do not catch it.
+Commands are wrapped in `src/ipc/commands.ts`, where `CommandTable` maps each command name to its arguments and result. Events are wrapped in `src/ipc/events.ts`. Tauri rejects with the serialized Rust error, so a typed error such as `SignInError` arrives as a plain tagged object. The wrappers do not catch it.
 
 | Area                | Commands                                                                                                                                          |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -170,24 +184,28 @@ A command that waits on the network, disk, or a timer is `async`, because a sync
 
 ### Bindings
 
-Each UI-facing type in `dto.rs` derives `TS` and exports to `src/ipc/bindings/`. `pnpm gen:types` regenerates them. `i64` fields carry `#[ts(type = "number")]`. Generated files are committed, never edited by hand, and skipped by Prettier.
+Each UI-facing type in `dto.rs` derives `TS` and exports to `src/ipc/bindings/`. `pnpm gen:types` regenerates them. `i64` fields carry `#[ts(type = "number")]`. The repo commits the generated files, nobody edits them by hand, and Prettier skips them.
 
 ## Main window
 
-The app has one native window, `main`, for its whole life, so switching accounts never moves it, changes its Space, or takes it out of full screen. Its content is a child webview (`Window::add_child`, Tauri's `unstable` feature) running in one webview data store: the held account's, or the sign-in screen's. `localStorage` (theme, shortcuts toggle, panel widths) and the HTTP cache (avatars) are per store, so each account keeps its own and the UI needs no account logic. On macOS the store is a WebKit data store, whose API needs macOS 14 (`minimumSystemVersion` in `tauri.conf.json`). On Windows and Linux it is a data folder (see "Storage and accounts"). Why one window and child webviews: `docs/platform-notes.md`, "One window, child webviews".
+The app has one native window, `main`, for its whole life, so switching accounts never moves it, changes its Space, or takes it out of full screen. Its content is a child webview (`Window::add_child`, Tauri's `unstable` feature) running in one webview data store, either the held account's or the sign-in screen's. `localStorage` (theme, shortcuts toggle, panel widths) and the HTTP cache (avatars) are per store, so each account keeps its own and the UI needs no account logic. On macOS the store is a WebKit data store, whose API needs macOS 14 (`minimumSystemVersion` in `tauri.conf.json`). On Windows and Linux it is a data folder (see "Storage and accounts"). `docs/platform-notes.md`, "One window, child webviews", explains why the app uses one window and child webviews.
 
 - **Switching** (`window::switch_main_window`). A store is fixed when a webview is created, so each switch builds a new content webview (`content-0`, `content-1`, …) below the current one, where it loads unseen. It becomes visible when its UI calls `first_screen_rendered`, which `App` does once it has something to show (never a blank page or an empty list). Then the old webview is closed. Only the `incoming` webview's report counts.
 - **Ordering.** `commit_sign_in`, `sign_out`, and `erase_account_data` release their locks, await the switch, and only then emit `session-changed`. The old webview is gone by then, so it never renders the new session in the old store. The new page reads the session itself.
-- **Releasing a store.** WebKit refuses to remove a store while any page uses it, and a page closes only when its `WKWebView` is deallocated, which a pending IPC reply delays. `build_content` attaches an Objective-C associated object to each `WKWebView` whose release signals the dealloc. `window::store_released` waits for it, and `window::remove_store` then retries the removal every 50 ms for about five seconds, because WebKit still refuses it briefly after the release. A command cannot await the release of the webview that invoked it, so erase does it in a spawned task. On Windows and Linux nothing signals the release, so `store_released` resolves at once, and `remove_store` deletes the store's folder with the same retry; a folder already gone counts as removed. The retry covers WebView2, which keeps a data folder's files locked until its browser process exits, a moment after the last webview using the folder closes.
+- **Releasing a store.** WebKit refuses to remove a store while any page uses it, and a page closes only when its `WKWebView` is deallocated, which a pending IPC reply delays. `build_content` attaches an Objective-C associated object to each `WKWebView` whose release signals the dealloc. `window::store_released` waits for it, and `window::remove_store` then retries the removal every 50 ms for about five seconds, because WebKit still refuses it briefly after the release. A command cannot await the release of the webview that invoked it, so erase does it in a spawned task. On Windows and Linux nothing signals the release, so `store_released` resolves at once. `remove_store` deletes the store's folder with the same retry, and a folder already gone counts as removed. The retry covers WebView2, which keeps a data folder's files locked until its browser process exits, a moment after the last webview using the folder closes.
 - **Navigation guard.** `window::navigation_guard_plugin()` cancels navigation in any webview of `main` unless the URL is the app's own origin (or the Vite dev server in debug builds).
-- **Close.** Closing `main` hides it. In full screen it first leaves full screen and hides when the exit finishes (`MainWindowState.closing`), because a hidden full-screen window keeps its Space on macOS. The window-state plugin restores size and position but not visibility or full screen. Reasons for both: `docs/platform-notes.md`, "Window lifecycle". On macOS the Dock reopens the window (`RunEvent::Reopen`) and Cmd+Q quits. Windows and Linux have neither, so `tray::build` adds a tray icon whose menu has **Open GitThreads** and **Quit GitThreads**, and a left click on Windows opens the window. Linux reports no tray clicks, and stock GNOME shows no tray icons, so launching the app again also shows the window (`tauri-plugin-single-instance` calls `window::show_main`). On Windows and Linux the account menu also has **Quit GitThreads**, which calls `quit_app` (`app.exit(0)`); queued actions stay in the database for the next launch. The menu reads the platform with `platform()` from `@tauri-apps/plugin-os`, which reads a value `tauri_plugin_os` injects into every webview, so it needs no IPC call or capability permission.
+- **Close.** Closing `main` hides it. In full screen it first leaves full screen and hides when the exit finishes (`MainWindowState.closing`), because a hidden full-screen window keeps its Space on macOS. The window-state plugin restores size and position but not visibility or full screen. Reasons for both: `docs/platform-notes.md`, "Window lifecycle". How the user gets the window back or quits:
+  - On macOS the Dock reopens the window (`RunEvent::Reopen`) and Cmd+Q quits.
+  - Windows and Linux have neither, so `tray::build` adds a tray icon whose menu has **Open GitThreads** and **Quit GitThreads**. A left click on Windows opens the window.
+  - Linux reports no tray clicks, and stock GNOME shows no tray icons, so launching the app again also shows the window (`tauri-plugin-single-instance` calls `window::show_main`).
+  - On Windows and Linux the account menu also has **Quit GitThreads**, which calls `quit_app` (`app.exit(0)`); queued actions stay in the database for the next launch. The menu reads the platform with `platform()` from `@tauri-apps/plugin-os`, which reads a value `tauri_plugin_os` injects into every webview, so it needs no IPC call or capability permission.
 - **Focus.** Content webviews are built with `focused(false)`, because wry activates the app for a focused webview and would pull it in front of the browser after a device sign-in.
 
 ## Sync
 
 ### Poller (`sync/poller.rs`)
 
-One poll loop per signed-in session. `AppState::start_sync` starts it with the action queue worker, and `stop_sync` stops both. A stopped flag is checked under the database lock before every write, so a stopped poller never writes into a closed or replaced database. The loop talks to the app only through the `SyncEvents` and `Sleeper` traits, so tests drive it without Tauri.
+One poll loop per signed-in session. `AppState::start_sync` starts it with the action queue worker, and `stop_sync` stops both. The poller checks a stopped flag under the database lock before every write, so a stopped poller never writes into a closed or replaced database. The loop talks to the app only through the `SyncEvents` and `Sleeper` traits, so tests drive it without Tauri.
 
 - **Launch.** Rebuild derived data when `account.check_version` is below `CHECK_VERSION` (requeue every thread and drop cached conversations; user-owned columns stay), read `GET /user` and `GET /user/teams`, then reconcile. A changed team set requeues every thread, because team mentions depend on it.
 - **Poll** (each tick, every `max(X-Poll-Interval, 60)` s from the previous tick's start). `GET /notifications?all=true&per_page=50` with `If-None-Match: <stored ETag>`, because only the ETag earns a free `304` on this endpoint. On a `200`, apply page 1 and follow `Link: rel="next"` while every item on the page is newer than the high-water mark.
@@ -203,15 +221,28 @@ A notification says nothing about mentions, review requests, assignments, or the
 
 - **Queue.** Non-Done issues, pull requests, and discussions whose `checked_for` differs from `updated_at`, newest first. A thread is checked once per `updated_at` value.
 - **Routing.** A thread never read, or updated after its anchor, gets a **full check** (state plus the latest timeline, `ActivityBatch`, 10 threads per request). Any other thread gets a **state check** (state only, no connections, `StateBatch`, 100 per request). GitHub moves a thread's `updated_at` for every event that notifies the user, so a thread not updated since its anchor has no new event to find.
-- **Drain.** `run_checks` runs after every successful tick, one request at a time, inside the tick so alerts compare state before and after it. A run stops when the queue is empty, `graphql_remaining()` drops below `MIN_BUDGET` (200), the run has spent `RUN_POINT_CEILING` (500) points, or the next poll is due. 500 points is a quarter of GitHub's secondary limit of 2,000 points per minute (GitHub's rate limits page, read 2026-11-25). The deadline is not checked before the first request, so every run makes progress.
+- **Drain.** `run_checks` runs after every successful tick, one request at a time, inside the tick so alerts compare state before and after it. A run stops when any of these happens:
+  - The queue is empty.
+  - `graphql_remaining()` drops below `MIN_BUDGET` (200).
+  - The run has spent `RUN_POINT_CEILING` (500) points.
+  - The next poll is due.
+
+  500 points is a quarter of GitHub's secondary limit of 2,000 points per minute (GitHub's rate limits page, read 2026-11-25). The deadline is not checked before the first request, so every run makes progress.
+
 - **Storing.** `store_facts` keeps the events created after the anchor (`classify::keep_after`), categorizes them (`classify::categorize`), inserts new ones (existing events keep their read and cleared flags), and records the first new event's URL fragment for Open on GitHub. Both stores write `checked_for`. A per-thread error (`NotFound`, `Forbidden`, an unreadable result) marks the thread checked and moves on. Offline, rate limits, and `401` end the run, and unchecked threads stay queued.
 - **Version.** Any change to what a check writes (classification, anchors, fragments, state fields) bumps `CHECK_VERSION`, which makes the next launch recheck every thread.
-- **Limits.** A full check reads the last 25 timeline items, 10 comments per review, and 10 discussion comments with 10 replies each. Events outside that window are missed. User-facing consequences are under "Known gaps" in `docs/features.md`.
+- **Limits.** A full check reads:
+  - The last 25 timeline items.
+  - 10 comments per review.
+  - 10 discussion comments, with 10 replies each.
+
+  Events outside that window are missed. User-facing consequences are under "Known gaps" in `docs/features.md`.
+
 - **Cost.** Predicted from GitHub's point formula: at most 3 points per full batch of 10 and 1 point per state batch of 100. The live values are unmeasured; `docs/live-checks.md`, "Activity check cost", measures them.
 
 ### Classification (`classify/attention.rs`)
 
-`categorize(event, mentions)` gives each event at most one category. The categories and their rules are in `docs/features.md` ("Categories"). `Mentions` matches `@login` and `@org/team` case-insensitively. `notification_category(reason, subject_type)` covers notifications with no readable events (approval requests, security alerts, and mentions on commits and releases); `apply_page` stores those as one event per notification update. `AttentionCategory::is_whole_thread()` is true for approval requests and security alerts: the item is the thread, so its Mark as done is GitHub's Mark as done. The other four are event categories, whose Mark as done clears events locally.
+`categorize(event, mentions)` gives each event at most one category. The categories and their rules are in `docs/features.md` ("Categories"). `Mentions` matches `@login` and `@org/team` case-insensitively. `notification_category(reason, subject_type)` covers notifications with no readable events (approval requests, security alerts, and mentions on commits and releases); `apply_page` stores those as one event per notification update. `AttentionCategory::is_whole_thread()` is true for approval requests and security alerts. The item is the thread, so its Mark as done is GitHub's Mark as done. The other four are event categories, whose Mark as done clears events locally.
 
 ## Actions (`actions.rs`, `db/action_queue.rs`)
 
@@ -233,8 +264,22 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
 
 - **Cache.** `conversation.payload_json` holds the `Conversation` DTO for the `updated_at` it was fetched for. `fetch_conversation` returns the cache without a request when `updated_at` matches, else fetches and replaces it. `get_cached_conversation` shows the older cache immediately and offline.
 - **Dispatch.** Issues, pull requests, discussions, and commits use GraphQL (`*Conversation` queries); releases use REST with HTML bodies. Other subject types return `kind: 'none'` with no request. `normalize.rs` turns each into the same timeline of posts, comments, reviews (with review comments as children), and events.
-- **Sanitizing** (`sanitize.rs`). Comment HTML from GitHub is untrusted. ammonia's defaults plus `details`, `summary`, `g-emoji`, and disabled checkboxes; `class` kept; `href` limited to http, https, and mailto; `img src` must be https; relative URLs dropped; `style`, event handlers, `script`, `iframe`, `form`, and `object` removed; links get `rel="noopener noreferrer"`.
-- **Errors.** `ConversationError` is `offline`, `notFound`, `forbidden`, `restricted { org }`, `rateLimited { resumeAt }`, `gone` (the thread left the local data), or `other` with a fixed reason.
+- **Sanitizing** (`sanitize.rs`). Comment HTML from GitHub is untrusted. The rules are:
+  - ammonia's defaults plus `details`, `summary`, `g-emoji`, and disabled checkboxes.
+  - `class` is kept.
+  - `href` is limited to http, https, and mailto.
+  - `img src` must be https.
+  - Relative URLs are dropped.
+  - `style`, event handlers, `script`, `iframe`, `form`, and `object` are removed.
+  - Links get `rel="noopener noreferrer"`.
+- **Errors.** `ConversationError` is one of:
+  - `offline`
+  - `notFound`
+  - `forbidden`
+  - `restricted { org }`
+  - `rateLimited { resumeAt }`
+  - `gone`: the thread left the local data.
+  - `other`, with a fixed reason.
 - **Restricted orgs (provisional).** A `Forbidden` message containing `RESTRICTION_MARKER` becomes `Restricted { org }` for an OAuth session (a classic token is exempt from OAuth App restrictions). The marker follows GitHub's documented wording; `docs/live-checks.md`, "Restricted org", confirms the real text. The message itself never reaches the UI.
 - **Delete branch** (`delete_branch.rs`). Refetches the pull request (never the cache) and runs `DeleteRef` only when the PR is merged, the head branch still points at the PR's head commit, and it is not the default branch.
 
@@ -258,7 +303,14 @@ Rust checks for a new version, downloads it, and installs it. The decisions and 
 - **Source.** `VersionSource` hides the network from the loop. `PluginSource` builds the updater on every check, with a version comparator that accepts only a version newer than the newest the app has, and `requireSignedVersion` on in `tauri.conf.json`, which makes the plugin reject a package signed for another version than the one `latest.json` announces. Endpoint and public key are in `plugins.updater` in `tauri.conf.json`; `releases/latest` skips drafts and prereleases.
 - **Where it checks.** `Config.update_endpoint`: `Release` in release builds; `Off` in debug builds, so an unbundled dev binary is never replaced. A debug build in mock mode uses `Loopback(url)` when `GITTHREADS_UPDATE_URL` is a loopback URL. Release builds ignore the variable.
 - **Install at quit.** The `RunEvent::Exit` handler calls `install_on_exit`, which installs the ready version when `installs_on_quit` is true. It is false for a `.deb` install (`pkexec` asks for a password) and for a macOS app whose bundle or folder the user cannot write (the plugin falls back to an administrator prompt). Windows installs with `restart_after_install(false)` so the installer does not reopen the app.
-- **Download now.** `download_app_update` (used only by `OutOfDateScreen`) takes the check lock, returns the status at once when a version is ready, and otherwise runs `check_once`. `Ready` resolves with the status. `NoNewer`, or checks off, rejects with `NoNewerVersion`. `Offline` rejects with `Offline`. Any other check or download failure logs the same line as the loop and rejects with `DownloadFailed`. A click that arrives while the background check downloads waits on the lock, then finds the version ready and downloads nothing.
+- **Download now.** `download_app_update` (used only by `OutOfDateScreen`) takes the check lock, returns the status at once when a version is ready, and otherwise runs `check_once`. The outcomes are:
+  - `Ready` resolves with the status.
+  - `NoNewer`, or checks off, rejects with `NoNewerVersion`.
+  - `Offline` rejects with `Offline`.
+  - Any other check or download failure logs the same line as the loop and rejects with `DownloadFailed`.
+
+  A click that arrives while the background check downloads waits on the lock, then finds the version ready and downloads nothing.
+
 - **Restart to update.** `restart_to_update` runs `begin_install` (`NotReady` when nothing is ready or an install already runs), installs inside `spawn_blocking`, then calls `AppHandle::request_restart()`. A failure clears the install flag and returns `InstallFailed`; the reason goes to the log only. Because the install flag stays set, the restart's own `Exit` does not install a second time. On Windows a successful install exits the process, and the installer reopens the app.
 
 ## Desktop alerts (`alerts.rs`, `db/alert_rules.rs`)

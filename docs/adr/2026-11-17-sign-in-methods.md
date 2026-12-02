@@ -9,7 +9,13 @@ amended-by:
 
 ## Context
 
-GitThreads reads the user's GitHub notifications (`GET /notifications`), marks threads read and done, reads issue, pull request, and discussion conversations (including private repositories), reads the user's teams for team mentions, and deletes merged branches. It acts as one user, on github.com, from a desktop app with no server.
+GitThreads acts as one user, on github.com, from a desktop app with no server. It:
+
+- reads the user's GitHub notifications (`GET /notifications`)
+- marks threads read and done
+- reads issue, pull request, and discussion conversations, including private repositories
+- reads the user's teams for team mentions
+- deletes merged branches
 
 That needs a credential with the classic scopes `notifications`, `read:org`, and `repo`, issued for the user, that a desktop app can obtain and store without a backend.
 
@@ -25,7 +31,7 @@ GitHub's documentation, checked on 2026-11-17:
 
 GitThreads supports two sign-in methods, both permanent:
 
-1. **Sign in with GitHub (main).** An account-owned OAuth App named GitThreads, using the device flow, with expiring tokens and refresh. The `client_id` is compiled into the app (`OAUTH_CLIENT_ID` in `src-tauri/src/config.rs`). No client secret exists or ships.
+1. **Sign in with GitHub (main).** An account-owned OAuth App named GitThreads, using the device flow, with expiring tokens and refresh. The app ships the `client_id` as `OAUTH_CLIENT_ID` in `src-tauri/src/config.rs`. No client secret exists or ships.
 2. **Classic personal access token (fallback).** The user creates a classic token with `notifications`, `read:org`, and `repo` and pastes it once.
 
 Both store one Keychain item (`Credential` with `method: "pat" | "oauth"`). Both require the same three scopes, so every feature works the same way with either.
@@ -46,7 +52,7 @@ Both store one Keychain item (`Credential` with `method: "pat" | "oauth"`). Both
 - Expiring OAuth tokens need refresh logic. A refresh rotates both tokens, so refresh runs single-flight.
 - When GitHub refuses org data because of access restrictions, the app names the org and offers two fixes: ask an org owner to approve GitThreads, or switch to a token.
 - The token-expiry banners apply to the `pat` method only. OAuth tokens refresh silently.
-- Both methods use the `repo` scope, which grants full control of private repositories. This is accepted because the token is the user's own, lives only in the Keychain, and agent access (`--mcp`) never opens the Keychain.
+- Both methods use the `repo` scope, which grants full control of private repositories. The decision accepts this because the token is the user's own, lives only in the Keychain, and agent access (`--mcp`) never opens the Keychain.
 - The OAuth App's homepage and callback URLs are editable at any time without changing the `client_id`. The callback URL is unused by the device flow.
 
 ## Evidence

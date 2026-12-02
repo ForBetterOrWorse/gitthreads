@@ -1,6 +1,6 @@
 # Live checks
 
-Checks that need the real GitHub API. The maintainer runs them in a release app (`pnpm build`) with a real token, except where a check names a debug app (`pnpm build:debug`). An agent session never receives a token, and anything captured from a request (a status code, an error message) is pasted without the token.
+Checks that need the real GitHub API. The maintainer runs them in a release app (`pnpm build`) with a real token, except where a check names a debug app (`pnpm build:debug`). An agent session never receives a token. Paste anything captured from a request (a status code, an error message) without the token.
 
 Mock mode and the automated tests cover the rest of the app. Beyond these checks, use the app daily with a real account and report anything that looks wrong.
 
@@ -70,7 +70,7 @@ Where each part lives:
 
 - **Account folder:** `~/Library/Application Support/com.forbetterorworse.gitthreads/accounts/<id>/`, and the file `active-account` beside `accounts/` names the signed-in account.
 - **Saved sign-in:** a Keychain Access item named `com.forbetterorworse.gitthreads` whose Account is `github-token-<id>`.
-- **Webview data stores:** one folder per account, plus one for the sign-in screen, in `~/Library/WebKit/com.forbetterorworse.gitthreads/WebsiteDataStore/<uuid>/`. The uuid is a hash of the account id, so tell the folders apart by which one appears or disappears. That this is the release app's path is inferred from the unbundled dev app (`docs/platform-notes.md`, "Webview data stores"). If the stores are elsewhere, record the path there.
+- **Webview data stores:** one folder per account, plus one for the sign-in screen, in `~/Library/WebKit/com.forbetterorworse.gitthreads/WebsiteDataStore/<uuid>/`. The uuid is a hash of the account id, so tell the folders apart by which one appears or disappears. The release app is assumed to use the same path as the unbundled dev app (`docs/platform-notes.md`, "Webview data stores"). If the stores are elsewhere, record the path there.
 
 Sign-out deletes an account's saved sign-in, and only one account is signed in at a time, so B has no Keychain item while A is signed in. The check adds a placeholder item for B to show that erasing A leaves it alone. The placeholder is not a token and never reaches GitHub.
 
@@ -79,6 +79,6 @@ Steps:
 - [ ] Sign in as A, open a few conversations with images, set the theme to Dark, and sign out. Sign in as B, bookmark a thread, set the theme to Light, and sign out. `accounts/` holds a folder for each. Write down the folder names in `WebsiteDataStore/`: one each for A, B, and the sign-in screen, plus any left from earlier use of the release app.
 - [ ] Add the placeholder item for B: `security add-generic-password -s com.forbetterorworse.gitthreads -a github-token-<B id> -w placeholder`.
 - [ ] Sign in as A and choose **Erase account data** in the Danger zone of Settings, Data. The dialog is titled with A's login. Confirming opens the sign-in screen without a relaunch.
-- [ ] With the app still open: `accounts/<A id>/` and `active-account` are gone, Keychain Access has no `github-token-<A id>` item, and exactly one `WebsiteDataStore/` folder is gone. If A's folder is still there and holds `erase-pending`, WebKit refused to remove the store while the app ran: quit and reopen the app, check that the folder and the store are gone after the launch, and report the failed removal.
-- [ ] B is untouched: `accounts/<B id>/` is still there, the `github-token-<B id>` placeholder is still in Keychain Access, and every other `WebsiteDataStore/` folder remains. Sign in as B (the sign-in replaces the placeholder): the bookmark is there, and the theme is Light.
+- [ ] With the app still open: `accounts/<A id>/` and `active-account` are gone, Keychain Access has no `github-token-<A id>` item, and exactly one `WebsiteDataStore/` folder is gone. If A's folder is still there and holds `erase-pending`, WebKit refused to remove the store while the app ran. Quit and reopen the app, check that the folder and the store are gone after the launch, and report the failed removal.
+- [ ] B is untouched: `accounts/<B id>/` is still there, the `github-token-<B id>` placeholder is still in Keychain Access, and every other `WebsiteDataStore/` folder remains. Sign in as B, which replaces the placeholder. The bookmark is there, and the theme is Light.
 - [ ] Sign out, then sign in as A again. The inbox syncs from empty, and the theme is back to its default rather than Dark.

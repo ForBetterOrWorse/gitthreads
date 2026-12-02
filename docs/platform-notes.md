@@ -18,7 +18,7 @@ Every section but the last describes macOS, observed in November 2026 on macOS 2
 ## Desktop alerts
 
 - **Where they work.** In `pnpm dev`, `tauri-plugin-notification` posts as `com.apple.Terminal`, and alerts are unreliable (tauri-apps/plugins-workspace issue 2143). A `pnpm build:debug` app shows the macOS permission prompt on its first alert and delivers alerts once allowed.
-- **Frontmost app.** On macOS the plugin uses `NSUserNotificationCenter` (through `mac-notification-sys`) with no "present while frontmost" delegate. While GitThreads is the active app, an alert goes straight to Notification Center without a pop-up. Alerts matter most while the window is hidden or behind another app, so this is accepted.
+- **Frontmost app.** On macOS the plugin uses `NSUserNotificationCenter` (through `mac-notification-sys`) with no "present while frontmost" delegate. While GitThreads is the active app, an alert goes straight to Notification Center without a pop-up. Alerts matter most while the window is hidden or behind another app, so the project accepts this.
 - **Clicks.** A click on an alert, from the pop-up or from Notification Center, reaches the app's handler while the app runs. After the app has quit, macOS reopens it, but the click carries no data, so no thread opens. macOS starts the app without the terminal's environment, so a debug build started this way opens the real database, not the mock one.
 - **One waiting thread per alert.** The plugin reports clicks through `notify-rust`'s `wait_for_response`, which parks one idle thread in the app's process for each shown alert until it is clicked or leaves Notification Center. A sync with more than 3 alerts sends one summary, which keeps the count growing slowly.
 - **Icon.** macOS's notification system keeps its own copy of the app icon, keyed by the bundle identifier (`com.forbetterorworse.gitthreads`), so an alert can show an older icon than the Dock after the icon changes.
@@ -41,7 +41,7 @@ Every section but the last describes macOS, observed in November 2026 on macOS 2
 
 - **Wake from sleep.** Tauri 2 on macOS exposes no wake event. `RunEvent::Resumed` fires for event-loop iterations, not for waking. So the app checks for updates when the main window gains focus (at most once a minute) and when the UI's DOM `online` event fires. Wake with the window hidden is not covered until one of those happens.
 - **Cmd+Q.** The default menu's Quit item calls `NSApp terminate:`, which exits without sending `CloseRequested` to windows, so `prevent_close` does not block it.
-- **Window state.** `tauri-plugin-window-state` restores size and position when the window is created. Its `VISIBLE` flag is excluded, because a state saved while hidden would keep the next launch hidden. Its `FULLSCREEN` flag is excluded, because the plugin reads full screen for the app's plain `Window` only at `CloseRequested`, and a close in full screen leaves full screen first, so the saved value would reopen the app in a full screen the user had left. The window starts hidden and is shown after the restore.
+- **Window state.** `tauri-plugin-window-state` restores size and position when the window is created. The app excludes the plugin's `VISIBLE` flag, because a state saved while hidden would keep the next launch hidden. It excludes the `FULLSCREEN` flag too, because the plugin reads full screen for the app's plain `Window` only at `CloseRequested`, and a close in full screen leaves full screen first, so the saved value would reopen the app in a full screen the user had left. The window starts hidden and is shown after the restore.
 - **Hiding a full-screen window.** `orderOut:` (tao's `set_visible(false)`, which Tauri's `hide()` calls) does not take a window out of full screen. Its Space stays on screen, empty, for several seconds before macOS switches away, and a later reopen shows the window straight back in that Space. tao emits no event for a full-screen change; the only trace of an exit is a `Resized` and a `Moved` from `windowDidExitFullScreen:`.
 - **Rule:** on a close in full screen, leave full screen first (`set_fullscreen(false)`) and hide when `NSWindowDidExitFullScreenNotification` arrives, which takes up to about half a second. The Space then closes with the exit, and a reopen shows a normal window. Seen in a standalone tao window, and assumed to hold for a Dock click, which reaches the app through the same reopen path as `open`.
 - **App Nap.** With the window hidden for half an hour, polls kept their 60-second interval (longest gap about 60 s), so the app ships without an `NSProcessInfo` activity guard.
@@ -68,7 +68,7 @@ Why the app keeps one native window and swaps only its webview:
 
 ## Tooltips
 
-- **Disabled `ActionBar` buttons.** A Primer `ActionBar.IconButton` with a `description` shows the not-allowed cursor and no visible tooltip on hover while it is unavailable. The reason is exposed only as the accessible description.
+- **Disabled `ActionBar` buttons.** A Primer `ActionBar.IconButton` with a `description` shows the not-allowed cursor and no visible tooltip on hover while it is unavailable. The reason appears only as the accessible description.
 
 ## Windows and Linux
 

@@ -17,7 +17,7 @@ The app holds no full conversation text for most threads:
 
 - **Notifications list.** `GET /notifications` carries the title, repository, reason, `updated_at`, and the subject URL. It has no body and no comments.
 - **Activity checks** (`src-tauri/src/sync/activity_check.rs`). A full check runs only on a thread with activity after its anchor (the time the user last read it). It reads the opening post and the last 25 timeline items to find attention events, then stores only `latest_comment_body`. A state check reads state and authorship and no text.
-- **Conversation fetch** (`src-tauri/src/conversation/fetch.rs`). The whole conversation, every timeline page, is fetched only when the user opens a thread, and it is cached in the `conversation` table until the thread's `updated_at` changes.
+- **Conversation fetch** (`src-tauri/src/conversation/fetch.rs`). The app fetches the whole conversation, every timeline page, only when the user opens a thread, and caches it in the `conversation` table until the thread's `updated_at` changes.
 
 So content search needs new API calls either way.
 

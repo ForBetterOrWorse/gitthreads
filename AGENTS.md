@@ -8,6 +8,7 @@ Source of truth (read before changing behavior):
 - One name per concept, with its UI label and code name: `docs/glossary.md` (this project)
 - Module map, data model, commands, events, sync algorithm: `docs/architecture.md` (this project)
 - Setup, checks, local data and how to reset it, and the mock server: `docs/development.md` (this project)
+- How changes are batched into a release, what the release workflow does, and the keys it needs: `docs/releasing.md` (this project)
 - Architecture decision records: `docs/adr/` (this project). They say why a behavior is the way it is, as decided on the date in each filename. The docs above say what the app does now, and the section that describes a decided behavior names its ADR. Before changing a behavior, list `docs/adr/` and read the ADRs that cover it and are not `superseded`. Add a new ADR when a decision has alternatives a future reader would reconsider. Name it `docs/adr/<YYYY-MM-DD>-<slug>.md`, dated the day the decision was accepted, with a kebab-case slug of two to four words. An accepted ADR is not rewritten: to change a decision, add an ADR that supersedes or amends the old one, link the two both ways in their frontmatter, and change nothing else in the old one but typos and broken links.
 
 ## Conventions

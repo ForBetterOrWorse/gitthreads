@@ -19,13 +19,13 @@ Tauri's `WebviewBuilder::data_directory(PathBuf)` works on both systems. wry map
 2. **Local, not roaming.** On Windows `app_local_data_dir()` is under `%LOCALAPPDATA%`, where WebView2 keeps its data by default, so cache-heavy browser data stays off roaming profiles. On Linux it is the same folder as the app data directory.
 3. **Outside the account folders.** The sign-in screen's store belongs to no account, so all store folders sit under `webview/`, beside `accounts/`.
 4. **The app creates the folder.** Before the webview opens, the app creates the store folder with mode `0700` on Linux, keeping the permission scope of the per-account storage ADR. On Windows the folder inherits the user profile's access list.
-5. **Erase deletes the folder with the macOS retry.** `window::remove_store` deletes the folder through the same retry loop (about five seconds) and the same `erase-pending` marker as macOS. WebView2 runs one browser process per user data folder and keeps its files locked until that process exits, a moment after its last webview closes, so a delete in that window fails and is retried. A folder that is already gone counts as removed. A delete still failing after the retries is left to the next launch.
+5. **Erase deletes the folder with the macOS retry.** `window::remove_store` deletes the folder through the same retry loop (about five seconds) and the same `erase-pending` marker as macOS. WebView2 runs one browser process per user data folder and keeps its files locked until that process exits, a moment after its last webview closes. A delete in that window fails and is retried. A folder that is already gone counts as removed. The next launch handles a delete that still fails after the retries.
 6. **Erase clears the webview's data first.** On Windows and Linux, Erase calls `clear_all_browsing_data` on the account's webview before the window leaves the account's store. On Linux, Tauri keeps each data folder's `WebContext` alive until the app quits (tauri-apps/tauri#14626), so deleting the folder alone could leave the account's data in memory.
 
 ## Security scope
 
 - One account's webview opens in its own folder and cannot read another account's.
-- Other local users are kept out by mode `0700` on Linux and by the profile's access list on Windows.
+- Mode `0700` on Linux and the profile's access list on Windows keep other local users out.
 - On Linux, data the erased account's `WebContext` still holds in memory lasts until the app quits. Clearing it before the switch is the only control the app has over it.
 
 ## Alternatives considered

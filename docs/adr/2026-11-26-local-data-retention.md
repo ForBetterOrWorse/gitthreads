@@ -33,8 +33,8 @@ Sign-out keeps the data. A separate action erases it.
 1. **Sign out keeps the whole local database.** The database files and `localStorage` stay.
 2. **Sign out and erase all data** is a separate action, in the Danger zone of Settings, Data. It deletes the database files, every saved credential the app holds, and the webview's browsing data, including preferences. It finds the credentials by listing the credential store and never reads the database, so a database whose rows the app cannot read does not block it.
 3. **Accounts keep their data side by side in one database.** Signing in as another account deletes nothing.
-4. **One account is signed in at a time.** Signing in as a different account while one is signed in (Replace token, or the sign-in screen after the sign-in expired) is refused with `OtherAccount`. The user signs out first. No account switch path exists.
-5. **Several accounts signed in at once is a future feature** (spec, "Future features: Multiple accounts"). The storage is built for it now:
+4. **One account is signed in at a time.** When a user signs in as a different account while one is signed in (Replace token, or the sign-in screen after the sign-in expired), the app refuses with `OtherAccount`. The user signs out first. No account switch path exists.
+5. **Several accounts signed in at once is a future feature** (spec, "Future features: Multiple accounts"). The storage already supports it:
    - Data is keyed by `account_id`.
    - Each account has its own credential item (Keychain user `github-token-<id>`).
    - `account.active` names the account on screen. At most one row is active, enforced by a partial unique index.
@@ -45,7 +45,10 @@ Backup is a versioned JSON file (`format: "gitthreads-backup"`, `version`). Rust
 
 - **Content:** the active account's thread rows and attention events (without cached conversations or comment bodies), its alert rules, and the two Settings preferences (color mode and the keyboard shortcuts toggle). The credential is never included.
 - **Export** covers the active account only. Preferences ride along.
-- **Import** merges into the data already on the computer in one transaction and never deletes local data. Per thread row: insert when absent. When present, `bookmarked` becomes the OR of both and `bookmarked_at` the earlier non-null value. `local_unread`, `unread_since`, `unsubscribed`, and `is_done` take the backup's values only when the backup row's `updated_at` is strictly newer than the local one (the sync's `is_newer` rule). Per attention event: insert when absent, and `read` and `cleared` become the OR of both. Alert rules and preferences: the backup's values replace local ones key by key, and keys present only locally stay.
+- **Import** merges into the data already on the computer in one transaction and never deletes local data:
+  - Thread row: insert when absent. When present, `bookmarked` becomes the OR of both and `bookmarked_at` the earlier non-null value. `local_unread`, `unread_since`, `unsubscribed`, and `is_done` take the backup's values only when the backup row's `updated_at` is strictly newer than the local one (the sync's `is_newer` rule).
+  - Attention event: insert when absent, and `read` and `cleared` become the OR of both.
+  - Alert rules and preferences: the backup's values replace local ones key by key, and keys present only locally stay.
 - **A backup for a different account** imports as an inactive account, and its data appears when that account signs in.
 - **Validation:** import refuses a wrong `format`, a `version` above the app's, unknown enum-like values, and links outside the configured GitHub origins.
 

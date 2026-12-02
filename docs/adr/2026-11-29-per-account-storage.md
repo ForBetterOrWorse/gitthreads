@@ -18,7 +18,7 @@ GitThreads has not shipped. Local data is mock data, so no migration is needed.
 ## Decision
 
 1. **A folder per account.** `accounts/<account id>/` in the app data directory holds that account's `gitthreads.sqlite3` and its `-wal` and `-shm` files. The mock build uses `accounts-mock/`, so the two never share data. Directories are mode `0700` and files `0600`. Erase deletes one folder, and anything per account added later lands there with no new erase logic.
-2. **A webview data store per account.** The main window opens in WebKit's `WKWebsiteDataStore` for the signed-in account (Tauri's `data_store_identifier`). The sign-in screen has its own store. The identifier is derived, not stored: SHA-256 of a fixed namespace, the build mode, and the account id or a fixed signed-out value, cut to 16 bytes. Live and mock never collide, and no extra file is needed. The app keeps one native window, `main`, for its whole life. Signing in or out builds a child webview in the other store behind the current page, then closes the current page once the new one has rendered.
+2. **A webview data store per account.** The main window opens in WebKit's `WKWebsiteDataStore` for the signed-in account (Tauri's `data_store_identifier`). The sign-in screen has its own store. The identifier is derived, not stored. It is the SHA-256 of a fixed namespace, the build mode, and the account id or a fixed signed-out value, cut to 16 bytes. Live and mock never collide, and no extra file is needed. The app keeps one native window, `main`, for its whole life. Signing in or out builds a child webview in the other store behind the current page, then closes the current page once the new one has rendered.
 3. **Per-account preferences come from the store.** `localStorage` is per store, so each account keeps its own theme, shortcuts toggle, and panel widths, and the sign-in screen keeps its own. Erasing an account deletes them with its store.
 4. **An `active-account` pointer file** (`active-account-mock` in mock builds) holds the signed-in account's id as decimal text, mode `0600`. Launch must know the account before it opens any database. Listing the credential store at launch would touch the Keychain while signed out, which launch avoids. The pointer is a trust boundary, because a user or another process can edit it. It must be the canonical decimal form of a positive `i64`, and the folder name is built from the parsed number, never from the file's text. A pointer that is missing, unparseable, names a folder that does not exist, or names a folder holding `erase-pending` means signed out.
 5. **Crash-safe write order.** The pointer is written with a temp file and a rename. Sign-in writes it after the account's database commit. Sign-out and erase clear it after the credential delete. Launch needs both the pointer and the credential, so a crash between steps starts signed out and never signed in to the wrong account.
@@ -31,7 +31,7 @@ GitThreads has not shipped. Local data is mock data, so no migration is needed.
 
 - In the app, one account's webview cannot read another account's store, and no code path running for one account reads, writes, or deletes another account's data.
 - Anyone who can read this macOS user's files can read every account's database and cache, in any of the designs considered here. Encrypting the files would not change that, as the retention ADR records.
-- Other macOS users are kept out by file permissions: directories `0700`, files `0600`.
+- File permissions keep other macOS users out: directories `0700`, files `0600`.
 
 ## Alternatives considered
 
@@ -46,9 +46,9 @@ GitThreads has not shipped. Local data is mock data, so no migration is needed.
 ## Consequences
 
 - GitThreads will not install on macOS 13 or older.
-- The page inside the window is replaced when the screen changes between sign-in and the inbox, and the theme can change if the accounts' themes differ. The window itself stays, in full screen too.
+- The app replaces the page inside the window when the screen changes between sign-in and the inbox, and the theme can change if the accounts' themes differ. The window itself stays, in full screen too.
 - The window code uses Tauri's `unstable` APIs (`WindowBuilder`, `Window::add_child`), which carry no semver promise. `tauri` is pinned to an exact version in `src-tauri/Cargo.toml`, and a Tauri upgrade rechecks the window switch by hand.
-- Existing data in the old shared files is not carried over. The app starts signed out until the user signs in and imports a backup.
+- The app does not carry over existing data in the old shared files. It starts signed out until the user signs in and imports a backup.
 - Several accounts signed in at once stays a future feature. The layout supports it.
 
 ## Decision log

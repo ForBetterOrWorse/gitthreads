@@ -2,6 +2,25 @@
 
 A desktop inbox for GitHub notifications, for macOS, Windows, and Linux.
 
+> [!NOTE]
+> GitThreads is still in beta.
+
+## Contents
+
+- [Features](#features)
+- [Installation](#installation)
+  - [macOS](#macos)
+  - [Windows](#windows)
+  - [Linux](#linux)
+- [Signing in](#signing-in)
+- [Privacy and security](#privacy-and-security)
+- [Agent access](#agent-access)
+  - [Set up](#set-up)
+  - [Updating](#updating)
+  - [Agent permissions](#agent-permissions)
+- [Tech stack](#tech-stack)
+- [License](#license)
+
 ## Features
 
 <table>
@@ -49,13 +68,14 @@ A desktop inbox for GitHub notifications, for macOS, Windows, and Linux.
 
 See [Features](docs/features.md) for the full list.
 
-## Install
+## Installation
 
 Download GitThreads from the latest [release](https://github.com/ForBetterOrWorse/gitthreads/releases/latest). Pick the file for your system. The `.tar.gz`, `.sig`, and `latest.json` files are for automatic updates, so you don't need them.
 
 | System                | File                                                                      |
 | --------------------- | ------------------------------------------------------------------------- |
 | macOS (Apple Silicon) | `GitThreads_<version>_aarch64.dmg`, or the same app as `_aarch64.app.zip` |
+| macOS (Intel)         | Not supported                                                             |
 | Windows (x64)         | `GitThreads_<version>_x64-setup.exe`                                      |
 | Linux (x64)           | `GitThreads_<version>_amd64.AppImage` or `_amd64.deb`                     |
 
@@ -67,11 +87,9 @@ GitThreads isn't signed with an Apple Developer ID, so macOS asks you to approve
 
 1. Open the `.dmg` and drag GitThreads to Applications, or unzip the `.app.zip` and move GitThreads there. Open it from Applications, not from Downloads, or it can't update itself.
 2. macOS says it can't check GitThreads for malicious software. Click **Done**.
-3. Open System Settings, then Privacy & Security, and scroll down to Security. Click **Open Anyway** next to the GitThreads message, enter your login password, then click **Open**. The button stays for about an hour after you try to open the app.
+3. Open System Settings, then Privacy & Security, and scroll down to Security. Click **Open Anyway** next to the GitThreads message, enter your login password, then click **Open**.
 
-After each update, the first launch asks whether GitThreads may use its saved sign-in in your Keychain. Click **Always Allow**.
-
-Intel Macs aren't supported.
+After each update, the first launch asks whether GitThreads may use its saved sign-in in your Keychain. Click **Always Allow**, or GitThreads may ask you to sign in again.
 
 ### Windows
 
@@ -86,10 +104,6 @@ GitThreads saves your sign-in through the Secret Service, so a keyring such as G
 
 On GNOME without the AppIndicator extension, no tray icon shows. Launch GitThreads again to bring back its window, and quit from the account menu.
 
-### Report a problem on Windows or Linux
-
-The Windows and Linux builds are tested through user reports. If something doesn't work, open an issue that names your system, your desktop environment on Linux, and how you installed GitThreads (installer, AppImage, or `.deb`).
-
 ## Signing in
 
 GitThreads supports two sign-in methods:
@@ -100,8 +114,8 @@ GitThreads supports two sign-in methods:
 ## Privacy and security
 
 - GitThreads talks only to GitHub. It has no server of its own and sends no analytics.
-- Your notifications, bookmarks, and read state are stored on your computer.
-- Your GitHub credential is kept in your operating system's secure storage and sent only to GitHub.
+- GitThreads stores your notifications, bookmarks, and read state on your computer.
+- GitThreads keeps your GitHub credential in your operating system's secure storage and sends it only to GitHub.
 
 GitThreads acts as you on GitHub, and uses its permissions for:
 
@@ -115,7 +129,7 @@ GitThreads offers an MCP (Model Context Protocol) server, so an AI agent can rea
 
 ### Set up
 
-The server is the GitThreads program started with `--mcp`. Where the program is:
+The server is the GitThreads program started with `--mcp`. Find the program for your system:
 
 | System           | Program                                                             |
 | ---------------- | ------------------------------------------------------------------- |
@@ -159,4 +173,4 @@ Whatever the agent reads goes to its model provider, so connect only an agent yo
 
 ## License
 
-GitThreads is licensed under the [Mozilla Public License 2.0](LICENSE). You may use, change, and share it, including inside closed-source products. If you share a changed copy, the changes to GitThreads' own files must be made available under the same license.
+GitThreads is licensed under the [Mozilla Public License 2.0](LICENSE).

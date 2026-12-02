@@ -11,7 +11,7 @@ amended-by:
 
 The database records its schema version in `PRAGMA user_version`. After a user downgrades GitThreads, or runs an older build beside a newer one, the older app can find a database file saved by a newer one, with a `user_version` above its own `db::SCHEMA_VERSION`. Opening such a file failed Tauri setup, and the app quit at launch with no explanation.
 
-The app's policy is fix forward: an older GitThreads never reads, migrates, or backs up a file a newer one saved. It tells the user to get the latest version instead. The question is how the app starts in that state.
+The app's policy is fix forward. An older GitThreads never reads, migrates, or backs up a file a newer one saved. It tells the user to get the latest version instead. The question is how the app starts in that state.
 
 Constraints from the code at the time:
 
@@ -23,8 +23,8 @@ Constraints from the code at the time:
 ## Decision
 
 1. **Check before writing.** `db::open` reads `user_version` before any write (switching the journal mode is a write) and returns `OpenError::SchemaTooNew`, mapped to `AppError::DataNewerThanApp`.
-2. **Build the state with the database closed.** `build_state` calls `auth::session::open_launch_database`, which returns `LaunchDatabase::OutOfDate` for that error. `AppState` is still built and managed, with `launch: LaunchState::OutOfDate`, `db: None`, the session signed out without reading the credential store, and an idle sync status. Setup starts no poller, and the dock badge is cleared.
-3. **A separate launch state.** A new `get_launch_state` command returns `'ready' | 'outOfDate'`. `App` calls it before reading the session, because a failed session read falls back to the sign-in screen. Out of date, it renders only `OutOfDateScreen`, whose button opens `LATEST_RELEASE_URL` through `open_link`, with the copy-link fallback.
+2. **Build the state with the database closed.** `build_state` calls `auth::session::open_launch_database`, which returns `LaunchDatabase::OutOfDate` for that error. `build_state` still builds and manages `AppState`, with `launch: LaunchState::OutOfDate`, `db: None`, the session signed out without reading the credential store, and an idle sync status. Setup starts no poller and clears the dock badge.
+3. **A separate launch state.** A new `get_launch_state` command returns `'ready' | 'outOfDate'`. `App` calls it before reading the session, because a failed session read falls back to the sign-in screen. When the state is out of date, it renders only `OutOfDateScreen`, whose button opens `LATEST_RELEASE_URL` through `open_link`, with the copy-link fallback.
 
 ## Alternatives considered
 

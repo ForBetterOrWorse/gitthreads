@@ -26,8 +26,21 @@ These are predictions. The app does not log `rateLimit.cost` yet, so `docs/live-
 
 GitThreads checks thread activity in GraphQL batches, by read state:
 
-1. **Two checks, one query per chunk.** A thread whose anchor is `None` (never read), or whose `updated_at` is after its anchor (`ThreadRef::needs_events`), takes the full check: `GitHubClient::activity_batch` sends one aliased `ActivityBatch` query per 10 threads (`QUERY_CHUNK`), and each alias reads one thread with the `IssueActivityFields.graphql` or `DiscussionActivityFields.graphql` fragment. Every other thread takes the state check: `GitHubClient::state_batch` sends one aliased `StateBatch` query per 100 threads (`STATE_CHUNK`) with the `IssueStateFields.graphql` or `DiscussionStateFields.graphql` fragment, which reads authorship and state and no timeline. Per-alias errors stay scoped to their thread.
-2. **Drain by points.** `run_checks` in `sync/activity_check.rs` takes the queue in rounds of 100 threads (`ROUND_LIMIT`), newest first, one request at a time. The run ends when the queue is empty, the app is stopping, the remaining GraphQL budget is below 200 (`MIN_BUDGET`), the run has spent 500 points (`RUN_POINT_CEILING`, a quarter of the secondary limit), or the run deadline has passed. The deadline is the tick's start plus the poll interval, and it is not checked before the run's first request, so every run makes progress. A 60 s poll interval, counted from each tick's start, drives the ticks. No fixed number of threads limits a tick.
+1. **Two checks, one query per chunk.** Each thread takes one of two checks:
+   - The full check, for a thread whose anchor is `None` (never read) or whose `updated_at` is after its anchor (`ThreadRef::needs_events`). `GitHubClient::activity_batch` sends one aliased `ActivityBatch` query per 10 threads (`QUERY_CHUNK`). Each alias reads one thread with the `IssueActivityFields.graphql` or `DiscussionActivityFields.graphql` fragment.
+   - The state check, for every other thread. `GitHubClient::state_batch` sends one aliased `StateBatch` query per 100 threads (`STATE_CHUNK`) with the `IssueStateFields.graphql` or `DiscussionStateFields.graphql` fragment. The fragment reads authorship and state and no timeline.
+
+   Per-alias errors stay scoped to their thread.
+
+2. **Drain by points.** `run_checks` in `sync/activity_check.rs` takes the queue in rounds of 100 threads (`ROUND_LIMIT`), newest first, one request at a time. The run ends at the first of these:
+   - the queue is empty
+   - the app is stopping
+   - the remaining GraphQL budget is below 200 (`MIN_BUDGET`)
+   - the run has spent 500 points (`RUN_POINT_CEILING`, a quarter of the secondary limit)
+   - the run deadline has passed
+
+   The deadline is the tick's start plus the poll interval. The run does not check it before its first request, so every run makes progress. A 60 s poll interval, counted from each tick's start, drives the ticks. No fixed number of threads limits a tick.
+
 3. **Requeue.** A first sign-in and every team change run `threads::requeue_all`, which clears `checked_for` on every non-Done thread. The drain then works through the backlog in one run, and the next tick continues from the newest unchecked thread when a stop ended it.
 4. **Lookups first.** Discussion-number lookups for a round run before the round's first batch. An offline or rate-limited lookup ends the run before any batch is sent.
 

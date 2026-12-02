@@ -17,7 +17,7 @@ GitThreads has not shipped. Local data is mock data, so the schema can change in
 
 1. **No table carries an account id.** The database file belongs to one account, so `thread`, `attention_event`, `conversation`, `team`, `alert_rule`, and `action_queue` are keyed by their own columns only (`thread (id)`, `attention_event (thread_id, event_id)`, and so on). Foreign keys point at `thread (id)`.
 2. **`account` is the one-row table for per-account state.** It keeps `id` (the GitHub user id), which launch checks against the folder name. The notifications polling state lives on it as `poll_etag`, `poll_interval_secs`, `poll_high_water_updated_at`, and `poll_last_success_at`, and the `poll_state` table is gone.
-3. **Separating accounts is the storage layer's job.** Which account's data a query reads is decided by which file the connection opened, never by a filter in the query.
+3. **Separating accounts is the storage layer's job.** The file a connection opened decides which account's data a query reads, never a filter in the query.
 
 ## Alternatives considered
 
@@ -29,6 +29,6 @@ GitThreads has not shipped. Local data is mock data, so the schema can change in
 
 ## Consequences
 
-- Several accounts signed in at once, if built, opens one connection per account folder. No data migration is needed for it.
+- If the app ever signs in several accounts at once, it opens one connection per account folder. No data migration is needed for it.
 - A database file copied into another account's folder would be read as that account's data. Launch's check of the `account` row id catches it.
-- The backup format is unchanged: rows are grouped under their account's entry and never carried an account id of their own.
+- The backup format is unchanged. Rows are grouped under their account's entry and never carried an account id of their own.
