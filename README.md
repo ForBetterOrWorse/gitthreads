@@ -122,3 +122,7 @@ Whatever the agent reads goes to its model provider, so connect only an agent yo
   - (If anyone on the Primer team reads this, thank you for the awesome design system and for making it open source. You rock!)
 - SQLite for local storage
 - GitHub [REST](https://docs.github.com/en/rest) and [GraphQL](https://docs.github.com/en/graphql) APIs
+
+## License
+
+GitThreads is licensed under the [Mozilla Public License 2.0](LICENSE). You may use, change, and share it, including inside closed-source products. If you share a changed copy, the changes to GitThreads' own files must be made available under the same license.
