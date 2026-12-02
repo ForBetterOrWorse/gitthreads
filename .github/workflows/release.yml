@@ -118,8 +118,6 @@ jobs:
             macOS)
               bundle=src-tauri/target/aarch64-apple-darwin/release/bundle
               mv "$bundle/dmg/GitThreads_${version}_aarch64.dmg" release-files/
-              # ditto keeps the code signature intact; a plain zip can break it.
-              ditto -c -k --keepParent "$bundle/macos/GitThreads.app" "release-files/GitThreads_${version}_aarch64.app.zip"
               mv "$bundle/macos/GitThreads.app.tar.gz" "$bundle/macos/GitThreads.app.tar.gz.sig" release-files/
               ;;
             Windows)
@@ -169,10 +167,9 @@ jobs:
           version="${TAG#v}"
           cd release-files
 
-          # 10 files from the build legs: macOS 4, Windows 2, Linux 4.
+          # 9 files from the build legs: macOS 3, Windows 2, Linux 4.
           expected=(
             "GitThreads_${version}_aarch64.dmg"
-            "GitThreads_${version}_aarch64.app.zip"
             "GitThreads.app.tar.gz"
             "GitThreads.app.tar.gz.sig"
             "GitThreads_${version}_x64-setup.exe"
@@ -234,7 +231,7 @@ jobs:
               }
             }' > latest.json
 
-          # 11 files: the 10 build files and latest.json. --clobber lets a re-run of this job finish.
+          # 10 files: the 9 build files and latest.json. --clobber lets a re-run of this job finish.
           gh release upload "$TAG" "${expected[@]}" latest.json --clobber
 
           install_line="Install steps: $REPO_URL#install"

@@ -28,8 +28,8 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 
 **5. `publish` finishes the release.**
 
-- It checks that exactly 10 files arrived and writes `latest.json`.
-- It attaches 11 files and flips the draft to published and Latest.
+- It checks that exactly 9 files arrived and writes `latest.json`.
+- It attaches 10 files and flips the draft to published and Latest.
 - Installed apps see it within four hours.
 
 **Summary:** Merging feature PRs never builds anything. The release PR merge is the only trigger for a build. A failed build leaves a draft that users can't see (see "If a release fails").
@@ -52,11 +52,11 @@ Squash merging is the only merge method and the PR title becomes the commit on `
 
 `.github/workflows/release.yml` runs on every push to `main`. release-please keeps the current version in `.release-please-manifest.json` and takes its settings from `release-please-config.json`. `src-tauri/tauri.conf.json` has no `version`, so the app takes its version from `Cargo.toml`.
 
-| Job              | Runs on                                                 | What it does                                                                                                                                                                                                                                                                                   |
-| ---------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `release-please` | Ubuntu, environment `release-bot`                       | Opens or updates the release pull request. When that pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Runs no repository code, because it holds the release bot's key                                                                     |
-| `build`          | macOS, Windows, and Ubuntu 22.04, environment `release` | Only after a release was created. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                      |
-| `publish`        | Ubuntu                                                  | Checks that the build legs produced exactly the 10 expected files, writes `latest.json` from them, attaches all 11 files, adds a line linking to the README's install steps to the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
+| Job              | Runs on                                                 | What it does                                                                                                                                                                                                                                                                                  |
+| ---------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `release-please` | Ubuntu, environment `release-bot`                       | Opens or updates the release pull request. When that pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Runs no repository code, because it holds the release bot's key                                                                    |
+| `build`          | macOS, Windows, and Ubuntu 22.04, environment `release` | Only after a release was created. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                     |
+| `publish`        | Ubuntu                                                  | Checks that the build legs produced exactly the 9 expected files, writes `latest.json` from them, attaches all 10 files, adds a line linking to the README's install steps to the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
 
 ## What GitHub needs
 
@@ -82,9 +82,9 @@ The workflow needs a GitHub App, two environments, and a ruleset. Without the Ap
 
 ## Check the release
 
-When the Release workflow finishes, the release on GitHub is marked Latest and has 11 files:
+When the Release workflow finishes, the release on GitHub is marked Latest and has 10 files:
 
-- macOS: the `.dmg`, `.app.zip`, `GitThreads.app.tar.gz`, and its `.sig`.
+- macOS: the `.dmg`, `GitThreads.app.tar.gz`, and its `.sig`.
 - Windows: the `-setup.exe` and its `.sig`.
 - Linux: the `.AppImage`, `.deb`, and their `.sig` files.
 - `latest.json`, with the entries `darwin-aarch64`, `windows-x86_64`, `linux-x86_64`, and `linux-x86_64-deb`.

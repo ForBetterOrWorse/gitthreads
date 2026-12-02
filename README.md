@@ -78,18 +78,16 @@
   </tr>
 </table>
 
-See [Features](docs/features.md) for the full list.
-
 ## Installation
 
 Download GitThreads from the latest [release](https://github.com/ForBetterOrWorse/gitthreads/releases/latest). Pick the file for your system. The `.tar.gz`, `.sig`, and `latest.json` files are for automatic updates, so you don't need them.
 
-| System                | File                                                                      |
-| --------------------- | ------------------------------------------------------------------------- |
-| macOS (Apple Silicon) | `GitThreads_<version>_aarch64.dmg`, or the same app as `_aarch64.app.zip` |
-| macOS (Intel)         | Not supported                                                             |
-| Windows (x64)         | `GitThreads_<version>_x64-setup.exe`                                      |
-| Linux (x64)           | `GitThreads_<version>_amd64.AppImage` or `_amd64.deb`                     |
+| System                | File                                                  |
+| --------------------- | ----------------------------------------------------- |
+| macOS (Apple Silicon) | `GitThreads_<version>_aarch64.dmg`                    |
+| macOS (Intel)         | Not supported                                         |
+| Windows (x64)         | `GitThreads_<version>_x64-setup.exe`                  |
+| Linux (x64)           | `GitThreads_<version>_amd64.AppImage` or `_amd64.deb` |
 
 GitThreads updates itself. When a new version has downloaded, the account menu shows a dot, and Settings offers **Restart to update**.
 
@@ -97,7 +95,7 @@ GitThreads updates itself. When a new version has downloaded, the account menu s
 
 GitThreads isn't signed with an Apple Developer ID, so macOS asks you to approve it once:
 
-1. Open the `.dmg` and drag GitThreads to Applications, or unzip the `.app.zip` and move GitThreads there. Open it from Applications, not from Downloads, or it can't update itself.
+1. Open the `.dmg` and drag GitThreads to Applications. Open it from Applications, not from Downloads, or it can't update itself.
 2. macOS says it can't check GitThreads for malicious software. Click **Done**.
 3. Open System Settings, then Privacy & Security, and scroll down to Security. Click **Open Anyway** next to the GitThreads message, enter your login password, then click **Open**.
 
