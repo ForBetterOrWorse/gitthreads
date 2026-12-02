@@ -1,0 +1,3 @@
+# Check out text files with LF on every system. On Windows, Git otherwise converts them to CRLF,
+# which changes SQL embedded in the app and breaks the schema snapshot comparison.
+* text=auto eol=lf
