@@ -109,13 +109,18 @@ function eventNode(event: MockStateEvent) {
   };
 }
 
-/** The login of a user reviewer, or the slug of a team reviewer (a mock team is `org/slug`). */
-function requestedReviewerNode(reviewer: MockReviewRequest['reviewer']) {
+/** The requested reviewer as `IssueActivityFields` reads it: a user's login, or a team's slug (a mock team is `org/slug`). */
+function activityReviewerNode(reviewer: MockReviewRequest['reviewer']) {
   return reviewer.kind === 'user' ? { __typename: 'User', login: reviewer.login } : { __typename: 'Team', slug: reviewer.slug.split('/').at(-1) };
 }
 
+/** The requested reviewer as `PullRequestConversation` reads it: a user's login, or a team's `combinedSlug` (`org/slug`). */
+function conversationReviewerNode(reviewer: MockReviewRequest['reviewer']) {
+  return reviewer.kind === 'user' ? { __typename: 'User', login: reviewer.login } : { __typename: 'Team', combinedSlug: reviewer.slug };
+}
+
 function reviewRequestedNode(item: MockReviewRequest) {
-  return { __typename: 'ReviewRequestedEvent', id: item.id, createdAt: item.createdAt, actor: { login: item.actor }, requestedReviewer: requestedReviewerNode(item.reviewer) };
+  return { __typename: 'ReviewRequestedEvent', id: item.id, createdAt: item.createdAt, actor: { login: item.actor }, requestedReviewer: conversationReviewerNode(item.reviewer) };
 }
 
 function assignedNode(item: MockAssignment) {
@@ -283,7 +288,7 @@ function activityNode(item: MockTimelineItem, position: number, pageUrl: string)
         },
       };
     case 'review-requested':
-      return { __typename: 'ReviewRequestedEvent', id: item.id, createdAt: item.createdAt, requestedReviewer: requestedReviewerNode(item.reviewer) };
+      return { __typename: 'ReviewRequestedEvent', id: item.id, createdAt: item.createdAt, requestedReviewer: activityReviewerNode(item.reviewer) };
     case 'assigned':
       return { __typename: 'AssignedEvent', id: item.id, createdAt: item.createdAt, assignee: { __typename: 'User', login: item.assignee } };
     case 'event':

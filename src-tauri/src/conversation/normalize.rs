@@ -41,11 +41,13 @@ pub struct RawActor {
     pub login: String,
 }
 
-/// A requested reviewer or an assignee. A user, bot, mannequin, or organization has a `login`; a team has a `slug`.
+/// A requested reviewer or an assignee. A user, bot, mannequin, or organization has a `login`; a team has a
+/// `combinedSlug` (`org/team`), the name GitHub shows.
 #[derive(Debug, Deserialize)]
 pub struct RawSubject {
     pub login: Option<String>,
-    pub slug: Option<String>,
+    #[serde(rename = "combinedSlug")]
+    pub combined_slug: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -356,7 +358,7 @@ fn timeline_item(subject: TimelineSubject, node: RawNode) -> Option<Conversation
             subject: node
                 .requested_reviewer
                 .or(node.assignee)
-                .and_then(|subject| subject.login.or(subject.slug)),
+                .and_then(|subject| subject.login.or(subject.combined_slug)),
             close_reason: if subject == TimelineSubject::Issue && event == EventKind::Closed {
                 close_reason(node.state_reason.as_deref())
             } else {
@@ -1010,8 +1012,8 @@ mod tests {
         for (reviewer, expected) in [
             (json!({"__typename": "User", "login": "alice"}), "alice"),
             (
-                json!({"__typename": "Team", "slug": "core-team"}),
-                "core-team",
+                json!({"__typename": "Team", "combinedSlug": "acme/core-team"}),
+                "acme/core-team",
             ),
             (json!({"__typename": "Bot", "login": "copilot"}), "copilot"),
         ] {

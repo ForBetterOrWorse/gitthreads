@@ -114,7 +114,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
                 login
               }
               ... on Team {
-                slug
+                combinedSlug
               }
             }
           }

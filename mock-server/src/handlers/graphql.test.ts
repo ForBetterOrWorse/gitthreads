@@ -621,7 +621,7 @@ describe('conversation events', () => {
     const requests = all.filter((node) => node.__typename === 'ReviewRequestedEvent');
     const assignments = all.filter((node) => node.__typename === 'AssignedEvent');
     expect(requests.map((node) => node.requestedReviewer)).toContainEqual({ __typename: 'User', login: 'mainuser' });
-    expect(requests.map((node) => node.requestedReviewer)).toContainEqual({ __typename: 'Team', slug: 'frontend' });
+    expect(requests.map((node) => node.requestedReviewer)).toContainEqual({ __typename: 'Team', combinedSlug: 'mock-org/frontend' });
     expect(assignments.map((node) => node.assignee)).toContainEqual({ __typename: 'User', login: 'mainuser' });
     for (const node of [...requests, ...assignments]) {
       expect(node).toMatchObject({ id: expect.any(String), createdAt: expect.any(String), actor: { login: expect.any(String) } });
