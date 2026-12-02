@@ -234,10 +234,20 @@ jobs:
           # 10 files: the 9 build files and latest.json. --clobber lets a re-run of this job finish.
           gh release upload "$TAG" "${expected[@]}" latest.json --clobber
 
-          install_line="Install steps: $REPO_URL#install"
-          if [[ "$notes" == *"$install_line"* ]]; then
+          # The install section goes first so it is the first thing a visitor sees.
+          # The heading check lets a re-run of this job finish without adding it twice.
+          if [[ "$notes" == "## Installation"* ]]; then
             printf '%s\n' "$notes" > "$RUNNER_TEMP/notes.md"
           else
-            printf '%s\n\n%s\n' "$notes" "$install_line" > "$RUNNER_TEMP/notes.md"
+            {
+              printf '## Installation\n\n'
+              printf 'Download the file for your system.\n\n'
+              printf '| System | File |\n| --- | --- |\n'
+              printf '| macOS (Apple Silicon) | `GitThreads_%s_aarch64.dmg` |\n' "$version"
+              printf '| Windows (x64) | `GitThreads_%s_x64-setup.exe` |\n' "$version"
+              printf '| Linux (x64) | `GitThreads_%s_amd64.AppImage` or `GitThreads_%s_amd64.deb` |\n\n' "$version" "$version"
+              printf '[Step-by-step install instructions](%s#installation)\n\n' "$REPO_URL"
+              printf '%s\n' "$notes"
+            } > "$RUNNER_TEMP/notes.md"
           fi
           gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --draft=false --latest
