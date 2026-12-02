@@ -104,7 +104,7 @@ Releases come from `.github/workflows/release.yml`, which runs on every push to 
 
 The workflow needs a GitHub App, two environments, and a ruleset. Without the App and the `release-bot` environment, every push to `main` fails the `release-please` job.
 
-- **The release bot (GitHub App).** A pull request opened with the workflow's own `GITHUB_TOKEN` triggers no workflows, so the release pull request would never run CI and the ruleset would block it. The App is owned by the organization that owns the repository and installed on this repository only. Its webhook is off. Its repository permissions are **Contents: Read and write** and **Pull requests: Read and write**, nothing else; without **Workflows**, a leaked token can't change `.github/workflows/`. Each run turns the App's key into a token that expires after an hour.
+- **The release bot (GitHub App).** A pull request opened with the workflow's own `GITHUB_TOKEN` triggers no workflows, so the release pull request would never run CI and the ruleset would block it. The App is owned by the organization that owns the repository and installed on this repository only. Its webhook is off. Its repository permissions are **Contents: Read and write**, **Pull requests: Read and write**, and **Issues: Read and write** (release-please labels its pull request `autorelease: pending`, and finds the merged one by that label), nothing else; without **Workflows**, a leaked token can't change `.github/workflows/`. Each run turns the App's key into a token that expires after an hour.
 - **The `release-bot` environment** holds the variable `RELEASE_APP_CLIENT_ID` (the App's Client ID, not its App ID) and the secret `RELEASE_APP_PRIVATE_KEY` (the contents of a private key `.pem` generated in the App's settings). Delete the downloaded `.pem` once the secret is set; the App can generate a new key at any time.
 - **The `release` environment** holds the updater signing key and its password. Set both with `gh`, which reads the password from a prompt so it stays out of shell history:
 
@@ -114,7 +114,7 @@ The workflow needs a GitHub App, two environments, and a ruleset. Without the Ap
   ```
 
 - **Both environments** allow deployments from the `main` branch only, so a workflow run on any other branch can't read their secrets.
-- **The ruleset on `main`** requires a pull request, allows squash merges only, and requires the checks `workflows`, `web`, `rust (macos-latest)`, `rust (windows-latest)`, and `rust (ubuntu-22.04)`, with no bypass list. Squash merges make each pull request title the one commit release-please reads.
+- **The ruleset on `main`** requires a pull request, allows squash merges only, and requires the checks `workflows`, `web`, `rust (macos-latest)`, `rust (windows-latest)`, and `rust (ubuntu-22.04)`, with no bypass list. In the repository's general settings, squash merging is the only merge method and its default commit message is the pull request title. Together they make each pull request title the one commit release-please reads; GitHub's own default would use a single-commit pull request's commit title instead.
 
 ### Make a release
 
@@ -125,7 +125,7 @@ The workflow needs a GitHub App, two environments, and a ruleset. Without the Ap
 
 If a build leg fails, the release stays a draft and users see nothing. When a re-run can fix it (a runner or network problem), re-run the failed jobs; `publish` replaces files that are already attached, so a re-run can also finish a half-uploaded release. When the code needs a fix, merge the fix and release the next version from the new release pull request, then delete the failed draft release but keep its tag, which release-please uses to find where the next changelog starts.
 
-To choose a version instead of the computed one, such as `1.0.0`, end the squash commit message of any pull request with the line `Release-As: 1.0.0`. The next release pull request then uses that version.
+To choose a version instead of the computed one, such as `1.0.0`, add the line `Release-As: 1.0.0` to the commit message in the merge dialog of any pull request, as the message's last line. The next release pull request then uses that version.
 
 ### Rotate the keys
 
