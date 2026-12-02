@@ -1,5 +1,6 @@
 use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
 use reqwest::header::HeaderMap;
+use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
 use crate::config::Config;
@@ -40,21 +41,27 @@ struct UserBody {
     avatar_url: String,
 }
 
+/// The token without the whitespace a paste adds around it.
+pub fn trimmed(token: &SecretString) -> SecretString {
+    SecretString::from(token.expose_secret().trim())
+}
+
 pub async fn validate_token(
     client: &GitHubClient,
     config: &Config,
-    token: &str,
+    token: &SecretString,
 ) -> Result<TokenInfo, SignInError> {
-    let token = token.trim();
-    if config.mock_mode && has_real_token_shape(token) {
+    let token = trimmed(token);
+    let token_text = token.expose_secret();
+    if config.mock_mode && has_real_token_shape(token_text) {
         return Err(SignInError::Invalid);
     }
-    if token.starts_with(FINE_GRAINED_PREFIX) {
+    if token_text.starts_with(FINE_GRAINED_PREFIX) {
         return Err(SignInError::NotClassic);
     }
 
     let response = client
-        .rest_get("/user", token, None)
+        .rest_get("/user", &token, None)
         .await
         .map_err(sign_in_error)?;
     check_scopes(&granted_scopes(&response.headers)?)?;
@@ -197,7 +204,12 @@ mod tests {
 
     async fn validate(server: &MockServer, token: &str) -> Result<TokenInfo, SignInError> {
         let config = mock_config(&server.uri());
-        validate_token(&mock_client(&server.uri()), &config, token).await
+        validate_token(
+            &mock_client(&server.uri()),
+            &config,
+            &SecretString::from(token),
+        )
+        .await
     }
 
     #[tokio::test]
@@ -355,9 +367,13 @@ mod tests {
             .unwrap()
             .port();
         let uri = format!("http://127.0.0.1:{port}");
-        let error = validate_token(&mock_client(&uri), &mock_config(&uri), "ghp_mock")
-            .await
-            .unwrap_err();
+        let error = validate_token(
+            &mock_client(&uri),
+            &mock_config(&uri),
+            &SecretString::from("ghp_mock"),
+        )
+        .await
+        .unwrap_err();
         let SignInError::Network { message } = error else {
             panic!("expected Network, got {error:?}");
         };

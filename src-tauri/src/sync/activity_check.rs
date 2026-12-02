@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rusqlite::{Connection, params};
+use secrecy::SecretString;
 use tokio::time::Instant;
 
 use super::apply::SyncContext;
@@ -138,7 +139,7 @@ enum Resolved {
 
 async fn resolve_number(
     client: &GitHubClient,
-    token: &str,
+    token: &SecretString,
     db: &ClosableDb,
     stopped: &AtomicBool,
     thread: &ThreadRef,
@@ -286,7 +287,7 @@ enum Found {
 /// The state of one run: what it has sent and spent, and what it changed.
 struct Drain<'a> {
     client: &'a GitHubClient,
-    token: &'a str,
+    token: &'a SecretString,
     db: &'a ClosableDb,
     stopped: &'a AtomicBool,
     ctx: &'a SyncContext,
@@ -462,7 +463,7 @@ impl Drain<'_> {
 /// stored before an error still count.
 pub async fn run_checks(
     client: &GitHubClient,
-    token: &str,
+    token: &SecretString,
     db: &ClosableDb,
     stopped: &AtomicBool,
     ctx: &SyncContext,
@@ -723,7 +724,7 @@ mod tests {
     async fn facts_of(server: &MockServer, subject_type: SubjectType) -> ActivityFacts {
         let thread = thread_ref(subject_type, Some(7));
         mock_client(&server.uri())
-            .activity_batch(TOKEN, &[activity_item(&thread, 7)])
+            .activity_batch(&SecretString::from(TOKEN), &[activity_item(&thread, 7)])
             .await
             .unwrap()
             .pop()
@@ -744,7 +745,7 @@ mod tests {
         let db = shared_db(conn);
         let run = run_checks(
             &mock_client(&server.uri()),
-            TOKEN,
+            &SecretString::from(TOKEN),
             &db,
             &AtomicBool::new(false),
             &ctx(&["mock-org/frontend".to_owned()]),
@@ -1229,7 +1230,7 @@ mod tests {
             .unwrap();
         run_checks(
             &mock_client(&server.uri()),
-            TOKEN,
+            &SecretString::from(TOKEN),
             db,
             &AtomicBool::new(false),
             &ctx(&["mock-org/frontend".to_owned()]),
@@ -1430,7 +1431,7 @@ mod tests {
 
         let found = find_discussion_number(
             &mock_client(&server.uri()),
-            TOKEN,
+            &SecretString::from(TOKEN),
             "o",
             "r",
             "Roadmap",
@@ -1454,7 +1455,7 @@ mod tests {
 
         let found = find_discussion_number(
             &mock_client(&server.uri()),
-            TOKEN,
+            &SecretString::from(TOKEN),
             "o",
             "r",
             "Say \"hi\"",
@@ -1564,7 +1565,7 @@ mod tests {
 
         run_checks(
             &client,
-            TOKEN,
+            &SecretString::from(TOKEN),
             &db,
             &AtomicBool::new(false),
             &ctx(&[]),
@@ -1573,7 +1574,7 @@ mod tests {
         .await;
         run_checks(
             &client,
-            TOKEN,
+            &SecretString::from(TOKEN),
             &db,
             &AtomicBool::new(false),
             &ctx(&[]),
@@ -1601,7 +1602,7 @@ mod tests {
 
         run_checks(
             &client,
-            TOKEN,
+            &SecretString::from(TOKEN),
             &db,
             &AtomicBool::new(false),
             &ctx(&[]),
@@ -1611,7 +1612,7 @@ mod tests {
         assert_eq!(client.graphql_remaining(), Some(150));
         run_checks(
             &client,
-            TOKEN,
+            &SecretString::from(TOKEN),
             &db,
             &AtomicBool::new(false),
             &ctx(&[]),
@@ -1665,7 +1666,7 @@ mod tests {
 
             let run = run_checks(
                 &mock_client(&server.uri()),
-                TOKEN,
+                &SecretString::from(TOKEN),
                 &db,
                 &AtomicBool::new(false),
                 &ctx(&[]),
@@ -1706,7 +1707,7 @@ mod tests {
 
         let run = run_checks(
             &mock_client(&server.uri()),
-            TOKEN,
+            &SecretString::from(TOKEN),
             &db,
             &AtomicBool::new(false),
             &ctx(&[]),
@@ -1735,7 +1736,7 @@ mod tests {
 
         let run = run_checks(
             &mock_client(&server.uri()),
-            TOKEN,
+            &SecretString::from(TOKEN),
             &db,
             &AtomicBool::new(false),
             &ctx(&[]),
@@ -1782,7 +1783,7 @@ mod tests {
 
             let run = run_checks(
                 &mock_client(&server.uri()),
-                TOKEN,
+                &SecretString::from(TOKEN),
                 &db,
                 &AtomicBool::new(false),
                 &ctx(&[]),
@@ -1832,7 +1833,7 @@ mod tests {
 
         let run = run_checks(
             &mock_client(&server.uri()),
-            TOKEN,
+            &SecretString::from(TOKEN),
             &db,
             &AtomicBool::new(false),
             &ctx(&[]),
@@ -1877,7 +1878,7 @@ mod tests {
 
         let run = run_checks(
             &mock_client(&server.uri()),
-            TOKEN,
+            &SecretString::from(TOKEN),
             &db,
             &AtomicBool::new(false),
             &ctx(&[]),
@@ -2027,7 +2028,7 @@ mod tests {
     async fn run_with(server: &MockServer, db: &ClosableDb) -> CheckRun {
         run_checks(
             &mock_client(&server.uri()),
-            TOKEN,
+            &SecretString::from(TOKEN),
             db,
             &AtomicBool::new(false),
             &ctx(&[]),
@@ -2461,7 +2462,7 @@ mod tests {
 
         let run = run_checks(
             &mock_client(&server.uri()),
-            TOKEN,
+            &SecretString::from(TOKEN),
             &db,
             &AtomicBool::new(false),
             &ctx(&[]),
@@ -2491,7 +2492,7 @@ mod tests {
 
         let run = run_checks(
             &mock_client(&server.uri()),
-            TOKEN,
+            &SecretString::from(TOKEN),
             &db,
             &stopped,
             &ctx(&[]),

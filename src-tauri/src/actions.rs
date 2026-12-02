@@ -16,6 +16,7 @@ use std::time::Duration;
 use chrono::{DateTime, SecondsFormat, Utc};
 use reqwest::Method;
 use rusqlite::Connection;
+use secrecy::SecretString;
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{Notify, watch};
@@ -539,7 +540,7 @@ impl From<Halt> for Step {
 
 /// The token for the requests between two waits. A `401` refreshes it once, never once per entry.
 struct Token {
-    value: String,
+    value: SecretString,
     refreshed: bool,
 }
 
@@ -704,7 +705,7 @@ impl Worker {
         matches!(lock(&self.shared.status).state, SyncState::Offline)
     }
 
-    async fn token(&mut self) -> Result<String, AuthError> {
+    async fn token(&mut self) -> Result<SecretString, AuthError> {
         if let Some(token) = &self.token {
             return Ok(token.value.clone());
         }
@@ -1549,9 +1550,9 @@ mod tests {
                 .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
         };
         Credential::OAuth {
-            access_token: "gho_old".to_owned(),
+            access_token: "gho_old".into(),
             access_expires_at: Some(at(access_left_secs)),
-            refresh_token: Some("ghr_old".to_owned()),
+            refresh_token: Some("ghr_old".into()),
             refresh_expires_at: Some(at(15_897_600)),
         }
     }
@@ -1599,7 +1600,11 @@ mod tests {
             vec!["Bearer gho_old", "Bearer gho_new", "Bearer gho_new"]
         );
         assert_eq!(
-            h.credentials.get(ACCOUNT).unwrap().unwrap().access_token(),
+            h.credentials
+                .get(ACCOUNT)
+                .unwrap()
+                .unwrap()
+                .exposed_access_token(),
             "gho_new"
         );
     }

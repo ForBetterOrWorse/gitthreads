@@ -1,8 +1,11 @@
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::alerts;
+use secrecy::SecretString;
+
 use crate::auth::credentials::Credential;
 use crate::auth::session::{self, PreparedSignIn};
+use crate::auth::token::trimmed;
 use crate::dto::{LaunchState, Session, SessionStatus, SignInError, SignOutError, TokenCheck};
 use crate::state::AppState;
 use crate::storage::webview_store_id;
@@ -31,16 +34,24 @@ pub async fn get_session(app: AppHandle) -> Session {
 }
 
 #[tauri::command]
-pub async fn validate_token(app: AppHandle, token: String) -> Result<TokenCheck, SignInError> {
+pub async fn validate_token(
+    app: AppHandle,
+    token: SecretString,
+) -> Result<TokenCheck, SignInError> {
     let state = app.state::<AppState>();
     session::check_token(&state.session_context(), &token).await
 }
 
 #[tauri::command]
-pub async fn sign_in(app: AppHandle, token: String) -> Result<Session, SignInError> {
+pub async fn sign_in(app: AppHandle, token: SecretString) -> Result<Session, SignInError> {
     let state = app.state::<AppState>();
-    let prepared =
-        session::prepare_sign_in(&state.session_context(), Credential::pat(token.trim())).await?;
+    let prepared = session::prepare_sign_in(
+        &state.session_context(),
+        Credential::Pat {
+            token: trimmed(&token),
+        },
+    )
+    .await?;
     commit_sign_in(&app, prepared).await
 }
 

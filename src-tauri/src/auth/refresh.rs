@@ -19,6 +19,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use reqwest::Client;
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
+use secrecy::{ExposeSecret, SecretString};
 use tauri::async_runtime::RwLock;
 use tokio::sync::{Mutex, MutexGuard};
 
@@ -140,7 +141,7 @@ enum Need<'a> {
     /// The access token is inside the refresh window.
     Expiring,
     /// GitHub answered `401` to this access token.
-    Rejected(&'a str),
+    Rejected(&'a SecretString),
 }
 
 /// What one refresh request produced.
@@ -171,7 +172,7 @@ fn is_expiring(credential: &Credential, now: DateTime<Utc>) -> bool {
     }
 }
 
-fn refresh_token_of(credential: &Credential) -> Option<&str> {
+fn refresh_token_of(credential: &Credential) -> Option<&SecretString> {
     match credential {
         Credential::OAuth {
             refresh_token: Some(token),
@@ -183,14 +184,14 @@ fn refresh_token_of(credential: &Credential) -> Option<&str> {
 
 /// The access token to send. `Pat`, and `OAuth` with time left or without a refresh token, return
 /// the stored token. An `OAuth` token inside the refresh window is refreshed and saved first.
-pub async fn fresh_access_token(auth: &Auth) -> Result<String, AuthError> {
+pub async fn fresh_access_token(auth: &Auth) -> Result<SecretString, AuthError> {
     let (account_id, credential) = stored_or_invalidate(auth).await?;
     if !is_expiring(&credential, auth.now()) {
-        return Ok(credential.access_token().to_owned());
+        return Ok(credential.access_token().clone());
     }
     match refresh(auth, account_id, &Need::Expiring).await? {
         Some(token) => Ok(token),
-        None => Ok(auth.stored(account_id)?.access_token().to_owned()),
+        None => Ok(auth.stored(account_id)?.access_token().clone()),
     }
 }
 
@@ -200,8 +201,8 @@ pub async fn fresh_access_token(auth: &Auth) -> Result<String, AuthError> {
 /// `401` handling. Callers retry at most once per unit of work.
 pub async fn refresh_after_unauthorized(
     auth: &Auth,
-    rejected: &str,
-) -> Result<Option<String>, AuthError> {
+    rejected: &SecretString,
+) -> Result<Option<SecretString>, AuthError> {
     let (account_id, credential) = stored_or_invalidate(auth).await?;
     if refresh_token_of(&credential).is_none() {
         invalidate_rejected_token(auth, rejected).await;
@@ -212,8 +213,11 @@ pub async fn refresh_after_unauthorized(
 
 /// Called when GitHub answers `401` to `rejected` and no refresh can help: there is nothing to
 /// refresh, or the token a refresh just produced was refused too.
-pub async fn invalidate_rejected_token(auth: &Auth, rejected: &str) {
-    invalidate_session(auth, |credential| credential.access_token() == rejected).await;
+pub async fn invalidate_rejected_token(auth: &Auth, rejected: &SecretString) {
+    invalidate_session(auth, |credential| {
+        credential.access_token().expose_secret() == rejected.expose_secret()
+    })
+    .await;
 }
 
 /// The single-flight refresh. Returns the token to use, or `None` when the re-read credential has
@@ -222,7 +226,7 @@ async fn refresh(
     auth: &Auth,
     account_id: i64,
     need: &Need<'_>,
-) -> Result<Option<String>, AuthError> {
+) -> Result<Option<SecretString>, AuthError> {
     if !auth.session_accepts_refresh().await {
         return Err(AuthError::Rejected);
     }
@@ -234,12 +238,14 @@ async fn refresh(
     };
     let still_needed = match need {
         Need::Expiring => is_expiring(&credential, auth.now()),
-        Need::Rejected(rejected) => credential.access_token() == *rejected,
+        Need::Rejected(rejected) => {
+            credential.access_token().expose_secret() == rejected.expose_secret()
+        }
     };
     if !still_needed {
-        return Ok(Some(credential.access_token().to_owned()));
+        return Ok(Some(credential.access_token().clone()));
     }
-    let refresh_token = refresh_token.to_owned();
+    let refresh_token = refresh_token.clone();
     let refresh_expired = matches!(
         &credential,
         Credential::OAuth { refresh_expires_at, .. }
@@ -254,15 +260,16 @@ async fn refresh(
         Outcome::Token(fresh) => {
             // Saved before use: a token that is not stored would be lost with the old pair dead.
             auth.credentials.set(account_id, &fresh)?;
-            return Ok(Some(fresh.access_token().to_owned()));
+            return Ok(Some(fresh.access_token().clone()));
         }
         Outcome::Network => Err(AuthError::Network),
         Outcome::Rejected => Err(AuthError::Rejected),
     };
     drop(guard);
-    if result == Err(AuthError::Rejected) {
+    if matches!(result, Err(AuthError::Rejected)) {
         invalidate_session(auth, |credential| {
-            refresh_token_of(credential) == Some(refresh_token.as_str())
+            refresh_token_of(credential)
+                .is_some_and(|stored| stored.expose_secret() == refresh_token.expose_secret())
         })
         .await;
     }
@@ -271,12 +278,12 @@ async fn refresh(
 
 /// `POST {oauth_url}/login/oauth/access_token` with `grant_type=refresh_token`. A device-flow app
 /// needs no client secret.
-async fn request_refresh(auth: &Auth, refresh_token: &str) -> Outcome {
+async fn request_refresh(auth: &Auth, refresh_token: &SecretString) -> Outcome {
     let body = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs([
             ("client_id", auth.client_id.as_str()),
             ("grant_type", REFRESH_GRANT_TYPE),
-            ("refresh_token", refresh_token),
+            ("refresh_token", refresh_token.expose_secret()),
         ])
         .finish();
     let sent = auth
@@ -320,8 +327,9 @@ async fn request_refresh(auth: &Auth, refresh_token: &str) -> Outcome {
 
 /// Mock mode never stores a real-shaped token, whatever the server sends.
 fn has_mock_unsafe_token(credential: &Credential) -> bool {
-    has_real_token_shape(credential.access_token())
-        || refresh_token_of(credential).is_some_and(has_real_token_shape)
+    has_real_token_shape(credential.access_token().expose_secret())
+        || refresh_token_of(credential)
+            .is_some_and(|token| has_real_token_shape(token.expose_secret()))
 }
 
 /// Shows the sign-in screen with the inbox kept, as the poller does on a `401`. Skipped when a new
@@ -342,7 +350,7 @@ async fn invalidate_lost_credential(auth: &Auth) {
 async fn stored_or_invalidate(auth: &Auth) -> Result<(i64, Credential), AuthError> {
     let account_id = auth.session_account_id().await?;
     let stored = auth.stored(account_id);
-    if stored == Err(AuthError::SignedOut) {
+    if matches!(stored, Err(AuthError::SignedOut)) {
         invalidate_lost_credential(auth).await;
     }
     Ok((account_id, stored?))
@@ -413,9 +421,9 @@ pub mod test_support {
                 .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
         };
         Credential::OAuth {
-            access_token: "gho_old".to_owned(),
+            access_token: "gho_old".into(),
             access_expires_at: Some(at(access_left_secs)),
-            refresh_token: Some("ghr_old".to_owned()),
+            refresh_token: Some("ghr_old".into()),
             refresh_expires_at: Some(at(15_897_600)),
         }
     }
@@ -453,6 +461,55 @@ mod tests {
     use crate::auth::credentials::FileStore;
     use crate::github::test_support::mock_config;
 
+    /// `Credential` has no `PartialEq`; a test compares its parts.
+    #[derive(Debug, PartialEq)]
+    struct Parts {
+        access: String,
+        access_expires_at: Option<String>,
+        refresh: Option<String>,
+        refresh_expires_at: Option<String>,
+    }
+
+    fn parts(credential: &Credential) -> Parts {
+        match credential {
+            Credential::Pat { token } => Parts {
+                access: token.expose_secret().to_owned(),
+                access_expires_at: None,
+                refresh: None,
+                refresh_expires_at: None,
+            },
+            Credential::OAuth {
+                access_token,
+                access_expires_at,
+                refresh_token,
+                refresh_expires_at,
+            } => Parts {
+                access: access_token.expose_secret().to_owned(),
+                access_expires_at: access_expires_at.clone(),
+                refresh: refresh_token
+                    .as_ref()
+                    .map(|token| token.expose_secret().to_owned()),
+                refresh_expires_at: refresh_expires_at.clone(),
+            },
+        }
+    }
+
+    fn stored(
+        result: Result<Option<Credential>, CredentialError>,
+    ) -> Result<Option<Parts>, CredentialError> {
+        result.map(|credential| credential.as_ref().map(parts))
+    }
+
+    fn tok(result: Result<SecretString, AuthError>) -> Result<String, AuthError> {
+        result.map(|token| token.expose_secret().to_owned())
+    }
+
+    fn tok_opt(
+        result: Result<Option<SecretString>, AuthError>,
+    ) -> Result<Option<String>, AuthError> {
+        result.map(|token| token.map(|token| token.expose_secret().to_owned()))
+    }
+
     fn now() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 11, 17, 12, 0, 0).unwrap()
     }
@@ -463,18 +520,18 @@ mod tests {
 
     fn oauth(access_left_secs: i64) -> Credential {
         Credential::OAuth {
-            access_token: "gho_old".to_owned(),
+            access_token: "gho_old".into(),
             access_expires_at: Some(at(access_left_secs)),
-            refresh_token: Some("ghr_old".to_owned()),
+            refresh_token: Some("ghr_old".into()),
             refresh_expires_at: Some(at(15_897_600)),
         }
     }
 
     fn rotated() -> Credential {
         Credential::OAuth {
-            access_token: "gho_new".to_owned(),
+            access_token: "gho_new".into(),
             access_expires_at: Some(at(28_800)),
-            refresh_token: Some("ghr_new".to_owned()),
+            refresh_token: Some("ghr_new".into()),
             refresh_expires_at: Some(at(15_897_600)),
         }
     }
@@ -563,12 +620,15 @@ mod tests {
         let h = Harness::new(oauth(REFRESH_WINDOW_SECS + 1)).await;
         h.mount(token_reply()).await;
 
-        assert_eq!(fresh_access_token(&h.auth).await.unwrap(), "gho_old");
+        assert_eq!(
+            fresh_access_token(&h.auth).await.unwrap().expose_secret(),
+            "gho_old"
+        );
 
         assert_eq!(h.refresh_requests().await, 0);
         assert_eq!(
-            h.store.get(ACCOUNT_ID),
-            Ok(Some(oauth(REFRESH_WINDOW_SECS + 1)))
+            stored(h.store.get(ACCOUNT_ID)),
+            Ok(Some(parts(&oauth(REFRESH_WINDOW_SECS + 1))))
         );
     }
 
@@ -591,12 +651,16 @@ mod tests {
                 .await;
 
             assert_eq!(
-                fresh_access_token(&h.auth).await.unwrap(),
+                fresh_access_token(&h.auth).await.unwrap().expose_secret(),
                 "gho_new",
                 "case {name}"
             );
 
-            assert_eq!(h.store.get(ACCOUNT_ID), Ok(Some(rotated())), "case {name}");
+            assert_eq!(
+                stored(h.store.get(ACCOUNT_ID)),
+                Ok(Some(parts(&rotated()))),
+                "case {name}"
+            );
             let requests = h.server.received_requests().await.unwrap();
             assert!(
                 requests[0].headers.get("authorization").is_none(),
@@ -627,10 +691,10 @@ mod tests {
         });
         let (first, second) = (first.await.unwrap(), second.await.unwrap());
 
-        assert_eq!(first, Ok("gho_new".to_owned()));
-        assert_eq!(second, Ok("gho_new".to_owned()));
+        assert_eq!(tok(first), Ok("gho_new".to_owned()));
+        assert_eq!(tok(second), Ok("gho_new".to_owned()));
         assert_eq!(h.refresh_requests().await, 1);
-        assert_eq!(h.store.get(ACCOUNT_ID), Ok(Some(rotated())));
+        assert_eq!(stored(h.store.get(ACCOUNT_ID)), Ok(Some(parts(&rotated()))));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -646,11 +710,13 @@ mod tests {
         let calls: Vec<_> = (0..2)
             .map(|_| {
                 let auth = Arc::clone(&h.auth);
-                tokio::spawn(async move { refresh_after_unauthorized(&auth, "gho_old").await })
+                tokio::spawn(async move {
+                    refresh_after_unauthorized(&auth, &SecretString::from("gho_old")).await
+                })
             })
             .collect();
         for call in calls {
-            assert_eq!(call.await.unwrap(), Ok(Some("gho_new".to_owned())));
+            assert_eq!(tok_opt(call.await.unwrap()), Ok(Some("gho_new".to_owned())));
         }
 
         assert_eq!(h.refresh_requests().await, 1);
@@ -673,11 +739,11 @@ mod tests {
         assert_eq!(notified.len(), 1);
         assert_eq!(notified[0].status, SessionStatus::TokenInvalid);
         assert_eq!(notified[0].account, signed_in_session().account);
-        assert_eq!(h.store.get(ACCOUNT_ID), Ok(Some(oauth(60))));
+        assert_eq!(stored(h.store.get(ACCOUNT_ID)), Ok(Some(parts(&oauth(60)))));
 
         let again = fresh_access_token(&h.auth).await;
 
-        assert_eq!(again, Err(AuthError::Rejected));
+        assert_eq!(tok(again), Err(AuthError::Rejected));
         assert_eq!(h.refresh_requests().await, 1);
     }
 
@@ -697,15 +763,18 @@ mod tests {
     #[tokio::test]
     async fn should_reject_an_expired_refresh_token_without_a_request() {
         let h = Harness::new(Credential::OAuth {
-            access_token: "gho_old".to_owned(),
+            access_token: "gho_old".into(),
             access_expires_at: Some(at(60)),
-            refresh_token: Some("ghr_old".to_owned()),
+            refresh_token: Some("ghr_old".into()),
             refresh_expires_at: Some(at(-1)),
         })
         .await;
         h.mount(token_reply()).await;
 
-        assert_eq!(fresh_access_token(&h.auth).await, Err(AuthError::Rejected));
+        assert_eq!(
+            tok(fresh_access_token(&h.auth).await),
+            Err(AuthError::Rejected)
+        );
         assert_eq!(h.refresh_requests().await, 0);
         assert_eq!(h.status().await, SessionStatus::TokenInvalid);
     }
@@ -720,9 +789,12 @@ mod tests {
             let h = Harness::new(oauth(60)).await;
             h.mount(response).await;
 
-            assert_eq!(fresh_access_token(&h.auth).await, Err(AuthError::Network));
+            assert_eq!(
+                tok(fresh_access_token(&h.auth).await),
+                Err(AuthError::Network)
+            );
             assert_eq!(h.status().await, SessionStatus::SignedIn);
-            assert_eq!(h.store.get(ACCOUNT_ID), Ok(Some(oauth(60))));
+            assert_eq!(stored(h.store.get(ACCOUNT_ID)), Ok(Some(parts(&oauth(60)))));
         }
     }
 
@@ -733,7 +805,10 @@ mod tests {
         store.set(ACCOUNT_ID, &oauth(60)).unwrap();
         let auth = test_support::auth(store).with_clock(Arc::new(now));
 
-        assert_eq!(fresh_access_token(&auth).await, Err(AuthError::Network));
+        assert_eq!(
+            tok(fresh_access_token(&auth).await),
+            Err(AuthError::Network)
+        );
     }
 
     #[tokio::test]
@@ -749,14 +824,14 @@ mod tests {
 
         let result = fresh_access_token(&auth).await;
 
-        assert_eq!(result, Err(AuthError::Storage(CredentialError::Write)));
+        assert_eq!(tok(result), Err(AuthError::Storage(CredentialError::Write)));
     }
 
     #[tokio::test]
     async fn should_never_refresh_a_credential_without_a_refresh_token_and_set_token_invalid_after_a_401()
      {
         let oauth_without_refresh_token = Credential::OAuth {
-            access_token: "gho_mock".to_owned(),
+            access_token: "gho_mock".into(),
             access_expires_at: None,
             refresh_token: None,
             refresh_expires_at: None,
@@ -773,12 +848,12 @@ mod tests {
             h.mount(token_reply()).await;
 
             assert_eq!(
-                fresh_access_token(&h.auth).await.unwrap(),
+                fresh_access_token(&h.auth).await.unwrap().expose_secret(),
                 token,
                 "case {name}"
             );
             assert_eq!(
-                refresh_after_unauthorized(&h.auth, token).await,
+                tok_opt(refresh_after_unauthorized(&h.auth, &SecretString::from(token)).await),
                 Ok(None),
                 "case {name}"
             );
@@ -791,7 +866,11 @@ mod tests {
                 SessionStatus::TokenInvalid,
                 "case {name}"
             );
-            assert_eq!(h.store.get(ACCOUNT_ID), Ok(Some(credential)), "case {name}");
+            assert_eq!(
+                stored(h.store.get(ACCOUNT_ID)),
+                Ok(Some(parts(&credential))),
+                "case {name}"
+            );
         }
     }
 
@@ -800,7 +879,7 @@ mod tests {
         let h = Harness::new(Credential::pat("ghp_mock_new")).await;
 
         assert_eq!(
-            refresh_after_unauthorized(&h.auth, "ghp_mock").await,
+            tok_opt(refresh_after_unauthorized(&h.auth, &SecretString::from("ghp_mock")).await),
             Ok(None)
         );
         assert_eq!(h.status().await, SessionStatus::SignedIn);
@@ -811,7 +890,7 @@ mod tests {
     async fn should_set_token_invalid_when_a_freshly_refreshed_token_is_refused() {
         let h = Harness::new(rotated()).await;
 
-        invalidate_rejected_token(&h.auth, "gho_new").await;
+        invalidate_rejected_token(&h.auth, &SecretString::from("gho_new")).await;
 
         assert_eq!(h.status().await, SessionStatus::TokenInvalid);
         assert_eq!(h.notified.lock().unwrap().len(), 1);
@@ -823,10 +902,10 @@ mod tests {
         h.mount(token_reply()).await;
 
         assert_eq!(
-            refresh_after_unauthorized(&h.auth, "gho_old").await,
+            tok_opt(refresh_after_unauthorized(&h.auth, &SecretString::from("gho_old")).await),
             Ok(Some("gho_new".to_owned()))
         );
-        assert_eq!(h.store.get(ACCOUNT_ID), Ok(Some(rotated())));
+        assert_eq!(stored(h.store.get(ACCOUNT_ID)), Ok(Some(parts(&rotated()))));
     }
 
     #[tokio::test]
@@ -835,7 +914,7 @@ mod tests {
         h.mount(token_reply()).await;
 
         assert_eq!(
-            refresh_after_unauthorized(&h.auth, "gho_old").await,
+            tok_opt(refresh_after_unauthorized(&h.auth, &SecretString::from("gho_old")).await),
             Ok(Some("gho_new".to_owned()))
         );
         assert_eq!(h.refresh_requests().await, 0);
@@ -846,7 +925,10 @@ mod tests {
         let h = Harness::new(oauth(60)).await;
         h.store.delete(ACCOUNT_ID).unwrap();
 
-        assert_eq!(fresh_access_token(&h.auth).await, Err(AuthError::SignedOut));
+        assert_eq!(
+            tok(fresh_access_token(&h.auth).await),
+            Err(AuthError::SignedOut)
+        );
         assert_eq!(h.status().await, SessionStatus::TokenInvalid);
         let notified = h.notified.lock().unwrap().clone();
         assert_eq!(notified.len(), 1);
@@ -859,7 +941,10 @@ mod tests {
         h.store.delete(ACCOUNT_ID).unwrap();
         h.session.write().await.status = SessionStatus::SignedOut;
 
-        assert_eq!(fresh_access_token(&h.auth).await, Err(AuthError::SignedOut));
+        assert_eq!(
+            tok(fresh_access_token(&h.auth).await),
+            Err(AuthError::SignedOut)
+        );
         assert_eq!(h.status().await, SessionStatus::SignedOut);
         assert!(h.notified.lock().unwrap().is_empty());
     }
@@ -874,8 +959,11 @@ mod tests {
         })))
         .await;
 
-        assert_eq!(fresh_access_token(&h.auth).await, Err(AuthError::Rejected));
-        assert_eq!(h.store.get(ACCOUNT_ID), Ok(Some(oauth(60))));
+        assert_eq!(
+            tok(fresh_access_token(&h.auth).await),
+            Err(AuthError::Rejected)
+        );
+        assert_eq!(stored(h.store.get(ACCOUNT_ID)), Ok(Some(parts(&oauth(60)))));
     }
 
     #[tokio::test]
@@ -888,7 +976,7 @@ mod tests {
             .set(ACCOUNT_ID, &Credential::pat("ghp_mock"))
             .unwrap();
         invalidate_session(&h.auth, |credential| {
-            refresh_token_of(credential) == Some("ghr_old")
+            refresh_token_of(credential).map(|token| token.expose_secret()) == Some("ghr_old")
         })
         .await;
 

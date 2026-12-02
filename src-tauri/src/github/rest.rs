@@ -1,6 +1,7 @@
 use chrono::Utc;
 use reqwest::header::{ACCEPT, HeaderMap, IF_NONE_MATCH};
 use reqwest::{Method, StatusCode};
+use secrecy::SecretString;
 use serde::de::DeserializeOwned;
 
 use super::limits::{RequestError, classify};
@@ -34,7 +35,7 @@ impl GitHubClient {
     pub async fn rest_get(
         &self,
         path: &str,
-        token: &str,
+        token: &SecretString,
         if_none_match: Option<&str>,
     ) -> Result<RestResponse, RequestError> {
         let extras = Extras {
@@ -47,7 +48,7 @@ impl GitHubClient {
     pub async fn rest_get_accept(
         &self,
         path: &str,
-        token: &str,
+        token: &SecretString,
         accept: &str,
     ) -> Result<RestResponse, RequestError> {
         let extras = Extras {
@@ -61,7 +62,7 @@ impl GitHubClient {
         &self,
         method: Method,
         path: &str,
-        token: &str,
+        token: &SecretString,
         body: Option<serde_json::Value>,
     ) -> Result<RestResponse, RequestError> {
         let extras = Extras {
@@ -75,7 +76,7 @@ impl GitHubClient {
         &self,
         method: Method,
         path: &str,
-        token: &str,
+        token: &SecretString,
         extras: Extras<'_>,
     ) -> Result<RestResponse, RequestError> {
         let url = self.resolve(path)?;
@@ -136,7 +137,11 @@ mod tests {
             .await;
         let client = mock_client(&server.uri());
         let response = client
-            .rest_get("/notifications", TOKEN, Some("\"abc\""))
+            .rest_get(
+                "/notifications",
+                &SecretString::from(TOKEN),
+                Some("\"abc\""),
+            )
             .await
             .unwrap();
         assert_eq!(response.status, 304);
@@ -155,7 +160,11 @@ mod tests {
             .await;
         let client = mock_client(&server.uri());
         client
-            .rest_get("/notifications", TOKEN, Some("\"3f2a9c\""))
+            .rest_get(
+                "/notifications",
+                &SecretString::from(TOKEN),
+                Some("\"3f2a9c\""),
+            )
             .await
             .unwrap();
     }
@@ -174,7 +183,10 @@ mod tests {
             .mount(&server)
             .await;
         let client = mock_client(&server.uri());
-        let response = client.rest_get("/user", TOKEN, None).await.unwrap();
+        let response = client
+            .rest_get("/user", &SecretString::from(TOKEN), None)
+            .await
+            .unwrap();
         let body: serde_json::Value = response.json().unwrap();
         assert_eq!(body["login"], "mockuser");
     }
@@ -194,7 +206,7 @@ mod tests {
         client
             .rest_get_accept(
                 "/repos/o/r/releases/1",
-                TOKEN,
+                &SecretString::from(TOKEN),
                 "application/vnd.github.html+json",
             )
             .await
@@ -217,7 +229,7 @@ mod tests {
             .rest_send(
                 Method::PATCH,
                 "/notifications/threads/1",
-                TOKEN,
+                &SecretString::from(TOKEN),
                 Some(json!({"read": true})),
             )
             .await
@@ -316,11 +328,17 @@ mod tests {
             .await;
         let client = mock_client(&server.uri());
         assert_eq!(
-            client.rest_get("/missing", TOKEN, None).await.unwrap_err(),
+            client
+                .rest_get("/missing", &SecretString::from(TOKEN), None)
+                .await
+                .unwrap_err(),
             RequestError::NotFound
         );
         assert!(matches!(
-            client.rest_get("/broken", TOKEN, None).await.unwrap_err(),
+            client
+                .rest_get("/broken", &SecretString::from(TOKEN), None)
+                .await
+                .unwrap_err(),
             RequestError::Http { status: 502, .. }
         ));
     }
@@ -334,7 +352,10 @@ mod tests {
             .port();
         let client = mock_client(&format!("http://127.0.0.1:{port}"));
         assert_eq!(
-            client.rest_get("/user", TOKEN, None).await.unwrap_err(),
+            client
+                .rest_get("/user", &SecretString::from(TOKEN), None)
+                .await
+                .unwrap_err(),
             RequestError::Offline
         );
     }
@@ -356,7 +377,10 @@ mod tests {
             .mount(&origin)
             .await;
         let client = mock_client(&origin.uri());
-        let error = client.rest_get("/user", TOKEN, None).await.unwrap_err();
+        let error = client
+            .rest_get("/user", &SecretString::from(TOKEN), None)
+            .await
+            .unwrap_err();
         assert!(matches!(error, RequestError::Http { status: 302, .. }));
         assert!(other.received_requests().await.unwrap().is_empty());
     }
@@ -377,7 +401,10 @@ mod tests {
             .mount(&server)
             .await;
         let client = mock_client(&server.uri());
-        let response = client.rest_get("/old", TOKEN, None).await.unwrap();
+        let response = client
+            .rest_get("/old", &SecretString::from(TOKEN), None)
+            .await
+            .unwrap();
         assert_eq!(response.status, 200);
     }
 
@@ -392,14 +419,18 @@ mod tests {
             .await;
         let client = mock_client(&server.uri());
         client
-            .rest_get("https://api.github.com/repos/o/r/pulls/1", TOKEN, None)
+            .rest_get(
+                "https://api.github.com/repos/o/r/pulls/1",
+                &SecretString::from(TOKEN),
+                None,
+            )
             .await
             .unwrap();
     }
 
     async fn client_get(server: &MockServer) -> Result<RestResponse, RequestError> {
         mock_client(&server.uri())
-            .rest_get("/notifications", TOKEN, None)
+            .rest_get("/notifications", &SecretString::from(TOKEN), None)
             .await
     }
 }

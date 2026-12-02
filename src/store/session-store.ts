@@ -5,7 +5,7 @@ import type { SignOutError } from '../ipc/bindings/SignOutError';
 import type { TokenCheck } from '../ipc/bindings/TokenCheck';
 import { eraseAccountData, getSession, isSignOutError, signIn, signOut, validateToken } from '../ipc/commands';
 import { onSessionChanged } from '../ipc/events';
-import { NO_EXPIRY_DISMISSED_KEY } from './storage-keys';
+import { restoreNoExpiryDismissal, takeNoExpiryDismissal } from './storage-keys';
 
 type SessionState = {
   session: Session | null;
@@ -26,28 +26,6 @@ type SessionState = {
   eraseAccountData: () => Promise<void>;
   subscribe: () => Promise<UnlistenFn>;
 };
-
-/** Removes the dismissal and returns its value, or `null` when it was not set or storage is unavailable. */
-function takeNoExpiryDismissal(): string | null {
-  try {
-    const value = localStorage.getItem(NO_EXPIRY_DISMISSED_KEY);
-    localStorage.removeItem(NO_EXPIRY_DISMISSED_KEY);
-    return value;
-  } catch {
-    return null;
-  }
-}
-
-function restoreNoExpiryDismissal(value: string | null): void {
-  if (value === null) {
-    return;
-  }
-  try {
-    localStorage.setItem(NO_EXPIRY_DISMISSED_KEY, value);
-  } catch {
-    // Storage is unavailable, so the banner shows again.
-  }
-}
 
 export const useSessionStore = create<SessionState>()((set) => ({
   session: null,

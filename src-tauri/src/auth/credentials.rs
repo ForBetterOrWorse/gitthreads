@@ -2,6 +2,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 
 use crate::dto::AuthMethod;
@@ -28,13 +29,31 @@ pub enum CredentialError {
 
 /// What the store holds. Timestamps are RFC 3339 strings, the same form as the account's token expiry.
 /// Expiry fields and `refresh_token` are `None` when the sign-in has no expiry to track.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Token fields are `SecretString`, which has no `Serialize`, so a credential cannot reach the
+/// webview through a command, an event, or a binding. Storage goes through `StoredCredential`.
+#[derive(Clone)]
+pub enum Credential {
+    Pat {
+        token: SecretString,
+    },
+    OAuth {
+        access_token: SecretString,
+        access_expires_at: Option<String>,
+        refresh_token: Option<SecretString>,
+        refresh_expires_at: Option<String>,
+    },
+}
+
+/// The stored JSON form of a `Credential`. Private: it is the only place a token is a plain `String`
+/// that can be serialized.
+#[derive(Serialize, Deserialize)]
 #[serde(
     tag = "method",
     rename_all = "lowercase",
     rename_all_fields = "camelCase"
 )]
-pub enum Credential {
+enum StoredCredential {
     Pat {
         token: String,
     },
@@ -44,6 +63,50 @@ pub enum Credential {
         refresh_token: Option<String>,
         refresh_expires_at: Option<String>,
     },
+}
+
+impl From<&Credential> for StoredCredential {
+    fn from(credential: &Credential) -> Self {
+        match credential {
+            Credential::Pat { token } => Self::Pat {
+                token: token.expose_secret().to_owned(),
+            },
+            Credential::OAuth {
+                access_token,
+                access_expires_at,
+                refresh_token,
+                refresh_expires_at,
+            } => Self::OAuth {
+                access_token: access_token.expose_secret().to_owned(),
+                access_expires_at: access_expires_at.clone(),
+                refresh_token: refresh_token
+                    .as_ref()
+                    .map(|token| token.expose_secret().to_owned()),
+                refresh_expires_at: refresh_expires_at.clone(),
+            },
+        }
+    }
+}
+
+impl From<StoredCredential> for Credential {
+    fn from(stored: StoredCredential) -> Self {
+        match stored {
+            StoredCredential::Pat { token } => Self::Pat {
+                token: token.into(),
+            },
+            StoredCredential::OAuth {
+                access_token,
+                access_expires_at,
+                refresh_token,
+                refresh_expires_at,
+            } => Self::OAuth {
+                access_token: access_token.into(),
+                access_expires_at,
+                refresh_token: refresh_token.map(SecretString::from),
+                refresh_expires_at,
+            },
+        }
+    }
 }
 
 /// Prints the variant only, so a credential never reaches a log or an error through `{:?}`.
@@ -59,15 +122,32 @@ impl std::fmt::Debug for Credential {
 impl Credential {
     pub fn pat(token: &str) -> Self {
         Self::Pat {
-            token: token.to_owned(),
+            token: token.into(),
         }
     }
 
     /// The token to send in `Authorization`.
-    pub fn access_token(&self) -> &str {
+    pub fn access_token(&self) -> &SecretString {
         match self {
             Self::Pat { token } => token,
             Self::OAuth { access_token, .. } => access_token,
+        }
+    }
+
+    /// The access token's text, for tests that assert on it.
+    #[cfg(test)]
+    pub fn exposed_access_token(&self) -> &str {
+        self.access_token().expose_secret()
+    }
+
+    /// The refresh token's text, for tests that assert on it.
+    #[cfg(test)]
+    pub fn exposed_refresh_token(&self) -> Option<&str> {
+        match self {
+            Self::Pat { .. } => None,
+            Self::OAuth { refresh_token, .. } => {
+                refresh_token.as_ref().map(ExposeSecret::expose_secret)
+            }
         }
     }
 
@@ -79,12 +159,14 @@ impl Credential {
     }
 
     fn encode(&self) -> String {
-        serde_json::to_string(self).unwrap_or_default()
+        serde_json::to_string(&StoredCredential::from(self)).unwrap_or_default()
     }
 
     /// A value that is not a serialized credential is a bare token from an install that predates sign-in methods.
     fn decode(value: &str) -> Self {
-        serde_json::from_str(value).unwrap_or_else(|_| Self::pat(value))
+        serde_json::from_str::<StoredCredential>(value)
+            .map(Self::from)
+            .unwrap_or_else(|_| Self::pat(value))
     }
 }
 
@@ -209,17 +291,30 @@ mod tests {
 
     const ID: i64 = 42;
 
+    /// `Credential` has no `PartialEq`; its stored JSON is what a store must round-trip.
+    fn encoded(
+        result: Result<Option<Credential>, CredentialError>,
+    ) -> Result<Option<String>, CredentialError> {
+        result.map(|credential| credential.map(|credential| credential.encode()))
+    }
+
     #[test]
     fn should_round_trip_a_token_through_the_file_store() {
         let dir = tempfile::tempdir().unwrap();
         let store = FileStore::in_dir(dir.path());
-        assert_eq!(store.get(ID), Ok(None));
+        assert_eq!(encoded(store.get(ID)), Ok(None));
         store.set(ID, &Credential::pat("ghp_mock")).unwrap();
-        assert_eq!(store.get(ID), Ok(Some(Credential::pat("ghp_mock"))));
+        assert_eq!(
+            encoded(store.get(ID)),
+            Ok(Some(Credential::pat("ghp_mock").encode()))
+        );
         store.set(ID, &Credential::pat("ghp_expiring")).unwrap();
-        assert_eq!(store.get(ID), Ok(Some(Credential::pat("ghp_expiring"))));
+        assert_eq!(
+            encoded(store.get(ID)),
+            Ok(Some(Credential::pat("ghp_expiring").encode()))
+        );
         store.delete(ID).unwrap();
-        assert_eq!(store.get(ID), Ok(None));
+        assert_eq!(encoded(store.get(ID)), Ok(None));
         assert!(!store.path(ID).exists());
     }
 
@@ -229,12 +324,21 @@ mod tests {
         let store = FileStore::in_dir(dir.path());
         store.set(42, &Credential::pat("ghp_mock")).unwrap();
         store.set(99, &Credential::pat("ghp_other")).unwrap();
-        assert_eq!(store.get(42), Ok(Some(Credential::pat("ghp_mock"))));
-        assert_eq!(store.get(99), Ok(Some(Credential::pat("ghp_other"))));
+        assert_eq!(
+            encoded(store.get(42)),
+            Ok(Some(Credential::pat("ghp_mock").encode()))
+        );
+        assert_eq!(
+            encoded(store.get(99)),
+            Ok(Some(Credential::pat("ghp_other").encode()))
+        );
         assert_eq!(store.path(42), dir.path().join("mock-token-42"));
         store.delete(42).unwrap();
-        assert_eq!(store.get(42), Ok(None));
-        assert_eq!(store.get(99), Ok(Some(Credential::pat("ghp_other"))));
+        assert_eq!(encoded(store.get(42)), Ok(None));
+        assert_eq!(
+            encoded(store.get(99)),
+            Ok(Some(Credential::pat("ghp_other").encode()))
+        );
     }
 
     #[test]
@@ -255,7 +359,10 @@ mod tests {
         let store = FileStore::in_dir(dir.path());
         fs::write(store.path(ID), "old").unwrap();
         store.set(ID, &Credential::pat("ghp_mock")).unwrap();
-        assert_eq!(store.get(ID), Ok(Some(Credential::pat("ghp_mock"))));
+        assert_eq!(
+            encoded(store.get(ID)),
+            Ok(Some(Credential::pat("ghp_mock").encode()))
+        );
     }
 
     #[cfg(unix)]
@@ -282,9 +389,9 @@ mod tests {
 
     fn oauth(refresh: bool) -> Credential {
         Credential::OAuth {
-            access_token: "gho_mock".to_owned(),
+            access_token: "gho_mock".into(),
             access_expires_at: refresh.then(|| "2026-11-17T14:00:00Z".to_owned()),
-            refresh_token: refresh.then(|| "ghr_mock".to_owned()),
+            refresh_token: refresh.then(|| "ghr_mock".into()),
             refresh_expires_at: refresh.then(|| "2027-05-17T06:00:00Z".to_owned()),
         }
     }
@@ -294,9 +401,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = FileStore::in_dir(dir.path());
         fs::write(store.path(ID), "ghp_mock\n").unwrap();
-        assert_eq!(store.get(ID), Ok(Some(Credential::pat("ghp_mock"))));
+        assert_eq!(
+            encoded(store.get(ID)),
+            Ok(Some(Credential::pat("ghp_mock").encode()))
+        );
         fs::write(store.path(ID), "12345").unwrap();
-        assert_eq!(store.get(ID), Ok(Some(Credential::pat("12345"))));
+        assert_eq!(
+            encoded(store.get(ID)),
+            Ok(Some(Credential::pat("12345").encode()))
+        );
     }
 
     #[test]
@@ -305,18 +418,19 @@ mod tests {
         let store = FileStore::in_dir(dir.path());
         for credential in [Credential::pat("ghp_mock"), oauth(true), oauth(false)] {
             store.set(ID, &credential).unwrap();
-            assert_eq!(store.get(ID), Ok(Some(credential)));
+            assert_eq!(encoded(store.get(ID)), Ok(Some(credential.encode())));
         }
     }
 
     #[test]
     fn should_serialize_with_a_method_tag_and_camel_case_fields() {
         assert_eq!(
-            serde_json::to_value(Credential::pat("ghp_mock")).unwrap(),
+            serde_json::from_str::<serde_json::Value>(&Credential::pat("ghp_mock").encode())
+                .unwrap(),
             serde_json::json!({"method": "pat", "token": "ghp_mock"})
         );
         assert_eq!(
-            serde_json::to_value(oauth(true)).unwrap(),
+            serde_json::from_str::<serde_json::Value>(&oauth(true).encode()).unwrap(),
             serde_json::json!({
                 "method": "oauth",
                 "accessToken": "gho_mock",

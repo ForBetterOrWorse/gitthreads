@@ -2,6 +2,7 @@
 //! the cache) and the mutation runs only when every safety rule holds. Success clears `branch`
 //! in the cached conversation.
 
+use secrecy::SecretString;
 use serde_json::{Value, json};
 
 use super::fetch::{FetchEnv, PullRequestData, auth_error, lookup, with_fresh_token};
@@ -145,7 +146,7 @@ async fn delete_with_token(
     thread: &FetchThread,
     number: i64,
     mut url: String,
-    token: &str,
+    token: &SecretString,
 ) -> Result<(), DeleteBranchError> {
     let data: PullRequestData = env
         .github

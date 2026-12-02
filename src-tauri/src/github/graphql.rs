@@ -1,6 +1,7 @@
 use std::sync::Mutex;
 
 use chrono::{DateTime, Duration, Utc};
+use secrecy::SecretString;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -303,7 +304,7 @@ impl GitHubClient {
         operation: &str,
         query: &str,
         variables: Value,
-        token: &str,
+        token: &SecretString,
     ) -> Result<GraphQlResponse, RequestError> {
         let url = self.graphql_url.clone();
         let request = self
@@ -356,7 +357,7 @@ impl GitHubClient {
         operation: &'static str,
         query: &'static str,
         variables: Value,
-        token: &str,
+        token: &SecretString,
     ) -> Result<T, RequestError> {
         let response = self
             .send_graphql(operation, query, variables, token)
@@ -377,7 +378,7 @@ impl GitHubClient {
     /// error fails the whole batch; otherwise each item gets its own result, in order.
     pub async fn activity_batch(
         &self,
-        token: &str,
+        token: &SecretString,
         items: &[ActivityItem<'_>],
     ) -> Result<Vec<Result<ActivityFacts, RequestError>>, RequestError> {
         let (query, variables) = activity_batch_query(items);
@@ -391,7 +392,7 @@ impl GitHubClient {
     /// `activity_batch`.
     pub async fn state_batch(
         &self,
-        token: &str,
+        token: &SecretString,
         items: &[ActivityItem<'_>],
     ) -> Result<Vec<Result<StateFacts, RequestError>>, RequestError> {
         let (query, variables) = state_batch_query(items);
@@ -823,7 +824,7 @@ fn distance_secs(a: &str, b: &str) -> i64 {
 /// `updated_at`. Costs one GraphQL point.
 pub async fn find_discussion_number(
     client: &GitHubClient,
-    token: &str,
+    token: &SecretString,
     owner: &str,
     name: &str,
     title: &str,
@@ -895,7 +896,12 @@ mod tests {
             .await;
         let client = mock_client(&server.uri());
         let viewer: Viewer = client
-            .graphql("Viewer", QUERY, json!({"a": 1}), "ghp_mock")
+            .graphql(
+                "Viewer",
+                QUERY,
+                json!({"a": 1}),
+                &SecretString::from("ghp_mock"),
+            )
             .await
             .unwrap();
         assert_eq!(viewer.viewer.login, "mockuser");
@@ -913,7 +919,7 @@ mod tests {
             .await;
         let client = mock_client(&server.uri());
         let error = client
-            .graphql::<Viewer>("Viewer", QUERY, json!({}), "ghp_mock")
+            .graphql::<Viewer>("Viewer", QUERY, json!({}), &SecretString::from("ghp_mock"))
             .await
             .unwrap_err();
         assert_eq!(
@@ -938,7 +944,7 @@ mod tests {
                 .await;
             let client = mock_client(&server.uri());
             let error = client
-                .graphql::<Viewer>("Viewer", QUERY, json!({}), "ghp_mock")
+                .graphql::<Viewer>("Viewer", QUERY, json!({}), &SecretString::from("ghp_mock"))
                 .await
                 .unwrap_err();
             assert_eq!(error, expected);
@@ -956,7 +962,7 @@ mod tests {
             .await;
         let client = mock_client(&server.uri());
         let error = client
-            .graphql::<Viewer>("Viewer", QUERY, json!({}), "ghp_mock")
+            .graphql::<Viewer>("Viewer", QUERY, json!({}), &SecretString::from("ghp_mock"))
             .await
             .unwrap_err();
         assert!(matches!(error, RequestError::RateLimited { .. }));
@@ -1071,7 +1077,7 @@ mod tests {
             .mount(&server)
             .await;
         mock_client(&server.uri())
-            .activity_batch("ghp_mock", items)
+            .activity_batch(&SecretString::from("ghp_mock"), items)
             .await
     }
 
@@ -1389,14 +1395,17 @@ mod tests {
             if name == "activity batch" {
                 client
                     .activity_batch(
-                        "ghp_mock",
+                        &SecretString::from("ghp_mock"),
                         &[item("o", 1, ActivityKind::IssueOrPullRequest)],
                     )
                     .await
                     .unwrap();
             } else {
                 client
-                    .state_batch("ghp_mock", &[item("o", 1, ActivityKind::Discussion)])
+                    .state_batch(
+                        &SecretString::from("ghp_mock"),
+                        &[item("o", 1, ActivityKind::Discussion)],
+                    )
                     .await
                     .unwrap();
             }
@@ -1414,7 +1423,7 @@ mod tests {
             .await;
         let client = mock_client(&server.uri());
         let error = client
-            .graphql::<Viewer>("Viewer", QUERY, json!({}), "ghp_mock")
+            .graphql::<Viewer>("Viewer", QUERY, json!({}), &SecretString::from("ghp_mock"))
             .await
             .unwrap_err();
         assert_eq!(error, RequestError::Unauthorized);
@@ -1471,7 +1480,7 @@ mod tests {
             .mount(&server)
             .await;
         mock_client(&server.uri())
-            .state_batch("ghp_mock", items)
+            .state_batch(&SecretString::from("ghp_mock"), items)
             .await
     }
 

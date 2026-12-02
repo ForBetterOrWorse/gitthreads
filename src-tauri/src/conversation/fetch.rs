@@ -4,6 +4,7 @@
 
 use std::future::Future;
 
+use secrecy::SecretString;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -280,7 +281,7 @@ fn none_conversation(
 
 struct Request<'a> {
     client: &'a GitHubClient,
-    token: &'a str,
+    token: &'a SecretString,
     operation: &'static str,
     query: &'static str,
     owner: &'a str,
@@ -368,7 +369,7 @@ pub(super) async fn with_fresh_token<T, E, F, Fut>(
     attempt: F,
 ) -> Result<T, E>
 where
-    F: Fn(String) -> Fut,
+    F: Fn(SecretString) -> Fut,
     Fut: Future<Output = Result<T, E>>,
 {
     let token = fresh_access_token(env.auth).await.map_err(&on_auth_error)?;
@@ -402,7 +403,7 @@ async fn fetch_issue_or_pull_request(
     env: &FetchEnv<'_>,
     thread_id: &str,
     thread: &FetchThread,
-    token: &str,
+    token: &SecretString,
 ) -> Result<Conversation, ConversationError> {
     let number = thread.subject_number.ok_or_else(|| other(REASON_GENERIC))?;
     let meta = thread_meta(thread_id, thread, Some(number))?;
@@ -445,7 +446,7 @@ async fn discussion_number(
     env: &FetchEnv<'_>,
     thread_id: &str,
     thread: &FetchThread,
-    token: &str,
+    token: &SecretString,
 ) -> Result<i64, ConversationError> {
     if let Some(number) = thread.subject_number {
         return Ok(number);
@@ -472,7 +473,7 @@ async fn fetch_discussion(
     env: &FetchEnv<'_>,
     thread_id: &str,
     thread: &FetchThread,
-    token: &str,
+    token: &SecretString,
 ) -> Result<Conversation, ConversationError> {
     let number = discussion_number(env, thread_id, thread, token).await?;
     let meta = thread_meta(thread_id, thread, Some(number))?;
@@ -498,7 +499,7 @@ async fn fetch_commit(
     env: &FetchEnv<'_>,
     thread_id: &str,
     thread: &FetchThread,
-    token: &str,
+    token: &SecretString,
 ) -> Result<Conversation, ConversationError> {
     let oid = thread
         .subject_url
@@ -528,7 +529,7 @@ async fn fetch_release(
     env: &FetchEnv<'_>,
     thread_id: &str,
     thread: &FetchThread,
-    token: &str,
+    token: &SecretString,
 ) -> Result<Conversation, ConversationError> {
     let id = thread
         .subject_url
@@ -565,7 +566,7 @@ async fn fetch_with_token(
     env: &FetchEnv<'_>,
     thread_id: &str,
     thread: &FetchThread,
-    token: &str,
+    token: &SecretString,
 ) -> Result<Conversation, ConversationError> {
     match thread.subject_type {
         SubjectType::Issue | SubjectType::PullRequest => {
@@ -845,7 +846,11 @@ mod tests {
         );
         assert_eq!(requests_to(&server, "/graphql").await.len(), 2);
         assert_eq!(
-            store.get(ACCOUNT_ID).unwrap().unwrap().access_token(),
+            store
+                .get(ACCOUNT_ID)
+                .unwrap()
+                .unwrap()
+                .exposed_access_token(),
             "gho_new"
         );
     }

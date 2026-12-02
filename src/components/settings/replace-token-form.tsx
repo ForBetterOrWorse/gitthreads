@@ -2,17 +2,9 @@ import { useState } from 'react';
 import type { SignInError } from '../../ipc/bindings/SignInError';
 import { isSignInError } from '../../ipc/commands';
 import { useSessionStore } from '../../store/session-store';
-import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
+import { clearNoExpiryDismissal } from '../../store/storage-keys';
 import { announce } from '../live-region/announce';
 import { TokenPanel } from '../sign-in/token-panel';
-
-function clearNoExpiryDismissal(): void {
-  try {
-    localStorage.removeItem(NO_EXPIRY_DISMISSED_KEY);
-  } catch {
-    // Storage is unavailable, so there is nothing to clear.
-  }
-}
 
 export function ReplaceTokenForm() {
   const validateToken = useSessionStore((state) => state.validateToken);

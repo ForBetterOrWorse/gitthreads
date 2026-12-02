@@ -9,6 +9,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use reqwest::StatusCode;
 use reqwest::header::{ETAG, HeaderMap};
 use rusqlite::Connection;
+use secrecy::SecretString;
 use tauri::async_runtime::{JoinHandle, RwLock};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{Notify, mpsc};
@@ -398,7 +399,7 @@ impl Syncer {
         Ok(f(conn)?)
     }
 
-    async fn token(&self) -> Result<String, Failure> {
+    async fn token(&self) -> Result<SecretString, Failure> {
         Ok(fresh_access_token(&self.shared.auth).await?)
     }
 
@@ -452,7 +453,7 @@ impl Syncer {
     async fn fetch(
         &self,
         target: &str,
-        token: &str,
+        token: &SecretString,
         if_none_match: Option<&str>,
     ) -> Result<RestResponse, Failure> {
         Ok(self
@@ -547,7 +548,7 @@ impl Syncer {
         }
     }
 
-    async fn run_with_token(&mut self, work: Work, token: &str) -> Result<(), Failure> {
+    async fn run_with_token(&mut self, work: Work, token: &SecretString) -> Result<(), Failure> {
         match work {
             Work::Launch => self.launch(token).await?,
             Work::Reconcile => self.reconcile(token).await?,
@@ -562,7 +563,7 @@ impl Syncer {
 
     /// Drains the activity-check queue until the poll interval after the tick's start is over.
     /// Changes stored before a failure still count.
-    async fn check_activity(&mut self, token: &str) -> Result<(), Failure> {
+    async fn check_activity(&mut self, token: &SecretString) -> Result<(), Failure> {
         let ctx = self.context()?;
         let run = run_checks(
             &self.shared.github,
@@ -606,7 +607,7 @@ impl Syncer {
         })
     }
 
-    async fn launch(&mut self, token: &str) -> Result<(), Failure> {
+    async fn launch(&mut self, token: &SecretString) -> Result<(), Failure> {
         self.set_status(SyncState::Syncing);
         self.rebuild_outdated_data()?;
         self.check_user(token).await?;
@@ -617,7 +618,7 @@ impl Syncer {
     }
 
     /// `GET /user`: a `401` surfaces as `Unauthorized`; a new expiry value is stored and announced.
-    async fn check_user(&self, token: &str) -> Result<(), Failure> {
+    async fn check_user(&self, token: &SecretString) -> Result<(), Failure> {
         let response = self.fetch(USER_PATH, token, None).await?;
         let expires_at = token_expires_at(&response.headers);
         let changed = self.with_db(|conn| {
@@ -649,7 +650,7 @@ impl Syncer {
 
     /// Returns whether the stored team handles changed. A failure other than auth, offline, or a rate
     /// limit keeps the stored teams.
-    async fn refresh_teams(&self, token: &str) -> Result<bool, Failure> {
+    async fn refresh_teams(&self, token: &SecretString) -> Result<bool, Failure> {
         let fetched = match fetch_team_handles(&self.shared.github, token).await {
             Ok(fetched) => fetched,
             Err(error) => {
@@ -676,7 +677,7 @@ impl Syncer {
 
     /// Walks every page, rechecks page 1, then applies the Done-elsewhere rule only when the walk
     /// reached the last page. Any request error aborts before the rule runs.
-    async fn reconcile(&mut self, token: &str) -> Result<(), Failure> {
+    async fn reconcile(&mut self, token: &SecretString) -> Result<(), Failure> {
         self.set_status(SyncState::Syncing);
         self.walk_started_at = Some(Utc::now());
         let mut ctx = self.context()?;
@@ -738,7 +739,7 @@ impl Syncer {
 
     /// One conditional request for page 1; later pages only while every item is newer than the
     /// high-water mark.
-    async fn poll(&mut self, token: &str) -> Result<(), Failure> {
+    async fn poll(&mut self, token: &SecretString) -> Result<(), Failure> {
         self.require_account()?;
         let previous = self.with_db(|conn| poll_state::get(conn))?;
         let first = self
@@ -1424,7 +1425,7 @@ mod tests {
         });
 
         let mut syncer = harness.syncer();
-        syncer.poll("ghp_mock").await.unwrap();
+        syncer.poll(&SecretString::from("ghp_mock")).await.unwrap();
 
         let requests = notification_requests(&server).await;
         assert_eq!(requests.len(), 1);
@@ -1644,7 +1645,11 @@ mod tests {
             ..PollState::default()
         });
 
-        harness.syncer().poll("ghp_mock").await.unwrap();
+        harness
+            .syncer()
+            .poll(&SecretString::from("ghp_mock"))
+            .await
+            .unwrap();
 
         assert_eq!(
             harness.poll_state().high_water_updated_at.as_deref(),
@@ -1690,7 +1695,11 @@ mod tests {
             ..PollState::default()
         });
 
-        harness.syncer().poll("ghp_mock").await.unwrap();
+        harness
+            .syncer()
+            .poll(&SecretString::from("ghp_mock"))
+            .await
+            .unwrap();
 
         assert_eq!(harness.thread_count("new"), 1);
         assert_eq!(harness.thread_count("known"), 1);
@@ -1725,7 +1734,7 @@ mod tests {
         });
 
         let mut syncer = harness.syncer();
-        let result = syncer.reconcile("ghp_mock").await;
+        let result = syncer.reconcile(&SecretString::from("ghp_mock")).await;
 
         assert_eq!(result, Err(Failure::Other));
         assert_eq!(harness.thread_count("old"), 1);
@@ -1855,7 +1864,7 @@ mod tests {
         let before = Utc::now();
 
         let mut syncer = harness.syncer();
-        let result = syncer.reconcile("ghp_mock").await;
+        let result = syncer.reconcile(&SecretString::from("ghp_mock")).await;
 
         assert_eq!(result, Err(Failure::Other));
         assert!(
@@ -1937,7 +1946,10 @@ mod tests {
         ]);
 
         let mut syncer = harness.syncer();
-        syncer.reconcile("ghp_mock").await.unwrap();
+        syncer
+            .reconcile(&SecretString::from("ghp_mock"))
+            .await
+            .unwrap();
 
         assert_eq!(harness.thread_count("moved"), 1);
         assert_eq!(harness.thread_count("a"), 1);
@@ -1960,7 +1972,11 @@ mod tests {
         mount_single_page_inbox(&server, &[("a", "2026-11-16T06:00:00Z")], "\"walk\"").await;
         let harness = Harness::new(&server.uri());
 
-        harness.syncer().reconcile("ghp_mock").await.unwrap();
+        harness
+            .syncer()
+            .reconcile(&SecretString::from("ghp_mock"))
+            .await
+            .unwrap();
 
         assert_eq!(harness.poll_state().etag.as_deref(), Some("\"walk\""));
         let requests = notification_requests(&server).await;
@@ -2006,9 +2022,9 @@ mod tests {
     fn oauth_with_time_left() -> Credential {
         let at = |secs: i64| format_time(Utc::now() + chrono::Duration::seconds(secs));
         Credential::OAuth {
-            access_token: "gho_old".to_owned(),
+            access_token: "gho_old".into(),
             access_expires_at: Some(at(28_000)),
-            refresh_token: Some("ghr_old".to_owned()),
+            refresh_token: Some("ghr_old".into()),
             refresh_expires_at: Some(at(15_897_600)),
         }
     }
@@ -2083,7 +2099,7 @@ mod tests {
                 .get(ACCOUNT_ID)
                 .unwrap()
                 .unwrap()
-                .access_token(),
+                .exposed_access_token(),
             "gho_new"
         );
     }
@@ -2173,8 +2189,14 @@ mod tests {
         let harness = Harness::new(&server.uri());
         let syncer = harness.syncer();
 
-        syncer.check_user("ghp_mock").await.unwrap();
-        syncer.check_user("ghp_mock").await.unwrap();
+        syncer
+            .check_user(&SecretString::from("ghp_mock"))
+            .await
+            .unwrap();
+        syncer
+            .check_user(&SecretString::from("ghp_mock"))
+            .await
+            .unwrap();
 
         let stored: String = harness.query("SELECT token_expires_at FROM account WHERE id = 42");
         assert_eq!(stored, "2026-12-01T07:00:00Z");
@@ -2208,8 +2230,18 @@ mod tests {
         let harness = Harness::new(&server.uri());
         let syncer = harness.syncer();
 
-        assert!(syncer.refresh_teams("ghp_mock").await.unwrap());
-        assert!(!syncer.refresh_teams("ghp_mock").await.unwrap());
+        assert!(
+            syncer
+                .refresh_teams(&SecretString::from("ghp_mock"))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !syncer
+                .refresh_teams(&SecretString::from("ghp_mock"))
+                .await
+                .unwrap()
+        );
         let stored: String = harness.query("SELECT org_login || '/' || slug FROM team");
         assert_eq!(stored, "mock-org/web");
     }
@@ -2264,7 +2296,10 @@ mod tests {
         let mut syncer = Syncer::new(harness.shared.clone(), Arc::clone(&stopped));
         stopped.store(true, Ordering::SeqCst);
 
-        assert_eq!(syncer.poll("ghp_mock").await, Err(Failure::Stopped));
+        assert_eq!(
+            syncer.poll(&SecretString::from("ghp_mock")).await,
+            Err(Failure::Stopped)
+        );
         let count: i64 = harness.query("SELECT COUNT(*) FROM thread");
         assert_eq!(count, 0);
     }

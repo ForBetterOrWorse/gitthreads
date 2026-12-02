@@ -3,6 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension};
+use secrecy::SecretString;
 
 use super::credentials::{Credential, CredentialError, CredentialStore};
 use super::token::{TokenInfo, validate_token};
@@ -278,7 +279,10 @@ fn signed_in_session(info: TokenInfo, credential: &Credential, mock_mode: bool) 
     }
 }
 
-pub async fn check_token(ctx: &SessionContext<'_>, token: &str) -> Result<TokenCheck, SignInError> {
+pub async fn check_token(
+    ctx: &SessionContext<'_>,
+    token: &SecretString,
+) -> Result<TokenCheck, SignInError> {
     let info = validate_token(ctx.github, ctx.config, token).await?;
     let same_account = ctx.stored_account_id() == Some(info.account.id);
     Ok(TokenCheck {
@@ -793,8 +797,13 @@ mod tests {
         );
         assert!(outcome.teams_stored);
         assert_eq!(
-            fixture.credentials.get(42),
-            Ok(Some(Credential::pat("ghp_mock")))
+            fixture
+                .credentials
+                .get(42)
+                .unwrap()
+                .unwrap()
+                .exposed_access_token(),
+            "ghp_mock"
         );
         assert_eq!(fixture.pointer(), Some(42));
         assert_eq!(fixture.account_dirs(), vec!["42"]);
@@ -815,18 +824,18 @@ mod tests {
         mount_user(&server, "gho_mock", 42, "mockuser").await;
         let fixture = Fixture::new(&server);
         let credential = Credential::OAuth {
-            access_token: "gho_mock".to_owned(),
+            access_token: "gho_mock".into(),
             access_expires_at: Some("2026-11-17T20:00:00Z".to_owned()),
-            refresh_token: Some("ghr_mock".to_owned()),
+            refresh_token: Some("ghr_mock".into()),
             refresh_expires_at: Some("2027-05-20T12:00:00Z".to_owned()),
         };
-        let outcome = sign_in_with(&fixture.ctx(), credential.clone())
-            .await
-            .unwrap();
+        let outcome = sign_in_with(&fixture.ctx(), credential).await.unwrap();
         assert_eq!(outcome.session.auth_method, Some(AuthMethod::OAuth));
         assert_eq!(outcome.session.token_expires_at, None);
         assert!(outcome.teams_stored);
-        assert_eq!(fixture.credentials.get(42), Ok(Some(credential)));
+        let stored = fixture.credentials.get(42).unwrap().unwrap();
+        assert_eq!(stored.exposed_access_token(), "gho_mock");
+        assert_eq!(stored.exposed_refresh_token(), Some("ghr_mock"));
         let expiry: Option<String> =
             fixture.query("SELECT token_expires_at FROM account WHERE id = 42");
         assert_eq!(expiry, None);
@@ -865,10 +874,15 @@ mod tests {
         let a_accounts: i64 = fixture.query_account(42, "SELECT COUNT(*) FROM account");
         let a_threads: i64 = fixture.query_account(42, "SELECT COUNT(*) FROM thread");
         assert_eq!((a_accounts, a_threads), (1, 1));
-        assert_eq!(fixture.credentials.get(42), Ok(None));
+        assert!(matches!(fixture.credentials.get(42), Ok(None)));
         assert_eq!(
-            fixture.credentials.get(99),
-            Ok(Some(Credential::pat("ghp_other")))
+            fixture
+                .credentials
+                .get(99)
+                .unwrap()
+                .unwrap()
+                .exposed_access_token(),
+            "ghp_other"
         );
         #[cfg(unix)]
         {
@@ -931,10 +945,15 @@ mod tests {
                 attempted: "otheruser".into(),
             }
         );
-        assert_eq!(fixture.credentials.get(99), Ok(None));
+        assert!(fixture.credentials.get(99).unwrap().is_none());
         assert_eq!(
-            fixture.credentials.get(42),
-            Ok(Some(Credential::pat("ghp_mock")))
+            fixture
+                .credentials
+                .get(42)
+                .unwrap()
+                .unwrap()
+                .exposed_access_token(),
+            "ghp_mock"
         );
         assert_eq!(fixture.pointer(), Some(42));
         assert_eq!(fixture.account_dirs(), vec!["42"]);
@@ -970,7 +989,7 @@ mod tests {
             .unwrap();
         assert_eq!(outcome.session.status, SessionStatus::SignedIn);
         let stored = fixture.credentials.get(42).unwrap().unwrap();
-        assert_eq!(stored.access_token(), "ghp_mock_replacement");
+        assert_eq!(stored.exposed_access_token(), "ghp_mock_replacement");
         let threads: i64 = fixture.query("SELECT COUNT(*) FROM thread");
         assert_eq!(threads, 1);
     }
@@ -1010,7 +1029,7 @@ mod tests {
         assert!(sign_in(&fixture.ctx(), "ghp_mock").await.is_err());
 
         assert_eq!(fixture.pointer(), Some(99));
-        assert_eq!(fixture.credentials.get(42), Ok(None));
+        assert!(matches!(fixture.credentials.get(42), Ok(None)));
         let id: i64 = fixture.query("SELECT id FROM account");
         let threads: i64 = fixture.query("SELECT COUNT(*) FROM thread");
         assert_eq!((id, threads), (99, 1));
@@ -1037,7 +1056,7 @@ mod tests {
                 .is_err()
         );
         let stored = fixture.credentials.get(42).unwrap().unwrap();
-        assert_eq!(stored.access_token(), "ghp_mock");
+        assert_eq!(stored.exposed_access_token(), "ghp_mock");
         assert_eq!(fixture.pointer(), Some(42));
         let expiry: String = fixture.query("SELECT token_expires_at FROM account WHERE id = 42");
         assert_eq!(expiry, "2026-11-23T07:00:00Z");
@@ -1081,9 +1100,9 @@ mod tests {
 
     fn oauth(token: &str) -> Credential {
         Credential::OAuth {
-            access_token: token.to_owned(),
+            access_token: token.into(),
             access_expires_at: None,
-            refresh_token: Some("ghr_mock".to_owned()),
+            refresh_token: Some("ghr_mock".into()),
             refresh_expires_at: None,
         }
     }
@@ -1119,8 +1138,13 @@ mod tests {
             assert_eq!(threads, 1, "case {name}");
             if let Some(credential) = credential {
                 assert_eq!(
-                    fixture.credentials.get(42),
-                    Ok(Some(credential)),
+                    fixture
+                        .credentials
+                        .get(42)
+                        .unwrap()
+                        .unwrap()
+                        .exposed_access_token(),
+                    credential.exposed_access_token(),
                     "case {name}"
                 );
             }
@@ -1278,7 +1302,7 @@ mod tests {
         erase_account_data(&fixture.ctx(), 42).unwrap();
 
         assert!(fixture.paths(42).erase_marker().exists());
-        assert_eq!(fixture.credentials.get(42), Ok(None));
+        assert!(matches!(fixture.credentials.get(42), Ok(None)));
         assert_eq!(fixture.pointer(), None);
         assert!(!fixture.is_open());
         finish_erase(&fixture.paths(42), store_removed())
@@ -1341,7 +1365,7 @@ mod tests {
             .unwrap();
         assert!(!fixture.paths(42).dir().exists());
         assert_eq!(fixture.pointer(), None);
-        assert_eq!(fixture.credentials.get(42), Ok(None));
+        assert!(matches!(fixture.credentials.get(42), Ok(None)));
     }
 
     #[tokio::test]
@@ -1352,7 +1376,7 @@ mod tests {
         drop(lock_db(&fixture.db).take());
         erase_account_data(&fixture.ctx(), 42).unwrap();
         assert!(fixture.paths(42).erase_marker().exists());
-        assert_eq!(fixture.credentials.get(42), Ok(None));
+        assert!(matches!(fixture.credentials.get(42), Ok(None)));
         assert_eq!(fixture.pointer(), None);
     }
 
@@ -1442,8 +1466,8 @@ mod tests {
         assert_eq!(fixture.account_dirs(), vec!["42", "7"]);
         assert!(fixture.paths(42).erase_marker().exists());
         assert!(!fixture.paths(7).erase_marker().exists());
-        assert_eq!(fixture.credentials.get(42), Ok(None));
-        assert_eq!(fixture.credentials.get(99), Ok(None));
+        assert!(matches!(fixture.credentials.get(42), Ok(None)));
+        assert!(matches!(fixture.credentials.get(99), Ok(None)));
         assert_eq!(fixture.pointer(), None);
     }
 
@@ -1464,8 +1488,13 @@ mod tests {
         assert_eq!(fixture.account_dirs(), vec!["99"]);
         assert_eq!(fixture.pointer(), Some(99));
         assert_eq!(
-            fixture.credentials.get(99),
-            Ok(Some(Credential::pat("ghp_other")))
+            fixture
+                .credentials
+                .get(99)
+                .unwrap()
+                .unwrap()
+                .exposed_access_token(),
+            "ghp_other"
         );
     }
 
@@ -1563,7 +1592,7 @@ mod tests {
         assert_eq!(threads, 1);
         assert!(!fixture.is_open());
         assert_eq!(fixture.pointer(), None);
-        assert_eq!(fixture.credentials.get(42), Ok(None));
+        assert!(matches!(fixture.credentials.get(42), Ok(None)));
     }
 
     #[tokio::test]
@@ -1626,21 +1655,30 @@ mod tests {
     async fn should_report_whether_a_checked_token_belongs_to_the_stored_account() {
         let server = two_account_server().await;
         let fixture = Fixture::new(&server);
-        let before = check_token(&fixture.ctx(), "ghp_mock").await.unwrap();
+        let before = check_token(&fixture.ctx(), &SecretString::from("ghp_mock"))
+            .await
+            .unwrap();
         assert!(!before.same_account);
         sign_in(&fixture.ctx(), "ghp_mock").await.unwrap();
         assert!(
-            check_token(&fixture.ctx(), "ghp_mock")
+            check_token(&fixture.ctx(), &SecretString::from("ghp_mock"))
                 .await
                 .unwrap()
                 .same_account
         );
-        let other = check_token(&fixture.ctx(), "ghp_other").await.unwrap();
+        let other = check_token(&fixture.ctx(), &SecretString::from("ghp_other"))
+            .await
+            .unwrap();
         assert!(!other.same_account);
         assert_eq!(other.account.id, 99);
         assert_eq!(
-            fixture.credentials.get(42),
-            Ok(Some(Credential::pat("ghp_mock")))
+            fixture
+                .credentials
+                .get(42)
+                .unwrap()
+                .unwrap()
+                .exposed_access_token(),
+            "ghp_mock"
         );
     }
 
@@ -1705,7 +1743,7 @@ mod tests {
             .set(
                 42,
                 &Credential::OAuth {
-                    access_token: "gho_mock".to_owned(),
+                    access_token: "gho_mock".into(),
                     access_expires_at: None,
                     refresh_token: None,
                     refresh_expires_at: None,

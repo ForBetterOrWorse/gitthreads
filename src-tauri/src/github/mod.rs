@@ -10,6 +10,7 @@ use std::time::Duration;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
 use reqwest::redirect::Policy;
 use reqwest::{Client, RequestBuilder};
+use secrecy::{ExposeSecret, SecretString};
 use url::Url;
 
 use crate::config::Config;
@@ -109,11 +110,11 @@ impl GitHubClient {
         &self,
         request: RequestBuilder,
         url: &Url,
-        token: &str,
+        token: &SecretString,
     ) -> Result<RequestBuilder, RequestError> {
         let origin = url.origin();
         if origin == self.api_url.origin() || origin == self.graphql_url.origin() {
-            Ok(request.bearer_auth(token))
+            Ok(request.bearer_auth(token.expose_secret()))
         } else {
             Err(RequestError::Http {
                 status: 0,
@@ -352,7 +353,11 @@ mod tests {
         let client = mock_client("http://127.0.0.1:4010");
         let url = Url::parse("http://127.0.0.1:4011/x").unwrap();
         let request = client.http.get(url.clone());
-        assert!(client.authorize(request, &url, "ghp_mock").is_err());
+        assert!(
+            client
+                .authorize(request, &url, &SecretString::from("ghp_mock"))
+                .is_err()
+        );
     }
 
     #[test]

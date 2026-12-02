@@ -8,6 +8,23 @@ import testingLibraryPlugin from 'eslint-plugin-testing-library';
 import vitestPlugin from '@vitest/eslint-plugin';
 import checkFile from 'eslint-plugin-check-file';
 
+// A pasted token exists in the webview only on one path: `TokenPanel` state, the `onSubmit` of the sign-in screen or
+// the replace-token form, the session store, then the command wrapper that sends it to Rust. Sending it to Rust is
+// safe, so the rules keep it from leaving any other way: no file on the path stores or logs it, no file anywhere
+// makes a network call, and only the two screens on the path can mount `TokenPanel`, which keeps the list true.
+const TEST_FILES = ['**/*.test.{ts,tsx}', 'src/test/**'];
+const TOKEN_CONSUMER_FILES = ['src/components/sign-in/sign-in-screen.tsx', 'src/components/settings/replace-token-form.tsx'];
+const TOKEN_PATH_FILES = ['src/components/sign-in/token-panel.tsx', ...TOKEN_CONSUMER_FILES, 'src/store/session-store.ts', 'src/ipc/commands.ts'];
+
+const NETWORK_GLOBALS = ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource'].map((name) => ({
+  name,
+  message: 'The webview makes no network calls. GitHub calls live in Rust.',
+}));
+const STORAGE_GLOBALS = ['localStorage', 'sessionStorage', 'indexedDB'].map((name) => ({
+  name,
+  message: 'A token is held only in component state. Keep storage out of the files it passes through.',
+}));
+
 export default tseslint.config(
   {
     ignores: ['dist/**', 'coverage/**', 'eslint.config.js', 'src-tauri/**', 'src/ipc/bindings/**'],
@@ -76,6 +93,40 @@ export default tseslint.config(
           message: 'Use aria-disabled="true" so the control stays focusable, and block activation in the handler.',
         },
       ],
+    },
+  },
+  {
+    files: ['src/**/*.{js,jsx,ts,tsx}'],
+    ignores: TEST_FILES,
+    // `checkGlobalObject` catches `window.fetch` only when `window` and `self` are known globals.
+    languageOptions: { globals: { window: 'readonly', self: 'readonly' } },
+    rules: {
+      'no-restricted-globals': ['error', { globals: NETWORK_GLOBALS, checkGlobalObject: true }],
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '(^|/)token-panel$',
+              importNames: ['TokenPanel'],
+              message: 'A new screen that receives a pasted token joins TOKEN_CONSUMER_FILES in eslint.config.js.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: TOKEN_CONSUMER_FILES,
+    rules: {
+      'no-restricted-imports': 'off',
+    },
+  },
+  {
+    files: TOKEN_PATH_FILES,
+    rules: {
+      'no-restricted-globals': ['error', { globals: [...NETWORK_GLOBALS, ...STORAGE_GLOBALS], checkGlobalObject: true }],
+      'no-console': 'error',
     },
   },
   {

@@ -76,7 +76,6 @@ The workflow needs a GitHub App, two environments, and a ruleset. Without the Ap
   - It requires a pull request.
   - It allows squash merges only.
   - It requires the checks `workflows`, `web`, `rust (macos-latest)`, `rust (windows-latest)`, and `rust (ubuntu-22.04)`.
-  - It has no bypass list.
 
   In the repository's general settings, squash merging is the only merge method and its default commit message is the pull request title. Together they make each pull request title the one commit release-please reads; GitHub's own default would use a single-commit pull request's commit title instead.
 

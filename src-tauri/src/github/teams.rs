@@ -1,3 +1,4 @@
+use secrecy::SecretString;
 use serde::Deserialize;
 
 use super::limits::RequestError;
@@ -20,7 +21,7 @@ struct Organization {
 /// Every team the user belongs to, as `org/slug` handles, following `Link: rel="next"`.
 pub async fn fetch_team_handles(
     client: &GitHubClient,
-    token: &str,
+    token: &SecretString,
 ) -> Result<Vec<String>, RequestError> {
     let mut handles = Vec::new();
     let mut target = Some(FIRST_PAGE.to_owned());
@@ -75,7 +76,9 @@ mod tests {
             .mount(&server)
             .await;
         let client = mock_client(&server.uri());
-        let handles = fetch_team_handles(&client, "ghp_mock").await.unwrap();
+        let handles = fetch_team_handles(&client, &SecretString::from("ghp_mock"))
+            .await
+            .unwrap();
         assert_eq!(handles, vec!["a-org/api", "b-org/web"]);
     }
 }

@@ -9,6 +9,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Response};
+use secrecy::SecretString;
 use serde::Deserialize;
 use tokio::sync::watch;
 
@@ -129,10 +130,10 @@ impl DeviceGrant {
 
 /// What a successful token response holds, before the scope check.
 pub struct OAuthToken {
-    access_token: String,
+    access_token: SecretString,
     /// `None` when the response has no `scope` field, which is a malformed response, not a grant.
     scopes: Option<Vec<String>>,
-    refresh_token: Option<String>,
+    refresh_token: Option<SecretString>,
     expires_in: Option<i64>,
     refresh_token_expires_in: Option<i64>,
 }
@@ -208,23 +209,36 @@ struct DeviceCodeBody {
 /// A `/login/oauth/access_token` response: a token, or an `error` field. Shared with refresh.
 #[derive(Debug, Deserialize)]
 pub(super) struct TokenBody {
-    access_token: Option<String>,
+    #[serde(default, deserialize_with = "non_empty_secret")]
+    access_token: Option<SecretString>,
     scope: Option<String>,
-    refresh_token: Option<String>,
+    #[serde(default, deserialize_with = "non_empty_secret")]
+    refresh_token: Option<SecretString>,
     expires_in: Option<i64>,
     refresh_token_expires_in: Option<i64>,
     pub(super) error: Option<String>,
     interval: Option<u64>,
 }
 
+/// A token field read straight into a `SecretString`. An empty string counts as absent.
+fn non_empty_secret<'de, D>(deserializer: D) -> Result<Option<SecretString>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    Ok(value
+        .filter(|token| !token.is_empty())
+        .map(SecretString::from))
+}
+
 impl TokenBody {
     /// The token in a success body, or `None` when it has no access token.
     pub(super) fn into_token(self) -> Option<OAuthToken> {
-        let access_token = self.access_token.filter(|token| !token.is_empty())?;
+        let access_token = self.access_token?;
         Some(OAuthToken {
             access_token,
             scopes: self.scope.as_deref().map(parse_scopes),
-            refresh_token: self.refresh_token.filter(|token| !token.is_empty()),
+            refresh_token: self.refresh_token,
             expires_in: self.expires_in,
             refresh_token_expires_in: self.refresh_token_expires_in,
         })
@@ -924,15 +938,18 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(
-            credential,
-            Credential::OAuth {
-                access_token: "gho_mock".to_owned(),
-                access_expires_at: Some("2026-11-17T20:00:00Z".to_owned()),
-                refresh_token: Some("ghr_mock".to_owned()),
-                refresh_expires_at: Some("2027-05-20T12:00:00Z".to_owned()),
-            }
-        );
+        assert_eq!(credential.exposed_access_token(), "gho_mock");
+        assert_eq!(credential.exposed_refresh_token(), Some("ghr_mock"));
+        let Credential::OAuth {
+            access_expires_at,
+            refresh_expires_at,
+            ..
+        } = credential
+        else {
+            panic!("expected an OAuth credential");
+        };
+        assert_eq!(access_expires_at.as_deref(), Some("2026-11-17T20:00:00Z"));
+        assert_eq!(refresh_expires_at.as_deref(), Some("2027-05-20T12:00:00Z"));
     }
 
     #[tokio::test]
@@ -955,22 +972,24 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(
-            credential,
-            Credential::OAuth {
-                access_token: "gho_mock".to_owned(),
-                access_expires_at: None,
-                refresh_token: None,
-                refresh_expires_at: None,
-            }
-        );
+        assert_eq!(credential.exposed_access_token(), "gho_mock");
+        assert_eq!(credential.exposed_refresh_token(), None);
+        let Credential::OAuth {
+            access_expires_at,
+            refresh_expires_at,
+            ..
+        } = credential
+        else {
+            panic!("expected an OAuth credential");
+        };
+        assert_eq!((access_expires_at, refresh_expires_at), (None, None));
     }
 
     #[test]
     fn should_keep_the_device_code_and_tokens_out_of_debug_output() {
         let grant = grant(5);
         let token = OAuthToken {
-            access_token: "gho_secret".to_owned(),
+            access_token: "gho_secret".into(),
             scopes: None,
             refresh_token: None,
             expires_in: None,
