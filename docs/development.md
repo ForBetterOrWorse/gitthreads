@@ -90,6 +90,48 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 - **Each OS compiles different code:** `objc2` on macOS, and a different credential store on each OS through `keyring`. A Rust change that passes locally on macOS can still fail on the other two.
 - **No Rust test opens the system credential store.** Runners have no unlocked Keychain or running Secret Service, so tests use `FileStore` in a temporary folder.
 
+## Releasing
+
+Releases come from `.github/workflows/release.yml`, which runs on every push to `main`. Versions follow the commit titles on `main` (Conventional Commits): before `1.0.0`, `feat:` and breaking changes raise the minor version, and `fix:` the patch version. release-please keeps the current version in `.release-please-manifest.json` and writes each new one into `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/Cargo.lock`. `src-tauri/tauri.conf.json` has no `version`, so the app takes its version from `Cargo.toml`.
+
+| Job              | Runs on                                                 | What it does                                                                                                                                                                                                                                                                                   |
+| ---------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `release-please` | Ubuntu, environment `release-bot`                       | Opens or updates the release pull request. When that pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Runs no repository code, because it holds the release bot's key                                                                     |
+| `build`          | macOS, Windows, and Ubuntu 22.04, environment `release` | Only after a release was created. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                      |
+| `publish`        | Ubuntu                                                  | Checks that the build legs produced exactly the 10 expected files, writes `latest.json` from them, attaches all 11 files, adds a line linking to the README's install steps to the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
+
+### What GitHub needs
+
+The workflow needs a GitHub App, two environments, and a ruleset. Without the App and the `release-bot` environment, every push to `main` fails the `release-please` job.
+
+- **The release bot (GitHub App).** A pull request opened with the workflow's own `GITHUB_TOKEN` triggers no workflows, so the release pull request would never run CI and the ruleset would block it. The App is owned by the organization that owns the repository and installed on this repository only. Its webhook is off. Its repository permissions are **Contents: Read and write** and **Pull requests: Read and write**, nothing else; without **Workflows**, a leaked token can't change `.github/workflows/`. Each run turns the App's key into a token that expires after an hour.
+- **The `release-bot` environment** holds the variable `RELEASE_APP_CLIENT_ID` (the App's Client ID, not its App ID) and the secret `RELEASE_APP_PRIVATE_KEY` (the contents of a private key `.pem` generated in the App's settings). Delete the downloaded `.pem` once the secret is set; the App can generate a new key at any time.
+- **The `release` environment** holds the updater signing key and its password. Set both with `gh`, which reads the password from a prompt so it stays out of shell history:
+
+  ```bash
+  gh secret set TAURI_SIGNING_PRIVATE_KEY --env release < ~/.tauri/gitthreads.key
+  gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --env release
+  ```
+
+- **Both environments** allow deployments from the `main` branch only, so a workflow run on any other branch can't read their secrets.
+- **The ruleset on `main`** requires a pull request, allows squash merges only, and requires the checks `workflows`, `web`, `rust (macos-latest)`, `rust (windows-latest)`, and `rust (ubuntu-22.04)`, with no bypass list. Squash merges make each pull request title the one commit release-please reads.
+
+### Make a release
+
+1. Merge pull requests into `main` as usual. After each merge, the release bot updates the open release pull request (`chore(main): release X.Y.Z`) with the next version and the changelog.
+2. When ready to release, check that the release pull request's CI passed, then merge it.
+3. Watch the Release workflow run. When it finishes, the release on GitHub is marked Latest and has 11 files: the macOS `.dmg`, `.app.zip`, `GitThreads.app.tar.gz`, and its `.sig`; the Windows `-setup.exe` and its `.sig`; the Linux `.AppImage`, `.deb`, and their `.sig` files; and `latest.json` with the entries `darwin-aarch64`, `windows-x86_64`, `linux-x86_64`, and `linux-x86_64-deb`.
+4. Installed copies find the new version within four hours (see "New versions" for how to test the updater locally).
+
+If a build leg fails, the release stays a draft and users see nothing. When a re-run can fix it (a runner or network problem), re-run the failed jobs; `publish` replaces files that are already attached, so a re-run can also finish a half-uploaded release. When the code needs a fix, merge the fix and release the next version from the new release pull request, then delete the failed draft release but keep its tag, which release-please uses to find where the next changelog starts.
+
+To choose a version instead of the computed one, such as `1.0.0`, end the squash commit message of any pull request with the line `Release-As: 1.0.0`. The next release pull request then uses that version.
+
+### Rotate the keys
+
+- **The release bot's key.** Rotate it once a year, or at once if it may have leaked: generate a new private key in the App's settings, replace `RELEASE_APP_PRIVATE_KEY`, then delete the old key in the App's settings.
+- **The updater signing key.** Installed copies accept only updates signed with the key that matches the `plugins.updater.pubkey` built into them, so this key can't simply be replaced. Back it up outside GitHub; if it is lost, installed copies never update again and their users must reinstall by hand. To change it, generate a new pair (`pnpm tauri signer generate`), put the new public key in `src-tauri/tauri.conf.json`, and release that version still signed with the old key. Once users have had time to update, replace the `release` environment's secrets with the new key. Copies that skipped the bridge release must reinstall by hand.
+
 ## Local data
 
 The app keeps its data in a folder named after the `identifier` in `src-tauri/tauri.conf.json`, inside the system's per-user data folder:
@@ -125,6 +167,15 @@ Do this after a change to `src-tauri/src/db/migrations/0001_initial.sql`, or whe
 cd "$HOME/Library/Application Support/com.forbetterorworse.gitthreads" && trash -v accounts-mock active-account-mock
 # Linux (GNOME and most other desktops)
 cd "$HOME/.local/share/com.forbetterorworse.gitthreads" && gio trash accounts-mock active-account-mock
+```
+
+On Windows, in PowerShell, this sends both to the Recycle Bin:
+
+```powershell
+Add-Type -AssemblyName Microsoft.VisualBasic
+$data = "$env:APPDATA\com.forbetterorworse.gitthreads"
+[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory("$data\accounts-mock", 'OnlyErrorDialogs', 'SendToRecycleBin')
+[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("$data\active-account-mock", 'OnlyErrorDialogs', 'SendToRecycleBin')
 ```
 
 Start `pnpm dev:mock` again. With no pointer file, the app opens at the sign-in screen. Sign in with `ghp_mainuser`, `ghp_otheruser`, or `ghp_emptyuser` to create that account's folder and sync its mock inbox. The reset deletes every mock account's data. Leave `accounts` and `active-account` alone unless you mean to reset the real accounts' inboxes.

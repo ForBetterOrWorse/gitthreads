@@ -49,12 +49,46 @@ A desktop inbox for GitHub notifications, for macOS, Windows, and Linux.
 
 See [Features](docs/features.md) for the full list.
 
-## Windows and Linux
+## Install
+
+Download GitThreads from the latest [release](https://github.com/ForBetterOrWorse/gitthreads/releases/latest). Pick the file for your system. The `.tar.gz`, `.sig`, and `latest.json` files are for automatic updates, so you don't need them.
+
+| System                | File                                                                      |
+| --------------------- | ------------------------------------------------------------------------- |
+| macOS (Apple Silicon) | `GitThreads_<version>_aarch64.dmg`, or the same app as `_aarch64.app.zip` |
+| Windows (x64)         | `GitThreads_<version>_x64-setup.exe`                                      |
+| Linux (x64)           | `GitThreads_<version>_amd64.AppImage` or `_amd64.deb`                     |
+
+GitThreads updates itself. When a new version has downloaded, the account menu shows a dot, and Settings offers **Restart to update**.
+
+### macOS
+
+GitThreads isn't signed with an Apple Developer ID, so macOS asks you to approve it once:
+
+1. Open the `.dmg` and drag GitThreads to Applications, or unzip the `.app.zip` and move GitThreads there. Open it from Applications, not from Downloads, or it can't update itself.
+2. macOS says it can't check GitThreads for malicious software. Click **Done**.
+3. Open System Settings, then Privacy & Security, and scroll down to Security. Click **Open Anyway** next to the GitThreads message, enter your login password, then click **Open**. The button stays for about an hour after you try to open the app.
+
+After each update, the first launch asks whether GitThreads may use its saved sign-in in your Keychain. Click **Always Allow**.
+
+Intel Macs aren't supported.
+
+### Windows
+
+The installer isn't signed, so SmartScreen warns about it the first time. Choose **More info**, then **Run anyway**. The installer needs no administrator rights.
+
+### Linux
+
+- **AppImage:** make the file executable (`chmod +x GitThreads_<version>_amd64.AppImage`), then run it. It updates itself in place.
+- **`.deb`:** install it with `sudo apt install ./GitThreads_<version>_amd64.deb`. Updates ask for your password, so a new version installs only when you click **Restart to update**.
+
+GitThreads saves your sign-in through the Secret Service, so a keyring such as GNOME Keyring or KWallet must be running.
+
+On GNOME without the AppIndicator extension, no tray icon shows. Launch GitThreads again to bring back its window, and quit from the account menu.
+
+### Report a problem on Windows or Linux
 
 The Windows and Linux builds are tested through user reports. If something doesn't work, open an issue that names your system, your desktop environment on Linux, and how you installed GitThreads (installer, AppImage, or `.deb`).
-
-- **Windows:** the installer isn't signed, so SmartScreen warns about it the first time. Choose **More info**, then **Run anyway**.
-- **Linux:** GitThreads saves your sign-in through the Secret Service, so a keyring such as GNOME Keyring or KWallet must be running.
 
 ## Signing in
 
