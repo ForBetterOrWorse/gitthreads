@@ -1,6 +1,12 @@
-# GitThreads
+<p align="center">
+  <img src="src-tauri/icons/128x128@2x.png" width="128" height="128" alt="GitThreads icon: a dark green bell wrapped in an orange thread, on a mint-to-peach tile">
+</p>
 
-A desktop inbox for GitHub notifications, for macOS, Windows, and Linux.
+<h1 align="center">GitThreads</h1>
+
+<p align="center">
+  A desktop inbox for GitHub notifications, for macOS, Windows, and Linux.
+</p>
 
 > [!NOTE]
 > GitThreads is still in beta.
@@ -25,43 +31,49 @@ A desktop inbox for GitHub notifications, for macOS, Windows, and Linux.
 
 <table>
   <tr>
-    <td width="40%" valign="top">
+    <td width="50%" valign="top">
       <h3>Conversations as threads</h3>
       Read a whole issue or pull request in one place.
     </td>
-    <td width="60%">
-      <img src="docs/images/thread.png" alt="GitThreads showing a merged pull request, &quot;docs: update API documentation #32&quot;. The sidebar lists Inbox, Priority groups, and repositories with unread counts, and the middle column lists notifications. The conversation on the right opens with the description, then an approval by one reviewer, then a review comment with a nested reply that shows a code diff." width="100%">
-    </td>
-  </tr>
-  <tr>
-    <td width="40%" valign="top">
+    <td width="50%" valign="top">
       <h3>Need attention</h3>
       Mentions, review requests, and assignments get their own groups. Each shows the exact event that needs you, not the entire thread.
     </td>
-    <td width="60%">
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/thread.png" alt="GitThreads showing a merged pull request, &quot;docs: update API documentation #32&quot;. The sidebar lists Inbox, Priority groups, and repositories with unread counts, and the middle column lists notifications. The conversation on the right opens with the description, then an approval by one reviewer, then a review comment with a nested reply that shows a code diff." width="100%">
+    </td>
+    <td width="50%" valign="top">
       <img src="docs/images/need-attention.png" alt="GitThreads with the Need attention group expanded in the sidebar, showing Mentioned you, Mentioned your team, Review requests, Assigned, Approval requests, and Security alerts, each with a count. Mentioned you is selected. On the right, a closed pull request shows only the comment that mentions the user, under the notice &quot;Showing comments that mention you&quot; with a View full thread button. Other activity is collapsed behind &quot;Load more&quot; rows." width="100%">
     </td>
   </tr>
   <tr>
-    <td width="40%" valign="top">
+    <td width="50%" valign="top">
       <h3>New since you last read</h3>
       An indicator marks where you left off, so you can skip straight to the new comments.
     </td>
-    <td width="60%">
-      <img src="docs/images/new-since-last-read.png" alt="GitThreads showing an open issue, &quot;Update documentation for API changes #40&quot;, with its bug report at the top. Further down, a blue &quot;New since you last read&quot; divider separates older events from the newer ones below it: the issue was closed as completed, then reopened." width="100%">
+    <td width="50%" valign="top">
+      <h3>Customizable desktop alerts</h3>
+      Turn alerts on or off for each group, such as Mentioned you or Review requests.
     </td>
   </tr>
   <tr>
-    <td width="40%" valign="top">
+    <td width="50%" valign="top">
+      <img src="docs/images/new-since-last-read.png" alt="GitThreads showing an open issue, &quot;Update documentation for API changes #40&quot;, with its bug report at the top. Further down, a blue &quot;New since you last read&quot; divider separates older events from the newer ones below it: the issue was closed as completed, then reopened." width="100%">
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/desktop-alerts.png" alt="GitThreads Settings showing desktop alerts for the Priority group. Switches turn Bookmarked, Need attention, Your PRs, and Your issues on or off. Need attention has switches for Mentioned you, Mentioned your team, Review requests, Assigned, Approval requests, and Security alerts, and turning it off stops alerts for every group below it." width="100%">
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
       <h3>Multiple themes</h3>
       Light, dark, and dark dimmed.
-    </td>
-    <td width="60%">
-      <img src="docs/images/theme-light.png" alt="GitThreads in the light theme, with white and light gray panes. The sidebar, the thread list, and an open issue titled &quot;Security: Update vulnerable dependencies #71&quot; with its bug report and a reply are all in light colors." width="100%">
       <br><br>
-      <img src="docs/images/theme-dark.png" alt="GitThreads in the dark theme, with near-black panes. The same sidebar, thread list, and open issue &quot;Security: Update vulnerable dependencies #71&quot; appear in dark colors." width="100%">
-      <br><br>
-      <img src="docs/images/theme-dark-dimmed.png" alt="GitThreads in the dark dimmed theme, with softer blue-gray dark panes. The same sidebar, thread list, and open issue &quot;Security: Update vulnerable dependencies #71&quot; appear in the dimmed dark colors." width="100%">
+      <img src="docs/images/theme-light.png" alt="GitThreads in the light theme, with white and light gray panes. The sidebar, the thread list, and an open issue titled &quot;Security: Update vulnerable dependencies #71&quot; with its bug report and a reply are all in light colors." width="30%">&nbsp;&nbsp;
+      <img src="docs/images/theme-dark.png" alt="GitThreads in the dark theme, with near-black panes. The same sidebar, thread list, and open issue &quot;Security: Update vulnerable dependencies #71&quot; appear in dark colors." width="30%">&nbsp;&nbsp;
+      <img src="docs/images/theme-dark-dimmed.png" alt="GitThreads in the dark dimmed theme, with softer blue-gray dark panes. The same sidebar, thread list, and open issue &quot;Security: Update vulnerable dependencies #71&quot; appear in the dimmed dark colors." width="30%">
     </td>
   </tr>
 </table>
