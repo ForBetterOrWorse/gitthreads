@@ -1,6 +1,8 @@
 ---
 date: 2026-11-23
 status: accepted
+amended-by:
+  - 2026-12-02-update-from-out-of-date-screen.md
 ---
 
 # ADR: Out-of-date launch

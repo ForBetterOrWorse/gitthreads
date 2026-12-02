@@ -33,6 +33,7 @@ const APP_COMMANDS: &[&str] = &[
     "first_screen_rendered",
     "quit_app",
     "get_app_update",
+    "download_app_update",
     "restart_to_update",
 ];
 

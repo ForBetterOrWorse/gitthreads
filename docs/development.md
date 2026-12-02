@@ -238,6 +238,22 @@ Each step is `pnpm check:new-version <step>`, and it prints what to look for. Ru
 9. Offline: with the server running, run `pnpm mock:tick offline`, then `app`. The app logs `gitthreads: could not check for a new version: ...` and shows no dot. Run `pnpm mock:tick online` afterwards.
 10. `clean`: deletes the update folder and rebuilds the debug bundle, so it is back at the current version.
 
+#### Show the out-of-date screen in mock mode
+
+The out-of-date screen shows when the active account's database has a `PRAGMA user_version` above `db::SCHEMA_VERSION`. With the app quit and a mock account signed in at least once, `pnpm check:new-version outdate` sets the active mock account's database to one above `SCHEMA_VERSION`, and `pnpm check:new-version restore` sets it back. Then `pnpm check:new-version app` (or `pnpm debug:mock-app`) opens the screen. Both steps refuse to run while the app runs. Run `restore` before signing in again: an out-of-date database never opens.
+
+#### Check the update from the out-of-date screen
+
+Run this on macOS, after a mock account has signed in once (`pnpm debug:mock`, `ghp_mainuser`) and the app is quit. `prepare` is the same maintainer-only step as above. Each step prints what to look for.
+
+1. `prepare`, unless `$TMPDIR/gitthreads-update` already holds a `0.1.1` package. Then `outdate`.
+2. `serve` in one terminal and `app` in another. The sign-in frame shows "This version of GitThreads is out of date." Within a few seconds the button reads **Restart to update**, with "GitThreads 0.1.1 is ready." above it and no release page link.
+3. Click **Restart to update**. The app reopens as `0.1.1` (the relaunch drops the mock variables, as above). Quit it, then run `version`: it prints `0.1.1`.
+4. Stop the server and run `serve none`, then `app`. It starts at `0.1.0` and shows **Update GitThreads**. Click it: the warning "No newer version is available yet. Go to the release page to check." shows above the button, and the button stays focused.
+5. Offline: run `pnpm mock:tick offline` and click **Update GitThreads**. The warning "You're offline. Connect to the internet to download the new version." shows. Run `pnpm mock:tick online` afterwards.
+6. With nothing ready, click **Go to the release page**: the browser opens the latest release.
+7. Quit the app. Run `restore`, then `clean`.
+
 ### Scenarios
 
 Set one with `pnpm mock:tick scenario <name>` or `POST /__mock/scenario {"name": "<name>"}`. `none` clears it.

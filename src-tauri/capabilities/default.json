@@ -41,6 +41,7 @@
     "allow-first-screen-rendered",
     "allow-quit-app",
     "allow-get-app-update",
+    "allow-download-app-update",
     "allow-restart-to-update"
   ]
 }

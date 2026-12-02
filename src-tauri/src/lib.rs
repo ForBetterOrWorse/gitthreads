@@ -214,6 +214,7 @@ pub fn run() {
             commands::window::first_screen_rendered,
             commands::window::quit_app,
             commands::app_update::get_app_update,
+            commands::app_update::download_app_update,
             commands::app_update::restart_to_update,
         ])
         .build(tauri::generate_context!())

@@ -1,16 +1,14 @@
-.screen {
-  min-block-size: 100vh;
-}
-
-.column {
-  inline-size: 100%;
-  max-inline-size: 28rem;
-}
-
 .heading {
   text-align: center;
 }
 
+.panel,
 .banner {
   inline-size: 100%;
+}
+
+.hint {
+  margin: 0;
+  color: var(--fgColor-muted);
+  text-align: center;
 }

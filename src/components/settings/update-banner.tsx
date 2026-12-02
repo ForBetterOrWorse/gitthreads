@@ -7,10 +7,10 @@ import { useAppUpdateStore } from '../../store/app-update-store';
 import { BannerSlot } from '../app-shell/banner-slot';
 import { announce } from '../live-region/announce';
 
-const FAILED_TITLE = "Couldn't install the new version.";
-const FAILED_DESCRIPTION_MACOS = 'Check that GitThreads is in your Applications folder, and enter your password if your Mac asks for it.';
-const FAILED_DESCRIPTION_OTHER = 'Try again, and enter a password if your computer asks for one.';
-const PASSWORD_DESCRIPTION = 'Your computer will ask for a password to install it.';
+export const FAILED_TITLE = "Couldn't install the new version.";
+export const FAILED_DESCRIPTION_MACOS = 'Check that GitThreads is in your Applications folder, and enter your password if your Mac asks for it.';
+export const FAILED_DESCRIPTION_OTHER = 'Try again, and enter a password if your computer asks for one.';
+export const PASSWORD_DESCRIPTION = 'Your computer will ask for a password to install it.';
 
 /** The banner at the top of the Settings page while a new version is downloaded and ready. */
 export function UpdateBanner() {

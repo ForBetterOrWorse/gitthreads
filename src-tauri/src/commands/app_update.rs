@@ -12,6 +12,15 @@ pub fn get_app_update(updates: State<AppUpdates>) -> AppUpdate {
     updates.status()
 }
 
+/// Downloads the newest version now, or waits for the download a background check has started.
+/// Resolves with the status once a version is ready.
+#[tauri::command]
+pub async fn download_app_update(
+    updates: State<'_, AppUpdates>,
+) -> Result<AppUpdate, AppUpdateError> {
+    updates.download().await
+}
+
 /// Installs the ready version, then restarts the app. Installing can wait on a password prompt
 /// (`.deb`, a macOS app folder the user cannot write), so it runs off the async runtime's
 /// threads. On Windows a successful install never returns: the plugin exits the process after

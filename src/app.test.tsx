@@ -43,7 +43,7 @@ describe('App', () => {
 
     render(<App />);
 
-    expect(await screen.findByRole('button', { name: 'Get the latest version' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Update GitThreads' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sign in with GitHub' })).not.toBeInTheDocument();
     expect(getSession).not.toHaveBeenCalled();
   });

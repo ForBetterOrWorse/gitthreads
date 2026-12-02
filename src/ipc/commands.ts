@@ -58,6 +58,7 @@ export type CommandTable = {
   first_screen_rendered: { args: undefined; result: void };
   quit_app: { args: undefined; result: void };
   get_app_update: { args: undefined; result: AppUpdate };
+  download_app_update: { args: undefined; result: AppUpdate };
   restart_to_update: { args: undefined; result: void };
 };
 
@@ -305,6 +306,14 @@ export function quitApp(): Promise<void> {
 /** The running version, and the downloaded version waiting to install, if any. */
 export function getAppUpdate(): Promise<AppUpdate> {
   return call('get_app_update');
+}
+
+/**
+ * Downloads the newest version now, or waits for the download a background check started. Resolves once a version is
+ * ready. Rejects with an `AppUpdateError`.
+ */
+export function downloadAppUpdate(): Promise<AppUpdate> {
+  return call('download_app_update');
 }
 
 /** Installs the ready version. Rejects with an `AppUpdateError`. On success the app closes and reopens. */

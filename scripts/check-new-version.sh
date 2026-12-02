@@ -28,6 +28,8 @@ Steps:
   app               Rebuild the current version and start it against the mock server.
   version           Print the version of the debug bundle.
   tamper            Corrupt the prepared package, for the refusal step.
+  outdate           Make the mock account's database newer than this version, to show the out-of-date screen.
+  restore           Put the mock account's database back.
   clean             Delete the update folder and rebuild the debug bundle.
 USAGE
 }
@@ -66,6 +68,46 @@ current_version() {
       exit
     }
   ' src-tauri/Cargo.toml
+}
+
+# The mock account the app signed in last, whose database the out-of-date steps change.
+mock_database() {
+  local identifier data_dir pointer account_id
+  identifier="$(sed -n 's/.*"identifier"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' src-tauri/tauri.conf.json)"
+  data_dir="$HOME/Library/Application Support/$identifier"
+  pointer="$data_dir/active-account-mock"
+  if [[ ! -f "$pointer" ]]; then
+    fail "No signed-in mock account. Run pnpm debug:mock, sign in with ghp_mainuser, then quit the app."
+  fi
+  account_id="$(tr -d '[:space:]' <"$pointer")"
+  echo "$data_dir/accounts-mock/$account_id/gitthreads.sqlite3"
+}
+
+schema_version() {
+  sed -n 's/^pub const SCHEMA_VERSION: i32 = \([0-9]*\);.*/\1/p' src-tauri/src/db/mod.rs
+}
+
+database_is_out_of_date() {
+  local database
+  database="$(mock_database 2>/dev/null)" || return 1
+  [[ -f "$database" ]] || return 1
+  [[ "$(sqlite3 "$database" 'PRAGMA user_version;')" -gt "$(schema_version)" ]]
+}
+
+require_app_quit() {
+  if pgrep -f 'target/debug/(bundle/macos/GitThreads\.app/Contents/MacOS/GitThreads|gitthreads)' >/dev/null; then
+    fail "GitThreads is running. Quit it, then run this step again."
+  fi
+}
+
+set_database_version() {
+  local database version="$1"
+  require_app_quit
+  database="$(mock_database)"
+  if [[ ! -f "$database" ]]; then
+    fail "No database at $database."
+  fi
+  sqlite3 "$database" "PRAGMA user_version = $version;"
 }
 
 step_prepare() {
@@ -116,6 +158,22 @@ step_serve() {
 }
 
 step_app() {
+  if database_is_out_of_date; then
+    cat <<'OUTDATED'
+Starting the current version against the mock server. The mock database is out of date.
+Pass, with a package served by: pnpm check:new-version serve
+  - The sign-in frame shows "This version of GitThreads is out of date."
+  - Within a few seconds the button reads "Restart to update", with "GitThreads <version> is ready." above it
+    and no release page link.
+Pass, with: pnpm check:new-version serve none
+  - The button reads "Update GitThreads". Click it: the warning "No newer version is available yet. Go to the release page to check."
+Pass, with the server running and: pnpm mock:tick offline
+  - Click "Update GitThreads": the warning "You're offline. Connect to the internet to download the new version."
+  - Run pnpm mock:tick online afterwards.
+Pass, with nothing ready: "Go to the release page" opens the browser at the latest release.
+OUTDATED
+    exec pnpm debug:mock-app
+  fi
   cat <<'APP'
 Starting the current version against the mock server. Sign in with ghp_mainuser if the sign-in screen shows.
 Pass, within a few seconds when the server offers an update:
@@ -143,6 +201,21 @@ step_tamper() {
   echo "Run: pnpm check:new-version prepare again to restore the package."
 }
 
+step_outdate() {
+  local next=$(($(schema_version) + 1))
+  set_database_version "$next"
+  echo "Set the mock database to schema version $next, one above this version."
+  echo "Pass: pnpm check:new-version app shows the out-of-date screen. Run: pnpm check:new-version restore when done."
+}
+
+step_restore() {
+  local current
+  current="$(schema_version)"
+  set_database_version "$current"
+  echo "Set the mock database back to schema version $current."
+  echo "Pass: pnpm check:new-version app opens the inbox, or the sign-in screen when no account is signed in."
+}
+
 step_clean() {
   rm -rf "$UPDATE_DIR"
   echo "Deleted $UPDATE_DIR. Rebuilding the debug bundle at the current version."
@@ -159,6 +232,8 @@ case "$step" in
   app) step_app ;;
   version) step_version ;;
   tamper) step_tamper ;;
+  outdate) step_outdate ;;
+  restore) step_restore ;;
   clean) step_clean ;;
   *) usage ;;
 esac

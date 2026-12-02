@@ -629,7 +629,7 @@ pub struct ReadyUpdate {
     pub installs_on_quit: bool,
 }
 
-/// Why `restart_to_update` failed. The reason goes to the log, never to the UI.
+/// Why `download_app_update` or `restart_to_update` failed. The reason goes to the log, never to the UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, thiserror::Error, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -641,6 +641,15 @@ pub enum AppUpdateError {
     /// the app runs from a read-only location, or the package file is gone.
     #[error("the new version could not be installed")]
     InstallFailed,
+    /// The computer could not reach the server, so the download did not start.
+    #[error("the computer is offline")]
+    Offline,
+    /// GitHub has no version newer than this one, or the app never looks for one.
+    #[error("no newer version is available")]
+    NoNewerVersion,
+    /// The check or the download failed for a reason other than being offline.
+    #[error("the new version could not be downloaded")]
+    DownloadFailed,
 }
 
 /// Why a device sign-in ended without a session.

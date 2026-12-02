@@ -193,9 +193,40 @@ pub struct Found<H> {
     pub handle: H,
 }
 
-pub type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
+/// Why a check or a download failed. `reason` is the text for the log. `offline` is set when the
+/// computer could not reach the server at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceError {
+    pub offline: bool,
+    pub reason: String,
+}
 
-/// Where new versions come from. Errors are the reason text for the log.
+impl SourceError {
+    fn other(reason: impl ToString) -> Self {
+        Self {
+            offline: false,
+            reason: reason.to_string(),
+        }
+    }
+}
+
+impl From<tauri_plugin_updater::Error> for SourceError {
+    fn from(error: tauri_plugin_updater::Error) -> Self {
+        // The same rule as `github::classify`: a refused connection or a timeout.
+        let offline = matches!(
+            &error,
+            tauri_plugin_updater::Error::Reqwest(source) if source.is_connect() || source.is_timeout()
+        );
+        Self {
+            offline,
+            reason: error.to_string(),
+        }
+    }
+}
+
+pub type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, SourceError>> + Send + 'a>>;
+
+/// Where new versions come from.
 pub trait VersionSource: Send + Sync {
     type Handle: Clone + Send + Sync;
 
@@ -206,10 +237,59 @@ pub trait VersionSource: Send + Sync {
     fn download<'a>(&'a self, found: &'a Found<Self::Handle>) -> SourceFuture<'a, Vec<u8>>;
 }
 
+/// What one check found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckOutcome {
+    /// A version is ready, newly downloaded or from an earlier check.
+    Ready,
+    /// GitHub has nothing newer than the running version.
+    NoNewer,
+}
+
+/// Why a check ended without a version. Each holds the log line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckFailure {
+    /// The computer could not reach the server.
+    Offline(String),
+    Check(String),
+    Download(String),
+}
+
+impl CheckFailure {
+    fn log(&self) {
+        let (Self::Offline(line) | Self::Check(line) | Self::Download(line)) = self;
+        eprintln!("gitthreads: {line}");
+    }
+
+    fn check(error: SourceError) -> Self {
+        let line = format!("could not check for a new version: {}", error.reason);
+        if error.offline {
+            Self::Offline(line)
+        } else {
+            Self::Check(line)
+        }
+    }
+
+    fn download(version: &Version, error: SourceError) -> Self {
+        let line = format!("could not download GitThreads {version}: {}", error.reason);
+        if error.offline {
+            Self::Offline(line)
+        } else {
+            Self::Download(line)
+        }
+    }
+}
+
 /// Checks at once, then four hours after the start of each check by the wall clock. Every failure
-/// is logged and the next check tries again.
+/// is logged and the next check tries again. `check_lock` makes a check and `download_now` take
+/// turns.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is one shared piece the tests replace with a fake"
+)]
 pub async fn run<S: VersionSource>(
     state: Arc<Mutex<UpdateState<S::Handle>>>,
+    check_lock: Arc<tokio::sync::Mutex<()>>,
     source: S,
     store: PackageStore,
     clock: impl Clock,
@@ -219,8 +299,44 @@ pub async fn run<S: VersionSource>(
 ) {
     loop {
         let started = clock.now();
-        check_once(&state, &source, &store, installs_on_quit, &emit).await;
+        {
+            let _turn = check_lock.lock().await;
+            if let Err(failure) = check_once(&state, &source, &store, installs_on_quit, &emit).await
+            {
+                failure.log();
+            }
+        }
         wait_until_next_check(started, &clock, &sleeper).await;
+    }
+}
+
+/// Downloads the newest version now, for a user who asked. Waits for a check that runs, so one
+/// package is never downloaded twice, and returns at once when a version is already ready.
+pub async fn download_now<S: VersionSource>(
+    state: &Mutex<UpdateState<S::Handle>>,
+    check_lock: &tokio::sync::Mutex<()>,
+    source: &S,
+    store: &PackageStore,
+    installs_on_quit: bool,
+    emit: &impl Fn(AppUpdate),
+) -> Result<AppUpdate, AppUpdateError> {
+    let _turn = check_lock.lock().await;
+    let status = lock(state).status(installs_on_quit);
+    if status.ready.is_some() {
+        return Ok(status);
+    }
+    match check_once(state, source, store, installs_on_quit, emit).await {
+        Ok(CheckOutcome::Ready) => Ok(lock(state).status(installs_on_quit)),
+        Ok(CheckOutcome::NoNewer) => Err(AppUpdateError::NoNewerVersion),
+        Err(failure) => {
+            failure.log();
+            Err(match failure {
+                CheckFailure::Offline(_) => AppUpdateError::Offline,
+                CheckFailure::Check(_) | CheckFailure::Download(_) => {
+                    AppUpdateError::DownloadFailed
+                }
+            })
+        }
     }
 }
 
@@ -230,31 +346,34 @@ async fn check_once<S: VersionSource>(
     store: &PackageStore,
     installs_on_quit: bool,
     emit: &impl Fn(AppUpdate),
-) {
-    let newer_than = lock(state).newest().clone();
-    let found = match source.check(newer_than).await {
-        Ok(Some(found)) => found,
-        Ok(None) => return,
-        Err(error) => {
-            eprintln!("gitthreads: could not check for a new version: {error}");
-            return;
+) -> Result<CheckOutcome, CheckFailure> {
+    let settled = || {
+        if lock(state).status(installs_on_quit).ready.is_some() {
+            CheckOutcome::Ready
+        } else {
+            CheckOutcome::NoNewer
         }
     };
+    let newer_than = lock(state).newest().clone();
+    let found = match source
+        .check(newer_than)
+        .await
+        .map_err(CheckFailure::check)?
+    {
+        Some(found) => found,
+        None => return Ok(settled()),
+    };
     if !lock(state).wants(&found.version) {
-        return;
+        return Ok(settled());
     }
     let version = &found.version;
-    let download_failed = |error: String| {
-        eprintln!("gitthreads: could not download GitThreads {version}: {error}");
-    };
-    let bytes = match source.download(&found).await {
-        Ok(bytes) => bytes,
-        Err(error) => return download_failed(error),
-    };
-    let package = match store.write(version, &bytes) {
-        Ok(package) => package,
-        Err(error) => return download_failed(error.to_string()),
-    };
+    let bytes = source
+        .download(&found)
+        .await
+        .map_err(|error| CheckFailure::download(version, error))?;
+    let package = store
+        .write(version, &bytes)
+        .map_err(|error| CheckFailure::download(version, SourceError::other(error)))?;
     let (replaced, status) = {
         let mut state = lock(state);
         let replaced = state.set_ready(Ready {
@@ -270,6 +389,7 @@ async fn check_once<S: VersionSource>(
         eprintln!("gitthreads: could not delete the old package: {error}");
     }
     emit(status);
+    Ok(CheckOutcome::Ready)
 }
 
 async fn wait_until_next_check(started: DateTime<Utc>, clock: &impl Clock, sleeper: &impl Sleeper) {
@@ -297,6 +417,16 @@ fn lock<H: Clone>(state: &Mutex<UpdateState<H>>) -> MutexGuard<'_, UpdateState<H
 pub struct AppUpdates {
     state: Arc<Mutex<UpdateState<Update>>>,
     installs_on_quit: bool,
+    /// `None` when the endpoint is off, so nothing looks for a version.
+    checks: Option<Checks>,
+}
+
+/// What `download_app_update` needs to look for a version, shared with the background loop.
+struct Checks {
+    lock: Arc<tokio::sync::Mutex<()>>,
+    source: PluginSource,
+    store: PackageStore,
+    emitter: AppHandle,
 }
 
 impl AppUpdates {
@@ -312,12 +442,31 @@ impl AppUpdates {
         lock(&self.state).install_failed();
     }
 
+    /// Downloads the newest version now. With checks off, there is none to find.
+    pub async fn download(&self) -> Result<AppUpdate, AppUpdateError> {
+        let Some(checks) = &self.checks else {
+            return Err(AppUpdateError::NoNewerVersion);
+        };
+        download_now(
+            &self.state,
+            &checks.lock,
+            &checks.source,
+            &checks.store,
+            self.installs_on_quit,
+            &|status| {
+                let _ = checks.emitter.emit(APP_UPDATE_CHANGED_EVENT, status);
+            },
+        )
+        .await
+    }
+
     fn take_for_quit(&self) -> Option<Ready<Update>> {
         lock(&self.state).take_for_quit(self.installs_on_quit)
     }
 }
 
 /// The real source: the updater plugin, built fresh on every check.
+#[derive(Clone)]
 struct PluginSource {
     app: AppHandle,
     endpoint: UpdateEndpoint,
@@ -330,21 +479,17 @@ impl VersionSource for PluginSource {
         Box::pin(async move {
             let mut builder = self.app.updater_builder();
             if let UpdateEndpoint::Loopback(url) = &self.endpoint {
-                let url = url.parse().map_err(|error| format!("{error}"))?;
-                builder = builder
-                    .endpoints(vec![url])
-                    .map_err(|error| error.to_string())?;
+                let url = url.parse().map_err(SourceError::other)?;
+                builder = builder.endpoints(vec![url])?;
             }
             // The plugin skips every version that is not newer than the newest one the app has.
             let updater = builder
                 .version_comparator(move |_, release| release.version > newer_than)
-                .build()
-                .map_err(|error| error.to_string())?;
-            let update = updater.check().await.map_err(|error| error.to_string())?;
+                .build()?;
+            let update = updater.check().await?;
             update
                 .map(|update| {
-                    let version =
-                        Version::parse(&update.version).map_err(|error| error.to_string())?;
+                    let version = Version::parse(&update.version).map_err(SourceError::other)?;
                     Ok(Found {
                         version,
                         handle: update,
@@ -355,13 +500,7 @@ impl VersionSource for PluginSource {
     }
 
     fn download<'a>(&'a self, found: &'a Found<Update>) -> SourceFuture<'a, Vec<u8>> {
-        Box::pin(async move {
-            found
-                .handle
-                .download(|_, _| {}, || {})
-                .await
-                .map_err(|error| error.to_string())
-        })
+        Box::pin(async move { Ok(found.handle.download(|_, _| {}, || {}).await?) })
     }
 }
 
@@ -373,35 +512,40 @@ pub fn start(app: &AppHandle, endpoint: UpdateEndpoint) -> tauri::Result<()> {
     // The updater compares against this version, which a `--config` override can change and
     // `CARGO_PKG_VERSION` would not follow.
     let current = app.package_info().version.clone();
-    let updates = AppUpdates {
-        state: Arc::new(Mutex::new(UpdateState::new(current))),
-        installs_on_quit,
-    };
-    let state = Arc::clone(&updates.state);
-    app.manage(updates);
     let store = PackageStore::new(app.path().app_cache_dir()?.join(PACKAGE_DIR_NAME));
     if let Err(error) = store.clear() {
         eprintln!("gitthreads: could not clear old new-version packages: {error}");
     }
-    if endpoint == UpdateEndpoint::Off {
-        return Ok(());
-    }
-    let emitter = app.clone();
-    let source = PluginSource {
-        app: app.clone(),
-        endpoint,
-    };
-    tauri::async_runtime::spawn(run(
-        state,
-        source,
-        store,
-        crate::actions::SystemClock,
-        TokioSleeper,
-        installs_on_quit,
-        move |status| {
-            let _ = emitter.emit(APP_UPDATE_CHANGED_EVENT, status);
+    let state = Arc::new(Mutex::new(UpdateState::new(current)));
+    let checks = (endpoint != UpdateEndpoint::Off).then(|| Checks {
+        lock: Arc::new(tokio::sync::Mutex::new(())),
+        source: PluginSource {
+            app: app.clone(),
+            endpoint,
         },
-    ));
+        store,
+        emitter: app.clone(),
+    });
+    if let Some(checks) = &checks {
+        let emitter = app.clone();
+        tauri::async_runtime::spawn(run(
+            Arc::clone(&state),
+            Arc::clone(&checks.lock),
+            checks.source.clone(),
+            checks.store.clone(),
+            crate::actions::SystemClock,
+            TokioSleeper,
+            installs_on_quit,
+            move |status| {
+                let _ = emitter.emit(APP_UPDATE_CHANGED_EVENT, status);
+            },
+        ));
+    }
+    app.manage(AppUpdates {
+        state,
+        installs_on_quit,
+        checks,
+    });
     Ok(())
 }
 
@@ -679,6 +823,16 @@ mod tests {
         check_times: Mutex<Vec<Duration>>,
         newer_than: Mutex<Vec<Version>>,
         downloaded: Mutex<Vec<Version>>,
+        /// A download waits for a permit, so a test decides when it finishes.
+        download_gate: Option<Arc<tokio::sync::Semaphore>>,
+    }
+
+    /// The reason "offline" stands for a computer that cannot reach the server.
+    fn source_error(reason: &str) -> SourceError {
+        SourceError {
+            offline: reason == "offline",
+            reason: reason.to_owned(),
+        }
     }
 
     impl FakeSource {
@@ -694,6 +848,19 @@ mod tests {
                 check_times: Mutex::default(),
                 newer_than: Mutex::default(),
                 downloaded: Mutex::default(),
+                download_gate: None,
+            })
+        }
+
+        fn gated(
+            time: &Arc<FakeTime>,
+            checks: Vec<Outcome>,
+            downloads: Vec<Result<Vec<u8>, &'static str>>,
+            gate: &Arc<tokio::sync::Semaphore>,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                download_gate: Some(Arc::clone(gate)),
+                ..Arc::into_inner(Self::new(time, checks, downloads)).unwrap()
             })
         }
     }
@@ -708,7 +875,7 @@ mod tests {
             Box::pin(async move {
                 match next {
                     None => pending().await,
-                    Some(Err(error)) => Err(error.to_owned()),
+                    Some(Err(error)) => Err(source_error(error)),
                     Some(Ok(found)) => Ok(found.map(|version| Found {
                         version: v(version),
                         handle: "handle",
@@ -720,7 +887,12 @@ mod tests {
         fn download<'a>(&'a self, found: &'a Found<&'static str>) -> SourceFuture<'a, Vec<u8>> {
             self.downloaded.lock().unwrap().push(found.version.clone());
             let next = self.downloads.lock().unwrap().pop_front().unwrap();
-            Box::pin(ready(next.map_err(str::to_owned)))
+            Box::pin(async move {
+                if let Some(gate) = &self.download_gate {
+                    gate.acquire().await.unwrap().forget();
+                }
+                next.map_err(source_error)
+            })
         }
     }
 
@@ -747,6 +919,7 @@ mod tests {
             Duration::from_millis(50),
             run(
                 Arc::clone(&state),
+                Arc::new(tokio::sync::Mutex::new(())),
                 Arc::clone(&source),
                 PackageStore::new(dir.path().join("updates")),
                 Arc::clone(&time),
@@ -880,5 +1053,139 @@ mod tests {
         let run = run_loop(FakeTime::new(), vec![Ok(Some("1.0.0"))], vec![]).await;
         assert!(run.source.downloaded.lock().unwrap().is_empty());
         assert!(run.emitted.lock().unwrap().is_empty());
+    }
+
+    struct Download {
+        state: Arc<Mutex<UpdateState<&'static str>>>,
+        source: Arc<FakeSource>,
+        emitted: Mutex<Vec<AppUpdate>>,
+        dir: tempfile::TempDir,
+    }
+
+    impl Download {
+        fn new(source: Arc<FakeSource>) -> Self {
+            Self {
+                state: Arc::new(Mutex::new(UpdateState::new(v("1.0.0")))),
+                source,
+                emitted: Mutex::default(),
+                dir: tempfile::tempdir().unwrap(),
+            }
+        }
+
+        fn store(&self) -> PackageStore {
+            PackageStore::new(self.dir.path().join("updates"))
+        }
+
+        async fn ask(
+            &self,
+            check_lock: &tokio::sync::Mutex<()>,
+        ) -> Result<AppUpdate, AppUpdateError> {
+            download_now(
+                &self.state,
+                check_lock,
+                &self.source,
+                &self.store(),
+                true,
+                &|status| self.emitted.lock().unwrap().push(status),
+            )
+            .await
+        }
+    }
+
+    #[tokio::test]
+    async fn should_return_ready_without_checking_when_a_version_is_ready() {
+        let download = Download::new(FakeSource::new(&FakeTime::new(), vec![], vec![]));
+        download.state.lock().unwrap().set_ready(Ready {
+            version: v("1.1.0"),
+            handle: "handle",
+            package: PathBuf::from("1.1.0.update"),
+        });
+
+        let status = download.ask(&tokio::sync::Mutex::new(())).await.unwrap();
+
+        assert_eq!(status.ready.unwrap().version, "1.1.0");
+        assert!(download.source.check_times.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_not_download_twice_when_asked_during_a_background_check() {
+        let time = FakeTime::new();
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        // Two packages are queued, so a second download would succeed and emit again.
+        let source = FakeSource::gated(
+            &time,
+            vec![Ok(Some("1.1.0")), Ok(Some("1.1.0"))],
+            vec![Ok(b"one".to_vec()), Ok(b"two".to_vec())],
+            &gate,
+        );
+        let download = Download::new(source);
+        let check_lock = Arc::new(tokio::sync::Mutex::new(()));
+        let background = run(
+            Arc::clone(&download.state),
+            Arc::clone(&check_lock),
+            Arc::clone(&download.source),
+            download.store(),
+            Arc::clone(&time),
+            Arc::clone(&time),
+            true,
+            |status| download.emitted.lock().unwrap().push(status),
+        );
+        let asked = async {
+            let (status, ()) = tokio::join!(download.ask(&check_lock), async {
+                for _ in 0..10 {
+                    tokio::task::yield_now().await;
+                }
+                gate.add_permits(2);
+            });
+            status
+        };
+        let status = tokio::time::timeout(Duration::from_millis(500), async {
+            tokio::select! {
+                biased;
+                () = background => unreachable!("the loop never ends"),
+                status = asked => status,
+            }
+        })
+        .await
+        .expect("the click waits for the check, then finishes");
+
+        assert_eq!(download.source.downloaded.lock().unwrap().len(), 1);
+        assert_eq!(download.emitted.lock().unwrap().len(), 1);
+        assert_eq!(status.unwrap().ready.unwrap().version, "1.1.0");
+    }
+
+    #[tokio::test]
+    async fn should_report_no_newer_version_when_the_source_finds_none() {
+        let download = Download::new(FakeSource::new(&FakeTime::new(), vec![Ok(None)], vec![]));
+        assert_eq!(
+            download.ask(&tokio::sync::Mutex::new(())).await,
+            Err(AppUpdateError::NoNewerVersion)
+        );
+    }
+
+    #[tokio::test]
+    async fn should_report_offline_when_the_source_cannot_connect() {
+        let download = Download::new(FakeSource::new(
+            &FakeTime::new(),
+            vec![Err("offline")],
+            vec![],
+        ));
+        assert_eq!(
+            download.ask(&tokio::sync::Mutex::new(())).await,
+            Err(AppUpdateError::Offline)
+        );
+    }
+
+    #[tokio::test]
+    async fn should_report_download_failed_when_the_download_fails() {
+        let download = Download::new(FakeSource::new(
+            &FakeTime::new(),
+            vec![Ok(Some("1.1.0"))],
+            vec![Err("bad signature")],
+        ));
+        assert_eq!(
+            download.ask(&tokio::sync::Mutex::new(())).await,
+            Err(AppUpdateError::DownloadFailed)
+        );
     }
 }
