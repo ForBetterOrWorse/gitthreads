@@ -23,6 +23,8 @@ query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $af
         nodes {
           id
           bodyHTML
+          isMinimized
+          minimizedReason
           createdAt
           author {
             login
@@ -33,6 +35,8 @@ query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $af
             nodes {
               id
               bodyHTML
+              isMinimized
+              minimizedReason
               createdAt
               author {
                 login

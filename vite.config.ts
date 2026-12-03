@@ -42,6 +42,14 @@ export default defineConfig({
           environment: 'node',
         },
       },
+      {
+        test: {
+          name: 'scripts',
+          include: ['scripts/**/*.test.ts'],
+          globals: true,
+          environment: 'node',
+        },
+      },
     ],
   },
 });

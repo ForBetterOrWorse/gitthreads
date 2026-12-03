@@ -757,6 +757,95 @@ pub enum LinkedSubjectKind {
     PullRequest,
 }
 
+/// A commit named by a timeline event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct LinkedCommit {
+    /// `owner/name`, set only when the commit lives in another repository.
+    pub repository: Option<String>,
+    pub abbreviated_oid: String,
+    pub headline: String,
+    pub url: String,
+}
+
+/// A Projects (v2) board named by a timeline event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct LinkedProject {
+    pub title: String,
+    pub url: String,
+}
+
+/// A discussion a timeline event links to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct LinkedDiscussion {
+    #[ts(type = "number")]
+    pub number: i64,
+    pub title: String,
+    pub url: String,
+}
+
+/// How long a user was blocked, as GitHub's `UserBlockDuration`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum BlockDuration {
+    OneDay,
+    ThreeDays,
+    OneWeek,
+    OneMonth,
+    Permanent,
+}
+
+/// Why a conversation was locked, as GitHub's `LockReason`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum LockReason {
+    OffTopic,
+    Resolved,
+    Spam,
+    TooHeated,
+}
+
+/// What closed an issue or pull request, as GitHub's `Closer` union. A closer GitHub does not name (a project, or a type added later) is `None` on the event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum Closer {
+    Commit { commit: LinkedCommit },
+    PullRequest { pull_request: LinkedSubject },
+}
+
+/// Which side of a duplicate mark this conversation is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum DuplicateSide {
+    /// This conversation was marked as a duplicate of `other`.
+    Duplicate,
+    /// `other` was marked as a duplicate of this conversation.
+    Canonical,
+}
+
+/// How auto-merge will merge the pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoMergeMethod {
+    Merge,
+    Squash,
+    Rebase,
+}
+
 /// What a timeline event records, with the data its line shows. The `event` key names the kind.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
@@ -766,10 +855,16 @@ pub enum LinkedSubjectKind {
 )]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub enum EventKind {
-    Merged,
-    /// `close_reason` is set only on an issue's closed event.
+    /// `commit` is the merge commit; `None` when GitHub returns none (the commit is gone). `ref_name` is the branch merged into; `None` when GitHub returns no name.
+    Merged {
+        commit: Option<LinkedCommit>,
+        ref_name: Option<String>,
+    },
+    /// `close_reason` is set only on an issue's closed event. `closer` is `None` when nothing is named as the closer: a plain close, or a closer GitHub does not name. `duplicate_of` is `None` unless the issue was closed as a duplicate of a conversation GitHub returns.
     Closed {
         close_reason: Option<CloseReason>,
+        closer: Option<Closer>,
+        duplicate_of: Option<LinkedSubject>,
     },
     Reopened,
     /// `subject` is the requested reviewer's login or `org/team`; `None` when GitHub no longer returns the reviewer.
@@ -794,6 +889,202 @@ pub enum EventKind {
     },
     Disconnected {
         linked: LinkedSubject,
+    },
+    /// Another issue or pull request mentioned this one. `will_close_target` is true when the mention closes this conversation on merge.
+    CrossReferenced {
+        source: LinkedSubject,
+        will_close_target: bool,
+    },
+    /// A commit mentioned this conversation.
+    Referenced {
+        commit: LinkedCommit,
+        /// The GitHub account of the commit's author. `None` when the author's email matches no account.
+        author: Option<ConversationAuthor>,
+        /// The name in the commit's author line, shown when `author` is `None`.
+        author_name: Option<String>,
+    },
+    /// The head branch was deleted.
+    HeadRefDeleted {
+        ref_name: String,
+    },
+    /// The deleted head branch was restored.
+    HeadRefRestored {
+        ref_name: String,
+    },
+    /// The conversation was locked to collaborators. `reason` is `None` when the locker gave none, or gave one GitHub added after this app was built.
+    Locked {
+        reason: Option<LockReason>,
+    },
+    Unlocked,
+    /// Auto-merge was turned on. The actor is the user who turned it on.
+    AutoMergeEnabled {
+        method: AutoMergeMethod,
+    },
+    /// Auto-merge was turned off. `reason` is `None` when GitHub gives none.
+    AutoMergeDisabled {
+        reason: Option<String>,
+    },
+    /// The issue was moved here. `from_repository` is `owner/name`, or `None` when GitHub no longer returns the old repository.
+    Transferred {
+        from_repository: Option<String>,
+    },
+    Pinned,
+    Unpinned,
+    /// The item was added to a project.
+    AddedToProject {
+        project: LinkedProject,
+    },
+    /// The item was removed from a project.
+    RemovedFromProject {
+        project: LinkedProject,
+    },
+    /// The item's status field changed in a project.
+    ProjectStatusChanged {
+        project: LinkedProject,
+        previous_status: String,
+        status: String,
+    },
+    /// The issue was created from a draft item in a project.
+    ConvertedFromDraft {
+        project: LinkedProject,
+    },
+    /// `parent` was set as this issue's parent issue.
+    ParentIssueAdded {
+        parent: LinkedSubject,
+    },
+    /// `parent` stopped being this issue's parent issue.
+    ParentIssueRemoved {
+        parent: LinkedSubject,
+    },
+    /// `sub_issue` was added as a sub-issue of this issue.
+    SubIssueAdded {
+        sub_issue: LinkedSubject,
+    },
+    /// `sub_issue` stopped being a sub-issue of this issue.
+    SubIssueRemoved {
+        sub_issue: LinkedSubject,
+    },
+    /// The issue got an issue type.
+    IssueTypeAdded {
+        issue_type: String,
+    },
+    /// The issue lost its issue type.
+    IssueTypeRemoved {
+        issue_type: String,
+    },
+    /// The issue's type changed from `previous_issue_type` to `issue_type`.
+    IssueTypeChanged {
+        issue_type: String,
+        previous_issue_type: String,
+    },
+    /// An issue field got a value. `value` is the date, number, or text, or the chosen options joined with a comma.
+    IssueFieldAdded {
+        field: String,
+        value: String,
+    },
+    /// An issue field changed value. Each value reads as in `IssueFieldAdded`.
+    IssueFieldChanged {
+        field: String,
+        /// `None` when the field had no value before.
+        previous_value: Option<String>,
+        /// `None` when the field has no value now.
+        value: Option<String>,
+    },
+    /// An issue field lost its value.
+    IssueFieldRemoved {
+        field: String,
+        /// The value the field held, read as in `IssueFieldAdded`. `None` when GitHub names none.
+        value: Option<String>,
+    },
+    /// `blocking_issue` was marked as blocking this item.
+    BlockedByAdded {
+        blocking_issue: LinkedSubject,
+    },
+    /// `blocking_issue` stopped blocking this item.
+    BlockedByRemoved {
+        blocking_issue: LinkedSubject,
+    },
+    /// This item was marked as blocking `blocked_issue`.
+    BlockingAdded {
+        blocked_issue: LinkedSubject,
+    },
+    /// This item stopped blocking `blocked_issue`.
+    BlockingRemoved {
+        blocked_issue: LinkedSubject,
+    },
+    /// The issue was turned into a discussion.
+    ConvertedToDiscussion {
+        discussion: LinkedDiscussion,
+    },
+    /// A comment was deleted. `author` is the login of the comment's author; `None` when GitHub no longer returns the account.
+    CommentDeleted {
+        author: Option<String>,
+    },
+    /// The actor blocked `user` from the owner's repositories for `duration`.
+    UserBlocked {
+        user: String,
+        duration: BlockDuration,
+    },
+    /// The pull request was deployed to `environment`, such as `Preview`.
+    Deployed {
+        environment: String,
+    },
+    /// A deployment of the pull request moved to `environment`.
+    DeploymentEnvironmentChanged {
+        environment: String,
+    },
+    /// The actor pinned the comment at `comment_url`.
+    CommentPinned {
+        comment_url: String,
+    },
+    /// The actor unpinned the comment at `comment_url`.
+    CommentUnpinned {
+        comment_url: String,
+    },
+    /// The pull request joined the merge queue. The actor is the user who queued it.
+    AddedToMergeQueue,
+    /// The pull request left the merge queue. `reason` is GitHub's text, such as the failed checks; `None` when GitHub gives none.
+    RemovedFromMergeQueue {
+        reason: Option<String>,
+    },
+    /// The pull request joined a stack. `stack_number` is `None` when GitHub gives none.
+    AddedToStack {
+        #[ts(type = "number | null")]
+        stack_number: Option<i64>,
+    },
+    /// The pull request left a stack. `stack_number` is `None` when GitHub gives none.
+    RemovedFromStack {
+        #[ts(type = "number | null")]
+        stack_number: Option<i64>,
+    },
+    /// The base branch was deleted. `ref_name` is `None` when GitHub gives no name.
+    BaseRefDeleted {
+        ref_name: Option<String>,
+    },
+    /// The base branch was force-pushed from `before_oid` to `after_oid` (abbreviated). Each is `None` when GitHub no longer returns it.
+    BaseRefForcePushed {
+        ref_name: Option<String>,
+        before_oid: Option<String>,
+        after_oid: Option<String>,
+    },
+    /// GitHub moved the pull request from `old_base` to `new_base`, for example after the old base was merged.
+    AutomaticBaseChangeSucceeded {
+        old_base: String,
+        new_base: String,
+    },
+    /// GitHub could not move the pull request from `old_base` to `new_base`.
+    AutomaticBaseChangeFailed {
+        old_base: String,
+        new_base: String,
+    },
+    /// Names the other conversation: this one is the duplicate of `other`, or `other` is a duplicate of this one (see `side`).
+    MarkedAsDuplicate {
+        side: DuplicateSide,
+        other: LinkedSubject,
+    },
+    UnmarkedAsDuplicate {
+        side: DuplicateSide,
+        other: LinkedSubject,
     },
     Labeled {
         label: String,
@@ -823,9 +1114,11 @@ pub enum EventKind {
     ReviewRequestRemoved {
         subject: Option<String>,
     },
-    /// `review_author` is the login of the dismissed review's author, and `message` the reason given.
+    /// `review_author` is the login of the dismissed review's author, `review_url` links to that review, and `message` is the reason given. `stale_commit` is the commit whose push made the review stale; GitHub words that dismissal "stale review via <hash>".
     ReviewDismissed {
         review_author: Option<String>,
+        review_url: Option<String>,
+        stale_commit: Option<LinkedCommit>,
         message: Option<String>,
     },
 }
@@ -838,6 +1131,15 @@ pub enum EventTag {
 }
 
 /// A post, comment, or review. `children` holds a review's comments (or a discussion comment's replies).
+/// How GitHub describes a minimized comment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct Minimized {
+    /// GitHub's `minimizedReason` string (for example `off-topic` or `low-quality`), kept as given so a reason GitHub adds later still shows. `None` when GitHub gives no reason.
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -856,6 +1158,10 @@ pub struct ConversationEntry {
     pub path: Option<String>,
     /// The diff hunk attached to a review comment.
     pub diff_hunk: Option<String>,
+    /// The state a dismissed review had before it was dismissed, as GitHub's `PullRequestReviewState` (for example `CHANGES_REQUESTED`). `None` for every entry that is not a dismissed review, and for a dismissed review whose dismissal event is not in the fetched timeline.
+    pub previous_review_state: Option<String>,
+    /// Set when a maintainer minimized the comment or review on GitHub. `None` for an entry that is not minimized.
+    pub minimized: Option<Minimized>,
     /// True when GitHub held more nested items than the query fetched.
     pub truncated: bool,
     pub children: Vec<ConversationItem>,
@@ -872,6 +1178,7 @@ pub struct ConversationEvent {
     #[serde(flatten)]
     #[ts(flatten)]
     pub kind: EventKind,
+    /// The login of who caused the event. `None` when GitHub no longer returns that account, or, for an auto-merge event, when neither the user who turned it on or off nor the actor is returned (GitHub turned auto-merge off itself).
     pub actor: Option<String>,
     pub created_at: String,
 }

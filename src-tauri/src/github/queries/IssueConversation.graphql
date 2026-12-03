@@ -17,7 +17,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
         login
         avatarUrl
       }
-      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, LABELED_EVENT, UNLABELED_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT, RENAMED_TITLE_EVENT, CONNECTED_EVENT, DISCONNECTED_EVENT]) {
+      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, LABELED_EVENT, UNLABELED_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT, RENAMED_TITLE_EVENT, CONNECTED_EVENT, DISCONNECTED_EVENT, CROSS_REFERENCED_EVENT, REFERENCED_EVENT, LOCKED_EVENT, UNLOCKED_EVENT, TRANSFERRED_EVENT, PINNED_EVENT, UNPINNED_EVENT, MARKED_AS_DUPLICATE_EVENT, UNMARKED_AS_DUPLICATE_EVENT, ADDED_TO_PROJECT_V2_EVENT, REMOVED_FROM_PROJECT_V2_EVENT, PROJECT_V2_ITEM_STATUS_CHANGED_EVENT, CONVERTED_FROM_DRAFT_EVENT, PARENT_ISSUE_ADDED_EVENT, PARENT_ISSUE_REMOVED_EVENT, SUB_ISSUE_ADDED_EVENT, SUB_ISSUE_REMOVED_EVENT, ISSUE_TYPE_ADDED_EVENT, ISSUE_TYPE_REMOVED_EVENT, ISSUE_TYPE_CHANGED_EVENT, ISSUE_FIELD_ADDED_EVENT, ISSUE_FIELD_CHANGED_EVENT, ISSUE_FIELD_REMOVED_EVENT, BLOCKED_BY_ADDED_EVENT, BLOCKED_BY_REMOVED_EVENT, BLOCKING_ADDED_EVENT, BLOCKING_REMOVED_EVENT, CONVERTED_TO_DISCUSSION_EVENT, COMMENT_DELETED_EVENT, USER_BLOCKED_EVENT, ISSUE_COMMENT_PINNED_EVENT, ISSUE_COMMENT_UNPINNED_EVENT]) {
         pageInfo {
           hasNextPage
           endCursor
@@ -27,6 +27,8 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
           ... on IssueComment {
             id
             bodyHTML
+            isMinimized
+            minimizedReason
             createdAt
             author {
               login
@@ -39,6 +41,46 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             stateReason
             actor {
               login
+            }
+            closer {
+              __typename
+              ... on Commit {
+                abbreviatedOid
+                messageHeadline
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+            duplicateOf {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
             }
           }
           ... on ReopenedEvent {
@@ -213,6 +255,548 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
               ... on Organization {
                 login
               }
+            }
+          }
+          ... on CrossReferencedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            isCrossRepository
+            willCloseTarget
+            source {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+          }
+          ... on ReferencedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            isCrossRepository
+            commitRepository {
+              nameWithOwner
+            }
+            referencedCommit: commit {
+              abbreviatedOid
+              messageHeadline
+              url
+              author {
+                name
+                user {
+                  login
+                  avatarUrl
+                }
+              }
+            }
+          }
+          ... on LockedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            lockReason
+          }
+          ... on UnlockedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+          }
+          ... on TransferredEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            fromRepository {
+              nameWithOwner
+            }
+          }
+          ... on PinnedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+          }
+          ... on UnpinnedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+          }
+          ... on MarkedAsDuplicateEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            isCrossRepository
+            canonical {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+            duplicate {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+          }
+          ... on UnmarkedAsDuplicateEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            isCrossRepository
+            canonical {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+            duplicate {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+          }
+          ... on AddedToProjectV2Event {
+            id
+            createdAt
+            actor {
+              login
+            }
+            project {
+              title
+              url
+            }
+          }
+          ... on RemovedFromProjectV2Event {
+            id
+            createdAt
+            actor {
+              login
+            }
+            project {
+              title
+              url
+            }
+          }
+          ... on ProjectV2ItemStatusChangedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            project {
+              title
+              url
+            }
+            previousStatus
+            status
+          }
+          ... on ConvertedFromDraftEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            project {
+              title
+              url
+            }
+          }
+          ... on ParentIssueAddedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            parent {
+              __typename
+              number
+              title
+              url
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+          ... on ParentIssueRemovedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            parent {
+              __typename
+              number
+              title
+              url
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+          ... on SubIssueAddedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            subIssue {
+              __typename
+              number
+              title
+              url
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+          ... on SubIssueRemovedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            subIssue {
+              __typename
+              number
+              title
+              url
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+          ... on IssueTypeAddedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            issueType {
+              name
+            }
+          }
+          ... on IssueTypeRemovedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            issueType {
+              name
+            }
+          }
+          ... on IssueTypeChangedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            issueType {
+              name
+            }
+            prevIssueType {
+              name
+            }
+          }
+          ... on IssueFieldAddedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            issueField {
+              __typename
+              ... on IssueFieldDate {
+                name
+              }
+              ... on IssueFieldMultiSelect {
+                name
+              }
+              ... on IssueFieldNumber {
+                name
+              }
+              ... on IssueFieldSingleSelect {
+                name
+              }
+              ... on IssueFieldText {
+                name
+              }
+            }
+            value
+            options {
+              name
+            }
+          }
+          ... on IssueFieldChangedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            issueField {
+              __typename
+              ... on IssueFieldDate {
+                name
+              }
+              ... on IssueFieldMultiSelect {
+                name
+              }
+              ... on IssueFieldNumber {
+                name
+              }
+              ... on IssueFieldSingleSelect {
+                name
+              }
+              ... on IssueFieldText {
+                name
+              }
+            }
+            previousValue
+            newValue
+            previousOptions {
+              name
+            }
+            newOptions {
+              name
+            }
+          }
+          ... on IssueFieldRemovedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            issueField {
+              __typename
+              ... on IssueFieldDate {
+                name
+              }
+              ... on IssueFieldMultiSelect {
+                name
+              }
+              ... on IssueFieldNumber {
+                name
+              }
+              ... on IssueFieldSingleSelect {
+                name
+              }
+              ... on IssueFieldText {
+                name
+              }
+            }
+            options {
+              name
+            }
+          }
+          ... on BlockedByAddedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            blockingIssue {
+              __typename
+              number
+              title
+              url
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+          ... on BlockedByRemovedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            blockingIssue {
+              __typename
+              number
+              title
+              url
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+          ... on BlockingAddedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            blockedIssue {
+              __typename
+              number
+              title
+              url
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+          ... on BlockingRemovedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            blockedIssue {
+              __typename
+              number
+              title
+              url
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+          ... on ConvertedToDiscussionEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            discussion {
+              number
+              title
+              url
+            }
+          }
+          ... on CommentDeletedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            deletedCommentAuthor {
+              login
+            }
+          }
+          ... on UserBlockedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            blockDuration
+            blockedUser: subject {
+              login
+            }
+          }
+          ... on IssueCommentPinnedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            issueComment {
+              url
+            }
+          }
+          ... on IssueCommentUnpinnedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            issueComment {
+              url
             }
           }
           ... on AssignedEvent {

@@ -3,7 +3,7 @@ import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
 import { collapseToEvents, expandRuns, type Segment } from './collapse-to-events';
 
 function entry(id: string, createdAt: string, children: ConversationEntry[] = []): ConversationEntry {
-  return { type: 'comment', id, author: null, createdAt, bodyHtml: '', reviewState: null, onBehalfOf: [], path: null, diffHunk: null, truncated: false, children };
+  return { type: 'comment', id, author: null, createdAt, bodyHtml: '', reviewState: null, onBehalfOf: [], path: null, diffHunk: null, previousReviewState: null, minimized: null, truncated: false, children };
 }
 
 const ref = (id: string, createdAt: string) => ({ id, createdAt });

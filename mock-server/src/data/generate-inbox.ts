@@ -36,6 +36,8 @@ export interface MockComment {
   createdAt: string;
   body: string;
   bodyHtml: string;
+  /** Set when a maintainer minimized the comment. `reason` is GitHub's `minimizedReason` string, or `null` when GitHub gives none. Left out for a comment that is not minimized. */
+  minimized?: { reason: string | null };
 }
 
 export interface MockReviewComment extends MockComment {
@@ -52,6 +54,8 @@ export interface MockReview extends MockComment {
   comments: MockReviewComment[];
   /** The teams (`org/slug`) the review was submitted on behalf of. */
   onBehalfOf?: string[];
+  /** Set when a dismissal event follows the review. The conversation queries then report its state as `DISMISSED`; `state` stays the state it had. */
+  dismissed?: true;
 }
 
 export interface MockStateEvent {
@@ -60,8 +64,26 @@ export interface MockStateEvent {
   actor: string | null;
   /** Set on `closed` events. GitHub sends `COMPLETED` on every pull request's closed event. */
   stateReason?: MockCloseReason;
+  /** Set on some `closed` events of issues: what closed the issue. */
+  closer?: MockCloser;
+  /** Set on `closed` events whose `stateReason` is `DUPLICATE`: the issue this one duplicates. */
+  duplicateOf?: MockLinked;
+  /** Set on some `merged` events. */
+  mergeCommit?: MockCommitRef;
+  /** Set on `merged` events: the branch merged into. */
+  mergeRefName?: string;
   createdAt: string;
 }
+
+export interface MockCommitRef {
+  abbreviatedOid: string;
+  headline: string;
+  htmlUrl: string;
+  nameWithOwner: string;
+}
+
+/** What closed an issue, as GitHub's `Closer` union. */
+export type MockCloser = ({ kind: 'commit' } & MockCommitRef) | { kind: 'pullRequest'; linked: MockLinked };
 
 export type MockCloseReason = 'COMPLETED' | 'NOT_PLANNED' | 'DUPLICATE';
 
@@ -130,6 +152,31 @@ export interface MockLinkEvent {
   createdAt: string;
 }
 
+/** Another issue or pull request mentioned the conversation. */
+export interface MockCrossReference {
+  id: string;
+  actor: string;
+  source: MockLinked;
+  isCrossRepository: boolean;
+  willCloseTarget: boolean;
+  createdAt: string;
+}
+
+/** A commit mentioned the conversation. */
+export interface MockCommitReference {
+  id: string;
+  actor: string;
+  abbreviatedOid: string;
+  headline: string;
+  htmlUrl: string;
+  nameWithOwner: string;
+  isCrossRepository: boolean;
+  /** The commit's author account, `null` when its email matches none. */
+  author: MockAuthor | null;
+  authorName: string;
+  createdAt: string;
+}
+
 export interface MockLabelChange {
   id: string;
   actor: string;
@@ -163,9 +210,125 @@ export interface MockBaseChange {
 export interface MockDismissal {
   id: string;
   actor: string;
+  /** The id of the dismissed review. */
+  reviewId: string;
+  /** The state the review had before it was dismissed. */
+  previousReviewState: MockReviewState;
   reviewAuthor: string;
+  reviewUrl: string;
+  /** The commit whose push made the review stale. */
+  staleCommit: { abbreviatedOid: string; headline: string; htmlUrl: string } | null;
   message: string | null;
   createdAt: string;
+}
+
+/** An event that records only who did it and when. */
+export interface MockPlainEvent {
+  id: string;
+  actor: string;
+  createdAt: string;
+}
+
+export interface MockHeadRefChange extends MockPlainEvent {
+  refName: string;
+}
+
+export interface MockLock extends MockPlainEvent {
+  /** A GraphQL `LockReason` value, or `null` when the locker gave no reason. */
+  lockReason: 'OFF_TOPIC' | 'RESOLVED' | 'SPAM' | 'TOO_HEATED' | null;
+}
+
+export interface MockAutoMergeDisabled extends MockPlainEvent {
+  /** `null` for a person who turned auto-merge off. */
+  reason: string | null;
+}
+
+export interface MockTransfer extends MockPlainEvent {
+  /** `null` when GitHub no longer returns the old repository. */
+  fromRepository: string | null;
+}
+
+export interface MockProjectEvent extends MockPlainEvent {
+  projectTitle: string;
+  projectUrl: string;
+}
+
+export interface MockProjectStatusChange extends MockProjectEvent {
+  previousStatus: string;
+  status: string;
+}
+
+/** A parent issue or sub-issue named by a structure event. */
+export interface MockRelatedIssue extends MockPlainEvent {
+  related: MockLinked;
+}
+
+export interface MockIssueTypeChange extends MockPlainEvent {
+  issueType: string;
+  /** Set on a type change: the type the issue had before. */
+  previousIssueType: string | null;
+}
+
+/** The GraphQL `IssueFields` member the field belongs to. A select field is served as options and the others as a plain value. */
+export type MockIssueFieldKind = 'IssueFieldDate' | 'IssueFieldMultiSelect' | 'IssueFieldNumber' | 'IssueFieldSingleSelect' | 'IssueFieldText';
+
+/** A change to an issue field. A multi-select value joins its options with a comma and a space. `null` is no value. */
+export interface MockIssueFieldChange extends MockPlainEvent {
+  fieldName: string;
+  fieldKind: MockIssueFieldKind;
+  previousValue: string | null;
+  value: string | null;
+}
+
+export interface MockMergeQueueRemoval extends MockPlainEvent {
+  /** `null` when GitHub gives no reason. */
+  reason: string | null;
+}
+
+export interface MockStackEvent extends MockPlainEvent {
+  stackNumber: number;
+}
+
+export interface MockBaseRefDeleted extends MockPlainEvent {
+  refName: string;
+}
+
+/** GitHub's automatic move of a pull request from one base branch to another. */
+export interface MockAutomaticBaseChange extends MockPlainEvent {
+  oldBase: string;
+  newBase: string;
+}
+
+export interface MockDiscussionConversion extends MockPlainEvent {
+  discussionNumber: number;
+  title: string;
+  url: string;
+}
+
+export interface MockDeletedComment extends MockPlainEvent {
+  /** The login of the deleted comment's author. */
+  author: string;
+}
+
+export interface MockDeployment extends MockPlainEvent {
+  environment: string;
+}
+
+export interface MockCommentPin extends MockPlainEvent {
+  /** The link to the comment. */
+  url: string;
+}
+
+export interface MockUserBlock extends MockPlainEvent {
+  user: string;
+  duration: 'ONE_DAY' | 'THREE_DAYS' | 'ONE_WEEK' | 'ONE_MONTH' | 'PERMANENT';
+}
+
+/** A duplicate mark. `side` is what this conversation is: the duplicate (`other` is the canonical) or the canonical (`other` is the duplicate). */
+export interface MockDuplicateMark extends MockPlainEvent {
+  side: 'duplicate' | 'canonical';
+  other: MockLinked;
+  isCrossRepository: boolean;
 }
 
 /** Timeline items only the conversation queries read. The activity check never asks for them. */
@@ -176,6 +339,31 @@ export type MockConversationOnlyItem =
   | ({ type: 'converted-to-draft' } & MockDraftChange)
   | ({ type: 'connected' } & MockLinkEvent)
   | ({ type: 'disconnected' } & MockLinkEvent)
+  | ({ type: 'cross-referenced' } & MockCrossReference)
+  | ({ type: 'referenced' } & MockCommitReference)
+  | ({ type: 'head-ref-deleted' | 'head-ref-restored' } & MockHeadRefChange)
+  | ({ type: 'locked' } & MockLock)
+  | ({ type: 'unlocked' | 'auto-merge-enabled' | 'auto-squash-enabled' | 'auto-rebase-enabled' | 'pinned' | 'unpinned' } & MockPlainEvent)
+  | ({ type: 'auto-merge-disabled' } & MockAutoMergeDisabled)
+  | ({ type: 'transferred' } & MockTransfer)
+  | ({ type: 'marked-as-duplicate' | 'unmarked-as-duplicate' } & MockDuplicateMark)
+  | ({ type: 'added-to-project' | 'removed-from-project' | 'converted-from-draft' } & MockProjectEvent)
+  | ({ type: 'project-status-changed' } & MockProjectStatusChange)
+  | ({ type: 'parent-issue-added' | 'parent-issue-removed' | 'sub-issue-added' | 'sub-issue-removed' } & MockRelatedIssue)
+  | ({ type: 'issue-type-added' | 'issue-type-removed' | 'issue-type-changed' } & MockIssueTypeChange)
+  | ({ type: 'issue-field-added' | 'issue-field-changed' | 'issue-field-removed' } & MockIssueFieldChange)
+  | ({ type: 'blocked-by-added' | 'blocked-by-removed' | 'blocking-added' | 'blocking-removed' } & MockRelatedIssue)
+  | ({ type: 'converted-to-discussion' } & MockDiscussionConversion)
+  | ({ type: 'comment-deleted' } & MockDeletedComment)
+  | ({ type: 'user-blocked' } & MockUserBlock)
+  | ({ type: 'deployed' | 'deployment-environment-changed' } & MockDeployment)
+  | ({ type: 'comment-pinned' | 'comment-unpinned' } & MockCommentPin)
+  | ({ type: 'added-to-merge-queue' } & MockPlainEvent)
+  | ({ type: 'removed-from-merge-queue' } & MockMergeQueueRemoval)
+  | ({ type: 'added-to-stack' | 'removed-from-stack' } & MockStackEvent)
+  | ({ type: 'base-ref-deleted' } & MockBaseRefDeleted)
+  | ({ type: 'base-ref-force-pushed' } & MockForcePush)
+  | ({ type: 'automatic-base-change-succeeded' | 'automatic-base-change-failed' } & MockAutomaticBaseChange)
   | ({ type: 'labeled' | 'unlabeled' } & MockLabelChange)
   | ({ type: 'milestoned' | 'demilestoned' } & MockMilestoneChange)
   | ({ type: 'renamed-title' } & MockTitleChange)
@@ -194,6 +382,54 @@ const CONVERSATION_ONLY_TYPES: ReadonlySet<MockTimelineItem['type']> = new Set([
   'converted-to-draft',
   'connected',
   'disconnected',
+  'cross-referenced',
+  'referenced',
+  'head-ref-deleted',
+  'head-ref-restored',
+  'locked',
+  'unlocked',
+  'auto-merge-enabled',
+  'auto-squash-enabled',
+  'auto-rebase-enabled',
+  'auto-merge-disabled',
+  'transferred',
+  'marked-as-duplicate',
+  'unmarked-as-duplicate',
+  'pinned',
+  'unpinned',
+  'added-to-project',
+  'removed-from-project',
+  'project-status-changed',
+  'converted-from-draft',
+  'parent-issue-added',
+  'parent-issue-removed',
+  'sub-issue-added',
+  'sub-issue-removed',
+  'issue-type-added',
+  'issue-type-removed',
+  'issue-type-changed',
+  'issue-field-added',
+  'issue-field-changed',
+  'issue-field-removed',
+  'blocked-by-added',
+  'blocked-by-removed',
+  'blocking-added',
+  'blocking-removed',
+  'converted-to-discussion',
+  'comment-deleted',
+  'user-blocked',
+  'deployed',
+  'deployment-environment-changed',
+  'comment-pinned',
+  'comment-unpinned',
+  'added-to-merge-queue',
+  'removed-from-merge-queue',
+  'added-to-stack',
+  'removed-from-stack',
+  'base-ref-deleted',
+  'base-ref-force-pushed',
+  'automatic-base-change-succeeded',
+  'automatic-base-change-failed',
   'labeled',
   'unlabeled',
   'milestoned',
@@ -1406,13 +1642,18 @@ function addPullRequestActivity(r: Random, ctx: Context, threads: MockThread[]) 
     if (r.chance(0.3)) {
       const number = conversation.number + r.int(1, 40);
       const nameWithOwner = notification.repository.full_name;
-      opening.push({
+      const connected: MockLinkEvent & { type: 'connected' } = {
         type: 'connected',
         id: id('CE'),
         actor: conversation.author.login,
         linked: { kind: 'issue', number, title: r.pick(linkedIssueTitles), nameWithOwner, htmlUrl: `${notification.repository.html_url}/issues/${number}` },
         createdAt: toIso(between(startMs, firstMs, 0.8)),
-      });
+      };
+      opening.push(connected);
+      // Chosen by the pull request number, not drawn, so it leaves the seeded stream and every other value alone.
+      if (conversation.number % 2 === 0) {
+        opening.push({ ...connected, type: 'disconnected', id: `${connected.id}_undo`, createdAt: toIso(between(startMs, firstMs, 0.85)) });
+      }
     }
     if (conversation.isDraft) {
       opening.push({ type: 'converted-to-draft', id: id('CTD'), actor: conversation.author.login, createdAt: toIso(between(startMs, firstMs, 0.9)) });
@@ -1480,10 +1721,19 @@ function addConversationEvents(r: Random, threads: MockThread[]) {
     const opening: MockTimelineItem[] = [];
     const at = (fraction: number) => toIso(between(startMs, firstMs, fraction));
     if (r.chance(0.4)) {
-      opening.push({ type: 'labeled', id: id('LE'), actor, label: r.pick(mockLabels), createdAt: at(0.3) });
+      const labeled: MockLabelChange & { type: 'labeled' } = { type: 'labeled', id: id('LE'), actor, label: r.pick(mockLabels), createdAt: at(0.3) };
+      opening.push(labeled);
+      // Chosen by the number, not drawn, so it leaves the seeded stream and every other value alone.
+      if (conversation.number % 3 === 0) {
+        opening.push({ ...labeled, type: 'unlabeled', id: `${labeled.id}_undo`, createdAt: at(0.4) });
+      }
     }
     if (r.chance(0.15)) {
-      opening.push({ type: 'milestoned', id: id('ME'), actor, title: r.pick(mockMilestones), createdAt: at(0.5) });
+      const milestoned: MockMilestoneChange & { type: 'milestoned' } = { type: 'milestoned', id: id('ME'), actor, title: r.pick(mockMilestones), createdAt: at(0.5) };
+      opening.push(milestoned);
+      if (conversation.number % 2 === 0) {
+        opening.push({ ...milestoned, type: 'demilestoned', id: `${milestoned.id}_undo`, createdAt: at(0.6) });
+      }
     }
 
     const after = new Map<number, MockTimelineItem>();
@@ -1495,7 +1745,25 @@ function addConversationEvents(r: Random, threads: MockThread[]) {
       } else if (item.type === 'review-requested' && r.chance(0.3)) {
         after.set(index, { type: 'review-request-removed', id: id('RR'), actor: item.actor, reviewer: item.reviewer, createdAt });
       } else if (item.type === 'review' && item.state === 'CHANGES_REQUESTED' && r.chance(0.5) && item.author !== null) {
-        after.set(index, { type: 'review-dismissed', id: id('RD'), actor, reviewAuthor: item.author.login, message: r.chance(0.5) ? 'The requested changes were made.' : null, createdAt });
+        item.dismissed = true;
+        // Half the dismissals carry a reason. The rest are a push that made the review stale. This draws the same random numbers as before, so the rest of the inbox does not change.
+        const hasReason = r.chance(0.5);
+        const oid = Array.from(item.id, (char) => char.charCodeAt(0).toString(16))
+          .join('')
+          .slice(-7);
+        const staleCommit = hasReason ? null : { abbreviatedOid: oid, headline: referenceCommitHeadlines[index % referenceCommitHeadlines.length], htmlUrl: `${conversation.htmlUrl}/commit/${oid}` };
+        after.set(index, {
+          type: 'review-dismissed',
+          id: id('RD'),
+          actor,
+          reviewId: item.id,
+          previousReviewState: item.state,
+          reviewAuthor: item.author.login,
+          reviewUrl: `${conversation.htmlUrl}#pullrequestreview-${item.id}`,
+          staleCommit,
+          message: hasReason ? 'The requested changes were made.' : null,
+          createdAt,
+        });
       }
     });
     if (timeline.length > 1 && r.chance(0.15)) {
@@ -1522,6 +1790,587 @@ function addConversationEvents(r: Random, threads: MockThread[]) {
   }
 }
 
+/** Offsets the seed of the stream `addReferences` draws from, so it never repeats another stream. */
+const REFERENCES_SEED_OFFSET = 15_485_863;
+const referenceTitles = ['Track the sign-in redesign', 'Bump the build tooling', 'Collect the settings follow-ups', 'Cache the download list'];
+const referenceCommitHeadlines = ['Handle the empty state', 'Rename the settings helper', 'Fix the stale download count', 'Add the missing alt text'];
+const OTHER_REPOSITORY = 'mock-org/shared-lib';
+
+/**
+ * Adds mentions from other issues, pull requests, and commits, some from another repository.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addReferences(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDOrf${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { notification, conversation } of threads) {
+    if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') {
+      continue;
+    }
+    const { timeline } = conversation;
+    const startMs = Date.parse(conversation.createdAt);
+    const slotMs = (index: number) => {
+      const from = index < 0 ? startMs : Date.parse(timeline[index].createdAt);
+      const to = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : from + 60 * MINUTE_MS;
+      return between(from, to, 0.5);
+    };
+    const after = new Map<number, MockTimelineItem[]>();
+    const place = (item: MockTimelineItem, index: number) => after.set(index, [...(after.get(index) ?? []), item]);
+    const actor = conversation.author.login;
+    if (r.chance(0.35)) {
+      const index = r.int(-1, timeline.length - 1);
+      const crossRepository = r.chance(0.3);
+      const number = conversation.number + r.int(1, 40);
+      const kind = r.chance(0.5) ? 'issue' : 'pullRequest';
+      const nameWithOwner = crossRepository ? OTHER_REPOSITORY : notification.repository.full_name;
+      const htmlUrl = `https://github.com/${nameWithOwner}/${kind === 'issue' ? 'issues' : 'pull'}/${number}`;
+      place(
+        {
+          type: 'cross-referenced',
+          id: id('XR'),
+          actor,
+          source: { kind, number, title: r.pick(referenceTitles), nameWithOwner, htmlUrl },
+          isCrossRepository: crossRepository,
+          // Only a pull request can close an issue. Chosen by the kinds and number, not drawn, so it leaves the seeded stream alone.
+          willCloseTarget: conversation.kind === 'issue' && kind === 'pullRequest' && number % 2 === 0,
+          createdAt: toIso(slotMs(index)),
+        },
+        index
+      );
+    }
+    if (r.chance(0.35)) {
+      const index = r.int(-1, timeline.length - 1);
+      const crossRepository = r.chance(0.3);
+      const abbreviatedOid = hex40(r).slice(0, 7);
+      const nameWithOwner = crossRepository ? OTHER_REPOSITORY : notification.repository.full_name;
+      place(
+        {
+          type: 'referenced',
+          id: id('RE'),
+          actor,
+          abbreviatedOid,
+          headline: r.pick(referenceCommitHeadlines),
+          htmlUrl: `https://github.com/${nameWithOwner}/commit/${abbreviatedOid}`,
+          nameWithOwner,
+          isCrossRepository: crossRepository,
+          author: conversation.author,
+          authorName: conversation.author.login,
+          createdAt: toIso(slotMs(index) + SECOND_MS),
+        },
+        index
+      );
+    }
+    conversation.timeline = [...(after.get(-1) ?? []), ...timeline.flatMap((item, index) => [item, ...(after.get(index) ?? [])])];
+  }
+}
+
+/** Offsets the seed of the stream `addLifecycleEvents` draws from, so it never repeats another stream. */
+const LIFECYCLE_EVENTS_SEED_OFFSET = 32_452_843;
+const lockReasons: MockLock['lockReason'][] = ['OFF_TOPIC', 'RESOLVED', 'SPAM', 'TOO_HEATED', null];
+const autoMergeTypes = ['auto-merge-enabled', 'auto-squash-enabled', 'auto-rebase-enabled'] as const;
+const autoMergeDisabledReasons = ['A new commit was pushed.', null];
+
+/**
+ * Adds branch deletion and restore, lock and unlock, auto-merge, transfer, and pin events.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addLifecycleEvents(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDOlc${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { conversation } of threads) {
+    if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') {
+      continue;
+    }
+    const { timeline } = conversation;
+    const startMs = Date.parse(conversation.createdAt);
+    const after = new Map<number, MockTimelineItem[]>();
+    /** Puts a run of events in one slot of the timeline, a second apart, so a pair like delete and restore keeps its order. */
+    const placeRun = (index: number, build: (at: (step: number) => string) => MockTimelineItem[]) => {
+      const from = index < 0 ? startMs : Date.parse(timeline[index].createdAt);
+      const to = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : from + 60 * MINUTE_MS;
+      const base = between(from, to, 0.5);
+      after.set(index, [...(after.get(index) ?? []), ...build((step) => toIso(base + step * SECOND_MS))]);
+    };
+    const slot = () => r.int(-1, timeline.length - 1);
+    const actor = conversation.author.login;
+    if (r.chance(0.15)) {
+      const lockReason = r.pick(lockReasons);
+      const unlock = r.chance(0.3);
+      placeRun(slot(), (at) => [{ type: 'locked', id: id('LK'), actor, lockReason, createdAt: at(0) }, ...(unlock ? [{ type: 'unlocked' as const, id: id('UL'), actor, createdAt: at(1) }] : [])]);
+    }
+    if (conversation.kind === 'pullRequest') {
+      const { headRefName } = conversation;
+      if (conversation.state !== 'OPEN' && r.chance(0.35)) {
+        const restore = r.chance(0.3);
+        placeRun(slot(), (at) => [{ type: 'head-ref-deleted', id: id('HD'), actor, refName: headRefName, createdAt: at(0) }, ...(restore ? [{ type: 'head-ref-restored' as const, id: id('HR'), actor, refName: headRefName, createdAt: at(1) }] : [])]);
+      }
+      if (r.chance(0.25)) {
+        const enabled = r.pick(autoMergeTypes);
+        const disable = r.chance(0.4);
+        const reason = r.pick(autoMergeDisabledReasons);
+        placeRun(slot(), (at) => [{ type: enabled, id: id('AM'), actor, createdAt: at(0) }, ...(disable ? [{ type: 'auto-merge-disabled' as const, id: id('AD'), actor, reason, createdAt: at(1) }] : [])]);
+      }
+    } else {
+      if (r.chance(0.12)) {
+        const fromRepository = r.chance(0.8) ? OTHER_REPOSITORY : null;
+        placeRun(slot(), (at) => [{ type: 'transferred', id: id('TR'), actor, fromRepository, createdAt: at(0) }]);
+      }
+      if (r.chance(0.15)) {
+        const unpin = r.chance(0.3);
+        placeRun(slot(), (at) => [{ type: 'pinned', id: id('PN'), actor, createdAt: at(0) }, ...(unpin ? [{ type: 'unpinned' as const, id: id('UP'), actor, createdAt: at(1) }] : [])]);
+      }
+    }
+    conversation.timeline = [...(after.get(-1) ?? []), ...timeline.flatMap((item, index) => [item, ...(after.get(index) ?? [])])];
+  }
+}
+
+/** Offsets the seed of the stream `addDuplicatesAndDetails` draws from, so it never repeats another stream. */
+const DUPLICATES_SEED_OFFSET = 49_979_687;
+const mergeRefNames = ['main', 'main', 'release/2.x'];
+const duplicateTitles = ['Sign-in fails on slow networks', 'Download list shows a stale count', 'Settings page loses the selected tab', 'Crash when the inbox is empty'];
+
+/**
+ * Adds duplicate marks, and the closer, duplicate target, merge commit, and merged branch of existing state events.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addDuplicatesAndDetails(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDOdp${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { notification, conversation } of threads) {
+    if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') {
+      continue;
+    }
+    const sameRepository = notification.repository.full_name;
+    const linkedIssue = (kind: MockLinked['kind'], crossRepository: boolean): MockLinked => {
+      const number = conversation.number + r.int(1, 40);
+      const nameWithOwner = crossRepository ? OTHER_REPOSITORY : sameRepository;
+      return { kind, number, title: r.pick(duplicateTitles), nameWithOwner, htmlUrl: `https://github.com/${nameWithOwner}/${kind === 'issue' ? 'issues' : 'pull'}/${number}` };
+    };
+    const commitRef = (crossRepository: boolean): MockCommitRef => {
+      const abbreviatedOid = hex40(r).slice(0, 7);
+      const nameWithOwner = crossRepository ? OTHER_REPOSITORY : sameRepository;
+      return { abbreviatedOid, headline: r.pick(referenceCommitHeadlines), htmlUrl: `https://github.com/${nameWithOwner}/commit/${abbreviatedOid}`, nameWithOwner };
+    };
+    for (const item of conversation.timeline) {
+      if (item.type !== 'event') {
+        continue;
+      }
+      if (item.event === 'merged') {
+        item.mergeRefName = r.pick(mergeRefNames);
+        if (r.chance(0.9)) {
+          item.mergeCommit = commitRef(false);
+        }
+      } else if (item.event === 'closed' && conversation.kind === 'issue') {
+        if (item.stateReason === 'DUPLICATE') {
+          item.duplicateOf = linkedIssue('issue', r.chance(0.2));
+        } else if (item.stateReason === 'COMPLETED' && r.chance(0.6)) {
+          const crossRepository = r.chance(0.2);
+          item.closer = r.chance(0.5) ? { kind: 'pullRequest', linked: linkedIssue('pullRequest', crossRepository) } : { kind: 'commit', ...commitRef(crossRepository) };
+        }
+      }
+    }
+
+    if (r.chance(0.15)) {
+      const timeline = conversation.timeline;
+      const index = r.int(-1, timeline.length - 1);
+      const from = index < 0 ? Date.parse(conversation.createdAt) : Date.parse(timeline[index].createdAt);
+      const to = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : from + 60 * MINUTE_MS;
+      const base = between(from, to, 0.5);
+      const side = r.chance(0.6) ? 'duplicate' : 'canonical';
+      const crossRepository = r.chance(0.3);
+      const other = linkedIssue(conversation.kind, crossRepository);
+      const actor = conversation.author.login;
+      const unmark = r.chance(0.3);
+      const marked: MockConversationOnlyItem = { type: 'marked-as-duplicate', id: id('MD'), actor, side, other, isCrossRepository: crossRepository, createdAt: toIso(base) };
+      const run: MockConversationOnlyItem[] = unmark ? [marked, { ...marked, type: 'unmarked-as-duplicate', id: id('UD'), createdAt: toIso(base + SECOND_MS) }] : [marked];
+      conversation.timeline = [...timeline.slice(0, index + 1), ...run, ...timeline.slice(index + 1)];
+    }
+  }
+}
+
+/** Offsets the seed of the stream `addMinimizedComments` draws from, so it never repeats another stream. */
+const MINIMIZED_SEED_OFFSET = 86_028_121;
+/** GitHub's documented `minimizedReason` values, and `null` for a comment minimized with no reason. */
+const minimizedReasons: readonly (string | null)[] = ['off-topic', 'spam', 'abuse', 'outdated', 'resolved', 'duplicate', 'low-quality', null];
+
+/**
+ * Marks some comments and reviews as minimized, each with a reason or none.
+ * It draws from its own random stream, so every other part of the inbox stays the same for a seed.
+ */
+function addMinimizedComments(r: Random, threads: MockThread[]) {
+  const maybeMinimize = (comment: MockComment, probability: number) => {
+    if (r.chance(probability)) {
+      comment.minimized = { reason: r.pick(minimizedReasons) };
+    }
+  };
+  for (const { conversation } of threads) {
+    switch (conversation.kind) {
+      case 'issue':
+      case 'pullRequest':
+        for (const item of conversation.timeline) {
+          if (item.type === 'comment') {
+            maybeMinimize(item, 0.08);
+          } else if (item.type === 'review') {
+            maybeMinimize(item, 0.12);
+            item.comments.forEach((comment) => maybeMinimize(comment, 0.08));
+          }
+        }
+        break;
+      case 'discussion':
+        for (const comment of conversation.comments) {
+          maybeMinimize(comment, 0.08);
+          comment.replies.forEach((reply) => maybeMinimize(reply, 0.08));
+        }
+        break;
+      case 'commit':
+        conversation.comments.forEach((comment) => maybeMinimize(comment, 0.08));
+        break;
+      case 'release':
+        break;
+    }
+  }
+}
+
+/** Offsets the seed of the stream `addProjectEvents` draws from, so it never repeats another stream. */
+const PROJECTS_SEED_OFFSET = 122_949_829;
+const projects = [
+  { title: 'Roadmap', url: 'https://github.com/orgs/mock-org/projects/1' },
+  { title: 'Sprint board', url: 'https://github.com/orgs/mock-org/projects/2' },
+];
+const projectStatuses = ['Todo', 'In Progress', 'In Review', 'Done'];
+
+/**
+ * Adds Projects (v2) events: an item added to a project, moved between statuses, and removed again, and an issue converted from a draft.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addProjectEvents(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDOpj${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { conversation } of threads) {
+    if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') {
+      continue;
+    }
+    if (!r.chance(0.25)) {
+      continue;
+    }
+    const { timeline } = conversation;
+    const index = r.int(-1, timeline.length - 1);
+    const lower = index < 0 ? Date.parse(conversation.createdAt) : Date.parse(timeline[index].createdAt);
+    const upper = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : lower + 60 * MINUTE_MS;
+    const base = between(lower, upper, 0.5);
+    const actor = conversation.author.login;
+    const project = r.pick(projects);
+    const common = { actor, projectTitle: project.title, projectUrl: project.url };
+    const [previousStatus, status] = r.pick([
+      [projectStatuses[0], projectStatuses[1]],
+      [projectStatuses[1], projectStatuses[2]],
+      [projectStatuses[2], projectStatuses[3]],
+    ]);
+    const first: MockConversationOnlyItem =
+      conversation.kind === 'issue' && r.chance(0.4) ? { type: 'converted-from-draft', id: id('CD'), ...common, createdAt: toIso(base) } : { type: 'added-to-project', id: id('AP'), ...common, createdAt: toIso(base) };
+    const run: MockConversationOnlyItem[] = [first, { type: 'project-status-changed', id: id('PS'), ...common, previousStatus, status, createdAt: toIso(base + SECOND_MS) }];
+    if (r.chance(0.3)) {
+      run.push({ type: 'removed-from-project', id: id('RP'), ...common, createdAt: toIso(base + 2 * SECOND_MS) });
+    }
+    conversation.timeline = [...timeline.slice(0, index + 1), ...run, ...timeline.slice(index + 1)];
+  }
+}
+
+/** Offsets the seed of the stream `addIssueStructureEvents` draws from, so it never repeats another stream. */
+const ISSUE_STRUCTURE_SEED_OFFSET = 179_424_673;
+const issueTypes = ['Bug', 'Feature', 'Task'];
+const issueFields: readonly { name: string; kind: MockIssueFieldKind; values: readonly string[] }[] = [
+  { name: 'Priority', kind: 'IssueFieldSingleSelect', values: ['Low', 'Medium', 'High'] },
+  { name: 'Platforms', kind: 'IssueFieldMultiSelect', values: ['macOS', 'macOS, Linux', 'Windows, Linux'] },
+  { name: 'Estimate', kind: 'IssueFieldNumber', values: ['3', '5', '8'] },
+  { name: 'Target date', kind: 'IssueFieldDate', values: ['2026-12-15', '2027-01-31'] },
+  { name: 'Owner team', kind: 'IssueFieldText', values: ['Platform', 'Growth'] },
+];
+
+/**
+ * Adds issue structure events to issues: a parent issue, a sub-issue, an issue type, and an issue field, each added and sometimes removed or changed.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addIssueStructureEvents(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDOis${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { notification, conversation } of threads) {
+    if (conversation.kind !== 'issue') {
+      continue;
+    }
+    const sameRepository = notification.repository.full_name;
+    const actor = conversation.author.login;
+    const related = (): MockLinked => {
+      const number = conversation.number + r.int(1, 40);
+      const nameWithOwner = r.chance(0.2) ? OTHER_REPOSITORY : sameRepository;
+      return { kind: 'issue', number, title: r.pick(duplicateTitles), nameWithOwner, htmlUrl: `https://github.com/${nameWithOwner}/issues/${number}` };
+    };
+    const runs: MockConversationOnlyItem[][] = [];
+    if (r.chance(0.2)) {
+      const linked = related();
+      const added: MockConversationOnlyItem = { type: 'parent-issue-added', id: id('PA'), actor, related: linked, createdAt: '' };
+      runs.push(r.chance(0.3) ? [added, { ...added, type: 'parent-issue-removed', id: id('PR'), createdAt: '' }] : [added]);
+    }
+    if (r.chance(0.2)) {
+      const linked = related();
+      const added: MockConversationOnlyItem = { type: 'sub-issue-added', id: id('SA'), actor, related: linked, createdAt: '' };
+      runs.push(r.chance(0.3) ? [added, { ...added, type: 'sub-issue-removed', id: id('SR'), createdAt: '' }] : [added]);
+    }
+    if (r.chance(0.2)) {
+      const first = r.pick(issueTypes);
+      const second = r.pick(issueTypes.filter((type) => type !== first));
+      const added: MockConversationOnlyItem = { type: 'issue-type-added', id: id('TA'), actor, issueType: first, previousIssueType: null, createdAt: '' };
+      const followUp = r.pick(['changed', 'removed', 'none'] as const);
+      if (followUp === 'changed') {
+        runs.push([added, { type: 'issue-type-changed', id: id('TC'), actor, issueType: second, previousIssueType: first, createdAt: '' }]);
+      } else if (followUp === 'removed') {
+        runs.push([added, { type: 'issue-type-removed', id: id('TR'), actor, issueType: first, previousIssueType: null, createdAt: '' }]);
+      } else {
+        runs.push([added]);
+      }
+    }
+    if (r.chance(0.25)) {
+      const field = r.pick(issueFields);
+      const first = r.pick(field.values);
+      const second = r.pick(field.values.filter((value) => value !== first));
+      const common = { actor, fieldName: field.name, fieldKind: field.kind };
+      const added: MockConversationOnlyItem = { type: 'issue-field-added', id: id('FA'), ...common, previousValue: null, value: first, createdAt: '' };
+      const followUp = r.pick(['changed', 'removed', 'none'] as const);
+      if (followUp === 'changed') {
+        runs.push([added, { type: 'issue-field-changed', id: id('FC'), ...common, previousValue: first, value: second, createdAt: '' }]);
+      } else if (followUp === 'removed') {
+        runs.push([added, { type: 'issue-field-removed', id: id('FR'), ...common, previousValue: first, value: null, createdAt: '' }]);
+      } else {
+        runs.push([added]);
+      }
+    }
+    // Each run gets its own spot in the timeline; the placeholder times above are replaced here.
+    for (const run of runs) {
+      const { timeline } = conversation;
+      const index = r.int(-1, timeline.length - 1);
+      const lower = index < 0 ? Date.parse(conversation.createdAt) : Date.parse(timeline[index].createdAt);
+      const upper = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : lower + 60 * MINUTE_MS;
+      const base = between(lower, upper, 0.5);
+      const placed = run.map((item, position) => ({ ...item, createdAt: toIso(base + position * SECOND_MS) }));
+      conversation.timeline = [...timeline.slice(0, index + 1), ...placed, ...timeline.slice(index + 1)];
+    }
+  }
+}
+
+/** Offsets the seed of the stream `addBranchAndQueueEvents` draws from, so it never repeats another stream. */
+const BRANCH_AND_QUEUE_SEED_OFFSET = 275_604_541;
+const baseBranches = ['main', 'develop', 'release/2.0'];
+
+/**
+ * Adds merge queue, stack, and base branch events to pull requests: queued and removed again, added to or removed from a stack, and a base branch deleted, force-pushed, or changed by GitHub.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addBranchAndQueueEvents(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDObq${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { conversation } of threads) {
+    if (conversation.kind !== 'pullRequest') {
+      continue;
+    }
+    const actor = conversation.author.login;
+    const runs: MockConversationOnlyItem[][] = [];
+    if (r.chance(0.2)) {
+      const queued: MockConversationOnlyItem = { type: 'added-to-merge-queue', id: id('MQ'), actor, createdAt: '' };
+      runs.push(r.chance(0.5) ? [queued, { type: 'removed-from-merge-queue', id: id('MR'), actor, reason: r.pick(['failed status checks', 'a merge conflict', null]), createdAt: '' }] : [queued]);
+    }
+    if (r.chance(0.2)) {
+      const stackNumber = r.int(1, 30);
+      const added: MockConversationOnlyItem = { type: 'added-to-stack', id: id('SA'), actor, stackNumber, createdAt: '' };
+      runs.push(r.chance(0.4) ? [added, { type: 'removed-from-stack', id: id('SR'), actor, stackNumber, createdAt: '' }] : [added]);
+    }
+    if (r.chance(0.3)) {
+      const [oldBase, newBase] = r.pick([
+        [baseBranches[1], baseBranches[0]],
+        [baseBranches[2], baseBranches[0]],
+      ]);
+      const kind = r.pick(['deleted', 'force-pushed', 'changed', 'failed'] as const);
+      if (kind === 'deleted') {
+        runs.push([
+          { type: 'base-ref-deleted', id: id('BD'), actor, refName: oldBase, createdAt: '' },
+          { type: 'automatic-base-change-succeeded', id: id('AS'), actor, oldBase, newBase, createdAt: '' },
+        ]);
+      } else if (kind === 'force-pushed') {
+        runs.push([{ type: 'base-ref-force-pushed', id: id('BF'), actor, refName: oldBase, beforeOid: hex40(r).slice(0, 7), afterOid: hex40(r).slice(0, 7), createdAt: '' }]);
+      } else if (kind === 'changed') {
+        runs.push([{ type: 'automatic-base-change-succeeded', id: id('AS'), actor, oldBase, newBase, createdAt: '' }]);
+      } else {
+        runs.push([{ type: 'automatic-base-change-failed', id: id('AF'), actor, oldBase, newBase, createdAt: '' }]);
+      }
+    }
+    // Each run gets its own spot in the timeline; the placeholder times above are replaced here.
+    for (const run of runs) {
+      const { timeline } = conversation;
+      const index = r.int(-1, timeline.length - 1);
+      const lower = index < 0 ? Date.parse(conversation.createdAt) : Date.parse(timeline[index].createdAt);
+      const upper = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : lower + 60 * MINUTE_MS;
+      const base = between(lower, upper, 0.5);
+      const placed = run.map((item, position) => ({ ...item, createdAt: toIso(base + position * SECOND_MS) }));
+      conversation.timeline = [...timeline.slice(0, index + 1), ...placed, ...timeline.slice(index + 1)];
+    }
+  }
+}
+
+/** Offsets the seed of the stream `addBlockingAndHousekeepingEvents` draws from, so it never repeats another stream. */
+const BLOCKING_SEED_OFFSET = 413_158_511;
+const visitors = ['mock-visitor', 'mock-newcomer'];
+const blockDurations = ['ONE_DAY', 'THREE_DAYS', 'ONE_WEEK', 'ONE_MONTH', 'PERMANENT'] as const;
+
+/**
+ * Adds blocking and housekeeping events: blocked-by and blocking marks and a conversion to a discussion on issues, and a deleted comment and a blocked user on issues and pull requests.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addBlockingAndHousekeepingEvents(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDObk${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { notification, conversation } of threads) {
+    if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') {
+      continue;
+    }
+    const isIssue = conversation.kind === 'issue';
+    const sameRepository = notification.repository.full_name;
+    const actor = conversation.author.login;
+    const related = (): MockLinked => {
+      const number = conversation.number + r.int(1, 40);
+      const nameWithOwner = r.chance(0.2) ? OTHER_REPOSITORY : sameRepository;
+      return { kind: 'issue', number, title: r.pick(duplicateTitles), nameWithOwner, htmlUrl: `https://github.com/${nameWithOwner}/issues/${number}` };
+    };
+    const runs: MockConversationOnlyItem[][] = [];
+    if (isIssue && r.chance(0.2)) {
+      const linked = related();
+      const added: MockConversationOnlyItem = { type: 'blocked-by-added', id: id('BA'), actor, related: linked, createdAt: '' };
+      runs.push(r.chance(0.3) ? [added, { ...added, type: 'blocked-by-removed', id: id('BR'), createdAt: '' }] : [added]);
+    }
+    if (isIssue && r.chance(0.2)) {
+      const linked = related();
+      const added: MockConversationOnlyItem = { type: 'blocking-added', id: id('GA'), actor, related: linked, createdAt: '' };
+      runs.push(r.chance(0.3) ? [added, { ...added, type: 'blocking-removed', id: id('GR'), createdAt: '' }] : [added]);
+    }
+    if (isIssue && r.chance(0.1)) {
+      const discussionNumber = r.int(1, 60);
+      runs.push([{ type: 'converted-to-discussion', id: id('CD'), actor, discussionNumber, title: r.pick(duplicateTitles), url: `https://github.com/${sameRepository}/discussions/${discussionNumber}`, createdAt: '' }]);
+    }
+    if (r.chance(0.2)) {
+      runs.push([{ type: 'comment-deleted', id: id('CX'), actor, author: r.pick(visitors), createdAt: '' }]);
+    }
+    if (r.chance(0.15)) {
+      runs.push([{ type: 'user-blocked', id: id('UB'), actor, user: r.pick(visitors), duration: r.pick(blockDurations), createdAt: '' }]);
+    }
+    // Each run gets its own spot in the timeline; the placeholder times above are replaced here.
+    for (const run of runs) {
+      const { timeline } = conversation;
+      const index = r.int(-1, timeline.length - 1);
+      const lower = index < 0 ? Date.parse(conversation.createdAt) : Date.parse(timeline[index].createdAt);
+      const upper = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : lower + 60 * MINUTE_MS;
+      const base = between(lower, upper, 0.5);
+      const placed = run.map((item, position) => ({ ...item, createdAt: toIso(base + position * SECOND_MS) }));
+      conversation.timeline = [...timeline.slice(0, index + 1), ...placed, ...timeline.slice(index + 1)];
+    }
+  }
+}
+
+/** Offsets the seed of the stream `addDeploymentAndPinEvents` draws from, so it never repeats another stream. */
+const DEPLOYMENT_SEED_OFFSET = 573_259_391;
+const deploymentEnvironments = ['Preview', 'Production', 'github-pages'];
+
+/**
+ * Adds deployment events to pull requests (deployed, and moved to another environment) and pinned and unpinned comments to issues and pull requests.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addDeploymentAndPinEvents(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDObd${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { notification, conversation } of threads) {
+    if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') {
+      continue;
+    }
+    const isPullRequest = conversation.kind === 'pullRequest';
+    const actor = conversation.author.login;
+    const runs: MockConversationOnlyItem[][] = [];
+    if (isPullRequest && r.chance(0.3)) {
+      const environment = r.pick(deploymentEnvironments);
+      const deployed: MockConversationOnlyItem = { type: 'deployed', id: id('DP'), actor, environment, createdAt: '' };
+      runs.push(r.chance(0.3) ? [deployed, { type: 'deployment-environment-changed', id: id('DC'), actor, environment: r.pick(deploymentEnvironments), createdAt: '' }] : [deployed]);
+    }
+    if (r.chance(0.2)) {
+      const path = isPullRequest ? 'pull' : 'issues';
+      const url = `https://github.com/${notification.repository.full_name}/${path}/${conversation.number}#issuecomment-${r.int(1_000_000, 9_999_999)}`;
+      const pinned: MockConversationOnlyItem = { type: 'comment-pinned', id: id('CP'), actor, url, createdAt: '' };
+      runs.push(r.chance(0.4) ? [pinned, { type: 'comment-unpinned', id: id('CU'), actor, url, createdAt: '' }] : [pinned]);
+    }
+    // Each run gets its own spot in the timeline; the placeholder times above are replaced here.
+    for (const run of runs) {
+      const { timeline } = conversation;
+      const index = r.int(-1, timeline.length - 1);
+      const lower = index < 0 ? Date.parse(conversation.createdAt) : Date.parse(timeline[index].createdAt);
+      const upper = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : lower + 60 * MINUTE_MS;
+      const base = between(lower, upper, 0.5);
+      const placed = run.map((item, position) => ({ ...item, createdAt: toIso(base + position * SECOND_MS) }));
+      conversation.timeline = [...timeline.slice(0, index + 1), ...placed, ...timeline.slice(index + 1)];
+    }
+  }
+}
+
+/** Offsets the seed of the stream `addLabelBursts` draws from, so it never repeats another stream. */
+const LABEL_BURST_SEED_OFFSET = 715_225_739;
+
+/**
+ * Adds a burst of two to four label changes by one actor, a second apart, at one spot in some issues and pull requests, as when a maintainer triages several labels at once.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addLabelBursts(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDOlb${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { conversation } of threads) {
+    if ((conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') || !r.chance(0.25)) {
+      continue;
+    }
+    const actor = conversation.author.login;
+    const start = r.int(0, mockLabels.length - 1);
+    const labels = Array.from({ length: r.int(2, 4) }, (_, offset) => mockLabels[(start + offset) % mockLabels.length]);
+    const removesLast = r.chance(0.4);
+    const burst: MockConversationOnlyItem[] = labels.map((label, position) => ({ type: removesLast && position === labels.length - 1 ? 'unlabeled' : 'labeled', id: id('LB'), actor, label, createdAt: '' }));
+    const { timeline } = conversation;
+    const index = r.int(-1, timeline.length - 1);
+    const lower = index < 0 ? Date.parse(conversation.createdAt) : Date.parse(timeline[index].createdAt);
+    const upper = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : lower + 60 * MINUTE_MS;
+    const base = between(lower, upper, 0.5);
+    const placed = burst.map((item, position) => ({ ...item, createdAt: toIso(base + position * SECOND_MS) }));
+    conversation.timeline = [...timeline.slice(0, index + 1), ...placed, ...timeline.slice(index + 1)];
+  }
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -1531,6 +2380,16 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   const threads = Array.from({ length: threadCount }, (_, index) => buildThread(ctx, index)).sort((a, b) => b.notification.updated_at.localeCompare(a.notification.updated_at) || a.notification.id.localeCompare(b.notification.id));
   addPullRequestActivity(createRandom(seed + PULL_REQUEST_ACTIVITY_SEED_OFFSET), ctx, threads);
   addConversationEvents(createRandom(seed + CONVERSATION_EVENTS_SEED_OFFSET), threads);
+  addReferences(createRandom(seed + REFERENCES_SEED_OFFSET), threads);
+  addLifecycleEvents(createRandom(seed + LIFECYCLE_EVENTS_SEED_OFFSET), threads);
+  addDuplicatesAndDetails(createRandom(seed + DUPLICATES_SEED_OFFSET), threads);
+  addMinimizedComments(createRandom(seed + MINIMIZED_SEED_OFFSET), threads);
+  addProjectEvents(createRandom(seed + PROJECTS_SEED_OFFSET), threads);
+  addIssueStructureEvents(createRandom(seed + ISSUE_STRUCTURE_SEED_OFFSET), threads);
+  addBranchAndQueueEvents(createRandom(seed + BRANCH_AND_QUEUE_SEED_OFFSET), threads);
+  addBlockingAndHousekeepingEvents(createRandom(seed + BLOCKING_SEED_OFFSET), threads);
+  addDeploymentAndPinEvents(createRandom(seed + DEPLOYMENT_SEED_OFFSET), threads);
+  addLabelBursts(createRandom(seed + LABEL_BURST_SEED_OFFSET), threads);
 
   return {
     user: buildUser(login, userId),

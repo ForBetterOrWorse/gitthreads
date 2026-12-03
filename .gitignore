@@ -40,6 +40,9 @@ coverage-*.json
 # Windows
 Thumbs.db
 
+# Playwright MCP browser output
+.playwright-mcp/
+
 # Misc
 .cache/
 *.local

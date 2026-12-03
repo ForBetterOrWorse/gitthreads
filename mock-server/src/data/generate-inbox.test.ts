@@ -347,4 +347,31 @@ describe('generateInbox', () => {
     expect(bodies.some((body) => body.includes('@acme/ui'))).toBe(true);
     expect(bodies.some((body) => body.includes('@mainuser'))).toBe(false);
   });
+
+  it.each([
+    ['mainuser', { login: 'mainuser', userId: 1001, seed: 1 }],
+    ['otheruser', { login: 'otheruser', userId: 1002, seed: 1001 }],
+  ])('should minimize comments with a reason, comments with none, and a review for %s', (_name, options) => {
+    const { threads } = inboxFor({ ...options, threadCount: 200 });
+    const comments = threads.flatMap(({ conversation }) => {
+      switch (conversation.kind) {
+        case 'issue':
+        case 'pullRequest':
+          return conversation.timeline.flatMap((item) => (item.type === 'comment' || item.type === 'review' ? [item, ...(item.type === 'review' ? item.comments : [])] : []));
+        case 'discussion':
+          return conversation.comments.flatMap((comment) => [comment, ...comment.replies]);
+        case 'commit':
+          return conversation.comments;
+        default:
+          return [];
+      }
+    });
+    const reviews = threads.flatMap(({ conversation }) => (conversation.kind === 'pullRequest' ? conversation.timeline.filter((item) => item.type === 'review') : []));
+
+    expect(comments.filter((comment) => comment.minimized?.reason != null).length).toBeGreaterThan(0);
+    expect(comments.filter((comment) => comment.minimized?.reason === null).length).toBeGreaterThan(0);
+    expect(reviews.filter((review) => review.minimized !== undefined).length).toBeGreaterThan(0);
+    expect(new Set(comments.flatMap((comment) => (comment.minimized?.reason ? [comment.minimized.reason] : []))).size).toBeGreaterThan(2);
+    expect(comments.filter((comment) => comment.minimized === undefined).length).toBeGreaterThan(comments.length / 2);
+  });
 });

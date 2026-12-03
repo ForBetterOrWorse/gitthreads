@@ -49,6 +49,15 @@ export default tseslint.config(
     },
   },
   {
+    files: ['scripts/**/*.mjs'],
+    languageOptions: {
+      globals: { console: 'readonly', fetch: 'readonly', URL: 'readonly' },
+    },
+    rules: {
+      curly: ['error', 'all'],
+    },
+  },
+  {
     files: ['public/**/*.js'],
     languageOptions: {
       sourceType: 'script',

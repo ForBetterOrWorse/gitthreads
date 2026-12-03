@@ -1,13 +1,17 @@
 //! Turns GraphQL issue, pull request, discussion, and commit responses and the REST release
 //! response into the `Conversation` DTO. Every HTML body passes through `sanitize_html`.
 
+use std::collections::HashMap;
+
 use serde::Deserialize;
 
 use super::sanitize::sanitize_html;
 use crate::dto::{
-    CommitTag, Conversation, ConversationAuthor, ConversationBranch, ConversationCommit,
-    ConversationEntry, ConversationEvent, ConversationItem, ConversationKind, ConversationState,
-    EntryKind, EventKind, EventTag, LinkedSubject, LinkedSubjectKind,
+    AutoMergeMethod, BlockDuration, CloseReason, Closer, CommitTag, Conversation,
+    ConversationAuthor, ConversationBranch, ConversationCommit, ConversationEntry,
+    ConversationEvent, ConversationItem, ConversationKind, ConversationState, DuplicateSide,
+    EntryKind, EventKind, EventTag, LinkedCommit, LinkedDiscussion, LinkedProject, LinkedSubject,
+    LinkedSubjectKind, LockReason, Minimized,
 };
 use crate::github::graphql::close_reason;
 
@@ -16,7 +20,7 @@ const GITHUB_PREFIX: &str = "https://github.com/";
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 2;
+pub const CONVERSATION_FORMAT: i64 = 5;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -25,6 +29,8 @@ pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadMeta {
     pub thread_id: String,
+    /// The thread's repository as `owner/name`. It tells a subject in another repository apart.
+    pub repository: String,
     pub subject_number: Option<i64>,
     pub fetched_for_updated_at: String,
     /// Used when the API's `url` is missing or not on github.com.
@@ -74,6 +80,9 @@ pub struct RawReviewComment {
     pub id: Option<String>,
     #[serde(rename = "bodyHTML")]
     pub body_html: Option<String>,
+    /// Set when a maintainer minimized the comment on GitHub.
+    pub is_minimized: Option<bool>,
+    pub minimized_reason: Option<String>,
     pub path: Option<String>,
     pub diff_hunk: Option<String>,
     /// The first comment of the thread this one answers. GitHub points every reply at the thread's first comment.
@@ -141,6 +150,21 @@ pub struct RawReferenced {
     pub repository: Option<RawRepositoryName>,
 }
 
+/// What closed an issue or pull request: a commit, a pull request, or a project. A project carries
+/// none of these fields, so the closer is dropped.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawCloser {
+    #[serde(rename = "__typename")]
+    pub typename: String,
+    pub abbreviated_oid: Option<String>,
+    pub message_headline: Option<String>,
+    pub number: Option<i64>,
+    pub title: Option<String>,
+    pub url: Option<String>,
+    pub repository: Option<RawRepositoryName>,
+}
+
 /// One timeline node of any type. Fields that the node's type does not have are `None`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -150,6 +174,9 @@ pub struct RawNode {
     pub id: Option<String>,
     #[serde(rename = "bodyHTML")]
     pub body_html: Option<String>,
+    /// Set when a maintainer minimized the comment on GitHub.
+    pub is_minimized: Option<bool>,
+    pub minimized_reason: Option<String>,
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
     pub actor: Option<RawActor>,
@@ -168,6 +195,70 @@ pub struct RawNode {
     pub is_cross_repository: Option<bool>,
     pub source: Option<RawReferenced>,
     pub subject: Option<RawReferenced>,
+    pub canonical: Option<RawReferenced>,
+    pub duplicate: Option<RawReferenced>,
+    pub closer: Option<RawCloser>,
+    /// A `ClosedEvent` on an issue closed as a duplicate.
+    pub duplicate_of: Option<RawReferenced>,
+    /// The merge commit of a `MergedEvent`, requested as `mergeCommit: commit` so it stays apart from a pull request commit's `commit`.
+    pub merge_commit: Option<RawMergeCommit>,
+    pub merge_ref_name: Option<String>,
+    pub will_close_target: Option<bool>,
+    /// The commit of a `ReferencedEvent`, requested as `referencedCommit: commit` so it stays apart from a pull request commit's `commit`.
+    pub referenced_commit: Option<RawTimelineCommit>,
+    pub commit_repository: Option<RawRepositoryName>,
+    /// Only a `HeadRefDeletedEvent` has it.
+    pub head_ref_name: Option<String>,
+    /// Only a `HeadRefRestoredEvent` requests it, for the branch name.
+    pub pull_request: Option<RawPullRequestBranch>,
+    /// Kept as GitHub's string so a reason added later does not fail the parse.
+    pub lock_reason: Option<String>,
+    pub enabler: Option<RawActor>,
+    pub disabler: Option<RawActor>,
+    pub reason: Option<String>,
+    /// The user who queued a pull request of an `AddedToMergeQueueEvent`.
+    pub enqueuer: Option<RawActor>,
+    pub stack_number: Option<i64>,
+    pub base_ref_name: Option<String>,
+    pub old_base: Option<String>,
+    pub new_base: Option<String>,
+    pub from_repository: Option<RawRepositoryName>,
+    /// `None` when the viewer cannot see the project, or it was deleted.
+    pub project: Option<RawProject>,
+    pub previous_status: Option<String>,
+    pub status: Option<String>,
+    /// The parent of a `ParentIssue*Event`. `None` when the viewer cannot see the issue.
+    pub parent: Option<RawReferenced>,
+    /// The issue a `BlockedBy*Event` names. `None` when the viewer cannot see the issue.
+    pub blocking_issue: Option<RawReferenced>,
+    /// The issue a `Blocking*Event` names. `None` when the viewer cannot see the issue.
+    pub blocked_issue: Option<RawReferenced>,
+    /// `None` when the discussion was deleted or the viewer cannot see it.
+    pub discussion: Option<RawLinkedDiscussion>,
+    /// The author of a `CommentDeletedEvent`'s comment. `None` when the account is gone.
+    pub deleted_comment_author: Option<RawActor>,
+    pub block_duration: Option<String>,
+    /// The user of a `UserBlockedEvent`, requested as `blockedUser: subject` so it stays apart from a connected event's `subject`. `None` when the account is gone.
+    pub blocked_user: Option<RawActor>,
+    /// The deployment of a `DeployedEvent`.
+    pub deployment: Option<RawDeployment>,
+    /// The deployment status of a `DeploymentEnvironmentChangedEvent`.
+    pub deployment_status: Option<RawDeployment>,
+    /// The comment of an `IssueComment*PinnedEvent`. `None` when the comment was deleted.
+    pub issue_comment: Option<RawCommentLink>,
+    /// The sub-issue of a `SubIssue*Event`. `None` when the viewer cannot see the issue.
+    pub sub_issue: Option<RawReferenced>,
+    /// `None` when the issue type was deleted.
+    pub issue_type: Option<RawIssueType>,
+    pub prev_issue_type: Option<RawIssueType>,
+    /// `None` when the field was deleted, or its type is one the query has no fragment for.
+    pub issue_field: Option<RawIssueField>,
+    pub value: Option<String>,
+    pub options: Option<Vec<RawIssueFieldOption>>,
+    pub previous_value: Option<String>,
+    pub new_value: Option<String>,
+    pub previous_options: Option<Vec<RawIssueFieldOption>>,
+    pub new_options: Option<Vec<RawIssueFieldOption>>,
     pub label: Option<RawLabel>,
     pub milestone_title: Option<String>,
     pub previous_title: Option<String>,
@@ -175,7 +266,51 @@ pub struct RawNode {
     pub previous_ref_name: Option<String>,
     pub current_ref_name: Option<String>,
     pub dismissal_message: Option<String>,
+    /// Kept as GitHub's string so a state added later does not fail the parse.
+    pub previous_review_state: Option<String>,
     pub review: Option<RawDismissedReview>,
+    /// The commit that made a dismissed review stale. Only a `ReviewDismissedEvent` requests it.
+    pub pull_request_commit: Option<RawPullRequestCommit>,
+}
+
+/// A deployment or deployment status. `environment` is `None` when GitHub names none.
+#[derive(Debug, Deserialize)]
+pub struct RawDeployment {
+    pub environment: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawCommentLink {
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawLinkedDiscussion {
+    pub number: i64,
+    pub title: String,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawIssueType {
+    pub name: String,
+}
+
+/// An issue field of any type. `name` is `None` for a type the query has no fragment for.
+#[derive(Debug, Deserialize)]
+pub struct RawIssueField {
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawIssueFieldOption {
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawProject {
+    pub title: String,
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -184,8 +319,23 @@ pub struct RawLabel {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct RawPullRequestCommit {
+    pub commit: RawTimelineCommit,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct RawDismissedReview {
+    pub id: Option<String>,
+    pub url: Option<String>,
     pub author: Option<RawActor>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawMergeCommit {
+    pub abbreviated_oid: String,
+    pub message_headline: String,
+    pub url: Option<String>,
 }
 
 /// A paginated GraphQL connection: `pageInfo` plus the page's nodes.
@@ -236,6 +386,12 @@ pub struct RawHeadRepository {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawPullRequestBranch {
+    pub head_ref_name: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct RawBranchName {
     pub name: String,
 }
@@ -275,6 +431,9 @@ pub struct RawDiscussionNode {
     pub id: Option<String>,
     #[serde(rename = "bodyHTML")]
     pub body_html: Option<String>,
+    /// Set when a maintainer minimized the comment on GitHub.
+    pub is_minimized: Option<bool>,
+    pub minimized_reason: Option<String>,
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
     pub replies: Option<RawReplies>,
@@ -350,6 +509,13 @@ fn html_url(meta: &ThreadMeta, api_url: Option<String>) -> String {
         .unwrap_or_else(|| meta.html_url.clone())
 }
 
+/// GitHub's minimized flag and reason, as the entry carries them. `None` unless the flag is true.
+fn minimized(is_minimized: Option<bool>, reason: Option<String>) -> Option<Minimized> {
+    is_minimized
+        .unwrap_or(false)
+        .then_some(Minimized { reason })
+}
+
 fn entry(kind: EntryKind, id: String, body: Option<String>) -> ConversationEntry {
     ConversationEntry {
         kind,
@@ -361,6 +527,8 @@ fn entry(kind: EntryKind, id: String, body: Option<String>) -> ConversationEntry
         on_behalf_of: Vec::new(),
         path: None,
         diff_hunk: None,
+        previous_review_state: None,
+        minimized: None,
         truncated: false,
         children: Vec::new(),
     }
@@ -382,6 +550,36 @@ fn post(
 /// A URL from the API, kept only when it points at github.com.
 fn github_url(url: Option<String>) -> Option<String> {
     url.filter(|url| url.starts_with(GITHUB_PREFIX))
+}
+
+/// A project the viewer can see, linked on github.com. `None` for a hidden or deleted project, so its row is dropped.
+fn linked_project(raw: Option<RawProject>) -> Option<LinkedProject> {
+    let raw = raw?;
+    Some(LinkedProject {
+        title: raw.title,
+        url: github_url(raw.url)?,
+    })
+}
+
+/// What an issue field holds: the chosen options joined with a comma, else the plain value. `None` when it holds nothing.
+fn field_value(value: Option<String>, options: Option<Vec<RawIssueFieldOption>>) -> Option<String> {
+    let names: Vec<String> = options
+        .into_iter()
+        .flatten()
+        .map(|option| option.name)
+        .collect();
+    if names.is_empty() {
+        value.filter(|value| !value.is_empty())
+    } else {
+        Some(names.join(", "))
+    }
+}
+
+/// The issue another issue event names, with its repository only when it is not the timeline's own.
+/// `None` when GitHub withholds it.
+fn related_issue(timeline: &TimelineOf, side: Option<RawReferenced>) -> Option<LinkedSubject> {
+    let is_cross_repository = in_other_repository(timeline, side.as_ref());
+    linked_subject(timeline.own_id, side, None, is_cross_repository)
 }
 
 fn subject_name(raw: Option<RawSubject>) -> Option<String> {
@@ -417,16 +615,104 @@ fn linked_subject(
     })
 }
 
+/// Whether the subject lives in a repository other than the timeline's own.
+fn in_other_repository(timeline: &TimelineOf, side: Option<&RawReferenced>) -> bool {
+    side.and_then(|side| side.repository.as_ref())
+        .is_some_and(|repository| {
+            !repository
+                .name_with_owner
+                .eq_ignore_ascii_case(timeline.repository)
+        })
+}
+
+/// The closer an event names. `None` for a project and for a type GitHub adds later, which the
+/// query has no fragment for.
+fn closer(timeline: &TimelineOf, raw: RawCloser) -> Option<Closer> {
+    match raw.typename.as_str() {
+        "Commit" => Some(Closer::Commit {
+            commit: LinkedCommit {
+                repository: raw
+                    .repository
+                    .map(|repository| repository.name_with_owner)
+                    .filter(|name| !name.eq_ignore_ascii_case(timeline.repository)),
+                abbreviated_oid: raw.abbreviated_oid?,
+                headline: raw.message_headline?,
+                url: github_url(raw.url)?,
+            },
+        }),
+        "PullRequest" => {
+            let repository = raw
+                .repository
+                .map(|repository| repository.name_with_owner)
+                .filter(|name| !name.eq_ignore_ascii_case(timeline.repository));
+            Some(Closer::PullRequest {
+                pull_request: LinkedSubject {
+                    kind: LinkedSubjectKind::PullRequest,
+                    number: raw.number?,
+                    title: raw.title?,
+                    repository,
+                    url: github_url(raw.url)?,
+                },
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The other conversation of a duplicate mark and which side this one is. `None` when GitHub
+/// withholds the other side, or when neither side is this conversation.
+fn duplicate_other(
+    timeline: &TimelineOf,
+    node: &mut RawNode,
+) -> Option<(DuplicateSide, LinkedSubject)> {
+    let canonical = node.canonical.take();
+    let duplicate = node.duplicate.take();
+    let (side, other) = if duplicate.as_ref()?.id.as_deref() == Some(timeline.own_id) {
+        (DuplicateSide::Duplicate, canonical)
+    } else if canonical.as_ref()?.id.as_deref() == Some(timeline.own_id) {
+        (DuplicateSide::Canonical, duplicate)
+    } else {
+        return None;
+    };
+    let is_cross_repository = node.is_cross_repository.unwrap_or(false);
+    Some((
+        side,
+        linked_subject(timeline.own_id, other, None, is_cross_repository)?,
+    ))
+}
+
 /// The event a timeline node records, or `None` when the node is not an event.
 fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
     Some(match node.typename.as_str() {
-        "MergedEvent" => EventKind::Merged,
-        "ClosedEvent" => EventKind::Closed {
-            close_reason: match timeline.subject {
+        "MergedEvent" => EventKind::Merged {
+            commit: node.merge_commit.take().and_then(|commit| {
+                Some(LinkedCommit {
+                    repository: None,
+                    abbreviated_oid: commit.abbreviated_oid,
+                    headline: commit.message_headline,
+                    url: github_url(commit.url)?,
+                })
+            }),
+            ref_name: node.merge_ref_name.take(),
+        },
+        "ClosedEvent" => {
+            let close_reason = match timeline.subject {
                 TimelineSubject::Issue => close_reason(node.state_reason.as_deref()),
                 TimelineSubject::PullRequest => None,
-            },
-        },
+            };
+            let duplicate_of = node.duplicate_of.take();
+            let is_cross_repository = in_other_repository(timeline, duplicate_of.as_ref());
+            EventKind::Closed {
+                close_reason,
+                closer: node.closer.take().and_then(|raw| closer(timeline, raw)),
+                // Only an issue closed as a duplicate names its target.
+                duplicate_of: duplicate_of
+                    .filter(|_| close_reason == Some(CloseReason::Duplicate))
+                    .and_then(|side| {
+                        linked_subject(timeline.own_id, Some(side), None, is_cross_repository)
+                    }),
+            }
+        }
         "ReopenedEvent" => EventKind::Reopened,
         "ReviewRequestedEvent" => EventKind::ReviewRequested {
             subject: subject_name(node.requested_reviewer.take()),
@@ -460,24 +746,77 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
             previous_ref: node.previous_ref_name.take()?,
             current_ref: node.current_ref_name.take()?,
         },
-        "ReviewDismissedEvent" => EventKind::ReviewDismissed {
-            review_author: node
-                .review
-                .take()
-                .and_then(|review| review.author)
-                .map(|author| author.login),
-            message: node.dismissal_message.take().filter(|text| !text.is_empty()),
+        "ReviewDismissedEvent" => {
+            let review = node.review.take();
+            EventKind::ReviewDismissed {
+                review_url: review
+                    .as_ref()
+                    .and_then(|review| github_url(review.url.clone())),
+                review_author: review
+                    .and_then(|review| review.author)
+                    .map(|author| author.login),
+                stale_commit: node.pull_request_commit.take().and_then(|raw| {
+                    Some(LinkedCommit {
+                        repository: None,
+                        abbreviated_oid: raw.commit.abbreviated_oid,
+                        headline: raw.commit.message_headline,
+                        url: github_url(raw.commit.url)?,
+                    })
+                }),
+                message: node
+                    .dismissal_message
+                    .take()
+                    .filter(|text| !text.is_empty()),
+            }
+        }
+        "HeadRefForcePushedEvent" => {
+            let (ref_name, before_oid, after_oid) = force_push(node);
+            EventKind::HeadRefForcePushed {
+                ref_name,
+                before_oid,
+                after_oid,
+            }
+        }
+        "BaseRefForcePushedEvent" => {
+            let (ref_name, before_oid, after_oid) = force_push(node);
+            EventKind::BaseRefForcePushed {
+                ref_name,
+                before_oid,
+                after_oid,
+            }
+        }
+        "DeployedEvent" => EventKind::Deployed {
+            environment: node.deployment.take()?.environment?,
         },
-        "HeadRefForcePushedEvent" => EventKind::HeadRefForcePushed {
-            ref_name: node.head_ref.take().map(|branch| branch.name),
-            before_oid: node
-                .before_commit
-                .take()
-                .map(|commit| commit.abbreviated_oid),
-            after_oid: node
-                .after_commit
-                .take()
-                .map(|commit| commit.abbreviated_oid),
+        "DeploymentEnvironmentChangedEvent" => EventKind::DeploymentEnvironmentChanged {
+            environment: node.deployment_status.take()?.environment?,
+        },
+        "IssueCommentPinnedEvent" => EventKind::CommentPinned {
+            comment_url: github_url(node.issue_comment.take()?.url)?,
+        },
+        "IssueCommentUnpinnedEvent" => EventKind::CommentUnpinned {
+            comment_url: github_url(node.issue_comment.take()?.url)?,
+        },
+        "AddedToMergeQueueEvent" => EventKind::AddedToMergeQueue,
+        "RemovedFromMergeQueueEvent" => EventKind::RemovedFromMergeQueue {
+            reason: node.reason.take().filter(|text| !text.is_empty()),
+        },
+        "AddedToStackEvent" => EventKind::AddedToStack {
+            stack_number: node.stack_number.take(),
+        },
+        "RemovedFromStackEvent" => EventKind::RemovedFromStack {
+            stack_number: node.stack_number.take(),
+        },
+        "BaseRefDeletedEvent" => EventKind::BaseRefDeleted {
+            ref_name: node.base_ref_name.take(),
+        },
+        "AutomaticBaseChangeSucceededEvent" => EventKind::AutomaticBaseChangeSucceeded {
+            old_base: node.old_base.take()?,
+            new_base: node.new_base.take()?,
+        },
+        "AutomaticBaseChangeFailedEvent" => EventKind::AutomaticBaseChangeFailed {
+            old_base: node.old_base.take()?,
+            new_base: node.new_base.take()?,
         },
         "ReadyForReviewEvent" => EventKind::ReadyForReview,
         "ConvertToDraftEvent" => EventKind::ConvertToDraft,
@@ -493,6 +832,166 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
             } else {
                 EventKind::Disconnected { linked }
             }
+        }
+        "CrossReferencedEvent" => EventKind::CrossReferenced {
+            source: linked_subject(
+                timeline.own_id,
+                node.source.take(),
+                None,
+                node.is_cross_repository.unwrap_or(false),
+            )?,
+            will_close_target: node.will_close_target.unwrap_or(false),
+        },
+        "ReferencedEvent" => {
+            let commit = node.referenced_commit.take()?;
+            let (author_name, user) = commit
+                .author
+                .map_or((None, None), |actor| (actor.name, actor.user));
+            EventKind::Referenced {
+                author: author(user),
+                author_name,
+                commit: LinkedCommit {
+                    repository: node
+                        .commit_repository
+                        .take()
+                        .filter(|_| node.is_cross_repository.unwrap_or(false))
+                        .map(|repository| repository.name_with_owner),
+                    abbreviated_oid: commit.abbreviated_oid,
+                    headline: commit.message_headline,
+                    url: github_url(commit.url)?,
+                },
+            }
+        }
+        "HeadRefDeletedEvent" => EventKind::HeadRefDeleted {
+            ref_name: node.head_ref_name.take()?,
+        },
+        "HeadRefRestoredEvent" => EventKind::HeadRefRestored {
+            ref_name: node.pull_request.take()?.head_ref_name,
+        },
+        "LockedEvent" => EventKind::Locked {
+            // A reason GitHub adds later reads like no reason, so the row stays.
+            reason: match node.lock_reason.as_deref() {
+                Some("OFF_TOPIC") => Some(LockReason::OffTopic),
+                Some("RESOLVED") => Some(LockReason::Resolved),
+                Some("SPAM") => Some(LockReason::Spam),
+                Some("TOO_HEATED") => Some(LockReason::TooHeated),
+                _ => None,
+            },
+        },
+        "UnlockedEvent" => EventKind::Unlocked,
+        "AutoMergeEnabledEvent" => EventKind::AutoMergeEnabled {
+            method: AutoMergeMethod::Merge,
+        },
+        "AutoSquashEnabledEvent" => EventKind::AutoMergeEnabled {
+            method: AutoMergeMethod::Squash,
+        },
+        "AutoRebaseEnabledEvent" => EventKind::AutoMergeEnabled {
+            method: AutoMergeMethod::Rebase,
+        },
+        "AutoMergeDisabledEvent" => EventKind::AutoMergeDisabled {
+            reason: node.reason.take().filter(|text| !text.is_empty()),
+        },
+        "TransferredEvent" => EventKind::Transferred {
+            from_repository: node
+                .from_repository
+                .take()
+                .map(|repository| repository.name_with_owner),
+        },
+        "PinnedEvent" => EventKind::Pinned,
+        "UnpinnedEvent" => EventKind::Unpinned,
+        "AddedToProjectV2Event" => EventKind::AddedToProject {
+            project: linked_project(node.project.take())?,
+        },
+        "RemovedFromProjectV2Event" => EventKind::RemovedFromProject {
+            project: linked_project(node.project.take())?,
+        },
+        "ProjectV2ItemStatusChangedEvent" => EventKind::ProjectStatusChanged {
+            project: linked_project(node.project.take())?,
+            previous_status: node.previous_status.take()?,
+            status: node.status.take()?,
+        },
+        "ConvertedFromDraftEvent" => EventKind::ConvertedFromDraft {
+            project: linked_project(node.project.take())?,
+        },
+        "ParentIssueAddedEvent" => EventKind::ParentIssueAdded {
+            parent: related_issue(timeline, node.parent.take())?,
+        },
+        "ParentIssueRemovedEvent" => EventKind::ParentIssueRemoved {
+            parent: related_issue(timeline, node.parent.take())?,
+        },
+        "SubIssueAddedEvent" => EventKind::SubIssueAdded {
+            sub_issue: related_issue(timeline, node.sub_issue.take())?,
+        },
+        "SubIssueRemovedEvent" => EventKind::SubIssueRemoved {
+            sub_issue: related_issue(timeline, node.sub_issue.take())?,
+        },
+        "BlockedByAddedEvent" => EventKind::BlockedByAdded {
+            blocking_issue: related_issue(timeline, node.blocking_issue.take())?,
+        },
+        "BlockedByRemovedEvent" => EventKind::BlockedByRemoved {
+            blocking_issue: related_issue(timeline, node.blocking_issue.take())?,
+        },
+        "BlockingAddedEvent" => EventKind::BlockingAdded {
+            blocked_issue: related_issue(timeline, node.blocked_issue.take())?,
+        },
+        "BlockingRemovedEvent" => EventKind::BlockingRemoved {
+            blocked_issue: related_issue(timeline, node.blocked_issue.take())?,
+        },
+        "ConvertedToDiscussionEvent" => {
+            let discussion = node.discussion.take()?;
+            EventKind::ConvertedToDiscussion {
+                discussion: LinkedDiscussion {
+                    number: discussion.number,
+                    title: discussion.title,
+                    url: github_url(discussion.url)?,
+                },
+            }
+        }
+        "CommentDeletedEvent" => EventKind::CommentDeleted {
+            author: node.deleted_comment_author.take().map(|actor| actor.login),
+        },
+        "UserBlockedEvent" => EventKind::UserBlocked {
+            user: node.blocked_user.take()?.login,
+            // A duration GitHub adds later has no wording here, so the row is dropped.
+            duration: match node.block_duration.as_deref()? {
+                "ONE_DAY" => BlockDuration::OneDay,
+                "THREE_DAYS" => BlockDuration::ThreeDays,
+                "ONE_WEEK" => BlockDuration::OneWeek,
+                "ONE_MONTH" => BlockDuration::OneMonth,
+                "PERMANENT" => BlockDuration::Permanent,
+                _ => return None,
+            },
+        },
+        "IssueTypeAddedEvent" => EventKind::IssueTypeAdded {
+            issue_type: node.issue_type.take()?.name,
+        },
+        "IssueTypeRemovedEvent" => EventKind::IssueTypeRemoved {
+            issue_type: node.issue_type.take()?.name,
+        },
+        "IssueTypeChangedEvent" => EventKind::IssueTypeChanged {
+            issue_type: node.issue_type.take()?.name,
+            previous_issue_type: node.prev_issue_type.take()?.name,
+        },
+        "IssueFieldAddedEvent" => EventKind::IssueFieldAdded {
+            field: node.issue_field.take()?.name?,
+            value: field_value(node.value.take(), node.options.take())?,
+        },
+        "IssueFieldChangedEvent" => EventKind::IssueFieldChanged {
+            field: node.issue_field.take()?.name?,
+            previous_value: field_value(node.previous_value.take(), node.previous_options.take()),
+            value: field_value(node.new_value.take(), node.new_options.take()),
+        },
+        "IssueFieldRemovedEvent" => EventKind::IssueFieldRemoved {
+            field: node.issue_field.take()?.name?,
+            value: field_value(None, node.options.take()),
+        },
+        "MarkedAsDuplicateEvent" => {
+            let (side, other) = duplicate_other(timeline, node)?;
+            EventKind::MarkedAsDuplicate { side, other }
+        }
+        "UnmarkedAsDuplicateEvent" => {
+            let (side, other) = duplicate_other(timeline, node)?;
+            EventKind::UnmarkedAsDuplicate { side, other }
         }
         _ => return None,
     })
@@ -513,6 +1012,7 @@ fn review_comments(review_id: &str, raw: RawReviewComments) -> (Vec<Conversation
         let item = ConversationEntry {
             author: author(comment.author),
             created_at: comment.created_at.unwrap_or_default(),
+            minimized: minimized(comment.is_minimized, comment.minimized_reason),
             // A reply under its starter leaves out the file and diff the starter already shows.
             path: comment.path.filter(|_| starter.is_none()),
             diff_hunk: comment.diff_hunk.filter(|_| starter.is_none()),
@@ -544,10 +1044,12 @@ enum TimelineSubject {
     PullRequest,
 }
 
-/// The timeline being normalized: its subject type and its own node id.
+/// The timeline being normalized: its subject type, its own node id, and its repository.
 struct TimelineOf<'a> {
     subject: TimelineSubject,
     own_id: &'a str,
+    /// The repository as `owner/name`.
+    repository: &'a str,
 }
 
 fn commit_item(meta: &ThreadMeta, id: String, commit: RawTimelineCommit) -> ConversationItem {
@@ -566,9 +1068,23 @@ fn commit_item(meta: &ThreadMeta, id: String, commit: RawTimelineCommit) -> Conv
     })
 }
 
+/// The branch name and abbreviated commits of a head or base branch force push.
+fn force_push(node: &mut RawNode) -> (Option<String>, Option<String>, Option<String>) {
+    (
+        node.head_ref.take().map(|branch| branch.name),
+        node.before_commit
+            .take()
+            .map(|commit| commit.abbreviated_oid),
+        node.after_commit
+            .take()
+            .map(|commit| commit.abbreviated_oid),
+    )
+}
+
 fn timeline_item(
     meta: &ThreadMeta,
     timeline: &TimelineOf,
+    previous_review_states: &HashMap<String, String>,
     mut node: RawNode,
 ) -> Option<ConversationItem> {
     if let Some(kind) = event_kind(timeline, &mut node) {
@@ -576,7 +1092,13 @@ fn timeline_item(
             tag: EventTag::Event,
             id: node.id.unwrap_or_default(),
             kind,
-            actor: node.actor.map(|actor| actor.login),
+            // An auto-merge row names the user who turned it on or off, as GitHub's row does. The actor covers a payload without one.
+            actor: node
+                .enabler
+                .or(node.disabler)
+                .or(node.enqueuer)
+                .or(node.actor)
+                .map(|actor| actor.login),
             created_at: node.created_at.unwrap_or_default(),
         }));
     }
@@ -587,6 +1109,7 @@ fn timeline_item(
         "IssueComment" => Some(ConversationItem::Entry(ConversationEntry {
             author: author(node.author),
             created_at,
+            minimized: minimized(node.is_minimized, node.minimized_reason),
             ..entry(EntryKind::Comment, id, node.body_html)
         })),
         "PullRequestReview" => {
@@ -598,6 +1121,8 @@ fn timeline_item(
                 author: author(node.author),
                 created_at,
                 review_state: node.state,
+                minimized: minimized(node.is_minimized, node.minimized_reason),
+                previous_review_state: previous_review_states.get(&id).cloned(),
                 on_behalf_of: node
                     .on_behalf_of
                     .and_then(|teams| teams.nodes)
@@ -615,13 +1140,25 @@ fn timeline_item(
     }
 }
 
+/// The state each dismissed review had, by review id. A review row and its dismissal event are
+/// separate timeline nodes, so the row looks its state up here.
+fn previous_review_states(nodes: &[RawNode]) -> HashMap<String, String> {
+    nodes
+        .iter()
+        .filter(|node| node.typename == "ReviewDismissedEvent")
+        .filter_map(|node| {
+            let review_id = node.review.as_ref()?.id.clone()?;
+            Some((review_id, node.previous_review_state.clone()?))
+        })
+        .collect()
+}
+
 fn timeline_items(meta: &ThreadMeta, of: &TimelineOf, timeline: Timeline) -> Vec<ConversationItem> {
-    timeline
-        .nodes
+    let nodes: Vec<RawNode> = timeline.nodes.into_iter().flatten().flatten().collect();
+    let previous_states = previous_review_states(&nodes);
+    nodes
         .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|node| timeline_item(meta, of, node))
+        .filter_map(|node| timeline_item(meta, of, &previous_states, node))
         .collect()
 }
 
@@ -631,7 +1168,7 @@ fn drop_closed_events_at_merge(items: &mut Vec<ConversationItem>) {
     let merged_at: Vec<String> = items
         .iter()
         .filter_map(|item| match item {
-            ConversationItem::Event(event) if event.kind == EventKind::Merged => {
+            ConversationItem::Event(event) if matches!(event.kind, EventKind::Merged { .. }) => {
                 Some(event.created_at.clone())
             }
             _ => None,
@@ -660,6 +1197,7 @@ pub fn normalize_issue(meta: &ThreadMeta, issue: RawIssue) -> Conversation {
     let of = TimelineOf {
         subject: TimelineSubject::Issue,
         own_id: &issue.id,
+        repository: &meta.repository,
     };
     items.extend(timeline_items(meta, &of, issue.timeline_items));
     let close_reason = match state {
@@ -727,6 +1265,7 @@ pub fn normalize_pull_request(meta: &ThreadMeta, pull_request: RawPullRequest) -
     let of = TimelineOf {
         subject: TimelineSubject::PullRequest,
         own_id: &pull_request.id,
+        repository: &meta.repository,
     };
     items.extend(timeline_items(meta, &of, pull_request.timeline_items));
     drop_closed_events_at_merge(&mut items);
@@ -766,6 +1305,7 @@ fn comment_entries(
             ConversationItem::Entry(ConversationEntry {
                 author: author(node.author),
                 created_at: node.created_at.unwrap_or_default(),
+                minimized: minimized(node.is_minimized, node.minimized_reason),
                 truncated,
                 children,
                 ..entry(EntryKind::Comment, id, node.body_html)
@@ -859,11 +1399,11 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::dto::CloseReason;
 
     fn meta() -> ThreadMeta {
         ThreadMeta {
             thread_id: "t1".to_owned(),
+            repository: "o/r".to_owned(),
             subject_number: Some(7),
             fetched_for_updated_at: "2026-11-16T06:00:00Z".to_owned(),
             html_url: "https://github.com/o/r/issues/7".to_owned(),
@@ -900,6 +1440,13 @@ mod tests {
             "__typename": "MergedEvent", "id": id, "createdAt": created_at,
             "actor": {"login": "bob"},
         })
+    }
+
+    fn merged_without_details() -> EventKind {
+        EventKind::Merged {
+            commit: None,
+            ref_name: None,
+        }
     }
 
     fn event_ids(conversation: &Conversation) -> Vec<(EventKind, String)> {
@@ -995,7 +1542,11 @@ mod tests {
         assert_eq!(
             events,
             [
-                EventKind::Closed { close_reason: None },
+                EventKind::Closed {
+                    close_reason: None,
+                    closer: None,
+                    duplicate_of: None
+                },
                 EventKind::Reopened
             ]
         );
@@ -1056,7 +1607,10 @@ mod tests {
             nested.author.as_ref().unwrap().avatar_url,
             "https://github.com/dave.png"
         );
-        assert_eq!(event_of(&conversation.items[2]).kind, EventKind::Merged);
+        assert!(matches!(
+            event_of(&conversation.items[2]).kind,
+            EventKind::Merged { .. }
+        ));
     }
 
     #[test]
@@ -1144,7 +1698,7 @@ mod tests {
 
     fn close_reason_of(conversation: &Conversation) -> Option<CloseReason> {
         match &event_of(&conversation.items[1]).kind {
-            EventKind::Closed { close_reason } => *close_reason,
+            EventKind::Closed { close_reason, .. } => *close_reason,
             other => panic!("expected a closed event, got {other:?}"),
         }
     }
@@ -1183,7 +1737,7 @@ mod tests {
         let conversation = normalize_pull_request(&meta(), pull_request(json!({}), nodes));
         assert_eq!(
             event_ids(&conversation),
-            [(EventKind::Merged, "ME_1".to_owned())]
+            [(merged_without_details(), "ME_1".to_owned())]
         );
     }
 
@@ -1202,9 +1756,16 @@ mod tests {
         assert_eq!(
             event_ids(&conversation),
             [
-                (EventKind::Closed { close_reason: None }, "CE_1".to_owned()),
+                (
+                    EventKind::Closed {
+                        close_reason: None,
+                        closer: None,
+                        duplicate_of: None
+                    },
+                    "CE_1".to_owned()
+                ),
                 (EventKind::Reopened, "RE_1".to_owned()),
-                (EventKind::Merged, "ME_1".to_owned()),
+                (merged_without_details(), "ME_1".to_owned()),
             ]
         );
     }
@@ -1259,12 +1820,16 @@ mod tests {
             (
                 "LabeledEvent",
                 json!({"label": {"name": "bug"}}),
-                EventKind::Labeled { label: "bug".into() },
+                EventKind::Labeled {
+                    label: "bug".into(),
+                },
             ),
             (
                 "UnlabeledEvent",
                 json!({"label": {"name": "bug"}}),
-                EventKind::Unlabeled { label: "bug".into() },
+                EventKind::Unlabeled {
+                    label: "bug".into(),
+                },
             ),
             (
                 "MilestonedEvent",
@@ -1311,7 +1876,27 @@ mod tests {
                 json!({"dismissalMessage": "Stale", "review": {"author": {"login": "alice"}}}),
                 EventKind::ReviewDismissed {
                     review_author: Some("alice".into()),
+                    review_url: None,
+                    stale_commit: None,
                     message: Some("Stale".into()),
+                },
+            ),
+            (
+                "ReviewDismissedEvent",
+                json!({
+                    "review": {"url": "https://github.com/o/r/pull/1#pullrequestreview-5", "author": {"login": "alice"}},
+                    "pullRequestCommit": {"commit": {"abbreviatedOid": "238bd78", "messageHeadline": "Fix it", "url": "https://github.com/o/r/commit/238bd78"}}
+                }),
+                EventKind::ReviewDismissed {
+                    review_author: Some("alice".into()),
+                    review_url: Some("https://github.com/o/r/pull/1#pullrequestreview-5".into()),
+                    stale_commit: Some(LinkedCommit {
+                        repository: None,
+                        abbreviated_oid: "238bd78".into(),
+                        headline: "Fix it".into(),
+                        url: "https://github.com/o/r/commit/238bd78".into(),
+                    }),
+                    message: None,
                 },
             ),
             (
@@ -1319,7 +1904,559 @@ mod tests {
                 json!({"dismissalMessage": "", "review": null}),
                 EventKind::ReviewDismissed {
                     review_author: None,
+                    review_url: None,
+                    stale_commit: None,
                     message: None,
+                },
+            ),
+            (
+                "ReviewDismissedEvent",
+                json!({"previousReviewState": "CHANGES_REQUESTED", "review": {"id": "PRR_9", "author": {"login": "alice"}}}),
+                EventKind::ReviewDismissed {
+                    review_author: Some("alice".into()),
+                    review_url: None,
+                    stale_commit: None,
+                    message: None,
+                },
+            ),
+            (
+                "MergedEvent",
+                json!({"mergeCommit": referenced_commit("o/r"), "mergeRefName": "main"}),
+                EventKind::Merged {
+                    commit: Some(LinkedCommit {
+                        repository: None,
+                        abbreviated_oid: "1a2b3c4".into(),
+                        headline: "Fix the bug".into(),
+                        url: "https://github.com/o/r/commit/1a2b3c4".into(),
+                    }),
+                    ref_name: Some("main".into()),
+                },
+            ),
+            (
+                "MergedEvent",
+                json!({"mergeCommit": null, "mergeRefName": "release/2.x"}),
+                EventKind::Merged {
+                    commit: None,
+                    ref_name: Some("release/2.x".into()),
+                },
+            ),
+            (
+                "ClosedEvent",
+                json!({"closer": {"__typename": "Commit", "abbreviatedOid": "1a2b3c4", "messageHeadline": "Fix the bug", "url": "https://github.com/o/r/commit/1a2b3c4", "repository": {"nameWithOwner": "o/r"}}}),
+                closed_by(Closer::Commit {
+                    commit: LinkedCommit {
+                        repository: None,
+                        abbreviated_oid: "1a2b3c4".into(),
+                        headline: "Fix the bug".into(),
+                        url: "https://github.com/o/r/commit/1a2b3c4".into(),
+                    },
+                }),
+            ),
+            (
+                "ClosedEvent",
+                json!({"closer": {"__typename": "Commit", "abbreviatedOid": "9f8e7d6", "messageHeadline": "Fix the bug", "url": "https://github.com/x/y/commit/9f8e7d6", "repository": {"nameWithOwner": "x/y"}}}),
+                closed_by(Closer::Commit {
+                    commit: LinkedCommit {
+                        repository: Some("x/y".into()),
+                        abbreviated_oid: "9f8e7d6".into(),
+                        headline: "Fix the bug".into(),
+                        url: "https://github.com/x/y/commit/9f8e7d6".into(),
+                    },
+                }),
+            ),
+            (
+                "ClosedEvent",
+                json!({"closer": {"__typename": "PullRequest", "number": 12, "title": "Item 12", "url": "https://github.com/o/r/pull/12", "repository": {"nameWithOwner": "o/r"}}}),
+                closed_by(Closer::PullRequest {
+                    pull_request: LinkedSubject {
+                        kind: LinkedSubjectKind::PullRequest,
+                        number: 12,
+                        title: "Item 12".into(),
+                        repository: None,
+                        url: "https://github.com/o/r/pull/12".into(),
+                    },
+                }),
+            ),
+            (
+                "ClosedEvent",
+                json!({"closer": {"__typename": "PullRequest", "number": 4, "title": "Item 4", "url": "https://github.com/x/y/pull/4", "repository": {"nameWithOwner": "x/y"}}}),
+                closed_by(Closer::PullRequest {
+                    pull_request: LinkedSubject {
+                        kind: LinkedSubjectKind::PullRequest,
+                        number: 4,
+                        title: "Item 4".into(),
+                        repository: Some("x/y".into()),
+                        url: "https://github.com/x/y/pull/4".into(),
+                    },
+                }),
+            ),
+            (
+                "ClosedEvent",
+                json!({"closer": {"__typename": "ProjectV2"}}),
+                closed_by_nothing(),
+            ),
+            ("ClosedEvent", json!({"closer": null}), closed_by_nothing()),
+            (
+                "MarkedAsDuplicateEvent",
+                json!({"isCrossRepository": false, "duplicate": linked_side("PullRequest", "PR_7", 7, "o/r"), "canonical": linked_side("Issue", "I_34", 34, "o/r")}),
+                EventKind::MarkedAsDuplicate {
+                    side: DuplicateSide::Duplicate,
+                    other: linked_issue(34, None),
+                },
+            ),
+            (
+                "MarkedAsDuplicateEvent",
+                json!({"isCrossRepository": true, "duplicate": linked_side("Issue", "I_5", 5, "x/y"), "canonical": linked_side("PullRequest", "PR_7", 7, "o/r")}),
+                EventKind::MarkedAsDuplicate {
+                    side: DuplicateSide::Canonical,
+                    other: linked_issue(5, Some("x/y")),
+                },
+            ),
+            (
+                "UnmarkedAsDuplicateEvent",
+                json!({"isCrossRepository": false, "duplicate": linked_side("PullRequest", "PR_7", 7, "o/r"), "canonical": linked_side("Issue", "I_34", 34, "o/r")}),
+                EventKind::UnmarkedAsDuplicate {
+                    side: DuplicateSide::Duplicate,
+                    other: linked_issue(34, None),
+                },
+            ),
+            (
+                "UnmarkedAsDuplicateEvent",
+                json!({"isCrossRepository": false, "duplicate": linked_side("Issue", "I_5", 5, "o/r"), "canonical": linked_side("PullRequest", "PR_7", 7, "o/r")}),
+                EventKind::UnmarkedAsDuplicate {
+                    side: DuplicateSide::Canonical,
+                    other: linked_issue(5, None),
+                },
+            ),
+            (
+                "HeadRefDeletedEvent",
+                json!({"headRefName": "feature/login"}),
+                EventKind::HeadRefDeleted {
+                    ref_name: "feature/login".into(),
+                },
+            ),
+            (
+                "HeadRefRestoredEvent",
+                json!({"pullRequest": {"headRefName": "feature/login"}}),
+                EventKind::HeadRefRestored {
+                    ref_name: "feature/login".into(),
+                },
+            ),
+            (
+                "LockedEvent",
+                json!({"lockReason": "OFF_TOPIC"}),
+                EventKind::Locked {
+                    reason: Some(LockReason::OffTopic),
+                },
+            ),
+            (
+                "LockedEvent",
+                json!({"lockReason": "RESOLVED"}),
+                EventKind::Locked {
+                    reason: Some(LockReason::Resolved),
+                },
+            ),
+            (
+                "LockedEvent",
+                json!({"lockReason": "SPAM"}),
+                EventKind::Locked {
+                    reason: Some(LockReason::Spam),
+                },
+            ),
+            (
+                "LockedEvent",
+                json!({"lockReason": "TOO_HEATED"}),
+                EventKind::Locked {
+                    reason: Some(LockReason::TooHeated),
+                },
+            ),
+            (
+                "LockedEvent",
+                json!({"lockReason": null}),
+                EventKind::Locked { reason: None },
+            ),
+            (
+                "LockedEvent",
+                json!({"lockReason": "SOMETHING_NEW"}),
+                EventKind::Locked { reason: None },
+            ),
+            ("UnlockedEvent", json!({}), EventKind::Unlocked),
+            (
+                "AutoMergeEnabledEvent",
+                json!({"enabler": {"login": "alice"}}),
+                EventKind::AutoMergeEnabled {
+                    method: AutoMergeMethod::Merge,
+                },
+            ),
+            (
+                "AutoSquashEnabledEvent",
+                json!({"enabler": {"login": "alice"}}),
+                EventKind::AutoMergeEnabled {
+                    method: AutoMergeMethod::Squash,
+                },
+            ),
+            (
+                "AutoRebaseEnabledEvent",
+                json!({"enabler": {"login": "alice"}}),
+                EventKind::AutoMergeEnabled {
+                    method: AutoMergeMethod::Rebase,
+                },
+            ),
+            (
+                "AutoMergeDisabledEvent",
+                json!({"disabler": {"login": "alice"}, "reason": "A new commit was pushed."}),
+                EventKind::AutoMergeDisabled {
+                    reason: Some("A new commit was pushed.".into()),
+                },
+            ),
+            (
+                "AutoMergeDisabledEvent",
+                json!({"disabler": null, "reason": null}),
+                EventKind::AutoMergeDisabled { reason: None },
+            ),
+            (
+                "TransferredEvent",
+                json!({"fromRepository": {"nameWithOwner": "acme/old-home"}}),
+                EventKind::Transferred {
+                    from_repository: Some("acme/old-home".into()),
+                },
+            ),
+            (
+                "TransferredEvent",
+                json!({"fromRepository": null}),
+                EventKind::Transferred {
+                    from_repository: None,
+                },
+            ),
+            ("PinnedEvent", json!({}), EventKind::Pinned),
+            ("UnpinnedEvent", json!({}), EventKind::Unpinned),
+            (
+                "AddedToProjectV2Event",
+                json!({"project": {"title": "Roadmap", "url": "https://github.com/orgs/acme/projects/1"}}),
+                EventKind::AddedToProject { project: roadmap() },
+            ),
+            (
+                "RemovedFromProjectV2Event",
+                json!({"project": {"title": "Roadmap", "url": "https://github.com/orgs/acme/projects/1"}}),
+                EventKind::RemovedFromProject { project: roadmap() },
+            ),
+            (
+                "ProjectV2ItemStatusChangedEvent",
+                json!({"project": {"title": "Roadmap", "url": "https://github.com/orgs/acme/projects/1"}, "previousStatus": "Todo", "status": "In Progress"}),
+                EventKind::ProjectStatusChanged {
+                    project: roadmap(),
+                    previous_status: "Todo".into(),
+                    status: "In Progress".into(),
+                },
+            ),
+            (
+                "ConvertedFromDraftEvent",
+                json!({"project": {"title": "Roadmap", "url": "https://github.com/orgs/acme/projects/1"}}),
+                EventKind::ConvertedFromDraft { project: roadmap() },
+            ),
+            (
+                "ParentIssueAddedEvent",
+                json!({"parent": linked_side("Issue", "I_9", 9, "o/r")}),
+                EventKind::ParentIssueAdded {
+                    parent: linked_issue(9, None),
+                },
+            ),
+            (
+                "ParentIssueRemovedEvent",
+                json!({"parent": linked_side("Issue", "I_5", 5, "x/y")}),
+                EventKind::ParentIssueRemoved {
+                    parent: linked_issue(5, Some("x/y")),
+                },
+            ),
+            (
+                "SubIssueAddedEvent",
+                json!({"subIssue": linked_side("Issue", "I_9", 9, "o/r")}),
+                EventKind::SubIssueAdded {
+                    sub_issue: linked_issue(9, None),
+                },
+            ),
+            (
+                "SubIssueRemovedEvent",
+                json!({"subIssue": linked_side("Issue", "I_5", 5, "x/y")}),
+                EventKind::SubIssueRemoved {
+                    sub_issue: linked_issue(5, Some("x/y")),
+                },
+            ),
+            (
+                "IssueTypeAddedEvent",
+                json!({"issueType": {"name": "Bug"}}),
+                EventKind::IssueTypeAdded {
+                    issue_type: "Bug".into(),
+                },
+            ),
+            (
+                "IssueTypeRemovedEvent",
+                json!({"issueType": {"name": "Bug"}}),
+                EventKind::IssueTypeRemoved {
+                    issue_type: "Bug".into(),
+                },
+            ),
+            (
+                "IssueTypeChangedEvent",
+                json!({"issueType": {"name": "Feature"}, "prevIssueType": {"name": "Bug"}}),
+                EventKind::IssueTypeChanged {
+                    issue_type: "Feature".into(),
+                    previous_issue_type: "Bug".into(),
+                },
+            ),
+            (
+                "IssueFieldAddedEvent",
+                json!({"issueField": {"__typename": "IssueFieldText", "name": "Owner team"}, "value": "Platform"}),
+                EventKind::IssueFieldAdded {
+                    field: "Owner team".into(),
+                    value: "Platform".into(),
+                },
+            ),
+            (
+                "IssueFieldAddedEvent",
+                json!({"issueField": {"__typename": "IssueFieldMultiSelect", "name": "Platforms"}, "options": [{"name": "macOS"}, {"name": "Linux"}]}),
+                EventKind::IssueFieldAdded {
+                    field: "Platforms".into(),
+                    value: "macOS, Linux".into(),
+                },
+            ),
+            (
+                "IssueFieldChangedEvent",
+                json!({"issueField": {"__typename": "IssueFieldSingleSelect", "name": "Priority"}, "previousOptions": [{"name": "Low"}], "newOptions": [{"name": "High"}]}),
+                EventKind::IssueFieldChanged {
+                    field: "Priority".into(),
+                    previous_value: Some("Low".into()),
+                    value: Some("High".into()),
+                },
+            ),
+            (
+                "IssueFieldChangedEvent",
+                json!({"issueField": {"__typename": "IssueFieldNumber", "name": "Estimate"}, "previousValue": null, "newValue": "5"}),
+                EventKind::IssueFieldChanged {
+                    field: "Estimate".into(),
+                    previous_value: None,
+                    value: Some("5".into()),
+                },
+            ),
+            (
+                "IssueFieldRemovedEvent",
+                json!({"issueField": {"__typename": "IssueFieldSingleSelect", "name": "Priority"}, "options": [{"name": "High"}]}),
+                EventKind::IssueFieldRemoved {
+                    field: "Priority".into(),
+                    value: Some("High".into()),
+                },
+            ),
+            (
+                "BlockedByAddedEvent",
+                json!({"blockingIssue": linked_side("Issue", "I_9", 9, "o/r")}),
+                EventKind::BlockedByAdded {
+                    blocking_issue: linked_issue(9, None),
+                },
+            ),
+            (
+                "BlockedByRemovedEvent",
+                json!({"blockingIssue": linked_side("Issue", "I_5", 5, "x/y")}),
+                EventKind::BlockedByRemoved {
+                    blocking_issue: linked_issue(5, Some("x/y")),
+                },
+            ),
+            (
+                "BlockingAddedEvent",
+                json!({"blockedIssue": linked_side("Issue", "I_9", 9, "o/r")}),
+                EventKind::BlockingAdded {
+                    blocked_issue: linked_issue(9, None),
+                },
+            ),
+            (
+                "BlockingRemovedEvent",
+                json!({"blockedIssue": linked_side("Issue", "I_5", 5, "x/y")}),
+                EventKind::BlockingRemoved {
+                    blocked_issue: linked_issue(5, Some("x/y")),
+                },
+            ),
+            (
+                "ConvertedToDiscussionEvent",
+                json!({"discussion": {"number": 34, "title": "Talk", "url": "https://github.com/o/r/discussions/34"}}),
+                EventKind::ConvertedToDiscussion {
+                    discussion: LinkedDiscussion {
+                        number: 34,
+                        title: "Talk".into(),
+                        url: "https://github.com/o/r/discussions/34".into(),
+                    },
+                },
+            ),
+            (
+                "CommentDeletedEvent",
+                json!({"deletedCommentAuthor": {"login": "octocat"}}),
+                EventKind::CommentDeleted {
+                    author: Some("octocat".into()),
+                },
+            ),
+            (
+                "CommentDeletedEvent",
+                json!({"deletedCommentAuthor": null}),
+                EventKind::CommentDeleted { author: None },
+            ),
+            (
+                "UserBlockedEvent",
+                json!({"blockedUser": {"login": "octocat"}, "blockDuration": "THREE_DAYS"}),
+                EventKind::UserBlocked {
+                    user: "octocat".into(),
+                    duration: BlockDuration::ThreeDays,
+                },
+            ),
+            (
+                "UserBlockedEvent",
+                json!({"blockedUser": {"login": "octocat"}, "blockDuration": "PERMANENT"}),
+                EventKind::UserBlocked {
+                    user: "octocat".into(),
+                    duration: BlockDuration::Permanent,
+                },
+            ),
+            (
+                "DeployedEvent",
+                json!({"deployment": {"environment": "Preview"}}),
+                EventKind::Deployed {
+                    environment: "Preview".into(),
+                },
+            ),
+            (
+                "DeploymentEnvironmentChangedEvent",
+                json!({"deploymentStatus": {"environment": "Production"}}),
+                EventKind::DeploymentEnvironmentChanged {
+                    environment: "Production".into(),
+                },
+            ),
+            (
+                "IssueCommentPinnedEvent",
+                json!({"issueComment": {"url": "https://github.com/o/r/issues/1#issuecomment-5"}}),
+                EventKind::CommentPinned {
+                    comment_url: "https://github.com/o/r/issues/1#issuecomment-5".into(),
+                },
+            ),
+            (
+                "IssueCommentUnpinnedEvent",
+                json!({"issueComment": {"url": "https://github.com/o/r/issues/1#issuecomment-6"}}),
+                EventKind::CommentUnpinned {
+                    comment_url: "https://github.com/o/r/issues/1#issuecomment-6".into(),
+                },
+            ),
+            (
+                "AddedToMergeQueueEvent",
+                json!({"enqueuer": {"login": "alice"}}),
+                EventKind::AddedToMergeQueue,
+            ),
+            (
+                "RemovedFromMergeQueueEvent",
+                json!({"reason": "failed status checks"}),
+                EventKind::RemovedFromMergeQueue {
+                    reason: Some("failed status checks".into()),
+                },
+            ),
+            (
+                "AddedToStackEvent",
+                json!({"stackNumber": 12}),
+                EventKind::AddedToStack {
+                    stack_number: Some(12),
+                },
+            ),
+            (
+                "RemovedFromStackEvent",
+                json!({"stackNumber": null}),
+                EventKind::RemovedFromStack { stack_number: None },
+            ),
+            (
+                "BaseRefDeletedEvent",
+                json!({"baseRefName": "release/1.0"}),
+                EventKind::BaseRefDeleted {
+                    ref_name: Some("release/1.0".into()),
+                },
+            ),
+            (
+                "BaseRefForcePushedEvent",
+                json!({"ref": {"name": "main"}, "beforeCommit": {"abbreviatedOid": "aaaaaaa"}, "afterCommit": {"abbreviatedOid": "bbbbbbb"}}),
+                EventKind::BaseRefForcePushed {
+                    ref_name: Some("main".into()),
+                    before_oid: Some("aaaaaaa".into()),
+                    after_oid: Some("bbbbbbb".into()),
+                },
+            ),
+            (
+                "AutomaticBaseChangeSucceededEvent",
+                json!({"oldBase": "feature/a", "newBase": "main"}),
+                EventKind::AutomaticBaseChangeSucceeded {
+                    old_base: "feature/a".into(),
+                    new_base: "main".into(),
+                },
+            ),
+            (
+                "AutomaticBaseChangeFailedEvent",
+                json!({"oldBase": "feature/a", "newBase": "main"}),
+                EventKind::AutomaticBaseChangeFailed {
+                    old_base: "feature/a".into(),
+                    new_base: "main".into(),
+                },
+            ),
+            (
+                "CrossReferencedEvent",
+                json!({"isCrossRepository": false, "willCloseTarget": false, "source": linked_side("Issue", "I_9", 9, "o/r")}),
+                EventKind::CrossReferenced {
+                    source: LinkedSubject {
+                        kind: LinkedSubjectKind::Issue,
+                        number: 9,
+                        title: "Item 9".into(),
+                        repository: None,
+                        url: "https://github.com/o/r/issues/9".into(),
+                    },
+                    will_close_target: false,
+                },
+            ),
+            (
+                "CrossReferencedEvent",
+                json!({"isCrossRepository": true, "willCloseTarget": true, "source": linked_side("PullRequest", "PR_4", 4, "x/y")}),
+                EventKind::CrossReferenced {
+                    source: LinkedSubject {
+                        kind: LinkedSubjectKind::PullRequest,
+                        number: 4,
+                        title: "Item 4".into(),
+                        repository: Some("x/y".into()),
+                        url: "https://github.com/x/y/issues/4".into(),
+                    },
+                    will_close_target: true,
+                },
+            ),
+            (
+                "ReferencedEvent",
+                json!({"isCrossRepository": false, "commitRepository": {"nameWithOwner": "o/r"}, "referencedCommit": referenced_commit("o/r")}),
+                EventKind::Referenced {
+                    commit: LinkedCommit {
+                        repository: None,
+                        abbreviated_oid: "1a2b3c4".into(),
+                        headline: "Fix the bug".into(),
+                        url: "https://github.com/o/r/commit/1a2b3c4".into(),
+                    },
+                    author: Some(ConversationAuthor {
+                        login: "ada".into(),
+                        avatar_url: "https://avatars.githubusercontent.com/u/1".into(),
+                    }),
+                    author_name: Some("Ada".into()),
+                },
+            ),
+            (
+                "ReferencedEvent",
+                json!({"isCrossRepository": true, "commitRepository": {"nameWithOwner": "x/y"}, "referencedCommit": referenced_commit("x/y")}),
+                EventKind::Referenced {
+                    commit: LinkedCommit {
+                        repository: Some("x/y".into()),
+                        abbreviated_oid: "1a2b3c4".into(),
+                        headline: "Fix the bug".into(),
+                        url: "https://github.com/x/y/commit/1a2b3c4".into(),
+                    },
+                    author: Some(ConversationAuthor {
+                        login: "ada".into(),
+                        avatar_url: "https://avatars.githubusercontent.com/u/1".into(),
+                    }),
+                    author_name: Some("Ada".into()),
                 },
             ),
         ];
@@ -1330,6 +2467,325 @@ mod tests {
             }
             let conversation = normalize_pull_request(&meta(), pull_request(json!({}), vec![node]));
             assert_eq!(kind_of(&conversation), expected, "{typename}");
+        }
+    }
+
+    fn closed_by(closer: Closer) -> EventKind {
+        EventKind::Closed {
+            close_reason: None,
+            closer: Some(closer),
+            duplicate_of: None,
+        }
+    }
+
+    fn closed_by_nothing() -> EventKind {
+        EventKind::Closed {
+            close_reason: None,
+            closer: None,
+            duplicate_of: None,
+        }
+    }
+
+    /// The issue `linked_side("Issue", ..)` builds, as the DTO.
+    fn linked_issue(number: i64, repository: Option<&str>) -> LinkedSubject {
+        let name = repository.unwrap_or("o/r");
+        LinkedSubject {
+            kind: LinkedSubjectKind::Issue,
+            number,
+            title: format!("Item {number}"),
+            repository: repository.map(str::to_owned),
+            url: format!("https://github.com/{name}/issues/{number}"),
+        }
+    }
+
+    fn roadmap() -> LinkedProject {
+        LinkedProject {
+            title: "Roadmap".into(),
+            url: "https://github.com/orgs/acme/projects/1".into(),
+        }
+    }
+
+    fn referenced_commit(repository: &str) -> Value {
+        json!({
+            "abbreviatedOid": "1a2b3c4", "messageHeadline": "Fix the bug",
+            "url": format!("https://github.com/{repository}/commit/1a2b3c4"),
+            "author": {"name": "Ada", "user": {"login": "ada", "avatarUrl": "https://avatars.githubusercontent.com/u/1"}},
+        })
+    }
+
+    #[test]
+    fn should_drop_a_reference_event_without_its_other_side() {
+        let nodes = [
+            ("CrossReferencedEvent", json!({"source": null})),
+            (
+                "CrossReferencedEvent",
+                json!({"source": {"__typename": "Repository", "id": "R_1"}}),
+            ),
+            (
+                "CrossReferencedEvent",
+                json!({"source": {"__typename": "PullRequest", "id": "PR_5"}}),
+            ),
+            ("ReferencedEvent", json!({"referencedCommit": null})),
+        ];
+        for (typename, fields) in nodes {
+            let mut node = event_node(typename, "EV_1");
+            for (key, value) in fields.as_object().unwrap() {
+                node[key] = value.clone();
+            }
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
+            assert_eq!(conversation.items.len(), 1, "{typename}");
+        }
+    }
+
+    #[test]
+    fn should_name_the_conversation_a_closed_issue_duplicates() {
+        let cases = [
+            (
+                "closed as a duplicate of an issue here",
+                Some("DUPLICATE"),
+                linked_side("Issue", "I_34", 34, "o/r"),
+                Some(linked_issue(34, None)),
+            ),
+            (
+                "closed as a duplicate of an issue elsewhere",
+                Some("DUPLICATE"),
+                linked_side("Issue", "I_5", 5, "x/y"),
+                Some(linked_issue(5, Some("x/y"))),
+            ),
+            (
+                "a target GitHub returns for a close that is not a duplicate",
+                Some("COMPLETED"),
+                linked_side("Issue", "I_34", 34, "o/r"),
+                None,
+            ),
+            (
+                "a target GitHub withholds",
+                Some("DUPLICATE"),
+                json!({"__typename": "Issue", "id": "I_8"}),
+                None,
+            ),
+        ];
+        for (name, reason, target, expected) in cases {
+            let mut node = closed_node("CE_1", "2026-11-15T12:00:00Z", reason);
+            node["duplicateOf"] = target;
+            let conversation = normalize_issue(&meta(), issue("CLOSED", vec![node]));
+            match kind_of(&conversation) {
+                EventKind::Closed { duplicate_of, .. } => {
+                    assert_eq!(duplicate_of, expected, "{name}")
+                }
+                other => panic!("expected a closed event, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn should_drop_a_duplicate_event_without_a_usable_other_side() {
+        let this = |id: &str| linked_side("PullRequest", id, 7, "o/r");
+        let cases = [
+            ("canonical withheld", this("PR_7"), Value::Null),
+            ("duplicate withheld", Value::Null, this("PR_7")),
+            (
+                "other side of an unknown type",
+                this("PR_7"),
+                json!({"__typename": "Repository", "id": "R_1"}),
+            ),
+            (
+                "neither side is this conversation",
+                linked_side("Issue", "I_1", 1, "o/r"),
+                linked_side("Issue", "I_2", 2, "o/r"),
+            ),
+        ];
+        for (name, duplicate, canonical) in cases {
+            for typename in ["MarkedAsDuplicateEvent", "UnmarkedAsDuplicateEvent"] {
+                let mut node = event_node(typename, "EV_1");
+                node["duplicate"] = duplicate.clone();
+                node["canonical"] = canonical.clone();
+                let conversation =
+                    normalize_pull_request(&meta(), pull_request(json!({}), vec![node]));
+                assert_eq!(conversation.items.len(), 1, "{typename}: {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn should_keep_a_closed_event_whose_closer_lacks_its_fields() {
+        let closers = [
+            json!({"__typename": "Commit"}),
+            json!({"__typename": "PullRequest", "number": 3}),
+            json!({"__typename": "SomethingNew"}),
+        ];
+        for closer in closers {
+            let mut node = closed_node("CE_1", "2026-11-15T12:00:00Z", Some("COMPLETED"));
+            node["closer"] = closer;
+            let conversation = normalize_issue(&meta(), issue("CLOSED", vec![node]));
+            assert_eq!(
+                kind_of(&conversation),
+                EventKind::Closed {
+                    close_reason: Some(CloseReason::Completed),
+                    closer: None,
+                    duplicate_of: None,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn should_give_a_dismissed_review_the_state_it_had_before() {
+        let review = |id: &str| {
+            json!({
+                "__typename": "PullRequestReview", "id": id, "state": "DISMISSED",
+                "bodyHTML": "", "createdAt": "2026-11-15T09:00:00Z", "author": author_json("alice"),
+            })
+        };
+        let dismissal = |review_id: &str, state: &str| {
+            let mut node = event_node("ReviewDismissedEvent", "RD_1");
+            node["previousReviewState"] = json!(state);
+            node["review"] = json!({"id": review_id, "author": {"login": "alice"}});
+            node
+        };
+        // The dismissal sits after the review in GitHub's order and may come from a later page,
+        // so the state must not depend on which comes first.
+        let nodes = vec![
+            review("PRR_1"),
+            review("PRR_2"),
+            dismissal("PRR_1", "CHANGES_REQUESTED"),
+            dismissal("PRR_3", "APPROVED"),
+        ];
+        let conversation = normalize_pull_request(&meta(), pull_request(json!({}), nodes));
+        let states: Vec<_> = conversation
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ConversationItem::Entry(entry) if entry.kind == EntryKind::Review => {
+                    Some((entry.id.as_str(), entry.previous_review_state.as_deref()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            states,
+            [("PRR_1", Some("CHANGES_REQUESTED")), ("PRR_2", None)]
+        );
+    }
+
+    #[test]
+    fn should_drop_a_project_event_whose_project_is_hidden_or_off_github() {
+        let off_github = json!({"title": "Roadmap", "url": "https://evil.example/projects/1"});
+        for (typename, project) in [
+            ("AddedToProjectV2Event", Value::Null),
+            ("RemovedFromProjectV2Event", Value::Null),
+            ("ProjectV2ItemStatusChangedEvent", Value::Null),
+            ("ConvertedFromDraftEvent", Value::Null),
+            ("AddedToProjectV2Event", off_github),
+        ] {
+            let mut node = event_node(typename, "EV_1");
+            node["project"] = project;
+            node["previousStatus"] = json!("Todo");
+            node["status"] = json!("Done");
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
+            assert_eq!(conversation.items.len(), 1, "{typename}");
+        }
+    }
+
+    #[test]
+    fn should_drop_an_issue_structure_event_whose_other_side_is_hidden() {
+        let nameless_field = json!({"__typename": "IssueFieldFuture"});
+        for (typename, key, value) in [
+            ("ParentIssueAddedEvent", "parent", Value::Null),
+            ("SubIssueRemovedEvent", "subIssue", Value::Null),
+            ("IssueTypeAddedEvent", "issueType", Value::Null),
+            ("IssueFieldAddedEvent", "issueField", nameless_field),
+            ("IssueFieldAddedEvent", "issueField", Value::Null),
+        ] {
+            let mut node = event_node(typename, "EV_1");
+            node[key] = value;
+            node["value"] = json!("Platform");
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
+            assert_eq!(conversation.items.len(), 1, "{typename}");
+        }
+    }
+
+    #[test]
+    fn should_drop_a_blocking_or_housekeeping_event_without_what_its_row_names() {
+        let off_github = json!({"number": 34, "title": "Talk", "url": "https://evil.example/d/34"});
+        for (typename, key, value) in [
+            ("BlockedByAddedEvent", "blockingIssue", Value::Null),
+            ("BlockingRemovedEvent", "blockedIssue", Value::Null),
+            ("ConvertedToDiscussionEvent", "discussion", Value::Null),
+            ("ConvertedToDiscussionEvent", "discussion", off_github),
+            ("UserBlockedEvent", "blockedUser", Value::Null),
+            ("UserBlockedEvent", "blockDuration", json!("ONE_YEAR")),
+        ] {
+            let mut node = event_node(typename, "EV_1");
+            node["blockedUser"] = json!({"login": "octocat"});
+            node["blockDuration"] = json!("ONE_DAY");
+            node[key] = value;
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
+            assert_eq!(conversation.items.len(), 1, "{typename} {key}");
+        }
+    }
+
+    #[test]
+    fn should_drop_a_deployment_or_pin_event_without_what_its_row_names() {
+        for (typename, key, value) in [
+            ("DeployedEvent", "deployment", json!({"environment": null})),
+            (
+                "DeploymentEnvironmentChangedEvent",
+                "deploymentStatus",
+                Value::Null,
+            ),
+            ("IssueCommentPinnedEvent", "issueComment", Value::Null),
+            (
+                "IssueCommentUnpinnedEvent",
+                "issueComment",
+                json!({"url": "https://evil.example/c/1"}),
+            ),
+        ] {
+            let mut node = event_node(typename, "EV_1");
+            node[key] = value;
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
+            assert_eq!(conversation.items.len(), 1, "{typename}");
+        }
+    }
+
+    #[test]
+    fn should_drop_a_branch_event_without_its_branch_name() {
+        for (typename, fields) in [
+            ("HeadRefDeletedEvent", json!({})),
+            ("HeadRefRestoredEvent", json!({"pullRequest": null})),
+        ] {
+            let mut node = event_node(typename, "EV_1");
+            for (key, value) in fields.as_object().unwrap() {
+                node[key] = value.clone();
+            }
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
+            assert_eq!(conversation.items.len(), 1, "{typename}");
+        }
+    }
+
+    #[test]
+    fn should_name_the_user_who_turned_auto_merge_on_or_off_or_queued_over_the_actor() {
+        for (typename, key) in [
+            ("AutoMergeEnabledEvent", "enabler"),
+            ("AutoMergeDisabledEvent", "disabler"),
+            ("AddedToMergeQueueEvent", "enqueuer"),
+        ] {
+            let mut named = event_node(typename, "EV_1");
+            named[key] = json!({"login": "alice"});
+            let mut unnamed = event_node(typename, "EV_2");
+            unnamed[key] = Value::Null;
+            let mut nobody = event_node(typename, "EV_3");
+            nobody[key] = Value::Null;
+            nobody["actor"] = Value::Null;
+            let conversation = normalize_pull_request(
+                &meta(),
+                pull_request(json!({}), vec![named, unnamed, nobody]),
+            );
+            let actors: Vec<_> = conversation.items[1..]
+                .iter()
+                .map(|item| event_of(item).actor.clone())
+                .collect();
+            assert_eq!(actors, [Some("alice".into()), Some("bob".into()), None]);
         }
     }
 
@@ -1800,5 +3256,108 @@ mod tests {
             entry_of(&conversation.items[0]).created_at,
             "2026-11-13T09:00:00Z"
         );
+    }
+
+    /// The `isMinimized` and `minimizedReason` fields merged into a node, as GitHub returns them.
+    fn with_minimized(mut node: Value, flags: &Value) -> Value {
+        for (key, value) in flags.as_object().unwrap() {
+            node[key] = value.clone();
+        }
+        node
+    }
+
+    fn minimized_cases() -> Vec<(Value, Option<Minimized>)> {
+        vec![
+            (
+                json!({"isMinimized": true, "minimizedReason": "off-topic"}),
+                Some(Minimized {
+                    reason: Some("off-topic".to_owned()),
+                }),
+            ),
+            (
+                json!({"isMinimized": true, "minimizedReason": null}),
+                Some(Minimized { reason: None }),
+            ),
+            (json!({"isMinimized": false, "minimizedReason": null}), None),
+            // The flag decides, not the reason.
+            (
+                json!({"isMinimized": false, "minimizedReason": "spam"}),
+                None,
+            ),
+            (json!({}), None),
+        ]
+    }
+
+    #[test]
+    fn should_carry_the_minimized_reason_only_for_a_minimized_entry_of_every_kind() {
+        for (flags, expected) in minimized_cases() {
+            let issue_comment = with_minimized(comment_node("IC_1", "<p>hi</p>"), &flags);
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![issue_comment]));
+            assert_eq!(
+                entry_of(&conversation.items[1]).minimized,
+                expected,
+                "issue comment {flags}"
+            );
+
+            let review = with_minimized(
+                json!({
+                    "__typename": "PullRequestReview", "id": "PRR_1", "state": "COMMENTED",
+                    "bodyHTML": "<p>review</p>", "createdAt": "2026-11-15T11:00:00Z",
+                    "author": author_json("dave"),
+                    "comments": {"totalCount": 2, "nodes": [
+                        with_minimized(json!({
+                            "id": "RC_1", "bodyHTML": "<p>here</p>", "author": author_json("dave"),
+                            "path": "src/a.rs", "createdAt": "2026-11-15T11:00:00Z",
+                        }), &flags),
+                        json!({
+                            "id": "RC_2", "bodyHTML": "<p>plain</p>", "author": author_json("dave"),
+                            "path": "src/b.rs", "createdAt": "2026-11-15T11:00:00Z",
+                        }),
+                    ]},
+                }),
+                &flags,
+            );
+            let conversation =
+                normalize_pull_request(&meta(), pull_request(json!({}), vec![review]));
+            let review = entry_of(&conversation.items[1]);
+            assert_eq!(review.minimized, expected, "review {flags}");
+            assert_eq!(
+                entry_of(&review.children[0]).minimized,
+                expected,
+                "review comment {flags}"
+            );
+            // Each review comment follows its own flag, not its review's.
+            assert_eq!(entry_of(&review.children[1]).minimized, None);
+
+            let reply_node = with_minimized(reply("DR_1"), &flags);
+            let comment = with_minimized(
+                discussion_comment("DC_1", Some(1), vec![reply_node]),
+                &flags,
+            );
+            let conversation = normalize_discussion(&meta(), discussion(false, vec![comment]));
+            let comment = entry_of(&conversation.items[1]);
+            assert_eq!(comment.minimized, expected, "discussion comment {flags}");
+            assert_eq!(
+                entry_of(&comment.children[0]).minimized,
+                expected,
+                "reply {flags}"
+            );
+
+            let mut raw = commit(json!({"user": null}));
+            let node: RawDiscussionNode = serde_json::from_value(with_minimized(
+                json!({"id": "CC_1", "bodyHTML": "<p>nice</p>", "createdAt": "2026-11-15T10:00:00Z"}),
+                &flags,
+            ))
+            .unwrap();
+            raw.comments = Some(RawCommitComments {
+                nodes: Some(vec![Some(node)]),
+            });
+            let conversation = normalize_commit(&meta(), raw).unwrap();
+            assert_eq!(
+                entry_of(&conversation.items[1]).minimized,
+                expected,
+                "commit comment {flags}"
+            );
+        }
     }
 }

@@ -2,10 +2,8 @@
 import type { ConversationAuthor } from "./ConversationAuthor";
 import type { ConversationItem } from "./ConversationItem";
 import type { EntryKind } from "./EntryKind";
+import type { Minimized } from "./Minimized";
 
-/**
- * A post, comment, or review. `children` holds a review's comments (or a discussion comment's replies).
- */
 export type ConversationEntry = { type: EntryKind, id: string, author: ConversationAuthor | null, createdAt: string, bodyHtml: string, reviewState: string | null, 
 /**
  * The teams (`org/team`) a review was submitted on behalf of. Empty for every other entry.
@@ -19,6 +17,14 @@ path: string | null,
  * The diff hunk attached to a review comment.
  */
 diffHunk: string | null, 
+/**
+ * The state a dismissed review had before it was dismissed, as GitHub's `PullRequestReviewState` (for example `CHANGES_REQUESTED`). `None` for every entry that is not a dismissed review, and for a dismissed review whose dismissal event is not in the fetched timeline.
+ */
+previousReviewState: string | null, 
+/**
+ * Set when a maintainer minimized the comment or review on GitHub. `None` for an entry that is not minimized.
+ */
+minimized: Minimized | null, 
 /**
  * True when GitHub held more nested items than the query fetched.
  */

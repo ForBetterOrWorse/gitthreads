@@ -2,12 +2,14 @@ import {
   isConversationOnly,
   type MockAssignment,
   type MockAuthor,
+  type MockCloser,
   type MockComment,
   type MockCommitConversation,
   type MockConversationOnlyItem,
   type MockDiscussionComment,
   type MockDiscussionConversation,
   type MockIssueConversation,
+  type MockIssueFieldChange,
   type MockLinked,
   type MockPullRequestConversation,
   type MockReview,
@@ -70,11 +72,17 @@ const eventTypenames: Record<MockStateEvent['event'], string> = {
   reopened: 'ReopenedEvent',
 };
 
+/** GitHub's `isMinimized` and `minimizedReason` fields for a comment or review. */
+function minimizedFields(comment: MockComment) {
+  return { isMinimized: comment.minimized !== undefined, minimizedReason: comment.minimized?.reason ?? null };
+}
+
 function commentNode(comment: MockComment) {
   return {
     __typename: 'IssueComment',
     id: comment.id,
     bodyHTML: comment.bodyHtml,
+    ...minimizedFields(comment),
     createdAt: comment.createdAt,
     author: author(comment.author),
   };
@@ -84,8 +92,9 @@ function reviewNode(review: MockReview) {
   return {
     __typename: 'PullRequestReview',
     id: review.id,
-    state: review.state,
+    state: review.dismissed === true ? 'DISMISSED' : review.state,
     bodyHTML: review.bodyHtml,
+    ...minimizedFields(review),
     createdAt: review.createdAt,
     author: author(review.author),
     onBehalfOf: { nodes: (review.onBehalfOf ?? []).map((combinedSlug) => ({ id: `T_${combinedSlug}`, combinedSlug })) },
@@ -93,6 +102,7 @@ function reviewNode(review: MockReview) {
       nodes: review.comments.slice(0, NESTED_PAGE_SIZE).map((comment) => ({
         id: comment.id,
         bodyHTML: comment.bodyHtml,
+        ...minimizedFields(comment),
         author: author(comment.author),
         path: comment.path,
         diffHunk: comment.diffHunk,
@@ -109,8 +119,24 @@ function eventNode(event: MockStateEvent) {
     id: event.id,
     createdAt: event.createdAt,
     actor: event.actor === null ? null : { login: event.actor },
-    ...(event.event === 'closed' ? { stateReason: event.stateReason } : {}),
+    ...(event.event === 'closed'
+      ? {
+          stateReason: event.stateReason,
+          closer: event.closer === undefined ? null : closerNode(event.closer),
+          ...(event.duplicateOf === undefined ? {} : { duplicateOf: linkedNode(event.duplicateOf) }),
+        }
+      : {}),
+    ...(event.event === 'merged'
+      ? {
+          mergeCommit: event.mergeCommit === undefined ? null : { abbreviatedOid: event.mergeCommit.abbreviatedOid, messageHeadline: event.mergeCommit.headline, url: event.mergeCommit.htmlUrl },
+          mergeRefName: event.mergeRefName,
+        }
+      : {}),
   };
+}
+
+function closerNode(closer: MockCloser) {
+  return closer.kind === 'commit' ? { __typename: 'Commit', abbreviatedOid: closer.abbreviatedOid, messageHeadline: closer.headline, url: closer.htmlUrl, repository: { nameWithOwner: closer.nameWithOwner } } : linkedNode(closer.linked);
 }
 
 /** The requested reviewer as `IssueActivityFields` reads it: a user's login, or a team's slug (a mock team is `org/slug`). */
@@ -147,8 +173,28 @@ function linkedNode(linked: MockLinked) {
   };
 }
 
-/** `ownId` is the node id of the conversation the timeline belongs to, the subject side of a link event. */
-function conversationOnlyNode(item: MockConversationOnlyItem, ownId: string) {
+function fieldNode(item: MockIssueFieldChange) {
+  return { __typename: item.fieldKind, name: item.fieldName };
+}
+
+/** A field's value as GitHub serves it: select fields as a list of options, the others as a plain string. `null` is no value. */
+function fieldValue(item: MockIssueFieldChange, from: 'value' | 'previousValue', valueKey: string, optionsKey: string) {
+  const value = item[from];
+  if (item.fieldKind === 'IssueFieldSingleSelect' || item.fieldKind === 'IssueFieldMultiSelect') {
+    return { [optionsKey]: value === null ? null : value.split(', ').map((name) => ({ name })) };
+  }
+  return { [valueKey]: value };
+}
+
+/** `own` is the node id and GraphQL type of the conversation the timeline belongs to, the subject side of a link or duplicate event. */
+interface OwnConversation {
+  id: string;
+  typename: 'Issue' | 'PullRequest';
+}
+
+const AUTO_MERGE_TYPENAMES = { 'auto-merge-enabled': 'AutoMergeEnabledEvent', 'auto-squash-enabled': 'AutoSquashEnabledEvent', 'auto-rebase-enabled': 'AutoRebaseEnabledEvent' } as const;
+
+function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversation) {
   const actor = 'actor' in item ? { login: item.actor } : null;
   switch (item.type) {
     case 'commit':
@@ -184,7 +230,135 @@ function conversationOnlyNode(item: MockConversationOnlyItem, ownId: string) {
     case 'review-request-removed':
       return { __typename: 'ReviewRequestRemovedEvent', id: item.id, createdAt: item.createdAt, actor, requestedReviewer: conversationReviewerNode(item.reviewer) };
     case 'review-dismissed':
-      return { __typename: 'ReviewDismissedEvent', id: item.id, createdAt: item.createdAt, actor, dismissalMessage: item.message, review: { author: { login: item.reviewAuthor } } };
+      return {
+        __typename: 'ReviewDismissedEvent',
+        id: item.id,
+        createdAt: item.createdAt,
+        actor,
+        dismissalMessage: item.message,
+        previousReviewState: item.previousReviewState,
+        pullRequestCommit: item.staleCommit === null ? null : { commit: { abbreviatedOid: item.staleCommit.abbreviatedOid, messageHeadline: item.staleCommit.headline, url: item.staleCommit.htmlUrl } },
+        review: { id: item.reviewId, url: item.reviewUrl, author: { login: item.reviewAuthor } },
+      };
+    case 'cross-referenced':
+      return { __typename: 'CrossReferencedEvent', id: item.id, createdAt: item.createdAt, actor, isCrossRepository: item.isCrossRepository, willCloseTarget: item.willCloseTarget, source: linkedNode(item.source) };
+    case 'referenced':
+      return {
+        __typename: 'ReferencedEvent',
+        id: item.id,
+        createdAt: item.createdAt,
+        actor,
+        isCrossRepository: item.isCrossRepository,
+        commitRepository: { nameWithOwner: item.nameWithOwner },
+        referencedCommit: { abbreviatedOid: item.abbreviatedOid, messageHeadline: item.headline, url: item.htmlUrl, author: { name: item.authorName, user: item.author === null ? null : author(item.author) } },
+      };
+    case 'head-ref-deleted':
+      return { __typename: 'HeadRefDeletedEvent', id: item.id, createdAt: item.createdAt, actor, headRefName: item.refName };
+    case 'head-ref-restored':
+      return { __typename: 'HeadRefRestoredEvent', id: item.id, createdAt: item.createdAt, actor, pullRequest: { headRefName: item.refName } };
+    case 'locked':
+      return { __typename: 'LockedEvent', id: item.id, createdAt: item.createdAt, actor, lockReason: item.lockReason };
+    case 'unlocked':
+      return { __typename: 'UnlockedEvent', id: item.id, createdAt: item.createdAt, actor };
+    case 'auto-merge-enabled':
+    case 'auto-squash-enabled':
+    case 'auto-rebase-enabled':
+      return { __typename: AUTO_MERGE_TYPENAMES[item.type], id: item.id, createdAt: item.createdAt, actor, enabler: actor };
+    case 'auto-merge-disabled':
+      return { __typename: 'AutoMergeDisabledEvent', id: item.id, createdAt: item.createdAt, actor, disabler: actor, reason: item.reason };
+    case 'blocked-by-added':
+      return { __typename: 'BlockedByAddedEvent', id: item.id, createdAt: item.createdAt, actor, blockingIssue: linkedNode(item.related) };
+    case 'blocked-by-removed':
+      return { __typename: 'BlockedByRemovedEvent', id: item.id, createdAt: item.createdAt, actor, blockingIssue: linkedNode(item.related) };
+    case 'blocking-added':
+      return { __typename: 'BlockingAddedEvent', id: item.id, createdAt: item.createdAt, actor, blockedIssue: linkedNode(item.related) };
+    case 'blocking-removed':
+      return { __typename: 'BlockingRemovedEvent', id: item.id, createdAt: item.createdAt, actor, blockedIssue: linkedNode(item.related) };
+    case 'converted-to-discussion':
+      return { __typename: 'ConvertedToDiscussionEvent', id: item.id, createdAt: item.createdAt, actor, discussion: { number: item.discussionNumber, title: item.title, url: item.url } };
+    case 'comment-deleted':
+      return { __typename: 'CommentDeletedEvent', id: item.id, createdAt: item.createdAt, actor, deletedCommentAuthor: { login: item.author } };
+    case 'user-blocked':
+      return { __typename: 'UserBlockedEvent', id: item.id, createdAt: item.createdAt, actor, blockDuration: item.duration, blockedUser: { login: item.user } };
+    case 'deployed':
+      return { __typename: 'DeployedEvent', id: item.id, createdAt: item.createdAt, actor, deployment: { environment: item.environment } };
+    case 'deployment-environment-changed':
+      return { __typename: 'DeploymentEnvironmentChangedEvent', id: item.id, createdAt: item.createdAt, actor, deploymentStatus: { environment: item.environment } };
+    case 'comment-pinned':
+      return { __typename: 'IssueCommentPinnedEvent', id: item.id, createdAt: item.createdAt, actor, issueComment: { url: item.url } };
+    case 'comment-unpinned':
+      return { __typename: 'IssueCommentUnpinnedEvent', id: item.id, createdAt: item.createdAt, actor, issueComment: { url: item.url } };
+    case 'added-to-merge-queue':
+      return { __typename: 'AddedToMergeQueueEvent', id: item.id, createdAt: item.createdAt, actor, enqueuer: actor };
+    case 'removed-from-merge-queue':
+      return { __typename: 'RemovedFromMergeQueueEvent', id: item.id, createdAt: item.createdAt, actor, reason: item.reason };
+    case 'added-to-stack':
+      return { __typename: 'AddedToStackEvent', id: item.id, createdAt: item.createdAt, actor, stackNumber: item.stackNumber };
+    case 'removed-from-stack':
+      return { __typename: 'RemovedFromStackEvent', id: item.id, createdAt: item.createdAt, actor, stackNumber: item.stackNumber };
+    case 'base-ref-deleted':
+      return { __typename: 'BaseRefDeletedEvent', id: item.id, createdAt: item.createdAt, actor, baseRefName: item.refName };
+    case 'base-ref-force-pushed':
+      return { __typename: 'BaseRefForcePushedEvent', id: item.id, createdAt: item.createdAt, actor, ref: { name: item.refName }, beforeCommit: { abbreviatedOid: item.beforeOid }, afterCommit: { abbreviatedOid: item.afterOid } };
+    case 'automatic-base-change-succeeded':
+      return { __typename: 'AutomaticBaseChangeSucceededEvent', id: item.id, createdAt: item.createdAt, actor, oldBase: item.oldBase, newBase: item.newBase };
+    case 'automatic-base-change-failed':
+      return { __typename: 'AutomaticBaseChangeFailedEvent', id: item.id, createdAt: item.createdAt, actor, oldBase: item.oldBase, newBase: item.newBase };
+    case 'transferred':
+      return { __typename: 'TransferredEvent', id: item.id, createdAt: item.createdAt, actor, fromRepository: item.fromRepository === null ? null : { nameWithOwner: item.fromRepository } };
+    case 'marked-as-duplicate':
+    case 'unmarked-as-duplicate': {
+      const self = { __typename: own.typename, id: own.id };
+      return {
+        __typename: item.type === 'marked-as-duplicate' ? 'MarkedAsDuplicateEvent' : 'UnmarkedAsDuplicateEvent',
+        id: item.id,
+        createdAt: item.createdAt,
+        actor,
+        isCrossRepository: item.isCrossRepository,
+        duplicate: item.side === 'duplicate' ? self : linkedNode(item.other),
+        canonical: item.side === 'duplicate' ? linkedNode(item.other) : self,
+      };
+    }
+    case 'added-to-project':
+      return { __typename: 'AddedToProjectV2Event', id: item.id, createdAt: item.createdAt, actor, project: { title: item.projectTitle, url: item.projectUrl } };
+    case 'removed-from-project':
+      return { __typename: 'RemovedFromProjectV2Event', id: item.id, createdAt: item.createdAt, actor, project: { title: item.projectTitle, url: item.projectUrl } };
+    case 'converted-from-draft':
+      return { __typename: 'ConvertedFromDraftEvent', id: item.id, createdAt: item.createdAt, actor, project: { title: item.projectTitle, url: item.projectUrl } };
+    case 'project-status-changed':
+      return { __typename: 'ProjectV2ItemStatusChangedEvent', id: item.id, createdAt: item.createdAt, actor, project: { title: item.projectTitle, url: item.projectUrl }, previousStatus: item.previousStatus, status: item.status };
+    case 'parent-issue-added':
+      return { __typename: 'ParentIssueAddedEvent', id: item.id, createdAt: item.createdAt, actor, parent: linkedNode(item.related) };
+    case 'parent-issue-removed':
+      return { __typename: 'ParentIssueRemovedEvent', id: item.id, createdAt: item.createdAt, actor, parent: linkedNode(item.related) };
+    case 'sub-issue-added':
+      return { __typename: 'SubIssueAddedEvent', id: item.id, createdAt: item.createdAt, actor, subIssue: linkedNode(item.related) };
+    case 'sub-issue-removed':
+      return { __typename: 'SubIssueRemovedEvent', id: item.id, createdAt: item.createdAt, actor, subIssue: linkedNode(item.related) };
+    case 'issue-type-added':
+      return { __typename: 'IssueTypeAddedEvent', id: item.id, createdAt: item.createdAt, actor, issueType: { name: item.issueType } };
+    case 'issue-type-removed':
+      return { __typename: 'IssueTypeRemovedEvent', id: item.id, createdAt: item.createdAt, actor, issueType: { name: item.issueType } };
+    case 'issue-type-changed':
+      return { __typename: 'IssueTypeChangedEvent', id: item.id, createdAt: item.createdAt, actor, issueType: { name: item.issueType }, prevIssueType: item.previousIssueType === null ? null : { name: item.previousIssueType } };
+    case 'issue-field-added':
+      return { __typename: 'IssueFieldAddedEvent', id: item.id, createdAt: item.createdAt, actor, issueField: fieldNode(item), ...fieldValue(item, 'value', 'value', 'options') };
+    case 'issue-field-changed':
+      return {
+        __typename: 'IssueFieldChangedEvent',
+        id: item.id,
+        createdAt: item.createdAt,
+        actor,
+        issueField: fieldNode(item),
+        ...fieldValue(item, 'previousValue', 'previousValue', 'previousOptions'),
+        ...fieldValue(item, 'value', 'newValue', 'newOptions'),
+      };
+    case 'issue-field-removed':
+      return { __typename: 'IssueFieldRemovedEvent', id: item.id, createdAt: item.createdAt, actor, issueField: fieldNode(item), ...fieldValue(item, 'previousValue', 'value', 'options') };
+    case 'pinned':
+      return { __typename: 'PinnedEvent', id: item.id, createdAt: item.createdAt, actor };
+    case 'unpinned':
+      return { __typename: 'UnpinnedEvent', id: item.id, createdAt: item.createdAt, actor };
     case 'connected':
     case 'disconnected':
       return {
@@ -194,14 +368,14 @@ function conversationOnlyNode(item: MockConversationOnlyItem, ownId: string) {
         actor,
         isCrossRepository: false,
         source: linkedNode(item.linked),
-        subject: { __typename: 'PullRequest', id: ownId },
+        subject: { __typename: 'PullRequest', id: own.id },
       };
   }
 }
 
-function timelineNode(item: ConversationItem, ownId: string) {
+function timelineNode(item: ConversationItem, own: OwnConversation) {
   if (isConversationOnly(item)) {
-    return conversationOnlyNode(item, ownId);
+    return conversationOnlyNode(item, own);
   }
   switch (item.type) {
     case 'comment':
@@ -234,18 +408,74 @@ function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly 
         return events.includes(item.event);
       case 'connected':
       case 'disconnected':
+      case 'cross-referenced':
+      case 'referenced':
       case 'labeled':
       case 'unlabeled':
       case 'milestoned':
       case 'demilestoned':
       case 'renamed-title':
       case 'unassigned':
+      case 'locked':
+      case 'unlocked':
         return true;
+      case 'marked-as-duplicate':
+      case 'unmarked-as-duplicate':
+        return true;
+      case 'added-to-project':
+      case 'removed-from-project':
+      case 'project-status-changed':
+        return true;
+      case 'parent-issue-added':
+      case 'parent-issue-removed':
+      case 'sub-issue-added':
+      case 'sub-issue-removed':
+      case 'issue-type-added':
+      case 'issue-type-removed':
+      case 'issue-type-changed':
+      case 'issue-field-added':
+      case 'issue-field-changed':
+      case 'issue-field-removed':
+        return !pullRequest;
+      case 'comment-deleted':
+      case 'user-blocked':
+      case 'comment-pinned':
+      case 'comment-unpinned':
+        return true;
+      case 'deployed':
+      case 'deployment-environment-changed':
+        return pullRequest;
+      case 'blocked-by-added':
+      case 'blocked-by-removed':
+      case 'blocking-added':
+      case 'blocking-removed':
+      case 'converted-to-discussion':
+        return !pullRequest;
+      case 'added-to-merge-queue':
+      case 'removed-from-merge-queue':
+      case 'added-to-stack':
+      case 'removed-from-stack':
+      case 'base-ref-deleted':
+      case 'base-ref-force-pushed':
+      case 'automatic-base-change-succeeded':
+      case 'automatic-base-change-failed':
+        return pullRequest;
+      case 'transferred':
+      case 'pinned':
+      case 'unpinned':
+      case 'converted-from-draft':
+        return !pullRequest;
       case 'commit':
       case 'force-pushed':
       case 'ready-for-review':
       case 'converted-to-draft':
       case 'base-ref-changed':
+      case 'head-ref-deleted':
+      case 'head-ref-restored':
+      case 'auto-merge-enabled':
+      case 'auto-squash-enabled':
+      case 'auto-rebase-enabled':
+      case 'auto-merge-disabled':
       case 'review-request-removed':
       case 'review-dismissed':
         return pullRequest;
@@ -264,7 +494,7 @@ export function issueShape(issue: MockIssueConversation, after: string | null | 
     bodyHTML: issue.bodyHtml,
     createdAt: issue.createdAt,
     author: author(issue.author),
-    timelineItems: paginate(filterTimeline(issue.timeline, issueEvents, false), after, (item) => timelineNode(item, nodeId(issue))),
+    timelineItems: paginate(filterTimeline(issue.timeline, issueEvents, false), after, (item) => timelineNode(item, { id: nodeId(issue), typename: 'Issue' })),
   };
 }
 
@@ -287,7 +517,7 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
       nameWithOwner: pullRequest.headRepository.nameWithOwner,
       defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name },
     },
-    timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true), after, (item) => timelineNode(item, nodeId(pullRequest))),
+    timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true), after, (item) => timelineNode(item, { id: nodeId(pullRequest), typename: 'PullRequest' })),
   };
 }
 
@@ -295,12 +525,14 @@ function discussionCommentNode(comment: MockDiscussionComment) {
   return {
     id: comment.id,
     bodyHTML: comment.bodyHtml,
+    ...minimizedFields(comment),
     createdAt: comment.createdAt,
     author: author(comment.author),
     replies: {
       nodes: comment.replies.slice(0, NESTED_PAGE_SIZE).map((reply) => ({
         id: reply.id,
         bodyHTML: reply.bodyHtml,
+        ...minimizedFields(reply),
         createdAt: reply.createdAt,
         author: author(reply.author),
       })),
@@ -336,6 +568,7 @@ export function commitShape(commit: MockCommitConversation) {
     comments: {
       nodes: commit.comments.slice(0, PAGE_SIZE).map((comment) => ({
         bodyHTML: comment.bodyHtml,
+        ...minimizedFields(comment),
         author: author(comment.author),
         createdAt: comment.createdAt,
       })),

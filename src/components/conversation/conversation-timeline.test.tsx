@@ -13,10 +13,25 @@ import { ConversationTimeline } from './conversation-timeline';
 const author = { login: 'octocat', avatarUrl: 'https://avatars.githubusercontent.com/u/1' };
 
 function entry(overrides: Partial<ConversationEntry> = {}): ConversationEntry {
-  return { type: 'comment', id: 'c1', author, createdAt: '2026-06-01T12:00:00Z', bodyHtml: '<p>Hello there</p>', reviewState: null, onBehalfOf: [], path: null, diffHunk: null, truncated: false, children: [], ...overrides };
+  return {
+    type: 'comment',
+    id: 'c1',
+    author,
+    createdAt: '2026-06-01T12:00:00Z',
+    bodyHtml: '<p>Hello there</p>',
+    reviewState: null,
+    onBehalfOf: [],
+    path: null,
+    diffHunk: null,
+    previousReviewState: null,
+    minimized: null,
+    truncated: false,
+    children: [],
+    ...overrides,
+  };
 }
 
-function event(kind: EventKind = { event: 'merged' }, overrides: Partial<Pick<ConversationEvent, 'id' | 'actor' | 'createdAt'>> = {}): ConversationEvent {
+function event(kind: EventKind = merged, overrides: Partial<Pick<ConversationEvent, 'id' | 'actor' | 'createdAt'>> = {}): ConversationEvent {
   return { type: 'event', id: 'e1', actor: 'hubot', createdAt: '2026-06-02T12:00:00Z', ...kind, ...overrides };
 }
 
@@ -25,6 +40,10 @@ function commit(overrides: Partial<ConversationCommit> = {}): ConversationCommit
 }
 
 const linkedIssue = { kind: 'issue', number: 7, title: 'Tests flake', repository: null, url: 'https://github.com/acme/frontend/issues/7' } as const;
+const merged = { event: 'merged', commit: null, refName: null } as const;
+const closed = { event: 'closed', closeReason: null, closer: null, duplicateOf: null } as const;
+const linkedCommit = { repository: null, abbreviatedOid: '1a2b3c4', headline: 'Fix the bug', url: 'https://github.com/acme/frontend/commit/1a2b3c4' };
+const roadmap = { title: 'Roadmap', url: 'https://github.com/orgs/acme/projects/1' };
 
 describe('ConversationTimeline', () => {
   beforeEach(() => {
@@ -61,6 +80,27 @@ describe('ConversationTimeline', () => {
     expect(screen.queryByText('left a comment')).not.toBeInTheDocument();
   });
 
+  it.each([
+    { previousReviewState: 'CHANGES_REQUESTED', text: 'previously requested changes' },
+    { previousReviewState: 'APPROVED', text: 'previously approved' },
+    { previousReviewState: 'COMMENTED', text: 'previously commented' },
+  ])('should say a dismissed review $text', ({ previousReviewState, text }) => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [entry({ type: 'review', bodyHtml: '', reviewState: 'DISMISSED', previousReviewState })] })} />);
+
+    expect(screen.getByText('Dismissed')).toBeInTheDocument();
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  it.each([
+    { name: 'a state GitHub adds later', previousReviewState: 'SOMETHING_NEW' },
+    { name: 'a dismissal event outside the fetched timeline', previousReviewState: null },
+  ])('should show only "Dismissed" for a dismissed review with $name', ({ previousReviewState }) => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [entry({ type: 'review', bodyHtml: '', reviewState: 'DISMISSED', previousReviewState })] })} />);
+
+    expect(screen.getByText('Dismissed')).toBeInTheDocument();
+    expect(screen.queryByText(/previously/)).not.toBeInTheDocument();
+  });
+
   it('should name the team a review was submitted on behalf of', () => {
     render(<ConversationTimeline conversation={makeConversation({ items: [entry({ type: 'review', bodyHtml: '', reviewState: 'APPROVED', onBehalfOf: ['acme/mobile'] })] })} />);
 
@@ -76,18 +116,64 @@ describe('ConversationTimeline', () => {
     expect(screen.getByRole('link', { name: '1a2b3c4' })).toHaveAttribute('href', item.url);
   });
 
+  it('should show a default avatar named by the commit author line for an author with no GitHub account', () => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [commit({ author: null, authorName: 'Mona Lisa' })] })} />);
+
+    expect(screen.getByRole('img', { name: 'Mona Lisa' })).toBeInTheDocument();
+  });
+
   it.each([
-    { name: 'in this repository', linked: linkedIssue, label: '#7 Tests flake' },
-    { name: 'in another repository', linked: { ...linkedIssue, repository: 'acme/backend', url: 'https://github.com/acme/backend/issues/7' }, label: 'acme/backend#7 Tests flake' },
+    { name: 'in this repository', linked: linkedIssue, label: 'Tests flake #7' },
+    { name: 'in another repository', linked: { ...linkedIssue, repository: 'acme/backend', url: 'https://github.com/acme/backend/issues/7' }, label: 'Tests flake acme/backend#7' },
   ])('should link the issue a link event names $name', ({ linked, label }) => {
     render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: 'connected', linked })] })} />);
 
     expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', linked.url);
   });
 
+  it.each([
+    { name: 'in this repository', repository: null, label: '1a2b3c4' },
+    { name: 'in another repository', repository: 'acme/backend', label: 'acme/backend@1a2b3c4' },
+  ])('should link the commit a reference event names $name', ({ repository, label }) => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: 'referenced', commit: { ...linkedCommit, repository }, author: null, authorName: 'Ada' })] })} />);
+
+    expect(screen.getByRole('link', { name: 'Fix the bug' })).toHaveAttribute('href', linkedCommit.url);
+    expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', linkedCommit.url);
+  });
+
+  it('should draw a commit that references this as a commit row with its author, not as an event sentence', () => {
+    const author = { login: 'ada', avatarUrl: 'https://avatars.githubusercontent.com/u/1' };
+    render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: 'referenced', commit: linkedCommit, author, authorName: 'Ada' })] })} />);
+
+    expect(screen.getByRole('img', { name: 'ada' })).toBeInTheDocument();
+    expect(screen.queryByText(/references this/)).not.toBeInTheDocument();
+  });
+
   it.each<[string, EventKind]>([
-    ['hubot merged this', { event: 'merged' }],
-    ['hubot closed this', { event: 'closed', closeReason: null }],
+    ['hubot merged this', merged],
+    ['hubot merged commit 1a2b3c4 into main', { ...merged, commit: linkedCommit, refName: 'main' }],
+    ['hubot merged commit acme/backend@1a2b3c4', { ...merged, commit: { ...linkedCommit, repository: 'acme/backend' } }],
+    ['hubot merged this into release/2.x', { ...merged, refName: 'release/2.x' }],
+    ['hubot closed this', closed],
+    ['hubot closed this as completed in #12', { ...closed, closeReason: 'completed', closer: { kind: 'pullRequest', pullRequest: { ...linkedIssue, kind: 'pullRequest', number: 12 } } }],
+    ['hubot closed this in acme/backend#12', { ...closed, closer: { kind: 'pullRequest', pullRequest: { ...linkedIssue, kind: 'pullRequest', number: 12, repository: 'acme/backend' } } }],
+    ['hubot closed this as completed in 1a2b3c4', { ...closed, closeReason: 'completed', closer: { kind: 'commit', commit: linkedCommit } }],
+    ['hubot closed this as completed in acme/backend@1a2b3c4', { ...closed, closeReason: 'completed', closer: { kind: 'commit', commit: { ...linkedCommit, repository: 'acme/backend' } } }],
+    ['hubot closed this as a duplicate of #34', { ...closed, closeReason: 'duplicate', duplicateOf: { ...linkedIssue, number: 34 } }],
+    ['hubot closed this as a duplicate of acme/backend#34', { ...closed, closeReason: 'duplicate', duplicateOf: { ...linkedIssue, number: 34, repository: 'acme/backend' } }],
+    ['hubot added this pull request to the merge queue', { event: 'addedToMergeQueue' }],
+    ['hubot removed this pull request from the merge queue due to failed status checks', { event: 'removedFromMergeQueue', reason: 'failed status checks' }],
+    ['hubot removed this pull request from the merge queue', { event: 'removedFromMergeQueue', reason: null }],
+    ['hubot added this pull request to stack #12', { event: 'addedToStack', stackNumber: 12 }],
+    ['hubot removed this pull request from a stack', { event: 'removedFromStack', stackNumber: null }],
+    ['hubot deleted the release/1.0 base branch', { event: 'baseRefDeleted', refName: 'release/1.0' }],
+    ['hubot force-pushed the main base branch from aaaaaaa to bbbbbbb', { event: 'baseRefForcePushed', refName: 'main', beforeOid: 'aaaaaaa', afterOid: 'bbbbbbb' }],
+    ['hubot automatically changed the base branch from feature/a to main', { event: 'automaticBaseChangeSucceeded', oldBase: 'feature/a', newBase: 'main' }],
+    ['hubot failed to automatically change the base branch from feature/a to main', { event: 'automaticBaseChangeFailed', oldBase: 'feature/a', newBase: 'main' }],
+    ['hubot marked this as a duplicate of #34', { event: 'markedAsDuplicate', side: 'duplicate', other: { ...linkedIssue, number: 34 } }],
+    ['hubot marked #12 as a duplicate of this', { event: 'markedAsDuplicate', side: 'canonical', other: { ...linkedIssue, number: 12 } }],
+    ['hubot unmarked this as a duplicate of acme/backend#34', { event: 'unmarkedAsDuplicate', side: 'duplicate', other: { ...linkedIssue, number: 34, repository: 'acme/backend' } }],
+    ['hubot unmarked #12 as a duplicate of this', { event: 'unmarkedAsDuplicate', side: 'canonical', other: { ...linkedIssue, number: 12 } }],
     ['hubot reopened this', { event: 'reopened' }],
     ['hubot requested a review from octocat', { event: 'reviewRequested', subject: 'octocat' }],
     ['hubot requested a review from acme/mobile', { event: 'reviewRequested', subject: 'acme/mobile' }],
@@ -101,20 +187,103 @@ describe('ConversationTimeline', () => {
     ['hubot linked an issue that may be closed by this pull request', { event: 'connected', linked: linkedIssue }],
     ['hubot linked a pull request that will close this issue', { event: 'connected', linked: { ...linkedIssue, kind: 'pullRequest' } }],
     ['hubot removed a link to an issue', { event: 'disconnected', linked: linkedIssue }],
+    ['hubot mentioned this', { event: 'crossReferenced', source: linkedIssue, willCloseTarget: false }],
+    ['hubot mentioned this in a pull request that will close it', { event: 'crossReferenced', source: { ...linkedIssue, kind: 'pullRequest' }, willCloseTarget: true }],
+    ['hubot deleted the feature/login branch', { event: 'headRefDeleted', refName: 'feature/login' }],
+    ['hubot restored the feature/login branch', { event: 'headRefRestored', refName: 'feature/login' }],
+    ['hubot locked as off-topic and limited conversation to collaborators', { event: 'locked', reason: 'offTopic' }],
+    ['hubot locked as resolved and limited conversation to collaborators', { event: 'locked', reason: 'resolved' }],
+    ['hubot locked as spam and limited conversation to collaborators', { event: 'locked', reason: 'spam' }],
+    ['hubot locked as too heated and limited conversation to collaborators', { event: 'locked', reason: 'tooHeated' }],
+    ['hubot locked and limited conversation to collaborators', { event: 'locked', reason: null }],
+    ['hubot unlocked this conversation', { event: 'unlocked' }],
+    ['hubot enabled auto-merge', { event: 'autoMergeEnabled', method: 'merge' }],
+    ['hubot enabled auto-merge (squash)', { event: 'autoMergeEnabled', method: 'squash' }],
+    ['hubot enabled auto-merge (rebase)', { event: 'autoMergeEnabled', method: 'rebase' }],
+    ['hubot disabled auto-merge', { event: 'autoMergeDisabled', reason: null }],
+    ['hubot disabled auto-merge: A new commit was pushed.', { event: 'autoMergeDisabled', reason: 'A new commit was pushed.' }],
+    ['hubot transferred this issue from acme/old-home', { event: 'transferred', fromRepository: 'acme/old-home' }],
+    ['hubot transferred this issue', { event: 'transferred', fromRepository: null }],
+    ['hubot pinned this issue', { event: 'pinned' }],
+    ['hubot unpinned this issue', { event: 'unpinned' }],
+    ['hubot added this to Roadmap', { event: 'addedToProject', project: roadmap }],
+    ['hubot removed this from Roadmap', { event: 'removedFromProject', project: roadmap }],
+    ['hubot moved this from Todo to In Progress in Roadmap', { event: 'projectStatusChanged', project: roadmap, previousStatus: 'Todo', status: 'In Progress' }],
+    ['hubot converted this from a draft in Roadmap', { event: 'convertedFromDraft', project: roadmap }],
+    ['hubot added #7 as a parent issue', { event: 'parentIssueAdded', parent: linkedIssue }],
+    ['hubot removed #7 as a parent issue', { event: 'parentIssueRemoved', parent: linkedIssue }],
+    ['hubot added #7 as a sub-issue', { event: 'subIssueAdded', subIssue: linkedIssue }],
+    ['hubot removed #7 as a sub-issue', { event: 'subIssueRemoved', subIssue: linkedIssue }],
+    ['hubot marked this as blocked by #7', { event: 'blockedByAdded', blockingIssue: linkedIssue }],
+    ['hubot unmarked this as blocked by acme/backend#7', { event: 'blockedByRemoved', blockingIssue: { ...linkedIssue, repository: 'acme/backend' } }],
+    ['hubot marked this as blocking #7', { event: 'blockingAdded', blockedIssue: linkedIssue }],
+    ['hubot unmarked this as blocking #7', { event: 'blockingRemoved', blockedIssue: linkedIssue }],
+    ['hubot converted this issue into discussion #34', { event: 'convertedToDiscussion', discussion: { number: 34, title: 'Talk', url: 'https://github.com/acme/frontend/discussions/34' } }],
+    ['hubot deleted a comment from octocat', { event: 'commentDeleted', author: 'octocat' }],
+    ['hubot deleted a comment', { event: 'commentDeleted', author: null }],
+    ['hubot blocked octocat for 1 day', { event: 'userBlocked', user: 'octocat', duration: 'oneDay' }],
+    ['hubot blocked octocat for 3 days', { event: 'userBlocked', user: 'octocat', duration: 'threeDays' }],
+    ['hubot blocked octocat for 1 week', { event: 'userBlocked', user: 'octocat', duration: 'oneWeek' }],
+    ['hubot blocked octocat for 1 month', { event: 'userBlocked', user: 'octocat', duration: 'oneMonth' }],
+    ['hubot blocked octocat', { event: 'userBlocked', user: 'octocat', duration: 'permanent' }],
+    ['hubot deployed to Preview', { event: 'deployed', environment: 'Preview' }],
+    ['hubot changed the deployment environment to Production', { event: 'deploymentEnvironmentChanged', environment: 'Production' }],
+    ['hubot pinned a comment', { event: 'commentPinned', commentUrl: 'https://github.com/acme/frontend/issues/1#issuecomment-5' }],
+    ['hubot unpinned a comment', { event: 'commentUnpinned', commentUrl: 'https://github.com/acme/frontend/issues/1#issuecomment-5' }],
+    ['hubot added the Bug issue type', { event: 'issueTypeAdded', issueType: 'Bug' }],
+    ['hubot removed the Bug issue type', { event: 'issueTypeRemoved', issueType: 'Bug' }],
+    ['hubot changed the issue type from Bug to Feature', { event: 'issueTypeChanged', issueType: 'Feature', previousIssueType: 'Bug' }],
+    ['hubot set Priority to High', { event: 'issueFieldAdded', field: 'Priority', value: 'High' }],
+    ['hubot changed Priority from Low to High', { event: 'issueFieldChanged', field: 'Priority', previousValue: 'Low', value: 'High' }],
+    ['hubot changed Estimate from none to 5', { event: 'issueFieldChanged', field: 'Estimate', previousValue: null, value: '5' }],
+    ['hubot removed High from Priority', { event: 'issueFieldRemoved', field: 'Priority', value: 'High' }],
+    ['hubot cleared Priority', { event: 'issueFieldRemoved', field: 'Priority', value: null }],
     ['hubot added the bug label', { event: 'labeled', label: 'bug' }],
     ['hubot removed the bug label', { event: 'unlabeled', label: 'bug' }],
     ['hubot added this to the v2 milestone', { event: 'milestoned', title: 'v2' }],
     ['hubot removed this from the v2 milestone', { event: 'demilestoned', title: 'v2' }],
-    ['hubot changed the title from Old to New', { event: 'renamedTitle', previousTitle: 'Old', currentTitle: 'New' }],
+    ['hubot changed the title', { event: 'renamedTitle', previousTitle: 'Old', currentTitle: 'New' }],
     ['hubot changed the base branch from main to next', { event: 'baseRefChanged', previousRef: 'main', currentRef: 'next' }],
     ['hubot unassigned octocat', { event: 'unassigned', subject: 'octocat' }],
     ['hubot removed the request for review from acme/mobile', { event: 'reviewRequestRemoved', subject: 'acme/mobile' }],
-    ["hubot dismissed octocat's review: Stale", { event: 'reviewDismissed', reviewAuthor: 'octocat', message: 'Stale' }],
-    ['hubot dismissed a review', { event: 'reviewDismissed', reviewAuthor: null, message: null }],
+    ["hubot dismissed octocat's review: Stale", { event: 'reviewDismissed', reviewAuthor: 'octocat', reviewUrl: null, staleCommit: null, message: 'Stale' }],
+    ['hubot dismissed a review', { event: 'reviewDismissed', reviewAuthor: null, reviewUrl: null, staleCommit: null, message: null }],
   ])('should render an event on one line as "%s"', (text, kind) => {
     render(<ConversationTimeline conversation={makeConversation({ items: [event(kind)] })} />);
 
     expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true)).toBeInTheDocument();
+  });
+
+  it('should link a stale review and the commit that made it stale', () => {
+    const reviewUrl = 'https://github.com/acme/frontend/pull/1#pullrequestreview-5';
+    render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: 'reviewDismissed', reviewAuthor: 'octocat', reviewUrl, staleCommit: linkedCommit, message: null })] })} />);
+
+    expect(screen.getByRole('link', { name: 'stale review' })).toHaveAttribute('href', reviewUrl);
+    expect(screen.getByRole('link', { name: '1a2b3c4' })).toHaveAttribute('href', linkedCommit.url);
+    expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith("hubot dismissed octocat's stale review via 1a2b3c4") === true)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['a permanent block', { event: 'userBlocked', user: 'octocat', duration: 'permanent' }, 'hubot blocked octocat'],
+    ['a deleted comment with no known author', { event: 'commentDeleted', author: null }, 'hubot deleted a comment'],
+  ] as const)('should not add words after %s', (_name, kind, text) => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [event(kind)] })} />);
+
+    const line = screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true);
+    expect(line.textContent?.slice(text.length).trim()).not.toMatch(/^(for|from)\b/);
+  });
+
+  it.each(['commentPinned', 'commentUnpinned'] as const)('should link %s to the comment', (kind) => {
+    const commentUrl = 'https://github.com/acme/frontend/issues/1#issuecomment-5';
+    render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: kind, commentUrl })] })} />);
+
+    expect(screen.getByRole('link', { name: 'a comment' })).toHaveAttribute('href', commentUrl);
+  });
+
+  it('should not name the merge method when auto-merge uses a plain merge commit', () => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: 'autoMergeEnabled', method: 'merge' })] })} />);
+
+    expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith('hubot enabled auto-merge') === true).textContent).not.toContain('(');
   });
 
   it.each([
@@ -122,7 +291,7 @@ describe('ConversationTimeline', () => {
     ['not-planned', 'hubot closed this as not planned'],
     ['duplicate', 'hubot closed this as a duplicate'],
   ] as const)('should name the %s close reason as "%s"', (closeReason, text) => {
-    render(<ConversationTimeline conversation={makeConversation({ kind: 'issue', items: [event({ event: 'closed', closeReason })] })} />);
+    render(<ConversationTimeline conversation={makeConversation({ kind: 'issue', items: [event({ ...closed, closeReason })] })} />);
 
     expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true)).toBeInTheDocument();
   });
@@ -136,7 +305,7 @@ describe('ConversationTimeline', () => {
     { name: 'an issue closed with no reason', kind: 'issue', event: 'closed', closeReason: null, text: 'hubot closed this' },
     { name: 'a reopened issue', kind: 'issue', event: 'reopened', closeReason: null, text: 'hubot reopened this' },
   ] as const)('should describe $name as "$text"', ({ kind, event: eventKind, closeReason, text }) => {
-    render(<ConversationTimeline conversation={makeConversation({ kind, items: [event(eventKind === 'closed' ? { event: 'closed', closeReason } : { event: eventKind })] })} />);
+    render(<ConversationTimeline conversation={makeConversation({ kind, items: [event(eventKind === 'closed' ? { ...closed, closeReason } : eventKind === 'merged' ? merged : { event: eventKind })] })} />);
 
     expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true)).toBeInTheDocument();
   });
@@ -257,7 +426,7 @@ describe('ConversationTimeline', () => {
     });
 
     it.each([
-      { name: 'event', item: event({ event: 'merged' }, { createdAt: after }) },
+      { name: 'event', item: event(merged, { createdAt: after }) },
       { name: 'commit', item: commit({ createdAt: after }) },
     ])('should show the divider before a new $name', ({ item }) => {
       render(<ConversationTimeline conversation={makeConversation({ items: [entry({ createdAt: before }), item] })} newSince={since} />);
@@ -267,12 +436,139 @@ describe('ConversationTimeline', () => {
 
     it.each([
       { name: 'there is no read time', items: [entry({ createdAt: before }), entry({ id: 'c2', createdAt: after })], newSince: null },
-      { name: 'nothing is newer than the read time', items: [entry({ createdAt: before }), event({ event: 'merged' }, { createdAt: before })], newSince: since },
+      { name: 'nothing is newer than the read time', items: [entry({ createdAt: before }), event(merged, { createdAt: before })], newSince: since },
       { name: 'the first item is already new', items: [entry({ createdAt: after }), entry({ id: 'c2', createdAt: after })], newSince: since },
     ])('should show no divider when $name', ({ items, newSince }) => {
       render(<ConversationTimeline conversation={makeConversation({ items })} newSince={newSince} />);
 
       expect(divider()).toHaveLength(0);
+    });
+
+    it('should put the divider above the heading when the first new commit starts a run', () => {
+      const items = [entry({ createdAt: before }), commit({ id: 'k1', createdAt: after }), commit({ id: 'k2', createdAt: after })];
+      render(<ConversationTimeline conversation={makeConversation({ items })} newSince={since} />);
+
+      expect(divider()).toHaveLength(1);
+      expect(precedes(screen.getByText('Hello there'), divider()[0])).toBe(true);
+      expect(precedes(divider()[0], screen.getByText('added 2 commits'))).toBe(true);
+    });
+
+    it('should split a run at the first new commit and put the divider between the two headings', () => {
+      const items = [commit({ id: 'k1', createdAt: before }), commit({ id: 'k2', createdAt: before }), commit({ id: 'k3', createdAt: after }), commit({ id: 'k4', createdAt: after })];
+      render(<ConversationTimeline conversation={makeConversation({ items })} newSince={since} />);
+
+      const headings = screen.getAllByText('added 2 commits');
+      expect(headings).toHaveLength(2);
+      expect(divider()).toHaveLength(1);
+      expect(precedes(headings[0], divider()[0])).toBe(true);
+      expect(precedes(divider()[0], headings[1])).toBe(true);
+    });
+  });
+
+  describe('commit runs', () => {
+    it('should head a run of commits by one author with the author and the count', () => {
+      const items = [commit({ id: 'k1' }), commit({ id: 'k2' }), commit({ id: 'k3' })];
+      render(<ConversationTimeline conversation={makeConversation({ items })} />);
+
+      expect(screen.getByText('added 3 commits')).toBeInTheDocument();
+      expect(screen.getByText('octocat', { selector: 'span' })).toBeInTheDocument();
+    });
+
+    it('should give a single commit no heading', () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [commit()] })} />);
+
+      expect(screen.queryByText(/added \d+ commits?/)).not.toBeInTheDocument();
+    });
+
+    it('should join the commits Load more reveals to the shown commits next to them and focus the first revealed one', async () => {
+      const user = userEvent.setup();
+      const items = [commit({ id: 'k1', headline: 'First' }), commit({ id: 'k2', headline: 'Second' }), commit({ id: 'k3', headline: 'Third' }), commit({ id: 'k4', headline: 'Fourth' }), commit({ id: 'k5', headline: 'Fifth' })];
+      const events = [
+        { id: 'k1', createdAt: '2026-06-01T13:00:00Z' },
+        { id: 'k2', createdAt: '2026-06-01T13:00:00Z' },
+        { id: 'k5', createdAt: '2026-06-01T13:00:00Z' },
+      ];
+      render(<ConversationTimeline conversation={makeConversation({ items })} events={events} />);
+
+      expect(screen.getByText('added 2 commits')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Load more' }));
+
+      expect(screen.getByText('added 5 commits')).toBeInTheDocument();
+      expect(screen.queryByText('added 2 commits')).not.toBeInTheDocument();
+      // Focus lands on the revealed timeline item, which has no role to query by.
+      // eslint-disable-next-line testing-library/no-node-access
+      const focused = document.activeElement;
+      expect(focused).toHaveAttribute('data-item-id', 'k3');
+      expect(focused).toContainElement(screen.getByText('Third'));
+    });
+  });
+
+  describe('label lines', () => {
+    const labeled = (label: string, id: string, overrides: Partial<Pick<ConversationEvent, 'actor' | 'createdAt'>> = {}) => event({ event: 'labeled', label }, { id, ...overrides });
+    const unlabeled = (label: string, id: string, overrides: Partial<Pick<ConversationEvent, 'actor' | 'createdAt'>> = {}) => event({ event: 'unlabeled', label }, { id, ...overrides });
+    const lineStarting = (start: string) => screen.getByText((_content, element) => element?.tagName === 'SPAN' && (element.textContent ?? '').startsWith(start));
+
+    it.each([
+      { name: 'two added labels', items: [labeled('bug', 'l1'), labeled('docs', 'l2')], line: 'hubot added bug docs labels' },
+      { name: 'three added labels', items: [labeled('bug', 'l1'), labeled('docs', 'l2'), labeled('lint', 'l3')], line: 'hubot added bug docs lint labels' },
+      { name: 'removed labels', items: [unlabeled('bug', 'l1'), unlabeled('docs', 'l2')], line: 'hubot removed bug docs labels' },
+      { name: 'added and removed labels', items: [unlabeled('stale', 'l1'), labeled('bug', 'l2'), labeled('docs', 'l3')], line: 'hubot added bug docs and removed stale labels' },
+    ])('should merge $name by one actor into one line', ({ items, line }) => {
+      render(<ConversationTimeline conversation={makeConversation({ items })} />);
+
+      expect(lineStarting(line)).toBeInTheDocument();
+      expect(screen.queryByText(/the .* label/)).not.toBeInTheDocument();
+    });
+
+    it('should leave a single label change worded as before', () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [labeled('bug', 'l1')] })} />);
+
+      expect(lineStarting('hubot added the bug label')).toBeInTheDocument();
+    });
+
+    it('should not merge label changes by different actors', () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [labeled('bug', 'l1'), labeled('docs', 'l2', { actor: 'mona' })] })} />);
+
+      expect(lineStarting('hubot added the bug label')).toBeInTheDocument();
+      expect(lineStarting('mona added the docs label')).toBeInTheDocument();
+    });
+
+    it('should not merge label changes more than a minute apart', () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [labeled('bug', 'l1'), labeled('docs', 'l2', { createdAt: '2026-06-02T12:01:30Z' })] })} />);
+
+      expect(lineStarting('hubot added the bug label')).toBeInTheDocument();
+      expect(lineStarting('hubot added the docs label')).toBeInTheDocument();
+    });
+
+    it('should show the divider before a merged line that starts at the first new label change', () => {
+      const items = [labeled('bug', 'l1', { createdAt: '2026-06-02T12:00:00Z' }), labeled('docs', 'l2', { createdAt: '2026-06-02T12:00:05Z' }), labeled('lint', 'l3', { createdAt: '2026-06-02T12:00:06Z' })];
+      render(<ConversationTimeline conversation={makeConversation({ items })} newSince="2026-06-02T12:00:03Z" />);
+
+      const dividers = screen.getAllByRole('separator', { name: 'New since you last read' });
+      expect(dividers).toHaveLength(1);
+      expect(dividers[0].compareDocumentPosition(lineStarting('hubot added docs lint labels')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(lineStarting('hubot added the bug label').compareDocumentPosition(dividers[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('should keep the label changes Load more reveals out of the line above them and focus the first revealed one', async () => {
+      const user = userEvent.setup();
+      const items = [labeled('bug', 'l1'), labeled('docs', 'l2'), labeled('lint', 'l3'), labeled('perf', 'l4')];
+      const events = [
+        { id: 'l1', createdAt: '2026-06-02T12:00:00Z' },
+        { id: 'l4', createdAt: '2026-06-02T12:00:00Z' },
+      ];
+      render(<ConversationTimeline conversation={makeConversation({ items })} events={events} />);
+
+      expect(screen.getByText('2 hidden items')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Load more' }));
+
+      expect(lineStarting('hubot added the bug label')).toBeInTheDocument();
+      expect(lineStarting('hubot added docs lint perf labels')).toBeInTheDocument();
+      // eslint-disable-next-line testing-library/no-node-access
+      const focused = document.activeElement;
+      expect(focused).toHaveAttribute('data-item-id', 'l2');
+      expect(focused).toContainElement(lineStarting('hubot added docs lint perf labels'));
     });
   });
 
@@ -339,5 +635,90 @@ describe('ConversationTimeline', () => {
     await userEvent.click(screen.getByText('More on GitHub'));
 
     await vi.waitFor(() => expect(openLink).toHaveBeenCalledWith({ url: 'https://github.com/acme/frontend/pull/42' }));
+  });
+
+  describe('minimized entries', () => {
+    it('should show the minimized line instead of the body, and show the body when asked', async () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [entry({ bodyHtml: '<p>Spammy words</p>', minimized: { reason: 'off-topic' } })] })} />);
+
+      expect(screen.getByText('This comment was marked as off-topic.')).toBeInTheDocument();
+      expect(screen.queryByText('Spammy words')).not.toBeInTheDocument();
+      expect(screen.queryByText('octocat')).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Show comment' }));
+
+      expect(screen.getByText('Spammy words')).toBeInTheDocument();
+      expect(screen.getByText('octocat')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Show comment' })).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Hide comment' }));
+
+      expect(screen.queryByText('Spammy words')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Show comment' })).toBeInTheDocument();
+    });
+
+    it('should toggle from the keyboard', async () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [entry({ bodyHtml: '<p>Hidden text</p>', minimized: { reason: null } })] })} />);
+
+      await userEvent.tab();
+      expect(screen.getByRole('button', { name: 'Show comment' })).toHaveFocus();
+      await userEvent.keyboard('{Enter}');
+      expect(screen.getByText('Hidden text')).toBeInTheDocument();
+      await userEvent.keyboard(' ');
+      expect(screen.queryByText('Hidden text')).not.toBeInTheDocument();
+    });
+
+    it('should use the generic line when GitHub gives no reason', () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [entry({ minimized: { reason: null } })] })} />);
+
+      expect(screen.getByText('This comment has been minimized.')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['abuse', 'This comment was marked as abuse.'],
+      ['off-topic', 'This comment was marked as off-topic.'],
+      ['outdated', 'This comment was marked as outdated.'],
+      ['resolved', 'This comment was marked as resolved.'],
+      ['duplicate', 'This comment was marked as duplicate.'],
+      ['spam', 'This comment was marked as spam.'],
+      ['low-quality', 'This comment was marked as low quality.'],
+      ['not-yet-invented', 'This comment was marked as not yet invented.'],
+    ])('should word the reason %s as "%s"', (reason, line) => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [entry({ minimized: { reason } })] })} />);
+
+      expect(screen.getByText(line)).toBeInTheDocument();
+    });
+
+    it('should leave a comment that is not minimized alone', () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [entry({ bodyHtml: '<p>Plain</p>' })] })} />);
+
+      expect(screen.getByText('Plain')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /comment/ })).not.toBeInTheDocument();
+    });
+
+    it('should collapse a minimized review while its review comment follows its own flag', async () => {
+      const child = entry({ id: 'rc1', bodyHtml: '<p>Inline note</p>', path: 'src/a.ts' });
+      const review = entry({ type: 'review', id: 'r1', bodyHtml: '<p>Review summary</p>', reviewState: 'COMMENTED', minimized: { reason: 'spam' }, children: [child] });
+      render(<ConversationTimeline conversation={makeConversation({ items: [review] })} />);
+
+      expect(screen.getByText('This comment was marked as spam.')).toBeInTheDocument();
+      expect(screen.queryByText('Review summary')).not.toBeInTheDocument();
+      expect(screen.getByText('Inline note')).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: 'Show comment' })).toHaveLength(1);
+
+      await userEvent.click(screen.getByRole('button', { name: 'Show comment' }));
+
+      expect(screen.getByText('Review summary')).toBeInTheDocument();
+    });
+
+    it('should collapse a minimized review comment without collapsing its review', () => {
+      const child = entry({ id: 'rc1', bodyHtml: '<p>Inline note</p>', path: 'src/a.ts', minimized: { reason: 'resolved' } });
+      const review = entry({ type: 'review', id: 'r1', bodyHtml: '<p>Review summary</p>', reviewState: 'COMMENTED', children: [child] });
+      render(<ConversationTimeline conversation={makeConversation({ items: [review] })} />);
+
+      expect(screen.getByText('Review summary')).toBeInTheDocument();
+      expect(screen.getByText('This comment was marked as resolved.')).toBeInTheDocument();
+      expect(screen.queryByText('Inline note')).not.toBeInTheDocument();
+    });
   });
 });

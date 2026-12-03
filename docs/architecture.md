@@ -1,6 +1,6 @@
 # GitThreads architecture
 
-This doc covers which module owns what, how data flows between modules, and the rules that hold across them. `docs/features.md` describes what the app does in user terms. `docs/platform-notes.md` holds the facts about the webviews, the operating systems, and Tauri that shape the code. Unit tests pin down edge cases, exact strings, and per-field rules, so this doc names the module that owns each and leaves the detail to the tests.
+This doc covers which module owns what, how data flows between modules, and the rules that hold across them. `docs/behavior.md` describes what the app does in user terms. `docs/platform-notes.md` holds the facts about the webviews, the operating systems, and Tauri that shape the code. Unit tests pin down edge cases, exact strings, and per-field rules, so this doc names the module that owns each and leaves the detail to the tests.
 
 The Rust core owns everything that touches GitHub or the disk: the token, all HTTP, the SQLite database, background polling, classification, desktop alerts, and the dock badge. The React UI holds an inbox snapshot in Zustand stores, calls typed Tauri commands, and listens to events.
 
@@ -236,13 +236,13 @@ A notification says nothing about mentions, review requests, assignments, or the
   - 10 comments per review.
   - 10 discussion comments, with 10 replies each.
 
-  Events outside that window are missed. User-facing consequences are under "Known gaps" in `docs/features.md`.
+  Events outside that window are missed. User-facing consequences are under "Known gaps" in `docs/behavior.md`.
 
 - **Cost.** Predicted from GitHub's point formula: at most 3 points per full batch of 10 and 1 point per state batch of 100. The live values are unmeasured.
 
 ### Classification (`classify/attention.rs`)
 
-`categorize(event, mentions)` gives each event at most one category. The categories and their rules are in `docs/features.md` ("Categories"). `Mentions` matches `@login` and `@org/team` case-insensitively. `notification_category(reason, subject_type)` covers notifications with no readable events (approval requests, security alerts, and mentions on commits and releases); `apply_page` stores those as one event per notification update. `AttentionCategory::is_whole_thread()` is true for approval requests and security alerts. The item is the thread, so its Mark as done is GitHub's Mark as done. The other four are event categories, whose Mark as done clears events locally.
+`categorize(event, mentions)` gives each event at most one category. The categories and their rules are in `docs/behavior.md` ("Categories"). `Mentions` matches `@login` and `@org/team` case-insensitively. `notification_category(reason, subject_type)` covers notifications with no readable events (approval requests, security alerts, and mentions on commits and releases); `apply_page` stores those as one event per notification update. `AttentionCategory::is_whole_thread()` is true for approval requests and security alerts. The item is the thread, so its Mark as done is GitHub's Mark as done. The other four are event categories, whose Mark as done clears events locally.
 
 ## Actions (`actions.rs`, `db/action_queue.rs`)
 
@@ -289,7 +289,7 @@ A backup is a JSON file of the signed-in account's local data: threads, attentio
 
 - **Rust owns the file.** The native dialog runs in Rust, and the webview never sees a path or the contents, so no `dialog:*` capability is granted. The file is written with mode 0600.
 - **Trust boundary.** An imported file is untrusted. `import::validate` parses it with typed structs, and URL fields must start with `https://github.com/` (or `https://avatars.githubusercontent.com/` for avatars), so a hand-edited file cannot make `open_link` open another site.
-- **Merge.** One transaction, and nothing local is deleted. The file must belong to the signed-in account. Conflicts resolve as described in `docs/features.md` ("Data"). Import stops sync during the merge, then emits `inbox-changed` with `source: 'import'`.
+- **Merge.** One transaction, and nothing local is deleted. The file must belong to the signed-in account. Conflicts resolve as described in `docs/behavior.md` ("Data"). Import stops sync during the merge, then emits `inbox-changed` with `source: 'import'`.
 - **Versions.** `BACKUP_VERSION` is 1. A newer file is refused as `tooNew`. A migration that changes a user-owned column updates the backup code too (`AGENTS.md`, "Database schema").
 
 ## App updates (`app_update.rs`, `commands/app_update.rs`)
@@ -315,7 +315,7 @@ Rust checks for a new version, downloads it, and installs it. The decisions and 
 
 ## Desktop alerts (`alerts.rs`, `db/alert_rules.rs`)
 
-Rust sends every alert, so Rust owns the rules. What alerts and the defaults are in `docs/features.md` ("Desktop alerts"). Delivery and the badge on each system: `docs/platform-notes.md`.
+Rust sends every alert, so Rust owns the rules. What alerts and the defaults are in `docs/behavior.md` ("Desktop alerts"). Delivery and the badge on each system: `docs/platform-notes.md`.
 
 - **Rules.** `alert_rule (scope, key, enabled)` with `scope` one of `group`, `category`, `owner`, `repo`. A node alerts only when it and every node above it are On. `alert_rules::list` fills in defaults for missing rows.
 - **Baseline.** Before each unit of work the poller captures thread rows, uncleared event keys, and `last_success_at`. After a successful unit, `alerts::new_alert_items` compares before and after. The first sync after sign-in raises none.
@@ -339,7 +339,7 @@ Zustand stores in `src/store/`. Components read them through hooks.
 The list must not move while the user reads it. So `inbox-store` keeps two snapshots: `threads` (what the screen shows) and `incoming` (the newest data, while held).
 
 - On `inbox-changed` the store refetches with `get_inbox`. It shows the result at once when the window is not focused or the source is `firstSync`, `refresh`, or `import`; otherwise it only sets `incoming`.
-- `newItems(shown, incoming)` decides which held items are new notifications: unread items with activity the screen lacks. It drives the footer button, the announcement, and the blocked actions. The rules are in `docs/features.md` ("New notifications").
+- `newItems(shown, incoming)` decides which held items are new notifications: unread items with activity the screen lacks. It drives the footer button, the announcement, and the blocked actions. The rules are in `docs/behavior.md` ("New notifications").
 - `loadHeldItems` (`src/inbox/load-held-items.ts`) and the conversation pane's Load button call `showHeld()`.
 
 ### Optimistic actions
