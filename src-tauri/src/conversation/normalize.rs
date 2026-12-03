@@ -7,10 +7,10 @@ use serde::Deserialize;
 
 use super::sanitize::sanitize_html;
 use crate::dto::{
-    AutoMergeMethod, CloseReason, Closer, CommitTag, Conversation, ConversationAuthor,
+    AutoMergeMethod, BlockDuration, CloseReason, Closer, CommitTag, Conversation, ConversationAuthor,
     ConversationBranch, ConversationCommit, ConversationEntry, ConversationEvent, ConversationItem,
     ConversationKind, ConversationState, DuplicateSide, EntryKind, EventKind, EventTag,
-    LinkedCommit, LinkedProject, LinkedSubject, LinkedSubjectKind, LockReason, Minimized,
+    LinkedCommit, LinkedDiscussion, LinkedProject, LinkedSubject, LinkedSubjectKind, LockReason, Minimized,
 };
 use crate::github::graphql::close_reason;
 
@@ -228,6 +228,17 @@ pub struct RawNode {
     pub status: Option<String>,
     /// The parent of a `ParentIssue*Event`. `None` when the viewer cannot see the issue.
     pub parent: Option<RawReferenced>,
+    /// The issue a `BlockedBy*Event` names. `None` when the viewer cannot see the issue.
+    pub blocking_issue: Option<RawReferenced>,
+    /// The issue a `Blocking*Event` names. `None` when the viewer cannot see the issue.
+    pub blocked_issue: Option<RawReferenced>,
+    /// `None` when the discussion was deleted or the viewer cannot see it.
+    pub discussion: Option<RawLinkedDiscussion>,
+    /// The author of a `CommentDeletedEvent`'s comment. `None` when the account is gone.
+    pub deleted_comment_author: Option<RawActor>,
+    pub block_duration: Option<String>,
+    /// The user of a `UserBlockedEvent`, requested as `blockedUser: subject` so it stays apart from a connected event's `subject`. `None` when the account is gone.
+    pub blocked_user: Option<RawActor>,
     /// The sub-issue of a `SubIssue*Event`. `None` when the viewer cannot see the issue.
     pub sub_issue: Option<RawReferenced>,
     /// `None` when the issue type was deleted.
@@ -251,6 +262,13 @@ pub struct RawNode {
     /// Kept as GitHub's string so a state added later does not fail the parse.
     pub previous_review_state: Option<String>,
     pub review: Option<RawDismissedReview>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawLinkedDiscussion {
+    pub number: i64,
+    pub title: String,
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -851,6 +869,43 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
         },
         "SubIssueRemovedEvent" => EventKind::SubIssueRemoved {
             sub_issue: related_issue(timeline, node.sub_issue.take())?,
+        },
+        "BlockedByAddedEvent" => EventKind::BlockedByAdded {
+            blocking_issue: related_issue(timeline, node.blocking_issue.take())?,
+        },
+        "BlockedByRemovedEvent" => EventKind::BlockedByRemoved {
+            blocking_issue: related_issue(timeline, node.blocking_issue.take())?,
+        },
+        "BlockingAddedEvent" => EventKind::BlockingAdded {
+            blocked_issue: related_issue(timeline, node.blocked_issue.take())?,
+        },
+        "BlockingRemovedEvent" => EventKind::BlockingRemoved {
+            blocked_issue: related_issue(timeline, node.blocked_issue.take())?,
+        },
+        "ConvertedToDiscussionEvent" => {
+            let discussion = node.discussion.take()?;
+            EventKind::ConvertedToDiscussion {
+                discussion: LinkedDiscussion {
+                    number: discussion.number,
+                    title: discussion.title,
+                    url: github_url(discussion.url)?,
+                },
+            }
+        }
+        "CommentDeletedEvent" => EventKind::CommentDeleted {
+            author: node.deleted_comment_author.take().map(|actor| actor.login),
+        },
+        "UserBlockedEvent" => EventKind::UserBlocked {
+            user: node.blocked_user.take()?.login,
+            // A duration GitHub adds later has no wording here, so the row is dropped.
+            duration: match node.block_duration.as_deref()? {
+                "ONE_DAY" => BlockDuration::OneDay,
+                "THREE_DAYS" => BlockDuration::ThreeDays,
+                "ONE_WEEK" => BlockDuration::OneWeek,
+                "ONE_MONTH" => BlockDuration::OneMonth,
+                "PERMANENT" => BlockDuration::Permanent,
+                _ => return None,
+            },
         },
         "IssueTypeAddedEvent" => EventKind::IssueTypeAdded {
             issue_type: node.issue_type.take()?.name,
@@ -2113,6 +2168,73 @@ mod tests {
                 },
             ),
             (
+                "BlockedByAddedEvent",
+                json!({"blockingIssue": linked_side("Issue", "I_9", 9, "o/r")}),
+                EventKind::BlockedByAdded {
+                    blocking_issue: linked_issue(9, None),
+                },
+            ),
+            (
+                "BlockedByRemovedEvent",
+                json!({"blockingIssue": linked_side("Issue", "I_5", 5, "x/y")}),
+                EventKind::BlockedByRemoved {
+                    blocking_issue: linked_issue(5, Some("x/y")),
+                },
+            ),
+            (
+                "BlockingAddedEvent",
+                json!({"blockedIssue": linked_side("Issue", "I_9", 9, "o/r")}),
+                EventKind::BlockingAdded {
+                    blocked_issue: linked_issue(9, None),
+                },
+            ),
+            (
+                "BlockingRemovedEvent",
+                json!({"blockedIssue": linked_side("Issue", "I_5", 5, "x/y")}),
+                EventKind::BlockingRemoved {
+                    blocked_issue: linked_issue(5, Some("x/y")),
+                },
+            ),
+            (
+                "ConvertedToDiscussionEvent",
+                json!({"discussion": {"number": 34, "title": "Talk", "url": "https://github.com/o/r/discussions/34"}}),
+                EventKind::ConvertedToDiscussion {
+                    discussion: LinkedDiscussion {
+                        number: 34,
+                        title: "Talk".into(),
+                        url: "https://github.com/o/r/discussions/34".into(),
+                    },
+                },
+            ),
+            (
+                "CommentDeletedEvent",
+                json!({"deletedCommentAuthor": {"login": "octocat"}}),
+                EventKind::CommentDeleted {
+                    author: Some("octocat".into()),
+                },
+            ),
+            (
+                "CommentDeletedEvent",
+                json!({"deletedCommentAuthor": null}),
+                EventKind::CommentDeleted { author: None },
+            ),
+            (
+                "UserBlockedEvent",
+                json!({"blockedUser": {"login": "octocat"}, "blockDuration": "THREE_DAYS"}),
+                EventKind::UserBlocked {
+                    user: "octocat".into(),
+                    duration: BlockDuration::ThreeDays,
+                },
+            ),
+            (
+                "UserBlockedEvent",
+                json!({"blockedUser": {"login": "octocat"}, "blockDuration": "PERMANENT"}),
+                EventKind::UserBlocked {
+                    user: "octocat".into(),
+                    duration: BlockDuration::Permanent,
+                },
+            ),
+            (
                 "AddedToMergeQueueEvent",
                 json!({"enqueuer": {"login": "alice"}}),
                 EventKind::AddedToMergeQueue,
@@ -2462,6 +2584,26 @@ mod tests {
             node["value"] = json!("Platform");
             let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
             assert_eq!(conversation.items.len(), 1, "{typename}");
+        }
+    }
+
+    #[test]
+    fn should_drop_a_blocking_or_housekeeping_event_without_what_its_row_names() {
+        let off_github = json!({"number": 34, "title": "Talk", "url": "https://evil.example/d/34"});
+        for (typename, key, value) in [
+            ("BlockedByAddedEvent", "blockingIssue", Value::Null),
+            ("BlockingRemovedEvent", "blockedIssue", Value::Null),
+            ("ConvertedToDiscussionEvent", "discussion", Value::Null),
+            ("ConvertedToDiscussionEvent", "discussion", off_github),
+            ("UserBlockedEvent", "blockedUser", Value::Null),
+            ("UserBlockedEvent", "blockDuration", json!("ONE_YEAR")),
+        ] {
+            let mut node = event_node(typename, "EV_1");
+            node["blockedUser"] = json!({"login": "octocat"});
+            node["blockDuration"] = json!("ONE_DAY");
+            node[key] = value;
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
+            assert_eq!(conversation.items.len(), 1, "{typename} {key}");
         }
     }
 

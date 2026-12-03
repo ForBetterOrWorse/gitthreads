@@ -778,6 +778,29 @@ pub struct LinkedProject {
     pub url: String,
 }
 
+/// A discussion a timeline event links to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct LinkedDiscussion {
+    #[ts(type = "number")]
+    pub number: i64,
+    pub title: String,
+    pub url: String,
+}
+
+/// How long a user was blocked, as GitHub's `UserBlockDuration`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum BlockDuration {
+    OneDay,
+    ThreeDays,
+    OneWeek,
+    OneMonth,
+    Permanent,
+}
+
 /// Why a conversation was locked, as GitHub's `LockReason`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -968,6 +991,35 @@ pub enum EventKind {
         field: String,
         /// The value the field held, read as in `IssueFieldAdded`. `None` when GitHub names none.
         value: Option<String>,
+    },
+    /// `blocking_issue` was marked as blocking this item.
+    BlockedByAdded {
+        blocking_issue: LinkedSubject,
+    },
+    /// `blocking_issue` stopped blocking this item.
+    BlockedByRemoved {
+        blocking_issue: LinkedSubject,
+    },
+    /// This item was marked as blocking `blocked_issue`.
+    BlockingAdded {
+        blocked_issue: LinkedSubject,
+    },
+    /// This item stopped blocking `blocked_issue`.
+    BlockingRemoved {
+        blocked_issue: LinkedSubject,
+    },
+    /// The issue was turned into a discussion.
+    ConvertedToDiscussion {
+        discussion: LinkedDiscussion,
+    },
+    /// A comment was deleted. `author` is the login of the comment's author; `None` when GitHub no longer returns the account.
+    CommentDeleted {
+        author: Option<String>,
+    },
+    /// The actor blocked `user` from the owner's repositories for `duration`.
+    UserBlocked {
+        user: String,
+        duration: BlockDuration,
     },
     /// The pull request joined the merge queue. The actor is the user who queued it.
     AddedToMergeQueue,

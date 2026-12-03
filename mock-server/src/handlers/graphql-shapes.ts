@@ -257,6 +257,20 @@ function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversati
       return { __typename: AUTO_MERGE_TYPENAMES[item.type], id: item.id, createdAt: item.createdAt, actor, enabler: actor };
     case 'auto-merge-disabled':
       return { __typename: 'AutoMergeDisabledEvent', id: item.id, createdAt: item.createdAt, actor, disabler: actor, reason: item.reason };
+    case 'blocked-by-added':
+      return { __typename: 'BlockedByAddedEvent', id: item.id, createdAt: item.createdAt, actor, blockingIssue: linkedNode(item.related) };
+    case 'blocked-by-removed':
+      return { __typename: 'BlockedByRemovedEvent', id: item.id, createdAt: item.createdAt, actor, blockingIssue: linkedNode(item.related) };
+    case 'blocking-added':
+      return { __typename: 'BlockingAddedEvent', id: item.id, createdAt: item.createdAt, actor, blockedIssue: linkedNode(item.related) };
+    case 'blocking-removed':
+      return { __typename: 'BlockingRemovedEvent', id: item.id, createdAt: item.createdAt, actor, blockedIssue: linkedNode(item.related) };
+    case 'converted-to-discussion':
+      return { __typename: 'ConvertedToDiscussionEvent', id: item.id, createdAt: item.createdAt, actor, discussion: { number: item.discussionNumber, title: item.title, url: item.url } };
+    case 'comment-deleted':
+      return { __typename: 'CommentDeletedEvent', id: item.id, createdAt: item.createdAt, actor, deletedCommentAuthor: { login: item.author } };
+    case 'user-blocked':
+      return { __typename: 'UserBlockedEvent', id: item.id, createdAt: item.createdAt, actor, blockDuration: item.duration, blockedUser: { login: item.user } };
     case 'added-to-merge-queue':
       return { __typename: 'AddedToMergeQueueEvent', id: item.id, createdAt: item.createdAt, actor, enqueuer: actor };
     case 'removed-from-merge-queue':
@@ -405,6 +419,15 @@ function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly 
       case 'issue-field-added':
       case 'issue-field-changed':
       case 'issue-field-removed':
+        return !pullRequest;
+      case 'comment-deleted':
+      case 'user-blocked':
+        return true;
+      case 'blocked-by-added':
+      case 'blocked-by-removed':
+      case 'blocking-added':
+      case 'blocking-removed':
+      case 'converted-to-discussion':
         return !pullRequest;
       case 'added-to-merge-queue':
       case 'removed-from-merge-queue':

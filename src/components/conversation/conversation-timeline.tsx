@@ -1,8 +1,10 @@
 import {
   ArrowRightIcon,
+  BlockedIcon,
   CheckCircleFillIcon,
   CheckIcon,
   CircleSlashIcon,
+  CommentDiscussionIcon,
   CommentIcon,
   DiffAddedIcon,
   DuplicateIcon,
@@ -32,6 +34,7 @@ import {
   StackIcon,
   TableIcon,
   TagIcon,
+  TrashIcon,
   XCircleFillIcon,
 } from '@primer/octicons-react';
 import { Avatar, Label, RelativeTime, Stack, Timeline, VisuallyHidden } from '@primer/react';
@@ -41,6 +44,7 @@ import { useSessionStore } from '../../store/session-store';
 import type { AttentionEventRef } from '../../ipc/bindings/AttentionEventRef';
 import type { CloseReason } from '../../ipc/bindings/CloseReason';
 import type { Closer } from '../../ipc/bindings/Closer';
+import type { BlockDuration } from '../../ipc/bindings/BlockDuration';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { ConversationCommit } from '../../ipc/bindings/ConversationCommit';
 import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
@@ -51,6 +55,7 @@ import type { DuplicateSide } from '../../ipc/bindings/DuplicateSide';
 import type { EventKind } from '../../ipc/bindings/EventKind';
 import type { LockReason } from '../../ipc/bindings/LockReason';
 import type { LinkedCommit } from '../../ipc/bindings/LinkedCommit';
+import type { LinkedDiscussion } from '../../ipc/bindings/LinkedDiscussion';
 import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
 import { openLink } from '../../ipc/commands';
@@ -100,6 +105,13 @@ const EVENT_ICONS: Record<EventKind['event'], ReactNode> = {
   issueFieldAdded: <ListUnorderedIcon />,
   issueFieldChanged: <ListUnorderedIcon />,
   issueFieldRemoved: <ListUnorderedIcon />,
+  blockedByAdded: <BlockedIcon />,
+  blockedByRemoved: <BlockedIcon />,
+  blockingAdded: <BlockedIcon />,
+  blockingRemoved: <BlockedIcon />,
+  convertedToDiscussion: <CommentDiscussionIcon />,
+  commentDeleted: <TrashIcon />,
+  userBlocked: <CircleSlashIcon />,
   addedToMergeQueue: <GitMergeIcon />,
   removedFromMergeQueue: <GitMergeIcon />,
   addedToStack: <StackIcon />,
@@ -223,6 +235,18 @@ function CommitLink({ commit }: { commit: LinkedCommit }) {
 function ProjectLink({ project }: { project: LinkedProject }) {
   return <Link href={project.url}>{project.title}</Link>;
 }
+
+function DiscussionLink({ discussion }: { discussion: LinkedDiscussion }) {
+  return <Link href={discussion.url}>#{discussion.number}</Link>;
+}
+
+const BLOCK_DURATIONS: Record<BlockDuration, string> = {
+  oneDay: ' for 1 day',
+  threeDays: ' for 3 days',
+  oneWeek: ' for 1 week',
+  oneMonth: ' for 1 month',
+  permanent: '',
+};
 
 function CloserLink({ closer }: { closer: Closer }) {
   return closer.kind === 'commit' ? <CommitLink commit={closer.commit} /> : <SubjectLink linked={closer.pullRequest} />;
@@ -461,6 +485,51 @@ function eventVerb(event: ConversationEvent): ReactNode {
       return (
         <>
           removed <SubjectLink linked={event.subIssue} /> as a sub-issue
+        </>
+      );
+    case 'blockedByAdded':
+      return (
+        <>
+          marked this as blocked by <SubjectLink linked={event.blockingIssue} />
+        </>
+      );
+    case 'blockedByRemoved':
+      return (
+        <>
+          unmarked this as blocked by <SubjectLink linked={event.blockingIssue} />
+        </>
+      );
+    case 'blockingAdded':
+      return (
+        <>
+          marked this as blocking <SubjectLink linked={event.blockedIssue} />
+        </>
+      );
+    case 'blockingRemoved':
+      return (
+        <>
+          unmarked this as blocking <SubjectLink linked={event.blockedIssue} />
+        </>
+      );
+    case 'convertedToDiscussion':
+      return (
+        <>
+          converted this issue into discussion <DiscussionLink discussion={event.discussion} />
+        </>
+      );
+    case 'commentDeleted':
+      return event.author === null ? (
+        'deleted a comment'
+      ) : (
+        <>
+          deleted a comment from <span className={styles.identity}>{event.author}</span>
+        </>
+      );
+    case 'userBlocked':
+      return (
+        <>
+          blocked <span className={styles.identity}>{event.user}</span>
+          {BLOCK_DURATIONS[event.duration]}
         </>
       );
     case 'issueTypeAdded':

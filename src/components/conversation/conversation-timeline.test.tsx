@@ -201,6 +201,18 @@ describe('ConversationTimeline', () => {
     ['hubot removed #7 as a parent issue', { event: 'parentIssueRemoved', parent: linkedIssue }],
     ['hubot added #7 as a sub-issue', { event: 'subIssueAdded', subIssue: linkedIssue }],
     ['hubot removed #7 as a sub-issue', { event: 'subIssueRemoved', subIssue: linkedIssue }],
+    ['hubot marked this as blocked by #7', { event: 'blockedByAdded', blockingIssue: linkedIssue }],
+    ['hubot unmarked this as blocked by acme/backend#7', { event: 'blockedByRemoved', blockingIssue: { ...linkedIssue, repository: 'acme/backend' } }],
+    ['hubot marked this as blocking #7', { event: 'blockingAdded', blockedIssue: linkedIssue }],
+    ['hubot unmarked this as blocking #7', { event: 'blockingRemoved', blockedIssue: linkedIssue }],
+    ['hubot converted this issue into discussion #34', { event: 'convertedToDiscussion', discussion: { number: 34, title: 'Talk', url: 'https://github.com/acme/frontend/discussions/34' } }],
+    ['hubot deleted a comment from octocat', { event: 'commentDeleted', author: 'octocat' }],
+    ['hubot deleted a comment', { event: 'commentDeleted', author: null }],
+    ['hubot blocked octocat for 1 day', { event: 'userBlocked', user: 'octocat', duration: 'oneDay' }],
+    ['hubot blocked octocat for 3 days', { event: 'userBlocked', user: 'octocat', duration: 'threeDays' }],
+    ['hubot blocked octocat for 1 week', { event: 'userBlocked', user: 'octocat', duration: 'oneWeek' }],
+    ['hubot blocked octocat for 1 month', { event: 'userBlocked', user: 'octocat', duration: 'oneMonth' }],
+    ['hubot blocked octocat', { event: 'userBlocked', user: 'octocat', duration: 'permanent' }],
     ['hubot added the Bug issue type', { event: 'issueTypeAdded', issueType: 'Bug' }],
     ['hubot removed the Bug issue type', { event: 'issueTypeRemoved', issueType: 'Bug' }],
     ['hubot changed the issue type from Bug to Feature', { event: 'issueTypeChanged', issueType: 'Feature', previousIssueType: 'Bug' }],
@@ -223,6 +235,16 @@ describe('ConversationTimeline', () => {
     render(<ConversationTimeline conversation={makeConversation({ items: [event(kind)] })} />);
 
     expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['a permanent block', { event: 'userBlocked', user: 'octocat', duration: 'permanent' }, 'hubot blocked octocat'],
+    ['a deleted comment with no known author', { event: 'commentDeleted', author: null }, 'hubot deleted a comment'],
+  ] as const)('should not add words after %s', (_name, kind, text) => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [event(kind)] })} />);
+
+    const line = screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true);
+    expect(line.textContent?.slice(text.length).trim()).not.toMatch(/^(for|from)\b/);
   });
 
   it('should not name the merge method when auto-merge uses a plain merge commit', () => {

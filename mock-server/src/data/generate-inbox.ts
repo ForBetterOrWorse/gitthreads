@@ -293,6 +293,22 @@ export interface MockAutomaticBaseChange extends MockPlainEvent {
   newBase: string;
 }
 
+export interface MockDiscussionConversion extends MockPlainEvent {
+  discussionNumber: number;
+  title: string;
+  url: string;
+}
+
+export interface MockDeletedComment extends MockPlainEvent {
+  /** The login of the deleted comment's author. */
+  author: string;
+}
+
+export interface MockUserBlock extends MockPlainEvent {
+  user: string;
+  duration: 'ONE_DAY' | 'THREE_DAYS' | 'ONE_WEEK' | 'ONE_MONTH' | 'PERMANENT';
+}
+
 /** A duplicate mark. `side` is what this conversation is: the duplicate (`other` is the canonical) or the canonical (`other` is the duplicate). */
 export interface MockDuplicateMark extends MockPlainEvent {
   side: 'duplicate' | 'canonical';
@@ -321,6 +337,10 @@ export type MockConversationOnlyItem =
   | ({ type: 'parent-issue-added' | 'parent-issue-removed' | 'sub-issue-added' | 'sub-issue-removed' } & MockRelatedIssue)
   | ({ type: 'issue-type-added' | 'issue-type-removed' | 'issue-type-changed' } & MockIssueTypeChange)
   | ({ type: 'issue-field-added' | 'issue-field-changed' | 'issue-field-removed' } & MockIssueFieldChange)
+  | ({ type: 'blocked-by-added' | 'blocked-by-removed' | 'blocking-added' | 'blocking-removed' } & MockRelatedIssue)
+  | ({ type: 'converted-to-discussion' } & MockDiscussionConversion)
+  | ({ type: 'comment-deleted' } & MockDeletedComment)
+  | ({ type: 'user-blocked' } & MockUserBlock)
   | ({ type: 'added-to-merge-queue' } & MockPlainEvent)
   | ({ type: 'removed-from-merge-queue' } & MockMergeQueueRemoval)
   | ({ type: 'added-to-stack' | 'removed-from-stack' } & MockStackEvent)
@@ -374,6 +394,13 @@ const CONVERSATION_ONLY_TYPES: ReadonlySet<MockTimelineItem['type']> = new Set([
   'issue-field-added',
   'issue-field-changed',
   'issue-field-removed',
+  'blocked-by-added',
+  'blocked-by-removed',
+  'blocking-added',
+  'blocking-removed',
+  'converted-to-discussion',
+  'comment-deleted',
+  'user-blocked',
   'added-to-merge-queue',
   'removed-from-merge-queue',
   'added-to-stack',
@@ -2166,6 +2193,67 @@ function addBranchAndQueueEvents(r: Random, threads: MockThread[]) {
   }
 }
 
+/** Offsets the seed of the stream `addBlockingAndHousekeepingEvents` draws from, so it never repeats another stream. */
+const BLOCKING_SEED_OFFSET = 413_158_511;
+const visitors = ['mock-visitor', 'mock-newcomer'];
+const blockDurations = ['ONE_DAY', 'THREE_DAYS', 'ONE_WEEK', 'ONE_MONTH', 'PERMANENT'] as const;
+
+/**
+ * Adds blocking and housekeeping events: blocked-by and blocking marks and a conversion to a discussion on issues, and a deleted comment and a blocked user on issues and pull requests.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addBlockingAndHousekeepingEvents(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDObk${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { notification, conversation } of threads) {
+    if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') {
+      continue;
+    }
+    const isIssue = conversation.kind === 'issue';
+    const sameRepository = notification.repository.full_name;
+    const actor = conversation.author.login;
+    const related = (): MockLinked => {
+      const number = conversation.number + r.int(1, 40);
+      const nameWithOwner = r.chance(0.2) ? OTHER_REPOSITORY : sameRepository;
+      return { kind: 'issue', number, title: r.pick(duplicateTitles), nameWithOwner, htmlUrl: `https://github.com/${nameWithOwner}/issues/${number}` };
+    };
+    const runs: MockConversationOnlyItem[][] = [];
+    if (isIssue && r.chance(0.2)) {
+      const linked = related();
+      const added: MockConversationOnlyItem = { type: 'blocked-by-added', id: id('BA'), actor, related: linked, createdAt: '' };
+      runs.push(r.chance(0.3) ? [added, { ...added, type: 'blocked-by-removed', id: id('BR'), createdAt: '' }] : [added]);
+    }
+    if (isIssue && r.chance(0.2)) {
+      const linked = related();
+      const added: MockConversationOnlyItem = { type: 'blocking-added', id: id('GA'), actor, related: linked, createdAt: '' };
+      runs.push(r.chance(0.3) ? [added, { ...added, type: 'blocking-removed', id: id('GR'), createdAt: '' }] : [added]);
+    }
+    if (isIssue && r.chance(0.1)) {
+      const discussionNumber = r.int(1, 60);
+      runs.push([{ type: 'converted-to-discussion', id: id('CD'), actor, discussionNumber, title: r.pick(duplicateTitles), url: `https://github.com/${sameRepository}/discussions/${discussionNumber}`, createdAt: '' }]);
+    }
+    if (r.chance(0.2)) {
+      runs.push([{ type: 'comment-deleted', id: id('CX'), actor, author: r.pick(visitors), createdAt: '' }]);
+    }
+    if (r.chance(0.15)) {
+      runs.push([{ type: 'user-blocked', id: id('UB'), actor, user: r.pick(visitors), duration: r.pick(blockDurations), createdAt: '' }]);
+    }
+    // Each run gets its own spot in the timeline; the placeholder times above are replaced here.
+    for (const run of runs) {
+      const { timeline } = conversation;
+      const index = r.int(-1, timeline.length - 1);
+      const lower = index < 0 ? Date.parse(conversation.createdAt) : Date.parse(timeline[index].createdAt);
+      const upper = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : lower + 60 * MINUTE_MS;
+      const base = between(lower, upper, 0.5);
+      const placed = run.map((item, position) => ({ ...item, createdAt: toIso(base + position * SECOND_MS) }));
+      conversation.timeline = [...timeline.slice(0, index + 1), ...placed, ...timeline.slice(index + 1)];
+    }
+  }
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -2182,6 +2270,7 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   addProjectEvents(createRandom(seed + PROJECTS_SEED_OFFSET), threads);
   addIssueStructureEvents(createRandom(seed + ISSUE_STRUCTURE_SEED_OFFSET), threads);
   addBranchAndQueueEvents(createRandom(seed + BRANCH_AND_QUEUE_SEED_OFFSET), threads);
+  addBlockingAndHousekeepingEvents(createRandom(seed + BLOCKING_SEED_OFFSET), threads);
 
   return {
     user: buildUser(login, userId),
