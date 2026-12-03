@@ -354,6 +354,12 @@ Pure functions, each with its own tests:
 - `buildNavTree(threads, accountLogin)`: the sidebar groups and unread counts.
 - `selectItems(threads, view)`: the list items of a view, with search, filters, and sort. An attention item's key is `<threadId>:<category>`; a thread item's key is the thread id. Search matches titles and exact pull request or issue numbers, with or without `#` (`docs/adr/2026-11-30-conversation-content-search.md`, `docs/adr/2026-12-04-search-by-number.md`).
 
+- `sectionStarts(items, today)` (`src/inbox/date-sections.ts`): for each item of a newest-first list, the date section it opens, or `null`. `today` is local midnight, from `useStartOfToday`, which moves at midnight and is read again when the window's focus changes.
+
+### Thread list layout
+
+`ThreadList` virtualizes its rows with TanStack Virtual, one virtual item per list item. A row that opens a date section is taller by `HEADER_HEIGHT`, and the `SectionHeader` draws in that space, so virtual indexes stay item indexes for keyboard movement, range selection, and `aria-rowindex`. `rowOffsets` holds each row's top in pixels. When the list changes, the scroll offset shifts by the pixel change of the focused row, or of the first visible row, and `useRowMotion` places a leaving row at its old offset. Headers are `aria-hidden`, because each row's accessible name already ends with its relative time.
+
 The sidebar is built on Primer's `TreeView` (`docs/adr/2026-11-28-sidebar-tree-navigation.md`).
 
 ### Keyboard and focus

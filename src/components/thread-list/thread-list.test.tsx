@@ -229,6 +229,42 @@ describe('ThreadList', () => {
     expect(screen.getByRole('row', { name: /^Unread, Brand new/ })).toHaveAttribute('aria-rowindex', '1');
   });
 
+  it('should move from the last row of one date section to the first row of the next with ArrowDown', async () => {
+    const user = userEvent.setup();
+    const now = Date.now();
+    useInboxStore.setState({
+      threads: [thread({ id: 'today', title: 'Today thread', updatedAt: new Date(now).toISOString() }), thread({ id: 'old', title: 'Old thread', updatedAt: new Date(now - 60 * 86_400_000).toISOString() })],
+    });
+    render(<ThreadList />);
+
+    focusFirstRow();
+    await user.keyboard('{ArrowDown}');
+
+    expect(activeRow()).toHaveAccessibleName(/^Unread, Old thread/);
+    expect(activeRow()).toHaveAttribute('aria-rowindex', '2');
+  });
+
+  it('should keep the first visible row in place when a thread arrives in a new date section above it', () => {
+    // makeThreads dates are months old, so they share one "Older" section: its header (32px) sits above row 0,
+    // and row n starts at 32 + 56n. At 600px the first visible row is row 10 (592 to 648).
+    useInboxStore.setState({ threads: makeThreads(30) });
+    render(<ThreadList />);
+    const scroller = screen.getByTestId('thread-list-scroller');
+    // jsdom has no layout: the virtualizer clamps a scroll target to scrollHeight minus the viewport.
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 5000 });
+    const scrollTo = vi.fn();
+    scroller.scrollTo = scrollTo;
+    act(() => {
+      scroller.scrollTop = 600;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+
+    act(() => useInboxStore.setState({ threads: [thread({ id: 'fresh', title: 'Brand new', updatedAt: new Date().toISOString() }), ...makeThreads(30)] }));
+
+    // A "Today" header (32) and row (56) now sit above the "Older" header, so row 10 moved down 88px.
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 688 }));
+  });
+
   it.each<[string, NavKey, string]>([
     ['Inbox is empty', { kind: 'inbox' }, 'No items in Inbox'],
     ['Need attention is empty', { kind: 'attention' }, 'Nothing needs your attention'],

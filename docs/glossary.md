@@ -9,7 +9,7 @@ One name per concept. Each entry gives the UI label (the exact text the app rend
   - Desktop alert: the notification the operating system shows for this app, outside its window.
   - Banner: a message inside the app window.
 - **Item, row, thread.** An item is one entry in a list. A row is the visual line that draws an item. A thread is the GitHub notification thread.
-- **Group and section.** "Group" names a sidebar heading and the scope of an alert rule. "Section" names a part of a page, such as a Settings page section (`SettingsSection` in `src/store/view-store.ts`), and never a group.
+- **Group and section.** "Group" names a sidebar heading and the scope of an alert rule. "Section" names a part of a page, such as a Settings page section (`SettingsSection` in `src/store/view-store.ts`), or a date section of a list, and never a group.
 - **Item and thread in copy.** UI copy says "item" in Inbox and in a Need attention view, and "thread" in every other view, including a search of all repositories started from Inbox or Need attention. `listNoun` in `src/inbox/select-items.ts` picks the noun for list copy, and `Noun` in `src/store/inbox-store.ts` does it for announcements and failure messages.
 
 - **Checking for updates and sync.** On screen, a sync is "checking for updates". Code, docs, and this glossary say sync, poll, reconcile, and activity check.
@@ -66,12 +66,13 @@ One name per concept. Each entry gives the UI label (the exact text the app rend
 
 ## List entries
 
-| Term           | UI label         | Code                                                                                     | Meaning                                                                                             | GitHub term |
-| -------------- | ---------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ----------- |
-| Thread item    | "thread" in copy | `ListItem` with `attention: null` in `src/inbox/select-items.ts`                         | One thread as an entry of a list.                                                                   | none        |
-| Attention item | "item" in copy   | `ListItem` with `attention` set, `ThreadAttention` in `src-tauri/src/dto.rs`             | One thread's uncleared attention events of one category, as an entry of a Need attention list.      | none        |
-| Item key       | none             | `itemKey`, `parseItemKey`, `resolveItem` in `src/inbox/select-items.ts`, `data-item-key` | Identifies an item: `<threadId>:<category>` for an attention item, the thread id for a thread item. | none        |
-| Row            | none             | `ThreadRow` in `src/components/thread-list/thread-row.tsx`                               | The visual line that draws an item.                                                                 | none        |
+| Term           | UI label                                                             | Code                                                                                                                               | Meaning                                                                                             | GitHub term |
+| -------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ----------- |
+| Thread item    | "thread" in copy                                                     | `ListItem` with `attention: null` in `src/inbox/select-items.ts`                                                                   | One thread as an entry of a list.                                                                   | none        |
+| Attention item | "item" in copy                                                       | `ListItem` with `attention` set, `ThreadAttention` in `src-tauri/src/dto.rs`                                                       | One thread's uncleared attention events of one category, as an entry of a Need attention list.      | none        |
+| Item key       | none                                                                 | `itemKey`, `parseItemKey`, `resolveItem` in `src/inbox/select-items.ts`, `data-item-key`                                           | Identifies an item: `<threadId>:<category>` for an attention item, the thread id for a thread item. | none        |
+| Row            | none                                                                 | `ThreadRow` in `src/components/thread-list/thread-row.tsx`                                                                         | The visual line that draws an item.                                                                 | none        |
+| Date section   | "Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older" | `DateSection`, `sectionStarts` in `src/inbox/date-sections.ts`, `SectionHeader` in `src/components/thread-list/section-header.tsx` | A span of local calendar days in a list, labeled by a header above its first row.                   | none        |
 
 ## Events
 

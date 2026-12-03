@@ -1,0 +1,27 @@
+/* Primer ActionList's subtle group heading: no background or borders, small semibold muted text. */
+.header {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  display: flex;
+  align-items: flex-end;
+  block-size: var(--base-size-32);
+  padding-block-end: var(--base-size-4);
+  padding-inline: var(--base-size-12);
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-semibold);
+  /* The list sets --row-offset, the one inline style here, as it does for rows. */
+  transform: translateY(var(--row-offset));
+  user-select: none;
+}
+
+.header[data-sliding='true'] {
+  transition: transform var(--motion-duration-short) var(--motion-easing-enter);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .header[data-sliding='true'] {
+    transition: none;
+  }
+}

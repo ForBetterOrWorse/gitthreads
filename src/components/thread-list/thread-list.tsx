@@ -1,11 +1,12 @@
 import { Stack } from '@primer/react';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { Blankslate, SkeletonText } from '@primer/react/experimental';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from 'react';
 import { openItemsOnGithub } from '../conversation/open-on-github';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import { focusWithRing } from '../../hooks/focus-pane';
 import { runTriageAction } from '../../inbox/run-triage-action';
+import { sectionStarts } from '../../inbox/date-sections';
 import { listNoun, selectItems, showsRepoName, type ListNoun } from '../../inbox/select-items';
 import { applyPending, useInboxStore, type TriageKind } from '../../store/inbox-store';
 import { useSyncStore } from '../../store/sync-store';
@@ -15,10 +16,12 @@ import styles from './thread-list.module.css';
 import type { BulkActionKind } from './bulk-action-bar';
 import { FailureBanner } from './failure-banner';
 import { SearchBox } from './search-box';
+import { HEADER_HEIGHT, SectionHeader } from './section-header';
 import { ThreadListToolbar } from './thread-list-toolbar';
 import { ROW_HEIGHT, ThreadRow } from './thread-row';
 import { useAnnounceResults } from './use-announce-results';
 import { useRowMotion } from './use-row-motion';
+import { useStartOfToday } from './use-start-of-today';
 
 const OVERSCAN = 8;
 const SKELETON_ROWS = 6;
@@ -65,16 +68,30 @@ export function ThreadList() {
   const visible = useMemo(() => applyPending(threads, pending), [threads, pending]);
   const items = useMemo(() => selectItems(visible, { nav, unreadOnly, stateFilter, query, scope }), [visible, nav, unreadOnly, stateFilter, query, scope]);
   const ids = useMemo(() => items.map((item) => item.key), [items]);
+  const today = useStartOfToday();
+  const headers = useMemo(() => sectionStarts(items, new Date(today)), [items, today]);
+  // Each row's top in pixels. A row that opens a section sits below its header.
+  const rowOffsets = useMemo(() => {
+    const offsets = new Map<string, number>();
+    let top = 0;
+    items.forEach((item, index) => {
+      top += headers[index] === null ? 0 : HEADER_HEIGHT;
+      offsets.set(item.key, top);
+      top += ROW_HEIGHT;
+    });
+    return offsets;
+  }, [items, headers]);
   const noun = listNoun(nav, scope, query);
   const focusedIndex = focusedId === null ? -1 : ids.indexOf(focusedId);
   const showRepoName = showsRepoName(nav, scope, query);
   const showCategory = nav.kind === 'inbox' || (nav.kind === 'attention' && nav.category === undefined);
-  const { exiting, entering, sliding } = useRowMotion(items, JSON.stringify([nav, unreadOnly, stateFilter, query, scope]));
+  const { exiting, entering, sliding } = useRowMotion(items, rowOffsets, JSON.stringify([nav, unreadOnly, stateFilter, query, scope]));
 
   const scrollerRef = useRef<HTMLDivElement>(null);
   const rowElements = useRef(new Map<string, HTMLElement>());
   const focusAfterRender = useRef(false);
   const previousIds = useRef<string[]>([]);
+  const previousOffsets = useRef(new Map<string, number>());
   const anchorId = useRef<string | null>(null);
 
   const rangeExtractor = useCallback(
@@ -92,31 +109,40 @@ export function ThreadList() {
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scrollerRef.current,
-    estimateSize: () => ROW_HEIGHT,
+    // A virtual item is a row plus the header above it, if any, so indexes stay item indexes.
+    estimateSize: (index) => ROW_HEIGHT + (headers[index] === null ? 0 : HEADER_HEIGHT),
     getItemKey: (index) => ids[index],
     overscan: OVERSCAN,
     rangeExtractor,
   });
 
-  // Rows above the viewport change the list's height. Shift the scroll offset by the same amount so the
-  // focused row (or, without focus, the first visible row) stays where it was. At the top, new rows show.
+  // The virtualizer caches item sizes by count and key, so a header that appears or moves while both stay
+  // the same (a sync that changes the newest item, or midnight) needs a new measurement.
+  useLayoutEffect(() => {
+    virtualizer.measure();
+  }, [virtualizer, headers]);
+
+  // Rows and headers above the viewport change the list's height. Shift the scroll offset by the same amount
+  // so the focused row (or, without focus, the first visible row) stays where it was. At the top, new rows show.
   useLayoutEffect(() => {
     const previous = previousIds.current;
+    const before = previousOffsets.current;
     previousIds.current = ids;
+    previousOffsets.current = rowOffsets;
     moveFocusOffRemovedRow(previous);
     const offset = virtualizer.scrollOffset ?? 0;
     if (offset <= 0 || previous.length === 0) {
       return;
     }
-    const anchor = focusedId !== null && previous.includes(focusedId) ? focusedId : previous[Math.floor(offset / ROW_HEIGHT)];
-    const next = ids.indexOf(anchor);
-    const delta = next - previous.indexOf(anchor);
-    if (next >= 0 && delta !== 0) {
-      virtualizer.scrollToOffset(offset + delta * ROW_HEIGHT);
+    const anchor = focusedId !== null && previous.includes(focusedId) ? focusedId : previous.find((id) => (before.get(id) ?? 0) + ROW_HEIGHT > offset);
+    const from = anchor === undefined ? undefined : before.get(anchor);
+    const to = anchor === undefined ? undefined : rowOffsets.get(anchor);
+    if (from !== undefined && to !== undefined && to !== from) {
+      virtualizer.scrollToOffset(offset + to - from);
     }
-    // Runs only when the list changes, not when focus moves.
+    // Runs only when the layout changes, not when focus moves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ids]);
+  }, [rowOffsets]);
 
   // When the focused row leaves the view, focus goes to the row after it, or before it when it was last.
   function moveFocusOffRemovedRow(previous: string[]) {
@@ -300,31 +326,34 @@ export function ThreadList() {
       <div className={styles.grid} role="grid" aria-label={noun === 'item' ? 'Items' : 'Threads'} aria-multiselectable="true" aria-rowcount={items.length} style={listSize}>
         {virtualizer.getVirtualItems().map((virtualItem) => {
           const item = items[virtualItem.index];
+          const section = headers[virtualItem.index];
           return (
-            <ThreadRow
-              key={virtualItem.key}
-              item={item}
-              index={virtualItem.index}
-              offset={virtualItem.start}
-              showRepoName={showRepoName}
-              showCategory={showCategory}
-              open={item.key === openId}
-              tabbable={item.key === tabbableId}
-              selected={selection.has(item.key)}
-              onToggleSelect={handleToggleSelect}
-              registerRow={registerRow}
-              onKeyDown={handleKeyDown}
-              sliding={sliding}
-              entering={entering.has(item.key)}
-              unavailableReason={unavailableReason}
-              onAction={handleRowAction}
-              onOpen={(id) => useViewStore.getState().setOpenId(id)}
-              onFocusRow={(id) => {
-                if (useViewStore.getState().focusedId !== id) {
-                  useViewStore.getState().setFocusedId(id);
-                }
-              }}
-            />
+            <Fragment key={virtualItem.key}>
+              {section === null ? null : <SectionHeader section={section} offset={virtualItem.start} sliding={sliding} />}
+              <ThreadRow
+                item={item}
+                index={virtualItem.index}
+                offset={virtualItem.start + (section === null ? 0 : HEADER_HEIGHT)}
+                showRepoName={showRepoName}
+                showCategory={showCategory}
+                open={item.key === openId}
+                tabbable={item.key === tabbableId}
+                selected={selection.has(item.key)}
+                onToggleSelect={handleToggleSelect}
+                registerRow={registerRow}
+                onKeyDown={handleKeyDown}
+                sliding={sliding}
+                entering={entering.has(item.key)}
+                unavailableReason={unavailableReason}
+                onAction={handleRowAction}
+                onOpen={(id) => useViewStore.getState().setOpenId(id)}
+                onFocusRow={(id) => {
+                  if (useViewStore.getState().focusedId !== id) {
+                    useViewStore.getState().setFocusedId(id);
+                  }
+                }}
+              />
+            </Fragment>
           );
         })}
         {exiting
@@ -373,7 +402,7 @@ export function ThreadList() {
         unavailableReason={unavailableReason}
         noun={noun}
       />
-      <div ref={scrollerRef} className={styles.scroller}>
+      <div ref={scrollerRef} className={styles.scroller} data-testid="thread-list-scroller">
         {renderBody()}
       </div>
     </div>

@@ -112,7 +112,7 @@ function threadItems(threads: Thread[], matches: (thread: Thread) => boolean, un
 }
 
 /** An attention item is as new as its latest event, a thread item as its thread's last update. */
-function itemTime(item: ListItem): string {
+export function itemTime(item: ListItem): string {
   return item.attention?.latestEventAt ?? item.thread.updatedAt;
 }
 
