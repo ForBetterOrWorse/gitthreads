@@ -482,6 +482,74 @@ describe('ConversationTimeline', () => {
     });
   });
 
+  describe('label lines', () => {
+    const labeled = (label: string, id: string, overrides: Partial<Pick<ConversationEvent, 'actor' | 'createdAt'>> = {}) => event({ event: 'labeled', label }, { id, ...overrides });
+    const unlabeled = (label: string, id: string, overrides: Partial<Pick<ConversationEvent, 'actor' | 'createdAt'>> = {}) => event({ event: 'unlabeled', label }, { id, ...overrides });
+    const lineStarting = (start: string) => screen.getByText((_content, element) => element?.tagName === 'SPAN' && (element.textContent ?? '').startsWith(start));
+
+    it.each([
+      { name: 'two added labels', items: [labeled('bug', 'l1'), labeled('docs', 'l2')], line: 'hubot added bug docs labels' },
+      { name: 'three added labels', items: [labeled('bug', 'l1'), labeled('docs', 'l2'), labeled('lint', 'l3')], line: 'hubot added bug docs lint labels' },
+      { name: 'removed labels', items: [unlabeled('bug', 'l1'), unlabeled('docs', 'l2')], line: 'hubot removed bug docs labels' },
+      { name: 'added and removed labels', items: [unlabeled('stale', 'l1'), labeled('bug', 'l2'), labeled('docs', 'l3')], line: 'hubot added bug docs and removed stale labels' },
+    ])('should merge $name by one actor into one line', ({ items, line }) => {
+      render(<ConversationTimeline conversation={makeConversation({ items })} />);
+
+      expect(lineStarting(line)).toBeInTheDocument();
+      expect(screen.queryByText(/the .* label/)).not.toBeInTheDocument();
+    });
+
+    it('should leave a single label change worded as before', () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [labeled('bug', 'l1')] })} />);
+
+      expect(lineStarting('hubot added the bug label')).toBeInTheDocument();
+    });
+
+    it('should not merge label changes by different actors', () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [labeled('bug', 'l1'), labeled('docs', 'l2', { actor: 'mona' })] })} />);
+
+      expect(lineStarting('hubot added the bug label')).toBeInTheDocument();
+      expect(lineStarting('mona added the docs label')).toBeInTheDocument();
+    });
+
+    it('should not merge label changes more than a minute apart', () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [labeled('bug', 'l1'), labeled('docs', 'l2', { createdAt: '2026-06-02T12:01:30Z' })] })} />);
+
+      expect(lineStarting('hubot added the bug label')).toBeInTheDocument();
+      expect(lineStarting('hubot added the docs label')).toBeInTheDocument();
+    });
+
+    it('should show the divider before a merged line that starts at the first new label change', () => {
+      const items = [labeled('bug', 'l1', { createdAt: '2026-06-02T12:00:00Z' }), labeled('docs', 'l2', { createdAt: '2026-06-02T12:00:05Z' }), labeled('lint', 'l3', { createdAt: '2026-06-02T12:00:06Z' })];
+      render(<ConversationTimeline conversation={makeConversation({ items })} newSince="2026-06-02T12:00:03Z" />);
+
+      const dividers = screen.getAllByRole('separator', { name: 'New since you last read' });
+      expect(dividers).toHaveLength(1);
+      expect(dividers[0].compareDocumentPosition(lineStarting('hubot added docs lint labels')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(lineStarting('hubot added the bug label').compareDocumentPosition(dividers[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('should keep the label changes Load more reveals out of the line above them and focus the first revealed one', async () => {
+      const user = userEvent.setup();
+      const items = [labeled('bug', 'l1'), labeled('docs', 'l2'), labeled('lint', 'l3'), labeled('perf', 'l4')];
+      const events = [
+        { id: 'l1', createdAt: '2026-06-02T12:00:00Z' },
+        { id: 'l4', createdAt: '2026-06-02T12:00:00Z' },
+      ];
+      render(<ConversationTimeline conversation={makeConversation({ items })} events={events} />);
+
+      expect(screen.getByText('2 hidden items')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Load more' }));
+
+      expect(lineStarting('hubot added the bug label')).toBeInTheDocument();
+      expect(lineStarting('hubot added docs lint perf labels')).toBeInTheDocument();
+      // eslint-disable-next-line testing-library/no-node-access
+      const focused = document.activeElement;
+      expect(focused).toHaveAttribute('data-item-id', 'l2');
+      expect(focused).toContainElement(lineStarting('hubot added docs lint perf labels'));
+    });
+  });
+
   it('should open a clicked link in the browser without navigating', async () => {
     const openLink = vi.fn(() => undefined);
     installTauriMocks({ open_link: openLink });

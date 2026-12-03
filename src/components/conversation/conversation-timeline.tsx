@@ -61,7 +61,7 @@ import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
 import { openLink } from '../../ipc/commands';
 import { collapseToEvents, expandRuns, isEntry, type Segment, showAll } from './collapse-to-events';
-import { groupTimeline } from './group-timeline';
+import { groupTimeline, type LabelSegment } from './group-timeline';
 import { markMentions } from './mark-mentions';
 import { MinimizedComment } from './minimized-comment';
 import { showOpenFailure } from './open-on-github';
@@ -1023,6 +1023,28 @@ function EventLine({ event }: { event: ConversationEvent }) {
   );
 }
 
+/** One line for several label changes by one actor, worded as GitHub words it: the added labels, then the removed ones, then "labels". */
+function LabelsLine({ changes }: { changes: LabelSegment[] }) {
+  const [{ item: first }] = changes;
+  const added = changes.filter(({ item }) => item.event === 'labeled');
+  const removed = changes.filter(({ item }) => item.event === 'unlabeled');
+  const pills = (group: LabelSegment[]) =>
+    group.map(({ item }) => (
+      <Fragment key={item.id}>
+        {' '}
+        <Label>{item.label}</Label>
+      </Fragment>
+    ));
+  return (
+    <span className={styles.eventText}>
+      <span className={styles.identity}>{first.actor ?? GHOST.login}</span>
+      {added.length > 0 && <> added{pills(added)}</>}
+      {added.length > 0 && removed.length > 0 && ' and'}
+      {removed.length > 0 && <> removed{pills(removed)}</>} labels <RelativeTime date={new Date(first.createdAt)} />
+    </span>
+  );
+}
+
 /** GitHub's "added N commits" heading over a run of commits. A single commit has none. */
 function CommitsHeading({ author, count }: { author: string | null; count: number }) {
   return (
@@ -1092,7 +1114,7 @@ export function ConversationTimeline({ conversation, newSince = null, events }: 
   }
 
   const firstNewId = firstNewItemId(conversation.items, newSince);
-  const units = groupTimeline(segments, firstNewId);
+  const units = groupTimeline(segments, firstNewId, expanded);
 
   return (
     // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- delegates clicks that bubble from real links
@@ -1109,6 +1131,22 @@ export function ConversationTimeline({ conversation, newSince = null, events }: 
                 {unit.commits.map(({ item }) => (
                   <CommitRow key={item.id} commit={item} focusId={focusId} />
                 ))}
+              </Fragment>
+            );
+          }
+          if (unit.kind === 'labels') {
+            const [{ item: first }] = unit.changes;
+            return (
+              <Fragment key={first.id}>
+                {index > 0 && first.id === firstNewId && <NewDivider />}
+                <Timeline.Item {...focusProps(first.id, focusId)} className={styles.eventItem}>
+                  <Timeline.Badge>
+                    <TagIcon />
+                  </Timeline.Badge>
+                  <Timeline.Body>
+                    <LabelsLine changes={unit.changes} />
+                  </Timeline.Body>
+                </Timeline.Item>
               </Fragment>
             );
           }
