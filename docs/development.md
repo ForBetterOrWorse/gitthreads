@@ -80,11 +80,13 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 
 `.github/workflows/ci.yml` runs on every pull request and every push to `main`:
 
-| Job    | Runs on                                           | What it checks                                                                                                                                                                           |
-| ------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `web`  | Ubuntu                                            | `pnpm lint`, `pnpm typecheck`, `pnpm test`                                                                                                                                               |
-| `rust` | macOS, Windows, and Ubuntu 22.04, each on its own | `pnpm build:web`, then `pnpm test:rust`. On macOS it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding you did not regenerate and commit fails the run |
+| Job              | Runs on                                           | What it checks                                                                                                                                                                           |
+| ---------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lint-workflows` | Ubuntu                                            | `actionlint` and `zizmor` on the workflow files                                                                                                                                          |
+| `test-webview`   | Ubuntu                                            | `pnpm lint`, `pnpm typecheck`, `pnpm test`                                                                                                                                               |
+| `test-rust`      | macOS, Windows, and Ubuntu 22.04, each on its own | `pnpm build:web`, then `pnpm test:rust`. On macOS it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding you did not regenerate and commit fails the run |
 
+- **`test-rust` waits for `lint-workflows` and `test-webview`.** The three-OS matrix is the costly part, so it does not start when a cheap check has already failed. A new push cancels the run in progress.
 - **`pnpm build:web` comes first** because `tauri::generate_context!` embeds `dist/` at compile time, and a fresh checkout has none.
 - **Ubuntu 22.04** is the oldest Linux base the app supports. Building there keeps the Linux binary's glibc requirement low.
 - **Each OS compiles different code:** `objc2` on macOS, and a different credential store on each OS through `keyring`. A Rust change that passes locally on macOS can still fail on the other two.
