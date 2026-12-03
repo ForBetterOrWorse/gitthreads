@@ -116,7 +116,7 @@ Probed on a public repository (`cli/cli`). Each query cost `1` point (`rateLimit
 
 ### Timeline types: shown and excluded
 
-The conversation queries pass an explicit `itemTypes` list, so GitHub returns only the listed types. A type GitHub adds later is never requested, and a new member of a union the parser reads (`ReferencedSubject`, `IssueOrPullRequest`, `Closer`) has no fragment, so its row is dropped. A maintainer repeats the audit below when the GraphQL changelog check reports a change (`docs/development.md`, "GraphQL changelog watch").
+The conversation queries pass an explicit `itemTypes` list, so GitHub returns only the listed types. A type GitHub adds later is never requested, and a new member of a union the parser reads (`ReferencedSubject`, `IssueOrPullRequest`, `Closer`) has no fragment, so its row is dropped. A maintainer repeats the audit below when the GraphQL changelog check reports a change ([GraphQL changelog watch](development.md#graphql-changelog-watch)).
 
 The rule for every type: a type gets a row if GitHub's page draws it as its own row. A type is excluded if GitHub's page does not draw it, or if what it shows is already in the pane.
 

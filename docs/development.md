@@ -97,7 +97,7 @@ Releases are covered in `docs/releasing.md`.
 
 ### GraphQL changelog watch
 
-GitHub's GraphQL API has no version number. It changes continuously, and the dated entries in GitHub's GraphQL changelog are the only record of what changed. The conversation queries list their timeline types in an explicit `itemTypes` list, so a type GitHub adds later is never requested, and a new member of a union the parser reads has no fragment and its row is dropped. The watch catches both.
+GitHub changes its GraphQL schema in place and lists every change in a dated changelog. Its docs count an added enum value as a "dangerous" change, one that does not break existing queries, and announce a breaking change at least three months ahead, effective on the first day of a quarter (checked 2026-12-03). The conversation queries list their timeline types in an explicit `itemTypes` list, so a type GitHub adds later is never requested, and a new member of a union the parser reads has no fragment and its row is dropped. The watch catches both.
 
 `.github/workflows/graphql-changelog.yml` runs at 06:00 UTC on the 1st of each month, and on demand from the Actions tab (`workflow_dispatch`). It runs `node scripts/check-graphql-changelog.mjs` with no install, and it fails when the changelog touches a watched type. The failed-run notice is the alert. Run the same check locally with `pnpm check:graphql-changelog`.
 
@@ -109,9 +109,11 @@ The script fetches `https://raw.githubusercontent.com/github/docs/main/src/graph
 | `schemaNames`    | The two timeline item type enums, the two timeline unions, and the unions the parser reads (`ReferencedSubject`, `IssueOrPullRequest`, `Closer`). Matched in schema changes and upcoming changes.                         |
 | `upcomingNames`  | Every object and interface type that `PullRequestConversation.graphql` and `IssueConversation.graphql` select fields on. Matched in upcoming changes only, so a planned removal of a field the app reads is caught early. |
 
-`upcomingNames` is matched in upcoming changes only because GitHub adds fields to types such as `PullRequest` and `Issue` often, and an added field never affects the app. When a conversation query starts selecting fields on a new type, add the type to `upcomingNames`.
+`upcomingNames` is matched in upcoming changes only because GitHub adds fields to types such as `PullRequest` and `Issue` often (14 added fields in five 2026 entries, checked 2026-12-03), and an added field never affects the app. When a conversation query starts selecting fields on a new type, add the type to `upcomingNames`.
 
-A name matches only inside `<code>` markup, never in prose. The JSON writes some changes as `<code>Type</code>`, upcoming changes as `<code>Type.field</code>`, and some enum and union changes in a malformed shape with the type name after the closing tag (`Enum value 'ARCHIVED_EVENT<code>was added to enum</code>PullRequestTimelineItemsItemType'`). The script matches all three. `scripts/check-graphql-changelog.test.ts` covers each shape.
+A name matches only inside `<code>` markup, never in prose. The JSON writes some changes as `<code>Type</code>`, upcoming changes as `<code>Type.field</code>`, and some enum and union changes in a malformed shape with the type name after the closing tag (`Enum value 'ARCHIVED_EVENT<code>was added to enum</code>PullRequestTimelineItemsItemType'`). The JSON mixes the well-formed and malformed shapes, sometimes within one entry (checked 2026-12-03). The script matches all three, and `scripts/check-graphql-changelog.test.ts` covers each shape.
+
+GitHub disables scheduled workflows in a public repository after 60 days with no repository activity (checked 2026-12-03). If the monthly run stops appearing in the Actions tab, enable the workflow again there.
 
 | Result         | Output                                                                                    | Exit |
 | -------------- | ----------------------------------------------------------------------------------------- | ---- |
