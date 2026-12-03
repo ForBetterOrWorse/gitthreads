@@ -10,7 +10,7 @@ use crate::dto::{
     AutoMergeMethod, CloseReason, Closer, CommitTag, Conversation, ConversationAuthor,
     ConversationBranch, ConversationCommit, ConversationEntry, ConversationEvent, ConversationItem,
     ConversationKind, ConversationState, DuplicateSide, EntryKind, EventKind, EventTag,
-    LinkedCommit, LinkedSubject, LinkedSubjectKind, LockReason,
+    LinkedCommit, LinkedSubject, LinkedSubjectKind, LockReason, Minimized,
 };
 use crate::github::graphql::close_reason;
 
@@ -79,6 +79,9 @@ pub struct RawReviewComment {
     pub id: Option<String>,
     #[serde(rename = "bodyHTML")]
     pub body_html: Option<String>,
+    /// Set when a maintainer minimized the comment on GitHub.
+    pub is_minimized: Option<bool>,
+    pub minimized_reason: Option<String>,
     pub path: Option<String>,
     pub diff_hunk: Option<String>,
     /// The first comment of the thread this one answers. GitHub points every reply at the thread's first comment.
@@ -170,6 +173,9 @@ pub struct RawNode {
     pub id: Option<String>,
     #[serde(rename = "bodyHTML")]
     pub body_html: Option<String>,
+    /// Set when a maintainer minimized the comment on GitHub.
+    pub is_minimized: Option<bool>,
+    pub minimized_reason: Option<String>,
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
     pub actor: Option<RawActor>,
@@ -334,6 +340,9 @@ pub struct RawDiscussionNode {
     pub id: Option<String>,
     #[serde(rename = "bodyHTML")]
     pub body_html: Option<String>,
+    /// Set when a maintainer minimized the comment on GitHub.
+    pub is_minimized: Option<bool>,
+    pub minimized_reason: Option<String>,
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
     pub replies: Option<RawReplies>,
@@ -409,6 +418,13 @@ fn html_url(meta: &ThreadMeta, api_url: Option<String>) -> String {
         .unwrap_or_else(|| meta.html_url.clone())
 }
 
+/// GitHub's minimized flag and reason, as the entry carries them. `None` unless the flag is true.
+fn minimized(is_minimized: Option<bool>, reason: Option<String>) -> Option<Minimized> {
+    is_minimized
+        .unwrap_or(false)
+        .then_some(Minimized { reason })
+}
+
 fn entry(kind: EntryKind, id: String, body: Option<String>) -> ConversationEntry {
     ConversationEntry {
         kind,
@@ -421,6 +437,7 @@ fn entry(kind: EntryKind, id: String, body: Option<String>) -> ConversationEntry
         path: None,
         diff_hunk: None,
         previous_review_state: None,
+        minimized: None,
         truncated: false,
         children: Vec::new(),
     }
@@ -733,6 +750,7 @@ fn review_comments(review_id: &str, raw: RawReviewComments) -> (Vec<Conversation
         let item = ConversationEntry {
             author: author(comment.author),
             created_at: comment.created_at.unwrap_or_default(),
+            minimized: minimized(comment.is_minimized, comment.minimized_reason),
             // A reply under its starter leaves out the file and diff the starter already shows.
             path: comment.path.filter(|_| starter.is_none()),
             diff_hunk: comment.diff_hunk.filter(|_| starter.is_none()),
@@ -815,6 +833,7 @@ fn timeline_item(
         "IssueComment" => Some(ConversationItem::Entry(ConversationEntry {
             author: author(node.author),
             created_at,
+            minimized: minimized(node.is_minimized, node.minimized_reason),
             ..entry(EntryKind::Comment, id, node.body_html)
         })),
         "PullRequestReview" => {
@@ -826,6 +845,7 @@ fn timeline_item(
                 author: author(node.author),
                 created_at,
                 review_state: node.state,
+                minimized: minimized(node.is_minimized, node.minimized_reason),
                 previous_review_state: previous_review_states.get(&id).cloned(),
                 on_behalf_of: node
                     .on_behalf_of
@@ -1009,6 +1029,7 @@ fn comment_entries(
             ConversationItem::Entry(ConversationEntry {
                 author: author(node.author),
                 created_at: node.created_at.unwrap_or_default(),
+                minimized: minimized(node.is_minimized, node.minimized_reason),
                 truncated,
                 children,
                 ..entry(EntryKind::Comment, id, node.body_html)
@@ -2569,5 +2590,108 @@ mod tests {
             entry_of(&conversation.items[0]).created_at,
             "2026-11-13T09:00:00Z"
         );
+    }
+
+    /// The `isMinimized` and `minimizedReason` fields merged into a node, as GitHub returns them.
+    fn with_minimized(mut node: Value, flags: &Value) -> Value {
+        for (key, value) in flags.as_object().unwrap() {
+            node[key] = value.clone();
+        }
+        node
+    }
+
+    fn minimized_cases() -> Vec<(Value, Option<Minimized>)> {
+        vec![
+            (
+                json!({"isMinimized": true, "minimizedReason": "off-topic"}),
+                Some(Minimized {
+                    reason: Some("off-topic".to_owned()),
+                }),
+            ),
+            (
+                json!({"isMinimized": true, "minimizedReason": null}),
+                Some(Minimized { reason: None }),
+            ),
+            (json!({"isMinimized": false, "minimizedReason": null}), None),
+            // The flag decides, not the reason.
+            (
+                json!({"isMinimized": false, "minimizedReason": "spam"}),
+                None,
+            ),
+            (json!({}), None),
+        ]
+    }
+
+    #[test]
+    fn should_carry_the_minimized_reason_only_for_a_minimized_entry_of_every_kind() {
+        for (flags, expected) in minimized_cases() {
+            let issue_comment = with_minimized(comment_node("IC_1", "<p>hi</p>"), &flags);
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![issue_comment]));
+            assert_eq!(
+                entry_of(&conversation.items[1]).minimized,
+                expected,
+                "issue comment {flags}"
+            );
+
+            let review = with_minimized(
+                json!({
+                    "__typename": "PullRequestReview", "id": "PRR_1", "state": "COMMENTED",
+                    "bodyHTML": "<p>review</p>", "createdAt": "2026-11-15T11:00:00Z",
+                    "author": author_json("dave"),
+                    "comments": {"totalCount": 2, "nodes": [
+                        with_minimized(json!({
+                            "id": "RC_1", "bodyHTML": "<p>here</p>", "author": author_json("dave"),
+                            "path": "src/a.rs", "createdAt": "2026-11-15T11:00:00Z",
+                        }), &flags),
+                        json!({
+                            "id": "RC_2", "bodyHTML": "<p>plain</p>", "author": author_json("dave"),
+                            "path": "src/b.rs", "createdAt": "2026-11-15T11:00:00Z",
+                        }),
+                    ]},
+                }),
+                &flags,
+            );
+            let conversation =
+                normalize_pull_request(&meta(), pull_request(json!({}), vec![review]));
+            let review = entry_of(&conversation.items[1]);
+            assert_eq!(review.minimized, expected, "review {flags}");
+            assert_eq!(
+                entry_of(&review.children[0]).minimized,
+                expected,
+                "review comment {flags}"
+            );
+            // Each review comment follows its own flag, not its review's.
+            assert_eq!(entry_of(&review.children[1]).minimized, None);
+
+            let reply_node = with_minimized(reply("DR_1"), &flags);
+            let comment = with_minimized(
+                discussion_comment("DC_1", Some(1), vec![reply_node]),
+                &flags,
+            );
+            let conversation = normalize_discussion(&meta(), discussion(false, vec![comment]));
+            let comment = entry_of(&conversation.items[1]);
+            assert_eq!(comment.minimized, expected, "discussion comment {flags}");
+            assert_eq!(
+                entry_of(&comment.children[0]).minimized,
+                expected,
+                "reply {flags}"
+            );
+
+            let mut raw = commit(json!({"user": null}));
+            let node: RawDiscussionNode = serde_json::from_value(with_minimized(
+                json!({"id": "CC_1", "bodyHTML": "<p>nice</p>", "createdAt": "2026-11-15T10:00:00Z"}),
+                &flags,
+            ))
+            .unwrap();
+            raw.comments = Some(RawCommitComments {
+                nodes: Some(vec![Some(node)]),
+            });
+            let conversation = normalize_commit(&meta(), raw).unwrap();
+            assert_eq!(
+                entry_of(&conversation.items[1]).minimized,
+                expected,
+                "commit comment {flags}"
+            );
+        }
     }
 }

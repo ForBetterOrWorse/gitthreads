@@ -13,7 +13,22 @@ import { ConversationTimeline } from './conversation-timeline';
 const author = { login: 'octocat', avatarUrl: 'https://avatars.githubusercontent.com/u/1' };
 
 function entry(overrides: Partial<ConversationEntry> = {}): ConversationEntry {
-  return { type: 'comment', id: 'c1', author, createdAt: '2026-06-01T12:00:00Z', bodyHtml: '<p>Hello there</p>', reviewState: null, onBehalfOf: [], path: null, diffHunk: null, previousReviewState: null, truncated: false, children: [], ...overrides };
+  return {
+    type: 'comment',
+    id: 'c1',
+    author,
+    createdAt: '2026-06-01T12:00:00Z',
+    bodyHtml: '<p>Hello there</p>',
+    reviewState: null,
+    onBehalfOf: [],
+    path: null,
+    diffHunk: null,
+    previousReviewState: null,
+    minimized: null,
+    truncated: false,
+    children: [],
+    ...overrides,
+  };
 }
 
 function event(kind: EventKind = merged, overrides: Partial<Pick<ConversationEvent, 'id' | 'actor' | 'createdAt'>> = {}): ConversationEvent {
@@ -412,5 +427,89 @@ describe('ConversationTimeline', () => {
     await userEvent.click(screen.getByText('More on GitHub'));
 
     await vi.waitFor(() => expect(openLink).toHaveBeenCalledWith({ url: 'https://github.com/acme/frontend/pull/42' }));
+  });
+
+  describe('minimized entries', () => {
+    it('should show the minimized line instead of the body, and show the body when asked', async () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [entry({ bodyHtml: '<p>Spammy words</p>', minimized: { reason: 'off-topic' } })] })} />);
+
+      expect(screen.getByText('This comment was marked as off-topic.')).toBeInTheDocument();
+      expect(screen.queryByText('Spammy words')).not.toBeInTheDocument();
+      expect(screen.getByText('octocat')).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Show comment' }));
+
+      expect(screen.getByText('Spammy words')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Show comment' })).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Hide comment' }));
+
+      expect(screen.queryByText('Spammy words')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Show comment' })).toBeInTheDocument();
+    });
+
+    it('should toggle from the keyboard', async () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [entry({ bodyHtml: '<p>Hidden text</p>', minimized: { reason: null } })] })} />);
+
+      await userEvent.tab();
+      expect(screen.getByRole('button', { name: 'Show comment' })).toHaveFocus();
+      await userEvent.keyboard('{Enter}');
+      expect(screen.getByText('Hidden text')).toBeInTheDocument();
+      await userEvent.keyboard(' ');
+      expect(screen.queryByText('Hidden text')).not.toBeInTheDocument();
+    });
+
+    it('should use the generic line when GitHub gives no reason', () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [entry({ minimized: { reason: null } })] })} />);
+
+      expect(screen.getByText('This comment has been minimized.')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['abuse', 'This comment was marked as abuse.'],
+      ['off-topic', 'This comment was marked as off-topic.'],
+      ['outdated', 'This comment was marked as outdated.'],
+      ['resolved', 'This comment was marked as resolved.'],
+      ['duplicate', 'This comment was marked as duplicate.'],
+      ['spam', 'This comment was marked as spam.'],
+      ['low-quality', 'This comment was marked as low quality.'],
+      ['not-yet-invented', 'This comment was marked as not yet invented.'],
+    ])('should word the reason %s as "%s"', (reason, line) => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [entry({ minimized: { reason } })] })} />);
+
+      expect(screen.getByText(line)).toBeInTheDocument();
+    });
+
+    it('should leave a comment that is not minimized alone', () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [entry({ bodyHtml: '<p>Plain</p>' })] })} />);
+
+      expect(screen.getByText('Plain')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /comment/ })).not.toBeInTheDocument();
+    });
+
+    it('should collapse a minimized review while its review comment follows its own flag', async () => {
+      const child = entry({ id: 'rc1', bodyHtml: '<p>Inline note</p>', path: 'src/a.ts' });
+      const review = entry({ type: 'review', id: 'r1', bodyHtml: '<p>Review summary</p>', reviewState: 'COMMENTED', minimized: { reason: 'spam' }, children: [child] });
+      render(<ConversationTimeline conversation={makeConversation({ items: [review] })} />);
+
+      expect(screen.getByText('This comment was marked as spam.')).toBeInTheDocument();
+      expect(screen.queryByText('Review summary')).not.toBeInTheDocument();
+      expect(screen.getByText('Inline note')).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: 'Show comment' })).toHaveLength(1);
+
+      await userEvent.click(screen.getByRole('button', { name: 'Show comment' }));
+
+      expect(screen.getByText('Review summary')).toBeInTheDocument();
+    });
+
+    it('should collapse a minimized review comment without collapsing its review', () => {
+      const child = entry({ id: 'rc1', bodyHtml: '<p>Inline note</p>', path: 'src/a.ts', minimized: { reason: 'resolved' } });
+      const review = entry({ type: 'review', id: 'r1', bodyHtml: '<p>Review summary</p>', reviewState: 'COMMENTED', children: [child] });
+      render(<ConversationTimeline conversation={makeConversation({ items: [review] })} />);
+
+      expect(screen.getByText('Review summary')).toBeInTheDocument();
+      expect(screen.getByText('This comment was marked as resolved.')).toBeInTheDocument();
+      expect(screen.queryByText('Inline note')).not.toBeInTheDocument();
+    });
   });
 });

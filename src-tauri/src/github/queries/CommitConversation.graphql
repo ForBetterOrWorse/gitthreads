@@ -20,6 +20,8 @@ query CommitConversation($owner: String!, $name: String!, $oid: GitObjectID!) {
           nodes {
             id
             bodyHTML
+            isMinimized
+            minimizedReason
             createdAt
             author {
               login

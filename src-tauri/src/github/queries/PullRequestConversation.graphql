@@ -43,6 +43,8 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
           ... on IssueComment {
             id
             bodyHTML
+            isMinimized
+            minimizedReason
             createdAt
             author {
               login
@@ -53,6 +55,8 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             id
             state
             bodyHTML
+            isMinimized
+            minimizedReason
             createdAt
             author {
               login
@@ -68,6 +72,8 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
               nodes {
                 id
                 bodyHTML
+                isMinimized
+                minimizedReason
                 path
                 diffHunk
                 replyTo {

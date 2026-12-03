@@ -27,6 +27,8 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
           ... on IssueComment {
             id
             bodyHTML
+            isMinimized
+            minimizedReason
             createdAt
             author {
               login

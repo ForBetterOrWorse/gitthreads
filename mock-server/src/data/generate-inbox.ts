@@ -36,6 +36,8 @@ export interface MockComment {
   createdAt: string;
   body: string;
   bodyHtml: string;
+  /** Set when a maintainer minimized the comment. `reason` is GitHub's `minimizedReason` string, or `null` when GitHub gives none. Left out for a comment that is not minimized. */
+  minimized?: { reason: string | null };
 }
 
 export interface MockReviewComment extends MockComment {
@@ -1844,6 +1846,49 @@ function addDuplicatesAndDetails(r: Random, threads: MockThread[]) {
   }
 }
 
+/** Offsets the seed of the stream `addMinimizedComments` draws from, so it never repeats another stream. */
+const MINIMIZED_SEED_OFFSET = 86_028_121;
+/** GitHub's documented `minimizedReason` values, and `null` for a comment minimized with no reason. */
+const minimizedReasons: readonly (string | null)[] = ['off-topic', 'spam', 'abuse', 'outdated', 'resolved', 'duplicate', 'low-quality', null];
+
+/**
+ * Marks some comments and reviews as minimized, each with a reason or none.
+ * It draws from its own random stream, so every other part of the inbox stays the same for a seed.
+ */
+function addMinimizedComments(r: Random, threads: MockThread[]) {
+  const maybeMinimize = (comment: MockComment, probability: number) => {
+    if (r.chance(probability)) {
+      comment.minimized = { reason: r.pick(minimizedReasons) };
+    }
+  };
+  for (const { conversation } of threads) {
+    switch (conversation.kind) {
+      case 'issue':
+      case 'pullRequest':
+        for (const item of conversation.timeline) {
+          if (item.type === 'comment') {
+            maybeMinimize(item, 0.08);
+          } else if (item.type === 'review') {
+            maybeMinimize(item, 0.12);
+            item.comments.forEach((comment) => maybeMinimize(comment, 0.08));
+          }
+        }
+        break;
+      case 'discussion':
+        for (const comment of conversation.comments) {
+          maybeMinimize(comment, 0.08);
+          comment.replies.forEach((reply) => maybeMinimize(reply, 0.08));
+        }
+        break;
+      case 'commit':
+        conversation.comments.forEach((comment) => maybeMinimize(comment, 0.08));
+        break;
+      case 'release':
+        break;
+    }
+  }
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -1856,6 +1901,7 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   addReferences(createRandom(seed + REFERENCES_SEED_OFFSET), threads);
   addLifecycleEvents(createRandom(seed + LIFECYCLE_EVENTS_SEED_OFFSET), threads);
   addDuplicatesAndDetails(createRandom(seed + DUPLICATES_SEED_OFFSET), threads);
+  addMinimizedComments(createRandom(seed + MINIMIZED_SEED_OFFSET), threads);
 
   return {
     user: buildUser(login, userId),

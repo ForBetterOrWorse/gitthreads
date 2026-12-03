@@ -673,6 +673,24 @@ describe('conversation events', () => {
     expect(conversation.filter((node) => node.__typename === 'PullRequestReview').map((node) => node.onBehalfOf)).toContainEqual({ nodes: [{ id: 'T_mock-org/frontend', combinedSlug: 'mock-org/frontend' }] });
   });
 
+  it('should serve isMinimized and minimizedReason on every comment, review, and review comment of a pull request', async () => {
+    const state = createState();
+    const threads = state.accounts.mainuser.inbox.threads.filter((t) => t.conversation.kind === 'pullRequest');
+    const all = (await Promise.all(threads.map((thread) => conversationNodes(state, 'PullRequestConversation', thread)))).flat();
+    const reviews = all.filter((node) => node.__typename === 'PullRequestReview');
+    const authored = [...all.filter((node) => node.__typename === 'IssueComment'), ...reviews, ...reviews.flatMap((node) => (node.comments as { nodes: Record<string, unknown>[] }).nodes)];
+
+    for (const node of authored) {
+      expect(node).toMatchObject({ isMinimized: expect.any(Boolean) });
+      expect(node.minimizedReason === null || typeof node.minimizedReason === 'string').toBe(true);
+      // GitHub gives a reason only for a minimized comment.
+      expect(node.isMinimized || node.minimizedReason === null).toBe(true);
+    }
+    expect(authored.filter((node) => node.isMinimized && typeof node.minimizedReason === 'string').length).toBeGreaterThan(0);
+    expect(authored.filter((node) => node.isMinimized && node.minimizedReason === null).length).toBeGreaterThan(0);
+    expect(reviews.filter((node) => node.isMinimized).length).toBeGreaterThan(0);
+  });
+
   it('should serve review requests and assignments of a pull request with an actor, an id, and the reviewer or assignee', async () => {
     const state = createState();
     const threads = state.accounts.mainuser.inbox.threads.filter((t) => t.conversation.kind === 'pullRequest' && t.conversation.timeline.some((item) => item.type === 'review-requested' || item.type === 'assigned'));

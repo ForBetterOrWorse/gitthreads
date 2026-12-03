@@ -946,6 +946,15 @@ pub enum EventTag {
 }
 
 /// A post, comment, or review. `children` holds a review's comments (or a discussion comment's replies).
+/// How GitHub describes a minimized comment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct Minimized {
+    /// GitHub's `minimizedReason` string (for example `off-topic` or `low-quality`), kept as given so a reason GitHub adds later still shows. `None` when GitHub gives no reason.
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -966,6 +975,8 @@ pub struct ConversationEntry {
     pub diff_hunk: Option<String>,
     /// The state a dismissed review had before it was dismissed, as GitHub's `PullRequestReviewState` (for example `CHANGES_REQUESTED`). `None` for every entry that is not a dismissed review, and for a dismissed review whose dismissal event is not in the fetched timeline.
     pub previous_review_state: Option<String>,
+    /// Set when a maintainer minimized the comment or review on GitHub. `None` for an entry that is not minimized.
+    pub minimized: Option<Minimized>,
     /// True when GitHub held more nested items than the query fetched.
     pub truncated: bool,
     pub children: Vec<ConversationItem>,

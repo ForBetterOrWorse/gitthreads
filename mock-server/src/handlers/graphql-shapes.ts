@@ -71,11 +71,17 @@ const eventTypenames: Record<MockStateEvent['event'], string> = {
   reopened: 'ReopenedEvent',
 };
 
+/** GitHub's `isMinimized` and `minimizedReason` fields for a comment or review. */
+function minimizedFields(comment: MockComment) {
+  return { isMinimized: comment.minimized !== undefined, minimizedReason: comment.minimized?.reason ?? null };
+}
+
 function commentNode(comment: MockComment) {
   return {
     __typename: 'IssueComment',
     id: comment.id,
     bodyHTML: comment.bodyHtml,
+    ...minimizedFields(comment),
     createdAt: comment.createdAt,
     author: author(comment.author),
   };
@@ -87,6 +93,7 @@ function reviewNode(review: MockReview) {
     id: review.id,
     state: review.dismissed === true ? 'DISMISSED' : review.state,
     bodyHTML: review.bodyHtml,
+    ...minimizedFields(review),
     createdAt: review.createdAt,
     author: author(review.author),
     onBehalfOf: { nodes: (review.onBehalfOf ?? []).map((combinedSlug) => ({ id: `T_${combinedSlug}`, combinedSlug })) },
@@ -94,6 +101,7 @@ function reviewNode(review: MockReview) {
       nodes: review.comments.slice(0, NESTED_PAGE_SIZE).map((comment) => ({
         id: comment.id,
         bodyHTML: comment.bodyHtml,
+        ...minimizedFields(comment),
         author: author(comment.author),
         path: comment.path,
         diffHunk: comment.diffHunk,
@@ -381,12 +389,14 @@ function discussionCommentNode(comment: MockDiscussionComment) {
   return {
     id: comment.id,
     bodyHTML: comment.bodyHtml,
+    ...minimizedFields(comment),
     createdAt: comment.createdAt,
     author: author(comment.author),
     replies: {
       nodes: comment.replies.slice(0, NESTED_PAGE_SIZE).map((reply) => ({
         id: reply.id,
         bodyHTML: reply.bodyHtml,
+        ...minimizedFields(reply),
         createdAt: reply.createdAt,
         author: author(reply.author),
       })),
@@ -422,6 +432,7 @@ export function commitShape(commit: MockCommitConversation) {
     comments: {
       nodes: commit.comments.slice(0, PAGE_SIZE).map((comment) => ({
         bodyHTML: comment.bodyHtml,
+        ...minimizedFields(comment),
         author: author(comment.author),
         createdAt: comment.createdAt,
       })),

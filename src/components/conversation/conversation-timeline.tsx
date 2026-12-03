@@ -49,6 +49,7 @@ import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
 import { openLink } from '../../ipc/commands';
 import { collapseToEvents, expandRuns, isEntry, type Segment, showAll } from './collapse-to-events';
 import { markMentions } from './mark-mentions';
+import { MinimizedComment } from './minimized-comment';
 import { showOpenFailure } from './open-on-github';
 import { Link } from '../link';
 import { type DiffLine, parseDiffHunk } from './diff-hunk';
@@ -588,7 +589,7 @@ function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, revi
           )}
           {previousState !== undefined && <span>{previousState}</span>}
         </Stack>
-        {entry.bodyHtml.trim() !== '' && <CommentBody html={entry.bodyHtml} login={login} />}
+        <MinimizedComment minimized={entry.minimized}>{entry.bodyHtml.trim() !== '' && <CommentBody html={entry.bodyHtml} login={login} />}</MinimizedComment>
         {!isReview && childSegments.length > 0 && (
           <ul className={styles.children} aria-label="Replies">
             {childSegments.map((segment) => (
@@ -689,7 +690,9 @@ function ThreadComment({ entry, focusId = null, isFirstNew = false }: { entry: C
       <div className={styles.threadHeader}>
         <span className={styles.identity}>{author.login}</span> <RelativeTime date={new Date(entry.createdAt)} />
       </div>
-      {entry.bodyHtml.trim() !== '' && <CommentBody html={entry.bodyHtml} login={login} inThread />}
+      <MinimizedComment minimized={entry.minimized} inThread>
+        {entry.bodyHtml.trim() !== '' && <CommentBody html={entry.bodyHtml} login={login} inThread />}
+      </MinimizedComment>
     </li>
   );
 }
@@ -716,7 +719,7 @@ function ReviewActivity({ entry, childSegments, htmlUrl, firstNewId, expansion, 
             <RelativeTime date={new Date(entry.createdAt)} />
           </span>
         </div>
-        {entry.bodyHtml.trim() !== '' && (
+        {(entry.bodyHtml.trim() !== '' || entry.minimized !== null) && (
           <div className={styles.reviewCard}>
             <CommentBox entry={entry} childSegments={[]} htmlUrl={htmlUrl} firstNewId={firstNewId} expansion={expansion} reviewCommentHeader headerAvatar />
           </div>

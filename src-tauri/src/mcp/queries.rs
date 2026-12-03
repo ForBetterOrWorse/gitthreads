@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::db::{self, ReadOnlyOpenError, account, conversations, threads};
 use crate::dto::{
     AttentionCategory, Conversation, ConversationItem, ConversationKind, ConversationState,
-    EntryKind, EventKind, Thread,
+    EntryKind, EventKind, Minimized, Thread,
 };
 use crate::links;
 use crate::storage::{AccountPaths, active_account};
@@ -153,6 +153,8 @@ pub struct AgentEntry {
     pub text: String,
     pub review_state: Option<String>,
     pub on_behalf_of: Vec<String>,
+    /// Set when a maintainer minimized the comment on GitHub, so `text` is a body GitHub collapses. `None` when the entry is not minimized.
+    pub minimized: Option<Minimized>,
     pub children: Vec<AgentConversationItem>,
 }
 
@@ -373,6 +375,7 @@ fn agent_item(item: ConversationItem) -> AgentConversationItem {
             text: html_to_text(&entry.body_html),
             review_state: entry.review_state,
             on_behalf_of: entry.on_behalf_of,
+            minimized: entry.minimized,
             children: entry.children.into_iter().map(agent_item).collect(),
         }),
         ConversationItem::Event(event) => AgentConversationItem::Event(AgentEvent {
@@ -771,6 +774,7 @@ mod tests {
             path: None,
             diff_hunk: None,
             previous_review_state: None,
+            minimized: None,
             truncated: false,
             children,
         })
@@ -869,6 +873,28 @@ mod tests {
         assert_eq!(value["items"][2]["subject"], "acme/core-team");
         assert_eq!(value["kind"], "issue");
         assert_eq!(value["state"], "open");
+    }
+
+    #[test]
+    fn should_tell_an_agent_that_a_comment_was_minimized_and_why() {
+        let minimized = |reason: Option<&str>| {
+            let ConversationItem::Entry(mut item) = entry(EntryKind::Comment, "<p>x</p>", vec![])
+            else {
+                unreachable!()
+            };
+            item.minimized = Some(Minimized {
+                reason: reason.map(str::to_owned),
+            });
+            serde_json::to_value(agent_item(ConversationItem::Entry(item))).unwrap()
+        };
+        assert_eq!(minimized(Some("spam"))["minimized"]["reason"], "spam");
+        let no_reason = minimized(None);
+        assert!(no_reason["minimized"].is_object());
+        assert!(no_reason["minimized"]["reason"].is_null());
+        let visible =
+            serde_json::to_value(agent_item(entry(EntryKind::Comment, "<p>x</p>", vec![])))
+                .unwrap();
+        assert!(visible["minimized"].is_null());
     }
 
     #[test]
