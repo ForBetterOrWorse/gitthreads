@@ -114,6 +114,7 @@ Mock mode keeps its sign-ins in files in the data folder, so it needs no credent
 | `active-account-mock`                                    | The user id of the signed-in account in mock mode                                                                                                      |
 | `mock-token-<id>`                                        | The mock-mode sign-in of the account with GitHub user id `<id>`. A real sign-in lives in the system credential store, as the item `github-token-<id>`. |
 | `.window-state.json`                                     | The window's size and position                                                                                                                         |
+| `.window-state-mock.json`                                | The same in mock mode                                                                                                                                  |
 | `webview/<uuid>/`                                        | Linux and Windows only: one webview data folder per account and one for the sign-in screen, real and mock alike (see below)                            |
 
 On Windows, the `webview` folder is in local app data instead, `%LOCALAPPDATA%\com.forbetterorworse.gitthreads\webview\`, where WebView2 keeps browser data by default. On Linux both folders are the same.
@@ -171,6 +172,8 @@ The mock server has three accounts, each with its own user id, avatar, and inbox
 - `emptyuser` starts with no notifications, like an account that just signed up. Use it to see the empty states. Ticks that name no account skip it, so it stays empty until a tick names it, and a reset empties it again.
 
 The accounts share the organization and team names (`mock-org/frontend` and others), and nothing else. Mutations, ticks, and tokens act on one account.
+
+A mock-mode app runs next to an installed GitThreads, so the two can be compared side by side. Every other launch of the app, a debug build without `GITTHREADS_MOCK=1` included, shows the window that is already open instead of starting a second copy, because they share one data folder.
 
 In mock mode, both sign-in methods work with no real account. The token step accepts the mock tokens listed under "Mock tokens". "Sign in with GitHub" waits on the code screen until you approve it with `pnpm mock:tick device-flow approve <account>` (see "Device sign-in (OAuth)"), so you choose the account at that moment.
 

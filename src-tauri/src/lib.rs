@@ -38,8 +38,10 @@ use github::GitHubClient;
 use state::AppState;
 use sync::poller::stored_status;
 
-fn build_state(app: &tauri::AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
-    let config = Config::from_env();
+fn build_state(
+    app: &tauri::AppHandle,
+    config: Config,
+) -> Result<AppState, Box<dyn std::error::Error>> {
     let data_dir = app.path().app_data_dir()?;
     ensure_data_dir(&data_dir)?;
     let credentials: Arc<dyn CredentialStore> = if config.mock_mode {
@@ -129,13 +131,22 @@ fn finish_pending_erases(app: &tauri::AppHandle, state: &AppState) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let config = Config::from_env();
     let builder = tauri::Builder::default();
+    // The single-instance lock is keyed on the bundle identifier, which a release build and a
+    // debug build share. Mock mode keeps its own accounts, sign-ins, webview stores, and window
+    // state, so it skips the lock and runs next to an installed copy of the app.
     #[cfg(desktop)]
-    let builder = builder
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let builder = if config.mock_mode {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             window::show_main(app);
         }))
-        .plugin(window::window_state_plugin())
+    };
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(window::window_state_plugin(config.mock_mode))
         .plugin(tauri_plugin_updater::Builder::new().build());
     let builder = builder.plugin(window::navigation_guard_plugin());
     builder
@@ -145,7 +156,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
         .setup(|app| {
-            let state = build_state(app.handle())?;
+            let state = build_state(app.handle(), config)?;
             let (signed_in, store) = {
                 let session = state
                     .session

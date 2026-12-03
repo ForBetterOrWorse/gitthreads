@@ -33,9 +33,16 @@ static LAST_FOCUS_CHECK: Mutex<Option<Instant>> = Mutex::new(None);
 /// only at `CloseRequested`, and a close in full screen then leaves full screen, so the saved value
 /// would reopen the next launch in a full screen the user had left.
 #[cfg(desktop)]
-pub fn window_state_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+pub fn window_state_plugin<R: tauri::Runtime>(mock_mode: bool) -> tauri::plugin::TauriPlugin<R> {
     use tauri_plugin_window_state::StateFlags;
-    tauri_plugin_window_state::Builder::default()
+    let builder = tauri_plugin_window_state::Builder::default();
+    // A mock-mode app can run next to the installed app, so it saves its window elsewhere.
+    let builder = if mock_mode {
+        builder.with_filename(".window-state-mock.json")
+    } else {
+        builder
+    };
+    builder
         .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE & !StateFlags::FULLSCREEN)
         .build()
 }
