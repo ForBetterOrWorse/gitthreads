@@ -171,11 +171,11 @@ function EventBadge({ kind, event }: { kind: ConversationKind; event: Conversati
   return <Timeline.Badge>{EVENT_ICONS[event.event]}</Timeline.Badge>;
 }
 
-/** One commit pushed to a pull request: its author's avatar, its headline, and its short hash, the last two linking to the commit. */
+/** One commit pushed to a pull request: its author (the account's avatar, else the name in the commit's author line), its headline, and its short hash, the last two linking to the commit. */
 function CommitLine({ commit }: { commit: ConversationCommit }) {
   return (
     <span className={styles.commitLine}>
-      {commit.author !== null && <Avatar src={commit.author.avatarUrl} size={20} alt={commit.author.login} />}
+      {commit.author !== null ? <Avatar src={commit.author.avatarUrl} size={20} alt={commit.author.login} /> : commit.authorName !== null && <span className={styles.identity}>{commit.authorName}</span>}
       <Link href={commit.url} underline className={styles.commitHeadline}>
         {commit.headline}
       </Link>

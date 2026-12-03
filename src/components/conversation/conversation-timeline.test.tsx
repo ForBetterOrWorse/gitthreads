@@ -116,6 +116,12 @@ describe('ConversationTimeline', () => {
     expect(screen.getByRole('link', { name: '1a2b3c4' })).toHaveAttribute('href', item.url);
   });
 
+  it('should name a commit author that has no GitHub account by the name in the commit author line', () => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [commit({ author: null, authorName: 'Mona Lisa' })] })} />);
+
+    expect(screen.getByText('Mona Lisa')).toBeInTheDocument();
+  });
+
   it.each([
     { name: 'in this repository', linked: linkedIssue, label: 'Tests flake #7' },
     { name: 'in another repository', linked: { ...linkedIssue, repository: 'acme/backend', url: 'https://github.com/acme/backend/issues/7' }, label: 'Tests flake acme/backend#7' },
