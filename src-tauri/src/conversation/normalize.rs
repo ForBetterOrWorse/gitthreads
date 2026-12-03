@@ -20,7 +20,7 @@ const GITHUB_PREFIX: &str = "https://github.com/";
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 4;
+pub const CONVERSATION_FORMAT: i64 = 5;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -269,6 +269,8 @@ pub struct RawNode {
     /// Kept as GitHub's string so a state added later does not fail the parse.
     pub previous_review_state: Option<String>,
     pub review: Option<RawDismissedReview>,
+    /// The commit that made a dismissed review stale. Only a `ReviewDismissedEvent` requests it.
+    pub pull_request_commit: Option<RawPullRequestCommit>,
 }
 
 /// A deployment or deployment status. `environment` is `None` when GitHub names none.
@@ -317,8 +319,14 @@ pub struct RawLabel {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct RawPullRequestCommit {
+    pub commit: RawTimelineCommit,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct RawDismissedReview {
     pub id: Option<String>,
+    pub url: Option<String>,
     pub author: Option<RawActor>,
 }
 
@@ -738,17 +746,29 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
             previous_ref: node.previous_ref_name.take()?,
             current_ref: node.current_ref_name.take()?,
         },
-        "ReviewDismissedEvent" => EventKind::ReviewDismissed {
-            review_author: node
-                .review
-                .take()
-                .and_then(|review| review.author)
-                .map(|author| author.login),
-            message: node
-                .dismissal_message
-                .take()
-                .filter(|text| !text.is_empty()),
-        },
+        "ReviewDismissedEvent" => {
+            let review = node.review.take();
+            EventKind::ReviewDismissed {
+                review_url: review
+                    .as_ref()
+                    .and_then(|review| github_url(review.url.clone())),
+                review_author: review
+                    .and_then(|review| review.author)
+                    .map(|author| author.login),
+                stale_commit: node.pull_request_commit.take().and_then(|raw| {
+                    Some(LinkedCommit {
+                        repository: None,
+                        abbreviated_oid: raw.commit.abbreviated_oid,
+                        headline: raw.commit.message_headline,
+                        url: github_url(raw.commit.url)?,
+                    })
+                }),
+                message: node
+                    .dismissal_message
+                    .take()
+                    .filter(|text| !text.is_empty()),
+            }
+        }
         "HeadRefForcePushedEvent" => {
             let (ref_name, before_oid, after_oid) = force_push(node);
             EventKind::HeadRefForcePushed {
@@ -1851,7 +1871,27 @@ mod tests {
                 json!({"dismissalMessage": "Stale", "review": {"author": {"login": "alice"}}}),
                 EventKind::ReviewDismissed {
                     review_author: Some("alice".into()),
+                    review_url: None,
+                    stale_commit: None,
                     message: Some("Stale".into()),
+                },
+            ),
+            (
+                "ReviewDismissedEvent",
+                json!({
+                    "review": {"url": "https://github.com/o/r/pull/1#pullrequestreview-5", "author": {"login": "alice"}},
+                    "pullRequestCommit": {"commit": {"abbreviatedOid": "238bd78", "messageHeadline": "Fix it", "url": "https://github.com/o/r/commit/238bd78"}}
+                }),
+                EventKind::ReviewDismissed {
+                    review_author: Some("alice".into()),
+                    review_url: Some("https://github.com/o/r/pull/1#pullrequestreview-5".into()),
+                    stale_commit: Some(LinkedCommit {
+                        repository: None,
+                        abbreviated_oid: "238bd78".into(),
+                        headline: "Fix it".into(),
+                        url: "https://github.com/o/r/commit/238bd78".into(),
+                    }),
+                    message: None,
                 },
             ),
             (
@@ -1859,6 +1899,8 @@ mod tests {
                 json!({"dismissalMessage": "", "review": null}),
                 EventKind::ReviewDismissed {
                     review_author: None,
+                    review_url: None,
+                    stale_commit: None,
                     message: None,
                 },
             ),
@@ -1867,6 +1909,8 @@ mod tests {
                 json!({"previousReviewState": "CHANGES_REQUESTED", "review": {"id": "PRR_9", "author": {"login": "alice"}}}),
                 EventKind::ReviewDismissed {
                     review_author: Some("alice".into()),
+                    review_url: None,
+                    stale_commit: None,
                     message: None,
                 },
             ),

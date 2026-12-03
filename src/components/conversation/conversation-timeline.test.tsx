@@ -239,12 +239,21 @@ describe('ConversationTimeline', () => {
     ['hubot changed the base branch from main to next', { event: 'baseRefChanged', previousRef: 'main', currentRef: 'next' }],
     ['hubot unassigned octocat', { event: 'unassigned', subject: 'octocat' }],
     ['hubot removed the request for review from acme/mobile', { event: 'reviewRequestRemoved', subject: 'acme/mobile' }],
-    ["hubot dismissed octocat's review: Stale", { event: 'reviewDismissed', reviewAuthor: 'octocat', message: 'Stale' }],
-    ['hubot dismissed a review', { event: 'reviewDismissed', reviewAuthor: null, message: null }],
+    ["hubot dismissed octocat's review: Stale", { event: 'reviewDismissed', reviewAuthor: 'octocat', reviewUrl: null, staleCommit: null, message: 'Stale' }],
+    ['hubot dismissed a review', { event: 'reviewDismissed', reviewAuthor: null, reviewUrl: null, staleCommit: null, message: null }],
   ])('should render an event on one line as "%s"', (text, kind) => {
     render(<ConversationTimeline conversation={makeConversation({ items: [event(kind)] })} />);
 
     expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true)).toBeInTheDocument();
+  });
+
+  it('should link a stale review and the commit that made it stale', () => {
+    const reviewUrl = 'https://github.com/acme/frontend/pull/1#pullrequestreview-5';
+    render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: 'reviewDismissed', reviewAuthor: 'octocat', reviewUrl, staleCommit: linkedCommit, message: null })] })} />);
+
+    expect(screen.getByRole('link', { name: 'stale review' })).toHaveAttribute('href', reviewUrl);
+    expect(screen.getByRole('link', { name: '1a2b3c4' })).toHaveAttribute('href', linkedCommit.url);
+    expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith("hubot dismissed octocat's stale review via 1a2b3c4") === true)).toBeInTheDocument();
   });
 
   it.each([

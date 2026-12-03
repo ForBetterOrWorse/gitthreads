@@ -212,6 +212,9 @@ export interface MockDismissal {
   /** The state the review had before it was dismissed. */
   previousReviewState: MockReviewState;
   reviewAuthor: string;
+  reviewUrl: string;
+  /** The commit whose push made the review stale. */
+  staleCommit: { abbreviatedOid: string; headline: string; htmlUrl: string } | null;
   message: string | null;
   createdAt: string;
 }
@@ -1740,7 +1743,24 @@ function addConversationEvents(r: Random, threads: MockThread[]) {
         after.set(index, { type: 'review-request-removed', id: id('RR'), actor: item.actor, reviewer: item.reviewer, createdAt });
       } else if (item.type === 'review' && item.state === 'CHANGES_REQUESTED' && r.chance(0.5) && item.author !== null) {
         item.dismissed = true;
-        after.set(index, { type: 'review-dismissed', id: id('RD'), actor, reviewId: item.id, previousReviewState: item.state, reviewAuthor: item.author.login, message: r.chance(0.5) ? 'The requested changes were made.' : null, createdAt });
+        // Half the dismissals carry a reason. The rest are a push that made the review stale. This draws the same random numbers as before, so the rest of the inbox does not change.
+        const hasReason = r.chance(0.5);
+        const oid = Array.from(item.id, (char) => char.charCodeAt(0).toString(16))
+          .join('')
+          .slice(-7);
+        const staleCommit = hasReason ? null : { abbreviatedOid: oid, headline: referenceCommitHeadlines[index % referenceCommitHeadlines.length], htmlUrl: `${conversation.htmlUrl}/commit/${oid}` };
+        after.set(index, {
+          type: 'review-dismissed',
+          id: id('RD'),
+          actor,
+          reviewId: item.id,
+          previousReviewState: item.state,
+          reviewAuthor: item.author.login,
+          reviewUrl: `${conversation.htmlUrl}#pullrequestreview-${item.id}`,
+          staleCommit,
+          message: hasReason ? 'The requested changes were made.' : null,
+          createdAt,
+        });
       }
     });
     if (timeline.length > 1 && r.chance(0.15)) {

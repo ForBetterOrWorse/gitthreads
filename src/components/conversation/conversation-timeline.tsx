@@ -653,20 +653,29 @@ function eventVerb(event: ConversationEvent): ReactNode {
           removed the request for review from <span className={styles.identity}>{event.subject ?? GHOST.login}</span>
         </>
       );
-    case 'reviewDismissed':
+    case 'reviewDismissed': {
+      // GitHub calls a review a push made stale "stale review" and names the commit; a manual dismissal is just "review".
+      const noun = event.staleCommit === null ? 'review' : 'stale review';
       return (
         <>
           dismissed{' '}
           {event.reviewAuthor === null ? (
-            'a review'
+            <>a {event.reviewUrl === null ? noun : <Link href={event.reviewUrl}>{noun}</Link>}</>
           ) : (
             <>
-              <span className={styles.identity}>{event.reviewAuthor}</span>&apos;s review
+              <span className={styles.identity}>{event.reviewAuthor}</span>&apos;s {event.reviewUrl === null ? noun : <Link href={event.reviewUrl}>{noun}</Link>}
+            </>
+          )}
+          {event.staleCommit !== null && (
+            <>
+              {' '}
+              via <CommitLink commit={event.staleCommit} />
             </>
           )}
           {event.message !== null && `: ${event.message}`}
         </>
       );
+    }
   }
 }
 

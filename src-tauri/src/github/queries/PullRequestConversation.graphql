@@ -407,8 +407,16 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             }
             dismissalMessage
             previousReviewState
+            pullRequestCommit {
+              commit {
+                abbreviatedOid
+                messageHeadline
+                url
+              }
+            }
             review {
               id
+              url
               author {
                 login
               }

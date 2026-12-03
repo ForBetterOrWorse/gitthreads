@@ -230,7 +230,16 @@ function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversati
     case 'review-request-removed':
       return { __typename: 'ReviewRequestRemovedEvent', id: item.id, createdAt: item.createdAt, actor, requestedReviewer: conversationReviewerNode(item.reviewer) };
     case 'review-dismissed':
-      return { __typename: 'ReviewDismissedEvent', id: item.id, createdAt: item.createdAt, actor, dismissalMessage: item.message, previousReviewState: item.previousReviewState, review: { id: item.reviewId, author: { login: item.reviewAuthor } } };
+      return {
+        __typename: 'ReviewDismissedEvent',
+        id: item.id,
+        createdAt: item.createdAt,
+        actor,
+        dismissalMessage: item.message,
+        previousReviewState: item.previousReviewState,
+        pullRequestCommit: item.staleCommit === null ? null : { commit: { abbreviatedOid: item.staleCommit.abbreviatedOid, messageHeadline: item.staleCommit.headline, url: item.staleCommit.htmlUrl } },
+        review: { id: item.reviewId, url: item.reviewUrl, author: { login: item.reviewAuthor } },
+      };
     case 'cross-referenced':
       return { __typename: 'CrossReferencedEvent', id: item.id, createdAt: item.createdAt, actor, isCrossRepository: item.isCrossRepository, willCloseTarget: item.willCloseTarget, source: linkedNode(item.source) };
     case 'referenced':

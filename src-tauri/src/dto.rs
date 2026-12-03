@@ -1110,9 +1110,11 @@ pub enum EventKind {
     ReviewRequestRemoved {
         subject: Option<String>,
     },
-    /// `review_author` is the login of the dismissed review's author, and `message` the reason given.
+    /// `review_author` is the login of the dismissed review's author, `review_url` links to that review, and `message` is the reason given. `stale_commit` is the commit whose push made the review stale; GitHub words that dismissal "stale review via <hash>".
     ReviewDismissed {
         review_author: Option<String>,
+        review_url: Option<String>,
+        stale_commit: Option<LinkedCommit>,
         message: Option<String>,
     },
 }
