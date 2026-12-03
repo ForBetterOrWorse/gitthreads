@@ -229,7 +229,7 @@
   font-size: var(--text-body-size-medium);
 }
 
-/* An open minimized comment sits under its row with no header bar: the avatar and name head the comment, and the body lines up under the name, as on github.com. */
+/* An open minimized comment sits under its row with no header bar: the avatar and name head the comment and the body starts at the box's left edge. */
 .box [data-minimized-open] .boxHeader {
   min-block-size: 0;
   background-color: transparent;
@@ -238,8 +238,7 @@
 }
 
 .box > [data-minimized-open] + .markdown {
-  padding-block: var(--base-size-4) var(--base-size-16);
-  padding-inline: calc(var(--base-size-16) + var(--base-size-24) + var(--base-size-8)) var(--base-size-16);
+  padding-block: var(--base-size-16);
 }
 
 .threadHeaderAvatar {
@@ -565,10 +564,6 @@
 
   .headerAvatar {
     display: none;
-  }
-
-  [data-minimized-open] .headerAvatar {
-    display: inline-block;
   }
 
   [data-minimized-open] .threadHeaderAvatar {
