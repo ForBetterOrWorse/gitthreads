@@ -215,6 +215,12 @@ pub struct RawNode {
     pub enabler: Option<RawActor>,
     pub disabler: Option<RawActor>,
     pub reason: Option<String>,
+    /// The user who queued a pull request of an `AddedToMergeQueueEvent`.
+    pub enqueuer: Option<RawActor>,
+    pub stack_number: Option<i64>,
+    pub base_ref_name: Option<String>,
+    pub old_base: Option<String>,
+    pub new_base: Option<String>,
     pub from_repository: Option<RawRepositoryName>,
     /// `None` when the viewer cannot see the project, or it was deleted.
     pub project: Option<RawProject>,
@@ -707,16 +713,42 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
                 .take()
                 .filter(|text| !text.is_empty()),
         },
-        "HeadRefForcePushedEvent" => EventKind::HeadRefForcePushed {
-            ref_name: node.head_ref.take().map(|branch| branch.name),
-            before_oid: node
-                .before_commit
-                .take()
-                .map(|commit| commit.abbreviated_oid),
-            after_oid: node
-                .after_commit
-                .take()
-                .map(|commit| commit.abbreviated_oid),
+        "HeadRefForcePushedEvent" => {
+            let (ref_name, before_oid, after_oid) = force_push(node);
+            EventKind::HeadRefForcePushed {
+                ref_name,
+                before_oid,
+                after_oid,
+            }
+        }
+        "BaseRefForcePushedEvent" => {
+            let (ref_name, before_oid, after_oid) = force_push(node);
+            EventKind::BaseRefForcePushed {
+                ref_name,
+                before_oid,
+                after_oid,
+            }
+        }
+        "AddedToMergeQueueEvent" => EventKind::AddedToMergeQueue,
+        "RemovedFromMergeQueueEvent" => EventKind::RemovedFromMergeQueue {
+            reason: node.reason.take().filter(|text| !text.is_empty()),
+        },
+        "AddedToStackEvent" => EventKind::AddedToStack {
+            stack_number: node.stack_number.take(),
+        },
+        "RemovedFromStackEvent" => EventKind::RemovedFromStack {
+            stack_number: node.stack_number.take(),
+        },
+        "BaseRefDeletedEvent" => EventKind::BaseRefDeleted {
+            ref_name: node.base_ref_name.take(),
+        },
+        "AutomaticBaseChangeSucceededEvent" => EventKind::AutomaticBaseChangeSucceeded {
+            old_base: node.old_base.take()?,
+            new_base: node.new_base.take()?,
+        },
+        "AutomaticBaseChangeFailedEvent" => EventKind::AutomaticBaseChangeFailed {
+            old_base: node.old_base.take()?,
+            new_base: node.new_base.take()?,
         },
         "ReadyForReviewEvent" => EventKind::ReadyForReview,
         "ConvertToDraftEvent" => EventKind::ConvertToDraft,
@@ -926,6 +958,19 @@ fn commit_item(meta: &ThreadMeta, id: String, commit: RawTimelineCommit) -> Conv
     })
 }
 
+/// The branch name and abbreviated commits of a head or base branch force push.
+fn force_push(node: &mut RawNode) -> (Option<String>, Option<String>, Option<String>) {
+    (
+        node.head_ref.take().map(|branch| branch.name),
+        node.before_commit
+            .take()
+            .map(|commit| commit.abbreviated_oid),
+        node.after_commit
+            .take()
+            .map(|commit| commit.abbreviated_oid),
+    )
+}
+
 fn timeline_item(
     meta: &ThreadMeta,
     timeline: &TimelineOf,
@@ -941,6 +986,7 @@ fn timeline_item(
             actor: node
                 .enabler
                 .or(node.disabler)
+                .or(node.enqueuer)
                 .or(node.actor)
                 .map(|actor| actor.login),
             created_at: node.created_at.unwrap_or_default(),
@@ -2067,6 +2113,62 @@ mod tests {
                 },
             ),
             (
+                "AddedToMergeQueueEvent",
+                json!({"enqueuer": {"login": "alice"}}),
+                EventKind::AddedToMergeQueue,
+            ),
+            (
+                "RemovedFromMergeQueueEvent",
+                json!({"reason": "failed status checks"}),
+                EventKind::RemovedFromMergeQueue {
+                    reason: Some("failed status checks".into()),
+                },
+            ),
+            (
+                "AddedToStackEvent",
+                json!({"stackNumber": 12}),
+                EventKind::AddedToStack {
+                    stack_number: Some(12),
+                },
+            ),
+            (
+                "RemovedFromStackEvent",
+                json!({"stackNumber": null}),
+                EventKind::RemovedFromStack { stack_number: None },
+            ),
+            (
+                "BaseRefDeletedEvent",
+                json!({"baseRefName": "release/1.0"}),
+                EventKind::BaseRefDeleted {
+                    ref_name: Some("release/1.0".into()),
+                },
+            ),
+            (
+                "BaseRefForcePushedEvent",
+                json!({"ref": {"name": "main"}, "beforeCommit": {"abbreviatedOid": "aaaaaaa"}, "afterCommit": {"abbreviatedOid": "bbbbbbb"}}),
+                EventKind::BaseRefForcePushed {
+                    ref_name: Some("main".into()),
+                    before_oid: Some("aaaaaaa".into()),
+                    after_oid: Some("bbbbbbb".into()),
+                },
+            ),
+            (
+                "AutomaticBaseChangeSucceededEvent",
+                json!({"oldBase": "feature/a", "newBase": "main"}),
+                EventKind::AutomaticBaseChangeSucceeded {
+                    old_base: "feature/a".into(),
+                    new_base: "main".into(),
+                },
+            ),
+            (
+                "AutomaticBaseChangeFailedEvent",
+                json!({"oldBase": "feature/a", "newBase": "main"}),
+                EventKind::AutomaticBaseChangeFailed {
+                    old_base: "feature/a".into(),
+                    new_base: "main".into(),
+                },
+            ),
+            (
                 "CrossReferencedEvent",
                 json!({"isCrossRepository": false, "willCloseTarget": false, "source": linked_side("Issue", "I_9", 9, "o/r")}),
                 EventKind::CrossReferenced {
@@ -2379,10 +2481,11 @@ mod tests {
     }
 
     #[test]
-    fn should_name_the_user_who_turned_auto_merge_on_or_off_over_the_actor() {
+    fn should_name_the_user_who_turned_auto_merge_on_or_off_or_queued_over_the_actor() {
         for (typename, key) in [
             ("AutoMergeEnabledEvent", "enabler"),
             ("AutoMergeDisabledEvent", "disabler"),
+            ("AddedToMergeQueueEvent", "enqueuer"),
         ] {
             let mut named = event_node(typename, "EV_1");
             named[key] = json!({"login": "alice"});

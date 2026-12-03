@@ -29,6 +29,7 @@ import {
   PinIcon,
   RepoPushIcon,
   SkipIcon,
+  StackIcon,
   TableIcon,
   TagIcon,
   XCircleFillIcon,
@@ -99,6 +100,14 @@ const EVENT_ICONS: Record<EventKind['event'], ReactNode> = {
   issueFieldAdded: <ListUnorderedIcon />,
   issueFieldChanged: <ListUnorderedIcon />,
   issueFieldRemoved: <ListUnorderedIcon />,
+  addedToMergeQueue: <GitMergeIcon />,
+  removedFromMergeQueue: <GitMergeIcon />,
+  addedToStack: <StackIcon />,
+  removedFromStack: <StackIcon />,
+  baseRefDeleted: <GitBranchIcon />,
+  baseRefForcePushed: <RepoPushIcon />,
+  automaticBaseChangeSucceeded: <GitBranchIcon />,
+  automaticBaseChangeFailed: <GitBranchIcon />,
   markedAsDuplicate: <DuplicateIcon />,
   unmarkedAsDuplicate: <DuplicateIcon />,
   labeled: <TagIcon />,
@@ -239,6 +248,34 @@ const LOCK_REASONS: Record<LockReason, string> = {
   tooHeated: 'too heated',
 };
 
+/** A force push to the head or base branch. `branch` is the noun that follows the branch name. */
+function forcePush(event: { refName: string | null; beforeOid: string | null; afterOid: string | null }, branch: string) {
+  return (
+    <>
+      force-pushed{' '}
+      {event.refName === null ? (
+        `the ${branch}`
+      ) : (
+        <>
+          the <code className={styles.ref}>{event.refName}</code> {branch}
+        </>
+      )}
+      {event.beforeOid !== null && (
+        <>
+          {' '}
+          from <code className={styles.ref}>{event.beforeOid}</code>
+        </>
+      )}
+      {event.afterOid !== null && (
+        <>
+          {' '}
+          to <code className={styles.ref}>{event.afterOid}</code>
+        </>
+      )}
+    </>
+  );
+}
+
 /** GitHub's timeline wording. A reviewer or assignee GitHub no longer returns reads as ghost, like a deleted account. */
 function eventVerb(event: ConversationEvent): ReactNode {
   switch (event.event) {
@@ -303,28 +340,35 @@ function eventVerb(event: ConversationEvent): ReactNode {
         </>
       );
     case 'headRefForcePushed':
+      return forcePush(event, 'branch');
+    case 'baseRefForcePushed':
+      return forcePush(event, 'base branch');
+    case 'addedToMergeQueue':
+      return 'added this pull request to the merge queue';
+    case 'removedFromMergeQueue':
+      return event.reason === null ? 'removed this pull request from the merge queue' : `removed this pull request from the merge queue due to ${event.reason}`;
+    case 'addedToStack':
+      return event.stackNumber === null ? 'added this pull request to a stack' : `added this pull request to stack #${event.stackNumber}`;
+    case 'removedFromStack':
+      return event.stackNumber === null ? 'removed this pull request from a stack' : `removed this pull request from stack #${event.stackNumber}`;
+    case 'baseRefDeleted':
+      return event.refName === null ? (
+        'deleted the base branch'
+      ) : (
+        <>
+          deleted the <code className={styles.ref}>{event.refName}</code> base branch
+        </>
+      );
+    case 'automaticBaseChangeSucceeded':
       return (
         <>
-          force-pushed{' '}
-          {event.refName === null ? (
-            'the branch'
-          ) : (
-            <>
-              the <code className={styles.ref}>{event.refName}</code> branch
-            </>
-          )}
-          {event.beforeOid !== null && (
-            <>
-              {' '}
-              from <code className={styles.ref}>{event.beforeOid}</code>
-            </>
-          )}
-          {event.afterOid !== null && (
-            <>
-              {' '}
-              to <code className={styles.ref}>{event.afterOid}</code>
-            </>
-          )}
+          automatically changed the base branch from <code className={styles.ref}>{event.oldBase}</code> to <code className={styles.ref}>{event.newBase}</code>
+        </>
+      );
+    case 'automaticBaseChangeFailed':
+      return (
+        <>
+          failed to automatically change the base branch from <code className={styles.ref}>{event.oldBase}</code> to <code className={styles.ref}>{event.newBase}</code>
         </>
       );
     case 'readyForReview':

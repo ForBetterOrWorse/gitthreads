@@ -969,6 +969,42 @@ pub enum EventKind {
         /// The value the field held, read as in `IssueFieldAdded`. `None` when GitHub names none.
         value: Option<String>,
     },
+    /// The pull request joined the merge queue. The actor is the user who queued it.
+    AddedToMergeQueue,
+    /// The pull request left the merge queue. `reason` is GitHub's text, such as the failed checks; `None` when GitHub gives none.
+    RemovedFromMergeQueue {
+        reason: Option<String>,
+    },
+    /// The pull request joined a stack. `stack_number` is `None` when GitHub gives none.
+    AddedToStack {
+        #[ts(type = "number | null")]
+        stack_number: Option<i64>,
+    },
+    /// The pull request left a stack. `stack_number` is `None` when GitHub gives none.
+    RemovedFromStack {
+        #[ts(type = "number | null")]
+        stack_number: Option<i64>,
+    },
+    /// The base branch was deleted. `ref_name` is `None` when GitHub gives no name.
+    BaseRefDeleted {
+        ref_name: Option<String>,
+    },
+    /// The base branch was force-pushed from `before_oid` to `after_oid` (abbreviated). Each is `None` when GitHub no longer returns it.
+    BaseRefForcePushed {
+        ref_name: Option<String>,
+        before_oid: Option<String>,
+        after_oid: Option<String>,
+    },
+    /// GitHub moved the pull request from `old_base` to `new_base`, for example after the old base was merged.
+    AutomaticBaseChangeSucceeded {
+        old_base: String,
+        new_base: String,
+    },
+    /// GitHub could not move the pull request from `old_base` to `new_base`.
+    AutomaticBaseChangeFailed {
+        old_base: String,
+        new_base: String,
+    },
     /// Names the other conversation: this one is the duplicate of `other`, or `other` is a duplicate of this one (see `side`).
     MarkedAsDuplicate {
         side: DuplicateSide,

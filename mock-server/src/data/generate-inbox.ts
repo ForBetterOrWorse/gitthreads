@@ -274,6 +274,25 @@ export interface MockIssueFieldChange extends MockPlainEvent {
   value: string | null;
 }
 
+export interface MockMergeQueueRemoval extends MockPlainEvent {
+  /** `null` when GitHub gives no reason. */
+  reason: string | null;
+}
+
+export interface MockStackEvent extends MockPlainEvent {
+  stackNumber: number;
+}
+
+export interface MockBaseRefDeleted extends MockPlainEvent {
+  refName: string;
+}
+
+/** GitHub's automatic move of a pull request from one base branch to another. */
+export interface MockAutomaticBaseChange extends MockPlainEvent {
+  oldBase: string;
+  newBase: string;
+}
+
 /** A duplicate mark. `side` is what this conversation is: the duplicate (`other` is the canonical) or the canonical (`other` is the duplicate). */
 export interface MockDuplicateMark extends MockPlainEvent {
   side: 'duplicate' | 'canonical';
@@ -302,6 +321,12 @@ export type MockConversationOnlyItem =
   | ({ type: 'parent-issue-added' | 'parent-issue-removed' | 'sub-issue-added' | 'sub-issue-removed' } & MockRelatedIssue)
   | ({ type: 'issue-type-added' | 'issue-type-removed' | 'issue-type-changed' } & MockIssueTypeChange)
   | ({ type: 'issue-field-added' | 'issue-field-changed' | 'issue-field-removed' } & MockIssueFieldChange)
+  | ({ type: 'added-to-merge-queue' } & MockPlainEvent)
+  | ({ type: 'removed-from-merge-queue' } & MockMergeQueueRemoval)
+  | ({ type: 'added-to-stack' | 'removed-from-stack' } & MockStackEvent)
+  | ({ type: 'base-ref-deleted' } & MockBaseRefDeleted)
+  | ({ type: 'base-ref-force-pushed' } & MockForcePush)
+  | ({ type: 'automatic-base-change-succeeded' | 'automatic-base-change-failed' } & MockAutomaticBaseChange)
   | ({ type: 'labeled' | 'unlabeled' } & MockLabelChange)
   | ({ type: 'milestoned' | 'demilestoned' } & MockMilestoneChange)
   | ({ type: 'renamed-title' } & MockTitleChange)
@@ -349,6 +374,14 @@ const CONVERSATION_ONLY_TYPES: ReadonlySet<MockTimelineItem['type']> = new Set([
   'issue-field-added',
   'issue-field-changed',
   'issue-field-removed',
+  'added-to-merge-queue',
+  'removed-from-merge-queue',
+  'added-to-stack',
+  'removed-from-stack',
+  'base-ref-deleted',
+  'base-ref-force-pushed',
+  'automatic-base-change-succeeded',
+  'automatic-base-change-failed',
   'labeled',
   'unlabeled',
   'milestoned',
@@ -2072,6 +2105,67 @@ function addIssueStructureEvents(r: Random, threads: MockThread[]) {
   }
 }
 
+/** Offsets the seed of the stream `addBranchAndQueueEvents` draws from, so it never repeats another stream. */
+const BRANCH_AND_QUEUE_SEED_OFFSET = 275_604_541;
+const baseBranches = ['main', 'develop', 'release/2.0'];
+
+/**
+ * Adds merge queue, stack, and base branch events to pull requests: queued and removed again, added to or removed from a stack, and a base branch deleted, force-pushed, or changed by GitHub.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addBranchAndQueueEvents(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDObq${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { conversation } of threads) {
+    if (conversation.kind !== 'pullRequest') {
+      continue;
+    }
+    const actor = conversation.author.login;
+    const runs: MockConversationOnlyItem[][] = [];
+    if (r.chance(0.2)) {
+      const queued: MockConversationOnlyItem = { type: 'added-to-merge-queue', id: id('MQ'), actor, createdAt: '' };
+      runs.push(r.chance(0.5) ? [queued, { type: 'removed-from-merge-queue', id: id('MR'), actor, reason: r.pick(['failed status checks', 'a merge conflict', null]), createdAt: '' }] : [queued]);
+    }
+    if (r.chance(0.2)) {
+      const stackNumber = r.int(1, 30);
+      const added: MockConversationOnlyItem = { type: 'added-to-stack', id: id('SA'), actor, stackNumber, createdAt: '' };
+      runs.push(r.chance(0.4) ? [added, { type: 'removed-from-stack', id: id('SR'), actor, stackNumber, createdAt: '' }] : [added]);
+    }
+    if (r.chance(0.3)) {
+      const [oldBase, newBase] = r.pick([
+        [baseBranches[1], baseBranches[0]],
+        [baseBranches[2], baseBranches[0]],
+      ]);
+      const kind = r.pick(['deleted', 'force-pushed', 'changed', 'failed'] as const);
+      if (kind === 'deleted') {
+        runs.push([
+          { type: 'base-ref-deleted', id: id('BD'), actor, refName: oldBase, createdAt: '' },
+          { type: 'automatic-base-change-succeeded', id: id('AS'), actor, oldBase, newBase, createdAt: '' },
+        ]);
+      } else if (kind === 'force-pushed') {
+        runs.push([{ type: 'base-ref-force-pushed', id: id('BF'), actor, refName: oldBase, beforeOid: hex40(r).slice(0, 7), afterOid: hex40(r).slice(0, 7), createdAt: '' }]);
+      } else if (kind === 'changed') {
+        runs.push([{ type: 'automatic-base-change-succeeded', id: id('AS'), actor, oldBase, newBase, createdAt: '' }]);
+      } else {
+        runs.push([{ type: 'automatic-base-change-failed', id: id('AF'), actor, oldBase, newBase, createdAt: '' }]);
+      }
+    }
+    // Each run gets its own spot in the timeline; the placeholder times above are replaced here.
+    for (const run of runs) {
+      const { timeline } = conversation;
+      const index = r.int(-1, timeline.length - 1);
+      const lower = index < 0 ? Date.parse(conversation.createdAt) : Date.parse(timeline[index].createdAt);
+      const upper = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : lower + 60 * MINUTE_MS;
+      const base = between(lower, upper, 0.5);
+      const placed = run.map((item, position) => ({ ...item, createdAt: toIso(base + position * SECOND_MS) }));
+      conversation.timeline = [...timeline.slice(0, index + 1), ...placed, ...timeline.slice(index + 1)];
+    }
+  }
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -2087,6 +2181,7 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   addMinimizedComments(createRandom(seed + MINIMIZED_SEED_OFFSET), threads);
   addProjectEvents(createRandom(seed + PROJECTS_SEED_OFFSET), threads);
   addIssueStructureEvents(createRandom(seed + ISSUE_STRUCTURE_SEED_OFFSET), threads);
+  addBranchAndQueueEvents(createRandom(seed + BRANCH_AND_QUEUE_SEED_OFFSET), threads);
 
   return {
     user: buildUser(login, userId),

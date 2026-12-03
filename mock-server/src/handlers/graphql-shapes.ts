@@ -257,6 +257,22 @@ function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversati
       return { __typename: AUTO_MERGE_TYPENAMES[item.type], id: item.id, createdAt: item.createdAt, actor, enabler: actor };
     case 'auto-merge-disabled':
       return { __typename: 'AutoMergeDisabledEvent', id: item.id, createdAt: item.createdAt, actor, disabler: actor, reason: item.reason };
+    case 'added-to-merge-queue':
+      return { __typename: 'AddedToMergeQueueEvent', id: item.id, createdAt: item.createdAt, actor, enqueuer: actor };
+    case 'removed-from-merge-queue':
+      return { __typename: 'RemovedFromMergeQueueEvent', id: item.id, createdAt: item.createdAt, actor, reason: item.reason };
+    case 'added-to-stack':
+      return { __typename: 'AddedToStackEvent', id: item.id, createdAt: item.createdAt, actor, stackNumber: item.stackNumber };
+    case 'removed-from-stack':
+      return { __typename: 'RemovedFromStackEvent', id: item.id, createdAt: item.createdAt, actor, stackNumber: item.stackNumber };
+    case 'base-ref-deleted':
+      return { __typename: 'BaseRefDeletedEvent', id: item.id, createdAt: item.createdAt, actor, baseRefName: item.refName };
+    case 'base-ref-force-pushed':
+      return { __typename: 'BaseRefForcePushedEvent', id: item.id, createdAt: item.createdAt, actor, ref: { name: item.refName }, beforeCommit: { abbreviatedOid: item.beforeOid }, afterCommit: { abbreviatedOid: item.afterOid } };
+    case 'automatic-base-change-succeeded':
+      return { __typename: 'AutomaticBaseChangeSucceededEvent', id: item.id, createdAt: item.createdAt, actor, oldBase: item.oldBase, newBase: item.newBase };
+    case 'automatic-base-change-failed':
+      return { __typename: 'AutomaticBaseChangeFailedEvent', id: item.id, createdAt: item.createdAt, actor, oldBase: item.oldBase, newBase: item.newBase };
     case 'transferred':
       return { __typename: 'TransferredEvent', id: item.id, createdAt: item.createdAt, actor, fromRepository: item.fromRepository === null ? null : { nameWithOwner: item.fromRepository } };
     case 'marked-as-duplicate':
@@ -390,6 +406,15 @@ function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly 
       case 'issue-field-changed':
       case 'issue-field-removed':
         return !pullRequest;
+      case 'added-to-merge-queue':
+      case 'removed-from-merge-queue':
+      case 'added-to-stack':
+      case 'removed-from-stack':
+      case 'base-ref-deleted':
+      case 'base-ref-force-pushed':
+      case 'automatic-base-change-succeeded':
+      case 'automatic-base-change-failed':
+        return pullRequest;
       case 'transferred':
       case 'pinned':
       case 'unpinned':
