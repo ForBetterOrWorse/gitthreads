@@ -55,11 +55,11 @@ jobs:
           - os: windows-latest
             artifact: release-windows
             bundles: nsis
-            rust-target: ''
+            rust-target: ""
           - os: ubuntu-22.04
             artifact: release-linux
             bundles: appimage,deb
-            rust-target: ''
+            rust-target: ""
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     environment: release
@@ -239,16 +239,61 @@ jobs:
           if [[ "$notes" == "## Installation"* ]]; then
             printf '%s\n' "$notes" > "$RUNNER_TEMP/notes.md"
           else
-            bt=$'\x60' # a backtick, kept out of single quotes so shellcheck does not flag it
-            {
-              printf '## Installation\n\n'
-              printf 'Download the file for your system.\n\n'
-              printf '| System | File |\n| --- | --- |\n'
-              printf '| macOS (Apple Silicon) | %sGitThreads_%s_aarch64.dmg%s |\n' "$bt" "$version" "$bt"
-              printf '| Windows (x64) | %sGitThreads_%s_x64-setup.exe%s |\n' "$bt" "$version" "$bt"
-              printf '| Linux (x64) | %sGitThreads_%s_amd64.AppImage%s or %sGitThreads_%s_amd64.deb%s |\n\n' "$bt" "$version" "$bt" "$bt" "$version" "$bt"
-              printf '[Step-by-step install instructions](%s#installation)\n\n' "$REPO_URL"
-              printf '%s\n' "$notes"
-            } > "$RUNNER_TEMP/notes.md"
+            # Quoted heredoc, so the backticks and <details> tags need no escaping.
+            # @VERSION@ is replaced after.
+            cat > "$RUNNER_TEMP/install.md" <<'EOF'
+          ## Installation
+
+          Download the file for your system.
+
+          | System                | File                                                  |
+          | --------------------- | ----------------------------------------------------- |
+          | macOS (Apple Silicon) | `GitThreads_@VERSION@_aarch64.dmg`                    |
+          | macOS (Intel)         | Not supported                                         |
+          | Windows (x64)         | `GitThreads_@VERSION@_x64-setup.exe`                  |
+          | Linux (x64)           | `GitThreads_@VERSION@_amd64.AppImage` or `_amd64.deb` |
+
+          GitThreads updates itself. When a new version has downloaded, the account menu shows a dot, and Settings offers **Restart to update**.
+
+          ### macOS
+
+          <details>
+          <summary>Instructions</summary>
+
+          GitThreads isn't signed with an Apple Developer ID, so macOS asks you to approve it once:
+
+          1. Open the `.dmg` and drag GitThreads to Applications. Open it from Applications, not from Downloads, or it can't update itself.
+          2. macOS says it can't check GitThreads for malicious software. Click **Done**.
+          3. Open System Settings, then Privacy & Security, and scroll down to Security. Click **Open Anyway** next to the GitThreads message, enter your login password, then click **Open**.
+
+          After each update, the first launch asks whether GitThreads may use its saved sign-in in your Keychain. Click **Always Allow**, or GitThreads may ask you to sign in again.
+
+          </details>
+
+          ### Windows
+
+          <details>
+          <summary>Instructions</summary>
+
+          The installer isn't signed, so SmartScreen warns about it the first time. Choose **More info**, then **Run anyway**. The installer needs no administrator rights.
+
+          </details>
+
+          ### Linux
+
+          <details>
+          <summary>Instructions</summary>
+
+          - **AppImage:** make the file executable (`chmod +x GitThreads_@VERSION@_amd64.AppImage`), then run it. It updates itself in place.
+          - **`.deb`:** install it with `sudo apt install ./GitThreads_@VERSION@_amd64.deb`. Updates ask for your password, so a new version installs only when you click **Restart to update**.
+
+          GitThreads saves your sign-in through the Secret Service, so a keyring such as GNOME Keyring or KWallet must be running.
+
+          On GNOME without the AppIndicator extension, no tray icon shows. Launch GitThreads again to bring back its window, and quit from the account menu.
+
+          </details>
+          EOF
+            install="$(< "$RUNNER_TEMP/install.md")"
+            printf '%s\n\n%s\n' "${install//@VERSION@/$version}" "$notes" > "$RUNNER_TEMP/notes.md"
           fi
           gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --draft=false --latest

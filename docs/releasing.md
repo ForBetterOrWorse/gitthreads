@@ -38,12 +38,13 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 
 Squash merging is the only merge method and the PR title becomes the commit on `main`, so the title is what release-please reads.
 
-| Title starts with                                         | Version before `1.0.0`    | Appears in the changelog |
-| --------------------------------------------------------- | ------------------------- | ------------------------ |
-| `feat:`, or any type with `!` (such as `feat!:`)          | Minor (`0.1.0` → `0.2.0`) | Yes                      |
-| `fix:`                                                    | Patch (`0.1.0` → `0.1.1`) | Yes                      |
-| `docs:`, `chore:`, `refactor:`, `test:` (and other types) | No change                 | No                       |
+| Title starts with                                                | Version before `1.0.0`    | Appears in the changelog |
+| ---------------------------------------------------------------- | ------------------------- | ------------------------ |
+| `feat:`, or any type with `!` (such as `feat!:`)                 | Minor (`0.1.0` → `0.2.0`) | Yes                      |
+| `fix:`                                                           | Patch (`0.1.0` → `0.1.1`) | Yes                      |
+| `docs:`, `chore:`, `ci:`, `refactor:`, `test:` (and other types) | No change                 | No                       |
 
+- Release-please reads only the type, not the scope. `fix(ci):` is a `fix:` and appears in the changelog and bumps the patch version. Write CI and workflow changes as `ci:` (or `chore:`) so they stay out of the changelog.
 - A `!` or a `BREAKING CHANGE:` footer marks a breaking change. Before `1.0.0` it raises the minor version, not the major.
 - A change with only `docs:`, `chore:`, `refactor:`, or `test:` titles opens no release PR by itself and ships with the next release that has a `feat:` or `fix:`.
 - Everything on `main` ships in the next release. There is no cherry-pick path, so merge unfinished work only when it is safe to ship. To hold a release back, leave the release PR open.
@@ -56,7 +57,7 @@ Squash merging is the only merge method and the PR title becomes the commit on `
 | ---------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `release-please` | Ubuntu, environment `release-bot`                       | Opens or updates the release pull request. When that pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Runs no repository code, because it holds the release bot's key                                                                                                                                       |
 | `build`          | macOS, Windows, and Ubuntu 22.04, environment `release` | Only after a release was created. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                                                                                        |
-| `publish`        | Ubuntu                                                  | Checks that the build legs produced exactly the 9 expected files, writes `latest.json` from them, attaches all 10 files, puts an Installation section (the file to download per system, with a link to the README's install steps) at the top of the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
+| `publish`        | Ubuntu                                                  | Checks that the build legs produced exactly the 9 expected files, writes `latest.json` from them, attaches all 10 files, puts an Installation section (the file to download per system and the install steps for macOS, Windows, and Linux, each in a collapsible block) at the top of the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
 
 ## What GitHub needs
 
