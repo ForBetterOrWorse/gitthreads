@@ -165,12 +165,15 @@ const CLOSED_AS: Record<CloseReason, string> = {
   duplicate: 'duplicate',
 };
 
-/** `#12`, or `owner/repo#12` for an issue or pull request in another repository, then its title, on a line under the event. */
+/** The title of an issue or pull request, then its `#12` (`owner/repo#12` in another repository) in muted text, on a line under the event. */
 function LinkedReference({ linked }: { linked: LinkedSubject }) {
   return (
     <span className={styles.linkedReference}>
-      <Link href={linked.url}>
-        {linked.repository ?? ''}#{linked.number} {linked.title}
+      <Link href={linked.url} underline className={styles.linkedTitle}>
+        {linked.title}{' '}
+        <span className={styles.linkedNumber}>
+          {linked.repository ?? ''}#{linked.number}
+        </span>
       </Link>
     </span>
   );
@@ -968,7 +971,7 @@ export function ConversationTimeline({ conversation, newSince = null, events }: 
                   </Timeline.Item>
                 )
               ) : item.type === 'commit' ? (
-                <Timeline.Item {...focusProps(item.id, focusId)} condensed className={styles.eventItem}>
+                <Timeline.Item {...focusProps(item.id, focusId)} className={styles.eventItem}>
                   <Timeline.Badge>
                     <GitCommitIcon />
                   </Timeline.Badge>

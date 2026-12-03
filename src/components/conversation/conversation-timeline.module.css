@@ -50,6 +50,15 @@
   font-weight: var(--base-text-weight-semibold);
 }
 
+.linkedTitle {
+  color: var(--fgColor-default);
+}
+
+.linkedNumber {
+  color: var(--fgColor-muted);
+  font-weight: var(--base-text-weight-normal);
+}
+
 .commitLine {
   display: flex;
   flex-wrap: wrap;

@@ -117,8 +117,8 @@ describe('ConversationTimeline', () => {
   });
 
   it.each([
-    { name: 'in this repository', linked: linkedIssue, label: '#7 Tests flake' },
-    { name: 'in another repository', linked: { ...linkedIssue, repository: 'acme/backend', url: 'https://github.com/acme/backend/issues/7' }, label: 'acme/backend#7 Tests flake' },
+    { name: 'in this repository', linked: linkedIssue, label: 'Tests flake #7' },
+    { name: 'in another repository', linked: { ...linkedIssue, repository: 'acme/backend', url: 'https://github.com/acme/backend/issues/7' }, label: 'Tests flake acme/backend#7' },
   ])('should link the issue a link event names $name', ({ linked, label }) => {
     render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: 'connected', linked })] })} />);
 
