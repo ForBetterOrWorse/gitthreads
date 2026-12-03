@@ -840,22 +840,28 @@ function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, revi
   return (
     <>
       <div className={styles.box}>
-        <Stack direction="horizontal" wrap="wrap" align="center" gap="condensed" paddingBlock="condensed" paddingInline="normal" className={styles.boxHeader}>
-          {/* The avatar beside the box takes over from 768px. This one is decorative: the login follows it. */}
-          {headerAvatar && <Avatar className={styles.headerAvatar} src={author.avatarUrl} size={24} alt="" />}
-          <span className={styles.identity}>{author.login}</span>
-          {reviewCommentHeader ? <span>left a comment</span> : <RelativeTime date={new Date(entry.createdAt)} />}
-          {state && (
-            <Label variant={state.variant}>
-              <span className={styles.stateLabel}>
-                {state.icon}
-                {state.text}
-              </span>
-            </Label>
-          )}
-          {previousState !== undefined && <span>{previousState}</span>}
-        </Stack>
-        <MinimizedComment minimized={entry.minimized}>{entry.bodyHtml.trim() !== '' && <CommentBody html={entry.bodyHtml} login={login} />}</MinimizedComment>
+        <MinimizedComment
+          minimized={entry.minimized}
+          header={
+            <Stack direction="horizontal" wrap="wrap" align="center" gap="condensed" paddingBlock="condensed" paddingInline="normal" className={styles.boxHeader}>
+              {/* The avatar beside the box takes over from 768px. This one is decorative: the login follows it. */}
+              {headerAvatar && <Avatar className={styles.headerAvatar} src={author.avatarUrl} size={24} alt="" />}
+              <span className={styles.identity}>{author.login}</span>
+              {reviewCommentHeader ? <span>left a comment</span> : <RelativeTime date={new Date(entry.createdAt)} />}
+              {state && (
+                <Label variant={state.variant}>
+                  <span className={styles.stateLabel}>
+                    {state.icon}
+                    {state.text}
+                  </span>
+                </Label>
+              )}
+              {previousState !== undefined && <span>{previousState}</span>}
+            </Stack>
+          }
+        >
+          {entry.bodyHtml.trim() !== '' && <CommentBody html={entry.bodyHtml} login={login} />}
+        </MinimizedComment>
         {!isReview && childSegments.length > 0 && (
           <ul className={styles.children} aria-label="Replies">
             {childSegments.map((segment) => (
@@ -952,13 +958,21 @@ function ThreadComment({ entry, focusId = null, isFirstNew = false }: { entry: C
   return (
     <li {...(focusId === null && !isFirstNew ? {} : focusProps(entry.id, focusId))} className={styles.threadComment}>
       {isFirstNew && <NewDivider />}
-      <Avatar className={styles.threadAvatar} src={author.avatarUrl} size={24} alt="" />
-      <div className={styles.threadHeader}>
-        <span className={styles.identity}>{author.login}</span> <RelativeTime date={new Date(entry.createdAt)} />
+      <div className={styles.threadItem}>
+        <Avatar className={styles.threadAvatar} src={author.avatarUrl} size={24} alt="" />
+        <MinimizedComment
+          minimized={entry.minimized}
+          inThread
+          header={
+            <div className={styles.threadHeader}>
+              <Avatar className={styles.threadHeaderAvatar} src={author.avatarUrl} size={24} alt="" />
+              <span className={styles.identity}>{author.login}</span> <RelativeTime date={new Date(entry.createdAt)} />
+            </div>
+          }
+        >
+          {entry.bodyHtml.trim() !== '' && <CommentBody html={entry.bodyHtml} login={login} inThread />}
+        </MinimizedComment>
       </div>
-      <MinimizedComment minimized={entry.minimized} inThread>
-        {entry.bodyHtml.trim() !== '' && <CommentBody html={entry.bodyHtml} login={login} inThread />}
-      </MinimizedComment>
     </li>
   );
 }

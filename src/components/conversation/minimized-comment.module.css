@@ -1,3 +1,9 @@
 .line {
   color: var(--fgColor-muted);
+  font-style: italic;
+}
+
+/* The row heads an open comment, so a rule divides it from the comment below. */
+.openRow {
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-default);
 }

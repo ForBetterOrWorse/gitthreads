@@ -222,6 +222,32 @@
   font-size: var(--text-body-size-medium);
 }
 
+/* An open minimized comment sits under its row with no header bar: the avatar and name head the comment, and the body lines up under the name, as on github.com. */
+.box [data-minimized-open] .boxHeader {
+  min-block-size: 0;
+  background-color: transparent;
+  border-block-end: 0;
+  padding-block-end: 0;
+}
+
+.box > [data-minimized-open] + .markdown {
+  padding-block: var(--base-size-4) var(--base-size-16);
+  padding-inline: calc(var(--base-size-16) + var(--base-size-24) + var(--base-size-8)) var(--base-size-16);
+}
+
+.threadHeaderAvatar {
+  display: none;
+}
+
+/* Below 768px the open comment's own avatar leads the header, so the body lines up under the name. */
+[data-minimized-open] + .threadBody {
+  padding-inline-start: calc(var(--base-size-24) + var(--base-size-8));
+}
+
+[data-minimized-open] .threadHeaderAvatar {
+  display: inline-block;
+}
+
 /* The sanitized HTML cannot use the Link component, so links here are styled directly: accent color and underlined like Link's `underline` prop. Primer has no mention token. A mention of the signed-in user gets --color-user-mention-fg (defined in global.css) on a muted attention background, bolded. Other users and teams get the default text color, bolded. */
 .markdown a:any-link {
   color: var(--fgColor-accent);
@@ -283,23 +309,37 @@
   padding: 0;
 }
 
-/* The avatar sits at the start; the line runs through the comment's padding above and below it, so neighbors join into one rail. */
+/* The avatar sits at the start; the line runs through the body's padding above and below it, so neighbors join into one rail. The "new" divider sits above the body, so it never shares a line with the avatar. */
 .threadComment {
   --thread-avatar-size: var(--base-size-24);
   --thread-padding: var(--base-size-16);
+  /* How far the avatar drops to center on a minimized comment's row. It stays 0 for a plain comment, whose header the avatar already matches. */
+  --thread-avatar-offset: 0rem;
+}
 
+/* The row is a 28px button with 8px of padding above and below. */
+.threadItem:has([data-minimized]) {
+  --thread-avatar-offset: calc(var(--base-size-8) + var(--base-size-2));
+}
+
+.threadItem {
   position: relative;
   padding: var(--thread-padding) var(--thread-padding) var(--thread-padding) calc(var(--thread-padding) + var(--thread-avatar-size) + var(--base-size-8));
 }
 
+.threadComment > .newDivider {
+  margin-block: var(--thread-padding) 0;
+  margin-inline: var(--thread-padding);
+}
+
 .threadAvatar {
   position: absolute;
-  inset-block-start: var(--thread-padding);
+  inset-block-start: calc(var(--thread-padding) + var(--thread-avatar-offset));
   inset-inline-start: var(--thread-padding);
 }
 
-.threadComment:not(:last-child)::before,
-.threadComment:not(:first-child)::after {
+.threadComment:not(:last-child) > .threadItem::before,
+.threadComment:not(:first-child) > .threadItem::after {
   content: '';
   position: absolute;
   inset-inline-start: calc(var(--thread-padding) + var(--thread-avatar-size) / 2 - var(--borderWidth-thin));
@@ -307,13 +347,24 @@
   background-color: var(--borderColor-default);
 }
 
-.threadComment:not(:last-child)::before {
-  inset-block: calc(var(--thread-padding) + var(--thread-avatar-size)) 0;
+.threadComment:not(:last-child) > .threadItem::before {
+  inset-block: calc(var(--thread-padding) + var(--thread-avatar-offset) + var(--thread-avatar-size)) 0;
 }
 
-.threadComment:not(:first-child)::after {
+.threadComment:not(:first-child) > .threadItem::after {
   inset-block-start: 0;
-  block-size: var(--thread-padding);
+  block-size: calc(var(--thread-padding) + var(--thread-avatar-offset));
+}
+
+/* Below 768px a minimized thread comment is its box alone, with no avatar and no rail, as on github.com. */
+.threadItem:has([data-minimized]) {
+  padding-inline-start: var(--thread-padding);
+}
+
+.threadItem:has([data-minimized]) .threadAvatar,
+.threadComment .threadItem:has([data-minimized])::before,
+.threadComment .threadItem:has([data-minimized])::after {
+  display: none;
 }
 
 .threadHeader {
@@ -488,12 +539,37 @@
  * Timeline is the container, so this block restyles only elements inside it.
  */
 @container (min-width: 768px) {
+  .threadItem:has([data-minimized]) {
+    padding-inline-start: calc(var(--thread-padding) + var(--thread-avatar-size) + var(--base-size-8));
+  }
+
+  .threadItem:has([data-minimized]) .threadAvatar {
+    display: block;
+  }
+
+  .threadComment .threadItem:has([data-minimized])::before,
+  .threadComment .threadItem:has([data-minimized])::after {
+    display: block;
+  }
+
   .timeline > * {
     --timeline-rail-offset: calc(var(--base-size-40) + var(--base-size-16) - var(--borderWidth-thin) - var(--borderWidth-thin));
   }
 
   .headerAvatar {
     display: none;
+  }
+
+  [data-minimized-open] .headerAvatar {
+    display: inline-block;
+  }
+
+  [data-minimized-open] .threadHeaderAvatar {
+    display: none;
+  }
+
+  [data-minimized-open] + .threadBody {
+    padding-inline-start: 0;
   }
 
   .threads,

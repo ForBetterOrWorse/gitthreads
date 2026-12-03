@@ -636,11 +636,12 @@ describe('ConversationTimeline', () => {
 
       expect(screen.getByText('This comment was marked as off-topic.')).toBeInTheDocument();
       expect(screen.queryByText('Spammy words')).not.toBeInTheDocument();
-      expect(screen.getByText('octocat')).toBeInTheDocument();
+      expect(screen.queryByText('octocat')).not.toBeInTheDocument();
 
       await userEvent.click(screen.getByRole('button', { name: 'Show comment' }));
 
       expect(screen.getByText('Spammy words')).toBeInTheDocument();
+      expect(screen.getByText('octocat')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Show comment' })).not.toBeInTheDocument();
 
       await userEvent.click(screen.getByRole('button', { name: 'Hide comment' }));
