@@ -4,7 +4,7 @@ GitThreads is a desktop inbox for GitHub notifications on macOS, Windows, and Li
 
 Source of truth (read before changing behavior):
 
-- What the app does and its classification rules (Need attention, owner groups, Your PRs and Your issues, alerts): `docs/features.md` (this project)
+- What the app does and its classification rules (Need attention, owner groups, Your PRs and Your issues, alerts): `docs/behavior.md` (this project)
 - One name per concept, with its UI label and code name: `docs/glossary.md` (this project)
 - Module map, data model, commands, events, sync algorithm: `docs/architecture.md` (this project)
 - Setup, checks, local data and how to reset it, and the mock server: `docs/development.md` (this project)
