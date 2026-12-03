@@ -421,6 +421,65 @@ describe('ConversationTimeline', () => {
 
       expect(divider()).toHaveLength(0);
     });
+
+    it('should put the divider above the heading when the first new commit starts a run', () => {
+      const items = [entry({ createdAt: before }), commit({ id: 'k1', createdAt: after }), commit({ id: 'k2', createdAt: after })];
+      render(<ConversationTimeline conversation={makeConversation({ items })} newSince={since} />);
+
+      expect(divider()).toHaveLength(1);
+      expect(precedes(screen.getByText('Hello there'), divider()[0])).toBe(true);
+      expect(precedes(divider()[0], screen.getByText('added 2 commits'))).toBe(true);
+    });
+
+    it('should split a run at the first new commit and put the divider between the two headings', () => {
+      const items = [commit({ id: 'k1', createdAt: before }), commit({ id: 'k2', createdAt: before }), commit({ id: 'k3', createdAt: after }), commit({ id: 'k4', createdAt: after })];
+      render(<ConversationTimeline conversation={makeConversation({ items })} newSince={since} />);
+
+      const headings = screen.getAllByText('added 2 commits');
+      expect(headings).toHaveLength(2);
+      expect(divider()).toHaveLength(1);
+      expect(precedes(headings[0], divider()[0])).toBe(true);
+      expect(precedes(divider()[0], headings[1])).toBe(true);
+    });
+  });
+
+  describe('commit runs', () => {
+    it('should head a run of commits by one author with the author and the count', () => {
+      const items = [commit({ id: 'k1' }), commit({ id: 'k2' }), commit({ id: 'k3' })];
+      render(<ConversationTimeline conversation={makeConversation({ items })} />);
+
+      expect(screen.getByText('added 3 commits')).toBeInTheDocument();
+      expect(screen.getByText('octocat', { selector: 'span' })).toBeInTheDocument();
+    });
+
+    it('should give a single commit no heading', () => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [commit()] })} />);
+
+      expect(screen.queryByText(/added \d+ commits?/)).not.toBeInTheDocument();
+    });
+
+    it('should join the commits Load more reveals to the shown commits next to them and focus the first revealed one', async () => {
+      const user = userEvent.setup();
+      const items = [commit({ id: 'k1', headline: 'First' }), commit({ id: 'k2', headline: 'Second' }), commit({ id: 'k3', headline: 'Third' }), commit({ id: 'k4', headline: 'Fourth' }), commit({ id: 'k5', headline: 'Fifth' })];
+      const events = [
+        { id: 'k1', createdAt: '2026-06-01T13:00:00Z' },
+        { id: 'k2', createdAt: '2026-06-01T13:00:00Z' },
+        { id: 'k5', createdAt: '2026-06-01T13:00:00Z' },
+      ];
+      render(<ConversationTimeline conversation={makeConversation({ items })} events={events} />);
+
+      expect(screen.getByText('added 2 commits')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Load more' }));
+
+      expect(screen.getByText('added 5 commits')).toBeInTheDocument();
+      expect(screen.queryByText('added 2 commits')).not.toBeInTheDocument();
+      // Focus lands on the revealed timeline item, which has no role to query by.
+      // eslint-disable-next-line testing-library/no-node-access
+      const focused = document.activeElement;
+      expect(focused).toHaveAttribute('data-item-id', 'k3');
+      expect(focused).toContainElement(screen.getByText('Third'));
+    });
   });
 
   it('should open a clicked link in the browser without navigating', async () => {

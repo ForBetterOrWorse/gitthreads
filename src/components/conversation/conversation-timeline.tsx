@@ -61,6 +61,7 @@ import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
 import { openLink } from '../../ipc/commands';
 import { collapseToEvents, expandRuns, isEntry, type Segment, showAll } from './collapse-to-events';
+import { groupTimeline } from './group-timeline';
 import { markMentions } from './mark-mentions';
 import { MinimizedComment } from './minimized-comment';
 import { showOpenFailure } from './open-on-github';
@@ -1022,6 +1023,35 @@ function EventLine({ event }: { event: ConversationEvent }) {
   );
 }
 
+/** GitHub's "added N commits" heading over a run of commits. A single commit has none. */
+function CommitsHeading({ author, count }: { author: string | null; count: number }) {
+  return (
+    <Timeline.Item className={styles.eventItem}>
+      <Timeline.Badge>
+        <RepoPushIcon />
+      </Timeline.Badge>
+      <Timeline.Body>
+        <span className={styles.eventText}>
+          <span className={styles.identity}>{author ?? GHOST.login}</span> added {count} commits
+        </span>
+      </Timeline.Body>
+    </Timeline.Item>
+  );
+}
+
+function CommitRow({ commit, focusId }: { commit: ConversationCommit; focusId: string | null }) {
+  return (
+    <Timeline.Item {...focusProps(commit.id, focusId)} className={styles.eventItem}>
+      <Timeline.Badge>
+        <GitCommitIcon />
+      </Timeline.Badge>
+      <Timeline.Body>
+        <CommitLine commit={commit} />
+      </Timeline.Body>
+    </Timeline.Item>
+  );
+}
+
 type ConversationTimelineProps = {
   conversation: Conversation;
   /** The thread's read time when it was opened. A divider sits before the first item created after it. */
@@ -1062,13 +1092,27 @@ export function ConversationTimeline({ conversation, newSince = null, events }: 
   }
 
   const firstNewId = firstNewItemId(conversation.items, newSince);
+  const units = groupTimeline(segments, firstNewId);
 
   return (
     // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- delegates clicks that bubble from real links
     <div ref={rootRef} onClick={handleClick}>
       <Timeline className={styles.timeline}>
         {(conversation.branch !== null || events !== undefined) && segments.length > 0 && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
-        {segments.map((segment, index) => {
+        {units.map((unit, index) => {
+          if (unit.kind === 'commits') {
+            const [first] = unit.commits;
+            return (
+              <Fragment key={`commits:${first.item.id}`}>
+                {index > 0 && first.item.id === firstNewId && <NewDivider />}
+                {unit.commits.length > 1 && <CommitsHeading author={unit.author} count={unit.commits.length} />}
+                {unit.commits.map(({ item }) => (
+                  <CommitRow key={item.id} commit={item} focusId={focusId} />
+                ))}
+              </Fragment>
+            );
+          }
+          const { segment } = unit;
           if (segment.kind === 'hidden') {
             return <HiddenRun key={segmentKey(segment)} items={segment.items} onExpand={expansion.onExpand} />;
           }
@@ -1085,6 +1129,9 @@ export function ConversationTimeline({ conversation, newSince = null, events }: 
             );
           }
           const { item } = segment;
+          if (item.type === 'commit') {
+            throw new Error('A commit always belongs to a commit run');
+          }
           const activity = isEntry(item) ? reviewActivity(item) : null;
           return (
             <Fragment key={item.id}>
@@ -1104,15 +1151,6 @@ export function ConversationTimeline({ conversation, newSince = null, events }: 
                     </Timeline.Body>
                   </Timeline.Item>
                 )
-              ) : item.type === 'commit' ? (
-                <Timeline.Item {...focusProps(item.id, focusId)} className={styles.eventItem}>
-                  <Timeline.Badge>
-                    <GitCommitIcon />
-                  </Timeline.Badge>
-                  <Timeline.Body>
-                    <CommitLine commit={item} />
-                  </Timeline.Body>
-                </Timeline.Item>
               ) : (
                 <Timeline.Item {...focusProps(item.id, focusId)} className={styles.eventItem}>
                   <EventBadge kind={conversation.kind} event={item} />
