@@ -43,6 +43,7 @@ const linkedIssue = { kind: 'issue', number: 7, title: 'Tests flake', repository
 const merged = { event: 'merged', commit: null, refName: null } as const;
 const closed = { event: 'closed', closeReason: null, closer: null, duplicateOf: null } as const;
 const linkedCommit = { repository: null, abbreviatedOid: '1a2b3c4', headline: 'Fix the bug', url: 'https://github.com/acme/frontend/commit/1a2b3c4' };
+const roadmap = { title: 'Roadmap', url: 'https://github.com/orgs/acme/projects/1' };
 
 describe('ConversationTimeline', () => {
   beforeEach(() => {
@@ -183,6 +184,10 @@ describe('ConversationTimeline', () => {
     ['hubot transferred this issue', { event: 'transferred', fromRepository: null }],
     ['hubot pinned this issue', { event: 'pinned' }],
     ['hubot unpinned this issue', { event: 'unpinned' }],
+    ['hubot added this to Roadmap', { event: 'addedToProject', project: roadmap }],
+    ['hubot removed this from Roadmap', { event: 'removedFromProject', project: roadmap }],
+    ['hubot moved this from Todo to In Progress in Roadmap', { event: 'projectStatusChanged', project: roadmap, previousStatus: 'Todo', status: 'In Progress' }],
+    ['hubot converted this from a draft in Roadmap', { event: 'convertedFromDraft', project: roadmap }],
     ['hubot added the bug label', { event: 'labeled', label: 'bug' }],
     ['hubot removed the bug label', { event: 'unlabeled', label: 'bug' }],
     ['hubot added this to the v2 milestone', { event: 'milestoned', title: 'v2' }],

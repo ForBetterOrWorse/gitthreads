@@ -25,6 +25,7 @@ import {
   PinIcon,
   RepoPushIcon,
   SkipIcon,
+  TableIcon,
   TagIcon,
   XCircleFillIcon,
 } from '@primer/octicons-react';
@@ -45,6 +46,7 @@ import type { DuplicateSide } from '../../ipc/bindings/DuplicateSide';
 import type { EventKind } from '../../ipc/bindings/EventKind';
 import type { LockReason } from '../../ipc/bindings/LockReason';
 import type { LinkedCommit } from '../../ipc/bindings/LinkedCommit';
+import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
 import { openLink } from '../../ipc/commands';
 import { collapseToEvents, expandRuns, isEntry, type Segment, showAll } from './collapse-to-events';
@@ -79,6 +81,10 @@ const EVENT_ICONS: Record<EventKind['event'], ReactNode> = {
   transferred: <ArrowRightIcon />,
   pinned: <PinIcon />,
   unpinned: <PinIcon />,
+  addedToProject: <TableIcon />,
+  removedFromProject: <TableIcon />,
+  projectStatusChanged: <TableIcon />,
+  convertedFromDraft: <TableIcon />,
   markedAsDuplicate: <DuplicateIcon />,
   unmarkedAsDuplicate: <DuplicateIcon />,
   labeled: <TagIcon />,
@@ -186,6 +192,10 @@ function CommitLink({ commit }: { commit: LinkedCommit }) {
       {commit.abbreviatedOid}
     </Link>
   );
+}
+
+function ProjectLink({ project }: { project: LinkedProject }) {
+  return <Link href={project.url}>{project.title}</Link>;
 }
 
 function CloserLink({ closer }: { closer: Closer }) {
@@ -344,6 +354,30 @@ function eventVerb(event: ConversationEvent): ReactNode {
       return 'pinned this issue';
     case 'unpinned':
       return 'unpinned this issue';
+    case 'addedToProject':
+      return (
+        <>
+          added this to <ProjectLink project={event.project} />
+        </>
+      );
+    case 'removedFromProject':
+      return (
+        <>
+          removed this from <ProjectLink project={event.project} />
+        </>
+      );
+    case 'projectStatusChanged':
+      return (
+        <>
+          moved this from {event.previousStatus} to {event.status} in <ProjectLink project={event.project} />
+        </>
+      );
+    case 'convertedFromDraft':
+      return (
+        <>
+          converted this from a draft in <ProjectLink project={event.project} />
+        </>
+      );
     case 'markedAsDuplicate':
       return duplicateVerb('marked', event.side, event.other);
     case 'unmarkedAsDuplicate':

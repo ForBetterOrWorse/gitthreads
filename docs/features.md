@@ -150,8 +150,9 @@ The timeline shows these items in the order GitHub returns them (`docs/adr/2026-
 - A lock, worded as GitHub words it ("locked as too heated and limited conversation to collaborators", or "locked and limited conversation to collaborators" with no reason), and an unlock. A reason GitHub adds later reads like no reason.
 - Auto-merge turned on, with the merge method named for squash and rebase ("enabled auto-merge (squash)"), and turned off, with GitHub's reason when it gives one. The row names the user who turned it on or off.
 - An issue transferred from another repository, and an issue pinned or unpinned. Only issues have these, so pull requests show neither.
+- A Projects item added to a project, removed from one, or moved to another status ("moved this from Todo to In Progress in Roadmap"), and an issue converted from a draft item. The project's title links to the project. The row shows only for a project the viewer can see. The app does not load projects anywhere else. Classic project boards show nothing. Only issues have the converted row.
 
-Other GitHub timeline items do not show yet, such as project changes, issue structure changes, merge queue events, blocking, and deployments.
+Other GitHub timeline items do not show yet, such as issue structure changes, merge queue events, blocking, and deployments.
 
 Pull request review comments show their file path and the diff snippet GitHub attaches to the comment, when available. Added and removed lines keep their `+` and `-` markers. A reply to a review comment in the same review shows under the comment that started the thread, without repeating the file path or the diff. A reply whose thread starter is in another review shows as a comment of its own, with its file path and diff. A review's comment box holds only the review's own comment. Each comment thread is a separate box under it, with the file path and diff on top and the comments below, each with a small avatar joined to the next by a line.
 

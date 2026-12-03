@@ -17,7 +17,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
         login
         avatarUrl
       }
-      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, LABELED_EVENT, UNLABELED_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT, RENAMED_TITLE_EVENT, CONNECTED_EVENT, DISCONNECTED_EVENT, CROSS_REFERENCED_EVENT, REFERENCED_EVENT, LOCKED_EVENT, UNLOCKED_EVENT, TRANSFERRED_EVENT, PINNED_EVENT, UNPINNED_EVENT, MARKED_AS_DUPLICATE_EVENT, UNMARKED_AS_DUPLICATE_EVENT]) {
+      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, LABELED_EVENT, UNLABELED_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT, RENAMED_TITLE_EVENT, CONNECTED_EVENT, DISCONNECTED_EVENT, CROSS_REFERENCED_EVENT, REFERENCED_EVENT, LOCKED_EVENT, UNLOCKED_EVENT, TRANSFERRED_EVENT, PINNED_EVENT, UNPINNED_EVENT, MARKED_AS_DUPLICATE_EVENT, UNMARKED_AS_DUPLICATE_EVENT, ADDED_TO_PROJECT_V2_EVENT, REMOVED_FROM_PROJECT_V2_EVENT, PROJECT_V2_ITEM_STATUS_CHANGED_EVENT, CONVERTED_FROM_DRAFT_EVENT]) {
         pageInfo {
           hasNextPage
           endCursor
@@ -440,6 +440,52 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
                   nameWithOwner
                 }
               }
+            }
+          }
+          ... on AddedToProjectV2Event {
+            id
+            createdAt
+            actor {
+              login
+            }
+            project {
+              title
+              url
+            }
+          }
+          ... on RemovedFromProjectV2Event {
+            id
+            createdAt
+            actor {
+              login
+            }
+            project {
+              title
+              url
+            }
+          }
+          ... on ProjectV2ItemStatusChangedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            project {
+              title
+              url
+            }
+            previousStatus
+            status
+          }
+          ... on ConvertedFromDraftEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            project {
+              title
+              url
             }
           }
           ... on AssignedEvent {
