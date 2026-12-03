@@ -239,13 +239,14 @@ jobs:
           if [[ "$notes" == "## Installation"* ]]; then
             printf '%s\n' "$notes" > "$RUNNER_TEMP/notes.md"
           else
+            bt=$'\x60' # a backtick, kept out of single quotes so shellcheck does not flag it
             {
               printf '## Installation\n\n'
               printf 'Download the file for your system.\n\n'
               printf '| System | File |\n| --- | --- |\n'
-              printf '| macOS (Apple Silicon) | `GitThreads_%s_aarch64.dmg` |\n' "$version"
-              printf '| Windows (x64) | `GitThreads_%s_x64-setup.exe` |\n' "$version"
-              printf '| Linux (x64) | `GitThreads_%s_amd64.AppImage` or `GitThreads_%s_amd64.deb` |\n\n' "$version" "$version"
+              printf '| macOS (Apple Silicon) | %sGitThreads_%s_aarch64.dmg%s |\n' "$bt" "$version" "$bt"
+              printf '| Windows (x64) | %sGitThreads_%s_x64-setup.exe%s |\n' "$bt" "$version" "$bt"
+              printf '| Linux (x64) | %sGitThreads_%s_amd64.AppImage%s or %sGitThreads_%s_amd64.deb%s |\n\n' "$bt" "$version" "$bt" "$bt" "$version" "$bt"
               printf '[Step-by-step install instructions](%s#installation)\n\n' "$REPO_URL"
               printf '%s\n' "$notes"
             } > "$RUNNER_TEMP/notes.md"
