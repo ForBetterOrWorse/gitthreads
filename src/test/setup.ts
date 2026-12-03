@@ -1,17 +1,21 @@
 import '@testing-library/jest-dom/vitest';
 import { clearMocks } from '@tauri-apps/api/mocks';
-import { platform } from '@tauri-apps/plugin-os';
+import { arch, platform, version } from '@tauri-apps/plugin-os';
 import { afterEach, vi } from 'vitest';
 
 // The real module reads a global that the Rust plugin injects into the webview. A test picks
 // another platform with `vi.mocked(platform).mockReturnValue(...)`.
-vi.mock('@tauri-apps/plugin-os', () => ({ platform: vi.fn() }));
+vi.mock('@tauri-apps/plugin-os', () => ({ platform: vi.fn(), version: vi.fn(), arch: vi.fn() }));
 
 afterEach(() => {
   clearMocks();
   vi.mocked(platform).mockReturnValue('linux');
+  vi.mocked(version).mockReturnValue('6.8.0');
+  vi.mocked(arch).mockReturnValue('x86_64');
 });
 vi.mocked(platform).mockReturnValue('linux');
+vi.mocked(version).mockReturnValue('6.8.0');
+vi.mocked(arch).mockReturnValue('x86_64');
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,

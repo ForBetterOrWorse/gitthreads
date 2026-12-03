@@ -17,7 +17,7 @@ export type LinkFailure = { address: string | null };
 /** The Desktop alerts pages, one per part of the inbox sidebar. */
 export type AlertPage = 'priority' | 'viewer' | 'organizations' | 'people';
 
-export type SettingsSection = 'general' | 'data' | 'replace-token' | `alerts-${AlertPage}`;
+export type SettingsSection = 'general' | 'data' | 'about' | 'replace-token' | `alerts-${AlertPage}`;
 
 type ViewState = {
   screen: 'inbox' | 'settings';

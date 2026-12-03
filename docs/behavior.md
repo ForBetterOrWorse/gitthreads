@@ -157,7 +157,7 @@ A backup made for another account is refused.
 
 ## About
 
-Settings, About shows the running version, links to report a bug and to the license, a Copy diagnostics button that copies only the version, OS, and architecture, and the release notes of the running version. The notes come from `CHANGELOG.md` bundled at build time, so About makes no network call.
+Settings, About GitThreads shows the running version under its heading, a link to report a bug, a description that calls the app unofficial, a separate line naming the license, a Copy diagnostics button that copies only the version, OS, and architecture, and the release notes of the running version. The notes come from `CHANGELOG.md` bundled at build time, so About makes no network call.
 
 ## Agent access
 

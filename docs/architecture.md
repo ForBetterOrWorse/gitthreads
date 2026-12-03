@@ -42,7 +42,7 @@ UI, `src/`:
 | `inbox/`              | Pure derivations (home list, nav tree, list items) and the shared action runners                                |
 | `hooks/`              | Keyboard shortcuts, focus helpers                                                                               |
 | `components/`         | Screens and components: sign-in, app shell, nav tree, thread list, conversation, settings, dialogs, live region |
-| `release-page.ts`     | `LATEST_RELEASE_URL`, the only place the release address lives                                                  |
+| `release-page.ts`     | The project's GitHub addresses (latest release, all releases, new issue, license), the only place they live     |
 | `test/`               | Test setup and the `mockIPC` helper                                                                             |
 
 The mock server, `mock-server/`, is a seeded generator, in-memory state, and MSW handlers for REST, GraphQL, and the OAuth device flow, served on `127.0.0.1:4010`. `docs/development.md` explains how to use it.
@@ -242,7 +242,7 @@ A notification says nothing about mentions, review requests, assignments, or the
 
 ### Classification (`classify/attention.rs`)
 
-`categorize(event, mentions)` gives each event at most one category. The categories and their rules are in `docs/behavior.md` ("Categories"). `Mentions` matches `@login` and `@org/team` case-insensitively. `notification_category(reason, subject_type)` covers notifications with no readable events (approval requests, security alerts, and mentions on commits and releases); `apply_page` stores those as one event per notification update. `AttentionCategory::is_whole_thread()` is true for approval requests and security alerts. The item is the thread, so its Mark as done is GitHub's Mark as done. The other four are event categories, whose Mark as done clears events locally.
+`categorize(event, mentions)` gives each event at most one category. The categories and their rules are in `docs/behavior.md` ("GitThreads and GitHub's inbox"). `Mentions` matches `@login` and `@org/team` case-insensitively. `notification_category(reason, subject_type)` covers notifications with no readable events (approval requests, security alerts, and mentions on commits and releases); `apply_page` stores those as one event per notification update. `AttentionCategory::is_whole_thread()` is true for approval requests and security alerts. The item is the thread, so its Mark as done is GitHub's Mark as done. The other four are event categories, whose Mark as done clears events locally.
 
 ## Actions (`actions.rs`, `db/action_queue.rs`)
 
@@ -313,6 +313,15 @@ Rust checks for a new version, downloads it, and installs it. The decisions and 
 
 - **Restart to update.** `restart_to_update` runs `begin_install` (`NotReady` when nothing is ready or an install already runs), installs inside `spawn_blocking`, then calls `AppHandle::request_restart()`. A failure clears the install flag and returns `InstallFailed`; the reason goes to the log only. Because the install flag stays set, the restart's own `Exit` does not install a second time. On Windows a successful install exits the process, and the installer reopens the app.
 
+## About (`src/components/settings/about-settings.tsx`)
+
+The About section of the Settings page (`SettingsSection` `about`) runs entirely in the webview and makes no network call.
+
+- The version is `currentVersion` from `useAppUpdateStore`. The section renders nothing until the store has loaded.
+- The release notes come from `CHANGELOG.md`, which release-please rewrites in the release pull request together with the version bump, so the changelog bundled into a build always has a section for that build's version. `about-settings.tsx` imports it with Vite's `?raw` suffix, and `parseReleaseNotes` (`release-notes.ts`) returns the section whose heading matches the running version, with the commit and pull request links removed from each entry. It returns `null` when no section matches.
+- **Copy diagnostics** reads `platform()`, `version()`, and `arch()` from `@tauri-apps/plugin-os`, which read values the plugin injects into every webview (no IPC call or permission), and writes them with `navigator.clipboard`.
+- Links open through `openLink`, with `OpenLinkFallback` when it rejects. Their addresses are in `src/release-page.ts`.
+
 ## Desktop alerts (`alerts.rs`, `db/alert_rules.rs`)
 
 Rust sends every alert, so Rust owns the rules. What alerts and the defaults are in `docs/behavior.md` ("Desktop alerts"). Delivery and the badge on each system: `docs/platform-notes.md`.
@@ -339,7 +348,7 @@ Zustand stores in `src/store/`. Components read them through hooks.
 The list must not move while the user reads it. So `inbox-store` keeps two snapshots: `threads` (what the screen shows) and `incoming` (the newest data, while held).
 
 - On `inbox-changed` the store refetches with `get_inbox`. It shows the result at once when the window is not focused or the source is `firstSync`, `refresh`, or `import`; otherwise it only sets `incoming`.
-- `newItems(shown, incoming)` decides which held items are new notifications: unread items with activity the screen lacks. It drives the footer button, the announcement, and the blocked actions. The rules are in `docs/behavior.md` ("New notifications").
+- `newItems(shown, incoming)` decides which held items are new notifications: unread items with activity the screen lacks. It drives the footer button, the announcement, and the blocked actions. Why the app holds changes, and what it blocks, is in `docs/behavior.md` ("New notifications").
 - `loadHeldItems` (`src/inbox/load-held-items.ts`) and the conversation pane's Load button call `showHeld()`.
 
 ### Optimistic actions

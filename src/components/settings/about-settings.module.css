@@ -1,0 +1,24 @@
+/* One body size for the description, links, and list items; Primer's defaults differ per element. */
+.page {
+  font-size: var(--text-body-size-medium);
+}
+
+.groupTitle {
+  font-size: var(--text-body-size-medium);
+}
+
+.muted {
+  color: var(--fgColor-muted);
+}
+
+/* A native rule: Primer has no divider component. */
+.divider {
+  margin: 0;
+  border: 0;
+  border-block-start: 1px solid var(--borderColor-muted);
+}
+
+.items {
+  margin-block: 0;
+  padding-inline-start: var(--base-size-20);
+}

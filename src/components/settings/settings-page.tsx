@@ -1,9 +1,10 @@
-import { ArrowLeftIcon, BellIcon, DatabaseIcon, GearIcon, KeyIcon } from '@primer/octicons-react';
+import { ArrowLeftIcon, BellIcon, DatabaseIcon, GearIcon, InfoIcon, KeyIcon } from '@primer/octicons-react';
 import { Heading, IconButton, NavList, PageLayout, Stack } from '@primer/react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore, type AlertPage, type SettingsSection } from '../../store/view-store';
 import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
+import { AboutHeading, AboutSettings } from './about-settings';
 import { AlertSettings } from './alert-settings';
 import { DataSettings } from './data-settings';
 import { GeneralSettings } from './general-settings';
@@ -16,6 +17,7 @@ type Section = { id: SettingsSection; label: string; alertPage?: AlertPage };
 const GENERAL: Section = { id: 'general', label: 'General' };
 const DATA: Section = { id: 'data', label: 'Data' };
 const REPLACE_TOKEN: Section = { id: 'replace-token', label: 'Replace token' };
+const ABOUT: Section = { id: 'about', label: 'About' };
 
 /** One page per part of the inbox sidebar, so each page stays short. */
 const ALERT_SECTIONS: Section[] = [
@@ -38,7 +40,7 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
   const section = useViewStore((state) => state.settingsSection);
   const authMethod = useSessionStore((state) => state.session?.authMethod);
   const showToken = authMethod !== 'oauth' || showTokenForOAuth;
-  const sections = [GENERAL, ...ALERT_SECTIONS, DATA, ...(showToken ? [REPLACE_TOKEN] : [])];
+  const sections = [GENERAL, ...ALERT_SECTIONS, DATA, ...(showToken ? [REPLACE_TOKEN] : []), ABOUT];
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   // The inbox that held focus is hidden behind the page, so focus starts at the page heading.
@@ -94,6 +96,12 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
               </NavList.LeadingVisual>
             </SectionItem>
           ) : null}
+          <NavList.Divider />
+          <SectionItem id={ABOUT.id} label={ABOUT.label} current={section}>
+            <NavList.LeadingVisual>
+              <InfoIcon />
+            </NavList.LeadingVisual>
+          </SectionItem>
         </NavList>
       </PageLayout.Pane>
       <PageLayout.Content as="main">
@@ -101,10 +109,14 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
           {sections.map(({ id, label, alertPage }) => (
             <FadePanel key={id} active={section === id} unmountWhenHidden>
               <Stack gap="spacious" className={styles.section}>
-                <Heading as="h2" variant="medium">
-                  {alertPage ? `Desktop alerts: ${label}` : label}
-                </Heading>
-                {alertPage ? <AlertSettings page={alertPage} /> : id === 'replace-token' ? <ReplaceTokenForm /> : id === 'data' ? <DataSettings /> : <GeneralSettings />}
+                {id === 'about' ? (
+                  <AboutHeading />
+                ) : (
+                  <Heading as="h2" variant="medium">
+                    {alertPage ? `Desktop alerts: ${label}` : label}
+                  </Heading>
+                )}
+                {alertPage ? <AlertSettings page={alertPage} /> : id === 'replace-token' ? <ReplaceTokenForm /> : id === 'data' ? <DataSettings /> : id === 'about' ? <AboutSettings /> : <GeneralSettings />}
               </Stack>
             </FadePanel>
           ))}

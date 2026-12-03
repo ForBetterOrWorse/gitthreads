@@ -5,7 +5,7 @@
 <h1 align="center">GitThreads</h1>
 
 <p align="center">
-  A desktop inbox for GitHub notifications, for macOS, Windows, and Linux.
+  An unofficial desktop inbox for GitHub notifications, for macOS, Windows, and Linux.
 </p>
 
 > [!NOTE]
