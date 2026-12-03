@@ -1,5 +1,5 @@
 import { getResponse } from 'msw';
-import type { MockConversation, MockInbox, MockThread } from '../data/generate-inbox';
+import type { MockConversation, MockConversationOnlyItem, MockInbox, MockThread } from '../data/generate-inbox';
 import { createMockState, type MockState, type Scenario } from '../mock-state';
 import { createGraphqlHandlers, findForbiddenRepo, SLOW_DELAY_MS } from './graphql';
 import { PAGE_SIZE } from './graphql-shapes';
@@ -613,18 +613,44 @@ describe('conversation events', () => {
     return body.data?.repository[field].timelineItems.nodes as Record<string, unknown>[];
   }
 
-  it('should serve commits, force-pushes, draft changes, and links to the conversation query and keep them out of the activity window', async () => {
+  /** The GraphQL `__typename` of each mock conversation-only type. A type added to `MockConversationOnlyItem` fails to compile until it has an entry, so the test below checks every such type, including one left out of the generator's conversation-only filter. */
+  const typenames: Record<MockConversationOnlyItem['type'], string> = {
+    commit: 'PullRequestCommit',
+    'force-pushed': 'HeadRefForcePushedEvent',
+    'ready-for-review': 'ReadyForReviewEvent',
+    'converted-to-draft': 'ConvertToDraftEvent',
+    connected: 'ConnectedEvent',
+    disconnected: 'DisconnectedEvent',
+    labeled: 'LabeledEvent',
+    unlabeled: 'UnlabeledEvent',
+    milestoned: 'MilestonedEvent',
+    demilestoned: 'DemilestonedEvent',
+    'renamed-title': 'RenamedTitleEvent',
+    'base-ref-changed': 'BaseRefChangedEvent',
+    unassigned: 'UnassignedEvent',
+    'review-request-removed': 'ReviewRequestRemovedEvent',
+    'review-dismissed': 'ReviewDismissedEvent',
+  };
+
+  it('should serve every conversation-only item type to the conversation queries and keep each out of the activity window', async () => {
     const state = createState();
-    const pullRequests = state.accounts.mainuser.inbox.threads.filter((t) => t.conversation.kind === 'pullRequest');
-    const conversation = (await Promise.all(pullRequests.map((thread) => conversationNodes(state, 'PullRequestConversation', thread)))).flat();
+    const threads = state.accounts.mainuser.inbox.threads;
+    const pullRequests = threads.filter((t) => t.conversation.kind === 'pullRequest');
+    const issues = threads.filter((t) => t.conversation.kind === 'issue');
+    const conversation = (
+      await Promise.all([
+        ...pullRequests.map((thread) => conversationNodes(state, 'PullRequestConversation', thread)),
+        ...issues.map((thread) => conversationNodes(state, 'IssueConversation', thread)),
+      ])
+    ).flat();
     const activity = await Promise.all(
-      pullRequests.map(async ({ notification, conversation: pullRequest }) => {
+      [...pullRequests, ...issues].map(async ({ notification, conversation: thread }) => {
         const { owner, name } = split(notification.repository.full_name);
-        const { body } = await runBatch(state, [{ owner, name, number: (pullRequest as { number: number }).number, field: 'issueOrPullRequest' }]);
+        const { body } = await runBatch(state, [{ owner, name, number: (thread as { number: number }).number, field: 'issueOrPullRequest' }]);
         return body.data?.t0.issueOrPullRequest.timelineItems.nodes as Record<string, unknown>[];
       })
     );
-    const conversationOnly = ['PullRequestCommit', 'HeadRefForcePushedEvent', 'ReadyForReviewEvent', 'ConvertToDraftEvent', 'ConnectedEvent'];
+    const conversationOnly = Object.values(typenames);
 
     const served = new Set(conversation.map((node) => node.__typename));
     expect(conversationOnly.filter((typename) => !served.has(typename))).toEqual([]);

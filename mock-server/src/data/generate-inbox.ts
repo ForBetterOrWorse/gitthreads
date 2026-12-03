@@ -1406,13 +1406,18 @@ function addPullRequestActivity(r: Random, ctx: Context, threads: MockThread[]) 
     if (r.chance(0.3)) {
       const number = conversation.number + r.int(1, 40);
       const nameWithOwner = notification.repository.full_name;
-      opening.push({
+      const connected: MockLinkEvent & { type: 'connected' } = {
         type: 'connected',
         id: id('CE'),
         actor: conversation.author.login,
         linked: { kind: 'issue', number, title: r.pick(linkedIssueTitles), nameWithOwner, htmlUrl: `${notification.repository.html_url}/issues/${number}` },
         createdAt: toIso(between(startMs, firstMs, 0.8)),
-      });
+      };
+      opening.push(connected);
+      // Chosen by the pull request number, not drawn, so it leaves the seeded stream and every other value alone.
+      if (conversation.number % 2 === 0) {
+        opening.push({ ...connected, type: 'disconnected', id: `${connected.id}_undo`, createdAt: toIso(between(startMs, firstMs, 0.85)) });
+      }
     }
     if (conversation.isDraft) {
       opening.push({ type: 'converted-to-draft', id: id('CTD'), actor: conversation.author.login, createdAt: toIso(between(startMs, firstMs, 0.9)) });
@@ -1480,10 +1485,19 @@ function addConversationEvents(r: Random, threads: MockThread[]) {
     const opening: MockTimelineItem[] = [];
     const at = (fraction: number) => toIso(between(startMs, firstMs, fraction));
     if (r.chance(0.4)) {
-      opening.push({ type: 'labeled', id: id('LE'), actor, label: r.pick(mockLabels), createdAt: at(0.3) });
+      const labeled: MockLabelChange & { type: 'labeled' } = { type: 'labeled', id: id('LE'), actor, label: r.pick(mockLabels), createdAt: at(0.3) };
+      opening.push(labeled);
+      // Chosen by the number, not drawn, so it leaves the seeded stream and every other value alone.
+      if (conversation.number % 3 === 0) {
+        opening.push({ ...labeled, type: 'unlabeled', id: `${labeled.id}_undo`, createdAt: at(0.4) });
+      }
     }
     if (r.chance(0.15)) {
-      opening.push({ type: 'milestoned', id: id('ME'), actor, title: r.pick(mockMilestones), createdAt: at(0.5) });
+      const milestoned: MockMilestoneChange & { type: 'milestoned' } = { type: 'milestoned', id: id('ME'), actor, title: r.pick(mockMilestones), createdAt: at(0.5) };
+      opening.push(milestoned);
+      if (conversation.number % 2 === 0) {
+        opening.push({ ...milestoned, type: 'demilestoned', id: `${milestoned.id}_undo`, createdAt: at(0.6) });
+      }
     }
 
     const after = new Map<number, MockTimelineItem>();
