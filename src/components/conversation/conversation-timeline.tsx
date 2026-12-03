@@ -16,8 +16,12 @@ import {
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
   IssueClosedIcon,
+  IssueOpenedIcon,
   IssueReopenedIcon,
+  IssueTrackedByIcon,
+  IssueTracksIcon,
   KeyIcon,
+  ListUnorderedIcon,
   LockIcon,
   MilestoneIcon,
   PencilIcon,
@@ -85,6 +89,16 @@ const EVENT_ICONS: Record<EventKind['event'], ReactNode> = {
   removedFromProject: <TableIcon />,
   projectStatusChanged: <TableIcon />,
   convertedFromDraft: <TableIcon />,
+  parentIssueAdded: <IssueTrackedByIcon />,
+  parentIssueRemoved: <IssueTrackedByIcon />,
+  subIssueAdded: <IssueTracksIcon />,
+  subIssueRemoved: <IssueTracksIcon />,
+  issueTypeAdded: <IssueOpenedIcon />,
+  issueTypeRemoved: <IssueOpenedIcon />,
+  issueTypeChanged: <IssueOpenedIcon />,
+  issueFieldAdded: <ListUnorderedIcon />,
+  issueFieldChanged: <ListUnorderedIcon />,
+  issueFieldRemoved: <ListUnorderedIcon />,
   markedAsDuplicate: <DuplicateIcon />,
   unmarkedAsDuplicate: <DuplicateIcon />,
   labeled: <TagIcon />,
@@ -376,6 +390,70 @@ function eventVerb(event: ConversationEvent): ReactNode {
       return (
         <>
           converted this from a draft in <ProjectLink project={event.project} />
+        </>
+      );
+    case 'parentIssueAdded':
+      return (
+        <>
+          added <SubjectLink linked={event.parent} /> as a parent issue
+        </>
+      );
+    case 'parentIssueRemoved':
+      return (
+        <>
+          removed <SubjectLink linked={event.parent} /> as a parent issue
+        </>
+      );
+    case 'subIssueAdded':
+      return (
+        <>
+          added <SubjectLink linked={event.subIssue} /> as a sub-issue
+        </>
+      );
+    case 'subIssueRemoved':
+      return (
+        <>
+          removed <SubjectLink linked={event.subIssue} /> as a sub-issue
+        </>
+      );
+    case 'issueTypeAdded':
+      return (
+        <>
+          added the <span className={styles.identity}>{event.issueType}</span> issue type
+        </>
+      );
+    case 'issueTypeRemoved':
+      return (
+        <>
+          removed the <span className={styles.identity}>{event.issueType}</span> issue type
+        </>
+      );
+    case 'issueTypeChanged':
+      return (
+        <>
+          changed the issue type from <span className={styles.identity}>{event.previousIssueType}</span> to <span className={styles.identity}>{event.issueType}</span>
+        </>
+      );
+    case 'issueFieldAdded':
+      return (
+        <>
+          set <span className={styles.identity}>{event.field}</span> to <span className={styles.identity}>{event.value}</span>
+        </>
+      );
+    case 'issueFieldChanged':
+      return (
+        <>
+          changed <span className={styles.identity}>{event.field}</span> from <span className={styles.identity}>{event.previousValue ?? 'none'}</span> to <span className={styles.identity}>{event.value ?? 'none'}</span>
+        </>
+      );
+    case 'issueFieldRemoved':
+      return event.value === null ? (
+        <>
+          cleared <span className={styles.identity}>{event.field}</span>
+        </>
+      ) : (
+        <>
+          removed <span className={styles.identity}>{event.value}</span> from <span className={styles.identity}>{event.field}</span>
         </>
       );
     case 'markedAsDuplicate':

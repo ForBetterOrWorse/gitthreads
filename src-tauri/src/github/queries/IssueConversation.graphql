@@ -17,7 +17,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
         login
         avatarUrl
       }
-      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, LABELED_EVENT, UNLABELED_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT, RENAMED_TITLE_EVENT, CONNECTED_EVENT, DISCONNECTED_EVENT, CROSS_REFERENCED_EVENT, REFERENCED_EVENT, LOCKED_EVENT, UNLOCKED_EVENT, TRANSFERRED_EVENT, PINNED_EVENT, UNPINNED_EVENT, MARKED_AS_DUPLICATE_EVENT, UNMARKED_AS_DUPLICATE_EVENT, ADDED_TO_PROJECT_V2_EVENT, REMOVED_FROM_PROJECT_V2_EVENT, PROJECT_V2_ITEM_STATUS_CHANGED_EVENT, CONVERTED_FROM_DRAFT_EVENT]) {
+      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, LABELED_EVENT, UNLABELED_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT, RENAMED_TITLE_EVENT, CONNECTED_EVENT, DISCONNECTED_EVENT, CROSS_REFERENCED_EVENT, REFERENCED_EVENT, LOCKED_EVENT, UNLOCKED_EVENT, TRANSFERRED_EVENT, PINNED_EVENT, UNPINNED_EVENT, MARKED_AS_DUPLICATE_EVENT, UNMARKED_AS_DUPLICATE_EVENT, ADDED_TO_PROJECT_V2_EVENT, REMOVED_FROM_PROJECT_V2_EVENT, PROJECT_V2_ITEM_STATUS_CHANGED_EVENT, CONVERTED_FROM_DRAFT_EVENT, PARENT_ISSUE_ADDED_EVENT, PARENT_ISSUE_REMOVED_EVENT, SUB_ISSUE_ADDED_EVENT, SUB_ISSUE_REMOVED_EVENT, ISSUE_TYPE_ADDED_EVENT, ISSUE_TYPE_REMOVED_EVENT, ISSUE_TYPE_CHANGED_EVENT, ISSUE_FIELD_ADDED_EVENT, ISSUE_FIELD_CHANGED_EVENT, ISSUE_FIELD_REMOVED_EVENT]) {
         pageInfo {
           hasNextPage
           endCursor
@@ -486,6 +486,193 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             project {
               title
               url
+            }
+          }
+          ... on ParentIssueAddedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            parent {
+              __typename
+              number
+              title
+              url
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+          ... on ParentIssueRemovedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            parent {
+              __typename
+              number
+              title
+              url
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+          ... on SubIssueAddedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            subIssue {
+              __typename
+              number
+              title
+              url
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+          ... on SubIssueRemovedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            subIssue {
+              __typename
+              number
+              title
+              url
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+          ... on IssueTypeAddedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            issueType {
+              name
+            }
+          }
+          ... on IssueTypeRemovedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            issueType {
+              name
+            }
+          }
+          ... on IssueTypeChangedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            issueType {
+              name
+            }
+            prevIssueType {
+              name
+            }
+          }
+          ... on IssueFieldAddedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            issueField {
+              __typename
+              ... on IssueFieldDate {
+                name
+              }
+              ... on IssueFieldMultiSelect {
+                name
+              }
+              ... on IssueFieldNumber {
+                name
+              }
+              ... on IssueFieldSingleSelect {
+                name
+              }
+              ... on IssueFieldText {
+                name
+              }
+            }
+            value
+            options {
+              name
+            }
+          }
+          ... on IssueFieldChangedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            issueField {
+              __typename
+              ... on IssueFieldDate {
+                name
+              }
+              ... on IssueFieldMultiSelect {
+                name
+              }
+              ... on IssueFieldNumber {
+                name
+              }
+              ... on IssueFieldSingleSelect {
+                name
+              }
+              ... on IssueFieldText {
+                name
+              }
+            }
+            previousValue
+            newValue
+            previousOptions {
+              name
+            }
+            newOptions {
+              name
+            }
+          }
+          ... on IssueFieldRemovedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            issueField {
+              __typename
+              ... on IssueFieldDate {
+                name
+              }
+              ... on IssueFieldMultiSelect {
+                name
+              }
+              ... on IssueFieldNumber {
+                name
+              }
+              ... on IssueFieldSingleSelect {
+                name
+              }
+              ... on IssueFieldText {
+                name
+              }
+            }
+            options {
+              name
             }
           }
           ... on AssignedEvent {

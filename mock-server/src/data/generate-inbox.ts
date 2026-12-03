@@ -252,6 +252,28 @@ export interface MockProjectStatusChange extends MockProjectEvent {
   status: string;
 }
 
+/** A parent issue or sub-issue named by a structure event. */
+export interface MockRelatedIssue extends MockPlainEvent {
+  related: MockLinked;
+}
+
+export interface MockIssueTypeChange extends MockPlainEvent {
+  issueType: string;
+  /** Set on a type change: the type the issue had before. */
+  previousIssueType: string | null;
+}
+
+/** The GraphQL `IssueFields` member the field belongs to. A select field is served as options and the others as a plain value. */
+export type MockIssueFieldKind = 'IssueFieldDate' | 'IssueFieldMultiSelect' | 'IssueFieldNumber' | 'IssueFieldSingleSelect' | 'IssueFieldText';
+
+/** A change to an issue field. A multi-select value joins its options with a comma and a space. `null` is no value. */
+export interface MockIssueFieldChange extends MockPlainEvent {
+  fieldName: string;
+  fieldKind: MockIssueFieldKind;
+  previousValue: string | null;
+  value: string | null;
+}
+
 /** A duplicate mark. `side` is what this conversation is: the duplicate (`other` is the canonical) or the canonical (`other` is the duplicate). */
 export interface MockDuplicateMark extends MockPlainEvent {
   side: 'duplicate' | 'canonical';
@@ -277,6 +299,9 @@ export type MockConversationOnlyItem =
   | ({ type: 'marked-as-duplicate' | 'unmarked-as-duplicate' } & MockDuplicateMark)
   | ({ type: 'added-to-project' | 'removed-from-project' | 'converted-from-draft' } & MockProjectEvent)
   | ({ type: 'project-status-changed' } & MockProjectStatusChange)
+  | ({ type: 'parent-issue-added' | 'parent-issue-removed' | 'sub-issue-added' | 'sub-issue-removed' } & MockRelatedIssue)
+  | ({ type: 'issue-type-added' | 'issue-type-removed' | 'issue-type-changed' } & MockIssueTypeChange)
+  | ({ type: 'issue-field-added' | 'issue-field-changed' | 'issue-field-removed' } & MockIssueFieldChange)
   | ({ type: 'labeled' | 'unlabeled' } & MockLabelChange)
   | ({ type: 'milestoned' | 'demilestoned' } & MockMilestoneChange)
   | ({ type: 'renamed-title' } & MockTitleChange)
@@ -314,6 +339,16 @@ const CONVERSATION_ONLY_TYPES: ReadonlySet<MockTimelineItem['type']> = new Set([
   'removed-from-project',
   'project-status-changed',
   'converted-from-draft',
+  'parent-issue-added',
+  'parent-issue-removed',
+  'sub-issue-added',
+  'sub-issue-removed',
+  'issue-type-added',
+  'issue-type-removed',
+  'issue-type-changed',
+  'issue-field-added',
+  'issue-field-changed',
+  'issue-field-removed',
   'labeled',
   'unlabeled',
   'milestoned',
@@ -1953,6 +1988,90 @@ function addProjectEvents(r: Random, threads: MockThread[]) {
   }
 }
 
+/** Offsets the seed of the stream `addIssueStructureEvents` draws from, so it never repeats another stream. */
+const ISSUE_STRUCTURE_SEED_OFFSET = 179_424_673;
+const issueTypes = ['Bug', 'Feature', 'Task'];
+const issueFields: readonly { name: string; kind: MockIssueFieldKind; values: readonly string[] }[] = [
+  { name: 'Priority', kind: 'IssueFieldSingleSelect', values: ['Low', 'Medium', 'High'] },
+  { name: 'Platforms', kind: 'IssueFieldMultiSelect', values: ['macOS', 'macOS, Linux', 'Windows, Linux'] },
+  { name: 'Estimate', kind: 'IssueFieldNumber', values: ['3', '5', '8'] },
+  { name: 'Target date', kind: 'IssueFieldDate', values: ['2026-12-15', '2027-01-31'] },
+  { name: 'Owner team', kind: 'IssueFieldText', values: ['Platform', 'Growth'] },
+];
+
+/**
+ * Adds issue structure events to issues: a parent issue, a sub-issue, an issue type, and an issue field, each added and sometimes removed or changed.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addIssueStructureEvents(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDOis${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { notification, conversation } of threads) {
+    if (conversation.kind !== 'issue') {
+      continue;
+    }
+    const sameRepository = notification.repository.full_name;
+    const actor = conversation.author.login;
+    const related = (): MockLinked => {
+      const number = conversation.number + r.int(1, 40);
+      const nameWithOwner = r.chance(0.2) ? OTHER_REPOSITORY : sameRepository;
+      return { kind: 'issue', number, title: r.pick(duplicateTitles), nameWithOwner, htmlUrl: `https://github.com/${nameWithOwner}/issues/${number}` };
+    };
+    const runs: MockConversationOnlyItem[][] = [];
+    if (r.chance(0.2)) {
+      const linked = related();
+      const added: MockConversationOnlyItem = { type: 'parent-issue-added', id: id('PA'), actor, related: linked, createdAt: '' };
+      runs.push(r.chance(0.3) ? [added, { ...added, type: 'parent-issue-removed', id: id('PR'), createdAt: '' }] : [added]);
+    }
+    if (r.chance(0.2)) {
+      const linked = related();
+      const added: MockConversationOnlyItem = { type: 'sub-issue-added', id: id('SA'), actor, related: linked, createdAt: '' };
+      runs.push(r.chance(0.3) ? [added, { ...added, type: 'sub-issue-removed', id: id('SR'), createdAt: '' }] : [added]);
+    }
+    if (r.chance(0.2)) {
+      const first = r.pick(issueTypes);
+      const second = r.pick(issueTypes.filter((type) => type !== first));
+      const added: MockConversationOnlyItem = { type: 'issue-type-added', id: id('TA'), actor, issueType: first, previousIssueType: null, createdAt: '' };
+      const followUp = r.pick(['changed', 'removed', 'none'] as const);
+      if (followUp === 'changed') {
+        runs.push([added, { type: 'issue-type-changed', id: id('TC'), actor, issueType: second, previousIssueType: first, createdAt: '' }]);
+      } else if (followUp === 'removed') {
+        runs.push([added, { type: 'issue-type-removed', id: id('TR'), actor, issueType: first, previousIssueType: null, createdAt: '' }]);
+      } else {
+        runs.push([added]);
+      }
+    }
+    if (r.chance(0.25)) {
+      const field = r.pick(issueFields);
+      const first = r.pick(field.values);
+      const second = r.pick(field.values.filter((value) => value !== first));
+      const common = { actor, fieldName: field.name, fieldKind: field.kind };
+      const added: MockConversationOnlyItem = { type: 'issue-field-added', id: id('FA'), ...common, previousValue: null, value: first, createdAt: '' };
+      const followUp = r.pick(['changed', 'removed', 'none'] as const);
+      if (followUp === 'changed') {
+        runs.push([added, { type: 'issue-field-changed', id: id('FC'), ...common, previousValue: first, value: second, createdAt: '' }]);
+      } else if (followUp === 'removed') {
+        runs.push([added, { type: 'issue-field-removed', id: id('FR'), ...common, previousValue: first, value: null, createdAt: '' }]);
+      } else {
+        runs.push([added]);
+      }
+    }
+    // Each run gets its own spot in the timeline; the placeholder times above are replaced here.
+    for (const run of runs) {
+      const { timeline } = conversation;
+      const index = r.int(-1, timeline.length - 1);
+      const lower = index < 0 ? Date.parse(conversation.createdAt) : Date.parse(timeline[index].createdAt);
+      const upper = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : lower + 60 * MINUTE_MS;
+      const base = between(lower, upper, 0.5);
+      const placed = run.map((item, position) => ({ ...item, createdAt: toIso(base + position * SECOND_MS) }));
+      conversation.timeline = [...timeline.slice(0, index + 1), ...placed, ...timeline.slice(index + 1)];
+    }
+  }
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -1967,6 +2086,7 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   addDuplicatesAndDetails(createRandom(seed + DUPLICATES_SEED_OFFSET), threads);
   addMinimizedComments(createRandom(seed + MINIMIZED_SEED_OFFSET), threads);
   addProjectEvents(createRandom(seed + PROJECTS_SEED_OFFSET), threads);
+  addIssueStructureEvents(createRandom(seed + ISSUE_STRUCTURE_SEED_OFFSET), threads);
 
   return {
     user: buildUser(login, userId),

@@ -921,6 +921,54 @@ pub enum EventKind {
     ConvertedFromDraft {
         project: LinkedProject,
     },
+    /// `parent` was set as this issue's parent issue.
+    ParentIssueAdded {
+        parent: LinkedSubject,
+    },
+    /// `parent` stopped being this issue's parent issue.
+    ParentIssueRemoved {
+        parent: LinkedSubject,
+    },
+    /// `sub_issue` was added as a sub-issue of this issue.
+    SubIssueAdded {
+        sub_issue: LinkedSubject,
+    },
+    /// `sub_issue` stopped being a sub-issue of this issue.
+    SubIssueRemoved {
+        sub_issue: LinkedSubject,
+    },
+    /// The issue got an issue type.
+    IssueTypeAdded {
+        issue_type: String,
+    },
+    /// The issue lost its issue type.
+    IssueTypeRemoved {
+        issue_type: String,
+    },
+    /// The issue's type changed from `previous_issue_type` to `issue_type`.
+    IssueTypeChanged {
+        issue_type: String,
+        previous_issue_type: String,
+    },
+    /// An issue field got a value. `value` is the date, number, or text, or the chosen options joined with a comma.
+    IssueFieldAdded {
+        field: String,
+        value: String,
+    },
+    /// An issue field changed value. Each value reads as in `IssueFieldAdded`.
+    IssueFieldChanged {
+        field: String,
+        /// `None` when the field had no value before.
+        previous_value: Option<String>,
+        /// `None` when the field has no value now.
+        value: Option<String>,
+    },
+    /// An issue field lost its value.
+    IssueFieldRemoved {
+        field: String,
+        /// The value the field held, read as in `IssueFieldAdded`. `None` when GitHub names none.
+        value: Option<String>,
+    },
     /// Names the other conversation: this one is the duplicate of `other`, or `other` is a duplicate of this one (see `side`).
     MarkedAsDuplicate {
         side: DuplicateSide,

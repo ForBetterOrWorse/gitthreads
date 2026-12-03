@@ -9,6 +9,7 @@ import {
   type MockDiscussionComment,
   type MockDiscussionConversation,
   type MockIssueConversation,
+  type MockIssueFieldChange,
   type MockLinked,
   type MockPullRequestConversation,
   type MockReview,
@@ -172,6 +173,19 @@ function linkedNode(linked: MockLinked) {
   };
 }
 
+function fieldNode(item: MockIssueFieldChange) {
+  return { __typename: item.fieldKind, name: item.fieldName };
+}
+
+/** A field's value as GitHub serves it: select fields as a list of options, the others as a plain string. `null` is no value. */
+function fieldValue(item: MockIssueFieldChange, from: 'value' | 'previousValue', valueKey: string, optionsKey: string) {
+  const value = item[from];
+  if (item.fieldKind === 'IssueFieldSingleSelect' || item.fieldKind === 'IssueFieldMultiSelect') {
+    return { [optionsKey]: value === null ? null : value.split(', ').map((name) => ({ name })) };
+  }
+  return { [valueKey]: value };
+}
+
 /** `own` is the node id and GraphQL type of the conversation the timeline belongs to, the subject side of a link or duplicate event. */
 interface OwnConversation {
   id: string;
@@ -266,6 +280,34 @@ function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversati
       return { __typename: 'ConvertedFromDraftEvent', id: item.id, createdAt: item.createdAt, actor, project: { title: item.projectTitle, url: item.projectUrl } };
     case 'project-status-changed':
       return { __typename: 'ProjectV2ItemStatusChangedEvent', id: item.id, createdAt: item.createdAt, actor, project: { title: item.projectTitle, url: item.projectUrl }, previousStatus: item.previousStatus, status: item.status };
+    case 'parent-issue-added':
+      return { __typename: 'ParentIssueAddedEvent', id: item.id, createdAt: item.createdAt, actor, parent: linkedNode(item.related) };
+    case 'parent-issue-removed':
+      return { __typename: 'ParentIssueRemovedEvent', id: item.id, createdAt: item.createdAt, actor, parent: linkedNode(item.related) };
+    case 'sub-issue-added':
+      return { __typename: 'SubIssueAddedEvent', id: item.id, createdAt: item.createdAt, actor, subIssue: linkedNode(item.related) };
+    case 'sub-issue-removed':
+      return { __typename: 'SubIssueRemovedEvent', id: item.id, createdAt: item.createdAt, actor, subIssue: linkedNode(item.related) };
+    case 'issue-type-added':
+      return { __typename: 'IssueTypeAddedEvent', id: item.id, createdAt: item.createdAt, actor, issueType: { name: item.issueType } };
+    case 'issue-type-removed':
+      return { __typename: 'IssueTypeRemovedEvent', id: item.id, createdAt: item.createdAt, actor, issueType: { name: item.issueType } };
+    case 'issue-type-changed':
+      return { __typename: 'IssueTypeChangedEvent', id: item.id, createdAt: item.createdAt, actor, issueType: { name: item.issueType }, prevIssueType: item.previousIssueType === null ? null : { name: item.previousIssueType } };
+    case 'issue-field-added':
+      return { __typename: 'IssueFieldAddedEvent', id: item.id, createdAt: item.createdAt, actor, issueField: fieldNode(item), ...fieldValue(item, 'value', 'value', 'options') };
+    case 'issue-field-changed':
+      return {
+        __typename: 'IssueFieldChangedEvent',
+        id: item.id,
+        createdAt: item.createdAt,
+        actor,
+        issueField: fieldNode(item),
+        ...fieldValue(item, 'previousValue', 'previousValue', 'previousOptions'),
+        ...fieldValue(item, 'value', 'newValue', 'newOptions'),
+      };
+    case 'issue-field-removed':
+      return { __typename: 'IssueFieldRemovedEvent', id: item.id, createdAt: item.createdAt, actor, issueField: fieldNode(item), ...fieldValue(item, 'previousValue', 'value', 'options') };
     case 'pinned':
       return { __typename: 'PinnedEvent', id: item.id, createdAt: item.createdAt, actor };
     case 'unpinned':
@@ -337,6 +379,17 @@ function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly 
       case 'removed-from-project':
       case 'project-status-changed':
         return true;
+      case 'parent-issue-added':
+      case 'parent-issue-removed':
+      case 'sub-issue-added':
+      case 'sub-issue-removed':
+      case 'issue-type-added':
+      case 'issue-type-removed':
+      case 'issue-type-changed':
+      case 'issue-field-added':
+      case 'issue-field-changed':
+      case 'issue-field-removed':
+        return !pullRequest;
       case 'transferred':
       case 'pinned':
       case 'unpinned':

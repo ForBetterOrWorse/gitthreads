@@ -220,6 +220,21 @@ pub struct RawNode {
     pub project: Option<RawProject>,
     pub previous_status: Option<String>,
     pub status: Option<String>,
+    /// The parent of a `ParentIssue*Event`. `None` when the viewer cannot see the issue.
+    pub parent: Option<RawReferenced>,
+    /// The sub-issue of a `SubIssue*Event`. `None` when the viewer cannot see the issue.
+    pub sub_issue: Option<RawReferenced>,
+    /// `None` when the issue type was deleted.
+    pub issue_type: Option<RawIssueType>,
+    pub prev_issue_type: Option<RawIssueType>,
+    /// `None` when the field was deleted, or its type is one the query has no fragment for.
+    pub issue_field: Option<RawIssueField>,
+    pub value: Option<String>,
+    pub options: Option<Vec<RawIssueFieldOption>>,
+    pub previous_value: Option<String>,
+    pub new_value: Option<String>,
+    pub previous_options: Option<Vec<RawIssueFieldOption>>,
+    pub new_options: Option<Vec<RawIssueFieldOption>>,
     pub label: Option<RawLabel>,
     pub milestone_title: Option<String>,
     pub previous_title: Option<String>,
@@ -230,6 +245,22 @@ pub struct RawNode {
     /// Kept as GitHub's string so a state added later does not fail the parse.
     pub previous_review_state: Option<String>,
     pub review: Option<RawDismissedReview>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawIssueType {
+    pub name: String,
+}
+
+/// An issue field of any type. `name` is `None` for a type the query has no fragment for.
+#[derive(Debug, Deserialize)]
+pub struct RawIssueField {
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawIssueFieldOption {
+    pub name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -478,6 +509,27 @@ fn linked_project(raw: Option<RawProject>) -> Option<LinkedProject> {
         title: raw.title,
         url: github_url(raw.url)?,
     })
+}
+
+/// What an issue field holds: the chosen options joined with a comma, else the plain value. `None` when it holds nothing.
+fn field_value(value: Option<String>, options: Option<Vec<RawIssueFieldOption>>) -> Option<String> {
+    let names: Vec<String> = options
+        .into_iter()
+        .flatten()
+        .map(|option| option.name)
+        .collect();
+    if names.is_empty() {
+        value.filter(|value| !value.is_empty())
+    } else {
+        Some(names.join(", "))
+    }
+}
+
+/// The issue another issue event names, with its repository only when it is not the timeline's own.
+/// `None` when GitHub withholds it.
+fn related_issue(timeline: &TimelineOf, side: Option<RawReferenced>) -> Option<LinkedSubject> {
+    let is_cross_repository = in_other_repository(timeline, side.as_ref());
+    linked_subject(timeline.own_id, side, None, is_cross_repository)
 }
 
 fn subject_name(raw: Option<RawSubject>) -> Option<String> {
@@ -755,6 +807,41 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
         },
         "ConvertedFromDraftEvent" => EventKind::ConvertedFromDraft {
             project: linked_project(node.project.take())?,
+        },
+        "ParentIssueAddedEvent" => EventKind::ParentIssueAdded {
+            parent: related_issue(timeline, node.parent.take())?,
+        },
+        "ParentIssueRemovedEvent" => EventKind::ParentIssueRemoved {
+            parent: related_issue(timeline, node.parent.take())?,
+        },
+        "SubIssueAddedEvent" => EventKind::SubIssueAdded {
+            sub_issue: related_issue(timeline, node.sub_issue.take())?,
+        },
+        "SubIssueRemovedEvent" => EventKind::SubIssueRemoved {
+            sub_issue: related_issue(timeline, node.sub_issue.take())?,
+        },
+        "IssueTypeAddedEvent" => EventKind::IssueTypeAdded {
+            issue_type: node.issue_type.take()?.name,
+        },
+        "IssueTypeRemovedEvent" => EventKind::IssueTypeRemoved {
+            issue_type: node.issue_type.take()?.name,
+        },
+        "IssueTypeChangedEvent" => EventKind::IssueTypeChanged {
+            issue_type: node.issue_type.take()?.name,
+            previous_issue_type: node.prev_issue_type.take()?.name,
+        },
+        "IssueFieldAddedEvent" => EventKind::IssueFieldAdded {
+            field: node.issue_field.take()?.name?,
+            value: field_value(node.value.take(), node.options.take())?,
+        },
+        "IssueFieldChangedEvent" => EventKind::IssueFieldChanged {
+            field: node.issue_field.take()?.name?,
+            previous_value: field_value(node.previous_value.take(), node.previous_options.take()),
+            value: field_value(node.new_value.take(), node.new_options.take()),
+        },
+        "IssueFieldRemovedEvent" => EventKind::IssueFieldRemoved {
+            field: node.issue_field.take()?.name?,
+            value: field_value(None, node.options.take()),
         },
         "MarkedAsDuplicateEvent" => {
             let (side, other) = duplicate_other(timeline, node)?;
@@ -1888,6 +1975,98 @@ mod tests {
                 EventKind::ConvertedFromDraft { project: roadmap() },
             ),
             (
+                "ParentIssueAddedEvent",
+                json!({"parent": linked_side("Issue", "I_9", 9, "o/r")}),
+                EventKind::ParentIssueAdded {
+                    parent: linked_issue(9, None),
+                },
+            ),
+            (
+                "ParentIssueRemovedEvent",
+                json!({"parent": linked_side("Issue", "I_5", 5, "x/y")}),
+                EventKind::ParentIssueRemoved {
+                    parent: linked_issue(5, Some("x/y")),
+                },
+            ),
+            (
+                "SubIssueAddedEvent",
+                json!({"subIssue": linked_side("Issue", "I_9", 9, "o/r")}),
+                EventKind::SubIssueAdded {
+                    sub_issue: linked_issue(9, None),
+                },
+            ),
+            (
+                "SubIssueRemovedEvent",
+                json!({"subIssue": linked_side("Issue", "I_5", 5, "x/y")}),
+                EventKind::SubIssueRemoved {
+                    sub_issue: linked_issue(5, Some("x/y")),
+                },
+            ),
+            (
+                "IssueTypeAddedEvent",
+                json!({"issueType": {"name": "Bug"}}),
+                EventKind::IssueTypeAdded {
+                    issue_type: "Bug".into(),
+                },
+            ),
+            (
+                "IssueTypeRemovedEvent",
+                json!({"issueType": {"name": "Bug"}}),
+                EventKind::IssueTypeRemoved {
+                    issue_type: "Bug".into(),
+                },
+            ),
+            (
+                "IssueTypeChangedEvent",
+                json!({"issueType": {"name": "Feature"}, "prevIssueType": {"name": "Bug"}}),
+                EventKind::IssueTypeChanged {
+                    issue_type: "Feature".into(),
+                    previous_issue_type: "Bug".into(),
+                },
+            ),
+            (
+                "IssueFieldAddedEvent",
+                json!({"issueField": {"__typename": "IssueFieldText", "name": "Owner team"}, "value": "Platform"}),
+                EventKind::IssueFieldAdded {
+                    field: "Owner team".into(),
+                    value: "Platform".into(),
+                },
+            ),
+            (
+                "IssueFieldAddedEvent",
+                json!({"issueField": {"__typename": "IssueFieldMultiSelect", "name": "Platforms"}, "options": [{"name": "macOS"}, {"name": "Linux"}]}),
+                EventKind::IssueFieldAdded {
+                    field: "Platforms".into(),
+                    value: "macOS, Linux".into(),
+                },
+            ),
+            (
+                "IssueFieldChangedEvent",
+                json!({"issueField": {"__typename": "IssueFieldSingleSelect", "name": "Priority"}, "previousOptions": [{"name": "Low"}], "newOptions": [{"name": "High"}]}),
+                EventKind::IssueFieldChanged {
+                    field: "Priority".into(),
+                    previous_value: Some("Low".into()),
+                    value: Some("High".into()),
+                },
+            ),
+            (
+                "IssueFieldChangedEvent",
+                json!({"issueField": {"__typename": "IssueFieldNumber", "name": "Estimate"}, "previousValue": null, "newValue": "5"}),
+                EventKind::IssueFieldChanged {
+                    field: "Estimate".into(),
+                    previous_value: None,
+                    value: Some("5".into()),
+                },
+            ),
+            (
+                "IssueFieldRemovedEvent",
+                json!({"issueField": {"__typename": "IssueFieldSingleSelect", "name": "Priority"}, "options": [{"name": "High"}]}),
+                EventKind::IssueFieldRemoved {
+                    field: "Priority".into(),
+                    value: Some("High".into()),
+                },
+            ),
+            (
                 "CrossReferencedEvent",
                 json!({"isCrossRepository": false, "willCloseTarget": false, "source": linked_side("Issue", "I_9", 9, "o/r")}),
                 EventKind::CrossReferenced {
@@ -2161,6 +2340,24 @@ mod tests {
             node["project"] = project;
             node["previousStatus"] = json!("Todo");
             node["status"] = json!("Done");
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
+            assert_eq!(conversation.items.len(), 1, "{typename}");
+        }
+    }
+
+    #[test]
+    fn should_drop_an_issue_structure_event_whose_other_side_is_hidden() {
+        let nameless_field = json!({"__typename": "IssueFieldFuture"});
+        for (typename, key, value) in [
+            ("ParentIssueAddedEvent", "parent", Value::Null),
+            ("SubIssueRemovedEvent", "subIssue", Value::Null),
+            ("IssueTypeAddedEvent", "issueType", Value::Null),
+            ("IssueFieldAddedEvent", "issueField", nameless_field),
+            ("IssueFieldAddedEvent", "issueField", Value::Null),
+        ] {
+            let mut node = event_node(typename, "EV_1");
+            node[key] = value;
+            node["value"] = json!("Platform");
             let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
             assert_eq!(conversation.items.len(), 1, "{typename}");
         }
