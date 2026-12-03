@@ -114,6 +114,103 @@ Probed on a public repository (`cli/cli`). Each query cost `1` point (`rateLimit
   - `BaseRefChangedEvent { previousRefName currentRefName }`, `ReviewRequestRemovedEvent { requestedReviewer }`, and `ReviewDismissedEvent { dismissalMessage review { author { login } } }`. These apply to pull requests only. `review` can be `null`.
 - This sample showed no image hosts in `bodyHTML`. The CSP `img-src` list stays as designed. Record the hosts if live bodies show others.
 
+### Timeline types: shown and excluded
+
+The conversation queries pass an explicit `itemTypes` list, so GitHub returns only the listed types. A type GitHub adds later is never requested, and a new member of a union the parser reads (`ReferencedSubject`, `IssueOrPullRequest`, `Closer`) has no fragment, so its row is dropped. A maintainer repeats the audit below when the GraphQL changelog check reports a change.
+
+The rule for every type: a type gets a row if GitHub's page draws it as its own row. A type is excluded if GitHub's page does not draw it, or if what it shows is already in the pane.
+
+#### Audit steps
+
+Agents never use a real token, so none of these steps calls `gh api` or the GitHub API.
+
+1. Fetch the public schema into a new, empty directory: `https://docs.github.com/public/fpt/schema.docs.graphql`. Keep the scripts you write in a different directory, and pass the schema path as an argument.
+2. List both enums with `awk '/^enum <Name> /,/^}/' schema.docs.graphql`, for `PullRequestTimelineItemsItemType` and `IssueTimelineItemsItemType`. Keep the lines that match `^\s+[A-Z0-9_]+$`. The pattern must include digits, or the `PROJECT_V2` values drop out.
+3. List the members of the `PullRequestTimelineItems` and `IssueTimelineItems` unions, and of `ReferencedSubject`, `IssueOrPullRequest`, and `Closer`. Run this Node script with the repo root and the schema path as arguments. It loads `graphql` from the repo's `node_modules`:
+
+   ```js
+   import { createRequire } from 'node:module';
+   import { readFileSync } from 'node:fs';
+   import { join } from 'node:path';
+
+   const [repoRoot, schemaPath] = process.argv.slice(2);
+   const require = createRequire(join(repoRoot, 'package.json'));
+   const { buildSchema } = require('graphql');
+   const sdl = readFileSync(schemaPath, 'utf8');
+   const schema = buildSchema(sdl, { assumeValid: true });
+   for (const name of ['PullRequestTimelineItems', 'IssueTimelineItems', 'ReferencedSubject', 'IssueOrPullRequest', 'Closer']) {
+     const members = schema
+       .getType(name)
+       .getTypes()
+       .map((type) => type.name);
+     console.log(`${name}: ${members.sort().join(' ')}`);
+   }
+   ```
+
+4. Match each enum value to a union member (`PROJECT_V2_ITEM_STATUS_CHANGED_EVENT` is `ProjectV2ItemStatusChangedEvent`). An enum value with no union member cannot be parsed, so it is excluded until the union gets a member.
+5. Diff the enum values against `itemTypes` in `src-tauri/src/github/queries/PullRequestConversation.graphql` and `IssueConversation.graphql`, and against the excluded rows in the table below. A value in neither is a type the app does not handle yet: run steps 7 and 8 for it. Every value in `itemTypes` has a fragment in the same file.
+6. Check that every member of `ReferencedSubject`, `IssueOrPullRequest`, and `Closer` that the parser reads has a fragment in the query that selects the union. A member with no fragment comes back as `{ __typename }` and the row is dropped.
+7. For a new type, open a public github.com thread that has one, signed out and with no token. Check whether GitHub's page draws the type as its own row. Record the date of the check with the result. If no public thread shows the type, say so in its reason.
+8. Add the type to `itemTypes` and a fragment to the query, or add it to the excluded rows with its reason.
+9. Validate each query file offline against the schema from step 1, built as in step 3: `validate(schema, parse(queryText))`, using `parse` and `validate` from `graphql`.
+
+The current counts are 82 values in `PullRequestTimelineItemsItemType` and 51 in `IssueTimelineItemsItemType`. All 51 issue values are also in the pull request enum. The `PullRequestTimelineItems` union has 80 members and `IssueTimelineItems` has 51. The unions the parser reads have these members: `ReferencedSubject` is `Issue` or `PullRequest`, `IssueOrPullRequest` is `Issue` or `PullRequest`, and `Closer` is `Commit`, `ProjectV2`, or `PullRequest` (checked 2026-12-03).
+
+#### Rules for rows
+
+- An event whose other side is hidden or deleted has no row. GitHub returns `null` for that side (a reference from a private repository the viewer cannot read, or from a deleted issue), and the parser drops the item. GitHub's page is expected to hide such references from a viewer without access. A signed-out check cannot confirm this, because a hidden reference looks the same as one that never existed. Where GitHub's page draws a generic row for a type instead (for example "added this to a project" for a private project), the row uses GitHub's wording for that case.
+- "Applies to" follows the query files: a type is in the issue query, the pull request query, or both. It records where the app requests the type.
+
+#### Type table
+
+One table lists every type the app shows and every type it excludes. Claims about what GitHub's page draws were checked on public threads, signed out.
+
+| Item type                            | Applies to | Status   | Reason                                                                                                                                                                                                           |
+| ------------------------------------ | ---------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ISSUE_COMMENT`                      | issue, PR  | shown    | GitHub draws it as a comment.                                                                                                                                                                                    |
+| `PULL_REQUEST_REVIEW`                | PR         | shown    | GitHub draws it as a review, with its inline comments.                                                                                                                                                           |
+| `PULL_REQUEST_COMMIT`                | PR         | shown    | GitHub draws it as a commit row.                                                                                                                                                                                 |
+| `MERGED_EVENT`                       | PR         | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `CLOSED_EVENT`                       | issue, PR  | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `REOPENED_EVENT`                     | issue, PR  | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `REVIEW_REQUESTED_EVENT`             | PR         | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `REVIEW_REQUEST_REMOVED_EVENT`       | PR         | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `REVIEW_DISMISSED_EVENT`             | PR         | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `ASSIGNED_EVENT`                     | issue, PR  | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `UNASSIGNED_EVENT`                   | issue, PR  | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `LABELED_EVENT`                      | issue, PR  | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `UNLABELED_EVENT`                    | issue, PR  | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `MILESTONED_EVENT`                   | issue, PR  | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `DEMILESTONED_EVENT`                 | issue, PR  | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `RENAMED_TITLE_EVENT`                | issue, PR  | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `BASE_REF_CHANGED_EVENT`             | PR         | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `HEAD_REF_FORCE_PUSHED_EVENT`        | PR         | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `READY_FOR_REVIEW_EVENT`             | PR         | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `CONVERT_TO_DRAFT_EVENT`             | PR         | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `CONNECTED_EVENT`                    | issue, PR  | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `DISCONNECTED_EVENT`                 | issue, PR  | shown    | GitHub draws it as its own row.                                                                                                                                                                                  |
+| `SUBSCRIBED_EVENT`                   | none       | excluded | GitHub does not draw it. It was not in the page data of about 170 old public issue threads (checked 2026-12-03).                                                                                                 |
+| `MENTIONED_EVENT`                    | none       | excluded | GitHub does not draw it. It was not in the same sample. A "mentioned this" row on GitHub is a cross-reference.                                                                                                   |
+| `UNSUBSCRIBED_EVENT`                 | none       | excluded | GitHub does not draw it. It was not in the same sample.                                                                                                                                                          |
+| `ARCHIVED_EVENT`                     | none       | excluded | The enum has the value, but neither union has an object type for it, so there are no fields to read. Check again in each audit.                                                                                  |
+| `UNARCHIVED_EVENT`                   | none       | excluded | Same as `ARCHIVED_EVENT`.                                                                                                                                                                                        |
+| `PULL_REQUEST_REVIEW_THREAD`         | none       | excluded | A thread already shows inside its review row. On about 60 thread rows across 10 public pull requests, every thread sat inside a review row, and GitHub draws no row of its own for it (checked 2026-12-03).      |
+| `PULL_REQUEST_COMMIT_COMMENT_THREAD` | none       | excluded | GitHub's pull request timeline does not draw commit comments, and its API stopped returning them (GitHub changelog, 2022-08-03).                                                                                 |
+| `PULL_REQUEST_REVISION_MARKER`       | none       | excluded | GitHub draws "new changes since you last viewed" only for a signed-in viewer after their own review, and signed-out pages draw none (checked 2026-12-03). The commits it points at are already rows in the pane. |
+| `ADDED_TO_PROJECT_EVENT`             | none       | excluded | Classic project event. GitHub retired classic projects, the schema marks the fields deprecated, and no public thread showed one (checked 2026-12-03).                                                            |
+| `REMOVED_FROM_PROJECT_EVENT`         | none       | excluded | Classic project event. Same reason as `ADDED_TO_PROJECT_EVENT`.                                                                                                                                                  |
+| `MOVED_COLUMNS_IN_PROJECT_EVENT`     | none       | excluded | Classic project event. Same reason as `ADDED_TO_PROJECT_EVENT`.                                                                                                                                                  |
+| `CONVERTED_NOTE_TO_ISSUE_EVENT`      | none       | excluded | Classic project event. Same reason as `ADDED_TO_PROJECT_EVENT`.                                                                                                                                                  |
+
+The table has 22 shown types (12 in the issue query, 22 in the pull request query) and 12 excluded types. When a type gets a row, add it as `shown` (or change its excluded row) and fill in "Applies to" from the query files. The "Reason" column for a shown type names where GitHub draws it.
+
+#### Known limitations
+
+These details are not in the schema, so no query can add them:
+
+- The "as code owners" and "due to automatic review settings" wording on review requests. `ReviewRequestedEvent` has only `actor`, `requestedReviewer`, `createdAt`, `id`, and `pullRequest`.
+- The check summary on the merged row ("21 checks passed"). It is page status, not a timeline field.
+
 ## 6. `FindDiscussion`
 
 `search(type: DISCUSSION, first: 5, query: "repo:<owner>/<name> in:title \"<title>\"")` returned one node with an exact title match, fields `number`, `title`, `updatedAt`. Cost `1` point.
