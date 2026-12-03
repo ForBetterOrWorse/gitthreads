@@ -365,19 +365,133 @@ describe('ConversationPane', () => {
       expect(markRead).not.toHaveBeenCalled();
     });
 
-    it("should switch to the thread's home list and open the whole thread on View full thread", async () => {
+    it('should expand the whole thread in place on Show all, mark the thread read, and collapse again on Show less', async () => {
       const user = userEvent.setup();
-      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), set_attention_read: () => ({ threads: [], removedThreadIds: [] }), mark_read: () => ({ threads: [], removedThreadIds: [] }) });
+      const messages: string[] = [];
+      setAnnouncer((message) => messages.push(message));
+      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), set_attention_read: () => ({ threads: [], removedThreadIds: [] }), mark_read: markRead });
+      open([makeThread({ unread: true, attention: [mentionItem] })], 't1:mention');
+      render(<ConversationPane />);
+
+      await user.click(await screen.findByRole('button', { name: 'Show all' }));
+
+      expect(useViewStore.getState().openId).toBe('t1:mention');
+      expect(screen.getByRole('heading', { name: 'Showing all activity in this thread' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Show less' })).toHaveFocus();
+      expect(screen.getByText('Opening post')).toBeInTheDocument();
+      expect(screen.getByText('Later reply')).toBeInTheDocument();
+      expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+
+      await user.click(screen.getByRole('button', { name: 'Show less' }));
+
+      expect(screen.getByRole('heading', { name: 'Showing comments that mention you' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Show all' })).toHaveFocus();
+      expect(screen.queryByText('Opening post')).not.toBeInTheDocument();
+      expect(screen.getByText('Hey @me')).toBeInTheDocument();
+      expect(messages).toEqual(['Showing all activity in this thread', 'Showing comments that mention you']);
+      setAnnouncer(null);
+    });
+
+    it('should offer Show less and mark the thread read once Load more expands the last hidden run', async () => {
+      const user = userEvent.setup();
+      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), set_attention_read: () => ({ threads: [], removedThreadIds: [] }), mark_read: markRead });
+      open([makeThread({ unread: true, attention: [mentionItem] })], 't1:mention');
+      render(<ConversationPane />);
+
+      await user.click((await screen.findAllByRole('button', { name: 'Load more' }))[0]);
+      expect(screen.getByRole('button', { name: 'Show all' })).toBeInTheDocument();
+      expect(markRead).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole('button', { name: 'Load more' }));
+
+      expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
+      expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+    });
+
+    it('should show only its events again when the item is opened again', async () => {
+      const user = userEvent.setup();
+      installTauriMocks({
+        get_cached_conversation: () => makeConversation({ items }),
+        fetch_conversation: () => makeConversation({ items }),
+        set_attention_read: () => ({ threads: [], removedThreadIds: [] }),
+        mark_read: () => ({ threads: [], removedThreadIds: [] }),
+      });
+      open([makeThread({ attention: [mentionItem] }), makeThread({ id: 't2' })], 't1:mention');
+      render(<ConversationPane />);
+      await user.click(await screen.findByRole('button', { name: 'Show all' }));
+
+      act(() => useViewStore.setState({ openId: 't2' }));
+      act(() => useViewStore.setState({ openId: 't1:mention' }));
+
+      expect(await screen.findByRole('button', { name: 'Show all' })).toBeInTheDocument();
+      expect(screen.queryByText('Opening post')).not.toBeInTheDocument();
+    });
+
+    it('should mark the thread read on open when its events are the whole thread', async () => {
+      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items: [items[1]] }), set_attention_read: () => ({ threads: [], removedThreadIds: [] }), mark_read: markRead });
+      open([makeThread({ unread: true, attention: [mentionItem] })], 't1:mention');
+      render(<ConversationPane />);
+
+      expect(await screen.findByText('This thread has no other activity.')).toBeInTheDocument();
+      expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+    });
+
+    it('should offer Mark thread as done only once the whole thread shows, and mark the thread done and close the item on it', async () => {
+      const user = userEvent.setup();
+      const markDone = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      installTauriMocks({
+        get_cached_conversation: () => null,
+        fetch_conversation: () => makeConversation({ items }),
+        set_attention_read: () => ({ threads: [], removedThreadIds: [] }),
+        mark_read: () => ({ threads: [], removedThreadIds: [] }),
+        mark_done: markDone,
+      });
+      open([makeThread({ attention: [mentionItem] })], 't1:mention');
+      render(<ConversationPane />);
+      await user.click(await screen.findByRole('button', { name: 'Show all' }));
+      expect(screen.getByRole('button', { name: 'Mark thread as done' })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Show less' }));
+      expect(screen.queryByRole('button', { name: 'Mark thread as done' })).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Show all' }));
+      await user.click(screen.getByRole('button', { name: 'Mark thread as done' }));
+
+      await vi.waitFor(() => expect(markDone).toHaveBeenCalledWith({ ids: ['t1'] }));
+      expect(useViewStore.getState().openId).toBeNull();
+    });
+
+    it('should leave Mark thread as done unavailable offline', async () => {
+      const user = userEvent.setup();
+      const markDone = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      const whole = makeConversation({ items: [items[1]] });
+      installTauriMocks({ get_cached_conversation: () => whole, fetch_conversation: () => whole, mark_done: markDone });
+      useSyncStore.setState({ syncStatus: offline });
       open([makeThread({ attention: [mentionItem] })], 't1:mention');
       render(<ConversationPane />);
 
-      await user.click(await screen.findByRole('button', { name: 'View full thread' }));
+      const done = await screen.findByRole('button', { name: 'Mark thread as done' });
+      await user.click(done);
 
-      expect(useViewStore.getState().nav).toEqual({ kind: 'repo', repo: 'acme/frontend' });
-      expect(useViewStore.getState().openId).toBe('t1');
-      expect(await screen.findByText('Opening post')).toBeInTheDocument();
+      expect(done).toHaveAttribute('aria-disabled', 'true');
+      expect(markDone).not.toHaveBeenCalled();
+      expect(useViewStore.getState().openId).toBe('t1:mention');
+    });
+
+    it('should not mark the thread read on Show all while the thread has new updates', async () => {
+      const user = userEvent.setup();
+      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), set_attention_read: () => ({ threads: [], removedThreadIds: [] }), mark_read: markRead });
+      useInboxStore.setState({ incoming: [makeThread({ unread: true, updatedAt: '2026-06-02T12:00:00Z', attention: [mentionItem] })] });
+      open([makeThread({ unread: true, attention: [mentionItem] })], 't1:mention');
+      render(<ConversationPane />);
+
+      await user.click(await screen.findByRole('button', { name: 'Show all' }));
+
       expect(screen.getByText('Later reply')).toBeInTheDocument();
-      expect(screen.queryByRole('heading', { name: 'Showing comments that mention you' })).not.toBeInTheDocument();
+      expect(markRead).not.toHaveBeenCalled();
     });
 
     it('should show the whole conversation and mark the thread read for an item whose events only the notification shows', async () => {
@@ -389,7 +503,7 @@ describe('ConversationPane', () => {
 
       expect(await screen.findByText('Opening post')).toBeInTheDocument();
       expect(screen.queryByRole('heading', { name: 'Showing comments that mention you' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'View full thread' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Show all' })).not.toBeInTheDocument();
       expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
     });
 
@@ -401,7 +515,7 @@ describe('ConversationPane', () => {
       render(<ConversationPane />);
 
       expect(await screen.findByText('Opening post')).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'View full thread' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Show all' })).not.toBeInTheDocument();
       expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
     });
 

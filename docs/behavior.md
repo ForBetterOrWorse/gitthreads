@@ -133,7 +133,7 @@ A stored event stays in its item until the user marks the item done. A later upd
 
 ### Read state of an item
 
-An item of an event category has its own read state, separate from its thread's, because the thread is also an entry in its home list. Each of its events has a read flag, and the item is unread while any of its events is unread. Opening such an item marks only its events read and leaves the thread's read state alone, and Mark as read and Mark as unread on it set only its events.
+An item of an event category has its own read state, separate from its thread's, because the thread is also an entry in its home list. Each of its events has a read flag, and the item is unread while any of its events is unread. Opening such an item marks only its events read and leaves the thread's read state alone, unless its panel shows the whole thread (see "The item panel"). Mark as read and Mark as unread on it set only its events.
 
 An Approval request or Security alert item is the thread, so it has the thread's read state. Opening it, Mark as read, and Mark as unread act on the thread, the same as on a thread in any other list.
 
@@ -141,7 +141,21 @@ Opening a thread or marking it read marks the thread read, which also marks all 
 
 ### The item panel
 
-Opening an item of an event category shows only its events from the thread's conversation, in timeline order. A prompt at the top says what the panel shows, and "View full thread" switches the sidebar to the thread's home list and opens the thread there. Other timeline items between the events collapse into "N hidden items" with a "Load more" button that expands them in place. An event missing from the conversation, such as a comment deleted on GitHub, shows as "This activity is no longer available." The panel draws no "New since you last read" divider.
+Opening an item of an event category shows only its events from the thread's conversation, in timeline order. Other timeline items between the events collapse into "N hidden items" with a "Load more" button that expands them in place. An event missing from the conversation, such as a comment deleted on GitHub, shows as "This activity is no longer available." The panel draws no "New since you last read" divider.
+
+A prompt at the top says what the panel shows (`docs/adr/2026-12-04-expand-item-in-place.md`):
+
+- While any hidden run is collapsed, it reads "Showing comments that mention you" (or the category's title) with "Other activity in this thread is collapsed." and a **Show all** button, which expands every hidden run in place. The sidebar and the open item stay as they are.
+- Once every hidden run shows, from Show all or from clicking each Load more, it reads "Showing all activity in this thread" with **Show less**, which collapses them all again, and **Mark thread as done**.
+- When the item's events are the whole conversation, it reads "This thread has no other activity." with **Mark thread as done**.
+
+The new view is announced to screen readers when Show all or Show less is clicked, because focus stays on the button while its label changes.
+
+The panel starts collapsed each time the item opens, so a reader who comes back to a Mentioned you item sees only the mentions.
+
+Seeing the whole thread is reading it. When every hidden run shows, or the events are the whole conversation, the app marks the thread read, the same as opening it in its home list, which also marks the thread's other items read. Collapsing again marks nothing unread. A thread with new updates is not marked read until the user loads them.
+
+Mark thread as done marks the thread Done, the same as Mark as done on the thread in its home list: it leaves the app, every one of its items is cleared, and the item panel closes. It shows only once the whole thread shows, so the user never marks Done activity they haven't seen, and it is unavailable offline. The header's Mark as done still clears only the item, and the thread stays in its home list. One click on an item never changes the thread's Done state, because a thread can have other items the user still owes, such as a review request next to a mention, and its home list may be Your PRs or Your issues, where users clean up merged branches.
 
 An item of a whole-thread category, an item whose events only the notification shows (a mention on a commit or release), and a thread opened from any other list show the whole conversation, with the divider where the anchor puts it.
 

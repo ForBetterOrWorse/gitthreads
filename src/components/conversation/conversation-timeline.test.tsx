@@ -1,6 +1,8 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AttentionEventRef } from '../../ipc/bindings/AttentionEventRef';
+import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
 import type { ConversationCommit } from '../../ipc/bindings/ConversationCommit';
 import type { ConversationEvent } from '../../ipc/bindings/ConversationEvent';
@@ -9,6 +11,13 @@ import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { makeConversation } from './conversation-fixtures';
 import { ConversationTimeline } from './conversation-timeline';
+import { useAttentionExpansion } from './use-attention-expansion';
+
+/** The timeline of one attention item, with its expansion kept the way the conversation pane keeps it. */
+function CollapsedTimeline({ conversation, events }: { conversation: Conversation; events: AttentionEventRef[] }) {
+  const { expanded, expand } = useAttentionExpansion('t1:mention', conversation.items, events);
+  return <ConversationTimeline conversation={conversation} collapse={{ events, expanded, onExpand: expand }} />;
+}
 
 const author = { login: 'octocat', avatarUrl: 'https://avatars.githubusercontent.com/u/1' };
 
@@ -378,7 +387,7 @@ describe('ConversationTimeline', () => {
     it('should expand one hidden run in place on Load more and move focus to its first item', async () => {
       const user = userEvent.setup();
       const review = entry({ type: 'review', id: 'r', bodyHtml: '', reviewState: 'COMMENTED', children: [entry({ id: 'rc1', bodyHtml: '<p>Nested one</p>' }), entry({ id: 'rc2', bodyHtml: '<p>Nested two</p>' })] });
-      render(<ConversationTimeline conversation={makeConversation({ items: [...items, review] })} events={[...events, { id: 'rc2', createdAt: '2026-06-01T12:00:00Z' }]} />);
+      render(<CollapsedTimeline conversation={makeConversation({ items: [...items, review] })} events={[...events, { id: 'rc2', createdAt: '2026-06-01T12:00:00Z' }]} />);
 
       expect(screen.getByText('The mention')).toBeInTheDocument();
       expect(screen.getByText('Nested two')).toBeInTheDocument();
@@ -397,7 +406,7 @@ describe('ConversationTimeline', () => {
     });
 
     it('should show an event missing from the conversation as an unavailable line among the others', () => {
-      render(<ConversationTimeline conversation={makeConversation({ items })} events={[...events, { id: 'gone', createdAt: '2026-06-04T12:00:00Z' }]} />);
+      render(<CollapsedTimeline conversation={makeConversation({ items })} events={[...events, { id: 'gone', createdAt: '2026-06-04T12:00:00Z' }]} />);
 
       expect(screen.getByText('The mention')).toBeInTheDocument();
       expect(screen.getByText('This activity is no longer available.')).toBeInTheDocument();
@@ -488,7 +497,7 @@ describe('ConversationTimeline', () => {
         { id: 'k2', createdAt: '2026-06-01T13:00:00Z' },
         { id: 'k5', createdAt: '2026-06-01T13:00:00Z' },
       ];
-      render(<ConversationTimeline conversation={makeConversation({ items })} events={events} />);
+      render(<CollapsedTimeline conversation={makeConversation({ items })} events={events} />);
 
       expect(screen.getByText('added 2 commits')).toBeInTheDocument();
 
@@ -558,7 +567,7 @@ describe('ConversationTimeline', () => {
         { id: 'l1', createdAt: '2026-06-02T12:00:00Z' },
         { id: 'l4', createdAt: '2026-06-02T12:00:00Z' },
       ];
-      render(<ConversationTimeline conversation={makeConversation({ items })} events={events} />);
+      render(<CollapsedTimeline conversation={makeConversation({ items })} events={events} />);
 
       expect(screen.getByText('2 hidden items')).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Load more' }));

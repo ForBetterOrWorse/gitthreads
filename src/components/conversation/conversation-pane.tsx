@@ -20,6 +20,7 @@ import { DeleteBranchBanner } from './delete-branch-banner';
 import { NewUpdatesBanner } from './new-updates-banner';
 import { LinkFailureBanner } from './link-failure-banner';
 import { openItemOnGithub } from './open-on-github';
+import { useAttentionExpansion } from './use-attention-expansion';
 import { type LoadError, useConversation } from './use-conversation';
 
 type ShownError = Exclude<LoadError, { kind: 'offline' | 'restricted' }>;
@@ -75,7 +76,11 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const eventCategory = attention !== null && !isWholeThread(attention.category) && !attention.events.every(isNotificationEvent) ? attention.category : null;
   const { conversation, error, loading, autoRetryAt, retry, stopAutoRetry } = useConversation(threadId, thread?.updatedAt ?? null);
   const hasNewUpdates = useInboxStore((state) => threadId !== null && state.hasNewUpdates(threadId));
-  const markedFor = useRef<string | null>(null);
+  const loadedItems = conversation === null || conversation.kind === 'none' ? null : conversation.items;
+  const expansion = useAttentionExpansion(item?.key ?? null, eventCategory === null ? null : loadedItems, eventCategory === null ? null : (attention?.events ?? null));
+  // An event item shows the whole thread once every hidden run is expanded, or when its events leave nothing hidden.
+  const showsWholeThread = eventCategory === null || expansion.view === 'expanded' || expansion.view === 'nothing-hidden';
+  const markedFor = useRef<{ key: string; wholeThread: boolean } | null>(null);
   const capturedWhileHeld = useRef(false);
   const dividerSince = useViewStore((state) => state.dividerSince);
   const setDividerSince = useViewStore((state) => state.setDividerSince);
@@ -96,9 +101,10 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     capturedWhileHeld.current = hasNewUpdates;
   }, [threadId, thread, hasNewUpdates, setDividerSince]);
 
-  // The ref outlives StrictMode's simulated remount, so each open marks read once. Opening an event item marks only its events read;
-  // opening anything else marks the thread read, which marks all its events read too.
-  // The reader asked to open it, so marking it read is a side effect and is not announced.
+  // The ref outlives StrictMode's simulated remount, so each open marks read once. An event item that shows only its events marks
+  // only them read; anything that shows the whole thread marks the thread read, which marks all its events read too. An event item
+  // that comes to show the whole thread marks the thread read then, and collapsing it again marks nothing.
+  // The reader asked to see it, so marking it read is a side effect and is not announced.
   // While the thread has new updates, marking it read would mark activity the reader has not seen, so loading them
   // counts as a new open, even for a thread already marked read when it opened.
   useEffect(() => {
@@ -106,18 +112,19 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       markedFor.current = null;
       return;
     }
-    if (markedFor.current === item.key) {
+    const marked = markedFor.current;
+    if (marked?.key === item.key && (marked.wholeThread || !showsWholeThread)) {
       return;
     }
-    markedFor.current = item.key;
-    if (attention !== null && eventCategory !== null) {
-      if (attention.unread) {
+    markedFor.current = { key: item.key, wholeThread: showsWholeThread };
+    if (!showsWholeThread) {
+      if (attention?.unread) {
         runTriageAction('read', [item.key], { announce: false });
       }
     } else if ((item.thread.unread || attention?.unread) && !item.thread.isDone) {
       runTriageAction('read', [item.thread.id], { announce: false });
     }
-  }, [item, attention, eventCategory, hasNewUpdates]);
+  }, [item, attention, showsWholeThread, hasNewUpdates]);
 
   if (thread === null) {
     return (
@@ -149,7 +156,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   } else if (conversation) {
     body =
       attention !== null && eventCategory !== null ? (
-        <ConversationTimeline key={item?.key} conversation={conversation} events={attention.events} />
+        <ConversationTimeline key={item?.key} conversation={conversation} collapse={{ events: attention.events, expanded: expansion.expanded, onExpand: expansion.expand }} />
       ) : (
         <ConversationTimeline key={thread.id} conversation={conversation} newSince={dividerSince?.threadId === threadId ? dividerSince.since : null} />
       );
@@ -195,7 +202,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       <NewUpdatesBanner threadId={thread.id} shown={hasNewUpdates} />
       <ConversationHeader thread={thread} attention={item?.attention} conversation={conversation} unavailableReason={unavailableReason} />
       <div className={styles.body}>
-        {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} />}
+        {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} expansion={expansion} unavailableReason={unavailableReason} />}
         <DeleteBranchBanner threadId={thread.id} conversation={conversation} unavailableReason={unavailableReason} />
         {body}
       </div>

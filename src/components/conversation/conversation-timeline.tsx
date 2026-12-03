@@ -1101,14 +1101,20 @@ type ConversationTimelineProps = {
   conversation: Conversation;
   /** The thread's read time when it was opened. A divider sits before the first item created after it. */
   newSince?: string | null;
-  /** An attention item's events. When set, only they show, and the rest of the conversation collapses into hidden runs. */
-  events?: AttentionEventRef[];
+  /**
+   * An attention item's events. When set, only they show, and the rest of the conversation collapses into hidden runs.
+   * `expanded` names the runs that show by their first item id, and `onExpand` asks to show one.
+   */
+  collapse?: { events: AttentionEventRef[]; expanded: Set<string>; onExpand: (firstId: string) => void };
 };
 
-export function ConversationTimeline({ conversation, newSince = null, events }: ConversationTimelineProps) {
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+const NONE_EXPANDED = new Set<string>();
+
+export function ConversationTimeline({ conversation, newSince = null, collapse }: ConversationTimelineProps) {
   const [focusId, setFocusId] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const events = collapse?.events;
+  const expanded = collapse?.expanded ?? NONE_EXPANDED;
   const segments = useMemo(() => expandRuns(events ? collapseToEvents(conversation.items, events) : showAll(conversation.items), expanded), [conversation.items, events, expanded]);
 
   useEffect(() => {
@@ -1119,7 +1125,10 @@ export function ConversationTimeline({ conversation, newSince = null, events }: 
 
   const expansion: Expansion = {
     onExpand: (firstId) => {
-      setExpanded((current) => new Set(current).add(firstId));
+      if (!collapse) {
+        throw new Error('Only a timeline collapsed to events has hidden runs');
+      }
+      collapse.onExpand(firstId);
       setFocusId(firstId);
     },
     focusId,

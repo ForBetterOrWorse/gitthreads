@@ -76,6 +76,16 @@ export function collapseToEvents(items: ConversationItem[], events: AttentionEve
   return segments;
 }
 
+/** The first item id of every hidden run, nested ones included. A run is named by its first item id, as `expandRuns` takes it. */
+export function hiddenRunIds(segments: Segment[]): string[] {
+  return segments.flatMap((segment) => {
+    if (segment.kind === 'hidden') {
+      return [segment.items[0].id];
+    }
+    return segment.kind === 'shown' ? hiddenRunIds(segment.children) : [];
+  });
+}
+
 /** Replaces each hidden run whose first item id is in `expanded` with its items, fully shown. */
 export function expandRuns(segments: Segment[], expanded: Set<string>): Segment[] {
   return segments.flatMap((segment): Segment[] => {
