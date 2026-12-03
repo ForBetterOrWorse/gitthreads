@@ -138,7 +138,10 @@ async function main() {
     for (const { date, list, change } of hits) {
       console.log(`${date} ${list}: ${stripTags(change)}`);
     }
-    console.log(`\n${hits.length} change(s) touch watched GraphQL types since ${watch.checkedThrough}. ` + 'Follow the audit steps in docs/api-notes.md, section "Timeline types: shown and excluded".');
+    console.log(
+      `\n${hits.length} change(s) touch watched GraphQL types since ${watch.checkedThrough}, newest entry ${changelog[0].date}. ` +
+        'Follow the audit steps in docs/api-notes.md, section "Timeline types: shown and excluded", then set checkedThrough to the newest entry date.'
+    );
     process.exitCode = 1;
   } catch (error) {
     console.error(`GraphQL changelog check failed: ${error instanceof Error ? error.message : String(error)}`);
