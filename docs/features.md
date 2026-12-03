@@ -136,7 +136,7 @@ The timeline shows these items in the order GitHub returns them (`docs/adr/2026-
 
 - Comments, and pull request reviews with their review comments. A review submitted on behalf of a team names it, as in "approved these changes on behalf of org/team".
 - Commits pushed to a pull request, one row each with the author, the commit headline, and the short hash, both linking to the commit on GitHub. The author is the GitHub account, else the name in the commit's author line. A commit has no push time on GitHub, so its time is the commit date. A commit pushed after the user last read the thread but made before then gets no "New since you last read" divider.
-- Merged, closed, and reopened events.
+- Merged, closed, and reopened events. A merged line names the merge commit and the branch merged into ("merged commit 1a2b3c4 into main"). A closed line names what closed it, a commit or a pull request ("closed this as completed in #12", "closed this in 1a2b3c4"), and, for an issue closed as a duplicate, the issue it duplicates ("closed this as a duplicate of #34"). A closer GitHub does not name, such as a project, leaves the line as it is. One in another repository shows `owner/repo#number` or `owner/repo@hash`.
 - Review requests, removed review requests, assignments, and unassignments. A team reads as `org/team`.
 - Force-pushes to the head branch, with the commits before and after.
 - A pull request marked ready for review or as a draft.
@@ -144,13 +144,14 @@ The timeline shows these items in the order GitHub returns them (`docs/adr/2026-
 - Mentions of the conversation by another issue or pull request, with a link to it (and a note when the mention will close this one when merged), and by a commit, with its headline and short hash linking to the commit. One in another repository shows `owner/repo#number` or `owner/repo@hash`. A mention whose other side GitHub withholds shows no row.
 
 - Labels added or removed, milestones added or removed, and title changes.
-- A pull request's base branch change, and a dismissed review with the reason given.
+- A pull request's base branch change, and a dismissed review with the reason given. The dismissed review's own row keeps the state it had, next to its "Dismissed" label ("previously requested changes", "previously approved", "previously commented"), when the dismissal is in the fetched timeline.
+- An issue or pull request marked or unmarked as a duplicate, worded from this conversation's side: "marked this as a duplicate of #34" when this is the duplicate, and "marked #12 as a duplicate of this" when this is the canonical one, with "unmarked" in the same places. A mark whose other side GitHub withholds shows no row.
 - A pull request's head branch deleted or restored, with the branch name.
 - A lock, worded as GitHub words it ("locked as too heated and limited conversation to collaborators", or "locked and limited conversation to collaborators" with no reason), and an unlock. A reason GitHub adds later reads like no reason.
 - Auto-merge turned on, with the merge method named for squash and rebase ("enabled auto-merge (squash)"), and turned off, with GitHub's reason when it gives one. The row names the user who turned it on or off.
 - An issue transferred from another repository, and an issue pinned or unpinned. Only issues have these, so pull requests show neither.
 
-Other GitHub timeline items, such as duplicates, do not show yet.
+Other GitHub timeline items do not show yet.
 
 Pull request review comments show their file path and the diff snippet GitHub attaches to the comment, when available. Added and removed lines keep their `+` and `-` markers. A reply to a review comment in the same review shows under the comment that started the thread, without repeating the file path or the diff. A reply whose thread starter is in another review shows as a comment of its own, with its file path and diff. A review's comment box holds only the review's own comment. Each comment thread is a separate box under it, with the file path and diff on top and the comments below, each with a small avatar joined to the next by a line.
 

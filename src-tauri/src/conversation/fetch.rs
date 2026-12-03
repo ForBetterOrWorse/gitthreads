@@ -239,6 +239,7 @@ fn thread_meta(
 ) -> Result<ThreadMeta, ConversationError> {
     Ok(ThreadMeta {
         thread_id: thread_id.to_owned(),
+        repository: format!("{}/{}", thread.repo_owner, thread.repo_name),
         subject_number: number,
         fetched_for_updated_at: thread.updated_at.clone(),
         html_url: html_url(&FetchThread {

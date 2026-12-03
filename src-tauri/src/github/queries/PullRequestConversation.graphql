@@ -33,7 +33,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
           name
         }
       }
-      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, PULL_REQUEST_COMMIT, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, LABELED_EVENT, UNLABELED_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT, RENAMED_TITLE_EVENT, BASE_REF_CHANGED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, REVIEW_DISMISSED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, CONNECTED_EVENT, DISCONNECTED_EVENT, CROSS_REFERENCED_EVENT, REFERENCED_EVENT, HEAD_REF_DELETED_EVENT, HEAD_REF_RESTORED_EVENT, LOCKED_EVENT, UNLOCKED_EVENT, AUTO_MERGE_ENABLED_EVENT, AUTO_MERGE_DISABLED_EVENT, AUTO_SQUASH_ENABLED_EVENT, AUTO_REBASE_ENABLED_EVENT]) {
+      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, PULL_REQUEST_COMMIT, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, LABELED_EVENT, UNLABELED_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT, RENAMED_TITLE_EVENT, BASE_REF_CHANGED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, REVIEW_DISMISSED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, CONNECTED_EVENT, DISCONNECTED_EVENT, CROSS_REFERENCED_EVENT, REFERENCED_EVENT, HEAD_REF_DELETED_EVENT, HEAD_REF_RESTORED_EVENT, LOCKED_EVENT, UNLOCKED_EVENT, AUTO_MERGE_ENABLED_EVENT, AUTO_MERGE_DISABLED_EVENT, AUTO_SQUASH_ENABLED_EVENT, AUTO_REBASE_ENABLED_EVENT, MARKED_AS_DUPLICATE_EVENT, UNMARKED_AS_DUPLICATE_EVENT]) {
         pageInfo {
           hasNextPage
           endCursor
@@ -233,12 +233,37 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             actor {
               login
             }
+            mergeCommit: commit {
+              abbreviatedOid
+              messageHeadline
+              url
+            }
+            mergeRefName
           }
           ... on ClosedEvent {
             id
             createdAt
             actor {
               login
+            }
+            closer {
+              __typename
+              ... on Commit {
+                abbreviatedOid
+                messageHeadline
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
             }
           }
           ... on ReopenedEvent {
@@ -375,7 +400,9 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
               login
             }
             dismissalMessage
+            previousReviewState
             review {
+              id
               author {
                 login
               }
@@ -500,6 +527,106 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
               login
             }
             reason
+          }
+          ... on MarkedAsDuplicateEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            isCrossRepository
+            canonical {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+            duplicate {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+          }
+          ... on UnmarkedAsDuplicateEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            isCrossRepository
+            canonical {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+            duplicate {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
           }
           ... on AssignedEvent {
             id

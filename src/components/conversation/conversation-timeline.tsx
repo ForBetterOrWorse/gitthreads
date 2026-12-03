@@ -5,6 +5,7 @@ import {
   CircleSlashIcon,
   CommentIcon,
   DiffAddedIcon,
+  DuplicateIcon,
   EyeIcon,
   CrossReferenceIcon,
   FileDiffIcon,
@@ -33,12 +34,14 @@ import { Fragment, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, 
 import { useSessionStore } from '../../store/session-store';
 import type { AttentionEventRef } from '../../ipc/bindings/AttentionEventRef';
 import type { CloseReason } from '../../ipc/bindings/CloseReason';
+import type { Closer } from '../../ipc/bindings/Closer';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { ConversationCommit } from '../../ipc/bindings/ConversationCommit';
 import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
 import type { ConversationEvent } from '../../ipc/bindings/ConversationEvent';
 import type { ConversationKind } from '../../ipc/bindings/ConversationKind';
 import type { ConversationItem } from '../../ipc/bindings/ConversationItem';
+import type { DuplicateSide } from '../../ipc/bindings/DuplicateSide';
 import type { EventKind } from '../../ipc/bindings/EventKind';
 import type { LockReason } from '../../ipc/bindings/LockReason';
 import type { LinkedCommit } from '../../ipc/bindings/LinkedCommit';
@@ -75,6 +78,8 @@ const EVENT_ICONS: Record<EventKind['event'], ReactNode> = {
   transferred: <ArrowRightIcon />,
   pinned: <PinIcon />,
   unpinned: <PinIcon />,
+  markedAsDuplicate: <DuplicateIcon />,
+  unmarkedAsDuplicate: <DuplicateIcon />,
   labeled: <TagIcon />,
   unlabeled: <TagIcon />,
   milestoned: <MilestoneIcon />,
@@ -163,6 +168,42 @@ function LinkedCommitReference({ commit }: { commit: LinkedCommit }) {
   );
 }
 
+/** `#12`, or `owner/repo#12` in another repository, linking to the issue or pull request. */
+function SubjectLink({ linked }: { linked: LinkedSubject }) {
+  return (
+    <Link href={linked.url}>
+      {linked.repository ?? ''}#{linked.number}
+    </Link>
+  );
+}
+
+/** A short hash (`owner/repo@1a2b3c4` in another repository) linking to the commit. */
+function CommitLink({ commit }: { commit: LinkedCommit }) {
+  return (
+    <Link href={commit.url}>
+      {commit.repository === null ? '' : `${commit.repository}@`}
+      {commit.abbreviatedOid}
+    </Link>
+  );
+}
+
+function CloserLink({ closer }: { closer: Closer }) {
+  return closer.kind === 'commit' ? <CommitLink commit={closer.commit} /> : <SubjectLink linked={closer.pullRequest} />;
+}
+
+/** GitHub's wording for a duplicate mark: it names the canonical when this is the duplicate, and the duplicate when this is the canonical. */
+function duplicateVerb(action: 'marked' | 'unmarked', side: DuplicateSide, other: LinkedSubject): ReactNode {
+  return side === 'duplicate' ? (
+    <>
+      {action} this as a duplicate of <SubjectLink linked={other} />
+    </>
+  ) : (
+    <>
+      {action} <SubjectLink linked={other} /> as a duplicate of this
+    </>
+  );
+}
+
 const LOCK_REASONS: Record<LockReason, string> = {
   offTopic: 'off-topic',
   resolved: 'resolved',
@@ -174,15 +215,47 @@ const LOCK_REASONS: Record<LockReason, string> = {
 function eventVerb(event: ConversationEvent): ReactNode {
   switch (event.event) {
     case 'merged':
-      return 'merged this';
-    case 'closed':
-      if (event.closeReason === null) {
-        return 'closed this';
-      }
       return (
         <>
-          closed this as {event.closeReason === 'duplicate' ? 'a ' : null}
-          <span className={styles.closeReason}>{CLOSED_AS[event.closeReason]}</span>
+          merged{' '}
+          {event.commit === null ? (
+            'this'
+          ) : (
+            <>
+              commit <CommitLink commit={event.commit} />
+            </>
+          )}
+          {event.refName !== null && (
+            <>
+              {' '}
+              into <code className={styles.ref}>{event.refName}</code>
+            </>
+          )}
+        </>
+      );
+    case 'closed':
+      return (
+        <>
+          closed this
+          {event.closeReason !== null && (
+            <>
+              {' '}
+              as {event.closeReason === 'duplicate' ? 'a ' : null}
+              <span className={styles.closeReason}>{CLOSED_AS[event.closeReason]}</span>
+            </>
+          )}
+          {event.duplicateOf !== null && (
+            <>
+              {' '}
+              of <SubjectLink linked={event.duplicateOf} />
+            </>
+          )}
+          {event.closer !== null && (
+            <>
+              {' '}
+              in <CloserLink closer={event.closer} />
+            </>
+          )}
         </>
       );
     case 'reopened':
@@ -270,6 +343,10 @@ function eventVerb(event: ConversationEvent): ReactNode {
       return 'pinned this issue';
     case 'unpinned':
       return 'unpinned this issue';
+    case 'markedAsDuplicate':
+      return duplicateVerb('marked', event.side, event.other);
+    case 'unmarkedAsDuplicate':
+      return duplicateVerb('unmarked', event.side, event.other);
     case 'labeled':
       return (
         <>
@@ -356,6 +433,12 @@ function reviewState(raw: string) {
 function reviewActivity(entry: ConversationEntry) {
   return entry.type === 'review' && entry.reviewState !== null ? (REVIEW_ACTIVITIES[entry.reviewState] ?? null) : null;
 }
+
+const PREVIOUS_REVIEW_STATES: Record<string, string> = {
+  APPROVED: 'previously approved',
+  CHANGES_REQUESTED: 'previously requested changes',
+  COMMENTED: 'previously commented',
+};
 
 const NEW_DIVIDER_TEXT = 'New since you last read';
 
@@ -482,6 +565,7 @@ type CommentBoxProps = SegmentContext & { entry: ConversationEntry; childSegment
 function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, reviewCommentHeader = false, headerAvatar = false }: CommentBoxProps) {
   const author = entry.author ?? GHOST;
   const state = entry.reviewState === null || reviewCommentHeader ? null : reviewState(entry.reviewState);
+  const previousState = entry.previousReviewState === null || reviewCommentHeader ? undefined : PREVIOUS_REVIEW_STATES[entry.previousReviewState];
   const login = useSessionStore((store) => store.session?.account?.login ?? null);
   const isReview = entry.type === 'review';
   // A review's own box holds only its comment. Its threads go below it, unless this box is the review activity's card, which draws them itself.
@@ -502,6 +586,7 @@ function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, revi
               </span>
             </Label>
           )}
+          {previousState !== undefined && <span>{previousState}</span>}
         </Stack>
         {entry.bodyHtml.trim() !== '' && <CommentBody html={entry.bodyHtml} login={login} />}
         {!isReview && childSegments.length > 0 && (

@@ -770,6 +770,7 @@ mod tests {
             on_behalf_of: Vec::new(),
             path: None,
             diff_hunk: None,
+            previous_review_state: None,
             truncated: false,
             children,
         })

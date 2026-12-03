@@ -780,6 +780,30 @@ pub enum LockReason {
     TooHeated,
 }
 
+/// What closed an issue or pull request, as GitHub's `Closer` union. A closer GitHub does not name (a project, or a type added later) is `None` on the event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum Closer {
+    Commit { commit: LinkedCommit },
+    PullRequest { pull_request: LinkedSubject },
+}
+
+/// Which side of a duplicate mark this conversation is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum DuplicateSide {
+    /// This conversation was marked as a duplicate of `other`.
+    Duplicate,
+    /// `other` was marked as a duplicate of this conversation.
+    Canonical,
+}
+
 /// How auto-merge will merge the pull request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -799,10 +823,16 @@ pub enum AutoMergeMethod {
 )]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub enum EventKind {
-    Merged,
-    /// `close_reason` is set only on an issue's closed event.
+    /// `commit` is the merge commit; `None` when GitHub returns none (the commit is gone). `ref_name` is the branch merged into; `None` when GitHub returns no name.
+    Merged {
+        commit: Option<LinkedCommit>,
+        ref_name: Option<String>,
+    },
+    /// `close_reason` is set only on an issue's closed event. `closer` is `None` when nothing is named as the closer: a plain close, or a closer GitHub does not name. `duplicate_of` is `None` unless the issue was closed as a duplicate of a conversation GitHub returns.
     Closed {
         close_reason: Option<CloseReason>,
+        closer: Option<Closer>,
+        duplicate_of: Option<LinkedSubject>,
     },
     Reopened,
     /// `subject` is the requested reviewer's login or `org/team`; `None` when GitHub no longer returns the reviewer.
@@ -864,6 +894,15 @@ pub enum EventKind {
     },
     Pinned,
     Unpinned,
+    /// Names the other conversation: this one is the duplicate of `other`, or `other` is a duplicate of this one (see `side`).
+    MarkedAsDuplicate {
+        side: DuplicateSide,
+        other: LinkedSubject,
+    },
+    UnmarkedAsDuplicate {
+        side: DuplicateSide,
+        other: LinkedSubject,
+    },
     Labeled {
         label: String,
     },
@@ -925,6 +964,8 @@ pub struct ConversationEntry {
     pub path: Option<String>,
     /// The diff hunk attached to a review comment.
     pub diff_hunk: Option<String>,
+    /// The state a dismissed review had before it was dismissed, as GitHub's `PullRequestReviewState` (for example `CHANGES_REQUESTED`). `None` for every entry that is not a dismissed review, and for a dismissed review whose dismissal event is not in the fetched timeline.
+    pub previous_review_state: Option<String>,
     /// True when GitHub held more nested items than the query fetched.
     pub truncated: bool,
     pub children: Vec<ConversationItem>,

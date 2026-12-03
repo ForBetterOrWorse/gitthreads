@@ -31,7 +31,7 @@ function deferred<T>() {
 }
 
 function comment(id: string, createdAt: string, text: string): ConversationEntry {
-  return { type: 'comment', id, author: null, createdAt, bodyHtml: `<p>${text}</p>`, reviewState: null, onBehalfOf: [], path: null, diffHunk: null, truncated: false, children: [] };
+  return { type: 'comment', id, author: null, createdAt, bodyHtml: `<p>${text}</p>`, reviewState: null, onBehalfOf: [], path: null, diffHunk: null, previousReviewState: null, truncated: false, children: [] };
 }
 
 function open(threads: Thread[], id: string | null = threads[0]?.id ?? null) {

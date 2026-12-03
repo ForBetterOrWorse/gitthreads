@@ -20,6 +20,10 @@ path: string | null,
  */
 diffHunk: string | null, 
 /**
+ * The state a dismissed review had before it was dismissed, as GitHub's `PullRequestReviewState` (for example `CHANGES_REQUESTED`). `None` for every entry that is not a dismissed review, and for a dismissed review whose dismissal event is not in the fetched timeline.
+ */
+previousReviewState: string | null, 
+/**
  * True when GitHub held more nested items than the query fetched.
  */
 truncated: boolean, children: Array<ConversationItem>, };

@@ -623,6 +623,8 @@ describe('conversation events', () => {
     disconnected: 'DisconnectedEvent',
     'cross-referenced': 'CrossReferencedEvent',
     referenced: 'ReferencedEvent',
+    'marked-as-duplicate': 'MarkedAsDuplicateEvent',
+    'unmarked-as-duplicate': 'UnmarkedAsDuplicateEvent',
     'head-ref-deleted': 'HeadRefDeletedEvent',
     'head-ref-restored': 'HeadRefRestoredEvent',
     locked: 'LockedEvent',

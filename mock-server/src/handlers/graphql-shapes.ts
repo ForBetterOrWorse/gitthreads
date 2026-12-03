@@ -2,6 +2,7 @@ import {
   isConversationOnly,
   type MockAssignment,
   type MockAuthor,
+  type MockCloser,
   type MockComment,
   type MockCommitConversation,
   type MockConversationOnlyItem,
@@ -84,7 +85,7 @@ function reviewNode(review: MockReview) {
   return {
     __typename: 'PullRequestReview',
     id: review.id,
-    state: review.state,
+    state: review.dismissed === true ? 'DISMISSED' : review.state,
     bodyHTML: review.bodyHtml,
     createdAt: review.createdAt,
     author: author(review.author),
@@ -109,8 +110,24 @@ function eventNode(event: MockStateEvent) {
     id: event.id,
     createdAt: event.createdAt,
     actor: event.actor === null ? null : { login: event.actor },
-    ...(event.event === 'closed' ? { stateReason: event.stateReason } : {}),
+    ...(event.event === 'closed'
+      ? {
+          stateReason: event.stateReason,
+          closer: event.closer === undefined ? null : closerNode(event.closer),
+          ...(event.duplicateOf === undefined ? {} : { duplicateOf: linkedNode(event.duplicateOf) }),
+        }
+      : {}),
+    ...(event.event === 'merged'
+      ? {
+          mergeCommit: event.mergeCommit === undefined ? null : { abbreviatedOid: event.mergeCommit.abbreviatedOid, messageHeadline: event.mergeCommit.headline, url: event.mergeCommit.htmlUrl },
+          mergeRefName: event.mergeRefName,
+        }
+      : {}),
   };
+}
+
+function closerNode(closer: MockCloser) {
+  return closer.kind === 'commit' ? { __typename: 'Commit', abbreviatedOid: closer.abbreviatedOid, messageHeadline: closer.headline, url: closer.htmlUrl, repository: { nameWithOwner: closer.nameWithOwner } } : linkedNode(closer.linked);
 }
 
 /** The requested reviewer as `IssueActivityFields` reads it: a user's login, or a team's slug (a mock team is `org/slug`). */
@@ -147,10 +164,15 @@ function linkedNode(linked: MockLinked) {
   };
 }
 
-/** `ownId` is the node id of the conversation the timeline belongs to, the subject side of a link event. */
+/** `own` is the node id and GraphQL type of the conversation the timeline belongs to, the subject side of a link or duplicate event. */
+interface OwnConversation {
+  id: string;
+  typename: 'Issue' | 'PullRequest';
+}
+
 const AUTO_MERGE_TYPENAMES = { 'auto-merge-enabled': 'AutoMergeEnabledEvent', 'auto-squash-enabled': 'AutoSquashEnabledEvent', 'auto-rebase-enabled': 'AutoRebaseEnabledEvent' } as const;
 
-function conversationOnlyNode(item: MockConversationOnlyItem, ownId: string) {
+function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversation) {
   const actor = 'actor' in item ? { login: item.actor } : null;
   switch (item.type) {
     case 'commit':
@@ -186,7 +208,7 @@ function conversationOnlyNode(item: MockConversationOnlyItem, ownId: string) {
     case 'review-request-removed':
       return { __typename: 'ReviewRequestRemovedEvent', id: item.id, createdAt: item.createdAt, actor, requestedReviewer: conversationReviewerNode(item.reviewer) };
     case 'review-dismissed':
-      return { __typename: 'ReviewDismissedEvent', id: item.id, createdAt: item.createdAt, actor, dismissalMessage: item.message, review: { author: { login: item.reviewAuthor } } };
+      return { __typename: 'ReviewDismissedEvent', id: item.id, createdAt: item.createdAt, actor, dismissalMessage: item.message, previousReviewState: item.previousReviewState, review: { id: item.reviewId, author: { login: item.reviewAuthor } } };
     case 'cross-referenced':
       return { __typename: 'CrossReferencedEvent', id: item.id, createdAt: item.createdAt, actor, isCrossRepository: item.isCrossRepository, willCloseTarget: item.willCloseTarget, source: linkedNode(item.source) };
     case 'referenced':
@@ -215,6 +237,19 @@ function conversationOnlyNode(item: MockConversationOnlyItem, ownId: string) {
       return { __typename: 'AutoMergeDisabledEvent', id: item.id, createdAt: item.createdAt, actor, disabler: actor, reason: item.reason };
     case 'transferred':
       return { __typename: 'TransferredEvent', id: item.id, createdAt: item.createdAt, actor, fromRepository: item.fromRepository === null ? null : { nameWithOwner: item.fromRepository } };
+    case 'marked-as-duplicate':
+    case 'unmarked-as-duplicate': {
+      const self = { __typename: own.typename, id: own.id };
+      return {
+        __typename: item.type === 'marked-as-duplicate' ? 'MarkedAsDuplicateEvent' : 'UnmarkedAsDuplicateEvent',
+        id: item.id,
+        createdAt: item.createdAt,
+        actor,
+        isCrossRepository: item.isCrossRepository,
+        duplicate: item.side === 'duplicate' ? self : linkedNode(item.other),
+        canonical: item.side === 'duplicate' ? linkedNode(item.other) : self,
+      };
+    }
     case 'pinned':
       return { __typename: 'PinnedEvent', id: item.id, createdAt: item.createdAt, actor };
     case 'unpinned':
@@ -228,14 +263,14 @@ function conversationOnlyNode(item: MockConversationOnlyItem, ownId: string) {
         actor,
         isCrossRepository: false,
         source: linkedNode(item.linked),
-        subject: { __typename: 'PullRequest', id: ownId },
+        subject: { __typename: 'PullRequest', id: own.id },
       };
   }
 }
 
-function timelineNode(item: ConversationItem, ownId: string) {
+function timelineNode(item: ConversationItem, own: OwnConversation) {
   if (isConversationOnly(item)) {
-    return conversationOnlyNode(item, ownId);
+    return conversationOnlyNode(item, own);
   }
   switch (item.type) {
     case 'comment':
@@ -279,6 +314,9 @@ function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly 
       case 'locked':
       case 'unlocked':
         return true;
+      case 'marked-as-duplicate':
+      case 'unmarked-as-duplicate':
+        return true;
       case 'transferred':
       case 'pinned':
       case 'unpinned':
@@ -312,7 +350,7 @@ export function issueShape(issue: MockIssueConversation, after: string | null | 
     bodyHTML: issue.bodyHtml,
     createdAt: issue.createdAt,
     author: author(issue.author),
-    timelineItems: paginate(filterTimeline(issue.timeline, issueEvents, false), after, (item) => timelineNode(item, nodeId(issue))),
+    timelineItems: paginate(filterTimeline(issue.timeline, issueEvents, false), after, (item) => timelineNode(item, { id: nodeId(issue), typename: 'Issue' })),
   };
 }
 
@@ -335,7 +373,7 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
       nameWithOwner: pullRequest.headRepository.nameWithOwner,
       defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name },
     },
-    timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true), after, (item) => timelineNode(item, nodeId(pullRequest))),
+    timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true), after, (item) => timelineNode(item, { id: nodeId(pullRequest), typename: 'PullRequest' })),
   };
 }
 

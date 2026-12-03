@@ -52,6 +52,8 @@ export interface MockReview extends MockComment {
   comments: MockReviewComment[];
   /** The teams (`org/slug`) the review was submitted on behalf of. */
   onBehalfOf?: string[];
+  /** Set when a dismissal event follows the review. The conversation queries then report its state as `DISMISSED`; `state` stays the state it had. */
+  dismissed?: true;
 }
 
 export interface MockStateEvent {
@@ -60,8 +62,26 @@ export interface MockStateEvent {
   actor: string | null;
   /** Set on `closed` events. GitHub sends `COMPLETED` on every pull request's closed event. */
   stateReason?: MockCloseReason;
+  /** Set on some `closed` events of issues: what closed the issue. */
+  closer?: MockCloser;
+  /** Set on `closed` events whose `stateReason` is `DUPLICATE`: the issue this one duplicates. */
+  duplicateOf?: MockLinked;
+  /** Set on some `merged` events. */
+  mergeCommit?: MockCommitRef;
+  /** Set on `merged` events: the branch merged into. */
+  mergeRefName?: string;
   createdAt: string;
 }
+
+export interface MockCommitRef {
+  abbreviatedOid: string;
+  headline: string;
+  htmlUrl: string;
+  nameWithOwner: string;
+}
+
+/** What closed an issue, as GitHub's `Closer` union. */
+export type MockCloser = ({ kind: 'commit' } & MockCommitRef) | { kind: 'pullRequest'; linked: MockLinked };
 
 export type MockCloseReason = 'COMPLETED' | 'NOT_PLANNED' | 'DUPLICATE';
 
@@ -185,6 +205,10 @@ export interface MockBaseChange {
 export interface MockDismissal {
   id: string;
   actor: string;
+  /** The id of the dismissed review. */
+  reviewId: string;
+  /** The state the review had before it was dismissed. */
+  previousReviewState: MockReviewState;
   reviewAuthor: string;
   message: string | null;
   createdAt: string;
@@ -216,6 +240,13 @@ export interface MockTransfer extends MockPlainEvent {
   fromRepository: string | null;
 }
 
+/** A duplicate mark. `side` is what this conversation is: the duplicate (`other` is the canonical) or the canonical (`other` is the duplicate). */
+export interface MockDuplicateMark extends MockPlainEvent {
+  side: 'duplicate' | 'canonical';
+  other: MockLinked;
+  isCrossRepository: boolean;
+}
+
 /** Timeline items only the conversation queries read. The activity check never asks for them. */
 export type MockConversationOnlyItem =
   | ({ type: 'commit' } & MockCommit)
@@ -231,6 +262,7 @@ export type MockConversationOnlyItem =
   | ({ type: 'unlocked' | 'auto-merge-enabled' | 'auto-squash-enabled' | 'auto-rebase-enabled' | 'pinned' | 'unpinned' } & MockPlainEvent)
   | ({ type: 'auto-merge-disabled' } & MockAutoMergeDisabled)
   | ({ type: 'transferred' } & MockTransfer)
+  | ({ type: 'marked-as-duplicate' | 'unmarked-as-duplicate' } & MockDuplicateMark)
   | ({ type: 'labeled' | 'unlabeled' } & MockLabelChange)
   | ({ type: 'milestoned' | 'demilestoned' } & MockMilestoneChange)
   | ({ type: 'renamed-title' } & MockTitleChange)
@@ -260,6 +292,8 @@ const CONVERSATION_ONLY_TYPES: ReadonlySet<MockTimelineItem['type']> = new Set([
   'auto-rebase-enabled',
   'auto-merge-disabled',
   'transferred',
+  'marked-as-duplicate',
+  'unmarked-as-duplicate',
   'pinned',
   'unpinned',
   'labeled',
@@ -1577,7 +1611,8 @@ function addConversationEvents(r: Random, threads: MockThread[]) {
       } else if (item.type === 'review-requested' && r.chance(0.3)) {
         after.set(index, { type: 'review-request-removed', id: id('RR'), actor: item.actor, reviewer: item.reviewer, createdAt });
       } else if (item.type === 'review' && item.state === 'CHANGES_REQUESTED' && r.chance(0.5) && item.author !== null) {
-        after.set(index, { type: 'review-dismissed', id: id('RD'), actor, reviewAuthor: item.author.login, message: r.chance(0.5) ? 'The requested changes were made.' : null, createdAt });
+        item.dismissed = true;
+        after.set(index, { type: 'review-dismissed', id: id('RD'), actor, reviewId: item.id, previousReviewState: item.state, reviewAuthor: item.author.login, message: r.chance(0.5) ? 'The requested changes were made.' : null, createdAt });
       }
     });
     if (timeline.length > 1 && r.chance(0.15)) {
@@ -1742,6 +1777,73 @@ function addLifecycleEvents(r: Random, threads: MockThread[]) {
   }
 }
 
+/** Offsets the seed of the stream `addDuplicatesAndDetails` draws from, so it never repeats another stream. */
+const DUPLICATES_SEED_OFFSET = 49_979_687;
+const mergeRefNames = ['main', 'main', 'release/2.x'];
+const duplicateTitles = ['Sign-in fails on slow networks', 'Download list shows a stale count', 'Settings page loses the selected tab', 'Crash when the inbox is empty'];
+
+/**
+ * Adds duplicate marks, and the closer, duplicate target, merge commit, and merged branch of existing state events.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addDuplicatesAndDetails(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDOdp${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { notification, conversation } of threads) {
+    if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') {
+      continue;
+    }
+    const sameRepository = notification.repository.full_name;
+    const linkedIssue = (kind: MockLinked['kind'], crossRepository: boolean): MockLinked => {
+      const number = conversation.number + r.int(1, 40);
+      const nameWithOwner = crossRepository ? OTHER_REPOSITORY : sameRepository;
+      return { kind, number, title: r.pick(duplicateTitles), nameWithOwner, htmlUrl: `https://github.com/${nameWithOwner}/${kind === 'issue' ? 'issues' : 'pull'}/${number}` };
+    };
+    const commitRef = (crossRepository: boolean): MockCommitRef => {
+      const abbreviatedOid = hex40(r).slice(0, 7);
+      const nameWithOwner = crossRepository ? OTHER_REPOSITORY : sameRepository;
+      return { abbreviatedOid, headline: r.pick(referenceCommitHeadlines), htmlUrl: `https://github.com/${nameWithOwner}/commit/${abbreviatedOid}`, nameWithOwner };
+    };
+    for (const item of conversation.timeline) {
+      if (item.type !== 'event') {
+        continue;
+      }
+      if (item.event === 'merged') {
+        item.mergeRefName = r.pick(mergeRefNames);
+        if (r.chance(0.9)) {
+          item.mergeCommit = commitRef(false);
+        }
+      } else if (item.event === 'closed' && conversation.kind === 'issue') {
+        if (item.stateReason === 'DUPLICATE') {
+          item.duplicateOf = linkedIssue('issue', r.chance(0.2));
+        } else if (item.stateReason === 'COMPLETED' && r.chance(0.6)) {
+          const crossRepository = r.chance(0.2);
+          item.closer = r.chance(0.5) ? { kind: 'pullRequest', linked: linkedIssue('pullRequest', crossRepository) } : { kind: 'commit', ...commitRef(crossRepository) };
+        }
+      }
+    }
+
+    if (r.chance(0.15)) {
+      const timeline = conversation.timeline;
+      const index = r.int(-1, timeline.length - 1);
+      const from = index < 0 ? Date.parse(conversation.createdAt) : Date.parse(timeline[index].createdAt);
+      const to = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : from + 60 * MINUTE_MS;
+      const base = between(from, to, 0.5);
+      const side = r.chance(0.6) ? 'duplicate' : 'canonical';
+      const crossRepository = r.chance(0.3);
+      const other = linkedIssue(conversation.kind, crossRepository);
+      const actor = conversation.author.login;
+      const unmark = r.chance(0.3);
+      const marked: MockConversationOnlyItem = { type: 'marked-as-duplicate', id: id('MD'), actor, side, other, isCrossRepository: crossRepository, createdAt: toIso(base) };
+      const run: MockConversationOnlyItem[] = unmark ? [marked, { ...marked, type: 'unmarked-as-duplicate', id: id('UD'), createdAt: toIso(base + SECOND_MS) }] : [marked];
+      conversation.timeline = [...timeline.slice(0, index + 1), ...run, ...timeline.slice(index + 1)];
+    }
+  }
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -1753,6 +1855,7 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   addConversationEvents(createRandom(seed + CONVERSATION_EVENTS_SEED_OFFSET), threads);
   addReferences(createRandom(seed + REFERENCES_SEED_OFFSET), threads);
   addLifecycleEvents(createRandom(seed + LIFECYCLE_EVENTS_SEED_OFFSET), threads);
+  addDuplicatesAndDetails(createRandom(seed + DUPLICATES_SEED_OFFSET), threads);
 
   return {
     user: buildUser(login, userId),

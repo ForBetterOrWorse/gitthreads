@@ -13,10 +13,10 @@ import { ConversationTimeline } from './conversation-timeline';
 const author = { login: 'octocat', avatarUrl: 'https://avatars.githubusercontent.com/u/1' };
 
 function entry(overrides: Partial<ConversationEntry> = {}): ConversationEntry {
-  return { type: 'comment', id: 'c1', author, createdAt: '2026-06-01T12:00:00Z', bodyHtml: '<p>Hello there</p>', reviewState: null, onBehalfOf: [], path: null, diffHunk: null, truncated: false, children: [], ...overrides };
+  return { type: 'comment', id: 'c1', author, createdAt: '2026-06-01T12:00:00Z', bodyHtml: '<p>Hello there</p>', reviewState: null, onBehalfOf: [], path: null, diffHunk: null, previousReviewState: null, truncated: false, children: [], ...overrides };
 }
 
-function event(kind: EventKind = { event: 'merged' }, overrides: Partial<Pick<ConversationEvent, 'id' | 'actor' | 'createdAt'>> = {}): ConversationEvent {
+function event(kind: EventKind = merged, overrides: Partial<Pick<ConversationEvent, 'id' | 'actor' | 'createdAt'>> = {}): ConversationEvent {
   return { type: 'event', id: 'e1', actor: 'hubot', createdAt: '2026-06-02T12:00:00Z', ...kind, ...overrides };
 }
 
@@ -25,6 +25,8 @@ function commit(overrides: Partial<ConversationCommit> = {}): ConversationCommit
 }
 
 const linkedIssue = { kind: 'issue', number: 7, title: 'Tests flake', repository: null, url: 'https://github.com/acme/frontend/issues/7' } as const;
+const merged = { event: 'merged', commit: null, refName: null } as const;
+const closed = { event: 'closed', closeReason: null, closer: null, duplicateOf: null } as const;
 const linkedCommit = { repository: null, abbreviatedOid: '1a2b3c4', headline: 'Fix the bug', url: 'https://github.com/acme/frontend/commit/1a2b3c4' };
 
 describe('ConversationTimeline', () => {
@@ -62,6 +64,27 @@ describe('ConversationTimeline', () => {
     expect(screen.queryByText('left a comment')).not.toBeInTheDocument();
   });
 
+  it.each([
+    { previousReviewState: 'CHANGES_REQUESTED', text: 'previously requested changes' },
+    { previousReviewState: 'APPROVED', text: 'previously approved' },
+    { previousReviewState: 'COMMENTED', text: 'previously commented' },
+  ])('should say a dismissed review $text', ({ previousReviewState, text }) => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [entry({ type: 'review', bodyHtml: '', reviewState: 'DISMISSED', previousReviewState })] })} />);
+
+    expect(screen.getByText('Dismissed')).toBeInTheDocument();
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  it.each([
+    { name: 'a state GitHub adds later', previousReviewState: 'SOMETHING_NEW' },
+    { name: 'a dismissal event outside the fetched timeline', previousReviewState: null },
+  ])('should show only "Dismissed" for a dismissed review with $name', ({ previousReviewState }) => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [entry({ type: 'review', bodyHtml: '', reviewState: 'DISMISSED', previousReviewState })] })} />);
+
+    expect(screen.getByText('Dismissed')).toBeInTheDocument();
+    expect(screen.queryByText(/previously/)).not.toBeInTheDocument();
+  });
+
   it('should name the team a review was submitted on behalf of', () => {
     render(<ConversationTimeline conversation={makeConversation({ items: [entry({ type: 'review', bodyHtml: '', reviewState: 'APPROVED', onBehalfOf: ['acme/mobile'] })] })} />);
 
@@ -97,8 +120,21 @@ describe('ConversationTimeline', () => {
   });
 
   it.each<[string, EventKind]>([
-    ['hubot merged this', { event: 'merged' }],
-    ['hubot closed this', { event: 'closed', closeReason: null }],
+    ['hubot merged this', merged],
+    ['hubot merged commit 1a2b3c4 into main', { ...merged, commit: linkedCommit, refName: 'main' }],
+    ['hubot merged commit acme/backend@1a2b3c4', { ...merged, commit: { ...linkedCommit, repository: 'acme/backend' } }],
+    ['hubot merged this into release/2.x', { ...merged, refName: 'release/2.x' }],
+    ['hubot closed this', closed],
+    ['hubot closed this as completed in #12', { ...closed, closeReason: 'completed', closer: { kind: 'pullRequest', pullRequest: { ...linkedIssue, kind: 'pullRequest', number: 12 } } }],
+    ['hubot closed this in acme/backend#12', { ...closed, closer: { kind: 'pullRequest', pullRequest: { ...linkedIssue, kind: 'pullRequest', number: 12, repository: 'acme/backend' } } }],
+    ['hubot closed this as completed in 1a2b3c4', { ...closed, closeReason: 'completed', closer: { kind: 'commit', commit: linkedCommit } }],
+    ['hubot closed this as completed in acme/backend@1a2b3c4', { ...closed, closeReason: 'completed', closer: { kind: 'commit', commit: { ...linkedCommit, repository: 'acme/backend' } } }],
+    ['hubot closed this as a duplicate of #34', { ...closed, closeReason: 'duplicate', duplicateOf: { ...linkedIssue, number: 34 } }],
+    ['hubot closed this as a duplicate of acme/backend#34', { ...closed, closeReason: 'duplicate', duplicateOf: { ...linkedIssue, number: 34, repository: 'acme/backend' } }],
+    ['hubot marked this as a duplicate of #34', { event: 'markedAsDuplicate', side: 'duplicate', other: { ...linkedIssue, number: 34 } }],
+    ['hubot marked #12 as a duplicate of this', { event: 'markedAsDuplicate', side: 'canonical', other: { ...linkedIssue, number: 12 } }],
+    ['hubot unmarked this as a duplicate of acme/backend#34', { event: 'unmarkedAsDuplicate', side: 'duplicate', other: { ...linkedIssue, number: 34, repository: 'acme/backend' } }],
+    ['hubot unmarked #12 as a duplicate of this', { event: 'unmarkedAsDuplicate', side: 'canonical', other: { ...linkedIssue, number: 12 } }],
     ['hubot reopened this', { event: 'reopened' }],
     ['hubot requested a review from octocat', { event: 'reviewRequested', subject: 'octocat' }],
     ['hubot requested a review from acme/mobile', { event: 'reviewRequested', subject: 'acme/mobile' }],
@@ -159,7 +195,7 @@ describe('ConversationTimeline', () => {
     ['not-planned', 'hubot closed this as not planned'],
     ['duplicate', 'hubot closed this as a duplicate'],
   ] as const)('should name the %s close reason as "%s"', (closeReason, text) => {
-    render(<ConversationTimeline conversation={makeConversation({ kind: 'issue', items: [event({ event: 'closed', closeReason })] })} />);
+    render(<ConversationTimeline conversation={makeConversation({ kind: 'issue', items: [event({ ...closed, closeReason })] })} />);
 
     expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true)).toBeInTheDocument();
   });
@@ -173,7 +209,7 @@ describe('ConversationTimeline', () => {
     { name: 'an issue closed with no reason', kind: 'issue', event: 'closed', closeReason: null, text: 'hubot closed this' },
     { name: 'a reopened issue', kind: 'issue', event: 'reopened', closeReason: null, text: 'hubot reopened this' },
   ] as const)('should describe $name as "$text"', ({ kind, event: eventKind, closeReason, text }) => {
-    render(<ConversationTimeline conversation={makeConversation({ kind, items: [event(eventKind === 'closed' ? { event: 'closed', closeReason } : { event: eventKind })] })} />);
+    render(<ConversationTimeline conversation={makeConversation({ kind, items: [event(eventKind === 'closed' ? { ...closed, closeReason } : eventKind === 'merged' ? merged : { event: eventKind })] })} />);
 
     expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true)).toBeInTheDocument();
   });
@@ -294,7 +330,7 @@ describe('ConversationTimeline', () => {
     });
 
     it.each([
-      { name: 'event', item: event({ event: 'merged' }, { createdAt: after }) },
+      { name: 'event', item: event(merged, { createdAt: after }) },
       { name: 'commit', item: commit({ createdAt: after }) },
     ])('should show the divider before a new $name', ({ item }) => {
       render(<ConversationTimeline conversation={makeConversation({ items: [entry({ createdAt: before }), item] })} newSince={since} />);
@@ -304,7 +340,7 @@ describe('ConversationTimeline', () => {
 
     it.each([
       { name: 'there is no read time', items: [entry({ createdAt: before }), entry({ id: 'c2', createdAt: after })], newSince: null },
-      { name: 'nothing is newer than the read time', items: [entry({ createdAt: before }), event({ event: 'merged' }, { createdAt: before })], newSince: since },
+      { name: 'nothing is newer than the read time', items: [entry({ createdAt: before }), event(merged, { createdAt: before })], newSince: since },
       { name: 'the first item is already new', items: [entry({ createdAt: after }), entry({ id: 'c2', createdAt: after })], newSince: since },
     ])('should show no divider when $name', ({ items, newSince }) => {
       render(<ConversationTimeline conversation={makeConversation({ items })} newSince={newSince} />);
