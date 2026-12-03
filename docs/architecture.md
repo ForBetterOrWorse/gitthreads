@@ -352,7 +352,7 @@ Pure functions, each with its own tests:
 
 - `homeOf(thread)`: the one list that holds a thread.
 - `buildNavTree(threads, accountLogin)`: the sidebar groups and unread counts.
-- `selectItems(threads, view)`: the list items of a view, with search, filters, and sort. An attention item's key is `<threadId>:<category>`; a thread item's key is the thread id. Search matches titles only (`docs/adr/2026-11-30-conversation-content-search.md`).
+- `selectItems(threads, view)`: the list items of a view, with search, filters, and sort. An attention item's key is `<threadId>:<category>`; a thread item's key is the thread id. Search matches titles and exact pull request or issue numbers, with or without `#` (`docs/adr/2026-11-30-conversation-content-search.md`, `docs/adr/2026-12-04-search-by-number.md`).
 
 The sidebar is built on Primer's `TreeView` (`docs/adr/2026-11-28-sidebar-tree-navigation.md`).
 

@@ -279,7 +279,7 @@ describe('ThreadList', () => {
   });
 
   describe('search', () => {
-    const search = () => screen.getByRole('textbox', { name: 'Search thread titles' });
+    const search = () => screen.getByRole('textbox', { name: 'Search titles and numbers' });
 
     it('should filter the rows on each keystroke', async () => {
       const user = userEvent.setup();
@@ -631,7 +631,7 @@ describe('ThreadList', () => {
         },
         check: async (user) => {
           expect(screen.getByRole('grid', { name: 'Items' })).toBeInTheDocument();
-          await user.type(screen.getByRole('textbox', { name: 'Search thread titles' }), 'zzz');
+          await user.type(screen.getByRole('textbox', { name: 'Search titles and numbers' }), 'zzz');
 
           expect(screen.getByRole('heading', { name: 'No items match "zzz" in this list' })).toBeInTheDocument();
         },

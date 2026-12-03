@@ -74,9 +74,16 @@ function matchesThreadNav(thread: Thread, nav: Exclude<NavKey, { kind: 'attentio
   }
 }
 
+/** `123` or `#123` names the thread with that number. Matching is exact, so `#12` does not match #123. */
+function matchesNumber(thread: Thread, term: string): boolean {
+  const digits = term.startsWith('#') ? term.slice(1) : term;
+  return /^\d+$/.test(digits) && thread.number === Number(digits);
+}
+
+/** Each term must be part of the title or name the thread's number. */
 function matchesQuery(thread: Thread, terms: string[]): boolean {
   const title = thread.title.toLowerCase();
-  return terms.every((term) => title.includes(term));
+  return terms.every((term) => title.includes(term) || matchesNumber(thread, term));
 }
 
 function byNewest(a: string, b: string): number {

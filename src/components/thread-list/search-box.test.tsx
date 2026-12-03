@@ -28,7 +28,7 @@ describe('SearchBox', () => {
   it('should show the scope control while the field has focus or text and hide it otherwise', async () => {
     const user = userEvent.setup();
     render(<SearchBox onExit={vi.fn()} />);
-    const input = screen.getByRole('textbox', { name: 'Search thread titles' });
+    const input = screen.getByRole('textbox', { name: 'Search titles and numbers' });
     expect(isHidden()).toBe(true);
 
     await user.click(input);
@@ -48,7 +48,7 @@ describe('SearchBox', () => {
     const user = userEvent.setup();
     render(<SearchBox onExit={vi.fn()} />);
 
-    await user.click(screen.getByRole('textbox', { name: 'Search thread titles' }));
+    await user.click(screen.getByRole('textbox', { name: 'Search titles and numbers' }));
     await user.tab();
 
     expect(screen.getByRole('button', { name: 'This group' })).toHaveFocus();
@@ -59,7 +59,7 @@ describe('SearchBox', () => {
     const user = userEvent.setup();
     render(<SearchBox onExit={vi.fn()} />);
 
-    await user.type(screen.getByRole('textbox', { name: 'Search thread titles' }), 'fix');
+    await user.type(screen.getByRole('textbox', { name: 'Search titles and numbers' }), 'fix');
     await user.click(document.body);
 
     expect(isHidden()).toBe(false);
@@ -69,7 +69,7 @@ describe('SearchBox', () => {
     const user = userEvent.setup();
     render(<SearchBox onExit={vi.fn()} />);
 
-    await user.click(screen.getByRole('textbox', { name: 'Search thread titles' }));
+    await user.click(screen.getByRole('textbox', { name: 'Search titles and numbers' }));
     await user.click(screen.getByRole('button', { name: 'All repositories' }));
     expect(useViewStore.getState().scope).toBe('all');
 
@@ -81,7 +81,7 @@ describe('SearchBox', () => {
     const user = userEvent.setup();
     const onExit = vi.fn();
     render(<SearchBox onExit={onExit} />);
-    const input = screen.getByRole('textbox', { name: 'Search thread titles' });
+    const input = screen.getByRole('textbox', { name: 'Search titles and numbers' });
 
     await user.type(input, 'fix');
     await user.keyboard('{Escape}');

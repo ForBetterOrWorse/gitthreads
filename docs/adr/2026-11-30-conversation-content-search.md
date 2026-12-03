@@ -1,6 +1,8 @@
 ---
 date: 2026-11-30
 status: accepted
+amended-by:
+  - 2026-12-04-search-by-number.md
 ---
 
 # ADR: Conversation content search

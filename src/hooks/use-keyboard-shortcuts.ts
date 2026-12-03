@@ -11,7 +11,7 @@ import { useViewStore } from '../store/view-store';
 import { focusPane, type Pane } from './focus-pane';
 import { isEditableElement } from './is-editable-element';
 
-const SEARCH_FIELD_SELECTOR = 'input[aria-label="Search thread titles"]';
+const SEARCH_FIELD_SELECTOR = 'input[aria-label="Search titles and numbers"]';
 // Dialogs and menus handle their own keys.
 const OWN_KEYS_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"]';
 

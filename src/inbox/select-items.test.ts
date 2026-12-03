@@ -217,6 +217,20 @@ describe('selectItems', () => {
     expect(select([matching, other], { nav: { kind: 'attention' }, query: 'fix' })).toEqual([`${matching.id}:mention`]);
   });
 
+  it.each([
+    ['a bare number', '71865', ['numbered']],
+    ['a number with #', '#71865', ['numbered']],
+    ['a partial number', '#7186', []],
+    ['a number and a title word', '71865 fix', ['numbered']],
+    ['a number in a title', '2008', ['titled']],
+  ])('should match %s against the thread number or title', (_label, query, expected) => {
+    const numbered = makeThread({ id: 'numbered', title: 'Fix the client', number: 71865 });
+    const titled = makeThread({ id: 'titled', title: 'Update to v7.0.2008', number: 71864 });
+    const unnumbered = makeThread({ id: 'none', title: 'Release', number: null });
+
+    expect(select([numbered, titled, unnumbered], { nav: { kind: 'repo', repo: 'acme/web' }, query })).toEqual(expected);
+  });
+
   it('should search every non-Done thread once when scope is all, ignoring nav', () => {
     const inView = makeThread({ title: 'fix a' });
     const elsewhere = makeThread({ title: 'fix b', orgLogin: 'beta', repoFullName: 'beta/x' });

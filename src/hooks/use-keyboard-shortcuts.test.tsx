@@ -300,7 +300,7 @@ describe('useKeyboardShortcuts', () => {
 
     await user.keyboard('/');
 
-    expect(screen.getByRole('textbox', { name: 'Search thread titles' })).toHaveFocus();
+    expect(screen.getByRole('textbox', { name: 'Search titles and numbers' })).toHaveFocus();
     expect(useViewStore.getState().query).toBe('');
   });
 
@@ -317,7 +317,7 @@ describe('useKeyboardShortcuts', () => {
   it('should ignore every shortcut while focus is in the search field', async () => {
     const user = userEvent.setup();
     render(<Harness />);
-    await user.click(screen.getByRole('textbox', { name: 'Search thread titles' }));
+    await user.click(screen.getByRole('textbox', { name: 'Search titles and numbers' }));
     useViewStore.setState({ focusedId: 'a' });
 
     await user.keyboard('ersmox?/');
@@ -362,7 +362,7 @@ describe('useKeyboardShortcuts', () => {
 
       await user.keyboard('/');
 
-      expect(screen.getByRole('textbox', { name: 'Search thread titles' })).toHaveFocus();
+      expect(screen.getByRole('textbox', { name: 'Search titles and numbers' })).toHaveFocus();
     });
 
     it('should open the shortcuts dialog with ?', async () => {

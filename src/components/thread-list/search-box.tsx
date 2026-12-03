@@ -41,8 +41,8 @@ export function SearchBox({ onExit }: SearchBoxProps) {
     <Stack gap="none" paddingBlock="condensed" paddingInline="cozy" className={styles.search} onFocus={() => setFocusWithin(true)} onBlur={handleBlur}>
       <TextInput
         block
-        aria-label="Search thread titles"
-        placeholder="Search thread titles"
+        aria-label="Search titles and numbers"
+        placeholder="Search titles and numbers"
         autoComplete="off"
         leadingVisual={SearchIcon}
         trailingVisual={singleKeyShortcuts ? <KeybindingHint keys="/" /> : undefined}

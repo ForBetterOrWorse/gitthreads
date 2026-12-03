@@ -89,6 +89,8 @@ Only reading and Mark as read or Mark as unread change whether an item counts. M
 
 The dock badge counts every unread item in Need attention and the home lists: Need attention's count plus Your PRs, Your issues, and every repository. Bookmarked adds nothing, because each bookmarked thread is already counted in its home list. A list can show All or Unread entries.
 
+The search field above the list matches thread titles and pull request or issue numbers. Every word must match. A word matches when it is part of the title, or when it is a number, such as `71865` or `#71865`, that equals the thread's number. Numbers match exactly, so `#7186` doesn't find #71865 (`docs/adr/2026-12-04-search-by-number.md`).
+
 The list toolbar shows how many entries the list holds with the current search and filters, such as "24 threads" or "3 items". While entries are selected, "N selected" takes its place. When the user changes the search, the All / Unread control, the state menu, or the search scope, a screen reader hears the new count once the list settles, half a second after the last change: "12 threads", "3 threads match "fix"", "No items match "fix"", or "2 threads match "fix" in all repositories". The app does not speak the count when a sync or an action such as Mark as done changes it, or when the user opens another list.
 
 ## Inbox
