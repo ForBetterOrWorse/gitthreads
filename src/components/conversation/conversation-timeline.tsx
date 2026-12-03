@@ -29,6 +29,7 @@ import {
   PencilIcon,
   PersonIcon,
   PinIcon,
+  RocketIcon,
   RepoPushIcon,
   SkipIcon,
   StackIcon,
@@ -112,6 +113,10 @@ const EVENT_ICONS: Record<EventKind['event'], ReactNode> = {
   convertedToDiscussion: <CommentDiscussionIcon />,
   commentDeleted: <TrashIcon />,
   userBlocked: <CircleSlashIcon />,
+  deployed: <RocketIcon />,
+  deploymentEnvironmentChanged: <RocketIcon />,
+  commentPinned: <PinIcon />,
+  commentUnpinned: <PinIcon />,
   addedToMergeQueue: <GitMergeIcon />,
   removedFromMergeQueue: <GitMergeIcon />,
   addedToStack: <StackIcon />,
@@ -367,6 +372,22 @@ function eventVerb(event: ConversationEvent): ReactNode {
       return forcePush(event, 'branch');
     case 'baseRefForcePushed':
       return forcePush(event, 'base branch');
+    case 'deployed':
+      return `deployed to ${event.environment}`;
+    case 'deploymentEnvironmentChanged':
+      return `changed the deployment environment to ${event.environment}`;
+    case 'commentPinned':
+      return (
+        <>
+          pinned <Link href={event.commentUrl}>a comment</Link>
+        </>
+      );
+    case 'commentUnpinned':
+      return (
+        <>
+          unpinned <Link href={event.commentUrl}>a comment</Link>
+        </>
+      );
     case 'addedToMergeQueue':
       return 'added this pull request to the merge queue';
     case 'removedFromMergeQueue':

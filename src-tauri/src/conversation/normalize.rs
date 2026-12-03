@@ -7,10 +7,11 @@ use serde::Deserialize;
 
 use super::sanitize::sanitize_html;
 use crate::dto::{
-    AutoMergeMethod, BlockDuration, CloseReason, Closer, CommitTag, Conversation, ConversationAuthor,
-    ConversationBranch, ConversationCommit, ConversationEntry, ConversationEvent, ConversationItem,
-    ConversationKind, ConversationState, DuplicateSide, EntryKind, EventKind, EventTag,
-    LinkedCommit, LinkedDiscussion, LinkedProject, LinkedSubject, LinkedSubjectKind, LockReason, Minimized,
+    AutoMergeMethod, BlockDuration, CloseReason, Closer, CommitTag, Conversation,
+    ConversationAuthor, ConversationBranch, ConversationCommit, ConversationEntry,
+    ConversationEvent, ConversationItem, ConversationKind, ConversationState, DuplicateSide,
+    EntryKind, EventKind, EventTag, LinkedCommit, LinkedDiscussion, LinkedProject, LinkedSubject,
+    LinkedSubjectKind, LockReason, Minimized,
 };
 use crate::github::graphql::close_reason;
 
@@ -239,6 +240,12 @@ pub struct RawNode {
     pub block_duration: Option<String>,
     /// The user of a `UserBlockedEvent`, requested as `blockedUser: subject` so it stays apart from a connected event's `subject`. `None` when the account is gone.
     pub blocked_user: Option<RawActor>,
+    /// The deployment of a `DeployedEvent`.
+    pub deployment: Option<RawDeployment>,
+    /// The deployment status of a `DeploymentEnvironmentChangedEvent`.
+    pub deployment_status: Option<RawDeployment>,
+    /// The comment of an `IssueComment*PinnedEvent`. `None` when the comment was deleted.
+    pub issue_comment: Option<RawCommentLink>,
     /// The sub-issue of a `SubIssue*Event`. `None` when the viewer cannot see the issue.
     pub sub_issue: Option<RawReferenced>,
     /// `None` when the issue type was deleted.
@@ -262,6 +269,17 @@ pub struct RawNode {
     /// Kept as GitHub's string so a state added later does not fail the parse.
     pub previous_review_state: Option<String>,
     pub review: Option<RawDismissedReview>,
+}
+
+/// A deployment or deployment status. `environment` is `None` when GitHub names none.
+#[derive(Debug, Deserialize)]
+pub struct RawDeployment {
+    pub environment: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawCommentLink {
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -747,6 +765,18 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
                 after_oid,
             }
         }
+        "DeployedEvent" => EventKind::Deployed {
+            environment: node.deployment.take()?.environment?,
+        },
+        "DeploymentEnvironmentChangedEvent" => EventKind::DeploymentEnvironmentChanged {
+            environment: node.deployment_status.take()?.environment?,
+        },
+        "IssueCommentPinnedEvent" => EventKind::CommentPinned {
+            comment_url: github_url(node.issue_comment.take()?.url)?,
+        },
+        "IssueCommentUnpinnedEvent" => EventKind::CommentUnpinned {
+            comment_url: github_url(node.issue_comment.take()?.url)?,
+        },
         "AddedToMergeQueueEvent" => EventKind::AddedToMergeQueue,
         "RemovedFromMergeQueueEvent" => EventKind::RemovedFromMergeQueue {
             reason: node.reason.take().filter(|text| !text.is_empty()),
@@ -2235,6 +2265,34 @@ mod tests {
                 },
             ),
             (
+                "DeployedEvent",
+                json!({"deployment": {"environment": "Preview"}}),
+                EventKind::Deployed {
+                    environment: "Preview".into(),
+                },
+            ),
+            (
+                "DeploymentEnvironmentChangedEvent",
+                json!({"deploymentStatus": {"environment": "Production"}}),
+                EventKind::DeploymentEnvironmentChanged {
+                    environment: "Production".into(),
+                },
+            ),
+            (
+                "IssueCommentPinnedEvent",
+                json!({"issueComment": {"url": "https://github.com/o/r/issues/1#issuecomment-5"}}),
+                EventKind::CommentPinned {
+                    comment_url: "https://github.com/o/r/issues/1#issuecomment-5".into(),
+                },
+            ),
+            (
+                "IssueCommentUnpinnedEvent",
+                json!({"issueComment": {"url": "https://github.com/o/r/issues/1#issuecomment-6"}}),
+                EventKind::CommentUnpinned {
+                    comment_url: "https://github.com/o/r/issues/1#issuecomment-6".into(),
+                },
+            ),
+            (
                 "AddedToMergeQueueEvent",
                 json!({"enqueuer": {"login": "alice"}}),
                 EventKind::AddedToMergeQueue,
@@ -2604,6 +2662,29 @@ mod tests {
             node[key] = value;
             let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
             assert_eq!(conversation.items.len(), 1, "{typename} {key}");
+        }
+    }
+
+    #[test]
+    fn should_drop_a_deployment_or_pin_event_without_what_its_row_names() {
+        for (typename, key, value) in [
+            ("DeployedEvent", "deployment", json!({"environment": null})),
+            (
+                "DeploymentEnvironmentChangedEvent",
+                "deploymentStatus",
+                Value::Null,
+            ),
+            ("IssueCommentPinnedEvent", "issueComment", Value::Null),
+            (
+                "IssueCommentUnpinnedEvent",
+                "issueComment",
+                json!({"url": "https://evil.example/c/1"}),
+            ),
+        ] {
+            let mut node = event_node(typename, "EV_1");
+            node[key] = value;
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
+            assert_eq!(conversation.items.len(), 1, "{typename}");
         }
     }
 

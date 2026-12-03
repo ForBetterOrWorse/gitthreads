@@ -213,6 +213,10 @@ describe('ConversationTimeline', () => {
     ['hubot blocked octocat for 1 week', { event: 'userBlocked', user: 'octocat', duration: 'oneWeek' }],
     ['hubot blocked octocat for 1 month', { event: 'userBlocked', user: 'octocat', duration: 'oneMonth' }],
     ['hubot blocked octocat', { event: 'userBlocked', user: 'octocat', duration: 'permanent' }],
+    ['hubot deployed to Preview', { event: 'deployed', environment: 'Preview' }],
+    ['hubot changed the deployment environment to Production', { event: 'deploymentEnvironmentChanged', environment: 'Production' }],
+    ['hubot pinned a comment', { event: 'commentPinned', commentUrl: 'https://github.com/acme/frontend/issues/1#issuecomment-5' }],
+    ['hubot unpinned a comment', { event: 'commentUnpinned', commentUrl: 'https://github.com/acme/frontend/issues/1#issuecomment-5' }],
     ['hubot added the Bug issue type', { event: 'issueTypeAdded', issueType: 'Bug' }],
     ['hubot removed the Bug issue type', { event: 'issueTypeRemoved', issueType: 'Bug' }],
     ['hubot changed the issue type from Bug to Feature', { event: 'issueTypeChanged', issueType: 'Feature', previousIssueType: 'Bug' }],
@@ -245,6 +249,13 @@ describe('ConversationTimeline', () => {
 
     const line = screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true);
     expect(line.textContent?.slice(text.length).trim()).not.toMatch(/^(for|from)\b/);
+  });
+
+  it.each(['commentPinned', 'commentUnpinned'] as const)('should link %s to the comment', (kind) => {
+    const commentUrl = 'https://github.com/acme/frontend/issues/1#issuecomment-5';
+    render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: kind, commentUrl })] })} />);
+
+    expect(screen.getByRole('link', { name: 'a comment' })).toHaveAttribute('href', commentUrl);
   });
 
   it('should not name the merge method when auto-merge uses a plain merge commit', () => {

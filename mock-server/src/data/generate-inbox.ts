@@ -304,6 +304,15 @@ export interface MockDeletedComment extends MockPlainEvent {
   author: string;
 }
 
+export interface MockDeployment extends MockPlainEvent {
+  environment: string;
+}
+
+export interface MockCommentPin extends MockPlainEvent {
+  /** The link to the comment. */
+  url: string;
+}
+
 export interface MockUserBlock extends MockPlainEvent {
   user: string;
   duration: 'ONE_DAY' | 'THREE_DAYS' | 'ONE_WEEK' | 'ONE_MONTH' | 'PERMANENT';
@@ -341,6 +350,8 @@ export type MockConversationOnlyItem =
   | ({ type: 'converted-to-discussion' } & MockDiscussionConversion)
   | ({ type: 'comment-deleted' } & MockDeletedComment)
   | ({ type: 'user-blocked' } & MockUserBlock)
+  | ({ type: 'deployed' | 'deployment-environment-changed' } & MockDeployment)
+  | ({ type: 'comment-pinned' | 'comment-unpinned' } & MockCommentPin)
   | ({ type: 'added-to-merge-queue' } & MockPlainEvent)
   | ({ type: 'removed-from-merge-queue' } & MockMergeQueueRemoval)
   | ({ type: 'added-to-stack' | 'removed-from-stack' } & MockStackEvent)
@@ -401,6 +412,10 @@ const CONVERSATION_ONLY_TYPES: ReadonlySet<MockTimelineItem['type']> = new Set([
   'converted-to-discussion',
   'comment-deleted',
   'user-blocked',
+  'deployed',
+  'deployment-environment-changed',
+  'comment-pinned',
+  'comment-unpinned',
   'added-to-merge-queue',
   'removed-from-merge-queue',
   'added-to-stack',
@@ -2254,6 +2269,51 @@ function addBlockingAndHousekeepingEvents(r: Random, threads: MockThread[]) {
   }
 }
 
+/** Offsets the seed of the stream `addDeploymentAndPinEvents` draws from, so it never repeats another stream. */
+const DEPLOYMENT_SEED_OFFSET = 573_259_391;
+const deploymentEnvironments = ['Preview', 'Production', 'github-pages'];
+
+/**
+ * Adds deployment events to pull requests (deployed, and moved to another environment) and pinned and unpinned comments to issues and pull requests.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addDeploymentAndPinEvents(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDObd${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { notification, conversation } of threads) {
+    if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') {
+      continue;
+    }
+    const isPullRequest = conversation.kind === 'pullRequest';
+    const actor = conversation.author.login;
+    const runs: MockConversationOnlyItem[][] = [];
+    if (isPullRequest && r.chance(0.3)) {
+      const environment = r.pick(deploymentEnvironments);
+      const deployed: MockConversationOnlyItem = { type: 'deployed', id: id('DP'), actor, environment, createdAt: '' };
+      runs.push(r.chance(0.3) ? [deployed, { type: 'deployment-environment-changed', id: id('DC'), actor, environment: r.pick(deploymentEnvironments), createdAt: '' }] : [deployed]);
+    }
+    if (r.chance(0.2)) {
+      const path = isPullRequest ? 'pull' : 'issues';
+      const url = `https://github.com/${notification.repository.full_name}/${path}/${conversation.number}#issuecomment-${r.int(1_000_000, 9_999_999)}`;
+      const pinned: MockConversationOnlyItem = { type: 'comment-pinned', id: id('CP'), actor, url, createdAt: '' };
+      runs.push(r.chance(0.4) ? [pinned, { type: 'comment-unpinned', id: id('CU'), actor, url, createdAt: '' }] : [pinned]);
+    }
+    // Each run gets its own spot in the timeline; the placeholder times above are replaced here.
+    for (const run of runs) {
+      const { timeline } = conversation;
+      const index = r.int(-1, timeline.length - 1);
+      const lower = index < 0 ? Date.parse(conversation.createdAt) : Date.parse(timeline[index].createdAt);
+      const upper = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : lower + 60 * MINUTE_MS;
+      const base = between(lower, upper, 0.5);
+      const placed = run.map((item, position) => ({ ...item, createdAt: toIso(base + position * SECOND_MS) }));
+      conversation.timeline = [...timeline.slice(0, index + 1), ...placed, ...timeline.slice(index + 1)];
+    }
+  }
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -2271,6 +2331,7 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   addIssueStructureEvents(createRandom(seed + ISSUE_STRUCTURE_SEED_OFFSET), threads);
   addBranchAndQueueEvents(createRandom(seed + BRANCH_AND_QUEUE_SEED_OFFSET), threads);
   addBlockingAndHousekeepingEvents(createRandom(seed + BLOCKING_SEED_OFFSET), threads);
+  addDeploymentAndPinEvents(createRandom(seed + DEPLOYMENT_SEED_OFFSET), threads);
 
   return {
     user: buildUser(login, userId),

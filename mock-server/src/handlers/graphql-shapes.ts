@@ -271,6 +271,14 @@ function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversati
       return { __typename: 'CommentDeletedEvent', id: item.id, createdAt: item.createdAt, actor, deletedCommentAuthor: { login: item.author } };
     case 'user-blocked':
       return { __typename: 'UserBlockedEvent', id: item.id, createdAt: item.createdAt, actor, blockDuration: item.duration, blockedUser: { login: item.user } };
+    case 'deployed':
+      return { __typename: 'DeployedEvent', id: item.id, createdAt: item.createdAt, actor, deployment: { environment: item.environment } };
+    case 'deployment-environment-changed':
+      return { __typename: 'DeploymentEnvironmentChangedEvent', id: item.id, createdAt: item.createdAt, actor, deploymentStatus: { environment: item.environment } };
+    case 'comment-pinned':
+      return { __typename: 'IssueCommentPinnedEvent', id: item.id, createdAt: item.createdAt, actor, issueComment: { url: item.url } };
+    case 'comment-unpinned':
+      return { __typename: 'IssueCommentUnpinnedEvent', id: item.id, createdAt: item.createdAt, actor, issueComment: { url: item.url } };
     case 'added-to-merge-queue':
       return { __typename: 'AddedToMergeQueueEvent', id: item.id, createdAt: item.createdAt, actor, enqueuer: actor };
     case 'removed-from-merge-queue':
@@ -422,7 +430,12 @@ function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly 
         return !pullRequest;
       case 'comment-deleted':
       case 'user-blocked':
+      case 'comment-pinned':
+      case 'comment-unpinned':
         return true;
+      case 'deployed':
+      case 'deployment-environment-changed':
+        return pullRequest;
       case 'blocked-by-added':
       case 'blocked-by-removed':
       case 'blocking-added':

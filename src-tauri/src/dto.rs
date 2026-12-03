@@ -1021,6 +1021,22 @@ pub enum EventKind {
         user: String,
         duration: BlockDuration,
     },
+    /// The pull request was deployed to `environment`, such as `Preview`.
+    Deployed {
+        environment: String,
+    },
+    /// A deployment of the pull request moved to `environment`.
+    DeploymentEnvironmentChanged {
+        environment: String,
+    },
+    /// The actor pinned the comment at `comment_url`.
+    CommentPinned {
+        comment_url: String,
+    },
+    /// The actor unpinned the comment at `comment_url`.
+    CommentUnpinned {
+        comment_url: String,
+    },
     /// The pull request joined the merge queue. The actor is the user who queued it.
     AddedToMergeQueue,
     /// The pull request left the merge queue. `reason` is GitHub's text, such as the failed checks; `None` when GitHub gives none.
