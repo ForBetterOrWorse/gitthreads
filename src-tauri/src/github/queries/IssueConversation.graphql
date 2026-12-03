@@ -17,7 +17,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
         login
         avatarUrl
       }
-      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, LABELED_EVENT, UNLABELED_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT, RENAMED_TITLE_EVENT, CONNECTED_EVENT, DISCONNECTED_EVENT, CROSS_REFERENCED_EVENT, REFERENCED_EVENT]) {
+      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, LABELED_EVENT, UNLABELED_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT, RENAMED_TITLE_EVENT, CONNECTED_EVENT, DISCONNECTED_EVENT, CROSS_REFERENCED_EVENT, REFERENCED_EVENT, LOCKED_EVENT, UNLOCKED_EVENT, TRANSFERRED_EVENT, PINNED_EVENT, UNPINNED_EVENT]) {
         pageInfo {
           hasNextPage
           endCursor
@@ -259,6 +259,45 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
               abbreviatedOid
               messageHeadline
               url
+            }
+          }
+          ... on LockedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            lockReason
+          }
+          ... on UnlockedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+          }
+          ... on TransferredEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            fromRepository {
+              nameWithOwner
+            }
+          }
+          ... on PinnedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+          }
+          ... on UnpinnedEvent {
+            id
+            createdAt
+            actor {
+              login
             }
           }
           ... on AssignedEvent {

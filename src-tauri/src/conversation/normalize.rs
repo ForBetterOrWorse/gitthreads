@@ -5,9 +5,10 @@ use serde::Deserialize;
 
 use super::sanitize::sanitize_html;
 use crate::dto::{
-    CommitTag, Conversation, ConversationAuthor, ConversationBranch, ConversationCommit,
-    ConversationEntry, ConversationEvent, ConversationItem, ConversationKind, ConversationState,
-    EntryKind, EventKind, EventTag, LinkedCommit, LinkedSubject, LinkedSubjectKind,
+    AutoMergeMethod, CommitTag, Conversation, ConversationAuthor, ConversationBranch,
+    ConversationCommit, ConversationEntry, ConversationEvent, ConversationItem, ConversationKind,
+    ConversationState, EntryKind, EventKind, EventTag, LinkedCommit, LinkedSubject,
+    LinkedSubjectKind, LockReason,
 };
 use crate::github::graphql::close_reason;
 
@@ -172,6 +173,16 @@ pub struct RawNode {
     /// The commit of a `ReferencedEvent`, requested as `referencedCommit: commit` so it stays apart from a pull request commit's `commit`.
     pub referenced_commit: Option<RawTimelineCommit>,
     pub commit_repository: Option<RawRepositoryName>,
+    /// Only a `HeadRefDeletedEvent` has it.
+    pub head_ref_name: Option<String>,
+    /// Only a `HeadRefRestoredEvent` requests it, for the branch name.
+    pub pull_request: Option<RawPullRequestBranch>,
+    /// Kept as GitHub's string so a reason added later does not fail the parse.
+    pub lock_reason: Option<String>,
+    pub enabler: Option<RawActor>,
+    pub disabler: Option<RawActor>,
+    pub reason: Option<String>,
+    pub from_repository: Option<RawRepositoryName>,
     pub label: Option<RawLabel>,
     pub milestone_title: Option<String>,
     pub previous_title: Option<String>,
@@ -237,6 +248,12 @@ pub struct RawTarget {
 pub struct RawHeadRepository {
     pub name_with_owner: String,
     pub default_branch_ref: Option<RawBranchName>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawPullRequestBranch {
+    pub head_ref_name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -470,7 +487,10 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
                 .take()
                 .and_then(|review| review.author)
                 .map(|author| author.login),
-            message: node.dismissal_message.take().filter(|text| !text.is_empty()),
+            message: node
+                .dismissal_message
+                .take()
+                .filter(|text| !text.is_empty()),
         },
         "HeadRefForcePushedEvent" => EventKind::HeadRefForcePushed {
             ref_name: node.head_ref.take().map(|branch| branch.name),
@@ -522,6 +542,43 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
                 },
             }
         }
+        "HeadRefDeletedEvent" => EventKind::HeadRefDeleted {
+            ref_name: node.head_ref_name.take()?,
+        },
+        "HeadRefRestoredEvent" => EventKind::HeadRefRestored {
+            ref_name: node.pull_request.take()?.head_ref_name,
+        },
+        "LockedEvent" => EventKind::Locked {
+            // A reason GitHub adds later reads like no reason, so the row stays.
+            reason: match node.lock_reason.as_deref() {
+                Some("OFF_TOPIC") => Some(LockReason::OffTopic),
+                Some("RESOLVED") => Some(LockReason::Resolved),
+                Some("SPAM") => Some(LockReason::Spam),
+                Some("TOO_HEATED") => Some(LockReason::TooHeated),
+                _ => None,
+            },
+        },
+        "UnlockedEvent" => EventKind::Unlocked,
+        "AutoMergeEnabledEvent" => EventKind::AutoMergeEnabled {
+            method: AutoMergeMethod::Merge,
+        },
+        "AutoSquashEnabledEvent" => EventKind::AutoMergeEnabled {
+            method: AutoMergeMethod::Squash,
+        },
+        "AutoRebaseEnabledEvent" => EventKind::AutoMergeEnabled {
+            method: AutoMergeMethod::Rebase,
+        },
+        "AutoMergeDisabledEvent" => EventKind::AutoMergeDisabled {
+            reason: node.reason.take().filter(|text| !text.is_empty()),
+        },
+        "TransferredEvent" => EventKind::Transferred {
+            from_repository: node
+                .from_repository
+                .take()
+                .map(|repository| repository.name_with_owner),
+        },
+        "PinnedEvent" => EventKind::Pinned,
+        "UnpinnedEvent" => EventKind::Unpinned,
         _ => return None,
     })
 }
@@ -604,7 +661,12 @@ fn timeline_item(
             tag: EventTag::Event,
             id: node.id.unwrap_or_default(),
             kind,
-            actor: node.actor.map(|actor| actor.login),
+            // An auto-merge row names the user who turned it on or off, as GitHub's row does. The actor covers a payload without one.
+            actor: node
+                .enabler
+                .or(node.disabler)
+                .or(node.actor)
+                .map(|actor| actor.login),
             created_at: node.created_at.unwrap_or_default(),
         }));
     }
@@ -1287,12 +1349,16 @@ mod tests {
             (
                 "LabeledEvent",
                 json!({"label": {"name": "bug"}}),
-                EventKind::Labeled { label: "bug".into() },
+                EventKind::Labeled {
+                    label: "bug".into(),
+                },
             ),
             (
                 "UnlabeledEvent",
                 json!({"label": {"name": "bug"}}),
-                EventKind::Unlabeled { label: "bug".into() },
+                EventKind::Unlabeled {
+                    label: "bug".into(),
+                },
             ),
             (
                 "MilestonedEvent",
@@ -1350,6 +1416,108 @@ mod tests {
                     message: None,
                 },
             ),
+            (
+                "HeadRefDeletedEvent",
+                json!({"headRefName": "feature/login"}),
+                EventKind::HeadRefDeleted {
+                    ref_name: "feature/login".into(),
+                },
+            ),
+            (
+                "HeadRefRestoredEvent",
+                json!({"pullRequest": {"headRefName": "feature/login"}}),
+                EventKind::HeadRefRestored {
+                    ref_name: "feature/login".into(),
+                },
+            ),
+            (
+                "LockedEvent",
+                json!({"lockReason": "OFF_TOPIC"}),
+                EventKind::Locked {
+                    reason: Some(LockReason::OffTopic),
+                },
+            ),
+            (
+                "LockedEvent",
+                json!({"lockReason": "RESOLVED"}),
+                EventKind::Locked {
+                    reason: Some(LockReason::Resolved),
+                },
+            ),
+            (
+                "LockedEvent",
+                json!({"lockReason": "SPAM"}),
+                EventKind::Locked {
+                    reason: Some(LockReason::Spam),
+                },
+            ),
+            (
+                "LockedEvent",
+                json!({"lockReason": "TOO_HEATED"}),
+                EventKind::Locked {
+                    reason: Some(LockReason::TooHeated),
+                },
+            ),
+            (
+                "LockedEvent",
+                json!({"lockReason": null}),
+                EventKind::Locked { reason: None },
+            ),
+            (
+                "LockedEvent",
+                json!({"lockReason": "SOMETHING_NEW"}),
+                EventKind::Locked { reason: None },
+            ),
+            ("UnlockedEvent", json!({}), EventKind::Unlocked),
+            (
+                "AutoMergeEnabledEvent",
+                json!({"enabler": {"login": "alice"}}),
+                EventKind::AutoMergeEnabled {
+                    method: AutoMergeMethod::Merge,
+                },
+            ),
+            (
+                "AutoSquashEnabledEvent",
+                json!({"enabler": {"login": "alice"}}),
+                EventKind::AutoMergeEnabled {
+                    method: AutoMergeMethod::Squash,
+                },
+            ),
+            (
+                "AutoRebaseEnabledEvent",
+                json!({"enabler": {"login": "alice"}}),
+                EventKind::AutoMergeEnabled {
+                    method: AutoMergeMethod::Rebase,
+                },
+            ),
+            (
+                "AutoMergeDisabledEvent",
+                json!({"disabler": {"login": "alice"}, "reason": "A new commit was pushed."}),
+                EventKind::AutoMergeDisabled {
+                    reason: Some("A new commit was pushed.".into()),
+                },
+            ),
+            (
+                "AutoMergeDisabledEvent",
+                json!({"disabler": null, "reason": null}),
+                EventKind::AutoMergeDisabled { reason: None },
+            ),
+            (
+                "TransferredEvent",
+                json!({"fromRepository": {"nameWithOwner": "acme/old-home"}}),
+                EventKind::Transferred {
+                    from_repository: Some("acme/old-home".into()),
+                },
+            ),
+            (
+                "TransferredEvent",
+                json!({"fromRepository": null}),
+                EventKind::Transferred {
+                    from_repository: None,
+                },
+            ),
+            ("PinnedEvent", json!({}), EventKind::Pinned),
+            ("UnpinnedEvent", json!({}), EventKind::Unpinned),
             (
                 "CrossReferencedEvent",
                 json!({"isCrossRepository": false, "willCloseTarget": false, "source": linked_side("Issue", "I_9", 9, "o/r")}),
@@ -1441,6 +1609,46 @@ mod tests {
             }
             let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
             assert_eq!(conversation.items.len(), 1, "{typename}");
+        }
+    }
+
+    #[test]
+    fn should_drop_a_branch_event_without_its_branch_name() {
+        for (typename, fields) in [
+            ("HeadRefDeletedEvent", json!({})),
+            ("HeadRefRestoredEvent", json!({"pullRequest": null})),
+        ] {
+            let mut node = event_node(typename, "EV_1");
+            for (key, value) in fields.as_object().unwrap() {
+                node[key] = value.clone();
+            }
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
+            assert_eq!(conversation.items.len(), 1, "{typename}");
+        }
+    }
+
+    #[test]
+    fn should_name_the_user_who_turned_auto_merge_on_or_off_over_the_actor() {
+        for (typename, key) in [
+            ("AutoMergeEnabledEvent", "enabler"),
+            ("AutoMergeDisabledEvent", "disabler"),
+        ] {
+            let mut named = event_node(typename, "EV_1");
+            named[key] = json!({"login": "alice"});
+            let mut unnamed = event_node(typename, "EV_2");
+            unnamed[key] = Value::Null;
+            let mut nobody = event_node(typename, "EV_3");
+            nobody[key] = Value::Null;
+            nobody["actor"] = Value::Null;
+            let conversation = normalize_pull_request(
+                &meta(),
+                pull_request(json!({}), vec![named, unnamed, nobody]),
+            );
+            let actors: Vec<_> = conversation.items[1..]
+                .iter()
+                .map(|item| event_of(item).actor.clone())
+                .collect();
+            assert_eq!(actors, [Some("alice".into()), Some("bob".into()), None]);
         }
     }
 

@@ -115,6 +115,23 @@ describe('ConversationTimeline', () => {
     ['hubot mentioned this', { event: 'crossReferenced', source: linkedIssue, willCloseTarget: false }],
     ['hubot mentioned this in a pull request that will close it', { event: 'crossReferenced', source: { ...linkedIssue, kind: 'pullRequest' }, willCloseTarget: true }],
     ['hubot added a commit that references this', { event: 'referenced', commit: linkedCommit }],
+    ['hubot deleted the feature/login branch', { event: 'headRefDeleted', refName: 'feature/login' }],
+    ['hubot restored the feature/login branch', { event: 'headRefRestored', refName: 'feature/login' }],
+    ['hubot locked as off-topic and limited conversation to collaborators', { event: 'locked', reason: 'offTopic' }],
+    ['hubot locked as resolved and limited conversation to collaborators', { event: 'locked', reason: 'resolved' }],
+    ['hubot locked as spam and limited conversation to collaborators', { event: 'locked', reason: 'spam' }],
+    ['hubot locked as too heated and limited conversation to collaborators', { event: 'locked', reason: 'tooHeated' }],
+    ['hubot locked and limited conversation to collaborators', { event: 'locked', reason: null }],
+    ['hubot unlocked this conversation', { event: 'unlocked' }],
+    ['hubot enabled auto-merge', { event: 'autoMergeEnabled', method: 'merge' }],
+    ['hubot enabled auto-merge (squash)', { event: 'autoMergeEnabled', method: 'squash' }],
+    ['hubot enabled auto-merge (rebase)', { event: 'autoMergeEnabled', method: 'rebase' }],
+    ['hubot disabled auto-merge', { event: 'autoMergeDisabled', reason: null }],
+    ['hubot disabled auto-merge: A new commit was pushed.', { event: 'autoMergeDisabled', reason: 'A new commit was pushed.' }],
+    ['hubot transferred this issue from acme/old-home', { event: 'transferred', fromRepository: 'acme/old-home' }],
+    ['hubot transferred this issue', { event: 'transferred', fromRepository: null }],
+    ['hubot pinned this issue', { event: 'pinned' }],
+    ['hubot unpinned this issue', { event: 'unpinned' }],
     ['hubot added the bug label', { event: 'labeled', label: 'bug' }],
     ['hubot removed the bug label', { event: 'unlabeled', label: 'bug' }],
     ['hubot added this to the v2 milestone', { event: 'milestoned', title: 'v2' }],
@@ -129,6 +146,12 @@ describe('ConversationTimeline', () => {
     render(<ConversationTimeline conversation={makeConversation({ items: [event(kind)] })} />);
 
     expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true)).toBeInTheDocument();
+  });
+
+  it('should not name the merge method when auto-merge uses a plain merge commit', () => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: 'autoMergeEnabled', method: 'merge' })] })} />);
+
+    expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith('hubot enabled auto-merge') === true).textContent).not.toContain('(');
   });
 
   it.each([

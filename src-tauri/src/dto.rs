@@ -769,6 +769,27 @@ pub struct LinkedCommit {
     pub url: String,
 }
 
+/// Why a conversation was locked, as GitHub's `LockReason`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum LockReason {
+    OffTopic,
+    Resolved,
+    Spam,
+    TooHeated,
+}
+
+/// How auto-merge will merge the pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoMergeMethod {
+    Merge,
+    Squash,
+    Rebase,
+}
+
 /// What a timeline event records, with the data its line shows. The `event` key names the kind.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
@@ -816,6 +837,33 @@ pub enum EventKind {
     Referenced {
         commit: LinkedCommit,
     },
+    /// The head branch was deleted.
+    HeadRefDeleted {
+        ref_name: String,
+    },
+    /// The deleted head branch was restored.
+    HeadRefRestored {
+        ref_name: String,
+    },
+    /// The conversation was locked to collaborators. `reason` is `None` when the locker gave none, or gave one GitHub added after this app was built.
+    Locked {
+        reason: Option<LockReason>,
+    },
+    Unlocked,
+    /// Auto-merge was turned on. The actor is the user who turned it on.
+    AutoMergeEnabled {
+        method: AutoMergeMethod,
+    },
+    /// Auto-merge was turned off. `reason` is `None` when GitHub gives none.
+    AutoMergeDisabled {
+        reason: Option<String>,
+    },
+    /// The issue was moved here. `from_repository` is `owner/name`, or `None` when GitHub no longer returns the old repository.
+    Transferred {
+        from_repository: Option<String>,
+    },
+    Pinned,
+    Unpinned,
     Labeled {
         label: String,
     },
@@ -893,6 +941,7 @@ pub struct ConversationEvent {
     #[serde(flatten)]
     #[ts(flatten)]
     pub kind: EventKind,
+    /// The login of who caused the event. `None` when GitHub no longer returns that account, or, for an auto-merge event, when neither the user who turned it on or off nor the actor is returned (GitHub turned auto-merge off itself).
     pub actor: Option<String>,
     pub created_at: String,
 }

@@ -190,6 +190,32 @@ export interface MockDismissal {
   createdAt: string;
 }
 
+/** An event that records only who did it and when. */
+export interface MockPlainEvent {
+  id: string;
+  actor: string;
+  createdAt: string;
+}
+
+export interface MockHeadRefChange extends MockPlainEvent {
+  refName: string;
+}
+
+export interface MockLock extends MockPlainEvent {
+  /** A GraphQL `LockReason` value, or `null` when the locker gave no reason. */
+  lockReason: 'OFF_TOPIC' | 'RESOLVED' | 'SPAM' | 'TOO_HEATED' | null;
+}
+
+export interface MockAutoMergeDisabled extends MockPlainEvent {
+  /** `null` for a person who turned auto-merge off. */
+  reason: string | null;
+}
+
+export interface MockTransfer extends MockPlainEvent {
+  /** `null` when GitHub no longer returns the old repository. */
+  fromRepository: string | null;
+}
+
 /** Timeline items only the conversation queries read. The activity check never asks for them. */
 export type MockConversationOnlyItem =
   | ({ type: 'commit' } & MockCommit)
@@ -200,6 +226,11 @@ export type MockConversationOnlyItem =
   | ({ type: 'disconnected' } & MockLinkEvent)
   | ({ type: 'cross-referenced' } & MockCrossReference)
   | ({ type: 'referenced' } & MockCommitReference)
+  | ({ type: 'head-ref-deleted' | 'head-ref-restored' } & MockHeadRefChange)
+  | ({ type: 'locked' } & MockLock)
+  | ({ type: 'unlocked' | 'auto-merge-enabled' | 'auto-squash-enabled' | 'auto-rebase-enabled' | 'pinned' | 'unpinned' } & MockPlainEvent)
+  | ({ type: 'auto-merge-disabled' } & MockAutoMergeDisabled)
+  | ({ type: 'transferred' } & MockTransfer)
   | ({ type: 'labeled' | 'unlabeled' } & MockLabelChange)
   | ({ type: 'milestoned' | 'demilestoned' } & MockMilestoneChange)
   | ({ type: 'renamed-title' } & MockTitleChange)
@@ -220,6 +251,17 @@ const CONVERSATION_ONLY_TYPES: ReadonlySet<MockTimelineItem['type']> = new Set([
   'disconnected',
   'cross-referenced',
   'referenced',
+  'head-ref-deleted',
+  'head-ref-restored',
+  'locked',
+  'unlocked',
+  'auto-merge-enabled',
+  'auto-squash-enabled',
+  'auto-rebase-enabled',
+  'auto-merge-disabled',
+  'transferred',
+  'pinned',
+  'unpinned',
   'labeled',
   'unlabeled',
   'milestoned',
@@ -1637,6 +1679,69 @@ function addReferences(r: Random, threads: MockThread[]) {
   }
 }
 
+/** Offsets the seed of the stream `addLifecycleEvents` draws from, so it never repeats another stream. */
+const LIFECYCLE_EVENTS_SEED_OFFSET = 32_452_843;
+const lockReasons: MockLock['lockReason'][] = ['OFF_TOPIC', 'RESOLVED', 'SPAM', 'TOO_HEATED', null];
+const autoMergeTypes = ['auto-merge-enabled', 'auto-squash-enabled', 'auto-rebase-enabled'] as const;
+const autoMergeDisabledReasons = ['A new commit was pushed.', null];
+
+/**
+ * Adds branch deletion and restore, lock and unlock, auto-merge, transfer, and pin events.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addLifecycleEvents(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDOlc${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { conversation } of threads) {
+    if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') {
+      continue;
+    }
+    const { timeline } = conversation;
+    const startMs = Date.parse(conversation.createdAt);
+    const after = new Map<number, MockTimelineItem[]>();
+    /** Puts a run of events in one slot of the timeline, a second apart, so a pair like delete and restore keeps its order. */
+    const placeRun = (index: number, build: (at: (step: number) => string) => MockTimelineItem[]) => {
+      const from = index < 0 ? startMs : Date.parse(timeline[index].createdAt);
+      const to = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : from + 60 * MINUTE_MS;
+      const base = between(from, to, 0.5);
+      after.set(index, [...(after.get(index) ?? []), ...build((step) => toIso(base + step * SECOND_MS))]);
+    };
+    const slot = () => r.int(-1, timeline.length - 1);
+    const actor = conversation.author.login;
+    if (r.chance(0.15)) {
+      const lockReason = r.pick(lockReasons);
+      const unlock = r.chance(0.3);
+      placeRun(slot(), (at) => [{ type: 'locked', id: id('LK'), actor, lockReason, createdAt: at(0) }, ...(unlock ? [{ type: 'unlocked' as const, id: id('UL'), actor, createdAt: at(1) }] : [])]);
+    }
+    if (conversation.kind === 'pullRequest') {
+      const { headRefName } = conversation;
+      if (conversation.state !== 'OPEN' && r.chance(0.35)) {
+        const restore = r.chance(0.3);
+        placeRun(slot(), (at) => [{ type: 'head-ref-deleted', id: id('HD'), actor, refName: headRefName, createdAt: at(0) }, ...(restore ? [{ type: 'head-ref-restored' as const, id: id('HR'), actor, refName: headRefName, createdAt: at(1) }] : [])]);
+      }
+      if (r.chance(0.25)) {
+        const enabled = r.pick(autoMergeTypes);
+        const disable = r.chance(0.4);
+        const reason = r.pick(autoMergeDisabledReasons);
+        placeRun(slot(), (at) => [{ type: enabled, id: id('AM'), actor, createdAt: at(0) }, ...(disable ? [{ type: 'auto-merge-disabled' as const, id: id('AD'), actor, reason, createdAt: at(1) }] : [])]);
+      }
+    } else {
+      if (r.chance(0.12)) {
+        const fromRepository = r.chance(0.8) ? OTHER_REPOSITORY : null;
+        placeRun(slot(), (at) => [{ type: 'transferred', id: id('TR'), actor, fromRepository, createdAt: at(0) }]);
+      }
+      if (r.chance(0.15)) {
+        const unpin = r.chance(0.3);
+        placeRun(slot(), (at) => [{ type: 'pinned', id: id('PN'), actor, createdAt: at(0) }, ...(unpin ? [{ type: 'unpinned' as const, id: id('UP'), actor, createdAt: at(1) }] : [])]);
+      }
+    }
+    conversation.timeline = [...(after.get(-1) ?? []), ...timeline.flatMap((item, index) => [item, ...(after.get(index) ?? [])])];
+  }
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -1647,6 +1752,7 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   addPullRequestActivity(createRandom(seed + PULL_REQUEST_ACTIVITY_SEED_OFFSET), ctx, threads);
   addConversationEvents(createRandom(seed + CONVERSATION_EVENTS_SEED_OFFSET), threads);
   addReferences(createRandom(seed + REFERENCES_SEED_OFFSET), threads);
+  addLifecycleEvents(createRandom(seed + LIFECYCLE_EVENTS_SEED_OFFSET), threads);
 
   return {
     user: buildUser(login, userId),

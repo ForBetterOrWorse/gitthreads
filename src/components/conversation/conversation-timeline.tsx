@@ -1,4 +1,5 @@
 import {
+  ArrowRightIcon,
   CheckCircleFillIcon,
   CheckIcon,
   CircleSlashIcon,
@@ -12,11 +13,15 @@ import {
   GitMergeIcon,
   GitPullRequestClosedIcon,
   GitPullRequestDraftIcon,
+  GitPullRequestIcon,
   IssueClosedIcon,
   IssueReopenedIcon,
+  KeyIcon,
+  LockIcon,
   MilestoneIcon,
   PencilIcon,
   PersonIcon,
+  PinIcon,
   RepoPushIcon,
   SkipIcon,
   TagIcon,
@@ -35,6 +40,7 @@ import type { ConversationEvent } from '../../ipc/bindings/ConversationEvent';
 import type { ConversationKind } from '../../ipc/bindings/ConversationKind';
 import type { ConversationItem } from '../../ipc/bindings/ConversationItem';
 import type { EventKind } from '../../ipc/bindings/EventKind';
+import type { LockReason } from '../../ipc/bindings/LockReason';
 import type { LinkedCommit } from '../../ipc/bindings/LinkedCommit';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
 import { openLink } from '../../ipc/commands';
@@ -60,6 +66,15 @@ const EVENT_ICONS: Record<EventKind['event'], ReactNode> = {
   disconnected: <CrossReferenceIcon />,
   crossReferenced: <CrossReferenceIcon />,
   referenced: <GitCommitIcon />,
+  headRefDeleted: <GitBranchIcon />,
+  headRefRestored: <GitBranchIcon />,
+  locked: <LockIcon />,
+  unlocked: <KeyIcon />,
+  autoMergeEnabled: <GitPullRequestIcon />,
+  autoMergeDisabled: <GitPullRequestIcon />,
+  transferred: <ArrowRightIcon />,
+  pinned: <PinIcon />,
+  unpinned: <PinIcon />,
   labeled: <TagIcon />,
   unlabeled: <TagIcon />,
   milestoned: <MilestoneIcon />,
@@ -148,6 +163,13 @@ function LinkedCommitReference({ commit }: { commit: LinkedCommit }) {
   );
 }
 
+const LOCK_REASONS: Record<LockReason, string> = {
+  offTopic: 'off-topic',
+  resolved: 'resolved',
+  spam: 'spam',
+  tooHeated: 'too heated',
+};
+
 /** GitHub's timeline wording. A reviewer or assignee GitHub no longer returns reads as ghost, like a deleted account. */
 function eventVerb(event: ConversationEvent): ReactNode {
   switch (event.event) {
@@ -216,6 +238,38 @@ function eventVerb(event: ConversationEvent): ReactNode {
       return event.willCloseTarget ? 'mentioned this in a pull request that will close it' : 'mentioned this';
     case 'referenced':
       return 'added a commit that references this';
+    case 'headRefDeleted':
+      return (
+        <>
+          deleted the <code className={styles.ref}>{event.refName}</code> branch
+        </>
+      );
+    case 'headRefRestored':
+      return (
+        <>
+          restored the <code className={styles.ref}>{event.refName}</code> branch
+        </>
+      );
+    case 'locked':
+      return event.reason === null ? 'locked and limited conversation to collaborators' : `locked as ${LOCK_REASONS[event.reason]} and limited conversation to collaborators`;
+    case 'unlocked':
+      return 'unlocked this conversation';
+    case 'autoMergeEnabled':
+      return event.method === 'merge' ? 'enabled auto-merge' : `enabled auto-merge (${event.method})`;
+    case 'autoMergeDisabled':
+      return event.reason === null ? 'disabled auto-merge' : `disabled auto-merge: ${event.reason}`;
+    case 'transferred':
+      return event.fromRepository === null ? (
+        'transferred this issue'
+      ) : (
+        <>
+          transferred this issue from <span className={styles.identity}>{event.fromRepository}</span>
+        </>
+      );
+    case 'pinned':
+      return 'pinned this issue';
+    case 'unpinned':
+      return 'unpinned this issue';
     case 'labeled':
       return (
         <>

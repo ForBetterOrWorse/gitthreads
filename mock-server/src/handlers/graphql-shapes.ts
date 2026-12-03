@@ -148,6 +148,8 @@ function linkedNode(linked: MockLinked) {
 }
 
 /** `ownId` is the node id of the conversation the timeline belongs to, the subject side of a link event. */
+const AUTO_MERGE_TYPENAMES = { 'auto-merge-enabled': 'AutoMergeEnabledEvent', 'auto-squash-enabled': 'AutoSquashEnabledEvent', 'auto-rebase-enabled': 'AutoRebaseEnabledEvent' } as const;
+
 function conversationOnlyNode(item: MockConversationOnlyItem, ownId: string) {
   const actor = 'actor' in item ? { login: item.actor } : null;
   switch (item.type) {
@@ -197,6 +199,26 @@ function conversationOnlyNode(item: MockConversationOnlyItem, ownId: string) {
         commitRepository: { nameWithOwner: item.nameWithOwner },
         referencedCommit: { abbreviatedOid: item.abbreviatedOid, messageHeadline: item.headline, url: item.htmlUrl },
       };
+    case 'head-ref-deleted':
+      return { __typename: 'HeadRefDeletedEvent', id: item.id, createdAt: item.createdAt, actor, headRefName: item.refName };
+    case 'head-ref-restored':
+      return { __typename: 'HeadRefRestoredEvent', id: item.id, createdAt: item.createdAt, actor, pullRequest: { headRefName: item.refName } };
+    case 'locked':
+      return { __typename: 'LockedEvent', id: item.id, createdAt: item.createdAt, actor, lockReason: item.lockReason };
+    case 'unlocked':
+      return { __typename: 'UnlockedEvent', id: item.id, createdAt: item.createdAt, actor };
+    case 'auto-merge-enabled':
+    case 'auto-squash-enabled':
+    case 'auto-rebase-enabled':
+      return { __typename: AUTO_MERGE_TYPENAMES[item.type], id: item.id, createdAt: item.createdAt, actor, enabler: actor };
+    case 'auto-merge-disabled':
+      return { __typename: 'AutoMergeDisabledEvent', id: item.id, createdAt: item.createdAt, actor, disabler: actor, reason: item.reason };
+    case 'transferred':
+      return { __typename: 'TransferredEvent', id: item.id, createdAt: item.createdAt, actor, fromRepository: item.fromRepository === null ? null : { nameWithOwner: item.fromRepository } };
+    case 'pinned':
+      return { __typename: 'PinnedEvent', id: item.id, createdAt: item.createdAt, actor };
+    case 'unpinned':
+      return { __typename: 'UnpinnedEvent', id: item.id, createdAt: item.createdAt, actor };
     case 'connected':
     case 'disconnected':
       return {
@@ -254,12 +276,24 @@ function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly 
       case 'demilestoned':
       case 'renamed-title':
       case 'unassigned':
+      case 'locked':
+      case 'unlocked':
         return true;
+      case 'transferred':
+      case 'pinned':
+      case 'unpinned':
+        return !pullRequest;
       case 'commit':
       case 'force-pushed':
       case 'ready-for-review':
       case 'converted-to-draft':
       case 'base-ref-changed':
+      case 'head-ref-deleted':
+      case 'head-ref-restored':
+      case 'auto-merge-enabled':
+      case 'auto-squash-enabled':
+      case 'auto-rebase-enabled':
+      case 'auto-merge-disabled':
       case 'review-request-removed':
       case 'review-dismissed':
         return pullRequest;
