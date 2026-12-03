@@ -192,7 +192,7 @@ export function AlertSettings({ page }: { page: AlertPage }) {
   }
 
   return (
-    <div className={styles.tree}>
+    <div>
       <ul className={styles.list}>
         {tree.map((node) => (
           <RuleRow key={ruleId(node.scope, node.key)} node={node} ancestors={[]} parentLabelIds={[]} enabled={enabled} onChange={(ancestors, changed, next) => void change(ancestors, changed, next)} />

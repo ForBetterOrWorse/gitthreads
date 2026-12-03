@@ -3,32 +3,14 @@
   outline-offset: var(--base-size-4);
 }
 
-/* Keeps each label close to its control, so a switch is read with the row it belongs to. */
+/* Caps line length for reading while keeping each label near its control. */
 .section {
-  max-inline-size: 32rem;
+  max-inline-size: 40rem;
 }
 
 /* The empty slot has no box, so no gap shows above the title while there is no banner. */
 .banner:not(:empty) {
   margin-block-end: var(--stack-gap-spacious);
-}
-
-/* Primer hides a closed sub-list with `display: none` and no transition. */
-.nav :global([data-component='NavList.SubNav']) {
-  opacity: 1;
-  transition:
-    opacity 150ms ease-out,
-    display 150ms allow-discrete;
-}
-
-@starting-style {
-  .nav :global([data-component='NavList.SubNav']) {
-    opacity: 0;
-  }
-}
-
-.nav :global([aria-expanded='false'] ~ [data-component='NavList.SubNav']) {
-  opacity: 0;
 }
 
 /*

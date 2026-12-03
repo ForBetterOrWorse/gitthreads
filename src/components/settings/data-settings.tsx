@@ -1,3 +1,4 @@
+import { DownloadIcon, UploadIcon } from '@primer/octicons-react';
 import { Button, Heading, Stack, Text } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
 import { useState } from 'react';
@@ -62,8 +63,8 @@ export function DataSettings() {
       <Stack gap="normal">
         <Text size="medium">A backup holds your inbox and settings. It includes thread titles from private repositories, so keep the file somewhere private.</Text>
         <Stack direction="horizontal" gap="condensed">
-          <Button onClick={() => void handleExport()}>Export data</Button>
-          <Button onClick={() => void handleImport()}>Import data</Button>
+          <Button leadingVisual={DownloadIcon} onClick={() => void handleExport()}>Export data</Button>
+          <Button leadingVisual={UploadIcon} onClick={() => void handleImport()}>Import data</Button>
         </Stack>
         <BannerSlot>{result ? <InlineMessage variant={result.variant}>{result.text}</InlineMessage> : null}</BannerSlot>
       </Stack>
@@ -72,7 +73,7 @@ export function DataSettings() {
           Danger zone
         </Heading>
         <div className={styles.dangerZone}>
-          <Stack direction="horizontal" align="center" justify="space-between" gap="normal">
+          <Stack direction="horizontal" align="center" justify="space-between" gap="spacious">
             <Stack gap="none">
               <Text size="medium" weight="semibold">
                 Erase account data

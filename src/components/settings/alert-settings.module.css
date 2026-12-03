@@ -6,29 +6,25 @@
   list-style: none;
 }
 
-.tree {
-  opacity: 1;
-  transition: opacity 150ms ease-out;
+/* The rules sit in one bordered box. Dividers stop short of the box edge, as on GitHub's settings pages. */
+.list {
+  padding-inline: var(--base-size-8);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
 }
 
-@starting-style {
-  .tree {
-    opacity: 0;
-  }
-}
-
-/* Each group is a block separated from the next by a divider, as on GitHub's settings pages. */
 .group + .group,
 .blocks > .group {
   border-block-start: 1px solid var(--borderColor-muted);
 }
 
 .group {
-  padding-block: var(--stack-padding-normal);
+  padding: var(--stack-padding-normal) var(--base-size-8);
 }
 
 /* An owner block's padding gives the gap above it, so the group row adds none of its own. */
 .blocks {
+  margin-inline: calc(-1 * var(--base-size-8));
   padding-block-start: var(--stack-padding-normal);
 }
 
@@ -40,44 +36,26 @@
   color: var(--fgColor-muted);
 }
 
+/*
+ * Nested rows are indented under the parent's label, and their dividers start at that label, so
+ * they are shorter than the group dividers. As with groups, the last row leaves the bottom
+ * spacing to its group.
+ */
 .children {
-  display: flex;
-  flex-direction: column;
-  gap: var(--stack-gap-normal);
-  padding-block-start: var(--stack-gap-normal);
-  padding-inline-start: var(--base-size-24);
+  margin-block-start: var(--stack-gap-normal);
 }
 
-/* A parent's rows show only while it is on. Rows collapse in height and fade, both ways. */
-.reveal {
-  display: grid;
-  grid-template-rows: 1fr;
-  opacity: 1;
-  visibility: visible;
-  transition:
-    grid-template-rows 150ms ease-out,
-    opacity 150ms ease-out,
-    visibility 150ms;
+.children > li {
+  margin-inline-start: var(--base-size-24);
+  padding-block: var(--base-size-12);
+  border-block-start: 1px solid var(--borderColor-muted);
 }
 
-/* A containing block keeps positioned controls inside the collapsed clip. */
+.children > li:last-child {
+  padding-block-end: 0;
+}
+
+/* A parent's rows show only while it is on. */
 .reveal[data-open='false'] {
-  position: relative;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  visibility: hidden;
-  overflow: hidden;
-}
-
-.reveal > .children,
-.reveal > .blocks {
-  min-block-size: 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .reveal {
-    transition:
-      opacity 150ms ease-out,
-      visibility 150ms;
-  }
+  display: none;
 }
