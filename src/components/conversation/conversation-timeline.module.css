@@ -68,6 +68,19 @@
   color: var(--fgColor-muted);
 }
 
+.defaultAvatar {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--base-size-20);
+  block-size: var(--base-size-20);
+  border-radius: 50%;
+  /* GitHub's own default-avatar image has fixed colors in every theme (sampled from github.com), so no Primer token matches. */
+  background-color: #cacaca;
+  color: #fff;
+}
+
 .commitHeadline {
   min-inline-size: 0;
   overflow-wrap: anywhere;

@@ -116,10 +116,10 @@ describe('ConversationTimeline', () => {
     expect(screen.getByRole('link', { name: '1a2b3c4' })).toHaveAttribute('href', item.url);
   });
 
-  it('should name a commit author that has no GitHub account by the name in the commit author line', () => {
+  it('should show a default avatar named by the commit author line for an author with no GitHub account', () => {
     render(<ConversationTimeline conversation={makeConversation({ items: [commit({ author: null, authorName: 'Mona Lisa' })] })} />);
 
-    expect(screen.getByText('Mona Lisa')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Mona Lisa' })).toBeInTheDocument();
   });
 
   it.each([
