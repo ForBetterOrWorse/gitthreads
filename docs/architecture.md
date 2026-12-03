@@ -238,7 +238,7 @@ A notification says nothing about mentions, review requests, assignments, or the
 
   Events outside that window are missed. User-facing consequences are under "Known gaps" in `docs/features.md`.
 
-- **Cost.** Predicted from GitHub's point formula: at most 3 points per full batch of 10 and 1 point per state batch of 100. The live values are unmeasured; `docs/live-checks.md`, "Activity check cost", measures them.
+- **Cost.** Predicted from GitHub's point formula: at most 3 points per full batch of 10 and 1 point per state batch of 100. The live values are unmeasured.
 
 ### Classification (`classify/attention.rs`)
 
@@ -280,7 +280,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
   - `rateLimited { resumeAt }`
   - `gone`: the thread left the local data.
   - `other`, with a fixed reason.
-- **Restricted orgs (provisional).** A `Forbidden` message containing `RESTRICTION_MARKER` becomes `Restricted { org }` for an OAuth session (a classic token is exempt from OAuth App restrictions). The marker follows GitHub's documented wording; `docs/live-checks.md`, "Restricted org", confirms the real text. The message itself never reaches the UI.
+- **Restricted orgs (provisional).** A `Forbidden` message containing `RESTRICTION_MARKER` becomes `Restricted { org }` for an OAuth session (a classic token is exempt from OAuth App restrictions). The marker follows GitHub's documented wording; the real text is unconfirmed. The message itself never reaches the UI.
 - **Delete branch** (`delete_branch.rs`). Refetches the pull request (never the cache) and runs `DeleteRef` only when the PR is merged, the head branch still points at the PR's head commit, and it is not the default branch.
 
 ## Backup (`backup/`, `commands/backup.rs`)

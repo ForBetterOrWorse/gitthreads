@@ -105,7 +105,7 @@ Probed on a public repository (`cli/cli`). Each query cost `1` point (`rateLimit
 - `PullRequestConversation` on a merged PR: `bodyHTML` present. Timeline `__typename` values seen: `IssueComment`, `PullRequestReview`, `MergedEvent`, `ClosedEvent`. A review with no inline comments has `comments.nodes: []`.
 - **`headRef` is `null` when the head branch is already deleted**, while `headRefName` and `headRefOid` stay set. Delete-branch logic treats `headRef: null` as "branch gone".
 - `headRepository { nameWithOwner defaultBranchRef { name } }` was present.
-- Not yet checked against the live API (2026-12-03; the shapes below come from GitHub's public schema, `schema.docs.graphql`, and are listed in `docs/live-checks.md`):
+- Timeline item shapes, from GitHub's public schema, `schema.docs.graphql`:
   - `PullRequestCommit.commit { abbreviatedOid messageHeadline url committedDate author { name user { login avatarUrl } } }`. `author.user` is `null` when the commit email matches no account. GitHub exposes no push time for a commit (`pushedDate` is deprecated), so `committedDate` is the only time, and a commit made before an approval but pushed after it sorts by GitHub's timeline order, not by that date.
   - `HeadRefForcePushedEvent { ref { name } beforeCommit { abbreviatedOid } afterCommit { abbreviatedOid } }`. Each of the three may be `null`.
   - `ConnectedEvent` and `DisconnectedEvent { isCrossRepository source subject }`. `source` and `subject` are each an `Issue` or `PullRequest`, and either one can be the conversation itself, so the app compares their `id` with the conversation's `id`.
@@ -134,7 +134,7 @@ The conversation parsers run against the mock server and `wiremock` fixtures sha
 
 ## 8. Comment URLs in activity checks
 
-This section follows the GitHub GraphQL reference, checked 2026-11-26. The rows for `IssueComment`, `PullRequestReview`, and `PullRequestReviewComment` came from a summary of the reference page and are unconfirmed until the "Comment URLs" live check runs.
+This section follows the GitHub GraphQL reference, checked 2026-11-26. The rows for `IssueComment`, `PullRequestReview`, and `PullRequestReviewComment` came from a summary of the reference page and are unconfirmed against the live API.
 
 - `IssueComment`, `PullRequestReview`, `PullRequestReviewComment`, and `DiscussionComment` (comments and replies) have a `url` field, a scalar, so selecting it adds no cost.
 - `AssignedEvent`, `ReviewRequestedEvent`, and `ReopenedEvent` have no `url`.

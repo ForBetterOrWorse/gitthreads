@@ -37,7 +37,7 @@ Constraints:
 
 ## Consequences
 
-- A pull request with many commits costs more pages to load: each page holds 100 items, and each commit is one. Reading `onBehalfOf` on each review also raises the point cost of a page, which `docs/live-checks.md` records.
+- A pull request with many commits costs more pages to load: each page holds 100 items, and each commit is one. Reading `onBehalfOf` on each review also raises the point cost of a page.
 - After an upgrade, each conversation is fetched again on its first open. Until then, a cached payload from an older format that no longer parses shows nothing offline, and MCP returns no conversation for it.
 - A new event kind touches `normalize.rs`, `dto.rs`, the regenerated bindings, `conversation-timeline.tsx`, the mock server's `graphql-shapes.ts`, and `docs/features.md`. A change that would leave older caches incomplete bumps `CONVERSATION_FORMAT`.
-- The new shapes come from the public schema. `docs/live-checks.md` ("Pull request timeline items") holds the check against the live API.
+- The new shapes come from the public schema.

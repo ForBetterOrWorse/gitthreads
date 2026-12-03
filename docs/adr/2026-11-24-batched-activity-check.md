@@ -20,7 +20,7 @@ GitHub's GraphQL point formula, read on the rate limits page on 2026-11-24, coun
 - A batch of 10 threads is one query. Its cost rounds up as a whole, so it predicts about 3 points.
 - A state check selects no connection, so a `StateBatch` of 100 threads predicts 1 point.
 
-These are predictions. The app does not log `rateLimit.cost` yet, so `docs/live-checks.md` ("Activity check cost") holds the measurements still to run in GitHub's GraphQL Explorer. GitHub's secondary limit is 2,000 points per minute (rate limits page, read 2026-11-25).
+These are predictions. The app does not log `rateLimit.cost` yet, so the measurements are still to run in GitHub's GraphQL Explorer. GitHub's secondary limit is 2,000 points per minute (rate limits page, read 2026-11-25).
 
 ## Decision
 
@@ -63,7 +63,7 @@ Predicted cost, unmeasured: a first sign-in with 625 checkable threads, 50 of th
 - **Alerts wait for the tick's end.** `settle` flushes list updates and raises alerts when the tick ends. The deadline bounds the tick to about the poll interval during any drain.
 - **Window limits.** A mention or review request outside the newest 25 timeline items of a full check is missed, and an event older than the window at first check is never stored. Conversations load only the newest items, so an attention event on a later review comment can show as "This activity is no longer available." on the item panel.
 - **No latest comment from a state check.** A state check leaves `latest_comment_body` alone, so a thread that only state checks have read has none, and the MCP `get_thread` returns `null` for it.
-- **Cost is a prediction.** The 3-point estimate per full batch and the 1-point estimate per state batch rest on GitHub's formula. The real costs are measured in `docs/live-checks.md` before the chunk sizes, the windows, or the point ceiling change.
+- **Cost is a prediction.** The 3-point estimate per full batch and the 1-point estimate per state batch rest on GitHub's formula. The real costs are measured before the chunk sizes, the windows, or the point ceiling change.
 
 ## Decision log
 

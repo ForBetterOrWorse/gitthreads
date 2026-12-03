@@ -59,7 +59,7 @@ Both store one Keychain item (`Credential` with `method: "pat" | "oauth"`). Both
 
 - **OAuth App tokens read notifications (confirmed live on 2026-11-17).** The notifications docs name only classic personal access tokens, so this was checked before building the device flow. A device-flow token from the registered app returned `200` from `GET /notifications?all=true` and from `GET /user/teams`. The token response granted `notifications,read:org,repo` (comma-separated, unlike the space-separated request), included a refresh token, and set `expires_in` to `28800` (8 hours). If GitHub ever stops accepting OAuth App tokens on these endpoints, the classic token remains the working method and this ADR is superseded.
 - **The consent screen shows per-org access.** Orgs with restrictions on appear with "Request" or "Grant" (for an owner), and an org whose owner denied the app shows "Disallowed by org owner". An org in that last state serves as the restricted org for the live check.
-- **Open (live check in `docs/live-checks.md`, "Restricted org"):** whether `GET /notifications` lists private-repository threads from a restricted org at all, or omits them, and GitHub's exact API error text when the app reads one.
+- **Open:** whether `GET /notifications` lists private-repository threads from a restricted org at all, or omits them, and GitHub's exact API error text when the app reads one.
 
 ## Decision log
 
