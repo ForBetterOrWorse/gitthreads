@@ -466,6 +466,13 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
               abbreviatedOid
               messageHeadline
               url
+              author {
+                name
+                user {
+                  login
+                  avatarUrl
+                }
+              }
             }
           }
           ... on LockedEvent {

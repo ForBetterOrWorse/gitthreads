@@ -301,6 +301,13 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
               abbreviatedOid
               messageHeadline
               url
+              author {
+                name
+                user {
+                  login
+                  avatarUrl
+                }
+              }
             }
           }
           ... on LockedEvent {

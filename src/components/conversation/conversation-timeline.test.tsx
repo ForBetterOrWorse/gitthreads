@@ -135,10 +135,18 @@ describe('ConversationTimeline', () => {
     { name: 'in this repository', repository: null, label: '1a2b3c4' },
     { name: 'in another repository', repository: 'acme/backend', label: 'acme/backend@1a2b3c4' },
   ])('should link the commit a reference event names $name', ({ repository, label }) => {
-    render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: 'referenced', commit: { ...linkedCommit, repository } })] })} />);
+    render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: 'referenced', commit: { ...linkedCommit, repository }, author: null, authorName: 'Ada' })] })} />);
 
     expect(screen.getByRole('link', { name: 'Fix the bug' })).toHaveAttribute('href', linkedCommit.url);
     expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', linkedCommit.url);
+  });
+
+  it('should draw a commit that references this as a commit row with its author, not as an event sentence', () => {
+    const author = { login: 'ada', avatarUrl: 'https://avatars.githubusercontent.com/u/1' };
+    render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: 'referenced', commit: linkedCommit, author, authorName: 'Ada' })] })} />);
+
+    expect(screen.getByRole('img', { name: 'ada' })).toBeInTheDocument();
+    expect(screen.queryByText(/references this/)).not.toBeInTheDocument();
   });
 
   it.each<[string, EventKind]>([
@@ -181,7 +189,6 @@ describe('ConversationTimeline', () => {
     ['hubot removed a link to an issue', { event: 'disconnected', linked: linkedIssue }],
     ['hubot mentioned this', { event: 'crossReferenced', source: linkedIssue, willCloseTarget: false }],
     ['hubot mentioned this in a pull request that will close it', { event: 'crossReferenced', source: { ...linkedIssue, kind: 'pullRequest' }, willCloseTarget: true }],
-    ['hubot added a commit that references this', { event: 'referenced', commit: linkedCommit }],
     ['hubot deleted the feature/login branch', { event: 'headRefDeleted', refName: 'feature/login' }],
     ['hubot restored the feature/login branch', { event: 'headRefRestored', refName: 'feature/login' }],
     ['hubot locked as off-topic and limited conversation to collaborators', { event: 'locked', reason: 'offTopic' }],
@@ -235,7 +242,7 @@ describe('ConversationTimeline', () => {
     ['hubot removed the bug label', { event: 'unlabeled', label: 'bug' }],
     ['hubot added this to the v2 milestone', { event: 'milestoned', title: 'v2' }],
     ['hubot removed this from the v2 milestone', { event: 'demilestoned', title: 'v2' }],
-    ['hubot changed the title from Old to New', { event: 'renamedTitle', previousTitle: 'Old', currentTitle: 'New' }],
+    ['hubot changed the title', { event: 'renamedTitle', previousTitle: 'Old', currentTitle: 'New' }],
     ['hubot changed the base branch from main to next', { event: 'baseRefChanged', previousRef: 'main', currentRef: 'next' }],
     ['hubot unassigned octocat', { event: 'unassigned', subject: 'octocat' }],
     ['hubot removed the request for review from acme/mobile', { event: 'reviewRequestRemoved', subject: 'acme/mobile' }],

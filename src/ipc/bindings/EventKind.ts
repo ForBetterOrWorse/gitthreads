@@ -3,6 +3,7 @@ import type { AutoMergeMethod } from "./AutoMergeMethod";
 import type { BlockDuration } from "./BlockDuration";
 import type { CloseReason } from "./CloseReason";
 import type { Closer } from "./Closer";
+import type { ConversationAuthor } from "./ConversationAuthor";
 import type { DuplicateSide } from "./DuplicateSide";
 import type { LinkedCommit } from "./LinkedCommit";
 import type { LinkedDiscussion } from "./LinkedDiscussion";
@@ -13,7 +14,15 @@ import type { LockReason } from "./LockReason";
 /**
  * What a timeline event records, with the data its line shows. The `event` key names the kind.
  */
-export type EventKind = { "event": "merged", commit: LinkedCommit | null, refName: string | null, } | { "event": "closed", closeReason: CloseReason | null, closer: Closer | null, duplicateOf: LinkedSubject | null, } | { "event": "reopened" } | { "event": "reviewRequested", subject: string | null, } | { "event": "assigned", subject: string | null, } | { "event": "headRefForcePushed", refName: string | null, beforeOid: string | null, afterOid: string | null, } | { "event": "readyForReview" } | { "event": "convertToDraft" } | { "event": "connected", linked: LinkedSubject, } | { "event": "disconnected", linked: LinkedSubject, } | { "event": "crossReferenced", source: LinkedSubject, willCloseTarget: boolean, } | { "event": "referenced", commit: LinkedCommit, } | { "event": "headRefDeleted", refName: string, } | { "event": "headRefRestored", refName: string, } | { "event": "locked", reason: LockReason | null, } | { "event": "unlocked" } | { "event": "autoMergeEnabled", method: AutoMergeMethod, } | { "event": "autoMergeDisabled", reason: string | null, } | { "event": "transferred", fromRepository: string | null, } | { "event": "pinned" } | { "event": "unpinned" } | { "event": "addedToProject", project: LinkedProject, } | { "event": "removedFromProject", project: LinkedProject, } | { "event": "projectStatusChanged", project: LinkedProject, previousStatus: string, status: string, } | { "event": "convertedFromDraft", project: LinkedProject, } | { "event": "parentIssueAdded", parent: LinkedSubject, } | { "event": "parentIssueRemoved", parent: LinkedSubject, } | { "event": "subIssueAdded", subIssue: LinkedSubject, } | { "event": "subIssueRemoved", subIssue: LinkedSubject, } | { "event": "issueTypeAdded", issueType: string, } | { "event": "issueTypeRemoved", issueType: string, } | { "event": "issueTypeChanged", issueType: string, previousIssueType: string, } | { "event": "issueFieldAdded", field: string, value: string, } | { "event": "issueFieldChanged", field: string, 
+export type EventKind = { "event": "merged", commit: LinkedCommit | null, refName: string | null, } | { "event": "closed", closeReason: CloseReason | null, closer: Closer | null, duplicateOf: LinkedSubject | null, } | { "event": "reopened" } | { "event": "reviewRequested", subject: string | null, } | { "event": "assigned", subject: string | null, } | { "event": "headRefForcePushed", refName: string | null, beforeOid: string | null, afterOid: string | null, } | { "event": "readyForReview" } | { "event": "convertToDraft" } | { "event": "connected", linked: LinkedSubject, } | { "event": "disconnected", linked: LinkedSubject, } | { "event": "crossReferenced", source: LinkedSubject, willCloseTarget: boolean, } | { "event": "referenced", commit: LinkedCommit, 
+/**
+ * The GitHub account of the commit's author. `None` when the author's email matches no account.
+ */
+author: ConversationAuthor | null, 
+/**
+ * The name in the commit's author line, shown when `author` is `None`.
+ */
+authorName: string | null, } | { "event": "headRefDeleted", refName: string, } | { "event": "headRefRestored", refName: string, } | { "event": "locked", reason: LockReason | null, } | { "event": "unlocked" } | { "event": "autoMergeEnabled", method: AutoMergeMethod, } | { "event": "autoMergeDisabled", reason: string | null, } | { "event": "transferred", fromRepository: string | null, } | { "event": "pinned" } | { "event": "unpinned" } | { "event": "addedToProject", project: LinkedProject, } | { "event": "removedFromProject", project: LinkedProject, } | { "event": "projectStatusChanged", project: LinkedProject, previousStatus: string, status: string, } | { "event": "convertedFromDraft", project: LinkedProject, } | { "event": "parentIssueAdded", parent: LinkedSubject, } | { "event": "parentIssueRemoved", parent: LinkedSubject, } | { "event": "subIssueAdded", subIssue: LinkedSubject, } | { "event": "subIssueRemoved", subIssue: LinkedSubject, } | { "event": "issueTypeAdded", issueType: string, } | { "event": "issueTypeRemoved", issueType: string, } | { "event": "issueTypeChanged", issueType: string, previousIssueType: string, } | { "event": "issueFieldAdded", field: string, value: string, } | { "event": "issueFieldChanged", field: string, 
 /**
  * `None` when the field had no value before.
  */

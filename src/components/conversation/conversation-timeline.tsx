@@ -56,6 +56,7 @@ import type { ConversationItem } from '../../ipc/bindings/ConversationItem';
 import type { DuplicateSide } from '../../ipc/bindings/DuplicateSide';
 import type { EventKind } from '../../ipc/bindings/EventKind';
 import type { LockReason } from '../../ipc/bindings/LockReason';
+import type { ConversationAuthor } from '../../ipc/bindings/ConversationAuthor';
 import type { LinkedCommit } from '../../ipc/bindings/LinkedCommit';
 import type { LinkedDiscussion } from '../../ipc/bindings/LinkedDiscussion';
 import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
@@ -173,13 +174,13 @@ function EventBadge({ kind, event }: { kind: ConversationKind; event: Conversati
 }
 
 /** One commit pushed to a pull request: its author (the account's avatar, else GitHub's default avatar named by the commit's author line), its headline, and its short hash, the last two linking to the commit. */
-function CommitLine({ commit }: { commit: ConversationCommit }) {
+function CommitLine({ commit, author, authorName }: { commit: { url: string; headline: string; abbreviatedOid: string; repository?: string | null }; author: ConversationAuthor | null; authorName: string | null }) {
   return (
     <span className={styles.commitLine}>
-      {commit.author !== null ? (
-        <Avatar src={commit.author.avatarUrl} size={20} alt={commit.author.login} />
+      {author !== null ? (
+        <Avatar src={author.avatarUrl} size={20} alt={author.login} />
       ) : (
-        <span role="img" aria-label={commit.authorName ?? 'Unknown author'} title={commit.authorName ?? undefined} className={styles.defaultAvatar}>
+        <span role="img" aria-label={authorName ?? 'Unknown author'} title={authorName ?? undefined} className={styles.defaultAvatar}>
           <MarkGithubIcon size={14} />
         </span>
       )}
@@ -187,6 +188,7 @@ function CommitLine({ commit }: { commit: ConversationCommit }) {
         {commit.headline}
       </Link>
       <Link href={commit.url} underline className={styles.sha}>
+        {commit.repository == null ? '' : `${commit.repository}@`}
         {commit.abbreviatedOid}
       </Link>
     </span>
@@ -208,19 +210,6 @@ function LinkedReference({ linked }: { linked: LinkedSubject }) {
         <span className={styles.linkedNumber}>
           {linked.repository ?? ''}#{linked.number}
         </span>
-      </Link>
-    </span>
-  );
-}
-
-/** The commit a reference event names: its headline, then its short hash (`owner/repo@1a2b3c4` in another repository), both linking to the commit. */
-function LinkedCommitReference({ commit }: { commit: LinkedCommit }) {
-  return (
-    <span className={styles.linkedReference}>
-      <Link href={commit.url}>{commit.headline}</Link>{' '}
-      <Link href={commit.url}>
-        {commit.repository === null ? '' : `${commit.repository}@`}
-        {commit.abbreviatedOid}
       </Link>
     </span>
   );
@@ -434,8 +423,6 @@ function eventVerb(event: ConversationEvent): ReactNode {
       return event.linked.kind === 'pullRequest' ? 'removed a link to a pull request' : 'removed a link to an issue';
     case 'crossReferenced':
       return event.willCloseTarget ? 'mentioned this in a pull request that will close it' : 'mentioned this';
-    case 'referenced':
-      return 'added a commit that references this';
     case 'headRefDeleted':
       return (
         <>
@@ -630,11 +617,7 @@ function eventVerb(event: ConversationEvent): ReactNode {
         </>
       );
     case 'renamedTitle':
-      return (
-        <>
-          changed the title from <span className={styles.identity}>{event.previousTitle}</span> to <span className={styles.identity}>{event.currentTitle}</span>
-        </>
-      );
+      return <>changed the title</>;
     case 'baseRefChanged':
       return (
         <>
@@ -1043,12 +1026,21 @@ function ChildSegment({ segment, firstNewId, expansion }: { segment: Segment; fi
 }
 
 function EventLine({ event }: { event: ConversationEvent }) {
+  // GitHub draws a commit that references this conversation as a commit row, with no actor or verb.
+  if (event.event === 'referenced') {
+    return <CommitLine commit={event.commit} author={event.author} authorName={event.authorName} />;
+  }
   return (
     <span className={styles.eventText}>
       <span className={styles.identity}>{event.actor ?? GHOST.login}</span> {eventVerb(event)} <RelativeTime date={new Date(event.createdAt)} />
       {(event.event === 'connected' || event.event === 'disconnected') && <LinkedReference linked={event.linked} />}
       {event.event === 'crossReferenced' && <LinkedReference linked={event.source} />}
-      {event.event === 'referenced' && <LinkedCommitReference commit={event.commit} />}
+      {event.event === 'renamedTitle' && (
+        <span className={styles.titleChange}>
+          <del>{event.previousTitle}</del>
+          <span>{event.currentTitle}</span>
+        </span>
+      )}
     </span>
   );
 }
@@ -1099,7 +1091,7 @@ function CommitRow({ commit, focusId, condensed }: { commit: ConversationCommit;
         <GitCommitIcon />
       </Timeline.Badge>
       <Timeline.Body>
-        <CommitLine commit={commit} />
+        <CommitLine commit={commit} author={commit.author} authorName={commit.authorName} />
       </Timeline.Body>
     </Timeline.Item>
   );

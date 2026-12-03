@@ -250,7 +250,7 @@ function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversati
         actor,
         isCrossRepository: item.isCrossRepository,
         commitRepository: { nameWithOwner: item.nameWithOwner },
-        referencedCommit: { abbreviatedOid: item.abbreviatedOid, messageHeadline: item.headline, url: item.htmlUrl },
+        referencedCommit: { abbreviatedOid: item.abbreviatedOid, messageHeadline: item.headline, url: item.htmlUrl, author: { name: item.authorName, user: item.author === null ? null : author(item.author) } },
       };
     case 'head-ref-deleted':
       return { __typename: 'HeadRefDeletedEvent', id: item.id, createdAt: item.createdAt, actor, headRefName: item.refName };

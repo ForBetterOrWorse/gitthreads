@@ -844,7 +844,12 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
         },
         "ReferencedEvent" => {
             let commit = node.referenced_commit.take()?;
+            let (author_name, user) = commit
+                .author
+                .map_or((None, None), |actor| (actor.name, actor.user));
             EventKind::Referenced {
+                author: author(user),
+                author_name,
                 commit: LinkedCommit {
                     repository: node
                         .commit_repository
@@ -2430,6 +2435,11 @@ mod tests {
                         headline: "Fix the bug".into(),
                         url: "https://github.com/o/r/commit/1a2b3c4".into(),
                     },
+                    author: Some(ConversationAuthor {
+                        login: "ada".into(),
+                        avatar_url: "https://avatars.githubusercontent.com/u/1".into(),
+                    }),
+                    author_name: Some("Ada".into()),
                 },
             ),
             (
@@ -2442,6 +2452,11 @@ mod tests {
                         headline: "Fix the bug".into(),
                         url: "https://github.com/x/y/commit/1a2b3c4".into(),
                     },
+                    author: Some(ConversationAuthor {
+                        login: "ada".into(),
+                        avatar_url: "https://avatars.githubusercontent.com/u/1".into(),
+                    }),
+                    author_name: Some("Ada".into()),
                 },
             ),
         ];
@@ -2494,6 +2509,7 @@ mod tests {
         json!({
             "abbreviatedOid": "1a2b3c4", "messageHeadline": "Fix the bug",
             "url": format!("https://github.com/{repository}/commit/1a2b3c4"),
+            "author": {"name": "Ada", "user": {"login": "ada", "avatarUrl": "https://avatars.githubusercontent.com/u/1"}},
         })
     }
 

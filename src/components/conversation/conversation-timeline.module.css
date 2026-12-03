@@ -50,6 +50,13 @@
   font-weight: var(--base-text-weight-semibold);
 }
 
+.titleChange {
+  display: flex;
+  flex-direction: column;
+  margin-block-start: var(--base-size-4);
+  color: var(--fgColor-muted);
+}
+
 .linkedTitle {
   color: var(--fgColor-default);
 }

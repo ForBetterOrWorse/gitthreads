@@ -171,6 +171,9 @@ export interface MockCommitReference {
   htmlUrl: string;
   nameWithOwner: string;
   isCrossRepository: boolean;
+  /** The commit's author account, `null` when its email matches none. */
+  author: MockAuthor | null;
+  authorName: string;
   createdAt: string;
 }
 
@@ -1853,6 +1856,8 @@ function addReferences(r: Random, threads: MockThread[]) {
           htmlUrl: `https://github.com/${nameWithOwner}/commit/${abbreviatedOid}`,
           nameWithOwner,
           isCrossRepository: crossRepository,
+          author: conversation.author,
+          authorName: conversation.author.login,
           createdAt: toIso(slotMs(index) + SECOND_MS),
         },
         index

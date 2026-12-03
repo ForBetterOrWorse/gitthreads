@@ -898,6 +898,10 @@ pub enum EventKind {
     /// A commit mentioned this conversation.
     Referenced {
         commit: LinkedCommit,
+        /// The GitHub account of the commit's author. `None` when the author's email matches no account.
+        author: Option<ConversationAuthor>,
+        /// The name in the commit's author line, shown when `author` is `None`.
+        author_name: Option<String>,
     },
     /// The head branch was deleted.
     HeadRefDeleted {
