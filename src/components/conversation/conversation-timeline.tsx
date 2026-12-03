@@ -1061,9 +1061,10 @@ function CommitsHeading({ author, count }: { author: string | null; count: numbe
   );
 }
 
-function CommitRow({ commit, focusId }: { commit: ConversationCommit; focusId: string | null }) {
+/** The first commit of a run is a full timeline item, as on GitHub. The commits after it are condensed: a small badge and tighter spacing. */
+function CommitRow({ commit, focusId, condensed }: { commit: ConversationCommit; focusId: string | null; condensed: boolean }) {
   return (
-    <Timeline.Item {...focusProps(commit.id, focusId)} className={styles.eventItem}>
+    <Timeline.Item {...focusProps(commit.id, focusId)} condensed={condensed} className={styles.eventItem}>
       <Timeline.Badge>
         <GitCommitIcon />
       </Timeline.Badge>
@@ -1128,8 +1129,8 @@ export function ConversationTimeline({ conversation, newSince = null, events }: 
               <Fragment key={`commits:${first.item.id}`}>
                 {index > 0 && first.item.id === firstNewId && <NewDivider />}
                 {unit.commits.length > 1 && <CommitsHeading author={unit.author} count={unit.commits.length} />}
-                {unit.commits.map(({ item }) => (
-                  <CommitRow key={item.id} commit={item} focusId={focusId} />
+                {unit.commits.map(({ item }, position) => (
+                  <CommitRow key={item.id} commit={item} focusId={focusId} condensed={position > 0} />
                 ))}
               </Fragment>
             );
