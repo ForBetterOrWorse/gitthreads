@@ -25,6 +25,7 @@ function commit(overrides: Partial<ConversationCommit> = {}): ConversationCommit
 }
 
 const linkedIssue = { kind: 'issue', number: 7, title: 'Tests flake', repository: null, url: 'https://github.com/acme/frontend/issues/7' } as const;
+const linkedCommit = { repository: null, abbreviatedOid: '1a2b3c4', headline: 'Fix the bug', url: 'https://github.com/acme/frontend/commit/1a2b3c4' };
 
 describe('ConversationTimeline', () => {
   beforeEach(() => {
@@ -85,6 +86,16 @@ describe('ConversationTimeline', () => {
     expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', linked.url);
   });
 
+  it.each([
+    { name: 'in this repository', repository: null, label: '1a2b3c4' },
+    { name: 'in another repository', repository: 'acme/backend', label: 'acme/backend@1a2b3c4' },
+  ])('should link the commit a reference event names $name', ({ repository, label }) => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: 'referenced', commit: { ...linkedCommit, repository } })] })} />);
+
+    expect(screen.getByRole('link', { name: 'Fix the bug' })).toHaveAttribute('href', linkedCommit.url);
+    expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', linkedCommit.url);
+  });
+
   it.each<[string, EventKind]>([
     ['hubot merged this', { event: 'merged' }],
     ['hubot closed this', { event: 'closed', closeReason: null }],
@@ -101,6 +112,9 @@ describe('ConversationTimeline', () => {
     ['hubot linked an issue that may be closed by this pull request', { event: 'connected', linked: linkedIssue }],
     ['hubot linked a pull request that will close this issue', { event: 'connected', linked: { ...linkedIssue, kind: 'pullRequest' } }],
     ['hubot removed a link to an issue', { event: 'disconnected', linked: linkedIssue }],
+    ['hubot mentioned this', { event: 'crossReferenced', source: linkedIssue, willCloseTarget: false }],
+    ['hubot mentioned this in a pull request that will close it', { event: 'crossReferenced', source: { ...linkedIssue, kind: 'pullRequest' }, willCloseTarget: true }],
+    ['hubot added a commit that references this', { event: 'referenced', commit: linkedCommit }],
     ['hubot added the bug label', { event: 'labeled', label: 'bug' }],
     ['hubot removed the bug label', { event: 'unlabeled', label: 'bug' }],
     ['hubot added this to the v2 milestone', { event: 'milestoned', title: 'v2' }],

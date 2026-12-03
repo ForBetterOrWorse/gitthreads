@@ -757,6 +757,18 @@ pub enum LinkedSubjectKind {
     PullRequest,
 }
 
+/// A commit named by a timeline event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct LinkedCommit {
+    /// `owner/name`, set only when the commit lives in another repository.
+    pub repository: Option<String>,
+    pub abbreviated_oid: String,
+    pub headline: String,
+    pub url: String,
+}
+
 /// What a timeline event records, with the data its line shows. The `event` key names the kind.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
@@ -794,6 +806,15 @@ pub enum EventKind {
     },
     Disconnected {
         linked: LinkedSubject,
+    },
+    /// Another issue or pull request mentioned this one. `will_close_target` is true when the mention closes this conversation on merge.
+    CrossReferenced {
+        source: LinkedSubject,
+        will_close_target: bool,
+    },
+    /// A commit mentioned this conversation.
+    Referenced {
+        commit: LinkedCommit,
     },
     Labeled {
         label: String,

@@ -7,7 +7,7 @@ use super::sanitize::sanitize_html;
 use crate::dto::{
     CommitTag, Conversation, ConversationAuthor, ConversationBranch, ConversationCommit,
     ConversationEntry, ConversationEvent, ConversationItem, ConversationKind, ConversationState,
-    EntryKind, EventKind, EventTag, LinkedSubject, LinkedSubjectKind,
+    EntryKind, EventKind, EventTag, LinkedCommit, LinkedSubject, LinkedSubjectKind,
 };
 use crate::github::graphql::close_reason;
 
@@ -168,6 +168,10 @@ pub struct RawNode {
     pub is_cross_repository: Option<bool>,
     pub source: Option<RawReferenced>,
     pub subject: Option<RawReferenced>,
+    pub will_close_target: Option<bool>,
+    /// The commit of a `ReferencedEvent`, requested as `referencedCommit: commit` so it stays apart from a pull request commit's `commit`.
+    pub referenced_commit: Option<RawTimelineCommit>,
+    pub commit_repository: Option<RawRepositoryName>,
     pub label: Option<RawLabel>,
     pub milestone_title: Option<String>,
     pub previous_title: Option<String>,
@@ -492,6 +496,30 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
                 EventKind::Connected { linked }
             } else {
                 EventKind::Disconnected { linked }
+            }
+        }
+        "CrossReferencedEvent" => EventKind::CrossReferenced {
+            source: linked_subject(
+                timeline.own_id,
+                node.source.take(),
+                None,
+                node.is_cross_repository.unwrap_or(false),
+            )?,
+            will_close_target: node.will_close_target.unwrap_or(false),
+        },
+        "ReferencedEvent" => {
+            let commit = node.referenced_commit.take()?;
+            EventKind::Referenced {
+                commit: LinkedCommit {
+                    repository: node
+                        .commit_repository
+                        .take()
+                        .filter(|_| node.is_cross_repository.unwrap_or(false))
+                        .map(|repository| repository.name_with_owner),
+                    abbreviated_oid: commit.abbreviated_oid,
+                    headline: commit.message_headline,
+                    url: github_url(commit.url)?,
+                },
             }
         }
         _ => return None,
@@ -1322,6 +1350,58 @@ mod tests {
                     message: None,
                 },
             ),
+            (
+                "CrossReferencedEvent",
+                json!({"isCrossRepository": false, "willCloseTarget": false, "source": linked_side("Issue", "I_9", 9, "o/r")}),
+                EventKind::CrossReferenced {
+                    source: LinkedSubject {
+                        kind: LinkedSubjectKind::Issue,
+                        number: 9,
+                        title: "Item 9".into(),
+                        repository: None,
+                        url: "https://github.com/o/r/issues/9".into(),
+                    },
+                    will_close_target: false,
+                },
+            ),
+            (
+                "CrossReferencedEvent",
+                json!({"isCrossRepository": true, "willCloseTarget": true, "source": linked_side("PullRequest", "PR_4", 4, "x/y")}),
+                EventKind::CrossReferenced {
+                    source: LinkedSubject {
+                        kind: LinkedSubjectKind::PullRequest,
+                        number: 4,
+                        title: "Item 4".into(),
+                        repository: Some("x/y".into()),
+                        url: "https://github.com/x/y/issues/4".into(),
+                    },
+                    will_close_target: true,
+                },
+            ),
+            (
+                "ReferencedEvent",
+                json!({"isCrossRepository": false, "commitRepository": {"nameWithOwner": "o/r"}, "referencedCommit": referenced_commit("o/r")}),
+                EventKind::Referenced {
+                    commit: LinkedCommit {
+                        repository: None,
+                        abbreviated_oid: "1a2b3c4".into(),
+                        headline: "Fix the bug".into(),
+                        url: "https://github.com/o/r/commit/1a2b3c4".into(),
+                    },
+                },
+            ),
+            (
+                "ReferencedEvent",
+                json!({"isCrossRepository": true, "commitRepository": {"nameWithOwner": "x/y"}, "referencedCommit": referenced_commit("x/y")}),
+                EventKind::Referenced {
+                    commit: LinkedCommit {
+                        repository: Some("x/y".into()),
+                        abbreviated_oid: "1a2b3c4".into(),
+                        headline: "Fix the bug".into(),
+                        url: "https://github.com/x/y/commit/1a2b3c4".into(),
+                    },
+                },
+            ),
         ];
         for (typename, fields, expected) in cases {
             let mut node = event_node(typename, "EV_1");
@@ -1330,6 +1410,37 @@ mod tests {
             }
             let conversation = normalize_pull_request(&meta(), pull_request(json!({}), vec![node]));
             assert_eq!(kind_of(&conversation), expected, "{typename}");
+        }
+    }
+
+    fn referenced_commit(repository: &str) -> Value {
+        json!({
+            "abbreviatedOid": "1a2b3c4", "messageHeadline": "Fix the bug",
+            "url": format!("https://github.com/{repository}/commit/1a2b3c4"),
+        })
+    }
+
+    #[test]
+    fn should_drop_a_reference_event_without_its_other_side() {
+        let nodes = [
+            ("CrossReferencedEvent", json!({"source": null})),
+            (
+                "CrossReferencedEvent",
+                json!({"source": {"__typename": "Repository", "id": "R_1"}}),
+            ),
+            (
+                "CrossReferencedEvent",
+                json!({"source": {"__typename": "PullRequest", "id": "PR_5"}}),
+            ),
+            ("ReferencedEvent", json!({"referencedCommit": null})),
+        ];
+        for (typename, fields) in nodes {
+            let mut node = event_node(typename, "EV_1");
+            for (key, value) in fields.as_object().unwrap() {
+                node[key] = value.clone();
+            }
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
+            assert_eq!(conversation.items.len(), 1, "{typename}");
         }
     }
 

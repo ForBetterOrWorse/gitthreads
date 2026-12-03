@@ -35,6 +35,7 @@ import type { ConversationEvent } from '../../ipc/bindings/ConversationEvent';
 import type { ConversationKind } from '../../ipc/bindings/ConversationKind';
 import type { ConversationItem } from '../../ipc/bindings/ConversationItem';
 import type { EventKind } from '../../ipc/bindings/EventKind';
+import type { LinkedCommit } from '../../ipc/bindings/LinkedCommit';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
 import { openLink } from '../../ipc/commands';
 import { collapseToEvents, expandRuns, isEntry, type Segment, showAll } from './collapse-to-events';
@@ -57,6 +58,8 @@ const EVENT_ICONS: Record<EventKind['event'], ReactNode> = {
   convertToDraft: <GitPullRequestDraftIcon />,
   connected: <CrossReferenceIcon />,
   disconnected: <CrossReferenceIcon />,
+  crossReferenced: <CrossReferenceIcon />,
+  referenced: <GitCommitIcon />,
   labeled: <TagIcon />,
   unlabeled: <TagIcon />,
   milestoned: <MilestoneIcon />,
@@ -132,6 +135,19 @@ function LinkedReference({ linked }: { linked: LinkedSubject }) {
   );
 }
 
+/** The commit a reference event names: its headline, then its short hash (`owner/repo@1a2b3c4` in another repository), both linking to the commit. */
+function LinkedCommitReference({ commit }: { commit: LinkedCommit }) {
+  return (
+    <span className={styles.linkedReference}>
+      <Link href={commit.url}>{commit.headline}</Link>{' '}
+      <Link href={commit.url}>
+        {commit.repository === null ? '' : `${commit.repository}@`}
+        {commit.abbreviatedOid}
+      </Link>
+    </span>
+  );
+}
+
 /** GitHub's timeline wording. A reviewer or assignee GitHub no longer returns reads as ghost, like a deleted account. */
 function eventVerb(event: ConversationEvent): ReactNode {
   switch (event.event) {
@@ -196,6 +212,10 @@ function eventVerb(event: ConversationEvent): ReactNode {
       return event.linked.kind === 'pullRequest' ? 'linked a pull request that will close this issue' : 'linked an issue that may be closed by this pull request';
     case 'disconnected':
       return event.linked.kind === 'pullRequest' ? 'removed a link to a pull request' : 'removed a link to an issue';
+    case 'crossReferenced':
+      return event.willCloseTarget ? 'mentioned this in a pull request that will close it' : 'mentioned this';
+    case 'referenced':
+      return 'added a commit that references this';
     case 'labeled':
       return (
         <>
@@ -605,6 +625,8 @@ function EventLine({ event }: { event: ConversationEvent }) {
     <span className={styles.eventText}>
       <span className={styles.identity}>{event.actor ?? GHOST.login}</span> {eventVerb(event)} <RelativeTime date={new Date(event.createdAt)} />
       {(event.event === 'connected' || event.event === 'disconnected') && <LinkedReference linked={event.linked} />}
+      {event.event === 'crossReferenced' && <LinkedReference linked={event.source} />}
+      {event.event === 'referenced' && <LinkedCommitReference commit={event.commit} />}
     </span>
   );
 }

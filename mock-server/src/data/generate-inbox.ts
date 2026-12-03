@@ -130,6 +130,28 @@ export interface MockLinkEvent {
   createdAt: string;
 }
 
+/** Another issue or pull request mentioned the conversation. */
+export interface MockCrossReference {
+  id: string;
+  actor: string;
+  source: MockLinked;
+  isCrossRepository: boolean;
+  willCloseTarget: boolean;
+  createdAt: string;
+}
+
+/** A commit mentioned the conversation. */
+export interface MockCommitReference {
+  id: string;
+  actor: string;
+  abbreviatedOid: string;
+  headline: string;
+  htmlUrl: string;
+  nameWithOwner: string;
+  isCrossRepository: boolean;
+  createdAt: string;
+}
+
 export interface MockLabelChange {
   id: string;
   actor: string;
@@ -176,6 +198,8 @@ export type MockConversationOnlyItem =
   | ({ type: 'converted-to-draft' } & MockDraftChange)
   | ({ type: 'connected' } & MockLinkEvent)
   | ({ type: 'disconnected' } & MockLinkEvent)
+  | ({ type: 'cross-referenced' } & MockCrossReference)
+  | ({ type: 'referenced' } & MockCommitReference)
   | ({ type: 'labeled' | 'unlabeled' } & MockLabelChange)
   | ({ type: 'milestoned' | 'demilestoned' } & MockMilestoneChange)
   | ({ type: 'renamed-title' } & MockTitleChange)
@@ -194,6 +218,8 @@ const CONVERSATION_ONLY_TYPES: ReadonlySet<MockTimelineItem['type']> = new Set([
   'converted-to-draft',
   'connected',
   'disconnected',
+  'cross-referenced',
+  'referenced',
   'labeled',
   'unlabeled',
   'milestoned',
@@ -1536,6 +1562,81 @@ function addConversationEvents(r: Random, threads: MockThread[]) {
   }
 }
 
+/** Offsets the seed of the stream `addReferences` draws from, so it never repeats another stream. */
+const REFERENCES_SEED_OFFSET = 15_485_863;
+const referenceTitles = ['Track the sign-in redesign', 'Bump the build tooling', 'Collect the settings follow-ups', 'Cache the download list'];
+const referenceCommitHeadlines = ['Handle the empty state', 'Rename the settings helper', 'Fix the stale download count', 'Add the missing alt text'];
+const OTHER_REPOSITORY = 'mock-org/shared-lib';
+
+/**
+ * Adds mentions from other issues, pull requests, and commits, some from another repository.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addReferences(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDOrf${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { notification, conversation } of threads) {
+    if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') {
+      continue;
+    }
+    const { timeline } = conversation;
+    const startMs = Date.parse(conversation.createdAt);
+    const slotMs = (index: number) => {
+      const from = index < 0 ? startMs : Date.parse(timeline[index].createdAt);
+      const to = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : from + 60 * MINUTE_MS;
+      return between(from, to, 0.5);
+    };
+    const after = new Map<number, MockTimelineItem[]>();
+    const place = (item: MockTimelineItem, index: number) => after.set(index, [...(after.get(index) ?? []), item]);
+    const actor = conversation.author.login;
+    if (r.chance(0.35)) {
+      const index = r.int(-1, timeline.length - 1);
+      const crossRepository = r.chance(0.3);
+      const number = conversation.number + r.int(1, 40);
+      const kind = r.chance(0.5) ? 'issue' : 'pullRequest';
+      const nameWithOwner = crossRepository ? OTHER_REPOSITORY : notification.repository.full_name;
+      const htmlUrl = `https://github.com/${nameWithOwner}/${kind === 'issue' ? 'issues' : 'pull'}/${number}`;
+      place(
+        {
+          type: 'cross-referenced',
+          id: id('XR'),
+          actor,
+          source: { kind, number, title: r.pick(referenceTitles), nameWithOwner, htmlUrl },
+          isCrossRepository: crossRepository,
+          // Only a pull request can close an issue. Chosen by the kinds and number, not drawn, so it leaves the seeded stream alone.
+          willCloseTarget: conversation.kind === 'issue' && kind === 'pullRequest' && number % 2 === 0,
+          createdAt: toIso(slotMs(index)),
+        },
+        index
+      );
+    }
+    if (r.chance(0.35)) {
+      const index = r.int(-1, timeline.length - 1);
+      const crossRepository = r.chance(0.3);
+      const abbreviatedOid = hex40(r).slice(0, 7);
+      const nameWithOwner = crossRepository ? OTHER_REPOSITORY : notification.repository.full_name;
+      place(
+        {
+          type: 'referenced',
+          id: id('RE'),
+          actor,
+          abbreviatedOid,
+          headline: r.pick(referenceCommitHeadlines),
+          htmlUrl: `https://github.com/${nameWithOwner}/commit/${abbreviatedOid}`,
+          nameWithOwner,
+          isCrossRepository: crossRepository,
+          createdAt: toIso(slotMs(index) + SECOND_MS),
+        },
+        index
+      );
+    }
+    conversation.timeline = [...(after.get(-1) ?? []), ...timeline.flatMap((item, index) => [item, ...(after.get(index) ?? [])])];
+  }
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -1545,6 +1646,7 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   const threads = Array.from({ length: threadCount }, (_, index) => buildThread(ctx, index)).sort((a, b) => b.notification.updated_at.localeCompare(a.notification.updated_at) || a.notification.id.localeCompare(b.notification.id));
   addPullRequestActivity(createRandom(seed + PULL_REQUEST_ACTIVITY_SEED_OFFSET), ctx, threads);
   addConversationEvents(createRandom(seed + CONVERSATION_EVENTS_SEED_OFFSET), threads);
+  addReferences(createRandom(seed + REFERENCES_SEED_OFFSET), threads);
 
   return {
     user: buildUser(login, userId),

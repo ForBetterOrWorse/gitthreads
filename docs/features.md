@@ -141,11 +141,12 @@ The timeline shows these items in the order GitHub returns them (`docs/adr/2026-
 - Force-pushes to the head branch, with the commits before and after.
 - A pull request marked ready for review or as a draft.
 - Links between an issue and the pull request that will close it, and the removal of such a link, with a link to the other issue or pull request. One in another repository shows `owner/repo#number`.
+- Mentions of the conversation by another issue or pull request, with a link to it (and a note when the mention will close this one when merged), and by a commit, with its headline and short hash linking to the commit. One in another repository shows `owner/repo#number` or `owner/repo@hash`. A mention whose other side GitHub withholds shows no row.
 
 - Labels added or removed, milestones added or removed, and title changes.
 - A pull request's base branch change, and a dismissed review with the reason given.
 
-Other GitHub timeline items, such as cross-references, head branch deletion and restore, locks, auto-merge, duplicates, transfers, and pins, do not show yet.
+Other GitHub timeline items, such as head branch deletion and restore, locks, auto-merge, duplicates, transfers, and pins, do not show yet.
 
 Pull request review comments show their file path and the diff snippet GitHub attaches to the comment, when available. Added and removed lines keep their `+` and `-` markers. A reply to a review comment in the same review shows under the comment that started the thread, without repeating the file path or the diff. A reply whose thread starter is in another review shows as a comment of its own, with its file path and diff. A review's comment box holds only the review's own comment. Each comment thread is a separate box under it, with the file path and diff on top and the comments below, each with a small avatar joined to the next by a line.
 

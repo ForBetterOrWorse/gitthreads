@@ -185,6 +185,18 @@ function conversationOnlyNode(item: MockConversationOnlyItem, ownId: string) {
       return { __typename: 'ReviewRequestRemovedEvent', id: item.id, createdAt: item.createdAt, actor, requestedReviewer: conversationReviewerNode(item.reviewer) };
     case 'review-dismissed':
       return { __typename: 'ReviewDismissedEvent', id: item.id, createdAt: item.createdAt, actor, dismissalMessage: item.message, review: { author: { login: item.reviewAuthor } } };
+    case 'cross-referenced':
+      return { __typename: 'CrossReferencedEvent', id: item.id, createdAt: item.createdAt, actor, isCrossRepository: item.isCrossRepository, willCloseTarget: item.willCloseTarget, source: linkedNode(item.source) };
+    case 'referenced':
+      return {
+        __typename: 'ReferencedEvent',
+        id: item.id,
+        createdAt: item.createdAt,
+        actor,
+        isCrossRepository: item.isCrossRepository,
+        commitRepository: { nameWithOwner: item.nameWithOwner },
+        referencedCommit: { abbreviatedOid: item.abbreviatedOid, messageHeadline: item.headline, url: item.htmlUrl },
+      };
     case 'connected':
     case 'disconnected':
       return {
@@ -234,6 +246,8 @@ function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly 
         return events.includes(item.event);
       case 'connected':
       case 'disconnected':
+      case 'cross-referenced':
+      case 'referenced':
       case 'labeled':
       case 'unlabeled':
       case 'milestoned':

@@ -621,6 +621,8 @@ describe('conversation events', () => {
     'converted-to-draft': 'ConvertToDraftEvent',
     connected: 'ConnectedEvent',
     disconnected: 'DisconnectedEvent',
+    'cross-referenced': 'CrossReferencedEvent',
+    referenced: 'ReferencedEvent',
     labeled: 'LabeledEvent',
     unlabeled: 'UnlabeledEvent',
     milestoned: 'MilestonedEvent',
