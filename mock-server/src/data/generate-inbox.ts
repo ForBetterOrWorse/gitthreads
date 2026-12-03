@@ -2314,6 +2314,38 @@ function addDeploymentAndPinEvents(r: Random, threads: MockThread[]) {
   }
 }
 
+/** Offsets the seed of the stream `addLabelBursts` draws from, so it never repeats another stream. */
+const LABEL_BURST_SEED_OFFSET = 715_225_739;
+
+/**
+ * Adds a burst of two to four label changes by one actor, a second apart, at one spot in some issues and pull requests, as when a maintainer triages several labels at once.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addLabelBursts(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDOlb${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { conversation } of threads) {
+    if ((conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') || !r.chance(0.25)) {
+      continue;
+    }
+    const actor = conversation.author.login;
+    const start = r.int(0, mockLabels.length - 1);
+    const labels = Array.from({ length: r.int(2, 4) }, (_, offset) => mockLabels[(start + offset) % mockLabels.length]);
+    const removesLast = r.chance(0.4);
+    const burst: MockConversationOnlyItem[] = labels.map((label, position) => ({ type: removesLast && position === labels.length - 1 ? 'unlabeled' : 'labeled', id: id('LB'), actor, label, createdAt: '' }));
+    const { timeline } = conversation;
+    const index = r.int(-1, timeline.length - 1);
+    const lower = index < 0 ? Date.parse(conversation.createdAt) : Date.parse(timeline[index].createdAt);
+    const upper = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : lower + 60 * MINUTE_MS;
+    const base = between(lower, upper, 0.5);
+    const placed = burst.map((item, position) => ({ ...item, createdAt: toIso(base + position * SECOND_MS) }));
+    conversation.timeline = [...timeline.slice(0, index + 1), ...placed, ...timeline.slice(index + 1)];
+  }
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -2332,6 +2364,7 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   addBranchAndQueueEvents(createRandom(seed + BRANCH_AND_QUEUE_SEED_OFFSET), threads);
   addBlockingAndHousekeepingEvents(createRandom(seed + BLOCKING_SEED_OFFSET), threads);
   addDeploymentAndPinEvents(createRandom(seed + DEPLOYMENT_SEED_OFFSET), threads);
+  addLabelBursts(createRandom(seed + LABEL_BURST_SEED_OFFSET), threads);
 
   return {
     user: buildUser(login, userId),
