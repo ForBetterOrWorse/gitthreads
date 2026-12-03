@@ -35,6 +35,44 @@
   color: var(--fgColor-default);
 }
 
+.ref {
+  padding-inline: var(--base-size-4);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-neutral-muted);
+  color: var(--fgColor-default);
+  font-family: var(--fontStack-monospace);
+  font-size: var(--text-body-size-small);
+}
+
+.linkedReference {
+  display: block;
+  margin-block-start: var(--base-size-4);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.commitLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--base-size-8);
+  min-inline-size: 0;
+  color: var(--fgColor-muted);
+}
+
+.commitHeadline {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  color: var(--fgColor-muted);
+  font-family: var(--fontStack-monospace);
+  font-size: var(--text-body-size-small);
+}
+
+.sha {
+  margin-inline-start: auto;
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+}
+
 .stateLabel {
   display: inline-flex;
   align-items: center;

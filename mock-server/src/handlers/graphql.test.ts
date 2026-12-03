@@ -613,6 +613,25 @@ describe('conversation events', () => {
     return body.data?.repository[field].timelineItems.nodes as Record<string, unknown>[];
   }
 
+  it('should serve commits, force-pushes, draft changes, and links to the conversation query and keep them out of the activity window', async () => {
+    const state = createState();
+    const pullRequests = state.accounts.mainuser.inbox.threads.filter((t) => t.conversation.kind === 'pullRequest');
+    const conversation = (await Promise.all(pullRequests.map((thread) => conversationNodes(state, 'PullRequestConversation', thread)))).flat();
+    const activity = await Promise.all(
+      pullRequests.map(async ({ notification, conversation: pullRequest }) => {
+        const { owner, name } = split(notification.repository.full_name);
+        const { body } = await runBatch(state, [{ owner, name, number: (pullRequest as { number: number }).number, field: 'issueOrPullRequest' }]);
+        return body.data?.t0.issueOrPullRequest.timelineItems.nodes as Record<string, unknown>[];
+      })
+    );
+    const conversationOnly = ['PullRequestCommit', 'HeadRefForcePushedEvent', 'ReadyForReviewEvent', 'ConvertToDraftEvent', 'ConnectedEvent'];
+
+    const served = new Set(conversation.map((node) => node.__typename));
+    expect(conversationOnly.filter((typename) => !served.has(typename))).toEqual([]);
+    expect(activity.flat().filter((node) => conversationOnly.includes(node.__typename as string))).toEqual([]);
+    expect(conversation.filter((node) => node.__typename === 'PullRequestReview').map((node) => node.onBehalfOf)).toContainEqual({ nodes: [{ id: 'T_mock-org/frontend', combinedSlug: 'mock-org/frontend' }] });
+  });
+
   it('should serve review requests and assignments of a pull request with an actor, an id, and the reviewer or assignee', async () => {
     const state = createState();
     const threads = state.accounts.mainuser.inbox.threads.filter((t) => t.conversation.kind === 'pullRequest' && t.conversation.timeline.some((item) => item.type === 'review-requested' || item.type === 'assigned'));

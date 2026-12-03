@@ -735,15 +735,99 @@ pub enum EntryKind {
     Review,
 }
 
+/// An issue or pull request a timeline event links to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct LinkedSubject {
+    pub kind: LinkedSubjectKind,
+    #[ts(type = "number")]
+    pub number: i64,
+    pub title: String,
+    /// `owner/name`, set only when the subject lives in another repository.
+    pub repository: Option<String>,
+    pub url: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum LinkedSubjectKind {
+    Issue,
+    PullRequest,
+}
+
+/// What a timeline event records, with the data its line shows. The `event` key names the kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "event",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
 pub enum EventKind {
     Merged,
-    Closed,
+    /// `close_reason` is set only on an issue's closed event.
+    Closed {
+        close_reason: Option<CloseReason>,
+    },
     Reopened,
-    ReviewRequested,
-    Assigned,
+    /// `subject` is the requested reviewer's login or `org/team`; `None` when GitHub no longer returns the reviewer.
+    ReviewRequested {
+        subject: Option<String>,
+    },
+    /// `subject` is the assignee's login; `None` when GitHub no longer returns the assignee.
+    Assigned {
+        subject: Option<String>,
+    },
+    /// The head branch was force-pushed from `before_oid` to `after_oid` (abbreviated). Either is `None` when the commit is gone.
+    HeadRefForcePushed {
+        ref_name: Option<String>,
+        before_oid: Option<String>,
+        after_oid: Option<String>,
+    },
+    ReadyForReview,
+    ConvertToDraft,
+    /// Another issue or pull request was linked as closing, or will be closed by, this one.
+    Connected {
+        linked: LinkedSubject,
+    },
+    Disconnected {
+        linked: LinkedSubject,
+    },
+    Labeled {
+        label: String,
+    },
+    Unlabeled {
+        label: String,
+    },
+    Milestoned {
+        title: String,
+    },
+    Demilestoned {
+        title: String,
+    },
+    RenamedTitle {
+        previous_title: String,
+        current_title: String,
+    },
+    BaseRefChanged {
+        previous_ref: String,
+        current_ref: String,
+    },
+    /// `subject` is the former assignee's login; `None` when GitHub no longer returns the assignee.
+    Unassigned {
+        subject: Option<String>,
+    },
+    /// `subject` is the reviewer's login or `org/team`; `None` when GitHub no longer returns the reviewer.
+    ReviewRequestRemoved {
+        subject: Option<String>,
+    },
+    /// `review_author` is the login of the dismissed review's author, and `message` the reason given.
+    ReviewDismissed {
+        review_author: Option<String>,
+        message: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -766,6 +850,8 @@ pub struct ConversationEntry {
     pub created_at: String,
     pub body_html: String,
     pub review_state: Option<String>,
+    /// The teams (`org/team`) a review was submitted on behalf of. Empty for every other entry.
+    pub on_behalf_of: Vec<String>,
     /// The file a review comment is attached to.
     pub path: Option<String>,
     /// The diff hunk attached to a review comment.
@@ -783,12 +869,37 @@ pub struct ConversationEvent {
     #[ts(rename = "type")]
     pub tag: EventTag,
     pub id: String,
-    pub event: EventKind,
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub kind: EventKind,
     pub actor: Option<String>,
-    /// The requested reviewer's login or team slug, or the assignee's login. `None` for other events and for a reviewer or assignee GitHub no longer returns.
-    pub subject: Option<String>,
-    /// Set only on an issue's closed event.
-    pub close_reason: Option<CloseReason>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum CommitTag {
+    Commit,
+}
+
+/// A commit pushed to a pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ConversationCommit {
+    #[serde(rename = "type")]
+    #[ts(rename = "type")]
+    pub tag: CommitTag,
+    pub id: String,
+    /// The GitHub account of the commit's author. `None` when the author's email matches no account.
+    pub author: Option<ConversationAuthor>,
+    /// The name in the commit's author line, shown when `author` is `None`.
+    pub author_name: Option<String>,
+    pub abbreviated_oid: String,
+    pub headline: String,
+    pub url: String,
+    /// The commit's committed date. GitHub does not expose when it was pushed.
     pub created_at: String,
 }
 
@@ -798,6 +909,17 @@ pub struct ConversationEvent {
 pub enum ConversationItem {
     Entry(ConversationEntry),
     Event(ConversationEvent),
+    Commit(ConversationCommit),
+}
+
+impl ConversationItem {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Entry(entry) => &entry.id,
+            Self::Event(event) => &event.id,
+            Self::Commit(commit) => &commit.id,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

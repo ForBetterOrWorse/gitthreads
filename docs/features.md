@@ -132,6 +132,21 @@ A thread whose check hasn't run counts as Open. Rows show GitHub's state icon an
 
 The conversation pane follows the same colors: the state label in its header, and the "merged this" and "closed this" lines in its timeline. An issue's "closed this" line names its close reason as GitHub does ("closed this as completed", "closed this as not planned", "closed this as a duplicate"). A merged pull request shows only the merge line, as on GitHub.
 
+The timeline shows these items in the order GitHub returns them (`docs/adr/2026-12-03-conversation-timeline-items.md`):
+
+- Comments, and pull request reviews with their review comments. A review submitted on behalf of a team names it, as in "approved these changes on behalf of org/team".
+- Commits pushed to a pull request, one row each with the author, the commit headline, and the short hash, both linking to the commit on GitHub. The author is the GitHub account, else the name in the commit's author line. A commit has no push time on GitHub, so its time is the commit date. A commit pushed after the user last read the thread but made before then gets no "New since you last read" divider.
+- Merged, closed, and reopened events.
+- Review requests, removed review requests, assignments, and unassignments. A team reads as `org/team`.
+- Force-pushes to the head branch, with the commits before and after.
+- A pull request marked ready for review or as a draft.
+- Links between an issue and the pull request that will close it, and the removal of such a link, with a link to the other issue or pull request. One in another repository shows `owner/repo#number`.
+
+- Labels added or removed, milestones added or removed, and title changes.
+- A pull request's base branch change, and a dismissed review with the reason given.
+
+Other GitHub timeline items, such as cross-references, head branch deletion and restore, locks, auto-merge, duplicates, transfers, and pins, do not show yet.
+
 Pull request review comments show their file path and the diff snippet GitHub attaches to the comment, when available. Added and removed lines keep their `+` and `-` markers. A reply to a review comment in the same review shows under the comment that started the thread, without repeating the file path or the diff. A reply whose thread starter is in another review shows as a comment of its own, with its file path and diff. A review's comment box holds only the review's own comment. Each comment thread is a separate box under it, with the file path and diff on top and the comments below, each with a small avatar joined to the next by a line.
 
 ## Repositories by owner

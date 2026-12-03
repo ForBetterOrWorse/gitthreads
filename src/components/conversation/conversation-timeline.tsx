@@ -5,13 +5,21 @@ import {
   CommentIcon,
   DiffAddedIcon,
   EyeIcon,
+  CrossReferenceIcon,
   FileDiffIcon,
+  GitBranchIcon,
+  GitCommitIcon,
   GitMergeIcon,
   GitPullRequestClosedIcon,
+  GitPullRequestDraftIcon,
   IssueClosedIcon,
   IssueReopenedIcon,
+  MilestoneIcon,
+  PencilIcon,
   PersonIcon,
+  RepoPushIcon,
   SkipIcon,
+  TagIcon,
   XCircleFillIcon,
 } from '@primer/octicons-react';
 import { Avatar, Label, RelativeTime, Stack, Timeline, VisuallyHidden } from '@primer/react';
@@ -21,11 +29,13 @@ import { useSessionStore } from '../../store/session-store';
 import type { AttentionEventRef } from '../../ipc/bindings/AttentionEventRef';
 import type { CloseReason } from '../../ipc/bindings/CloseReason';
 import type { Conversation } from '../../ipc/bindings/Conversation';
+import type { ConversationCommit } from '../../ipc/bindings/ConversationCommit';
 import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
 import type { ConversationEvent } from '../../ipc/bindings/ConversationEvent';
 import type { ConversationKind } from '../../ipc/bindings/ConversationKind';
 import type { ConversationItem } from '../../ipc/bindings/ConversationItem';
 import type { EventKind } from '../../ipc/bindings/EventKind';
+import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
 import { openLink } from '../../ipc/commands';
 import { collapseToEvents, expandRuns, isEntry, type Segment, showAll } from './collapse-to-events';
 import { markMentions } from './mark-mentions';
@@ -36,15 +46,29 @@ import styles from './conversation-timeline.module.css';
 
 const GHOST = { login: 'ghost', avatarUrl: 'https://github.com/ghost.png' };
 
-const EVENT_ICONS: Record<EventKind, ReactNode> = {
+const EVENT_ICONS: Record<EventKind['event'], ReactNode> = {
   merged: <GitMergeIcon />,
   closed: <IssueClosedIcon />,
   reopened: <IssueReopenedIcon />,
   reviewRequested: <EyeIcon />,
   assigned: <PersonIcon />,
+  headRefForcePushed: <RepoPushIcon />,
+  readyForReview: <EyeIcon />,
+  convertToDraft: <GitPullRequestDraftIcon />,
+  connected: <CrossReferenceIcon />,
+  disconnected: <CrossReferenceIcon />,
+  labeled: <TagIcon />,
+  unlabeled: <TagIcon />,
+  milestoned: <MilestoneIcon />,
+  demilestoned: <MilestoneIcon />,
+  renamedTitle: <PencilIcon />,
+  baseRefChanged: <GitBranchIcon />,
+  unassigned: <PersonIcon />,
+  reviewRequestRemoved: <EyeIcon />,
+  reviewDismissed: <XCircleFillIcon />,
 };
 
-/** GitHub's state colors: merged is purple, a closed pull request is red, an issue closed as completed is purple, and an issue closed any other way is gray. */
+/** GitHub's state colors: merged is purple, a closed pull request is red, an issue closed as completed is purple, and an issue closed any other way is gray, and a reopened issue or pull request is green. */
 function EventBadge({ kind, event }: { kind: ConversationKind; event: ConversationEvent }) {
   if (event.event === 'merged') {
     return (
@@ -70,7 +94,25 @@ function EventBadge({ kind, event }: { kind: ConversationKind; event: Conversati
     }
     return <Timeline.Badge>{event.closeReason === null ? <IssueClosedIcon /> : <SkipIcon />}</Timeline.Badge>;
   }
+  if (event.event === 'reopened') {
+    return <Timeline.Badge variant="open">{EVENT_ICONS.reopened}</Timeline.Badge>;
+  }
   return <Timeline.Badge>{EVENT_ICONS[event.event]}</Timeline.Badge>;
+}
+
+/** One commit pushed to a pull request: its author's avatar, its headline, and its short hash, the last two linking to the commit. */
+function CommitLine({ commit }: { commit: ConversationCommit }) {
+  return (
+    <span className={styles.commitLine}>
+      {commit.author !== null && <Avatar src={commit.author.avatarUrl} size={20} alt={commit.author.login} />}
+      <Link href={commit.url} underline className={styles.commitHeadline}>
+        {commit.headline}
+      </Link>
+      <Link href={commit.url} underline className={styles.sha}>
+        {commit.abbreviatedOid}
+      </Link>
+    </span>
+  );
 }
 
 const CLOSED_AS: Record<CloseReason, string> = {
@@ -79,9 +121,19 @@ const CLOSED_AS: Record<CloseReason, string> = {
   duplicate: 'duplicate',
 };
 
+/** `#12`, or `owner/repo#12` for an issue or pull request in another repository, then its title, on a line under the event. */
+function LinkedReference({ linked }: { linked: LinkedSubject }) {
+  return (
+    <span className={styles.linkedReference}>
+      <Link href={linked.url}>
+        {linked.repository ?? ''}#{linked.number} {linked.title}
+      </Link>
+    </span>
+  );
+}
+
 /** GitHub's timeline wording. A reviewer or assignee GitHub no longer returns reads as ghost, like a deleted account. */
 function eventVerb(event: ConversationEvent): ReactNode {
-  const subject = event.subject ?? GHOST.login;
   switch (event.event) {
     case 'merged':
       return 'merged this';
@@ -100,7 +152,7 @@ function eventVerb(event: ConversationEvent): ReactNode {
     case 'reviewRequested':
       return (
         <>
-          requested a review from <span className={styles.identity}>{subject}</span>
+          requested a review from <span className={styles.identity}>{event.subject ?? GHOST.login}</span>
         </>
       );
     case 'assigned':
@@ -108,7 +160,102 @@ function eventVerb(event: ConversationEvent): ReactNode {
         'self-assigned this'
       ) : (
         <>
-          assigned <span className={styles.identity}>{subject}</span>
+          assigned <span className={styles.identity}>{event.subject ?? GHOST.login}</span>
+        </>
+      );
+    case 'headRefForcePushed':
+      return (
+        <>
+          force-pushed{' '}
+          {event.refName === null ? (
+            'the branch'
+          ) : (
+            <>
+              the <code className={styles.ref}>{event.refName}</code> branch
+            </>
+          )}
+          {event.beforeOid !== null && (
+            <>
+              {' '}
+              from <code className={styles.ref}>{event.beforeOid}</code>
+            </>
+          )}
+          {event.afterOid !== null && (
+            <>
+              {' '}
+              to <code className={styles.ref}>{event.afterOid}</code>
+            </>
+          )}
+        </>
+      );
+    case 'readyForReview':
+      return 'marked this pull request as ready for review';
+    case 'convertToDraft':
+      return 'marked this pull request as draft';
+    case 'connected':
+      return event.linked.kind === 'pullRequest' ? 'linked a pull request that will close this issue' : 'linked an issue that may be closed by this pull request';
+    case 'disconnected':
+      return event.linked.kind === 'pullRequest' ? 'removed a link to a pull request' : 'removed a link to an issue';
+    case 'labeled':
+      return (
+        <>
+          added the <Label>{event.label}</Label> label
+        </>
+      );
+    case 'unlabeled':
+      return (
+        <>
+          removed the <Label>{event.label}</Label> label
+        </>
+      );
+    case 'milestoned':
+      return (
+        <>
+          added this to the <span className={styles.identity}>{event.title}</span> milestone
+        </>
+      );
+    case 'demilestoned':
+      return (
+        <>
+          removed this from the <span className={styles.identity}>{event.title}</span> milestone
+        </>
+      );
+    case 'renamedTitle':
+      return (
+        <>
+          changed the title from <span className={styles.identity}>{event.previousTitle}</span> to <span className={styles.identity}>{event.currentTitle}</span>
+        </>
+      );
+    case 'baseRefChanged':
+      return (
+        <>
+          changed the base branch from <code className={styles.ref}>{event.previousRef}</code> to <code className={styles.ref}>{event.currentRef}</code>
+        </>
+      );
+    case 'unassigned':
+      return (
+        <>
+          unassigned <span className={styles.identity}>{event.subject ?? GHOST.login}</span>
+        </>
+      );
+    case 'reviewRequestRemoved':
+      return (
+        <>
+          removed the request for review from <span className={styles.identity}>{event.subject ?? GHOST.login}</span>
+        </>
+      );
+    case 'reviewDismissed':
+      return (
+        <>
+          dismissed{' '}
+          {event.reviewAuthor === null ? (
+            'a review'
+          ) : (
+            <>
+              <span className={styles.identity}>{event.reviewAuthor}</span>&apos;s review
+            </>
+          )}
+          {event.message !== null && `: ${event.message}`}
         </>
       );
   }
@@ -400,7 +547,14 @@ function ReviewActivity({ entry, childSegments, htmlUrl, firstNewId, expansion, 
         <div className={styles.reviewSummary}>
           <span className={styles.identity}>{author.login}</span>{' '}
           <span>
-            {activity.text} <RelativeTime date={new Date(entry.createdAt)} />
+            {activity.text}
+            {entry.onBehalfOf.length > 0 && (
+              <>
+                {' '}
+                on behalf of <span className={styles.identity}>{entry.onBehalfOf.join(', ')}</span>
+              </>
+            )}{' '}
+            <RelativeTime date={new Date(entry.createdAt)} />
           </span>
         </div>
         {entry.bodyHtml.trim() !== '' && (
@@ -433,6 +587,9 @@ function ChildSegment({ segment, firstNewId, expansion }: { segment: Segment; fi
       if (isEntry(item)) {
         return <ThreadComment entry={item} focusId={expansion.focusId} isFirstNew={item.id === firstNewId} />;
       }
+      if (item.type === 'commit') {
+        throw new Error('A commit is never nested');
+      }
       return (
         <li {...focusProps(item.id, expansion.focusId)}>
           {item.id === firstNewId && <NewDivider />}
@@ -447,6 +604,7 @@ function EventLine({ event }: { event: ConversationEvent }) {
   return (
     <span className={styles.eventText}>
       <span className={styles.identity}>{event.actor ?? GHOST.login}</span> {eventVerb(event)} <RelativeTime date={new Date(event.createdAt)} />
+      {(event.event === 'connected' || event.event === 'disconnected') && <LinkedReference linked={event.linked} />}
     </span>
   );
 }
@@ -533,6 +691,15 @@ export function ConversationTimeline({ conversation, newSince = null, events }: 
                     </Timeline.Body>
                   </Timeline.Item>
                 )
+              ) : item.type === 'commit' ? (
+                <Timeline.Item {...focusProps(item.id, focusId)} condensed className={styles.eventItem}>
+                  <Timeline.Badge>
+                    <GitCommitIcon />
+                  </Timeline.Badge>
+                  <Timeline.Body>
+                    <CommitLine commit={item} />
+                  </Timeline.Body>
+                </Timeline.Item>
               ) : (
                 <Timeline.Item {...focusProps(item.id, focusId)} className={styles.eventItem}>
                   <EventBadge kind={conversation.kind} event={item} />

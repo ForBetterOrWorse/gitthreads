@@ -50,6 +50,8 @@ export type MockReviewState = 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED';
 export interface MockReview extends MockComment {
   state: MockReviewState;
   comments: MockReviewComment[];
+  /** The teams (`org/slug`) the review was submitted on behalf of. */
+  onBehalfOf?: string[];
 }
 
 export interface MockStateEvent {
@@ -85,7 +87,127 @@ export interface MockAssignment {
   createdAt: string;
 }
 
-export type MockTimelineItem = ({ type: 'comment' } & MockComment) | ({ type: 'review' } & MockReview) | ({ type: 'event' } & MockStateEvent) | ({ type: 'review-requested' } & MockReviewRequest) | ({ type: 'assigned' } & MockAssignment);
+/** A commit pushed to a pull request. `author` is null when the commit's email matches no account. `createdAt` is the committed date, which can be older than the items before it. */
+export interface MockCommit {
+  id: string;
+  abbreviatedOid: string;
+  htmlUrl: string;
+  headline: string;
+  author: MockAuthor | null;
+  authorName: string;
+  createdAt: string;
+}
+
+export interface MockForcePush {
+  id: string;
+  actor: string;
+  refName: string;
+  beforeOid: string;
+  afterOid: string;
+  createdAt: string;
+}
+
+/** A pull request marked ready for review, or converted to a draft. */
+export interface MockDraftChange {
+  id: string;
+  actor: string;
+  createdAt: string;
+}
+
+/** The issue or pull request on the other side of a link event. */
+export interface MockLinked {
+  kind: 'issue' | 'pullRequest';
+  number: number;
+  title: string;
+  nameWithOwner: string;
+  htmlUrl: string;
+}
+
+export interface MockLinkEvent {
+  id: string;
+  actor: string;
+  linked: MockLinked;
+  createdAt: string;
+}
+
+export interface MockLabelChange {
+  id: string;
+  actor: string;
+  label: string;
+  createdAt: string;
+}
+
+export interface MockMilestoneChange {
+  id: string;
+  actor: string;
+  title: string;
+  createdAt: string;
+}
+
+export interface MockTitleChange {
+  id: string;
+  actor: string;
+  previousTitle: string;
+  currentTitle: string;
+  createdAt: string;
+}
+
+export interface MockBaseChange {
+  id: string;
+  actor: string;
+  previousRef: string;
+  currentRef: string;
+  createdAt: string;
+}
+
+export interface MockDismissal {
+  id: string;
+  actor: string;
+  reviewAuthor: string;
+  message: string | null;
+  createdAt: string;
+}
+
+/** Timeline items only the conversation queries read. The activity check never asks for them. */
+export type MockConversationOnlyItem =
+  | ({ type: 'commit' } & MockCommit)
+  | ({ type: 'force-pushed' } & MockForcePush)
+  | ({ type: 'ready-for-review' } & MockDraftChange)
+  | ({ type: 'converted-to-draft' } & MockDraftChange)
+  | ({ type: 'connected' } & MockLinkEvent)
+  | ({ type: 'disconnected' } & MockLinkEvent)
+  | ({ type: 'labeled' | 'unlabeled' } & MockLabelChange)
+  | ({ type: 'milestoned' | 'demilestoned' } & MockMilestoneChange)
+  | ({ type: 'renamed-title' } & MockTitleChange)
+  | ({ type: 'base-ref-changed' } & MockBaseChange)
+  | ({ type: 'unassigned' } & MockAssignment)
+  | ({ type: 'review-request-removed' } & MockReviewRequest)
+  | ({ type: 'review-dismissed' } & MockDismissal);
+
+export type MockTimelineItem =
+  ({ type: 'comment' } & MockComment) | ({ type: 'review' } & MockReview) | ({ type: 'event' } & MockStateEvent) | ({ type: 'review-requested' } & MockReviewRequest) | ({ type: 'assigned' } & MockAssignment) | MockConversationOnlyItem;
+
+const CONVERSATION_ONLY_TYPES: ReadonlySet<MockTimelineItem['type']> = new Set([
+  'commit',
+  'force-pushed',
+  'ready-for-review',
+  'converted-to-draft',
+  'connected',
+  'disconnected',
+  'labeled',
+  'unlabeled',
+  'milestoned',
+  'demilestoned',
+  'renamed-title',
+  'base-ref-changed',
+  'unassigned',
+  'review-request-removed',
+  'review-dismissed',
+]);
+
+export function isConversationOnly(item: MockTimelineItem): item is MockConversationOnlyItem {
+  return CONVERSATION_ONLY_TYPES.has(item.type);
+}
 
 export type MockIssueStateReason = MockCloseReason | 'REOPENED';
 
@@ -1248,6 +1370,158 @@ function buildThread(ctx: Context, index: number): MockThread {
   };
 }
 
+/** Offsets the seed of the stream `addPullRequestActivity` draws from, so it never repeats the main stream. */
+const PULL_REQUEST_ACTIVITY_SEED_OFFSET = 7919;
+const pullRequestCommitHeadlines = ['Fix the failing test', 'Address review feedback', 'Update dependencies', 'Refactor the settings loader', 'Add a test for the empty state'];
+const linkedIssueTitles = ['Settings page crashes on load', 'Downloads list does not refresh', 'Sign-in button is hard to find'];
+
+/** A time `fraction` of the way from `startMs` to `endMs`, rounded to a second. */
+function between(startMs: number, endMs: number, fraction: number): number {
+  return Math.round((startMs + (endMs - startMs) * fraction) / SECOND_MS) * SECOND_MS;
+}
+
+/**
+ * Adds commits, a force-push, draft changes, and issue links to pull requests, and a team to some approvals.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addPullRequestActivity(r: Random, ctx: Context, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDOpr${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { notification, conversation } of threads) {
+    if (conversation.kind !== 'pullRequest') {
+      continue;
+    }
+    const timeline = conversation.timeline;
+    const startMs = Date.parse(conversation.createdAt);
+    const firstMs = timeline.length > 0 ? Date.parse(timeline[0].createdAt) : Date.parse(notification.updated_at);
+    const commit = (headline: string, createdAtMs: number): MockTimelineItem => {
+      const abbreviatedOid = hex40(r).slice(0, 7);
+      const commitAuthor = r.chance(0.15) ? { author: null, authorName: 'Build Bot' } : { author: conversation.author, authorName: conversation.author.login };
+      return { type: 'commit', id: id('PRC'), abbreviatedOid, htmlUrl: `${notification.repository.html_url}/commit/${abbreviatedOid}`, headline, ...commitAuthor, createdAt: toIso(createdAtMs) };
+    };
+    const opening: MockTimelineItem[] = Array.from({ length: r.int(1, 3) }, (_, index) => commit(r.pick(pullRequestCommitHeadlines), between(startMs, firstMs, (index + 1) / 5)));
+    if (r.chance(0.3)) {
+      const number = conversation.number + r.int(1, 40);
+      const nameWithOwner = notification.repository.full_name;
+      opening.push({
+        type: 'connected',
+        id: id('CE'),
+        actor: conversation.author.login,
+        linked: { kind: 'issue', number, title: r.pick(linkedIssueTitles), nameWithOwner, htmlUrl: `${notification.repository.html_url}/issues/${number}` },
+        createdAt: toIso(between(startMs, firstMs, 0.8)),
+      });
+    }
+    if (conversation.isDraft) {
+      opening.push({ type: 'converted-to-draft', id: id('CTD'), actor: conversation.author.login, createdAt: toIso(between(startMs, firstMs, 0.9)) });
+    } else if (r.chance(0.2)) {
+      opening.push({ type: 'ready-for-review', id: id('RFR'), actor: conversation.author.login, createdAt: toIso(between(startMs, firstMs, 0.9)) });
+    }
+
+    const later = new Map<number, MockTimelineItem>();
+    const approvals = timeline.flatMap((item, index) => (item.type === 'review' && item.state === 'APPROVED' ? [index] : []));
+    for (const index of approvals) {
+      const review = timeline[index];
+      if (review.type === 'review' && ctx.teams.length > 0 && notification.repository.owner.type === 'Organization' && r.chance(0.5)) {
+        review.onBehalfOf = [ctx.teams[0]];
+      }
+    }
+    // A merge commit after the first approval, dated before it, as when the author merges the base branch in.
+    if (approvals.length > 0 && conversation.merged) {
+      const approvedMs = Date.parse(timeline[approvals[0]].createdAt);
+      later.set(approvals[0] + 1, commit('Merge main and resolve conflicts', approvedMs - r.int(10, 600) * MINUTE_MS));
+    } else if (timeline.length > 1 && r.chance(0.3)) {
+      const index = r.int(1, timeline.length - 1);
+      later.set(index, {
+        type: 'force-pushed',
+        id: id('FP'),
+        actor: conversation.author.login,
+        refName: conversation.headRefName,
+        beforeOid: hex40(r).slice(0, 7),
+        afterOid: hex40(r).slice(0, 7),
+        createdAt: toIso(between(Date.parse(timeline[index - 1].createdAt), Date.parse(timeline[index].createdAt), 0.5)),
+      });
+    }
+
+    conversation.timeline = [...opening, ...timeline.flatMap((item, index) => [...(later.has(index) ? [later.get(index) as MockTimelineItem] : []), item])];
+    const last = later.get(timeline.length);
+    if (last !== undefined) {
+      conversation.timeline.push(last);
+    }
+  }
+}
+
+/** Offsets the seed of the stream `addConversationEvents` draws from, so it never repeats another stream. */
+const CONVERSATION_EVENTS_SEED_OFFSET = 104_729;
+const mockLabels = ['bug', 'enhancement', 'good first issue', 'needs triage', 'documentation'];
+const mockMilestones = ['v1.0', 'v1.1', 'Next release'];
+const renamedTitleSuffixes = ['(draft)', 'on slow networks', 'after update'];
+
+/**
+ * Adds label, milestone, title, base-branch, unassignment, removed-request, and dismissed-review events.
+ * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
+ */
+function addConversationEvents(r: Random, threads: MockThread[]) {
+  let idCounter = 0;
+  const id = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_kwDOev${String(idCounter).padStart(6, '0')}`;
+  };
+  for (const { conversation } of threads) {
+    if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') {
+      continue;
+    }
+    const actor = conversation.author.login;
+    const timeline = conversation.timeline;
+    const startMs = Date.parse(conversation.createdAt);
+    const firstMs = timeline.length > 0 ? Date.parse(timeline[0].createdAt) : startMs + 60 * MINUTE_MS;
+    const opening: MockTimelineItem[] = [];
+    const at = (fraction: number) => toIso(between(startMs, firstMs, fraction));
+    if (r.chance(0.4)) {
+      opening.push({ type: 'labeled', id: id('LE'), actor, label: r.pick(mockLabels), createdAt: at(0.3) });
+    }
+    if (r.chance(0.15)) {
+      opening.push({ type: 'milestoned', id: id('ME'), actor, title: r.pick(mockMilestones), createdAt: at(0.5) });
+    }
+
+    const after = new Map<number, MockTimelineItem>();
+    timeline.forEach((item, index) => {
+      const nextMs = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : Date.parse(item.createdAt) + 60 * MINUTE_MS;
+      const createdAt = toIso(between(Date.parse(item.createdAt), nextMs, 0.5));
+      if (item.type === 'assigned' && r.chance(0.5)) {
+        after.set(index, { type: 'unassigned', id: id('UA'), actor: item.actor, assignee: item.assignee, createdAt });
+      } else if (item.type === 'review-requested' && r.chance(0.3)) {
+        after.set(index, { type: 'review-request-removed', id: id('RR'), actor: item.actor, reviewer: item.reviewer, createdAt });
+      } else if (item.type === 'review' && item.state === 'CHANGES_REQUESTED' && r.chance(0.5) && item.author !== null) {
+        after.set(index, { type: 'review-dismissed', id: id('RD'), actor, reviewAuthor: item.author.login, message: r.chance(0.5) ? 'The requested changes were made.' : null, createdAt });
+      }
+    });
+    if (timeline.length > 1 && r.chance(0.15)) {
+      const index = r.int(0, timeline.length - 2);
+      if (!after.has(index)) {
+        const previousTitle = conversation.title;
+        after.set(index, {
+          type: 'renamed-title',
+          id: id('RT'),
+          actor,
+          previousTitle,
+          currentTitle: `${previousTitle} ${r.pick(renamedTitleSuffixes)}`,
+          createdAt: toIso(between(Date.parse(timeline[index].createdAt), Date.parse(timeline[index + 1].createdAt), 0.5)),
+        });
+      }
+    }
+    if (conversation.kind === 'pullRequest' && timeline.length > 1 && r.chance(0.1)) {
+      const index = r.int(0, timeline.length - 2);
+      if (!after.has(index)) {
+        after.set(index, { type: 'base-ref-changed', id: id('BR'), actor, previousRef: 'main', currentRef: 'release', createdAt: toIso(between(Date.parse(timeline[index].createdAt), Date.parse(timeline[index + 1].createdAt), 0.5)) });
+      }
+    }
+    conversation.timeline = [...opening, ...timeline.flatMap((item, index) => [item, ...(after.has(index) ? [after.get(index) as MockTimelineItem] : [])])];
+  }
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -1255,6 +1529,8 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   const ctx: Context = { r, login, teams, repos, users, numbers: new Map(), releases: new Map(), idCounter: 0 };
 
   const threads = Array.from({ length: threadCount }, (_, index) => buildThread(ctx, index)).sort((a, b) => b.notification.updated_at.localeCompare(a.notification.updated_at) || a.notification.id.localeCompare(b.notification.id));
+  addPullRequestActivity(createRandom(seed + PULL_REQUEST_ACTIVITY_SEED_OFFSET), ctx, threads);
+  addConversationEvents(createRandom(seed + CONVERSATION_EVENTS_SEED_OFFSET), threads);
 
   return {
     user: buildUser(login, userId),

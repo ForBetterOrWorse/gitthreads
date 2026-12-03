@@ -100,7 +100,13 @@ fn clear_cached_branch(env: &FetchEnv<'_>, thread_id: &str) {
     };
     conversation.branch = None;
     if let Ok(payload) = serde_json::to_string(&conversation) {
-        let _ = conversations::put(conn, thread_id, &stored.fetched_for_updated_at, &payload);
+        let _ = conversations::put(
+            conn,
+            thread_id,
+            &stored.fetched_for_updated_at,
+            stored.format,
+            &payload,
+        );
     }
 }
 
@@ -199,6 +205,7 @@ mod tests {
         ACCOUNT_ID, auth, auth_at, oauth_expiring_in, rotated_pair_reply,
     };
     use crate::conversation::fetch::cached;
+    use crate::conversation::normalize::CONVERSATION_FORMAT;
     use crate::db::test_support::temp_db;
     use crate::dto::{Account, ConversationBranch, ConversationKind, ConversationState};
     use crate::github::test_support::mock_client;
@@ -267,6 +274,7 @@ mod tests {
             guard.as_ref().unwrap(),
             "t1",
             UPDATED,
+            CONVERSATION_FORMAT,
             &serde_json::to_string(&conversation).unwrap(),
         )
         .unwrap();
@@ -274,7 +282,7 @@ mod tests {
 
     fn pull_request(overrides: Value) -> Value {
         let mut base = json!({
-            "title": "Title", "number": 7, "state": "MERGED", "isDraft": false, "merged": true,
+            "id": "PR_1", "title": "Title", "number": 7, "state": "MERGED", "isDraft": false, "merged": true,
             "url": PR_URL, "bodyHTML": "<p>b</p>", "createdAt": "2026-11-14T09:00:00Z",
             "author": {"login": "carol", "avatarUrl": "https://a/carol"},
             "headRefOid": "abc123",

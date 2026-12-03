@@ -5,6 +5,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
   }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      id
       title
       number
       state
@@ -32,7 +33,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
           name
         }
       }
-      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) {
+      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, PULL_REQUEST_COMMIT, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, LABELED_EVENT, UNLABELED_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT, RENAMED_TITLE_EVENT, BASE_REF_CHANGED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, REVIEW_DISMISSED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, CONNECTED_EVENT, DISCONNECTED_EVENT]) {
         pageInfo {
           hasNextPage
           endCursor
@@ -57,6 +58,11 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
               login
               avatarUrl
             }
+            onBehalfOf(first: 10) {
+              nodes {
+                combinedSlug
+              }
+            }
             comments(first: 50) {
               totalCount
               nodes {
@@ -71,6 +77,152 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
                 author {
                   login
                   avatarUrl
+                }
+              }
+            }
+          }
+          ... on PullRequestCommit {
+            id
+            commit {
+              abbreviatedOid
+              messageHeadline
+              url
+              committedDate
+              author {
+                name
+                user {
+                  login
+                  avatarUrl
+                }
+              }
+            }
+          }
+          ... on HeadRefForcePushedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            ref {
+              name
+            }
+            beforeCommit {
+              abbreviatedOid
+            }
+            afterCommit {
+              abbreviatedOid
+            }
+          }
+          ... on ReadyForReviewEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+          }
+          ... on ConvertToDraftEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+          }
+          ... on ConnectedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            isCrossRepository
+            source {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+            subject {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+          }
+          ... on DisconnectedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            isCrossRepository
+            source {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+            subject {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
                 }
               }
             }
@@ -115,6 +267,117 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
               }
               ... on Team {
                 combinedSlug
+              }
+            }
+          }
+          ... on LabeledEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            label {
+              name
+            }
+          }
+          ... on UnlabeledEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            label {
+              name
+            }
+          }
+          ... on MilestonedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            milestoneTitle
+          }
+          ... on DemilestonedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            milestoneTitle
+          }
+          ... on RenamedTitleEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            previousTitle
+            currentTitle
+          }
+          ... on UnassignedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            assignee {
+              __typename
+              ... on User {
+                login
+              }
+              ... on Bot {
+                login
+              }
+              ... on Mannequin {
+                login
+              }
+              ... on Organization {
+                login
+              }
+            }
+          }
+          ... on BaseRefChangedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            previousRefName
+            currentRefName
+          }
+          ... on ReviewRequestRemovedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            requestedReviewer {
+              __typename
+              ... on User {
+                login
+              }
+              ... on Bot {
+                login
+              }
+              ... on Mannequin {
+                login
+              }
+              ... on Team {
+                combinedSlug
+              }
+            }
+          }
+          ... on ReviewDismissedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            dismissalMessage
+            review {
+              author {
+                login
               }
             }
           }

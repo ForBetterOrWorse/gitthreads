@@ -128,6 +128,19 @@ pub struct AgentConversation {
 pub enum AgentConversationItem {
     Entry(AgentEntry),
     Event(AgentEvent),
+    Commit(AgentCommit),
+}
+
+/// A commit pushed to a pull request. `author` is the GitHub login, else the name in the commit's author line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCommit {
+    #[serde(rename = "type")]
+    pub tag: &'static str,
+    pub author: Option<String>,
+    pub abbreviated_oid: String,
+    pub headline: String,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -139,6 +152,7 @@ pub struct AgentEntry {
     pub created_at: String,
     pub text: String,
     pub review_state: Option<String>,
+    pub on_behalf_of: Vec<String>,
     pub children: Vec<AgentConversationItem>,
 }
 
@@ -147,9 +161,9 @@ pub struct AgentEntry {
 pub struct AgentEvent {
     #[serde(rename = "type")]
     pub tag: &'static str,
-    pub event: EventKind,
+    #[serde(flatten)]
+    pub kind: EventKind,
     pub actor: Option<String>,
-    pub subject: Option<String>,
     pub created_at: String,
 }
 
@@ -358,14 +372,24 @@ fn agent_item(item: ConversationItem) -> AgentConversationItem {
             created_at: entry.created_at,
             text: html_to_text(&entry.body_html),
             review_state: entry.review_state,
+            on_behalf_of: entry.on_behalf_of,
             children: entry.children.into_iter().map(agent_item).collect(),
         }),
         ConversationItem::Event(event) => AgentConversationItem::Event(AgentEvent {
             tag: "event",
-            event: event.event,
+            kind: event.kind,
             actor: event.actor,
-            subject: event.subject,
             created_at: event.created_at,
+        }),
+        ConversationItem::Commit(commit) => AgentConversationItem::Commit(AgentCommit {
+            tag: "commit",
+            author: commit
+                .author
+                .map(|author| author.login)
+                .or(commit.author_name),
+            abbreviated_oid: commit.abbreviated_oid,
+            headline: commit.headline,
+            created_at: commit.created_at,
         }),
     }
 }
@@ -717,7 +741,7 @@ mod tests {
     #[test]
     fn should_add_the_html_url_and_cache_flag() {
         let (_dir, conn) = seeded();
-        conversations::put(&conn, "a", "2026-11-17T07:00:00Z", "{}").unwrap();
+        conversations::put(&conn, "a", "2026-11-17T07:00:00Z", 1, "{}").unwrap();
         let result = list(&conn, ListThreadsInput::default());
         let a = &result.threads[1];
         assert_eq!(
@@ -743,6 +767,7 @@ mod tests {
             created_at: "2026-11-17T01:00:00Z".into(),
             body_html: body_html.into(),
             review_state: None,
+            on_behalf_of: Vec::new(),
             path: None,
             diff_hunk: None,
             truncated: false,
@@ -772,6 +797,7 @@ mod tests {
             conn,
             id,
             fetched_for,
+            1,
             &serde_json::to_string(&conversation).unwrap(),
         )
         .unwrap();
@@ -818,10 +844,10 @@ mod tests {
                 ConversationItem::Event(crate::dto::ConversationEvent {
                     tag: crate::dto::EventTag::Event,
                     id: "e".into(),
-                    event: EventKind::ReviewRequested,
+                    kind: EventKind::ReviewRequested {
+                        subject: Some("acme/core-team".into()),
+                    },
                     actor: Some("octo".into()),
-                    subject: Some("core-team".into()),
-                    close_reason: None,
                     created_at: "2026-11-17T02:00:00Z".into(),
                 }),
             ],
@@ -839,7 +865,7 @@ mod tests {
         assert_eq!(value["items"][2]["type"], "event");
         assert_eq!(value["items"][2]["event"], "reviewRequested");
         assert_eq!(value["items"][2]["actor"], "octo");
-        assert_eq!(value["items"][2]["subject"], "core-team");
+        assert_eq!(value["items"][2]["subject"], "acme/core-team");
         assert_eq!(value["kind"], "issue");
         assert_eq!(value["state"], "open");
     }

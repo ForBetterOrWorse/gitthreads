@@ -5,6 +5,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
   }
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
+      id
       title
       number
       state
@@ -16,7 +17,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
         login
         avatarUrl
       }
-      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT, ASSIGNED_EVENT]) {
+      timelineItems(first: 100, after: $after, itemTypes: [ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, LABELED_EVENT, UNLABELED_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT, RENAMED_TITLE_EVENT, CONNECTED_EVENT, DISCONNECTED_EVENT]) {
         pageInfo {
           hasNextPage
           endCursor
@@ -45,6 +46,173 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             createdAt
             actor {
               login
+            }
+          }
+          ... on ConnectedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            isCrossRepository
+            source {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+            subject {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+          }
+          ... on DisconnectedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            isCrossRepository
+            source {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+            subject {
+              __typename
+              ... on Issue {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+              ... on PullRequest {
+                id
+                number
+                title
+                url
+                repository {
+                  nameWithOwner
+                }
+              }
+            }
+          }
+          ... on LabeledEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            label {
+              name
+            }
+          }
+          ... on UnlabeledEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            label {
+              name
+            }
+          }
+          ... on MilestonedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            milestoneTitle
+          }
+          ... on DemilestonedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            milestoneTitle
+          }
+          ... on RenamedTitleEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            previousTitle
+            currentTitle
+          }
+          ... on UnassignedEvent {
+            id
+            createdAt
+            actor {
+              login
+            }
+            assignee {
+              __typename
+              ... on User {
+                login
+              }
+              ... on Bot {
+                login
+              }
+              ... on Mannequin {
+                login
+              }
+              ... on Organization {
+                login
+              }
             }
           }
           ... on AssignedEvent {

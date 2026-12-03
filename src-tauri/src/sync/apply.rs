@@ -358,7 +358,7 @@ mod tests {
         ];
         apply(&mut conn, &ctx(&[]), &page, None);
         threads::set_bookmarked(&conn, &strings(&["1"]), true).unwrap();
-        conversations::put(&conn, "2", "2026-11-16T06:00:00Z", "{}").unwrap();
+        conversations::put(&conn, "2", "2026-11-16T06:00:00Z", 1, "{}").unwrap();
 
         let affected = reconcile(&mut conn, &ctx(&[]), &["3"]);
         assert_eq!(affected, strings(&["1", "2"]));

@@ -9,7 +9,7 @@ import type { ConversationItem } from '../../ipc/bindings/ConversationItem';
 export type Segment = { kind: 'shown'; item: ConversationItem; children: Segment[] } | { kind: 'hidden'; items: ConversationItem[] } | { kind: 'unavailable'; event: AttentionEventRef };
 
 export function isEntry(item: ConversationItem): item is ConversationEntry {
-  return item.type !== 'event';
+  return item.type === 'post' || item.type === 'comment' || item.type === 'review';
 }
 
 /** Every item shows, nested children included. */

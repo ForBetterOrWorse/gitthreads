@@ -782,7 +782,7 @@ mod tests {
             &notification("1", "2026-11-16T06:00:00Z", true),
             Some(42),
         );
-        crate::db::conversations::put(&conn, "1", "2026-11-16T06:00:00Z", "{}").unwrap();
+        crate::db::conversations::put(&conn, "1", "2026-11-16T06:00:00Z", 1, "{}").unwrap();
         mark_done_local(&conn, &ids(&["1"])).unwrap();
         let threads: i64 = conn
             .query_row("SELECT COUNT(*) FROM thread", [], |row| row.get(0))

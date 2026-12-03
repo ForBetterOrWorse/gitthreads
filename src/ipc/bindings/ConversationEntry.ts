@@ -8,6 +8,10 @@ import type { EntryKind } from "./EntryKind";
  */
 export type ConversationEntry = { type: EntryKind, id: string, author: ConversationAuthor | null, createdAt: string, bodyHtml: string, reviewState: string | null, 
 /**
+ * The teams (`org/team`) a review was submitted on behalf of. Empty for every other entry.
+ */
+onBehalfOf: Array<string>, 
+/**
  * The file a review comment is attached to.
  */
 path: string | null, 

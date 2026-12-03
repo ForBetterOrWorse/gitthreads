@@ -1,16 +1,19 @@
-import type {
-  MockAssignment,
-  MockAuthor,
-  MockComment,
-  MockCommitConversation,
-  MockDiscussionComment,
-  MockDiscussionConversation,
-  MockIssueConversation,
-  MockPullRequestConversation,
-  MockReview,
-  MockReviewRequest,
-  MockStateEvent,
-  MockTimelineItem,
+import {
+  isConversationOnly,
+  type MockAssignment,
+  type MockAuthor,
+  type MockComment,
+  type MockCommitConversation,
+  type MockConversationOnlyItem,
+  type MockDiscussionComment,
+  type MockDiscussionConversation,
+  type MockIssueConversation,
+  type MockLinked,
+  type MockPullRequestConversation,
+  type MockReview,
+  type MockReviewRequest,
+  type MockStateEvent,
+  type MockTimelineItem,
 } from '../data/generate-inbox';
 
 type ConversationItem = MockTimelineItem;
@@ -85,6 +88,7 @@ function reviewNode(review: MockReview) {
     bodyHTML: review.bodyHtml,
     createdAt: review.createdAt,
     author: author(review.author),
+    onBehalfOf: { nodes: (review.onBehalfOf ?? []).map((combinedSlug) => ({ id: `T_${combinedSlug}`, combinedSlug })) },
     comments: {
       nodes: review.comments.slice(0, NESTED_PAGE_SIZE).map((comment) => ({
         id: comment.id,
@@ -127,7 +131,78 @@ function assignedNode(item: MockAssignment) {
   return { __typename: 'AssignedEvent', id: item.id, createdAt: item.createdAt, actor: { login: item.actor }, assignee: { __typename: 'User', login: item.assignee } };
 }
 
-function timelineNode(item: ConversationItem) {
+/** A mock conversation's node id. Mock conversations have none of their own, and their URL is unique. */
+function nodeId(conversation: { htmlUrl: string }): string {
+  return `NODE_${conversation.htmlUrl}`;
+}
+
+function linkedNode(linked: MockLinked) {
+  return {
+    __typename: linked.kind === 'issue' ? 'Issue' : 'PullRequest',
+    id: nodeId(linked),
+    number: linked.number,
+    title: linked.title,
+    url: linked.htmlUrl,
+    repository: { nameWithOwner: linked.nameWithOwner },
+  };
+}
+
+/** `ownId` is the node id of the conversation the timeline belongs to, the subject side of a link event. */
+function conversationOnlyNode(item: MockConversationOnlyItem, ownId: string) {
+  const actor = 'actor' in item ? { login: item.actor } : null;
+  switch (item.type) {
+    case 'commit':
+      return {
+        __typename: 'PullRequestCommit',
+        id: item.id,
+        commit: {
+          abbreviatedOid: item.abbreviatedOid,
+          messageHeadline: item.headline,
+          url: item.htmlUrl,
+          committedDate: item.createdAt,
+          author: { name: item.authorName, user: item.author === null ? null : author(item.author) },
+        },
+      };
+    case 'force-pushed':
+      return { __typename: 'HeadRefForcePushedEvent', id: item.id, createdAt: item.createdAt, actor, ref: { name: item.refName }, beforeCommit: { abbreviatedOid: item.beforeOid }, afterCommit: { abbreviatedOid: item.afterOid } };
+    case 'ready-for-review':
+      return { __typename: 'ReadyForReviewEvent', id: item.id, createdAt: item.createdAt, actor };
+    case 'converted-to-draft':
+      return { __typename: 'ConvertToDraftEvent', id: item.id, createdAt: item.createdAt, actor };
+    case 'labeled':
+    case 'unlabeled':
+      return { __typename: item.type === 'labeled' ? 'LabeledEvent' : 'UnlabeledEvent', id: item.id, createdAt: item.createdAt, actor, label: { name: item.label } };
+    case 'milestoned':
+    case 'demilestoned':
+      return { __typename: item.type === 'milestoned' ? 'MilestonedEvent' : 'DemilestonedEvent', id: item.id, createdAt: item.createdAt, actor, milestoneTitle: item.title };
+    case 'renamed-title':
+      return { __typename: 'RenamedTitleEvent', id: item.id, createdAt: item.createdAt, actor, previousTitle: item.previousTitle, currentTitle: item.currentTitle };
+    case 'base-ref-changed':
+      return { __typename: 'BaseRefChangedEvent', id: item.id, createdAt: item.createdAt, actor, previousRefName: item.previousRef, currentRefName: item.currentRef };
+    case 'unassigned':
+      return { __typename: 'UnassignedEvent', id: item.id, createdAt: item.createdAt, actor, assignee: { __typename: 'User', login: item.assignee } };
+    case 'review-request-removed':
+      return { __typename: 'ReviewRequestRemovedEvent', id: item.id, createdAt: item.createdAt, actor, requestedReviewer: conversationReviewerNode(item.reviewer) };
+    case 'review-dismissed':
+      return { __typename: 'ReviewDismissedEvent', id: item.id, createdAt: item.createdAt, actor, dismissalMessage: item.message, review: { author: { login: item.reviewAuthor } } };
+    case 'connected':
+    case 'disconnected':
+      return {
+        __typename: item.type === 'connected' ? 'ConnectedEvent' : 'DisconnectedEvent',
+        id: item.id,
+        createdAt: item.createdAt,
+        actor,
+        isCrossRepository: false,
+        source: linkedNode(item.linked),
+        subject: { __typename: 'PullRequest', id: ownId },
+      };
+  }
+}
+
+function timelineNode(item: ConversationItem, ownId: string) {
+  if (isConversationOnly(item)) {
+    return conversationOnlyNode(item, ownId);
+  }
   switch (item.type) {
     case 'comment':
       return commentNode(item);
@@ -157,12 +232,30 @@ function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly 
         return pullRequest;
       case 'event':
         return events.includes(item.event);
+      case 'connected':
+      case 'disconnected':
+      case 'labeled':
+      case 'unlabeled':
+      case 'milestoned':
+      case 'demilestoned':
+      case 'renamed-title':
+      case 'unassigned':
+        return true;
+      case 'commit':
+      case 'force-pushed':
+      case 'ready-for-review':
+      case 'converted-to-draft':
+      case 'base-ref-changed':
+      case 'review-request-removed':
+      case 'review-dismissed':
+        return pullRequest;
     }
   });
 }
 
 export function issueShape(issue: MockIssueConversation, after: string | null | undefined) {
   return {
+    id: nodeId(issue),
     title: issue.title,
     number: issue.number,
     state: issue.state,
@@ -171,12 +264,13 @@ export function issueShape(issue: MockIssueConversation, after: string | null | 
     bodyHTML: issue.bodyHtml,
     createdAt: issue.createdAt,
     author: author(issue.author),
-    timelineItems: paginate(filterTimeline(issue.timeline, issueEvents, false), after, timelineNode),
+    timelineItems: paginate(filterTimeline(issue.timeline, issueEvents, false), after, (item) => timelineNode(item, nodeId(issue))),
   };
 }
 
 export function pullRequestShape(pullRequest: MockPullRequestConversation, after: string | null | undefined) {
   return {
+    id: nodeId(pullRequest),
     title: pullRequest.title,
     number: pullRequest.number,
     state: pullRequest.state,
@@ -193,7 +287,7 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
       nameWithOwner: pullRequest.headRepository.nameWithOwner,
       defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name },
     },
-    timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true), after, timelineNode),
+    timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true), after, (item) => timelineNode(item, nodeId(pullRequest))),
   };
 }
 
@@ -274,7 +368,7 @@ function bodyAndTime(item: { id: string; body: string; createdAt: string }) {
   return { id: item.id, body: item.body, createdAt: item.createdAt };
 }
 
-function activityNode(item: MockTimelineItem, position: number, pageUrl: string) {
+function activityNode(item: Exclude<MockTimelineItem, MockConversationOnlyItem>, position: number, pageUrl: string) {
   switch (item.type) {
     case 'comment':
       return { __typename: 'IssueComment', ...bodyAndTime(item), url: `${pageUrl}#issuecomment-${numericId(item.id, position)}` };
@@ -296,7 +390,7 @@ function activityNode(item: MockTimelineItem, position: number, pageUrl: string)
   }
 }
 
-function isActivityItem(item: MockTimelineItem, pullRequest: boolean): boolean {
+function isActivityItem(item: Exclude<MockTimelineItem, MockConversationOnlyItem>, pullRequest: boolean): boolean {
   switch (item.type) {
     case 'comment':
     case 'assigned':
@@ -313,7 +407,11 @@ function isActivityItem(item: MockTimelineItem, pullRequest: boolean): boolean {
 export function issueActivityShape(conversation: MockIssueConversation | MockPullRequestConversation, login: string, ref: ActivityRef) {
   const pullRequest = conversation.kind === 'pullRequest';
   const pageUrl = baseUrl(ref, pullRequest ? 'pull' : 'issues');
-  const items = conversation.timeline.map((item, position) => ({ item, position })).filter(({ item }) => isActivityItem(item, pullRequest));
+  // Positions count only the items the activity query can see, so conversation-only items never shift a URL.
+  const items = conversation.timeline
+    .filter((item): item is Exclude<MockTimelineItem, MockConversationOnlyItem> => !isConversationOnly(item))
+    .map((item, position) => ({ item, position }))
+    .filter(({ item }) => isActivityItem(item, pullRequest));
   const nodes = items.slice(-ACTIVITY_TIMELINE_ITEMS).map(({ item, position }) => activityNode(item, position, pageUrl));
   return {
     __typename: pullRequest ? 'PullRequest' : 'Issue',

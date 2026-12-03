@@ -10,9 +10,9 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use super::normalize::{
-    Connection, RawCommit, RawDiscussion, RawDiscussionNode, RawIssue, RawPullRequest, RawRelease,
-    ThreadMeta, normalize_commit, normalize_discussion, normalize_issue, normalize_pull_request,
-    normalize_release,
+    CONVERSATION_FORMAT, Connection, RawCommit, RawDiscussion, RawDiscussionNode, RawIssue,
+    RawPullRequest, RawRelease, ThreadMeta, normalize_commit, normalize_discussion,
+    normalize_issue, normalize_pull_request, normalize_release,
 };
 use crate::auth::refresh::{
     Auth, AuthError, fresh_access_token, invalidate_rejected_token, refresh_after_unauthorized,
@@ -197,23 +197,11 @@ pub(super) fn lookup(db: &ClosableDb, thread_id: &str) -> Result<Lookup, Convers
         .ok_or(ConversationError::Gone)?;
     let stored = conversations::get(conn, thread_id).map_err(storage)?;
     let cached = stored
-        .filter(|stored| stored.fetched_for_updated_at == thread.updated_at)
-        .and_then(|stored| {
-            let value: serde_json::Value = serde_json::from_str(&stored.payload_json).ok()?;
-            if thread.subject_type == SubjectType::PullRequest
-                && value["items"].as_array().is_some_and(|items| {
-                    items.iter().any(|item| {
-                        item["type"] == "review"
-                            && item["children"].as_array().is_some_and(|children| {
-                                children.iter().any(|child| child.get("diffHunk").is_none())
-                            })
-                    })
-                })
-            {
-                return None;
-            }
-            serde_json::from_value(value).ok()
-        });
+        .filter(|stored| {
+            stored.fetched_for_updated_at == thread.updated_at
+                && stored.format == CONVERSATION_FORMAT
+        })
+        .and_then(|stored| serde_json::from_str(&stored.payload_json).ok());
     Ok(Lookup {
         account_id: row.account.id,
         thread,
@@ -620,6 +608,7 @@ pub async fn fetch_conversation(
                 conn,
                 thread_id,
                 &conversation.fetched_for_updated_at,
+                CONVERSATION_FORMAT,
                 &payload,
             );
         }
@@ -715,7 +704,7 @@ mod tests {
 
     fn issue_page(nodes: Vec<Value>, next: Option<&str>) -> Value {
         json!({"data": {"repository": {"issue": {
-            "title": "Crash", "number": 7, "state": "OPEN",
+            "id": "I_1", "title": "Crash", "number": 7, "state": "OPEN",
             "url": "https://github.com/o/r/issues/7", "bodyHTML": "<p>body</p>",
             "createdAt": "2026-11-14T09:00:00Z",
             "author": {"login": "carol", "avatarUrl": "https://a/carol"},
@@ -954,10 +943,7 @@ mod tests {
         let ids: Vec<&str> = conversation
             .items
             .iter()
-            .map(|item| match item {
-                ConversationItem::Entry(entry) => entry.id.as_str(),
-                ConversationItem::Event(event) => event.id.as_str(),
-            })
+            .map(ConversationItem::id)
             .collect();
         assert_eq!(ids, ["post", "IC_1", "IC_2", "IC_3", "IC_4"]);
         assert_eq!(request_count(&server).await, 3);
@@ -971,7 +957,7 @@ mod tests {
             "PullRequestConversation",
             Value::Null,
             json!({"data": {"repository": {"pullRequest": {
-                "title": "Fix", "number": 7, "state": "MERGED", "isDraft": false, "merged": true,
+                "id": "PR_1", "title": "Fix", "number": 7, "state": "MERGED", "isDraft": false, "merged": true,
                 "url": "https://github.com/o/r/pull/7", "bodyHTML": "<p>x</p>",
                 "createdAt": "2026-11-14T09:00:00Z",
                 "author": {"login": "carol", "avatarUrl": "https://a/carol"},
@@ -1013,14 +999,11 @@ mod tests {
         let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
         assert!(body["query"].as_str().unwrap().contains("diffHunk"));
 
-        let mut old = serde_json::to_value(&conversation).unwrap();
-        old["items"][1]["children"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("diffHunk");
+        // A row an older normalizer wrote still serves the offline view, but a fetch replaces it.
         {
             let db = lock_db(&db);
-            conversations::put(db.as_ref().unwrap(), "t1", UPDATED, &old.to_string()).unwrap();
+            let payload = serde_json::to_string(&conversation).unwrap();
+            conversations::put(db.as_ref().unwrap(), "t1", UPDATED, 0, &payload).unwrap();
         }
         assert!(cached(&db, "t1").unwrap().is_some());
         assert_eq!(run(&server, &db).await.unwrap(), conversation);
@@ -1266,10 +1249,7 @@ mod tests {
         conversation
             .items
             .iter()
-            .map(|item| match item {
-                ConversationItem::Entry(entry) => entry.id.clone(),
-                ConversationItem::Event(event) => event.id.clone(),
-            })
+            .map(|item| item.id().to_owned())
             .collect()
     }
 

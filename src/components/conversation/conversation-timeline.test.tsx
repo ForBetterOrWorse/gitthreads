@@ -2,7 +2,9 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
+import type { ConversationCommit } from '../../ipc/bindings/ConversationCommit';
 import type { ConversationEvent } from '../../ipc/bindings/ConversationEvent';
+import type { EventKind } from '../../ipc/bindings/EventKind';
 import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { makeConversation } from './conversation-fixtures';
@@ -11,12 +13,18 @@ import { ConversationTimeline } from './conversation-timeline';
 const author = { login: 'octocat', avatarUrl: 'https://avatars.githubusercontent.com/u/1' };
 
 function entry(overrides: Partial<ConversationEntry> = {}): ConversationEntry {
-  return { type: 'comment', id: 'c1', author, createdAt: '2026-06-01T12:00:00Z', bodyHtml: '<p>Hello there</p>', reviewState: null, path: null, diffHunk: null, truncated: false, children: [], ...overrides };
+  return { type: 'comment', id: 'c1', author, createdAt: '2026-06-01T12:00:00Z', bodyHtml: '<p>Hello there</p>', reviewState: null, onBehalfOf: [], path: null, diffHunk: null, truncated: false, children: [], ...overrides };
 }
 
-function event(overrides: Partial<ConversationEvent> = {}): ConversationEvent {
-  return { type: 'event', id: 'e1', event: 'merged', actor: 'hubot', subject: null, closeReason: null, createdAt: '2026-06-02T12:00:00Z', ...overrides };
+function event(kind: EventKind = { event: 'merged' }, overrides: Partial<Pick<ConversationEvent, 'id' | 'actor' | 'createdAt'>> = {}): ConversationEvent {
+  return { type: 'event', id: 'e1', actor: 'hubot', createdAt: '2026-06-02T12:00:00Z', ...kind, ...overrides };
 }
+
+function commit(overrides: Partial<ConversationCommit> = {}): ConversationCommit {
+  return { type: 'commit', id: 'k1', author, authorName: 'Octo Cat', abbreviatedOid: '1a2b3c4', headline: 'Fix the flaky test', url: 'https://github.com/acme/frontend/commit/1a2b3c4', createdAt: '2026-06-01T13:00:00Z', ...overrides };
+}
+
+const linkedIssue = { kind: 'issue', number: 7, title: 'Tests flake', repository: null, url: 'https://github.com/acme/frontend/issues/7' } as const;
 
 describe('ConversationTimeline', () => {
   beforeEach(() => {
@@ -53,16 +61,58 @@ describe('ConversationTimeline', () => {
     expect(screen.queryByText('left a comment')).not.toBeInTheDocument();
   });
 
+  it('should name the team a review was submitted on behalf of', () => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [entry({ type: 'review', bodyHtml: '', reviewState: 'APPROVED', onBehalfOf: ['acme/mobile'] })] })} />);
+
+    expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith('approved these changes on behalf of acme/mobile') === true)).toBeInTheDocument();
+  });
+
+  it('should link a commit headline and short hash to the commit', () => {
+    const item = commit();
+    render(<ConversationTimeline conversation={makeConversation({ items: [item] })} />);
+
+    expect(screen.getByRole('img', { name: 'octocat' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Fix the flaky test' })).toHaveAttribute('href', item.url);
+    expect(screen.getByRole('link', { name: '1a2b3c4' })).toHaveAttribute('href', item.url);
+  });
+
   it.each([
-    ['merged', 'hubot merged this'],
-    ['closed', 'hubot closed this'],
-    ['reopened', 'hubot reopened this'],
-    ['reviewRequested', 'hubot requested a review from octocat', 'octocat'],
-    ['reviewRequested', 'hubot requested a review from ghost', null],
-    ['assigned', 'hubot assigned octocat', 'octocat'],
-    ['assigned', 'hubot self-assigned this', 'hubot'],
-  ] as const)('should render a %s event on one line as "%s"', (kind, text, subject = null) => {
-    render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: kind, subject })] })} />);
+    { name: 'in this repository', linked: linkedIssue, label: '#7 Tests flake' },
+    { name: 'in another repository', linked: { ...linkedIssue, repository: 'acme/backend', url: 'https://github.com/acme/backend/issues/7' }, label: 'acme/backend#7 Tests flake' },
+  ])('should link the issue a link event names $name', ({ linked, label }) => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: 'connected', linked })] })} />);
+
+    expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', linked.url);
+  });
+
+  it.each<[string, EventKind]>([
+    ['hubot merged this', { event: 'merged' }],
+    ['hubot closed this', { event: 'closed', closeReason: null }],
+    ['hubot reopened this', { event: 'reopened' }],
+    ['hubot requested a review from octocat', { event: 'reviewRequested', subject: 'octocat' }],
+    ['hubot requested a review from acme/mobile', { event: 'reviewRequested', subject: 'acme/mobile' }],
+    ['hubot requested a review from ghost', { event: 'reviewRequested', subject: null }],
+    ['hubot assigned octocat', { event: 'assigned', subject: 'octocat' }],
+    ['hubot self-assigned this', { event: 'assigned', subject: 'hubot' }],
+    ['hubot force-pushed the fix-it branch from aaaaaaa to bbbbbbb', { event: 'headRefForcePushed', refName: 'fix-it', beforeOid: 'aaaaaaa', afterOid: 'bbbbbbb' }],
+    ['hubot force-pushed the branch to bbbbbbb', { event: 'headRefForcePushed', refName: null, beforeOid: null, afterOid: 'bbbbbbb' }],
+    ['hubot marked this pull request as ready for review', { event: 'readyForReview' }],
+    ['hubot marked this pull request as draft', { event: 'convertToDraft' }],
+    ['hubot linked an issue that may be closed by this pull request', { event: 'connected', linked: linkedIssue }],
+    ['hubot linked a pull request that will close this issue', { event: 'connected', linked: { ...linkedIssue, kind: 'pullRequest' } }],
+    ['hubot removed a link to an issue', { event: 'disconnected', linked: linkedIssue }],
+    ['hubot added the bug label', { event: 'labeled', label: 'bug' }],
+    ['hubot removed the bug label', { event: 'unlabeled', label: 'bug' }],
+    ['hubot added this to the v2 milestone', { event: 'milestoned', title: 'v2' }],
+    ['hubot removed this from the v2 milestone', { event: 'demilestoned', title: 'v2' }],
+    ['hubot changed the title from Old to New', { event: 'renamedTitle', previousTitle: 'Old', currentTitle: 'New' }],
+    ['hubot changed the base branch from main to next', { event: 'baseRefChanged', previousRef: 'main', currentRef: 'next' }],
+    ['hubot unassigned octocat', { event: 'unassigned', subject: 'octocat' }],
+    ['hubot removed the request for review from acme/mobile', { event: 'reviewRequestRemoved', subject: 'acme/mobile' }],
+    ["hubot dismissed octocat's review: Stale", { event: 'reviewDismissed', reviewAuthor: 'octocat', message: 'Stale' }],
+    ['hubot dismissed a review', { event: 'reviewDismissed', reviewAuthor: null, message: null }],
+  ])('should render an event on one line as "%s"', (text, kind) => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [event(kind)] })} />);
 
     expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true)).toBeInTheDocument();
   });
@@ -86,7 +136,7 @@ describe('ConversationTimeline', () => {
     { name: 'an issue closed with no reason', kind: 'issue', event: 'closed', closeReason: null, text: 'hubot closed this' },
     { name: 'a reopened issue', kind: 'issue', event: 'reopened', closeReason: null, text: 'hubot reopened this' },
   ] as const)('should describe $name as "$text"', ({ kind, event: eventKind, closeReason, text }) => {
-    render(<ConversationTimeline conversation={makeConversation({ kind, items: [event({ event: eventKind, closeReason })] })} />);
+    render(<ConversationTimeline conversation={makeConversation({ kind, items: [event(eventKind === 'closed' ? { event: 'closed', closeReason } : { event: eventKind })] })} />);
 
     expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true)).toBeInTheDocument();
   });
@@ -206,15 +256,18 @@ describe('ConversationTimeline', () => {
       expect(precedes(divider()[0], screen.getByText('Unseen'))).toBe(true);
     });
 
-    it('should show the divider before a new event', () => {
-      render(<ConversationTimeline conversation={makeConversation({ items: [entry({ createdAt: before }), event({ createdAt: after })] })} newSince={since} />);
+    it.each([
+      { name: 'event', item: event({ event: 'merged' }, { createdAt: after }) },
+      { name: 'commit', item: commit({ createdAt: after }) },
+    ])('should show the divider before a new $name', ({ item }) => {
+      render(<ConversationTimeline conversation={makeConversation({ items: [entry({ createdAt: before }), item] })} newSince={since} />);
 
       expect(divider()).toHaveLength(1);
     });
 
     it.each([
       { name: 'there is no read time', items: [entry({ createdAt: before }), entry({ id: 'c2', createdAt: after })], newSince: null },
-      { name: 'nothing is newer than the read time', items: [entry({ createdAt: before }), event({ createdAt: before })], newSince: since },
+      { name: 'nothing is newer than the read time', items: [entry({ createdAt: before }), event({ event: 'merged' }, { createdAt: before })], newSince: since },
       { name: 'the first item is already new', items: [entry({ createdAt: after }), entry({ id: 'c2', createdAt: after })], newSince: since },
     ])('should show no divider when $name', ({ items, newSince }) => {
       render(<ConversationTimeline conversation={makeConversation({ items })} newSince={newSince} />);

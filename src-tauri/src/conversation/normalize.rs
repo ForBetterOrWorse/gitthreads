@@ -5,14 +5,18 @@ use serde::Deserialize;
 
 use super::sanitize::sanitize_html;
 use crate::dto::{
-    Conversation, ConversationAuthor, ConversationBranch, ConversationEntry, ConversationEvent,
-    ConversationItem, ConversationKind, ConversationState, EntryKind, EventKind, EventTag,
+    CommitTag, Conversation, ConversationAuthor, ConversationBranch, ConversationCommit,
+    ConversationEntry, ConversationEvent, ConversationItem, ConversationKind, ConversationState,
+    EntryKind, EventKind, EventTag, LinkedSubject, LinkedSubjectKind,
 };
 use crate::github::graphql::close_reason;
 
 const GITHUB_PREFIX: &str = "https://github.com/";
 /// The review comment count the query fetches. A review with more shows "More on GitHub".
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
+/// The output format of the normalizers. A cached conversation written in another format is fetched
+/// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
+pub const CONVERSATION_FORMAT: i64 = 2;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -83,6 +87,60 @@ pub struct RawReplyTo {
     pub id: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawTeam {
+    pub combined_slug: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawTeams {
+    pub nodes: Option<Vec<Option<RawTeam>>>,
+}
+
+/// The name and GitHub account in a commit's author line. `user` is `None` when the email matches no account.
+#[derive(Debug, Deserialize)]
+pub struct RawGitActor {
+    pub name: Option<String>,
+    pub user: Option<RawAuthor>,
+}
+
+/// The commit of a `PullRequestCommit` timeline node.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawTimelineCommit {
+    pub abbreviated_oid: String,
+    pub message_headline: String,
+    pub url: Option<String>,
+    pub committed_date: Option<String>,
+    pub author: Option<RawGitActor>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawAbbreviatedCommit {
+    pub abbreviated_oid: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawRepositoryName {
+    pub name_with_owner: String,
+}
+
+/// One side of a connected or disconnected event: an issue or a pull request.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawReferenced {
+    #[serde(rename = "__typename")]
+    pub typename: String,
+    pub id: Option<String>,
+    pub number: Option<i64>,
+    pub title: Option<String>,
+    pub url: Option<String>,
+    pub repository: Option<RawRepositoryName>,
+}
+
 /// One timeline node of any type. Fields that the node's type does not have are `None`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,6 +159,33 @@ pub struct RawNode {
     /// Only a `ClosedEvent` on an issue carries a meaningful value.
     pub state_reason: Option<String>,
     pub comments: Option<RawReviewComments>,
+    pub on_behalf_of: Option<RawTeams>,
+    pub commit: Option<RawTimelineCommit>,
+    pub before_commit: Option<RawAbbreviatedCommit>,
+    pub after_commit: Option<RawAbbreviatedCommit>,
+    #[serde(rename = "ref")]
+    pub head_ref: Option<RawBranchName>,
+    pub is_cross_repository: Option<bool>,
+    pub source: Option<RawReferenced>,
+    pub subject: Option<RawReferenced>,
+    pub label: Option<RawLabel>,
+    pub milestone_title: Option<String>,
+    pub previous_title: Option<String>,
+    pub current_title: Option<String>,
+    pub previous_ref_name: Option<String>,
+    pub current_ref_name: Option<String>,
+    pub dismissal_message: Option<String>,
+    pub review: Option<RawDismissedReview>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawLabel {
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawDismissedReview {
+    pub author: Option<RawActor>,
 }
 
 /// A paginated GraphQL connection: `pageInfo` plus the page's nodes.
@@ -116,6 +201,8 @@ pub type Timeline = Connection<RawNode>;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RawIssue {
+    /// The node id, which tells the two sides of a connected event apart.
+    pub id: String,
     pub title: String,
     pub number: Option<i64>,
     pub state: String,
@@ -156,6 +243,8 @@ pub struct RawBranchName {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RawPullRequest {
+    /// The node id, which tells the two sides of a connected event apart.
+    pub id: String,
     pub title: String,
     pub number: Option<i64>,
     pub state: String,
@@ -269,6 +358,7 @@ fn entry(kind: EntryKind, id: String, body: Option<String>) -> ConversationEntry
         created_at: String::new(),
         body_html: html(body),
         review_state: None,
+        on_behalf_of: Vec::new(),
         path: None,
         diff_hunk: None,
         truncated: false,
@@ -289,15 +379,123 @@ fn post(
     })
 }
 
-fn event_kind(typename: &str) -> Option<EventKind> {
-    match typename {
-        "MergedEvent" => Some(EventKind::Merged),
-        "ClosedEvent" => Some(EventKind::Closed),
-        "ReopenedEvent" => Some(EventKind::Reopened),
-        "ReviewRequestedEvent" => Some(EventKind::ReviewRequested),
-        "AssignedEvent" => Some(EventKind::Assigned),
-        _ => None,
-    }
+/// A URL from the API, kept only when it points at github.com.
+fn github_url(url: Option<String>) -> Option<String> {
+    url.filter(|url| url.starts_with(GITHUB_PREFIX))
+}
+
+fn subject_name(raw: Option<RawSubject>) -> Option<String> {
+    raw.and_then(|subject| subject.login.or(subject.combined_slug))
+}
+
+/// The side of a connected or disconnected event that is not this conversation. `None` when GitHub
+/// withholds it (a subject the viewer cannot read comes back without its fields).
+fn linked_subject(
+    own_id: &str,
+    source: Option<RawReferenced>,
+    subject: Option<RawReferenced>,
+    is_cross_repository: bool,
+) -> Option<LinkedSubject> {
+    let other = [source, subject]
+        .into_iter()
+        .flatten()
+        .find(|side| side.id.as_deref() != Some(own_id))?;
+    let kind = match other.typename.as_str() {
+        "Issue" => LinkedSubjectKind::Issue,
+        "PullRequest" => LinkedSubjectKind::PullRequest,
+        _ => return None,
+    };
+    Some(LinkedSubject {
+        kind,
+        number: other.number?,
+        title: other.title?,
+        repository: other
+            .repository
+            .filter(|_| is_cross_repository)
+            .map(|repository| repository.name_with_owner),
+        url: github_url(other.url)?,
+    })
+}
+
+/// The event a timeline node records, or `None` when the node is not an event.
+fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
+    Some(match node.typename.as_str() {
+        "MergedEvent" => EventKind::Merged,
+        "ClosedEvent" => EventKind::Closed {
+            close_reason: match timeline.subject {
+                TimelineSubject::Issue => close_reason(node.state_reason.as_deref()),
+                TimelineSubject::PullRequest => None,
+            },
+        },
+        "ReopenedEvent" => EventKind::Reopened,
+        "ReviewRequestedEvent" => EventKind::ReviewRequested {
+            subject: subject_name(node.requested_reviewer.take()),
+        },
+        "AssignedEvent" => EventKind::Assigned {
+            subject: subject_name(node.assignee.take()),
+        },
+        "UnassignedEvent" => EventKind::Unassigned {
+            subject: subject_name(node.assignee.take()),
+        },
+        "ReviewRequestRemovedEvent" => EventKind::ReviewRequestRemoved {
+            subject: subject_name(node.requested_reviewer.take()),
+        },
+        "LabeledEvent" => EventKind::Labeled {
+            label: node.label.take()?.name,
+        },
+        "UnlabeledEvent" => EventKind::Unlabeled {
+            label: node.label.take()?.name,
+        },
+        "MilestonedEvent" => EventKind::Milestoned {
+            title: node.milestone_title.take()?,
+        },
+        "DemilestonedEvent" => EventKind::Demilestoned {
+            title: node.milestone_title.take()?,
+        },
+        "RenamedTitleEvent" => EventKind::RenamedTitle {
+            previous_title: node.previous_title.take()?,
+            current_title: node.current_title.take()?,
+        },
+        "BaseRefChangedEvent" => EventKind::BaseRefChanged {
+            previous_ref: node.previous_ref_name.take()?,
+            current_ref: node.current_ref_name.take()?,
+        },
+        "ReviewDismissedEvent" => EventKind::ReviewDismissed {
+            review_author: node
+                .review
+                .take()
+                .and_then(|review| review.author)
+                .map(|author| author.login),
+            message: node.dismissal_message.take().filter(|text| !text.is_empty()),
+        },
+        "HeadRefForcePushedEvent" => EventKind::HeadRefForcePushed {
+            ref_name: node.head_ref.take().map(|branch| branch.name),
+            before_oid: node
+                .before_commit
+                .take()
+                .map(|commit| commit.abbreviated_oid),
+            after_oid: node
+                .after_commit
+                .take()
+                .map(|commit| commit.abbreviated_oid),
+        },
+        "ReadyForReviewEvent" => EventKind::ReadyForReview,
+        "ConvertToDraftEvent" => EventKind::ConvertToDraft,
+        "ConnectedEvent" | "DisconnectedEvent" => {
+            let linked = linked_subject(
+                timeline.own_id,
+                node.source.take(),
+                node.subject.take(),
+                node.is_cross_repository.unwrap_or(false),
+            )?;
+            if node.typename == "ConnectedEvent" {
+                EventKind::Connected { linked }
+            } else {
+                EventKind::Disconnected { linked }
+            }
+        }
+        _ => return None,
+    })
 }
 
 fn review_comments(review_id: &str, raw: RawReviewComments) -> (Vec<ConversationItem>, bool) {
@@ -346,28 +544,46 @@ enum TimelineSubject {
     PullRequest,
 }
 
-fn timeline_item(subject: TimelineSubject, node: RawNode) -> Option<ConversationItem> {
-    let id = node.id.unwrap_or_default();
-    let created_at = node.created_at.unwrap_or_default();
-    if let Some(event) = event_kind(&node.typename) {
+/// The timeline being normalized: its subject type and its own node id.
+struct TimelineOf<'a> {
+    subject: TimelineSubject,
+    own_id: &'a str,
+}
+
+fn commit_item(meta: &ThreadMeta, id: String, commit: RawTimelineCommit) -> ConversationItem {
+    let (author_name, user) = commit
+        .author
+        .map_or((None, None), |actor| (actor.name, actor.user));
+    ConversationItem::Commit(ConversationCommit {
+        tag: CommitTag::Commit,
+        id,
+        author: author(user),
+        author_name,
+        abbreviated_oid: commit.abbreviated_oid,
+        headline: commit.message_headline,
+        url: github_url(commit.url).unwrap_or_else(|| meta.html_url.clone()),
+        created_at: commit.committed_date.unwrap_or_default(),
+    })
+}
+
+fn timeline_item(
+    meta: &ThreadMeta,
+    timeline: &TimelineOf,
+    mut node: RawNode,
+) -> Option<ConversationItem> {
+    if let Some(kind) = event_kind(timeline, &mut node) {
         return Some(ConversationItem::Event(ConversationEvent {
             tag: EventTag::Event,
-            id,
-            event,
+            id: node.id.unwrap_or_default(),
+            kind,
             actor: node.actor.map(|actor| actor.login),
-            subject: node
-                .requested_reviewer
-                .or(node.assignee)
-                .and_then(|subject| subject.login.or(subject.combined_slug)),
-            close_reason: if subject == TimelineSubject::Issue && event == EventKind::Closed {
-                close_reason(node.state_reason.as_deref())
-            } else {
-                None
-            },
-            created_at,
+            created_at: node.created_at.unwrap_or_default(),
         }));
     }
+    let id = node.id.unwrap_or_default();
+    let created_at = node.created_at.unwrap_or_default();
     match node.typename.as_str() {
+        "PullRequestCommit" => Some(commit_item(meta, id, node.commit?)),
         "IssueComment" => Some(ConversationItem::Entry(ConversationEntry {
             author: author(node.author),
             created_at,
@@ -382,6 +598,14 @@ fn timeline_item(subject: TimelineSubject, node: RawNode) -> Option<Conversation
                 author: author(node.author),
                 created_at,
                 review_state: node.state,
+                on_behalf_of: node
+                    .on_behalf_of
+                    .and_then(|teams| teams.nodes)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|team| team.combined_slug)
+                    .collect(),
                 truncated,
                 children,
                 ..entry(EntryKind::Review, id, node.body_html)
@@ -391,13 +615,13 @@ fn timeline_item(subject: TimelineSubject, node: RawNode) -> Option<Conversation
     }
 }
 
-fn timeline_items(subject: TimelineSubject, timeline: Timeline) -> Vec<ConversationItem> {
+fn timeline_items(meta: &ThreadMeta, of: &TimelineOf, timeline: Timeline) -> Vec<ConversationItem> {
     timeline
         .nodes
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|node| timeline_item(subject, node))
+        .filter_map(|node| timeline_item(meta, of, node))
         .collect()
 }
 
@@ -407,14 +631,14 @@ fn drop_closed_events_at_merge(items: &mut Vec<ConversationItem>) {
     let merged_at: Vec<String> = items
         .iter()
         .filter_map(|item| match item {
-            ConversationItem::Event(event) if event.event == EventKind::Merged => {
+            ConversationItem::Event(event) if event.kind == EventKind::Merged => {
                 Some(event.created_at.clone())
             }
             _ => None,
         })
         .collect();
     items.retain(|item| match item {
-        ConversationItem::Event(event) if event.event == EventKind::Closed => {
+        ConversationItem::Event(event) if matches!(event.kind, EventKind::Closed { .. }) => {
             !merged_at.contains(&event.created_at)
         }
         _ => true,
@@ -433,7 +657,11 @@ pub fn normalize_issue(meta: &ThreadMeta, issue: RawIssue) -> Conversation {
         issue.created_at,
         issue.author,
     )];
-    items.extend(timeline_items(TimelineSubject::Issue, issue.timeline_items));
+    let of = TimelineOf {
+        subject: TimelineSubject::Issue,
+        own_id: &issue.id,
+    };
+    items.extend(timeline_items(meta, &of, issue.timeline_items));
     let close_reason = match state {
         ConversationState::Closed => close_reason(issue.state_reason.as_deref()),
         _ => None,
@@ -496,10 +724,11 @@ pub fn normalize_pull_request(meta: &ThreadMeta, pull_request: RawPullRequest) -
         pull_request.created_at,
         pull_request.author,
     )];
-    items.extend(timeline_items(
-        TimelineSubject::PullRequest,
-        pull_request.timeline_items,
-    ));
+    let of = TimelineOf {
+        subject: TimelineSubject::PullRequest,
+        own_id: &pull_request.id,
+    };
+    items.extend(timeline_items(meta, &of, pull_request.timeline_items));
     drop_closed_events_at_merge(&mut items);
     Conversation {
         thread_id: meta.thread_id.clone(),
@@ -678,8 +907,8 @@ mod tests {
             .items
             .iter()
             .filter_map(|item| match item {
-                ConversationItem::Event(event) => Some((event.event, event.id.clone())),
-                ConversationItem::Entry(_) => None,
+                ConversationItem::Event(event) => Some((event.kind.clone(), event.id.clone())),
+                _ => None,
             })
             .collect()
     }
@@ -694,7 +923,7 @@ mod tests {
 
     fn issue_with_reason(state: &str, state_reason: Option<&str>, nodes: Vec<Value>) -> RawIssue {
         serde_json::from_value(json!({
-            "title": "Crash on start", "number": 7, "state": state, "stateReason": state_reason,
+            "id": "I_7", "title": "Crash on start", "number": 7, "state": state, "stateReason": state_reason,
             "url": "https://github.com/o/r/issues/7",
             "bodyHTML": "<p>It <b>crashes</b></p><script>x()</script>",
             "createdAt": "2026-11-14T09:00:00Z", "author": author_json("carol"),
@@ -705,7 +934,7 @@ mod tests {
 
     fn pull_request(overrides: Value, nodes: Vec<Value>) -> RawPullRequest {
         let mut value = json!({
-            "title": "Fix it", "number": 7, "state": "MERGED", "isDraft": false, "merged": true,
+            "id": "PR_7", "title": "Fix it", "number": 7, "state": "MERGED", "isDraft": false, "merged": true,
             "url": "https://github.com/o/r/pull/7", "bodyHTML": "<p>Fixes it</p>",
             "createdAt": "2026-11-14T09:00:00Z", "author": author_json("carol"),
             "headRefName": "fix-it", "headRefOid": "abc123",
@@ -722,7 +951,14 @@ mod tests {
     fn entry_of(item: &ConversationItem) -> &ConversationEntry {
         match item {
             ConversationItem::Entry(entry) => entry,
-            ConversationItem::Event(_) => panic!("expected an entry"),
+            _ => panic!("expected an entry"),
+        }
+    }
+
+    fn event_of(item: &ConversationItem) -> &ConversationEvent {
+        match item {
+            ConversationItem::Event(event) => event,
+            _ => panic!("expected an event"),
         }
     }
 
@@ -754,12 +990,15 @@ mod tests {
         assert_eq!(comment.id, "IC_1");
         let events: Vec<EventKind> = conversation.items[2..]
             .iter()
-            .map(|item| match item {
-                ConversationItem::Event(event) => event.event,
-                ConversationItem::Entry(_) => panic!("expected an event"),
-            })
+            .map(|item| event_of(item).kind.clone())
             .collect();
-        assert_eq!(events, [EventKind::Closed, EventKind::Reopened]);
+        assert_eq!(
+            events,
+            [
+                EventKind::Closed { close_reason: None },
+                EventKind::Reopened
+            ]
+        );
     }
 
     #[test]
@@ -817,10 +1056,7 @@ mod tests {
             nested.author.as_ref().unwrap().avatar_url,
             "https://github.com/dave.png"
         );
-        match &conversation.items[2] {
-            ConversationItem::Event(event) => assert_eq!(event.event, EventKind::Merged),
-            ConversationItem::Entry(_) => panic!("expected an event"),
-        }
+        assert_eq!(event_of(&conversation.items[2]).kind, EventKind::Merged);
     }
 
     #[test]
@@ -907,9 +1143,9 @@ mod tests {
     }
 
     fn close_reason_of(conversation: &Conversation) -> Option<CloseReason> {
-        match &conversation.items[1] {
-            ConversationItem::Event(event) => event.close_reason,
-            ConversationItem::Entry(_) => panic!("expected an event"),
+        match &event_of(&conversation.items[1]).kind {
+            EventKind::Closed { close_reason } => *close_reason,
+            other => panic!("expected a closed event, got {other:?}"),
         }
     }
 
@@ -936,16 +1172,6 @@ mod tests {
         );
         assert_eq!(close_reason_of(&conversation), None);
         assert_eq!(conversation.close_reason, None);
-    }
-
-    #[test]
-    fn should_give_other_issue_events_no_close_reason() {
-        let nodes = vec![json!({
-            "__typename": "ReopenedEvent", "id": "RE_1", "createdAt": "2026-11-15T12:00:00Z",
-            "actor": {"login": "bob"}, "stateReason": "COMPLETED",
-        })];
-        let conversation = normalize_issue(&meta(), issue("OPEN", nodes));
-        assert_eq!(close_reason_of(&conversation), None);
     }
 
     #[test]
@@ -976,7 +1202,7 @@ mod tests {
         assert_eq!(
             event_ids(&conversation),
             [
-                (EventKind::Closed, "CE_1".to_owned()),
+                (EventKind::Closed { close_reason: None }, "CE_1".to_owned()),
                 (EventKind::Reopened, "RE_1".to_owned()),
                 (EventKind::Merged, "ME_1".to_owned()),
             ]
@@ -1000,11 +1226,8 @@ mod tests {
         node
     }
 
-    fn subject_of(conversation: &Conversation) -> (EventKind, Option<String>) {
-        match &conversation.items[1] {
-            ConversationItem::Event(event) => (event.event, event.subject.clone()),
-            ConversationItem::Entry(_) => panic!("expected an event"),
-        }
+    fn kind_of(conversation: &Conversation) -> EventKind {
+        event_of(&conversation.items[1]).kind.clone()
     }
 
     #[test]
@@ -1020,9 +1243,93 @@ mod tests {
             let node = subject_event("ReviewRequestedEvent", "requestedReviewer", reviewer);
             let conversation = normalize_pull_request(&meta(), pull_request(json!({}), vec![node]));
             assert_eq!(
-                subject_of(&conversation),
-                (EventKind::ReviewRequested, Some(expected.to_owned()))
+                kind_of(&conversation),
+                EventKind::ReviewRequested {
+                    subject: Some(expected.to_owned())
+                }
             );
+        }
+    }
+
+    #[test]
+    fn should_normalize_each_timeline_event_with_its_own_data() {
+        let team = json!({"__typename": "Team", "combinedSlug": "acme/core-team"});
+        let user = json!({"__typename": "User", "login": "alice"});
+        let cases = [
+            (
+                "LabeledEvent",
+                json!({"label": {"name": "bug"}}),
+                EventKind::Labeled { label: "bug".into() },
+            ),
+            (
+                "UnlabeledEvent",
+                json!({"label": {"name": "bug"}}),
+                EventKind::Unlabeled { label: "bug".into() },
+            ),
+            (
+                "MilestonedEvent",
+                json!({"milestoneTitle": "v2"}),
+                EventKind::Milestoned { title: "v2".into() },
+            ),
+            (
+                "DemilestonedEvent",
+                json!({"milestoneTitle": "v2"}),
+                EventKind::Demilestoned { title: "v2".into() },
+            ),
+            (
+                "RenamedTitleEvent",
+                json!({"previousTitle": "Old", "currentTitle": "New"}),
+                EventKind::RenamedTitle {
+                    previous_title: "Old".into(),
+                    current_title: "New".into(),
+                },
+            ),
+            (
+                "BaseRefChangedEvent",
+                json!({"previousRefName": "main", "currentRefName": "next"}),
+                EventKind::BaseRefChanged {
+                    previous_ref: "main".into(),
+                    current_ref: "next".into(),
+                },
+            ),
+            (
+                "UnassignedEvent",
+                json!({"assignee": user}),
+                EventKind::Unassigned {
+                    subject: Some("alice".into()),
+                },
+            ),
+            (
+                "ReviewRequestRemovedEvent",
+                json!({"requestedReviewer": team}),
+                EventKind::ReviewRequestRemoved {
+                    subject: Some("acme/core-team".into()),
+                },
+            ),
+            (
+                "ReviewDismissedEvent",
+                json!({"dismissalMessage": "Stale", "review": {"author": {"login": "alice"}}}),
+                EventKind::ReviewDismissed {
+                    review_author: Some("alice".into()),
+                    message: Some("Stale".into()),
+                },
+            ),
+            (
+                "ReviewDismissedEvent",
+                json!({"dismissalMessage": "", "review": null}),
+                EventKind::ReviewDismissed {
+                    review_author: None,
+                    message: None,
+                },
+            ),
+        ];
+        for (typename, fields, expected) in cases {
+            let mut node = event_node(typename, "EV_1");
+            for (key, value) in fields.as_object().unwrap() {
+                node[key] = value.clone();
+            }
+            let conversation = normalize_pull_request(&meta(), pull_request(json!({}), vec![node]));
+            assert_eq!(kind_of(&conversation), expected, "{typename}");
         }
     }
 
@@ -1031,8 +1338,8 @@ mod tests {
         let node = subject_event("ReviewRequestedEvent", "requestedReviewer", Value::Null);
         let conversation = normalize_pull_request(&meta(), pull_request(json!({}), vec![node]));
         assert_eq!(
-            subject_of(&conversation),
-            (EventKind::ReviewRequested, None)
+            kind_of(&conversation),
+            EventKind::ReviewRequested { subject: None }
         );
     }
 
@@ -1079,8 +1386,10 @@ mod tests {
             let pull = normalize_pull_request(&meta(), pull_request(json!({}), vec![node]));
             for conversation in [issue, pull] {
                 assert_eq!(
-                    subject_of(&conversation),
-                    (EventKind::Assigned, Some("alice".to_owned()))
+                    kind_of(&conversation),
+                    EventKind::Assigned {
+                        subject: Some("alice".to_owned())
+                    }
                 );
             }
         }
@@ -1090,16 +1399,221 @@ mod tests {
     fn should_normalize_an_assignment_with_a_null_assignee() {
         let node = subject_event("AssignedEvent", "assignee", Value::Null);
         let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
-        assert_eq!(subject_of(&conversation), (EventKind::Assigned, None));
+        assert_eq!(
+            kind_of(&conversation),
+            EventKind::Assigned { subject: None }
+        );
+    }
+
+    fn commit_node(id: &str, headline: &str, committed_date: &str, author: Value) -> Value {
+        json!({
+            "__typename": "PullRequestCommit", "id": id,
+            "commit": {
+                "abbreviatedOid": "1a2b3c4", "messageHeadline": headline,
+                "url": "https://github.com/o/r/commit/1a2b3c4", "committedDate": committed_date,
+                "author": author,
+            },
+        })
+    }
+
+    fn approval(id: &str, created_at: &str, teams: &[&str]) -> Value {
+        json!({
+            "__typename": "PullRequestReview", "id": id, "state": "APPROVED", "bodyHTML": "",
+            "createdAt": created_at, "author": author_json("dave"),
+            "onBehalfOf": {"nodes": teams.iter().map(|team| json!({"combinedSlug": team})).collect::<Vec<_>>()},
+            "comments": {"nodes": []},
+        })
+    }
+
+    fn linked_side(typename: &str, id: &str, number: i64, repository: &str) -> Value {
+        json!({
+            "__typename": typename, "id": id, "number": number, "title": format!("Item {number}"),
+            "url": format!("https://github.com/{repository}/issues/{number}"),
+            "repository": {"nameWithOwner": repository},
+        })
+    }
+
+    fn link_node(typename: &str, source: Value, subject: Value, cross: bool) -> Value {
+        json!({
+            "__typename": typename, "id": "CN_1", "createdAt": "2026-11-15T09:00:00Z",
+            "actor": {"login": "carol"}, "isCrossRepository": cross,
+            "source": source, "subject": subject,
+        })
+    }
+
+    /// A merged pull request whose timeline holds commits, a force-push, two approvals on behalf of a
+    /// team, and a linked issue. GitHub returns timeline items in timeline order; a commit's committed
+    /// date can be older than the items before it, and the order must still hold.
+    #[test]
+    fn should_keep_a_pull_request_timeline_in_the_order_github_returns_it() {
+        let nodes = vec![
+            event_node("ReadyForReviewEvent", "RFR_1"),
+            link_node(
+                "ConnectedEvent",
+                linked_side("PullRequest", "PR_7", 7, "o/r"),
+                linked_side("Issue", "I_3", 3, "o/r"),
+                false,
+            ),
+            subject_event(
+                "ReviewRequestedEvent",
+                "requestedReviewer",
+                json!({"__typename": "Team", "combinedSlug": "acme/mobile"}),
+            ),
+            approval("PRR_1", "2026-11-15T13:00:00Z", &["acme/mobile"]),
+            json!({
+                "__typename": "HeadRefForcePushedEvent", "id": "FP_1", "createdAt": "2026-11-15T14:00:00Z",
+                "actor": {"login": "carol"}, "ref": {"name": "fix-it"},
+                "beforeCommit": {"abbreviatedOid": "aaaaaaa"}, "afterCommit": {"abbreviatedOid": "bbbbbbb"},
+            }),
+            commit_node(
+                "PRC_1",
+                "Merge main and resolve conflicts",
+                "2026-11-15T08:00:00Z",
+                json!({"name": "Carol", "user": author_json("carol")}),
+            ),
+            approval("PRR_2", "2026-11-15T15:00:00Z", &["acme/mobile"]),
+            merged_node("ME_1", "2026-11-15T16:00:00Z"),
+            closed_node("CE_1", "2026-11-15T16:00:00Z", None),
+        ];
+        let conversation = normalize_pull_request(&meta(), pull_request(json!({}), nodes));
+        let ids: Vec<&str> = conversation
+            .items
+            .iter()
+            .map(ConversationItem::id)
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "post", "RFR_1", "CN_1", "EV_1", "PRR_1", "FP_1", "PRC_1", "PRR_2", "ME_1"
+            ]
+        );
+        assert_eq!(
+            entry_of(&conversation.items[4]).on_behalf_of,
+            ["acme/mobile"]
+        );
+        assert_eq!(
+            event_of(&conversation.items[5]).kind,
+            EventKind::HeadRefForcePushed {
+                ref_name: Some("fix-it".to_owned()),
+                before_oid: Some("aaaaaaa".to_owned()),
+                after_oid: Some("bbbbbbb".to_owned()),
+            }
+        );
+        let ConversationItem::Commit(commit) = &conversation.items[6] else {
+            panic!("expected a commit");
+        };
+        assert_eq!(commit.headline, "Merge main and resolve conflicts");
+        assert_eq!(commit.author.as_ref().unwrap().login, "carol");
+        assert_eq!(commit.created_at, "2026-11-15T08:00:00Z");
     }
 
     #[test]
-    fn should_give_state_events_no_subject() {
-        let conversation = normalize_issue(
-            &meta(),
-            issue("OPEN", vec![event_node("ClosedEvent", "CE_1")]),
+    fn should_name_a_commit_author_without_an_account_and_keep_its_link_on_github() {
+        let nodes = vec![
+            commit_node(
+                "PRC_1",
+                "Fix",
+                "2026-11-15T08:00:00Z",
+                json!({"name": "Some Author", "user": null}),
+            ),
+            json!({
+                "__typename": "PullRequestCommit", "id": "PRC_2",
+                "commit": {
+                    "abbreviatedOid": "9f9f9f9", "messageHeadline": "Elsewhere",
+                    "url": "https://evil.example.com/commit/9f9f9f9",
+                    "committedDate": "2026-11-15T09:00:00Z", "author": null,
+                },
+            }),
+        ];
+        let conversation = normalize_pull_request(&meta(), pull_request(json!({}), nodes));
+        let commits: Vec<&ConversationCommit> = conversation.items[1..]
+            .iter()
+            .map(|item| match item {
+                ConversationItem::Commit(commit) => commit,
+                _ => panic!("expected a commit"),
+            })
+            .collect();
+        assert_eq!(commits[0].author, None);
+        assert_eq!(commits[0].author_name.as_deref(), Some("Some Author"));
+        assert_eq!(commits[0].url, "https://github.com/o/r/commit/1a2b3c4");
+        assert_eq!(commits[1].author_name, None);
+        assert_eq!(commits[1].url, meta().html_url);
+    }
+
+    #[test]
+    fn should_link_the_other_side_of_a_connected_or_disconnected_event() {
+        let this = || linked_side("Issue", "I_7", 7, "o/r");
+        let pull = || linked_side("PullRequest", "PR_9", 9, "o/r");
+        let foreign = || linked_side("PullRequest", "PR_4", 4, "x/y");
+        let withheld = json!({"__typename": "PullRequest", "id": "PR_5"});
+        let linked = |kind, number: i64, repository: Option<&str>, url: &str| LinkedSubject {
+            kind,
+            number,
+            title: format!("Item {number}"),
+            repository: repository.map(str::to_owned),
+            url: url.to_owned(),
+        };
+        let cases = [
+            (
+                link_node("ConnectedEvent", pull(), this(), false),
+                Some(EventKind::Connected {
+                    linked: linked(
+                        LinkedSubjectKind::PullRequest,
+                        9,
+                        None,
+                        "https://github.com/o/r/issues/9",
+                    ),
+                }),
+            ),
+            (
+                link_node("DisconnectedEvent", this(), pull(), false),
+                Some(EventKind::Disconnected {
+                    linked: linked(
+                        LinkedSubjectKind::PullRequest,
+                        9,
+                        None,
+                        "https://github.com/o/r/issues/9",
+                    ),
+                }),
+            ),
+            (
+                link_node("ConnectedEvent", foreign(), this(), true),
+                Some(EventKind::Connected {
+                    linked: linked(
+                        LinkedSubjectKind::PullRequest,
+                        4,
+                        Some("x/y"),
+                        "https://github.com/x/y/issues/4",
+                    ),
+                }),
+            ),
+            (link_node("ConnectedEvent", withheld, this(), false), None),
+        ];
+        for (node, expected) in cases {
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
+            let actual = conversation
+                .items
+                .get(1)
+                .map(|item| event_of(item).kind.clone());
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn should_normalize_a_force_push_whose_commits_are_gone() {
+        let node = json!({
+            "__typename": "HeadRefForcePushedEvent", "id": "FP_1", "createdAt": "2026-11-15T14:00:00Z",
+            "actor": {"login": "carol"}, "ref": null, "beforeCommit": null, "afterCommit": null,
+        });
+        let conversation = normalize_pull_request(&meta(), pull_request(json!({}), vec![node]));
+        assert_eq!(
+            kind_of(&conversation),
+            EventKind::HeadRefForcePushed {
+                ref_name: None,
+                before_oid: None,
+                after_oid: None,
+            }
         );
-        assert_eq!(subject_of(&conversation), (EventKind::Closed, None));
     }
 
     fn discussion(closed: bool, comments: Vec<Value>) -> RawDiscussion {

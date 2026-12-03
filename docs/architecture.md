@@ -101,7 +101,7 @@ The database is SQLite through `rusqlite` (bundled), and the code is in `src-tau
 | `attention_event` | `thread_id, event_id` | One row per event aimed at the user, with `category`, `read`, `cleared`, and the GitHub URL `fragment`. Cascades from `thread`                                             |
 | `action_queue`    | `thread_id`           | One row per thread with a triage change GitHub has not received (see "Actions"). No foreign key, because a sync can delete and recreate the thread row                     |
 | `alert_rule`      | `scope, key`          | One row per sidebar node whose alert switch the user changed                                                                                                               |
-| `conversation`    | `thread_id`           | The cached `Conversation` DTO as JSON, with the `updated_at` it was fetched for. Cascades from `thread`                                                                    |
+| `conversation`    | `thread_id`           | The cached `Conversation` DTO as JSON, with the `updated_at` it was fetched for and the normalizer `format` it was written in. Cascades from `thread`                      |
 
 ### Migrations
 
@@ -262,8 +262,8 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
 
 ## Conversations (`conversation/`)
 
-- **Cache.** `conversation.payload_json` holds the `Conversation` DTO for the `updated_at` it was fetched for. `fetch_conversation` returns the cache without a request when `updated_at` matches, else fetches and replaces it. `get_cached_conversation` shows the older cache immediately and offline.
-- **Dispatch.** Issues, pull requests, discussions, and commits use GraphQL (`*Conversation` queries); releases use REST with HTML bodies. Other subject types return `kind: 'none'` with no request. `normalize.rs` turns each into the same timeline of posts, comments, reviews (with review comments as children), and events.
+- **Cache.** `conversation.payload_json` holds the `Conversation` DTO for the `updated_at` it was fetched for, and `conversation.format` the `CONVERSATION_FORMAT` (`conversation/normalize.rs`) it was written in. `fetch_conversation` returns the cache without a request when both match, else fetches and replaces it. A change to the normalizers that would make an older cached payload show less than a fresh fetch bumps `CONVERSATION_FORMAT`, so every cache is refetched on its next open with no requeue. `get_cached_conversation` shows the cache of any `updated_at` immediately and offline. A payload in an older format that no longer parses shows nothing until the fetch returns.
+- **Dispatch.** Issues, pull requests, discussions, and commits use GraphQL (`*Conversation` queries); releases use REST with HTML bodies. Other subject types return `kind: 'none'` with no request. `normalize.rs` turns each into the same timeline of posts, comments, reviews (with review comments as children), commits, and events, in the order GitHub returns them. The `IssueConversation` and `PullRequestConversation` queries list the timeline item types they read in `itemTypes`; the activity check's `IssueActivityFields` reads its own, shorter list (`docs/adr/2026-12-03-conversation-timeline-items.md`).
 - **Sanitizing** (`sanitize.rs`). Comment HTML from GitHub is untrusted. The rules are:
   - ammonia's defaults plus `details`, `summary`, `g-emoji`, and disabled checkboxes.
   - `class` is kept.

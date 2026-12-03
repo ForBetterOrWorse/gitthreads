@@ -105,6 +105,13 @@ Probed on a public repository (`cli/cli`). Each query cost `1` point (`rateLimit
 - `PullRequestConversation` on a merged PR: `bodyHTML` present. Timeline `__typename` values seen: `IssueComment`, `PullRequestReview`, `MergedEvent`, `ClosedEvent`. A review with no inline comments has `comments.nodes: []`.
 - **`headRef` is `null` when the head branch is already deleted**, while `headRefName` and `headRefOid` stay set. Delete-branch logic treats `headRef: null` as "branch gone".
 - `headRepository { nameWithOwner defaultBranchRef { name } }` was present.
+- Not yet checked against the live API (2026-12-03; the shapes below come from GitHub's public schema, `schema.docs.graphql`, and are listed in `docs/live-checks.md`):
+  - `PullRequestCommit.commit { abbreviatedOid messageHeadline url committedDate author { name user { login avatarUrl } } }`. `author.user` is `null` when the commit email matches no account. GitHub exposes no push time for a commit (`pushedDate` is deprecated), so `committedDate` is the only time, and a commit made before an approval but pushed after it sorts by GitHub's timeline order, not by that date.
+  - `HeadRefForcePushedEvent { ref { name } beforeCommit { abbreviatedOid } afterCommit { abbreviatedOid } }`. Each of the three may be `null`.
+  - `ConnectedEvent` and `DisconnectedEvent { isCrossRepository source subject }`. `source` and `subject` are each an `Issue` or `PullRequest`, and either one can be the conversation itself, so the app compares their `id` with the conversation's `id`.
+  - `PullRequestReview.onBehalfOf(first: 10) { nodes { combinedSlug } }`.
+  - `LabeledEvent` and `UnlabeledEvent { label { name } }`; `MilestonedEvent` and `DemilestonedEvent { milestoneTitle }`; `RenamedTitleEvent { previousTitle currentTitle }`; `UnassignedEvent { assignee }`. These apply to issues and pull requests.
+  - `BaseRefChangedEvent { previousRefName currentRefName }`, `ReviewRequestRemovedEvent { requestedReviewer }`, and `ReviewDismissedEvent { dismissalMessage review { author { login } } }`. These apply to pull requests only. `review` can be `null`.
 - This sample showed no image hosts in `bodyHTML`. The CSP `img-src` list stays as designed. Record the hosts if live bodies show others.
 
 ## 6. `FindDiscussion`
