@@ -180,7 +180,10 @@ mod tests {
             (CiRunOutcome::Failure, "branch%3Amain+is%3Afailure"),
             (CiRunOutcome::Cancelled, "branch%3Amain+is%3Acancelled"),
             (CiRunOutcome::Skipped, "branch%3Amain+is%3Askipped"),
-            (CiRunOutcome::StartupFailure, "branch%3Amain+is%3Astartup_failure"),
+            (
+                CiRunOutcome::StartupFailure,
+                "branch%3Amain+is%3Astartup_failure",
+            ),
         ];
         for (outcome, query) in cases {
             assert_eq!(
