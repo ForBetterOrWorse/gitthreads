@@ -43,6 +43,9 @@ Thumbs.db
 # Playwright MCP browser output
 .playwright-mcp/
 
+# Claude Code agent worktrees
+.claude/worktrees/
+
 # Misc
 .cache/
 *.local
