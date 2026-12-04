@@ -19,7 +19,9 @@ path = "src/main.rs"
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "gitthreads_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop only, so `rlib` alone. Tauri's iOS and Android builds need `staticlib` and `cdylib`,
+# and each of those writes another full copy of the app library into `target/` on every build.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

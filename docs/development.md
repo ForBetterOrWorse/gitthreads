@@ -47,6 +47,7 @@ Run from the repository root.
 | `pnpm build`                   | macOS only. Build the release `.app` (`tauri build --bundles app`; no DMG, because the DMG bundler drives Finder and needs Automation access) |
 | `pnpm build:debug`             | macOS only. Build a debug `.app`                                                                                                              |
 | `pnpm build:web`               | Type-check and build the UI only                                                                                                              |
+| `pnpm clean`                   | Delete the Rust build output in `src-tauri/target/` ([Free disk space](#free-disk-space))                                                     |
 | `pnpm gen:types`               | Regenerate `src/ipc/bindings/*.ts`                                                                                                            |
 | `pnpm test`                    | Run the UI tests                                                                                                                              |
 | `pnpm test:rust`               | Run the Rust tests                                                                                                                            |
@@ -56,13 +57,11 @@ Run from the repository root.
 
 ## Free disk space
 
-Each `pnpm build` and `pnpm build:debug` writes Rust build output to `src-tauri/target/`. It grows to tens of gigabytes and no script removes it. To delete it, run from the repository root:
+`pnpm dev`, `pnpm build`, `pnpm build:debug`, and `pnpm test:rust` share one Rust build folder, `src-tauri/target/`. Each script compiles the app with different settings and keeps its own copy of the compiled app, so the folder holds several copies and grows to tens of gigabytes. No build removes it on its own, because every build would then recompile every Rust dependency. To delete it, run `pnpm clean`.
 
-```bash
-cargo clean --manifest-path src-tauri/Cargo.toml
-```
+This removes debug, test, and release output alike. The next build of each kind recompiles every Rust dependency, so it is slow.
 
-This removes both debug and release output. The next build recompiles every Rust dependency, so it is slow.
+The library builds as `rlib` only (`crate-type` in `src-tauri/Cargo.toml`). Tauri's starter adds `staticlib` and `cdylib` for iOS and Android, and each adds another full copy of the app library to every build. Add them back only if the app gains a mobile build.
 
 ## Checks before a commit
 
