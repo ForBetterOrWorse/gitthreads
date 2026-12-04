@@ -117,7 +117,7 @@ From one page of 50:
 Captured from a test repository (observed 2026-12-04):
 
 - `subject.type` is `"CheckSuite"` and the reason is `ci_activity`. `subject.url` and `subject.latest_comment_url` are `null`. No field carries a run id, and the thread id is the notification id.
-- The title reads `<workflow name> workflow run[, Attempt #<n>] <outcome> for <branch> branch`. The captured title is `Notification test workflow run failed for test/ci-notification branch`. GitHub does not document titles. Public code that parses real titles (checked 2026-12-04) shows the rest: `, Attempt #<n>` on a re-run, and the outcomes `succeeded`, `failed`, `failed at startup`, `cancelled`, and `skipped`. `failed at startup` is the run conclusion `startup_failure`, not `failure`.
+- The title reads `<workflow name> workflow run[, Attempt #<n>] <outcome> for <branch> branch`. The captured title is `Example CI workflow run failed for feature/example branch`. GitHub does not document titles. Public code that parses real titles (checked 2026-12-04) shows the rest: `, Attempt #<n>` on a re-run, and the outcomes `succeeded`, `failed`, `failed at startup`, `cancelled`, and `skipped`. `failed at startup` is the run conclusion `startup_failure`, not `failure`.
 - GitHub's docs don't list the `is:` filters of the Actions run search. It takes a run conclusion: `is:success`, `is:failure`, `is:startup_failure`, `is:cancelled`, and `is:skipped` each list only runs with that conclusion (checked 2026-12-04 on a public repo).
 - GitHub opens one thread per failed run, so two failed runs of the same workflow on a branch give two threads with identical titles.
 - The notification arrives about 22 seconds after the run's `updated_at`. The run matching allows 2 minutes (`docs/adr/2026-12-04-ci-run-matching.md`).
@@ -149,7 +149,7 @@ Observed 2026-12-05 on test repositories, from `GET /repos/{owner}/{repo}/action
 
 ## 5. GraphQL conversations
 
-Probed on a public repository (`cli/cli`). Each query cost `1` point (`rateLimit { cost }`).
+Probed on a public repository. Each query cost `1` point (`rateLimit { cost }`).
 
 - By GitHub's documented formula, `PullRequestConversation` costs 1 point: 61 requests (the timeline page of 30, and 30 each for `onBehalfOf(first: 10)` and `comments(first: 50)`) divided by 100 and rounded, with at most 1,830 nodes. `IssueConversation` costs 1 point with 100 nodes (checked 2026-12-04, [rate limits and query limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api)).
 - GitHub ends a request that takes more than 10 seconds to process and returns `502` or `504`. A timeout also takes extra points from the primary rate limit for the next hour (checked 2026-12-04, same page). A heavy GraphQL query can instead come back with an untyped error, "Something went wrong while executing your query. This may be the result of a timeout", and GitHub staff advise smaller pages for it (reported in [community discussion #24631](https://github.com/orgs/community/discussions/24631), checked 2026-12-04). Page sizes stay small for that reason: `PullRequestConversation` and `DiscussionConversation` read 30 parents per page, because each parent nests up to 50 review comments or replies, all with `bodyHTML`.
