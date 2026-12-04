@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.2.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.1.0...v0.2.0) (2026-12-04)
+
+
+### Features
+
+* about page ([9d63d8e](https://github.com/ForBetterOrWorse/gitthreads/commit/9d63d8ea3786ddc2ab9aa8477fdbb4e299bbdc2d))
+* add timeline items ([#3](https://github.com/ForBetterOrWorse/gitthreads/issues/3)) ([c0da81f](https://github.com/ForBetterOrWorse/gitthreads/commit/c0da81fffb900863254e0dad249f28b8d8fe3b31))
+* expand an attention item in place ([16e03ec](https://github.com/ForBetterOrWorse/gitthreads/commit/16e03ecef66c1fceea93dd51f8cd18095837a58a))
+* guard tokens from reaching the webview ([79c8414](https://github.com/ForBetterOrWorse/gitthreads/commit/79c841414061f117f2086fcb2d9ad1ec7a857a95))
+* search the thread list by pull request or issue number ([801dc90](https://github.com/ForBetterOrWorse/gitthreads/commit/801dc9071e3d69484775ba934b449f178f4cfa3a))
+* show commits, force-pushes, draft changes, and linked issues in the timeline ([b4774ef](https://github.com/ForBetterOrWorse/gitthreads/commit/b4774ef81955d5632f8763a7886f5f06325c62c4))
+* split the thread list into date sections ([5b3f938](https://github.com/ForBetterOrWorse/gitthreads/commit/5b3f9385f65562652f9c723d30ee66a02e121a50))
+
+
+### Bug Fixes
+
+* add an installation section to the top of release notes ([96f2919](https://github.com/ForBetterOrWorse/gitthreads/commit/96f29194efde8b6a0a3fac55330f642ed44e5dfb))
+* keep backticks out of single quotes in release notes script ([7472996](https://github.com/ForBetterOrWorse/gitthreads/commit/7472996aebba8c5c39b8e38911a8cabbeeb79b5a))
+* let the mock-mode app run next to the installed app ([57d48ca](https://github.com/ForBetterOrWorse/gitthreads/commit/57d48ca42e2a6c8c4665e6080ac2e83907e63731))
+* refine settings layout ([7a0f693](https://github.com/ForBetterOrWorse/gitthreads/commit/7a0f693619cff5a6f82c71409737b7f95e4bc0f9))
+* run rust test after lint and webview test ([c628755](https://github.com/ForBetterOrWorse/gitthreads/commit/c6287552548edf33d607ce1d37a87b1e8bac124f))
+* show the full org/team name on review requests ([670fbce](https://github.com/ForBetterOrWorse/gitthreads/commit/670fbce05320cf7d14af9fabeac8c9f0226984d4))
+
 ## 0.1.0 (2026-12-02)
 
 
