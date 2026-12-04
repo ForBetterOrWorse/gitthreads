@@ -120,6 +120,8 @@ export interface MockCommit {
   author: MockAuthor | null;
   authorName: string;
   createdAt: string;
+  /** The commit's `statusCheckRollup.state`. Unset for a commit with no checks. */
+  checkState?: MockStatusContext['state'];
 }
 
 export interface MockForcePush {
@@ -1851,7 +1853,29 @@ function addPullRequestActivity(r: Random, ctx: Context, threads: MockThread[]) 
     if (last !== undefined) {
       conversation.timeline.push(last);
     }
+    markCommitChecks(conversation.number, conversation.timeline);
   }
+}
+
+/**
+ * Gives a pull request's commits a mix of check results, chosen by the pull request number so no random draw moves.
+ * Number 0 mod 3: the earlier commits fail and the last passes. 1 mod 3: all pass, but a pending last commit when there are several. 2 mod 3: the first commit has no checks and the rest pass.
+ */
+function markCommitChecks(number: number, timeline: MockTimelineItem[]) {
+  const commits = timeline.filter((item) => item.type === 'commit');
+  commits.forEach((item, index) => {
+    const isLast = index === commits.length - 1;
+    switch (number % 3) {
+      case 0:
+        item.checkState = isLast ? 'SUCCESS' : 'FAILURE';
+        break;
+      case 1:
+        item.checkState = isLast && commits.length > 1 ? 'PENDING' : 'SUCCESS';
+        break;
+      default:
+        item.checkState = index === 0 ? undefined : 'SUCCESS';
+    }
+  });
 }
 
 /** Offsets the seed of the stream `addConversationEvents` draws from, so it never repeats another stream. */

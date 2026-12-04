@@ -96,8 +96,14 @@
   font-size: var(--text-body-size-small);
 }
 
-.sha {
+.commitEnd {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-8);
   margin-inline-start: auto;
+}
+
+.sha {
   color: var(--fgColor-muted);
   font-size: var(--text-body-size-small);
 }

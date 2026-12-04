@@ -48,6 +48,7 @@ import type { CloseReason } from '../../ipc/bindings/CloseReason';
 import type { Closer } from '../../ipc/bindings/Closer';
 import type { BlockDuration } from '../../ipc/bindings/BlockDuration';
 import type { Conversation } from '../../ipc/bindings/Conversation';
+import type { CheckRollupState } from '../../ipc/bindings/CheckRollupState';
 import type { ConversationCommit } from '../../ipc/bindings/ConversationCommit';
 import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
 import type { ConversationEvent } from '../../ipc/bindings/ConversationEvent';
@@ -63,6 +64,7 @@ import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
 import { openLink } from '../../ipc/commands';
 import { collapseToEvents, expandRuns, isEntry, type Segment, showAll } from './collapse-to-events';
+import { CommitCheckMark } from './commit-check-mark';
 import { groupTimeline, type LabelSegment } from './group-timeline';
 import { markMentions } from './mark-mentions';
 import { MinimizedComment } from './minimized-comment';
@@ -174,7 +176,17 @@ function EventBadge({ kind, event }: { kind: ConversationKind; event: Conversati
 }
 
 /** One commit pushed to a pull request: its author (the account's avatar, else GitHub's default avatar named by the commit's author line), its headline, and its short hash, the last two linking to the commit. */
-function CommitLine({ commit, author, authorName }: { commit: { url: string; headline: string; abbreviatedOid: string; repository?: string | null }; author: ConversationAuthor | null; authorName: string | null }) {
+function CommitLine({
+  commit,
+  author,
+  authorName,
+  checkState = null,
+}: {
+  commit: { url: string; headline: string; abbreviatedOid: string; repository?: string | null };
+  author: ConversationAuthor | null;
+  authorName: string | null;
+  checkState?: CheckRollupState | null;
+}) {
   return (
     <span className={styles.commitLine}>
       {author !== null ? (
@@ -187,10 +199,13 @@ function CommitLine({ commit, author, authorName }: { commit: { url: string; hea
       <Link href={commit.url} underline className={styles.commitHeadline}>
         {commit.headline}
       </Link>
-      <Link href={commit.url} underline className={styles.sha}>
-        {commit.repository == null ? '' : `${commit.repository}@`}
-        {commit.abbreviatedOid}
-      </Link>
+      <span className={styles.commitEnd}>
+        <CommitCheckMark state={checkState} />
+        <Link href={commit.url} underline className={styles.sha}>
+          {commit.repository == null ? '' : `${commit.repository}@`}
+          {commit.abbreviatedOid}
+        </Link>
+      </span>
     </span>
   );
 }
@@ -1091,7 +1106,7 @@ function CommitRow({ commit, focusId, condensed }: { commit: ConversationCommit;
         <GitCommitIcon />
       </Timeline.Badge>
       <Timeline.Body>
-        <CommitLine commit={commit} author={commit.author} authorName={commit.authorName} />
+        <CommitLine commit={commit} author={commit.author} authorName={commit.authorName} checkState={commit.checkState} />
       </Timeline.Body>
     </Timeline.Item>
   );

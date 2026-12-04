@@ -6,7 +6,7 @@ import { groupTimeline } from './group-timeline';
 
 function commit(id: string, login: string | null = 'octocat', authorName: string | null = null): Segment {
   const author = login === null ? null : { login, avatarUrl: `https://avatars.githubusercontent.com/${login}` };
-  const item: ConversationCommit = { type: 'commit', id, author, authorName, abbreviatedOid: id, headline: `Commit ${id}`, url: `https://github.com/acme/frontend/commit/${id}`, createdAt: '2026-06-01T13:00:00Z' };
+  const item: ConversationCommit = { type: 'commit', id, author, authorName, abbreviatedOid: id, headline: `Commit ${id}`, url: `https://github.com/acme/frontend/commit/${id}`, createdAt: '2026-06-01T13:00:00Z', checkState: null };
   return { kind: 'shown', item, children: [] };
 }
 

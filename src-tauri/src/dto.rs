@@ -1209,6 +1209,8 @@ pub struct ConversationCommit {
     pub url: String,
     /// The commit's committed date. GitHub does not expose when it was pushed.
     pub created_at: String,
+    /// The combined check result of this commit. `None` when the commit has no checks.
+    pub check_state: Option<CheckRollupState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

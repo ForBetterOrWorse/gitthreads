@@ -209,6 +209,7 @@ function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversati
           messageHeadline: item.headline,
           url: item.htmlUrl,
           committedDate: item.createdAt,
+          statusCheckRollup: item.checkState === undefined ? null : { state: item.checkState },
           author: { name: item.authorName, user: item.author === null ? null : author(item.author) },
         },
       };

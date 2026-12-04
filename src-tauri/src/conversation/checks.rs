@@ -99,7 +99,7 @@ struct RawStatusContext {
     is_required: bool,
 }
 
-fn rollup_state(value: &str) -> CheckRollupState {
+pub(super) fn rollup_state(value: &str) -> CheckRollupState {
     match value {
         "ERROR" => CheckRollupState::Error,
         "EXPECTED" => CheckRollupState::Expected,
