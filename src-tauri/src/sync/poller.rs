@@ -17,6 +17,7 @@ use tokio::time::Instant;
 
 use super::activity_check::{CHECK_VERSION, CheckError, run_checks};
 use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish_reconcile};
+use super::ci_links::run_links;
 use crate::actions::RecentlyDone;
 use crate::alerts::{self, AlertItem, AlertRules};
 use crate::auth::refresh::{Auth, AuthError, fresh_access_token, refresh_after_unauthorized};
@@ -575,7 +576,8 @@ impl Syncer {
                 self.poll(token).await?;
             }
         }
-        self.check_activity(token).await
+        self.check_activity(token).await?;
+        self.link_ci_threads(token).await
     }
 
     /// Drains the activity-check queue until the poll interval after the tick's start is over.
@@ -588,6 +590,28 @@ impl Syncer {
             &self.shared.db,
             &self.stopped,
             &ctx,
+            self.tick_started + self.poll_wait(),
+        )
+        .await;
+        if run.changed {
+            self.changes.mark_changed();
+        }
+        match run.error {
+            None => Ok(()),
+            Some(CheckError::Request(error)) => Err(error.into()),
+            Some(CheckError::Store(_)) => Err(Failure::Other),
+            Some(CheckError::Stopped) => Err(Failure::Stopped),
+        }
+    }
+
+    /// Looks up the pull request of new CI threads, within the same tick budget as the activity
+    /// checks.
+    async fn link_ci_threads(&mut self, token: &SecretString) -> Result<(), Failure> {
+        let run = run_links(
+            &self.shared.github,
+            token,
+            &self.shared.db,
+            &self.stopped,
             self.tick_started + self.poll_wait(),
         )
         .await;

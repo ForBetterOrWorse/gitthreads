@@ -67,8 +67,8 @@ describe('CiRunView', () => {
     ];
     render(<CiRunView ciRun={foundRun(jobs)} />);
 
-    expect(screen.getByRole('heading', { name: 'CI: Some jobs were not successful' })).toBeInTheDocument();
-    const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1);
+    expect(screen.getByRole('heading', { name: 'CI: Some checks were not successful' })).toBeInTheDocument();
+    const rows = within(screen.getByRole('list', { name: 'Checks' })).getAllByRole('listitem');
     expect(within(rows[0]).getByRole('img', { name: 'Succeeded' })).toBeInTheDocument();
     expect(within(rows[0]).getByText('Succeeded in 1 minute and 36 seconds')).toBeInTheDocument();
     expect(within(rows[1]).getByRole('img', { name: 'Failed' })).toBeInTheDocument();
@@ -81,10 +81,10 @@ describe('CiRunView', () => {
 
   it('should show the count of hidden jobs only when the run has more jobs than were fetched', async () => {
     const { rerender } = render(<CiRunView ciRun={foundRun([makeJob()], 141)} />);
-    expect(screen.getByRole('link', { name: '+ 140 more jobs on GitHub' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '+ 140 more checks on GitHub' })).toBeInTheDocument();
 
     rerender(<CiRunView ciRun={foundRun([makeJob()], 1)} />);
-    expect(screen.queryByText(/more jobs? on GitHub/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/more checks? on GitHub/)).not.toBeInTheDocument();
   });
 
   it('should open the run from the primary button and the job page from a job name', async () => {
@@ -100,12 +100,12 @@ describe('CiRunView', () => {
     expect(openLink).toHaveBeenNthCalledWith(2, { url: `${RUN_URL}/job/1` });
   });
 
-  it('should show a run that failed at startup without a job table', () => {
+  it('should show a run that failed at startup without a checks list', () => {
     render(<CiRunView ciRun={{ ...foundRun([]), outcome: 'startupFailure' }} />);
 
     expect(screen.getByRole('heading', { name: 'CI: Workflow run failed at startup' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open on GitHub' })).toBeInTheDocument();
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Checks' })).not.toBeInTheDocument();
   });
 
   it.each(['noMatch', 'ambiguous'] as const)('should say a %s run has no details and open the failed runs on GitHub', async (kind) => {
@@ -115,7 +115,7 @@ describe('CiRunView', () => {
     const ciRun = makeCiRun({ result: { kind } });
     render(<CiRunView ciRun={ciRun} />);
 
-    expect(screen.getByRole('heading', { name: 'CI: Some jobs were not successful' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'CI: Some checks were not successful' })).toBeInTheDocument();
     expect(screen.getByText("Details for this notification aren't available.")).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Open on GitHub' }));
 

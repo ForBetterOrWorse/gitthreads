@@ -1,0 +1,90 @@
+.box {
+  overflow: hidden;
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+}
+
+.ring {
+  flex: none;
+  inline-size: 2rem;
+  block-size: 2rem;
+}
+
+.arc {
+  fill: none;
+  stroke-width: 4;
+}
+
+.ringDanger {
+  stroke: var(--fgColor-danger);
+}
+
+.ringAttention {
+  stroke: var(--fgColor-attention);
+}
+
+.ringMuted {
+  stroke: var(--fgColor-muted);
+}
+
+.ringSuccess {
+  stroke: var(--fgColor-success);
+}
+
+.summary {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.heading {
+  font: var(--text-title-shorthand-small);
+}
+
+.counts {
+  color: var(--fgColor-muted);
+  font: var(--text-body-shorthand-medium);
+}
+
+.body {
+  padding-block: var(--base-size-12);
+  padding-inline: var(--base-size-16);
+  border-block-start: var(--borderWidth-thin) solid var(--borderColor-default);
+  background-color: var(--bgColor-inset);
+}
+
+.group + .group {
+  margin-block-start: var(--base-size-4);
+}
+
+.group > button {
+  margin-inline-start: calc(-1 * var(--base-size-8));
+  color: var(--fgColor-muted);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+/* Primer fills an invisible button while aria-expanded is true; GitHub's group toggles show the fill only on hover. */
+.group > button[aria-expanded='true']:not(:hover) {
+  background-color: transparent;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.more {
+  margin: 0;
+  padding-block: var(--base-size-8);
+  border-block-start: var(--borderWidth-thin) solid var(--borderColor-muted);
+  color: var(--fgColor-muted);
+  font: var(--text-body-shorthand-small);
+}
+
+.message {
+  margin: 0;
+  color: var(--fgColor-muted);
+  font: var(--text-body-shorthand-medium);
+}

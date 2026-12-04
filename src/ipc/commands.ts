@@ -17,6 +17,7 @@ import type { ImportOutcome } from './bindings/ImportOutcome';
 import type { Inbox } from './bindings/Inbox';
 import type { LaunchState } from './bindings/LaunchState';
 import type { LinkTarget } from './bindings/LinkTarget';
+import type { PullRequestChecks } from './bindings/PullRequestChecks';
 import type { SendQueuedResult } from './bindings/SendQueuedResult';
 import type { Session } from './bindings/Session';
 import type { SignInError } from './bindings/SignInError';
@@ -47,6 +48,7 @@ export type CommandTable = {
   send_queued_actions: { args: { timeoutMs: number }; result: SendQueuedResult };
   get_cached_conversation: { args: { threadId: string }; result: Conversation | null };
   fetch_conversation: { args: { threadId: string }; result: Conversation };
+  fetch_pr_checks: { args: { threadId: string }; result: PullRequestChecks };
   delete_branch: { args: { threadId: string }; result: void };
   open_link: { args: { url: string }; result: void };
   open_on_github: { args: { threadId: string; target: LinkTarget }; result: void };
@@ -266,6 +268,11 @@ export function getCachedConversation(threadId: string): Promise<Conversation | 
 /** Asks GitHub only when the cache is older than the thread. Rejects with a `ConversationError`. */
 export function fetchConversation(threadId: string): Promise<Conversation> {
   return call('fetch_conversation', { threadId });
+}
+
+/** Asks GitHub on every call and stores nothing. Rejects with a `ConversationError`. */
+export function fetchPrChecks(threadId: string): Promise<PullRequestChecks> {
+  return call('fetch_pr_checks', { threadId });
 }
 
 /** Deletes a merged pull request's head branch after Rust re-checks it. Rejects with a `DeleteBranchError`. */

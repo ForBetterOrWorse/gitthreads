@@ -214,6 +214,7 @@ pub fn run() {
             commands::inbox::send_queued_actions,
             commands::conversation::get_cached_conversation,
             commands::conversation::fetch_conversation,
+            commands::conversation::fetch_pr_checks,
             commands::conversation::delete_branch,
             commands::links::open_link,
             commands::links::open_on_github,

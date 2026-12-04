@@ -45,7 +45,18 @@ function event(kind: EventKind = merged, overrides: Partial<Pick<ConversationEve
 }
 
 function commit(overrides: Partial<ConversationCommit> = {}): ConversationCommit {
-  return { type: 'commit', id: 'k1', author, authorName: 'Octo Cat', abbreviatedOid: '1a2b3c4', headline: 'Fix the flaky test', url: 'https://github.com/acme/frontend/commit/1a2b3c4', createdAt: '2026-06-01T13:00:00Z', ...overrides };
+  return {
+    type: 'commit',
+    id: 'k1',
+    author,
+    authorName: 'Octo Cat',
+    abbreviatedOid: '1a2b3c4',
+    headline: 'Fix the flaky test',
+    url: 'https://github.com/acme/frontend/commit/1a2b3c4',
+    createdAt: '2026-06-01T13:00:00Z',
+    checkState: null,
+    ...overrides,
+  };
 }
 
 const linkedIssue = { kind: 'issue', number: 7, title: 'Tests flake', repository: null, url: 'https://github.com/acme/frontend/issues/7' } as const;
@@ -123,6 +134,24 @@ describe('ConversationTimeline', () => {
     expect(screen.getByRole('img', { name: 'octocat' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Fix the flaky test' })).toHaveAttribute('href', item.url);
     expect(screen.getByRole('link', { name: '1a2b3c4' })).toHaveAttribute('href', item.url);
+  });
+
+  it.each([
+    ['success', 'All checks have passed'],
+    ['failure', 'Some checks were not successful'],
+    ['error', 'Some checks were not successful'],
+    ['pending', "Some checks haven't completed yet"],
+    ['expected', "Some checks haven't completed yet"],
+  ] as const)('should name the %s check result on a commit row', (checkState, label) => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [commit({ checkState })] })} />);
+
+    expect(screen.getByRole('img', { name: label })).toBeInTheDocument();
+  });
+
+  it('should show no check result on a commit with no checks', () => {
+    render(<ConversationTimeline conversation={makeConversation({ items: [commit({ checkState: null })] })} />);
+
+    expect(screen.queryByRole('img', { name: /checks/ })).not.toBeInTheDocument();
   });
 
   it('should show a default avatar named by the commit author line for an author with no GitHub account', () => {

@@ -6,7 +6,7 @@ export type Block =
   | { kind: 'ol'; items: readonly string[] }
   | { kind: 'tasks'; items: readonly (readonly [done: boolean, text: string])[] }
   | { kind: 'code'; text: string }
-  | { kind: 'quote'; text: string };
+  | { kind: 'quote'; text: string; nested?: string };
 
 export interface RenderedBody {
   body: string;
@@ -42,7 +42,7 @@ function blockMarkdown(block: Block): string {
     case 'code':
       return `\`\`\`\n${block.text}\n\`\`\``;
     case 'quote':
-      return `> ${block.text}`;
+      return block.nested === undefined ? `> ${block.text}` : `> ${block.text}\n>\n> > ${block.nested}`;
   }
 }
 
@@ -61,7 +61,7 @@ function blockHtml(block: Block): string {
     case 'code':
       return `<pre><code>${escapeHtml(block.text)}</code></pre>`;
     case 'quote':
-      return `<blockquote>\n<p>${inlineHtml(block.text)}</p>\n</blockquote>`;
+      return block.nested === undefined ? `<blockquote>\n<p>${inlineHtml(block.text)}</p>\n</blockquote>` : `<blockquote>\n<p>${inlineHtml(block.text)}</p>\n<blockquote>\n<p>${inlineHtml(block.nested)}</p>\n</blockquote>\n</blockquote>`;
   }
 }
 

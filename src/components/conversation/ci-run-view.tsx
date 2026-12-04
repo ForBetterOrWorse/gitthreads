@@ -1,20 +1,17 @@
 import { AlertIcon, CheckCircleFillIcon, MarkGithubIcon, SkipIcon, SquareFillIcon, StopIcon, WorkflowIcon, XCircleFillIcon } from '@primer/octicons-react';
-import { BranchName, Button, Heading, Link, RelativeTime, Stack } from '@primer/react';
+import { BranchName, Button, Heading, RelativeTime, Stack } from '@primer/react';
 import { Blankslate } from '@primer/react/experimental';
 import type { Icon } from '@primer/octicons-react';
-import { useId, type ReactNode } from 'react';
+import { useId } from 'react';
 import type { CiConclusion } from '../../ipc/bindings/CiConclusion';
 import type { CiJob } from '../../ipc/bindings/CiJob';
 import type { CiRun } from '../../ipc/bindings/CiRun';
 import type { CiRunDetails } from '../../ipc/bindings/CiRunDetails';
 import type { CiRunOutcome } from '../../ipc/bindings/CiRunOutcome';
-import { openLink } from '../../ipc/commands';
-import { showOpenFailure } from './open-on-github';
+import { CheckItem } from './check-item';
+import type { Tone } from './check-item';
+import { ExternalLink, openExternal } from './external-link';
 import styles from './ci-run-view.module.css';
-
-type Tone = 'success' | 'danger' | 'muted' | 'attention';
-
-const TONE_CLASS: Record<Tone, string> = { success: styles.success, danger: styles.danger, muted: styles.muted, attention: styles.attention };
 
 function appearance(conclusion: CiConclusion): { Icon: Icon; tone: Tone } {
   switch (conclusion) {
@@ -56,9 +53,9 @@ function outcomeWord(conclusion: CiConclusion): string {
 function runSummary(outcome: CiRunOutcome): string {
   switch (outcome) {
     case 'success':
-      return 'All jobs were successful';
+      return 'All checks were successful';
     case 'failure':
-      return 'Some jobs were not successful';
+      return 'Some checks were not successful';
     case 'startupFailure':
       return 'Workflow run failed at startup';
     case 'cancelled':
@@ -95,50 +92,25 @@ export function formatOutcome(conclusion: CiConclusion, startedAt: string | null
   return duration === null ? word : `${word} in ${duration}`;
 }
 
-function open(url: string) {
-  openLink(url).catch(() => showOpenFailure(url));
-}
-
-/** A real link, so it reads as one, that opens in the system browser instead of navigating the webview. */
-function ExternalLink({ url, className, children }: { url: string; className?: string; children: ReactNode }) {
-  return (
-    <Link
-      href={url}
-      className={className}
-      onClick={(event) => {
-        event.preventDefault();
-        open(url);
-      }}
-    >
-      {children}
-    </Link>
-  );
-}
-
-/** The icon names the outcome for screen readers, since it is the only thing in the Status column. */
-function StatusIcon({ conclusion }: { conclusion: CiConclusion }) {
-  const { Icon, tone } = appearance(conclusion);
-  return <Icon size={24} aria-label={outcomeWord(conclusion)} className={TONE_CLASS[tone]} />;
-}
-
+/** The icon names the outcome for screen readers. The result beside the title says it in words only when there is one, and a job with no conclusion has neither. */
 function JobRow({ workflowName, job }: { workflowName: string; job: CiJob }) {
   return (
-    <tr>
-      <td className={styles.statusCell}>{job.conclusion !== null && <StatusIcon conclusion={job.conclusion} />}</td>
-      <td>
-        <Stack gap="none">
-          <ExternalLink url={job.htmlUrl} className={styles.jobName}>
-            <strong>{workflowName}</strong> / {job.name}
-          </ExternalLink>
-          {job.conclusion !== null && <span>{formatOutcome(job.conclusion, job.startedAt, job.completedAt)}</span>}
-          {job.failedStep !== null && <span className={styles.step}>Failed step: {job.failedStep}</span>}
-        </Stack>
-      </td>
-    </tr>
+    <CheckItem
+      icon={job.conclusion === null ? null : appearance(job.conclusion)}
+      iconLabel={job.conclusion === null ? undefined : outcomeWord(job.conclusion)}
+      title={
+        <>
+          <strong>{workflowName}</strong> / {job.name}
+        </>
+      }
+      url={job.htmlUrl}
+      result={job.conclusion === null ? null : formatOutcome(job.conclusion, job.startedAt, job.completedAt)}
+      detail={job.failedStep === null ? undefined : <span className={styles.step}>Failed step: {job.failedStep}</span>}
+    />
   );
 }
 
-/** Follows GitHub's email for a workflow run: the summary and one button in a centered top section, then a Status and Job table. */
+/** Follows GitHub's email for a workflow run: the summary and one button in a centered top section, then a list of checks, each with its outcome icon. */
 function FoundRun({ ciRun, details }: { ciRun: CiRun; details: CiRunDetails }) {
   const hidden = details.totalJobs - details.jobs.length;
   const headingId = useId();
@@ -160,37 +132,24 @@ function FoundRun({ ciRun, details }: { ciRun: CiRun; details: CiRunDetails }) {
             )}
           </span>
         </Stack>
-        <Button variant="primary" size="small" leadingVisual={MarkGithubIcon} onClick={() => open(details.htmlUrl)}>
+        <Button variant="primary" size="small" leadingVisual={MarkGithubIcon} onClick={() => openExternal(details.htmlUrl)}>
           Open on GitHub
         </Button>
       </Stack>
       {/* A run that failed at startup never started a job. */}
       {details.totalJobs > 0 && (
-        <table className={styles.jobs}>
-          <thead>
-            <tr>
-              <th scope="col" className={styles.statusCell}>
-                Status
-              </th>
-              <th scope="col">Job</th>
-            </tr>
-          </thead>
-          <tbody>
-            {details.jobs.map((job, index) => (
-              <JobRow key={index} workflowName={ciRun.workflowName} job={job} />
-            ))}
-            {hidden > 0 && (
-              <tr>
-                <td />
-                <td>
-                  <ExternalLink url={details.htmlUrl}>
-                    + {hidden} more {hidden === 1 ? 'job' : 'jobs'} on GitHub
-                  </ExternalLink>
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+        <ul className={styles.list} aria-label="Checks">
+          {details.jobs.map((job, index) => (
+            <JobRow key={index} workflowName={ciRun.workflowName} job={job} />
+          ))}
+          {hidden > 0 && (
+            <li className={styles.more}>
+              <ExternalLink url={details.htmlUrl}>
+                + {hidden} more {hidden === 1 ? 'check' : 'checks'} on GitHub
+              </ExternalLink>
+            </li>
+          )}
+        </ul>
       )}
     </section>
   );
@@ -227,7 +186,7 @@ export function CiRunView({ ciRun }: CiRunViewProps) {
         </Blankslate.Heading>
         <Blankslate.Description>Details for this notification aren&apos;t available.</Blankslate.Description>
         {/* PrimaryAction passes its props to Primer's Button, but its types leave out leadingVisual. */}
-        <Blankslate.PrimaryAction {...({ leadingVisual: MarkGithubIcon } as object)} onClick={() => open(ciRun.runsUrl)}>
+        <Blankslate.PrimaryAction {...({ leadingVisual: MarkGithubIcon } as object)} onClick={() => openExternal(ciRun.runsUrl)}>
           Open on GitHub
         </Blankslate.PrimaryAction>
       </Blankslate>

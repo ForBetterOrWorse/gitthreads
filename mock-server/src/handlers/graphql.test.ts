@@ -10,6 +10,7 @@ const ENDPOINT = `${BASE_URL}/graphql`;
 const queries: Record<string, string> = {
   IssueConversation: 'query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { issue(number: $number) { title } } }',
   PullRequestConversation: 'query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { title } } }',
+  PullRequestChecks: 'query PullRequestChecks($owner: String!, $name: String!, $number: Int!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { statusCheckRollup { state } } } }',
   DiscussionConversation: 'query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { discussion(number: $number) { title } } }',
   CommitConversation: 'query CommitConversation($owner: String!, $name: String!, $oid: GitObjectID!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { object(oid: $oid) { oid } } }',
   FindDiscussion: 'query FindDiscussion($query: String!) { rateLimit { cost remaining } search(type: DISCUSSION, first: 5, query: $query) { nodes { ... on Discussion { number } } } }',
@@ -184,6 +185,69 @@ describe('FindDiscussion', () => {
     const { body } = await run(state, 'FindDiscussion', { query: `repo:${thread.notification.repository.full_name} in:title "zzz no such title"` });
 
     expect(body.data?.search.nodes).toEqual([]);
+  });
+});
+
+describe('PullRequestChecks', () => {
+  type Rollup = {
+    state: string;
+    contexts: {
+      totalCount: number;
+      nodes: {
+        __typename: string;
+        name?: string;
+        context?: string;
+        status?: string;
+        conclusion?: string | null;
+        completedAt?: string | null;
+        isRequired: boolean;
+        checkSuite?: { workflowRun: { event: string; workflow: { name: string } } | null; app: { name: string } };
+      }[];
+    };
+  } | null;
+
+  async function rollupOf(state: MockState, predicate: (checks: NonNullable<MockConversation & { kind: 'pullRequest' }>['checks']) => boolean) {
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest', (pr) => predicate(pr.checks));
+    const { body } = await run(state, 'PullRequestChecks', { owner, name, number: conversation.number });
+    return (body.data?.repository.pullRequest as { statusCheckRollup: Rollup }).statusCheckRollup;
+  }
+
+  it('should return a failing pull request with one check of every state GitHub shows', async () => {
+    const rollup = await rollupOf(createState(), (checks) => checks?.state === 'FAILURE');
+
+    const nodes = rollup?.contexts.nodes ?? [];
+    const runs = nodes.filter((node) => node.__typename === 'CheckRun');
+    expect(rollup?.state).toBe('FAILURE');
+    expect(rollup?.contexts.totalCount).toBe(nodes.length);
+    expect(runs.find((node) => node.conclusion === 'FAILURE')?.isRequired).toBe(true);
+    expect(runs.find((node) => node.conclusion === 'CANCELLED')?.isRequired).toBe(true);
+    expect(runs.some((node) => node.conclusion === 'SUCCESS')).toBe(true);
+    expect(runs.some((node) => node.conclusion === 'SKIPPED')).toBe(true);
+    expect(runs.find((node) => node.status === 'IN_PROGRESS')).toMatchObject({ conclusion: null, completedAt: null });
+    expect(runs.find((node) => node.checkSuite?.workflowRun === null)?.checkSuite?.app.name).toBe('Vercel');
+    expect(runs.find((node) => node.name === 'test-rust (macos-latest)')?.checkSuite?.workflowRun).toEqual({ event: 'pull_request', workflow: { name: 'CI' } });
+    expect(nodes.filter((node) => node.__typename === 'StatusContext')).toHaveLength(1);
+  });
+
+  it('should return a passing pull request with successful checks only', async () => {
+    const rollup = await rollupOf(createState(), (checks) => checks?.state === 'SUCCESS');
+
+    expect(rollup?.state).toBe('SUCCESS');
+    expect(rollup?.contexts.nodes.every((node) => node.conclusion === 'SUCCESS')).toBe(true);
+  });
+
+  it('should return a null rollup for the pull request without checks', async () => {
+    const rollup = await rollupOf(createState(), (checks) => checks === null);
+
+    expect(rollup).toBeNull();
+  });
+
+  it('should seed exactly one failing pull request', () => {
+    const inbox = createState().accounts.mainuser.inbox;
+
+    const failing = inbox.threads.filter((thread) => thread.conversation.kind === 'pullRequest' && thread.conversation.checks?.state === 'FAILURE');
+
+    expect(failing).toHaveLength(1);
   });
 });
 
@@ -685,12 +749,7 @@ describe('conversation events', () => {
     const threads = state.accounts.mainuser.inbox.threads;
     const pullRequests = threads.filter((t) => t.conversation.kind === 'pullRequest');
     const issues = threads.filter((t) => t.conversation.kind === 'issue');
-    const conversation = (
-      await Promise.all([
-        ...pullRequests.map((thread) => conversationNodes(state, 'PullRequestConversation', thread)),
-        ...issues.map((thread) => conversationNodes(state, 'IssueConversation', thread)),
-      ])
-    ).flat();
+    const conversation = (await Promise.all([...pullRequests.map((thread) => conversationNodes(state, 'PullRequestConversation', thread)), ...issues.map((thread) => conversationNodes(state, 'IssueConversation', thread))])).flat();
     const activity = await Promise.all(
       [...pullRequests, ...issues].map(async ({ notification, conversation: thread }) => {
         const { owner, name } = split(notification.repository.full_name);

@@ -48,6 +48,7 @@ import type { CloseReason } from '../../ipc/bindings/CloseReason';
 import type { Closer } from '../../ipc/bindings/Closer';
 import type { BlockDuration } from '../../ipc/bindings/BlockDuration';
 import type { Conversation } from '../../ipc/bindings/Conversation';
+import type { CheckRollupState } from '../../ipc/bindings/CheckRollupState';
 import type { ConversationCommit } from '../../ipc/bindings/ConversationCommit';
 import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
 import type { ConversationEvent } from '../../ipc/bindings/ConversationEvent';
@@ -63,6 +64,7 @@ import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
 import { openLink } from '../../ipc/commands';
 import { collapseToEvents, expandRuns, isEntry, type Segment, showAll } from './collapse-to-events';
+import { CommitCheckMark } from './commit-check-mark';
 import { groupTimeline, type LabelSegment } from './group-timeline';
 import { markMentions } from './mark-mentions';
 import { MinimizedComment } from './minimized-comment';
@@ -174,7 +176,17 @@ function EventBadge({ kind, event }: { kind: ConversationKind; event: Conversati
 }
 
 /** One commit pushed to a pull request: its author (the account's avatar, else GitHub's default avatar named by the commit's author line), its headline, and its short hash, the last two linking to the commit. */
-function CommitLine({ commit, author, authorName }: { commit: { url: string; headline: string; abbreviatedOid: string; repository?: string | null }; author: ConversationAuthor | null; authorName: string | null }) {
+function CommitLine({
+  commit,
+  author,
+  authorName,
+  checkState = null,
+}: {
+  commit: { url: string; headline: string; abbreviatedOid: string; repository?: string | null };
+  author: ConversationAuthor | null;
+  authorName: string | null;
+  checkState?: CheckRollupState | null;
+}) {
   return (
     <span className={styles.commitLine}>
       {author !== null ? (
@@ -187,10 +199,13 @@ function CommitLine({ commit, author, authorName }: { commit: { url: string; hea
       <Link href={commit.url} underline className={styles.commitHeadline}>
         {commit.headline}
       </Link>
-      <Link href={commit.url} underline className={styles.sha}>
-        {commit.repository == null ? '' : `${commit.repository}@`}
-        {commit.abbreviatedOid}
-      </Link>
+      <span className={styles.commitEnd}>
+        <CommitCheckMark state={checkState} />
+        <Link href={commit.url} underline className={styles.sha}>
+          {commit.repository == null ? '' : `${commit.repository}@`}
+          {commit.abbreviatedOid}
+        </Link>
+      </span>
     </span>
   );
 }
@@ -693,7 +708,7 @@ const PREVIOUS_REVIEW_STATES: Record<string, string> = {
 const NEW_DIVIDER_TEXT = 'New since you last read';
 
 /** Returns the id of the first item, in reading order, created after `newSince`. Replies and review comments count. */
-function firstNewItemId(items: ConversationItem[], newSince: string | null): string | null {
+export function firstNewItemId(items: ConversationItem[], newSince: string | null): string | null {
   if (newSince === null) {
     return null;
   }
@@ -710,10 +725,10 @@ function firstNewItemId(items: ConversationItem[], newSince: string | null): str
   return null;
 }
 
-function NewDivider() {
+export function NewDivider({ label = NEW_DIVIDER_TEXT }: { label?: string }) {
   return (
-    <div role="separator" aria-label={NEW_DIVIDER_TEXT} className={styles.newDivider}>
-      {NEW_DIVIDER_TEXT}
+    <div role="separator" aria-label={label} className={styles.newDivider}>
+      {label}
     </div>
   );
 }
@@ -1091,7 +1106,7 @@ function CommitRow({ commit, focusId, condensed }: { commit: ConversationCommit;
         <GitCommitIcon />
       </Timeline.Badge>
       <Timeline.Body>
-        <CommitLine commit={commit} author={commit.author} authorName={commit.authorName} />
+        <CommitLine commit={commit} author={commit.author} authorName={commit.authorName} checkState={commit.checkState} />
       </Timeline.Body>
     </Timeline.Item>
   );
@@ -1106,11 +1121,13 @@ type ConversationTimelineProps = {
    * `expanded` names the runs that show by their first item id, and `onExpand` asks to show one.
    */
   collapse?: { events: AttentionEventRef[]; expanded: Set<string>; onExpand: (firstId: string) => void };
+  /** Ends the timeline with a dividing line, for content that follows it. The last item's rail then runs down to the line. */
+  endBreak?: boolean;
 };
 
 const NONE_EXPANDED = new Set<string>();
 
-export function ConversationTimeline({ conversation, newSince = null, collapse }: ConversationTimelineProps) {
+export function ConversationTimeline({ conversation, newSince = null, collapse, endBreak = false }: ConversationTimelineProps) {
   const [focusId, setFocusId] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const events = collapse?.events;
@@ -1232,6 +1249,7 @@ export function ConversationTimeline({ conversation, newSince = null, collapse }
             </Fragment>
           );
         })}
+        {endBreak && segments.length > 0 && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
       </Timeline>
     </div>
   );

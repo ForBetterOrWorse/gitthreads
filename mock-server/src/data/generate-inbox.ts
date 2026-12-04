@@ -120,6 +120,8 @@ export interface MockCommit {
   author: MockAuthor | null;
   authorName: string;
   createdAt: string;
+  /** The commit's `statusCheckRollup.state`. Unset for a commit with no checks. */
+  checkState?: MockStatusContext['state'];
 }
 
 export interface MockForcePush {
@@ -473,6 +475,40 @@ export interface MockIssueConversation {
   timeline: MockTimelineItem[];
 }
 
+export interface MockCheckRun {
+  __typename: 'CheckRun';
+  name: string;
+  /** A GraphQL `CheckStatusState` value. */
+  status: 'COMPLETED' | 'IN_PROGRESS' | 'PENDING' | 'QUEUED' | 'REQUESTED' | 'WAITING';
+  /** A GraphQL `CheckConclusionState` value, or `null` until the check completes. */
+  conclusion: 'ACTION_REQUIRED' | 'CANCELLED' | 'FAILURE' | 'NEUTRAL' | 'SKIPPED' | 'STALE' | 'STARTUP_FAILURE' | 'SUCCESS' | 'TIMED_OUT' | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  detailsUrl: string | null;
+  isRequired: boolean;
+  /** The workflow run behind a GitHub Actions check, or `null` for a third-party app. */
+  workflow: { name: string; event: string } | null;
+  appName: string;
+}
+
+export interface MockStatusContext {
+  __typename: 'StatusContext';
+  context: string;
+  /** A GraphQL `StatusState` value. */
+  state: 'ERROR' | 'EXPECTED' | 'FAILURE' | 'PENDING' | 'SUCCESS';
+  description: string | null;
+  targetUrl: string | null;
+  createdAt: string;
+  isRequired: boolean;
+}
+
+/** The status check rollup of a pull request's head commit. A pull request without one has `checks` of `null` or unset. */
+export interface MockPullRequestChecks {
+  /** A GraphQL `StatusState` value. */
+  state: MockStatusContext['state'];
+  contexts: (MockCheckRun | MockStatusContext)[];
+}
+
 export interface MockPullRequestConversation {
   kind: 'pullRequest';
   title: string;
@@ -490,6 +526,7 @@ export interface MockPullRequestConversation {
   headRef: MockHeadRef | null;
   headRepository: { nameWithOwner: string; defaultBranchRef: { name: string } };
   timeline: MockTimelineItem[];
+  checks?: MockPullRequestChecks | null;
 }
 
 export interface MockDiscussionConversation {
@@ -554,6 +591,10 @@ export type MockWorkflowRun = Pick<
   id: number;
   head_commit: { id: string; message: string };
   repository: Pick<Repository, 'id' | 'name' | 'full_name' | 'html_url'>;
+  /** The open pull requests GitHub ties to the run. Empty for a run from a fork. */
+  pull_requests: { number: number; head: { ref: string }; base: { repo: { url: string } } }[];
+  /** The repository the head branch lives in. */
+  head_repository: { full_name: string; owner: { login: string } };
 };
 
 /** The fields of GitHub's workflow job that the app reads, under GitHub's names. */
@@ -1264,7 +1305,7 @@ function buildTimeline(ctx: Context, plan: ThreadPlan, updatedMs: number, allowR
   const bodies = fillBodies(ctx, plan, count, mentionAt);
   const rendered = bodies.map(paragraph);
   if (plan.quoteReply) {
-    const exchange = quoteExchange(r);
+    const exchange = quoteExchange();
     kinds[count - 2] = 'comment';
     rendered[count - 2] = exchange.quoted;
     rendered[count - 1] = exchange.reply;
@@ -1812,7 +1853,29 @@ function addPullRequestActivity(r: Random, ctx: Context, threads: MockThread[]) 
     if (last !== undefined) {
       conversation.timeline.push(last);
     }
+    markCommitChecks(conversation.number, conversation.timeline);
   }
+}
+
+/**
+ * Gives a pull request's commits a mix of check results, chosen by the pull request number so no random draw moves.
+ * Number 0 mod 3: the earlier commits fail and the last passes. 1 mod 3: all pass, but a pending last commit when there are several. 2 mod 3: the first commit has no checks and the rest pass.
+ */
+function markCommitChecks(number: number, timeline: MockTimelineItem[]) {
+  const commits = timeline.filter((item) => item.type === 'commit');
+  commits.forEach((item, index) => {
+    const isLast = index === commits.length - 1;
+    switch (number % 3) {
+      case 0:
+        item.checkState = isLast ? 'SUCCESS' : 'FAILURE';
+        break;
+      case 1:
+        item.checkState = isLast && commits.length > 1 ? 'PENDING' : 'SUCCESS';
+        break;
+      default:
+        item.checkState = index === 0 ? undefined : 'SUCCESS';
+    }
+  });
 }
 
 /** Offsets the seed of the stream `addConversationEvents` draws from, so it never repeats another stream. */
@@ -2492,6 +2555,83 @@ function addLabelBursts(r: Random, threads: MockThread[]) {
   }
 }
 
+/** Offsets the seed of the stream `addPullRequestChecks` draws from. */
+const PULL_REQUEST_CHECKS_SEED_OFFSET = 190_457_311;
+
+const WORKFLOW_RUN_ID_BASE = 32_000_000_000;
+
+/**
+ * Gives the pull requests their head commit's checks, as GitHub's checks list shows them. One open pull request, in the
+ * repository of the seeded CI notification when it has one, fails with a mix of every state: a failing and a cancelled
+ * required check, successful and skipped ones, a running one, a third-party app, and a commit status. One pull request has no
+ * checks at all. One unread open pull request is read after its last timeline item, so its checks are the only thing new. The rest pass. It draws from its own random stream, so every other part of the inbox stays the same for a seed.
+ */
+function addPullRequestChecks(r: Random, ctx: Context, threads: MockThread[]) {
+  const pullRequests = threads.flatMap((thread) => (thread.conversation.kind === 'pullRequest' ? [{ thread, conversation: thread.conversation }] : []));
+  const open = pullRequests.filter(({ conversation }) => conversation.state === 'OPEN');
+  const ciRepo = ctx.ciThreads.find((ci) => ci.seeded && !ci.form && ci.outcome === 'one')?.repo.full_name;
+  const failing = open.find(({ thread }) => thread.notification.repository.full_name === ciRepo) ?? open[0];
+  const unchecked = pullRequests.find((pullRequest) => pullRequest !== failing && pullRequest.conversation.state === 'CLOSED') ?? pullRequests.find((pullRequest) => pullRequest !== failing);
+  let jobId = 0;
+  for (const pullRequest of pullRequests) {
+    if (pullRequest === unchecked) {
+      pullRequest.conversation.checks = null;
+      continue;
+    }
+    const { conversation, thread } = pullRequest;
+    const repoUrl = thread.notification.repository.html_url;
+    const last = conversation.timeline.at(-1);
+    const startMs = Date.parse(last?.createdAt ?? conversation.createdAt) + MINUTE_MS;
+    const runId = WORKFLOW_RUN_ID_BASE + conversation.number;
+    const run = (name: string, conclusion: MockCheckRun['conclusion'], offsetMinutes: number, overrides: Partial<MockCheckRun> = {}): MockCheckRun => {
+      jobId += 1;
+      const started = toIso(startMs + offsetMinutes * MINUTE_MS);
+      const running = conclusion === null;
+      return {
+        __typename: 'CheckRun',
+        name,
+        status: running ? 'IN_PROGRESS' : 'COMPLETED',
+        conclusion,
+        startedAt: started,
+        completedAt: running ? null : toIso(Date.parse(started) + (conclusion === 'SKIPPED' ? 0 : r.int(1, 6) * MINUTE_MS)),
+        detailsUrl: `${repoUrl}/actions/runs/${runId}/job/${33_000_000_000 + jobId}`,
+        isRequired: false,
+        workflow: { name: 'CI', event: 'pull_request' },
+        appName: 'GitHub Actions',
+        ...overrides,
+      };
+    };
+    if (pullRequest === failing) {
+      conversation.checks = {
+        state: 'FAILURE',
+        contexts: [
+          run('test-rust (macos-latest)', 'FAILURE', 0, { isRequired: true }),
+          run('test-rust (windows-latest)', 'CANCELLED', 0, { isRequired: true }),
+          run('test-rust (ubuntu-22.04)', 'SUCCESS', 0, { isRequired: true }),
+          run('test-webview', 'SUCCESS', 0, { isRequired: true }),
+          run('lint', 'SUCCESS', 0),
+          run('typecheck', 'SUCCESS', 0),
+          run('build-docs', 'SKIPPED', 1),
+          run('e2e', null, 2),
+          run('Vercel: preview', 'SUCCESS', 0, { workflow: null, appName: 'Vercel', detailsUrl: 'https://vercel.com/mock/preview' }),
+          { __typename: 'StatusContext', context: 'ci/external-lint', state: 'SUCCESS', description: 'Lint passed', targetUrl: 'https://ci.example.com/builds/42', createdAt: toIso(startMs), isRequired: false },
+        ],
+      };
+      continue;
+    }
+    const names = ['lint', 'test-webview', 'test-rust (ubuntu-22.04)'];
+    conversation.checks = { state: 'SUCCESS', contexts: names.slice(0, r.int(1, names.length)).map((name) => run(name, 'SUCCESS', 0)) };
+  }
+  const checkedOnly = pullRequests.find((pullRequest) => pullRequest !== failing && pullRequest !== unchecked && pullRequest.thread.notification.unread && pullRequest.conversation.state === 'OPEN');
+  if (checkedOnly) {
+    // Read after the last timeline item and before its checks start, so the checks are the only thing new.
+    const { notification } = checkedOnly.thread;
+    const lastMs = Date.parse(checkedOnly.conversation.timeline.at(-1)?.createdAt ?? checkedOnly.conversation.createdAt);
+    notification.last_read_at = toIso(lastMs + MINUTE_MS / 2);
+    notification.updated_at = toIso(Math.max(Date.parse(notification.updated_at), lastMs + 2 * MINUTE_MS));
+  }
+}
+
 /** Offsets the seed of the stream `buildWorkflowRuns` draws from, so it never repeats another stream. */
 const WORKFLOW_RUN_SEED_OFFSET = 463_812_907;
 
@@ -2603,6 +2743,8 @@ function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { wo
       actor: user,
       triggering_actor: user,
       repository: { id: repo.id, name: repo.name, full_name: repo.full_name, html_url: repo.html_url },
+      pull_requests: [],
+      head_repository: { full_name: repo.full_name, owner: { login: repo.full_name.split('/')[0] } },
     };
     workflowRuns.push(run);
     workflowJobs.push(...buildJobs(r, run, nextJobId));
@@ -2632,6 +2774,43 @@ function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { wo
   return { workflowRuns, workflowJobs };
 }
 
+/**
+ * Gives the seeded CI threads a pull request to fold into. The failing-checks pull request takes the head branch of the
+ * seeded `one` CI thread, and an open pull request in the re-run CI thread's repository becomes a fork's pull request on that
+ * thread's branch. Every run on a pull request's head branch then lists it, as GitHub does, except a fork's runs, which list
+ * none. The `none` and `many` CI threads' branches have no pull request.
+ */
+function linkRunsToPullRequests(ctx: Context, threads: MockThread[], workflowRuns: MockWorkflowRun[]) {
+  const openPullRequests = threads.flatMap((thread) => (thread.conversation.kind === 'pullRequest' && thread.conversation.state === 'OPEN' ? [{ repo: thread.notification.repository, conversation: thread.conversation }] : []));
+  const sameBranchCi = ctx.ciThreads.find((ci) => ci.seeded && !ci.form && ci.outcome === 'one');
+  const failing = openPullRequests.find(({ repo, conversation }) => repo.full_name === sameBranchCi?.repo.full_name && conversation.checks?.state === 'FAILURE');
+  if (sameBranchCi && failing) {
+    failing.conversation.headRefName = sameBranchCi.branch;
+    if (failing.conversation.headRef) {
+      failing.conversation.headRef.name = sameBranchCi.branch;
+    }
+  }
+  const forkCi = ctx.ciThreads.find((ci) => ci.form && ci.attempt === 2);
+  const forkPullRequest = openPullRequests.find(({ repo, conversation }) => repo.full_name === forkCi?.repo.full_name && conversation !== failing?.conversation);
+  if (forkCi && forkPullRequest) {
+    forkPullRequest.conversation.headRefName = forkCi.branch;
+    forkPullRequest.conversation.headRepository.nameWithOwner = `octofork/${forkCi.repo.name}`;
+  }
+  for (const { repo, conversation } of openPullRequests) {
+    for (const run of workflowRuns) {
+      if (run.repository.full_name !== repo.full_name || run.head_branch !== conversation.headRefName) {
+        continue;
+      }
+      if (conversation.headRepository.nameWithOwner === repo.full_name) {
+        run.pull_requests.push({ number: conversation.number, head: { ref: conversation.headRefName }, base: { repo: { url: apiUrl(repo) } } });
+      } else {
+        const [owner] = conversation.headRepository.nameWithOwner.split('/');
+        run.head_repository = { full_name: conversation.headRepository.nameWithOwner, owner: { login: owner } };
+      }
+    }
+  }
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -2651,8 +2830,10 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   addBlockingAndHousekeepingEvents(createRandom(seed + BLOCKING_SEED_OFFSET), threads);
   addDeploymentAndPinEvents(createRandom(seed + DEPLOYMENT_SEED_OFFSET), threads);
   addLabelBursts(createRandom(seed + LABEL_BURST_SEED_OFFSET), threads);
+  addPullRequestChecks(createRandom(seed + PULL_REQUEST_CHECKS_SEED_OFFSET), ctx, threads);
 
   const { workflowRuns, workflowJobs } = buildWorkflowRuns(createRandom(seed + WORKFLOW_RUN_SEED_OFFSET), ctx, threads);
+  linkRunsToPullRequests(ctx, threads, workflowRuns);
 
   return {
     user: buildUser(login, userId),

@@ -1,8 +1,8 @@
 use tauri::{AppHandle, Manager};
 
-use crate::conversation::delete_branch;
 use crate::conversation::fetch::{self, FetchEnv};
-use crate::dto::{Conversation, ConversationError, DeleteBranchError};
+use crate::conversation::{checks, delete_branch};
+use crate::dto::{Conversation, ConversationError, DeleteBranchError, PullRequestChecks};
 use crate::error::AppError;
 use crate::state::AppState;
 
@@ -28,6 +28,21 @@ pub async fn fetch_conversation(
         db: &state.db,
     };
     fetch::fetch_conversation(&env, &thread_id).await
+}
+
+/// A pull request's current checks, always from GitHub and never stored.
+#[tauri::command]
+pub async fn fetch_pr_checks(
+    app: AppHandle,
+    thread_id: String,
+) -> Result<PullRequestChecks, ConversationError> {
+    let state = app.state::<AppState>();
+    let env = FetchEnv {
+        github: &state.github,
+        auth: &state.auth,
+        db: &state.db,
+    };
+    checks::fetch_pr_checks(&env, &thread_id).await
 }
 
 /// Deletes a merged pull request's head branch after re-checking it against GitHub.

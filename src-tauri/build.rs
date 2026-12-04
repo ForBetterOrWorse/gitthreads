@@ -22,6 +22,7 @@ const APP_COMMANDS: &[&str] = &[
     "send_queued_actions",
     "get_cached_conversation",
     "fetch_conversation",
+    "fetch_pr_checks",
     "delete_branch",
     "open_link",
     "open_on_github",

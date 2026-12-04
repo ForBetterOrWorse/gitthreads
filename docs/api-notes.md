@@ -117,7 +117,7 @@ From one page of 50:
 Captured from a test repository (observed 2026-12-04):
 
 - `subject.type` is `"CheckSuite"` and the reason is `ci_activity`. `subject.url` and `subject.latest_comment_url` are `null`. No field carries a run id, and the thread id is the notification id.
-- The title reads `<workflow name> workflow run[, Attempt #<n>] <outcome> for <branch> branch`. The captured title is `Notification test workflow run failed for test/ci-notification branch`. GitHub does not document titles. Public code that parses real titles (checked 2026-12-04) shows the rest: `, Attempt #<n>` on a re-run, and the outcomes `succeeded`, `failed`, `failed at startup`, `cancelled`, and `skipped`. `failed at startup` is the run conclusion `startup_failure`, not `failure`.
+- The title reads `<workflow name> workflow run[, Attempt #<n>] <outcome> for <branch> branch`. The captured title is `Example CI workflow run failed for feature/example branch`. GitHub does not document titles. Public code that parses real titles (checked 2026-12-04) shows the rest: `, Attempt #<n>` on a re-run, and the outcomes `succeeded`, `failed`, `failed at startup`, `cancelled`, and `skipped`. `failed at startup` is the run conclusion `startup_failure`, not `failure`.
 - GitHub's docs don't list the `is:` filters of the Actions run search. It takes a run conclusion: `is:success`, `is:failure`, `is:startup_failure`, `is:cancelled`, and `is:skipped` each list only runs with that conclusion (checked 2026-12-04 on a public repo).
 - GitHub opens one thread per failed run, so two failed runs of the same workflow on a branch give two threads with identical titles.
 - The notification arrives about 22 seconds after the run's `updated_at`. The run matching allows 2 minutes (`docs/adr/2026-12-04-ci-run-matching.md`).
@@ -127,6 +127,17 @@ Who is notified, from [Notifications for workflow runs](https://docs.github.com/
 
 - A user is notified about workflow runs they triggered, which the run's `triggering_actor` records. The run matching requires it to be the signed-in user.
 - A scheduled workflow notifies the user who created it, or the user who last changed its cron syntax, or the user who re-enabled it. That user need not be the run's `triggering_actor`, so such a notification shows the fallback.
+
+#### Linking a run to its pull request
+
+Observed 2026-12-05 on test repositories, from `GET /repos/{owner}/{repo}/actions/runs?branch=<branch>&status=completed&per_page=30` and the pull request search below:
+
+- `workflow_runs[].pull_requests` is an array of `{ id, number, url, head { ref, sha, repo }, base { ref, sha, repo } }`. A `pull_request` run on a same-repo pull request lists that pull request: `head.ref` is the branch, and `base.repo.url` is `https://api.github.com/repos/{owner}/{repo}`.
+- GitHub fills the array from the pull requests that are open when the runs are requested. After a pull request merged, every `pull_request` run on its branch listed an empty array. A pull request closed without a merge was not tested.
+- Runs from a fork list nothing. Both `pull_request` and `pull_request_target` runs on an open fork pull request have `pull_requests: []`, while `head_repository.full_name` names the fork and `head_repository.owner.login` names the fork's owner. GitHub's issue tracker reports the same gap ([github/docs#22501](https://github.com/github/docs/issues/22501)).
+- Seven `push` runs and one `dynamic` run on the default branch list nothing.
+- `GET /repos/{owner}/{repo}/pulls?head={fork_owner}:{branch}&state=open` returned exactly the one open pull request from that fork branch, with `head.repo.full_name` set to the fork. It costs one request.
+- Not tested: whether a `push` run on a branch with an open pull request lists it, and whether a run that started before the pull request opened lists it afterward. The merged result above suggests the array is computed when the runs are requested. A CI thread whose runs list no pull request has no link and keeps its own row.
 
 ## 4. Release notes over REST
 
@@ -138,16 +149,16 @@ Who is notified, from [Notifications for workflow runs](https://docs.github.com/
 
 ## 5. GraphQL conversations
 
-Probed on a public repository (`cli/cli`). Each query cost `1` point (`rateLimit { cost }`).
+Probed on a public repository. Each query cost `1` point (`rateLimit { cost }`).
 
-- By GitHub's documented formula, `PullRequestConversation` costs 1 point: 61 requests (the timeline page of 30, and 30 each for `onBehalfOf(first: 10)` and `comments(first: 50)`) divided by 100 and rounded, with at most 1,830 nodes. `IssueConversation` costs 1 point with 100 nodes (checked 2026-12-04, [rate limits and query limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api)).
+- By GitHub's documented formula, `PullRequestConversation` costs 1 point: 61 requests (the timeline page of 30, and 30 each for `onBehalfOf(first: 10)` and `comments(first: 50)`) divided by 100 and rounded, with at most 1,830 nodes. The `commit { statusCheckRollup { state } }` on each `PullRequestCommit` node adds one single-object field per commit node (up to 30 per page), not a connection, so it adds no requests and the estimate stays 61 requests and 1 point. `IssueConversation` costs 1 point with 100 nodes (checked 2026-12-04, [rate limits and query limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api)).
 - GitHub ends a request that takes more than 10 seconds to process and returns `502` or `504`. A timeout also takes extra points from the primary rate limit for the next hour (checked 2026-12-04, same page). A heavy GraphQL query can instead come back with an untyped error, "Something went wrong while executing your query. This may be the result of a timeout", and GitHub staff advise smaller pages for it (reported in [community discussion #24631](https://github.com/orgs/community/discussions/24631), checked 2026-12-04). Page sizes stay small for that reason: `PullRequestConversation` and `DiscussionConversation` read 30 parents per page, because each parent nests up to 50 review comments or replies, all with `bodyHTML`.
 - `IssueConversation`: `bodyHTML` present and non-empty. On an issue with no comments or state events, `timelineItems.nodes` is `[]` and `pageInfo.endCursor` is `null`.
 - `PullRequestConversation` on a merged PR: `bodyHTML` present. Timeline `__typename` values seen: `IssueComment`, `PullRequestReview`, `MergedEvent`, `ClosedEvent`. A review with no inline comments has `comments.nodes: []`.
 - **`headRef` is `null` when the head branch is already deleted**, while `headRefName` and `headRefOid` stay set. Delete-branch logic treats `headRef: null` as "branch gone".
 - `headRepository { nameWithOwner defaultBranchRef { name } }` was present.
 - Timeline item shapes, from GitHub's public schema, `schema.docs.graphql`:
-  - `PullRequestCommit.commit { abbreviatedOid messageHeadline url committedDate author { name user { login avatarUrl } } }`. `author.user` is `null` when the commit email matches no account. GitHub exposes no push time for a commit (`pushedDate` is deprecated), so `committedDate` is the only time, and a commit made before an approval but pushed after it sorts by GitHub's timeline order, not by that date.
+  - `PullRequestCommit.commit { abbreviatedOid messageHeadline url committedDate statusCheckRollup { state } author { name user { login avatarUrl } } }`. `statusCheckRollup` is `null` for a commit with no checks, and the app shows no mark for it. `author.user` is `null` when the commit email matches no account. GitHub exposes no push time for a commit (`pushedDate` is deprecated), so `committedDate` is the only time, and a commit made before an approval but pushed after it sorts by GitHub's timeline order, not by that date.
   - `HeadRefForcePushedEvent { ref { name } beforeCommit { abbreviatedOid } afterCommit { abbreviatedOid } }`. Each of the three may be `null`.
   - `ConnectedEvent` and `DisconnectedEvent { isCrossRepository source subject }`. `source` and `subject` are each an `Issue` or `PullRequest`, and either one can be the conversation itself, so the app compares their `id` with the conversation's `id`.
   - `CrossReferencedEvent { isCrossRepository willCloseTarget source }`. `source` is an `Issue` or `PullRequest` (`ReferencedSubject`), requested with `__typename` and a fragment per member. A row whose `source` is neither is dropped. This applies to issues and pull requests.
@@ -325,6 +336,21 @@ These details are in the schema, and the app leaves them out:
 
 - Whether a review thread is resolved. A pull request conversation reads no `reviewThreads`, so an inline comment never shows a resolved mark. Reading `PullRequest.reviewThreads(first: 100) { nodes { isResolved comments(first: 1) { nodes { id } } } }` raises each pull request conversation page from 2 to 3 points. GitHub's formula adds the requests each connection needs, divides by 100, and rounds (checked 2026-12-03, [rate limits and query limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api)). The selection would also repeat on every timeline page, and a pull request with more than 100 threads would need its own paging.
 
+### Pull request checks (`PullRequestChecks`)
+
+Probed on two repositories with GitHub Actions and a third-party app (observed 2026-12-05). The query reads `statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on CheckRun {...} ... on StatusContext {...} } } }` of a pull request.
+
+- The query takes `$owner`, `$name`, and `$number`, and reads `repository.pullRequest.statusCheckRollup`. Each node of `contexts(first: 100)` is a `CheckRun` (`name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:) checkSuite { workflowRun { event workflow { name } } app { name } }`) or a `StatusContext` (`context state description targetUrl createdAt isRequired(pullRequestNumber:)`). `contexts.totalCount` says when a pull request has more than the 100 read.
+- It cost 1 point (`rateLimit { cost }`) on every call. The app runs it on every open of a pull request conversation.
+- `statusCheckRollup` is `null` when the head commit has no checks.
+- The rollup `state` seen was `FAILURE` and `PENDING`. A cancelled required check gave `FAILURE`, so the overall result comes from the rollup and not from the individual checks.
+- `contexts.nodes` mixes `CheckRun` and `StatusContext` entries. One pull request had 7 check runs and 1 status context.
+- A `CheckRun` seen as `COMPLETED` had the conclusions `SUCCESS`, `FAILURE`, `SKIPPED`, `NEUTRAL`, and `CANCELLED`. A running one has `status: IN_PROGRESS`, `conclusion: null`, and `completedAt: null`. A skipped check has `startedAt` equal to `completedAt`. Re-running one job changes only that check's `startedAt` and `completedAt`. The other checks keep their times.
+- A check from a third-party app has `checkSuite.workflowRun: null` and `checkSuite.app.name` set. Its `detailsUrl` points off github.com, and so does the `targetUrl` of its `StatusContext`.
+- `isRequired(pullRequestNumber:)` was `false` on every context of a repository with no required checks, and `true` on all five of a repository that requires them.
+- A GitHub Actions check's label on the PR page is `<workflow name> / <check name> (<event>)`. The workflow name is `checkSuite.workflowRun.workflow.name`, and the event is `checkSuite.workflowRun.event`.
+- Not captured: `QUEUED`, `WAITING`, `REQUESTED`, and `PENDING` statuses, the conclusions `TIMED_OUT`, `STARTUP_FAILURE`, `ACTION_REQUIRED`, and `STALE`, `StatusContext` states other than `SUCCESS`, a null rollup, and more than 100 contexts.
+
 ## 6. `FindDiscussion`
 
 `search(type: DISCUSSION, first: 5, query: "repo:<owner>/<name> in:title \"<title>\"")` returned one node with an exact title match, fields `number`, `title`, `updatedAt`. Cost `1` point.
@@ -359,9 +385,9 @@ This section follows GitHub's public GraphQL schema ([`schema.docs.graphql`](htt
 
 ## Rate-limit cost summary
 
-| Call                      | Cost                                                                                                                                                     |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /user`               | 1 request                                                                                                                                                |
-| `GET /notifications` page | 1 request; `0` for a `304` from `If-None-Match` (a repeat with `If-Modified-Since` still costs 1). The `is_done=true` listing's `304` cost is unmeasured |
-| Release `GET`             | 1 request                                                                                                                                                |
-| Each GraphQL query above  | 1 point                                                                                                                                                  |
+| Call                                                   | Cost                                                                                                                                                     |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /user`                                            | 1 request                                                                                                                                                |
+| `GET /notifications` page                              | 1 request; `0` for a `304` from `If-None-Match` (a repeat with `If-Modified-Since` still costs 1). The `is_done=true` listing's `304` cost is unmeasured |
+| Release `GET`                                          | 1 request                                                                                                                                                |
+| Each GraphQL query above, `PullRequestChecks` included | 1 point                                                                                                                                                  |

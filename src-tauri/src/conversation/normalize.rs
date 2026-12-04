@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
+use super::checks::rollup_state;
 use super::sanitize::sanitize_html;
 use crate::dto::{
     AutoMergeMethod, BlockDuration, CloseReason, Closer, CommitTag, Conversation,
@@ -20,7 +21,7 @@ const GITHUB_PREFIX: &str = "https://github.com/";
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 7;
+pub const CONVERSATION_FORMAT: i64 = 8;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -123,6 +124,14 @@ pub struct RawTimelineCommit {
     pub url: Option<String>,
     pub committed_date: Option<String>,
     pub author: Option<RawGitActor>,
+    /// Only a pull request commit asks for it. `None` for a commit with no checks.
+    pub status_check_rollup: Option<RawStatusCheckRollup>,
+}
+
+/// The combined check result of one commit, as GitHub's `StatusState` name.
+#[derive(Debug, Deserialize)]
+pub struct RawStatusCheckRollup {
+    pub state: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1065,6 +1074,9 @@ fn commit_item(meta: &ThreadMeta, id: String, commit: RawTimelineCommit) -> Conv
         headline: commit.message_headline,
         url: github_url(commit.url).unwrap_or_else(|| meta.html_url.clone()),
         created_at: commit.committed_date.unwrap_or_default(),
+        check_state: commit
+            .status_check_rollup
+            .map(|rollup| rollup_state(&rollup.state)),
     })
 }
 
@@ -1404,6 +1416,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::dto::CheckRollupState;
 
     fn meta() -> ThreadMeta {
         ThreadMeta {
@@ -2999,6 +3012,49 @@ mod tests {
         assert_eq!(commits[0].url, "https://github.com/o/r/commit/1a2b3c4");
         assert_eq!(commits[1].author_name, None);
         assert_eq!(commits[1].url, meta().html_url);
+    }
+
+    fn commit_with_rollup(id: &str, rollup: Value) -> Value {
+        json!({
+            "__typename": "PullRequestCommit", "id": id,
+            "commit": {
+                "abbreviatedOid": "1a2b3c4", "messageHeadline": "Fix",
+                "url": "https://github.com/o/r/commit/1a2b3c4",
+                "committedDate": "2026-11-15T08:00:00Z", "author": null,
+                "statusCheckRollup": rollup,
+            },
+        })
+    }
+
+    #[test]
+    fn should_keep_each_commits_check_state_and_read_a_null_rollup_as_none() {
+        let nodes = vec![
+            commit_with_rollup("PRC_1", json!({"state": "FAILURE"})),
+            commit_with_rollup("PRC_2", json!({"state": "SUCCESS"})),
+            commit_with_rollup("PRC_3", json!({"state": "PENDING"})),
+            commit_with_rollup("PRC_4", json!({"state": "ERROR"})),
+            commit_with_rollup("PRC_5", json!({"state": "EXPECTED"})),
+            commit_with_rollup("PRC_6", Value::Null),
+        ];
+        let conversation = normalize_pull_request(&meta(), pull_request(json!({}), nodes));
+        let states: Vec<Option<CheckRollupState>> = conversation.items[1..]
+            .iter()
+            .map(|item| match item {
+                ConversationItem::Commit(commit) => commit.check_state,
+                _ => panic!("expected a commit"),
+            })
+            .collect();
+        assert_eq!(
+            states,
+            vec![
+                Some(CheckRollupState::Failure),
+                Some(CheckRollupState::Success),
+                Some(CheckRollupState::Pending),
+                Some(CheckRollupState::Error),
+                Some(CheckRollupState::Expected),
+                None,
+            ]
+        );
     }
 
     #[test]

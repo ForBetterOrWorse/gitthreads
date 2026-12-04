@@ -15,6 +15,7 @@ import { installTauriMocks } from '../../test/tauri-mocks';
 import { formatTime } from '../app-shell/format-time';
 import { setAnnouncer } from '../live-region/announce';
 import { makeCiRun, makeConversation, makeThread } from './conversation-fixtures';
+import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
 import { ConversationPane } from './conversation-pane';
 
 const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' };
@@ -97,7 +98,7 @@ describe('ConversationPane', () => {
     render(<ConversationPane />);
 
     expect(await screen.findByText('Open')).toBeInTheDocument();
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByText('Loading conversation')).not.toBeInTheDocument();
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     await act(async () => fetched.resolve(makeConversation({ state: 'merged' })));
 
@@ -301,7 +302,7 @@ describe('ConversationPane', () => {
     open([makeThread({ subjectType: 'WorkflowRun' })]);
     render(<ConversationPane />);
 
-    expect(await screen.findByRole('heading', { name: "Notification details aren't available" })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: "Details for this notification aren't available" })).toBeInTheDocument();
     const buttons = screen.getAllByRole('button', { name: 'Open on GitHub' });
     expect(buttons).toHaveLength(2);
     for (const button of buttons) {
@@ -319,7 +320,7 @@ describe('ConversationPane', () => {
     render(<ConversationPane />);
 
     expect(screen.getByRole('status')).toHaveTextContent('Loading conversation');
-    expect(screen.queryByRole('heading', { name: "Notification details aren't available" })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: "Details for this notification aren't available" })).not.toBeInTheDocument();
     expect(screen.queryByText("Details for this notification aren't available.")).not.toBeInTheDocument();
 
     await act(async () => fetched.resolve(makeConversation({ kind: 'ciRun', state: null, ciRun: makeCiRun() })));
@@ -809,5 +810,52 @@ describe('ConversationPane', () => {
 
     await vi.waitFor(() => expect(fetchConversation).toHaveBeenCalledTimes(2));
     expect(screen.queryByText(/hasn't approved GitThreads/)).not.toBeInTheDocument();
+  });
+
+  describe('the divider', () => {
+    const ANCHOR = '2026-06-01T12:00:00Z';
+    const OLD = '2026-06-01T11:00:00Z';
+    const LATER = '2026-06-01T13:00:00Z';
+    const checkAt = (startedAt: string): PullRequestChecks => ({
+      state: 'success',
+      totalCount: 1,
+      checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
+      checks: [{ name: 'lint', workflowName: 'CI', event: 'pull_request', status: 'completed', conclusion: 'success', startedAt, completedAt: null, url: null, isRequired: false }],
+    });
+
+    it.each([
+      { name: 'a new comment only', newSince: ANCHOR, commentAt: LATER, checkAt: OLD, expected: ['New since you last read'] },
+      { name: 'a new check only', newSince: ANCHOR, commentAt: OLD, checkAt: LATER, expected: ['PR checks changed since you last read'] },
+      { name: 'a new comment and a new check', newSince: ANCHOR, commentAt: LATER, checkAt: LATER, expected: ['New since you last read'] },
+      { name: 'a thread read at open', newSince: null, commentAt: LATER, checkAt: LATER, expected: [] },
+    ])('should show the right divider for $name', async ({ newSince, commentAt, checkAt: startedAt, expected }) => {
+      installTauriMocks({
+        get_cached_conversation: () => null,
+        fetch_conversation: () => makeConversation({ items: [comment('c0', OLD, 'Seen'), comment('c1', commentAt, 'Hello')] }),
+        fetch_pr_checks: () => checkAt(startedAt),
+        mark_read: () => ({ threads: [], removedThreadIds: [] }),
+      });
+      open([makeThread({ unread: newSince !== null, newSince })]);
+      render(<ConversationPane />);
+      await screen.findByText('Hello');
+      await screen.findByRole('button', { name: 'PR checks details' });
+
+      expect(screen.queryAllByRole('separator').map((separator) => separator.getAttribute('aria-label'))).toEqual(expected);
+    });
+
+    it('should place the checks divider before the PR checks section', async () => {
+      installTauriMocks({
+        get_cached_conversation: () => null,
+        fetch_conversation: () => makeConversation({ items: [comment('c0', OLD, 'Seen'), comment('c1', OLD, 'Hello')] }),
+        fetch_pr_checks: () => checkAt(LATER),
+        mark_read: () => ({ threads: [], removedThreadIds: [] }),
+      });
+      open([makeThread({ unread: true, newSince: ANCHOR })]);
+      render(<ConversationPane />);
+
+      const divider = await screen.findByRole('separator', { name: 'PR checks changed since you last read' });
+
+      expect(divider.compareDocumentPosition(screen.getByRole('region', { name: 'PR checks' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
   });
 });

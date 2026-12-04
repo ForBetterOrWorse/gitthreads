@@ -1,0 +1,47 @@
+query PullRequestChecks($owner: String!, $name: String!, $number: Int!) {
+  rateLimit {
+    cost
+    remaining
+  }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      statusCheckRollup {
+        state
+        contexts(first: 100) {
+          totalCount
+          nodes {
+            __typename
+            ... on CheckRun {
+              name
+              status
+              conclusion
+              startedAt
+              completedAt
+              detailsUrl
+              isRequired(pullRequestNumber: $number)
+              checkSuite {
+                workflowRun {
+                  event
+                  workflow {
+                    name
+                  }
+                }
+                app {
+                  name
+                }
+              }
+            }
+            ... on StatusContext {
+              context
+              state
+              description
+              targetUrl
+              createdAt
+              isRequired(pullRequestNumber: $number)
+            }
+          }
+        }
+      }
+    }
+  }
+}

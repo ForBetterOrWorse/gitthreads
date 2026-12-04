@@ -12,6 +12,7 @@ import {
   type MockIssueFieldChange,
   type MockLinked,
   type MockPullRequestConversation,
+  type MockPullRequestChecks,
   type MockReview,
   type MockReviewRequest,
   type MockStateEvent,
@@ -208,6 +209,7 @@ function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversati
           messageHeadline: item.headline,
           url: item.htmlUrl,
           committedDate: item.createdAt,
+          statusCheckRollup: item.checkState === undefined ? null : { state: item.checkState },
           author: { name: item.authorName, user: item.author === null ? null : author(item.author) },
         },
       };
@@ -521,6 +523,24 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
     },
     timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true), after, (item) => timelineNode(item, { id: nodeId(pullRequest), typename: 'PullRequest' }), PARENT_PAGE_SIZE),
   };
+}
+
+/** The checks page size of the `PullRequestChecks` query. */
+const CHECKS_PAGE_SIZE = 100;
+
+/** What `PullRequestChecks` reads from a pull request: the status check rollup, or `null` when the head commit has no checks. */
+export function pullRequestChecksShape(checks: MockPullRequestChecks | null | undefined) {
+  if (!checks) {
+    return { statusCheckRollup: null };
+  }
+  const nodes = checks.contexts.slice(0, CHECKS_PAGE_SIZE).map((context) => {
+    if (context.__typename === 'StatusContext') {
+      return context;
+    }
+    const { workflow, appName, ...run } = context;
+    return { ...run, checkSuite: { workflowRun: workflow === null ? null : { event: workflow.event, workflow: { name: workflow.name } }, app: { name: appName } } };
+  });
+  return { statusCheckRollup: { state: checks.state, contexts: { totalCount: checks.contexts.length, nodes } } };
 }
 
 function discussionCommentNode(comment: MockDiscussionComment) {

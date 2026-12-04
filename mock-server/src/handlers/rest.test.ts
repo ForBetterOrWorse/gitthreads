@@ -69,6 +69,7 @@ describe('authentication', () => {
       ['PUT', `/notifications/threads/${id}/subscription`],
       ['GET', `/repos/${release.fullName}/releases/${release.conversation.id}`],
       ['GET', `/repos/${release.fullName}/actions/runs`],
+      ['GET', `/repos/${release.fullName}/pulls`],
       ['GET', `/repos/${release.fullName}/actions/runs/1/attempts/1/jobs`],
     ];
 
@@ -422,6 +423,56 @@ describe('GET /repos/:owner/:repo/actions/runs', () => {
     const { call } = setup();
 
     expect((await call('/repos/nobody/nothing/actions/runs')).status).toBe(404);
+  });
+});
+
+describe('GET /repos/:owner/:repo/pulls', () => {
+  function seededPullRequest(state: MockState) {
+    for (const { conversation, notification } of state.accounts.mainuser.inbox.threads) {
+      if (conversation.kind === 'pullRequest' && conversation.state === 'OPEN') {
+        return { conversation, fullName: notification.repository.full_name };
+      }
+    }
+    throw new Error('Inbox has no open pull request');
+  }
+
+  it('should list the open pull requests whose head is owner:branch', async () => {
+    const { state, call } = setup();
+    const { conversation, fullName } = seededPullRequest(state);
+    const owner = conversation.headRepository.nameWithOwner.split('/')[0];
+    const head = encodeURIComponent(`${owner}:${conversation.headRefName}`);
+
+    const body = await (await call(`/repos/${fullName}/pulls?head=${head}&state=open`)).json();
+
+    expect(body.map((pull: { number: number }) => pull.number)).toEqual([conversation.number]);
+  });
+
+  it('should match no pull request for another owner or a bare branch name', async () => {
+    const { state, call } = setup();
+    const { conversation, fullName } = seededPullRequest(state);
+
+    const otherOwner = await (await call(`/repos/${fullName}/pulls?head=${encodeURIComponent(`nobody:${conversation.headRefName}`)}`)).json();
+    const bare = await (await call(`/repos/${fullName}/pulls?head=${encodeURIComponent(conversation.headRefName)}`)).json();
+
+    expect(otherOwner).toEqual([]);
+    expect(bare).toEqual([]);
+  });
+
+  it('should leave out closed pull requests unless the state asks for them', async () => {
+    const { state, call } = setup();
+    const { fullName } = seededPullRequest(state);
+
+    const open = await (await call(`/repos/${fullName}/pulls?state=open`)).json();
+    const all = await (await call(`/repos/${fullName}/pulls?state=all`)).json();
+
+    expect(open.every((pull: { state: string }) => pull.state === 'open')).toBe(true);
+    expect(all.length).toBeGreaterThanOrEqual(open.length);
+  });
+
+  it('should answer 404 for an unknown repository', async () => {
+    const { call } = setup();
+
+    expect((await call('/repos/nobody/nothing/pulls')).status).toBe(404);
   });
 });
 

@@ -239,7 +239,7 @@ describe('generateInbox', () => {
         return false;
       }
       const comments = conversation.timeline.flatMap((item) => (item.type === 'comment' ? [item] : []));
-      return comments.some((comment, index) => index > 0 && comment.body.startsWith(`> ${comments[index - 1].body}\n\n`) && comment.bodyHtml.startsWith('<blockquote>'));
+      return comments.some((comment, index) => index > 0 && comment.body.startsWith(`> ${comments[index - 1].body.split('\n\n')[0]}`) && comment.bodyHtml.startsWith('<blockquote>'));
     });
 
     expect(quotesPrevious).toBe(true);
@@ -520,5 +520,42 @@ describe('CI threads', () => {
     expect(jobs.find((job) => job.conclusion === 'failure')?.steps.filter((step) => step.conclusion === 'failure')).toHaveLength(1);
     expect(failedRun?.html_url).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+$/);
     expect(failedRun?.head_sha).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('should seed one CI thread that links to the failing-checks pull request, one that links to a fork pull request, and one with none', () => {
+    const inbox = inboxFor({ seed: 1, login: 'mainuser' });
+    const runsOn = (branch: string) => inbox.workflowRuns.filter((run) => run.head_branch === branch);
+    const failing = inbox.threads.find(({ conversation }) => conversation.kind === 'pullRequest' && conversation.headRefName === 'feat/login-form');
+
+    expect(failing?.conversation.kind === 'pullRequest' && failing.conversation.checks?.state).toBe('FAILURE');
+    const failingNumber = failing?.conversation.kind === 'pullRequest' ? failing.conversation.number : -1;
+    expect(runsOn('feat/login-form').length).toBeGreaterThan(0);
+    for (const run of runsOn('feat/login-form')) {
+      expect(run.pull_requests.map((pull) => pull.number)).toEqual([failingNumber]);
+    }
+    const forkRuns = runsOn('fix/retry-upload');
+    expect(forkRuns.length).toBeGreaterThan(0);
+    for (const run of forkRuns) {
+      expect(run.pull_requests).toEqual([]);
+      expect(run.head_repository.owner.login).toBe('octofork');
+    }
+    for (const run of runsOn('fix/flaky-sync')) {
+      expect(run.pull_requests).toEqual([]);
+      expect(run.head_repository.full_name).toBe(run.repository.full_name);
+    }
+  });
+
+  it('should seed an unread pull request whose checks are the only thing newer than its read time', () => {
+    const matches = inboxFor({ seed: 1 }).threads.filter(({ notification, conversation }) => {
+      if (conversation.kind !== 'pullRequest' || !notification.unread || notification.last_read_at === null || !conversation.checks) {
+        return false;
+      }
+      const readAt = Date.parse(notification.last_read_at);
+      const lastItem = Date.parse(conversation.timeline.at(-1)?.createdAt ?? conversation.createdAt);
+      const checkStarts = conversation.checks.contexts.map((context) => Date.parse('startedAt' in context ? (context.startedAt ?? '') : context.createdAt));
+      return lastItem <= readAt && checkStarts.some((start) => start > readAt) && readAt < Date.parse(notification.updated_at);
+    });
+
+    expect(matches.length).toBeGreaterThan(0);
   });
 });

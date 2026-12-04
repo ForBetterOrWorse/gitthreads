@@ -16,11 +16,13 @@ import { AttentionPrompt } from './attention-prompt';
 import { CiRunView } from './ci-run-view';
 import { ConversationHeader } from './conversation-header';
 import styles from './conversation-pane.module.css';
-import { ConversationTimeline } from './conversation-timeline';
+import { ConversationTimeline, firstNewItemId } from './conversation-timeline';
 import { DeleteBranchBanner } from './delete-branch-banner';
 import { NewUpdatesBanner } from './new-updates-banner';
 import { LinkFailureBanner } from './link-failure-banner';
 import { openItemOnGithub } from './open-on-github';
+import { PrChecks } from './pr-checks';
+import { restrictedReason } from './restricted-reason';
 import { useAttentionExpansion } from './use-attention-expansion';
 import { type LoadError, useConversation } from './use-conversation';
 
@@ -51,10 +53,6 @@ function errorReason(error: ShownError, authMethod: AuthMethod | null, autoRetry
 }
 
 const LOAD_FAILED_TITLE = "Couldn't load this conversation.";
-
-function restrictedReason(org: string | null): string {
-  return `${org ?? 'This organization'} hasn't approved GitThreads. Ask an owner of the organization to approve it.`;
-}
 
 type ConversationPaneProps = {
   /** Opens the personal access token panel. Without it, the "Use a token" action does not render. Receives the button so focus can return to it. */
@@ -145,8 +143,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     body = (
       <Stack justify="center" gap="none" className={styles.centered}>
         <Blankslate size="small">
-          <Blankslate.Heading>Notification details aren&apos;t available</Blankslate.Heading>
-          <Blankslate.Description>GitHub sends only a title for this kind of notification.</Blankslate.Description>
+          <Blankslate.Heading>Details for this notification aren&apos;t available</Blankslate.Heading>
           {/* PrimaryAction passes its props to Primer's Button, but its types leave out leadingVisual. */}
           <Blankslate.PrimaryAction {...({ leadingVisual: MarkGithubIcon } as object)} onClick={() => openItemOnGithub(itemKey(thread.id, attention?.category))}>
             Open on GitHub
@@ -160,11 +157,15 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     }
     body = <CiRunView ciRun={conversation.ciRun} />;
   } else if (conversation) {
+    const newSince = dividerSince?.threadId === threadId ? dividerSince.since : null;
     body =
       attention !== null && eventCategory !== null ? (
         <ConversationTimeline key={item?.key} conversation={conversation} collapse={{ events: attention.events, expanded: expansion.expanded, onExpand: expansion.expand }} />
       ) : (
-        <ConversationTimeline key={thread.id} conversation={conversation} newSince={dividerSince?.threadId === threadId ? dividerSince.since : null} />
+        <>
+          <ConversationTimeline key={thread.id} conversation={conversation} newSince={newSince} endBreak={conversation.kind === 'pullRequest'} />
+          {conversation.kind === 'pullRequest' && <PrChecks key={thread.id} threadId={thread.id} checksUrl={`${conversation.htmlUrl}/checks`} changedSince={firstNewItemId(conversation.items, newSince) === null ? newSince : null} />}
+        </>
       );
   } else if (error?.kind === 'offline') {
     body = (

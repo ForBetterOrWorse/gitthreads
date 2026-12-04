@@ -94,6 +94,9 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
               messageHeadline
               url
               committedDate
+              statusCheckRollup {
+                state
+              }
               author {
                 name
                 user {
