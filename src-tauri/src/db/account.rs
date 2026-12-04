@@ -104,6 +104,8 @@ pub struct PollState {
     pub poll_interval_secs: i64,
     pub high_water_updated_at: Option<String>,
     pub last_success_at: Option<String>,
+    /// The ETag of page 1 of the done listing, separate from the `all=true` listing's `etag`.
+    pub done_etag: Option<String>,
 }
 
 impl Default for PollState {
@@ -113,6 +115,7 @@ impl Default for PollState {
             poll_interval_secs: 60,
             high_water_updated_at: None,
             last_success_at: None,
+            done_etag: None,
         }
     }
 }
@@ -125,7 +128,7 @@ pub mod poll_state {
     pub fn get(conn: &Connection) -> rusqlite::Result<PollState> {
         conn.query_row(
             "SELECT poll_etag, poll_interval_secs, poll_high_water_updated_at,
-                    poll_last_success_at
+                    poll_last_success_at, poll_done_etag
                  FROM account",
             [],
             |row| {
@@ -134,6 +137,7 @@ pub mod poll_state {
                     poll_interval_secs: row.get(1)?,
                     high_water_updated_at: row.get(2)?,
                     last_success_at: row.get(3)?,
+                    done_etag: row.get(4)?,
                 })
             },
         )
@@ -147,12 +151,14 @@ pub mod poll_state {
                 poll_etag = ?1,
                 poll_interval_secs = ?2,
                 poll_high_water_updated_at = ?3,
-                poll_last_success_at = ?4",
+                poll_last_success_at = ?4,
+                poll_done_etag = ?5",
             params![
                 state.etag,
                 state.poll_interval_secs,
                 state.high_water_updated_at,
-                state.last_success_at
+                state.last_success_at,
+                state.done_etag
             ],
         )?;
         if changed == 0 {
@@ -299,6 +305,7 @@ mod tests {
             poll_interval_secs: 90,
             high_water_updated_at: Some("2026-11-16T06:00:00Z".to_string()),
             last_success_at: Some("2026-11-16T06:01:00Z".to_string()),
+            done_etag: Some("W/\"def\"".to_string()),
         };
         poll_state::put(&conn, &state).unwrap();
         poll_state::put(&conn, &state).unwrap();

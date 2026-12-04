@@ -13,7 +13,7 @@ CREATE TABLE account (
     poll_interval_secs INTEGER NOT NULL DEFAULT 60,
     poll_high_water_updated_at TEXT,
     poll_last_success_at TEXT
-);
+, poll_done_etag TEXT);
 
 CREATE TABLE action_queue (
     thread_id TEXT PRIMARY KEY,

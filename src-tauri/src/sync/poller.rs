@@ -732,6 +732,7 @@ impl Syncer {
             poll_interval_secs: interval.unwrap_or(previous.poll_interval_secs),
             high_water_updated_at: high_water.or(previous.high_water_updated_at),
             last_success_at: Some(now_rfc3339()),
+            done_etag: previous.done_etag,
         };
         self.save_poll_state(&state)?;
         Ok(())
