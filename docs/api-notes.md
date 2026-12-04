@@ -87,7 +87,17 @@ From one page of 50:
 
 - Reasons seen: `author`, `comment`, `review_requested`, `state_change`, `subscribed`.
 - `latest_comment_url` is `null` on some pull requests (no comments yet), so parsers treat it as optional.
-- `Discussion`, `Release`, `CheckSuite`, and `Commit` threads were not in the sample. Whether a discussion's `subject.url` is `null` is unverified. Keep the `FindDiscussion` fallback, and have the mock produce discussions with `subject.url: null`.
+- `Discussion`, `Release`, and `Commit` threads were not in the sample. Whether a discussion's `subject.url` is `null` is unverified. Keep the `FindDiscussion` fallback, and have the mock produce discussions with `subject.url: null`.
+
+### CI notifications (`CheckSuite`)
+
+Captured from a test repository (observed 2026-12-04):
+
+- `subject.type` is `"CheckSuite"` and the reason is `ci_activity`. `subject.url` and `subject.latest_comment_url` are `null`. No field carries a run id, and the thread id is the notification id.
+- The title reads `<workflow name> workflow run <outcome> for <branch> branch`. Only "failed" has been seen, and GitHub does not document notification titles.
+- GitHub opens one thread per failed run, so two failed runs of the same workflow on a branch give two threads with identical titles.
+- The notification arrives about 22 seconds after the run's `updated_at`.
+- It is delivered only when the user has "On GitHub" turned on for Actions in their notification settings.
 
 ## 4. Release notes over REST
 
