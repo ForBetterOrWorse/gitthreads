@@ -2,8 +2,10 @@
 //! notifications carry no run id, so the title, the signed-in user, and the time are all there is
 //! to match on.
 
+use std::collections::BTreeSet;
+
 use chrono::{DateTime, Duration, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 use crate::dto::{CiConclusion, CiJob, CiRunOutcome};
 use crate::error::AppError;
@@ -52,6 +54,50 @@ pub struct RawRunCommit {
     pub message: String,
 }
 
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct RawRunPullRequestRef {
+    #[serde(rename = "ref")]
+    pub branch: String,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct RawRunPullRequestRepo {
+    pub url: String,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct RawRunPullRequestBase {
+    pub repo: RawRunPullRequestRepo,
+}
+
+/// A pull request a run lists in `pull_requests`.
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct RawRunPullRequest {
+    pub number: i64,
+    pub head: RawRunPullRequestRef,
+    pub base: RawRunPullRequestBase,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct RawRunOwner {
+    pub login: String,
+}
+
+/// The repository a run's head branch lives in.
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct RawRunRepository {
+    pub full_name: String,
+    pub owner: RawRunOwner,
+}
+
+/// GitHub's schema types `pull_requests` as nullable, so a `null` reads as no pull requests.
+fn null_as_empty<'de, D>(deserializer: D) -> Result<Vec<RawRunPullRequest>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// One entry of `workflow_runs` in the Actions runs response. `conclusion` stays a string because
 /// GitHub may add values.
 #[derive(Debug, PartialEq, Deserialize)]
@@ -69,6 +115,19 @@ pub struct RawRun {
     pub head_sha: String,
     pub head_commit: Option<RawRunCommit>,
     pub run_started_at: Option<String>,
+    /// The open pull requests GitHub ties to the run. Empty for runs from forks and for runs
+    /// whose pull request has merged.
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub pull_requests: Vec<RawRunPullRequest>,
+    /// `null` when the head repository has been deleted.
+    #[serde(default)]
+    pub head_repository: Option<RawRunRepository>,
+}
+
+/// One entry of the pull request search `GET /repos/{o}/{r}/pulls?head=...`.
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct RawPull {
+    pub number: i64,
 }
 
 /// The Actions runs response.
@@ -197,6 +256,74 @@ pub fn match_runs<'a>(
     }
 }
 
+/// Where a CI notification's pull request was found.
+#[derive(Debug, PartialEq)]
+pub enum PrLink {
+    One(i64),
+    None,
+    Many,
+    /// The runs list no pull request and come from a fork owned by `owner`. GitHub leaves
+    /// `pull_requests` empty for fork runs, so the caller searches by head.
+    Fork {
+        owner: String,
+    },
+}
+
+/// Finds the pull request for the title's branch from the viewer's runs on it. A run counts a
+/// pull request only when its head is the branch and its base is this repository, so a failure
+/// on `main` never links to a pull request that merely targets `main`.
+// Used by the sync step that resolves CI threads to pull requests.
+#[allow(dead_code)]
+pub fn pr_for_branch(
+    title: &CiTitle,
+    viewer_login: &str,
+    repo_full_name: &str,
+    runs: &[RawRun],
+) -> PrLink {
+    let base_repo_suffix = format!("/repos/{repo_full_name}");
+    let considered: Vec<&RawRun> = runs
+        .iter()
+        .filter(|run| {
+            run.head_branch.as_deref() == Some(title.branch.as_str())
+                && run
+                    .triggering_actor
+                    .as_ref()
+                    .is_some_and(|actor| actor.login == viewer_login)
+        })
+        .collect();
+    let numbers: BTreeSet<i64> = considered
+        .iter()
+        .flat_map(|run| &run.pull_requests)
+        .filter(|pr| {
+            pr.head.branch == title.branch && pr.base.repo.url.ends_with(&base_repo_suffix)
+        })
+        .map(|pr| pr.number)
+        .collect();
+    let mut numbers = numbers.into_iter();
+    match (numbers.next(), numbers.next()) {
+        (Some(number), None) => PrLink::One(number),
+        (Some(_), Some(_)) => PrLink::Many,
+        (None, _) => considered
+            .iter()
+            .filter_map(|run| run.head_repository.as_ref())
+            .find(|head| head.full_name != repo_full_name)
+            .map_or(PrLink::None, |head| PrLink::Fork {
+                owner: head.owner.login.clone(),
+            }),
+    }
+}
+
+/// Reads the head search result: exactly one open pull request links.
+// Used by the sync step that resolves CI threads to pull requests.
+#[allow(dead_code)]
+pub fn pr_from_head_search(pulls: &[RawPull]) -> PrLink {
+    match pulls {
+        [] => PrLink::None,
+        [pull] => PrLink::One(pull.number),
+        _ => PrLink::Many,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,7 +357,42 @@ mod tests {
             head_sha: "abc".to_string(),
             head_commit: None,
             run_started_at: None,
+            pull_requests: Vec::new(),
+            head_repository: None,
         }
+    }
+
+    const REPO: &str = "octo-org/app";
+    const BRANCH: &str = "test/ci-notification";
+
+    fn listed_pr(number: i64, head_ref: &str, base_repo: &str) -> RawRunPullRequest {
+        RawRunPullRequest {
+            number,
+            head: RawRunPullRequestRef {
+                branch: head_ref.to_string(),
+            },
+            base: RawRunPullRequestBase {
+                repo: RawRunPullRequestRepo {
+                    url: format!("https://api.github.com/repos/{base_repo}"),
+                },
+            },
+        }
+    }
+
+    fn run_listing(id: i64, prs: Vec<RawRunPullRequest>) -> RawRun {
+        let mut run = run(id, "2026-12-04T12:59:52Z");
+        run.pull_requests = prs;
+        run
+    }
+
+    fn head_repo(full_name: &str) -> Option<RawRunRepository> {
+        let (owner, _) = full_name.split_once('/').unwrap();
+        Some(RawRunRepository {
+            full_name: full_name.to_string(),
+            owner: RawRunOwner {
+                login: owner.to_string(),
+            },
+        })
     }
 
     fn matched_id(runs: &[RawRun], notified_at: &str) -> Option<i64> {
@@ -463,5 +625,149 @@ mod tests {
             match_runs(&title(), "octocat", at(NOTIFIED), &[]),
             RunMatch::None
         );
+    }
+    #[test]
+    fn should_link_a_branch_from_the_pull_requests_its_runs_list() {
+        let own = || listed_pr(7, BRANCH, REPO);
+        let cases: Vec<(&str, Vec<RawRun>, PrLink)> = vec![
+            (
+                "one pull request across several runs",
+                vec![
+                    run_listing(1, vec![own()]),
+                    run_listing(2, vec![own()]),
+                    run_listing(3, vec![]),
+                ],
+                PrLink::One(7),
+            ),
+            (
+                "runs too many for match_runs to pick one, all naming the same pull request",
+                vec![run_listing(1, vec![own()]), run_listing(2, vec![own()])],
+                PrLink::One(7),
+            ),
+            (
+                "two different pull requests",
+                vec![
+                    run_listing(1, vec![own()]),
+                    run_listing(2, vec![listed_pr(8, BRANCH, REPO)]),
+                ],
+                PrLink::Many,
+            ),
+            (
+                "a run by another actor is ignored",
+                {
+                    let mut other = run_listing(2, vec![listed_pr(8, BRANCH, REPO)]);
+                    other.triggering_actor = Some(RawRunActor {
+                        login: "someone-else".to_string(),
+                    });
+                    vec![run_listing(1, vec![own()]), other]
+                },
+                PrLink::One(7),
+            ),
+            (
+                "a run on another branch is ignored",
+                {
+                    let mut other = run_listing(2, vec![listed_pr(8, BRANCH, REPO)]);
+                    other.head_branch = Some("main".to_string());
+                    vec![run_listing(1, vec![own()]), other]
+                },
+                PrLink::One(7),
+            ),
+            (
+                "an empty array on a fork run",
+                {
+                    let mut fork = run_listing(1, vec![]);
+                    fork.head_repository = head_repo("forker/app");
+                    vec![fork]
+                },
+                PrLink::Fork {
+                    owner: "forker".to_string(),
+                },
+            ),
+            (
+                "an empty array on a same-repo run",
+                {
+                    let mut same = run_listing(1, vec![]);
+                    same.head_repository = head_repo(REPO);
+                    vec![same]
+                },
+                PrLink::None,
+            ),
+            (
+                "an empty array on a run with no head repository",
+                vec![run_listing(1, vec![])],
+                PrLink::None,
+            ),
+            (
+                "a push run on main listing a pull request from another head ref",
+                {
+                    let mut push = run_listing(1, vec![listed_pr(9, "feature", REPO)]);
+                    push.head_branch = Some("main".to_string());
+                    vec![push]
+                },
+                PrLink::None,
+            ),
+            (
+                "an entry whose base repo shares the name but not the owner",
+                vec![run_listing(1, vec![listed_pr(7, BRANCH, "someone/app")])],
+                PrLink::None,
+            ),
+        ];
+        for (name, runs, expected) in cases {
+            let branch_title = if name.contains("push run on main") {
+                parse_title("CI workflow run failed for main branch").unwrap()
+            } else {
+                title()
+            };
+            assert_eq!(
+                pr_for_branch(&branch_title, "octocat", REPO, &runs),
+                expected,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_link_a_head_search_only_when_it_finds_exactly_one_pull_request() {
+        let pulls = |numbers: &[i64]| -> Vec<RawPull> {
+            numbers.iter().map(|&number| RawPull { number }).collect()
+        };
+        assert_eq!(pr_from_head_search(&pulls(&[])), PrLink::None);
+        assert_eq!(pr_from_head_search(&pulls(&[12])), PrLink::One(12));
+        assert_eq!(pr_from_head_search(&pulls(&[12, 13])), PrLink::Many);
+    }
+
+    #[test]
+    fn should_parse_a_run_with_pull_requests_and_a_head_repository() {
+        let json = r#"{
+            "id": 1, "name": "CI", "head_branch": "feat", "conclusion": "failure",
+            "updated_at": "2026-12-05T10:00:00Z", "run_attempt": 1, "run_number": 4,
+            "html_url": "https://github.com/octo-org/app/actions/runs/1", "head_sha": "abc",
+            "pull_requests": [{
+                "id": 99, "number": 7, "url": "https://api.github.com/repos/octo-org/app/pulls/7",
+                "head": {"ref": "feat", "sha": "abc", "repo": {"id": 1, "url": "u", "name": "app"}},
+                "base": {"ref": "main", "sha": "def",
+                         "repo": {"id": 1, "url": "https://api.github.com/repos/octo-org/app", "name": "app"}}
+            }],
+            "head_repository": {"id": 2, "full_name": "forker/app", "owner": {"login": "forker", "id": 3}}
+        }"#;
+        let run: RawRun = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            run.pull_requests,
+            vec![listed_pr(7, "feat", "octo-org/app")]
+        );
+        assert_eq!(run.head_repository, head_repo("forker/app"));
+    }
+
+    #[test]
+    fn should_parse_a_run_with_null_pull_requests_and_head_repository() {
+        let json = r#"{
+            "id": 1, "name": "CI", "head_branch": "feat", "conclusion": "failure",
+            "updated_at": "2026-12-05T10:00:00Z", "run_attempt": 1, "run_number": 4,
+            "html_url": "https://github.com/octo-org/app/actions/runs/1", "head_sha": "abc",
+            "pull_requests": null, "head_repository": null
+        }"#;
+        let run: RawRun = serde_json::from_str(json).unwrap();
+        assert!(run.pull_requests.is_empty());
+        assert_eq!(run.head_repository, None);
     }
 }
