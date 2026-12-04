@@ -292,9 +292,12 @@ pub fn mark_checked(conn: &Connection, id: &str, checked_for: &str) -> rusqlite:
     Ok(())
 }
 
-/// Puts every thread that is not Done back in the activity-check queue.
+/// Puts every thread that is not Done back in the activity-check queue and the CI link queue.
 pub fn requeue_all(conn: &Connection) -> rusqlite::Result<usize> {
-    conn.execute("UPDATE thread SET checked_for = NULL WHERE is_done = 0", [])
+    conn.execute(
+        "UPDATE thread SET checked_for = NULL, ci_pr_checked_for = NULL WHERE is_done = 0",
+        [],
+    )
 }
 
 pub fn set_subject_number(conn: &Connection, id: &str, number: i64) -> rusqlite::Result<()> {
@@ -1463,12 +1466,22 @@ mod tests {
                 None,
             );
             mark_checked(&conn, id, "2026-11-16T06:00:00Z").unwrap();
+            conn.execute(
+                "UPDATE thread SET ci_pr_checked_for = '2026-11-16T06:00:00Z' WHERE id = ?1",
+                params![id],
+            )
+            .unwrap();
         }
         set_bookmarked(&conn, &ids(&["2"]), true).unwrap();
         mark_done_local(&conn, &ids(&["2"])).unwrap();
         assert_eq!(requeue_all(&conn).unwrap(), 1);
         assert_eq!(column::<Option<String>>(&conn, "1", "checked_for"), None);
         assert!(column::<Option<String>>(&conn, "2", "checked_for").is_some());
+        assert_eq!(
+            column::<Option<String>>(&conn, "1", "ci_pr_checked_for"),
+            None
+        );
+        assert!(column::<Option<String>>(&conn, "2", "ci_pr_checked_for").is_some());
     }
 
     #[test]

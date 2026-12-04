@@ -60,8 +60,8 @@ pub struct BackupAlertRule {
     pub enabled: bool,
 }
 
-/// Every `thread` column except `latest_comment_body`, `checked_for`, `first_new_fragment`, and
-/// `first_new_anchor`, which the next sync rebuilds.
+/// Every `thread` column except `latest_comment_body`, `checked_for`, `first_new_fragment`,
+/// `first_new_anchor`, `ci_pr_number`, and `ci_pr_checked_for`, which the next sync rebuilds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupThread {
