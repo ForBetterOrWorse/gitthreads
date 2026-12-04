@@ -1,0 +1,76 @@
+.centered {
+  min-block-size: 100%;
+}
+
+/* Primer's Blankslate ignores its size prop here and renders every heading at 1rem. */
+.centered h2 {
+  font: var(--text-title-shorthand-medium);
+}
+
+.box {
+  overflow: hidden;
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+}
+
+.boxHeader {
+  background-color: var(--bgColor-muted);
+}
+
+.summary {
+  flex: 1 1 20rem;
+  min-inline-size: 0;
+}
+
+.jobs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  border-block-start: var(--borderWidth-thin) solid var(--borderColor-default);
+}
+
+/* Lines the 16px icon up with the first 20px line of text beside it. */
+.icon {
+  flex-shrink: 0;
+  inline-size: var(--base-size-16);
+  margin-block-start: var(--base-size-2);
+}
+
+.jobText {
+  min-inline-size: 0;
+}
+
+.jobName {
+  color: var(--fgColor-default);
+  font-weight: var(--base-text-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.detail {
+  color: var(--fgColor-muted);
+  font: var(--text-body-shorthand-small);
+  overflow-wrap: anywhere;
+}
+
+.sha {
+  font-family: var(--fontStack-monospace);
+}
+
+.success {
+  color: var(--fgColor-success);
+}
+
+.danger {
+  color: var(--fgColor-danger);
+}
+
+.muted {
+  color: var(--fgColor-muted);
+}
+
+.attention {
+  color: var(--fgColor-attention);
+}

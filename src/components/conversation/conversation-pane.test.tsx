@@ -14,7 +14,7 @@ import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { formatTime } from '../app-shell/format-time';
 import { setAnnouncer } from '../live-region/announce';
-import { makeConversation, makeThread } from './conversation-fixtures';
+import { makeCiRun, makeConversation, makeThread } from './conversation-fixtures';
 import { ConversationPane } from './conversation-pane';
 
 const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' };
@@ -310,6 +310,22 @@ describe('ConversationPane', () => {
 
     expect(openOnGithub).toHaveBeenCalledTimes(2);
     expect(openOnGithub).toHaveBeenCalledWith({ threadId: 't1', target: { kind: 'thread', newSince: null } });
+  });
+
+  it('should show only the loader while a CI conversation loads, then the run view', async () => {
+    const fetched = deferred<Conversation>();
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => fetched.promise });
+    open([makeThread({ subjectType: 'CheckSuite' })]);
+    render(<ConversationPane />);
+
+    expect(screen.getByRole('status')).toHaveTextContent('Loading conversation');
+    expect(screen.queryByRole('heading', { name: "Notification details aren't available" })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: "Details for this notification aren't available" })).not.toBeInTheDocument();
+
+    await act(async () => fetched.resolve(makeConversation({ kind: 'ciRun', state: null, ciRun: makeCiRun() })));
+
+    expect(await screen.findByRole('heading', { name: "Details for this notification aren't available" })).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('should disable the header actions with the offline tooltip when offline', async () => {

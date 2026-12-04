@@ -6,6 +6,7 @@ import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
 import { itemKey } from '../../inbox/select-items';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { actionsFor } from '../thread-list/row-actions';
+import { CiRunTitle } from './ci-run-view';
 import styles from './conversation-header.module.css';
 import { openItemOnGithub } from './open-on-github';
 
@@ -49,7 +50,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
     <Stack as="header" justify="center" gap="condensed" padding="normal" className={styles.header}>
       <Stack direction="horizontal" align="center" gap="condensed">
         <Heading as="h2" variant="small" className={styles.title} title={thread.title}>
-          {thread.title}
+          {conversation?.ciRun ? <CiRunTitle title={thread.title} branch={conversation.ciRun.branch} /> : thread.title}
           {number === null ? null : (
             <>
               {' '}
