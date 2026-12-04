@@ -340,7 +340,9 @@ These details are in the schema, and the app leaves them out:
 
 Probed on two repositories with GitHub Actions and a third-party app (observed 2026-12-05). The query reads `statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on CheckRun {...} ... on StatusContext {...} } } }` of a pull request.
 
-- It cost 1 point (`rateLimit { cost }`) on every call.
+- The query takes `$owner`, `$name`, and `$number`, and reads `repository.pullRequest.statusCheckRollup`. Each node of `contexts(first: 100)` is a `CheckRun` (`name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:) checkSuite { workflowRun { event workflow { name } } app { name } }`) or a `StatusContext` (`context state description targetUrl createdAt isRequired(pullRequestNumber:)`). `contexts.totalCount` says when a pull request has more than the 100 read.
+- It cost 1 point (`rateLimit { cost }`) on every call. The app runs it on every open of a pull request conversation.
+- `statusCheckRollup` is `null` when the head commit has no checks.
 - The rollup `state` seen was `FAILURE` and `PENDING`. A cancelled required check gave `FAILURE`, so the overall result comes from the rollup and not from the individual checks.
 - `contexts.nodes` mixes `CheckRun` and `StatusContext` entries. One pull request had 7 check runs and 1 status context.
 - A `CheckRun` seen as `COMPLETED` had the conclusions `SUCCESS`, `FAILURE`, `SKIPPED`, `NEUTRAL`, and `CANCELLED`. A running one has `status: IN_PROGRESS`, `conclusion: null`, and `completedAt: null`. A skipped check has `startedAt` equal to `completedAt`. Re-running one job changes only that check's `startedAt` and `completedAt`. The other checks keep their times.

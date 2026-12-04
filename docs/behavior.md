@@ -16,6 +16,7 @@ GitThreads reads the same notification threads as GitHub's web inbox. The GitHub
 | Lists                                    | One list, with filters by reason and repository.                                                                                                 | Inbox, Need attention with one sub-list per category, Bookmarked, Your PRs, Your issues, and one list per repository, grouped by owner.                                                                                                                                                                                                                                                                                            |
 | Times a thread appears                   | Once.                                                                                                                                            | Once in its home list, plus once in Need attention per category it has.                                                                                                                                                                                                                                                                                                                                                            |
 | Pull requests and issues the user opened | In the one list with the rest.                                                                                                                   | In Your PRs or Your issues.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Checks on a pull request                 | The pull request page shows the head commit's checks in a box, grouped by result.                                                                | The conversation pane ends with the same box, fetched from the pull request on every open and never stored. A divider marks checks that changed since the user last read the thread.                                                                                                                                                                                                                                               |
 | Read state                               | One per thread.                                                                                                                                  | One per thread, and one per Need attention item of an event category.                                                                                                                                                                                                                                                                                                                                                              |
 | Mark as unread                           | Changes the thread on GitHub.                                                                                                                    | Changes the thread in GitThreads only. GitHub's API has no call for it.                                                                                                                                                                                                                                                                                                                                                            |
 | Done on a thread                         | Removes it from the inbox until new activity brings it back.                                                                                     | Marks it Done on GitHub and removes it from GitThreads until new activity brings it back, as on GitHub. Done on github.com removes it from GitThreads too.                                                                                                                                                                                                                                                                         |
@@ -79,6 +80,35 @@ The item panel shows only the item's events, with the rest of the conversation c
 These lists hold every non-Done pull request and issue the user opened, in any state, so the user can clean up, for example delete a merged branch. A state filter narrows each list by GitHub's states (open, merged, completed, closed). The inbox follows notifications, so an authored pull request with no notification thread is in no list.
 
 The conversation pane mirrors GitHub's timeline: comments, reviews and their diffs, commits, and the state and metadata events GitHub shows, worded and grouped as GitHub does, including comments a maintainer hid (`docs/adr/2026-12-03-conversation-timeline-items.md`, `docs/adr/2026-12-03-every-timeline-type.md`). The types the app leaves out are in `docs/api-notes.md`.
+
+### Pull request checks
+
+A pull request conversation ends with the PR checks section: the current result of every check on the pull request's head commit (GitHub Actions jobs, third-party apps, and commit statuses), grouped the way GitHub's pull request page groups them. It answers "can this merge, and if not, what failed?" without leaving the app.
+
+The model is current state, not history:
+
+- The data comes from the pull request itself, not from notifications. Notifications cover only runs the user triggered, only the outcomes they subscribed to, and only when "On GitHub" is on for Actions, so they describe part of what the section shows.
+- The app fetches the checks on every open of the conversation and stores none of them.
+- The overall result is GitHub's own rollup for the commit. It is not computed from the groups, because GitHub can count a check, such as a cancelled required one, differently than a count of the rows would.
+
+The section rests on four decisions (`docs/adr/2026-12-05-pr-checks.md`):
+
+- **It sits at the bottom of the conversation, after the timeline.** The "New since you last read" divider marks everything below it as new. With the section last, a divider at a new comment covers the section too, so one divider serves both.
+- **A second divider marks checks that changed.** When the pull request is unread, no timeline item is new, and a check started or finished after the anchor, a "PR checks changed since you last read" divider sits right above the section. When a timeline item is new, the normal divider sits at that item and the section gets none. The pane never shows two dividers, and a divider always means "everything below is new". The wording says "changed" and not "failed", because the checks may have passed since.
+- **"Changed" comes from the check times.** The app compares each check's start and finish times with the anchor. The times describe exactly what the section shows, which a notification cannot do.
+- **Checks have their own query, fetched on every open.** A check finishes without moving the thread's `updated_at`, so a result stored with the conversation would go stale unnoticed. A separate query also keeps the rollup off every page of the conversation query.
+
+When the checks can't load, the section says why and offers the action that fits the cause:
+
+- An error that passes on its own (a rate limit, a server error) offers Try again, which fetches again.
+- A lasting error (lost access to the repository, an organization that hasn't approved the app, a deleted pull request) offers Open on GitHub, because a retry can't help. The reason names who can fix it.
+- While offline, the section waits and fetches again when the app reconnects.
+
+Known gaps:
+
+- The section needs a connection. Offline, a cached conversation shows without it, because the checks are never stored.
+- The app reads the first 100 checks. A pull request with more shows the first 100 and a link to the rest on GitHub.
+- GitHub's beta pull request layout puts checks at the top. If that becomes the layout for everyone, the placement decision and the divider's position need another look.
 
 ## CI notifications
 
