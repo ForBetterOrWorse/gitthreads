@@ -4,7 +4,11 @@ on:
   pull_request:
   push:
     branches: [main]
+  # release.yml runs these checks on the release commit before it builds.
+  workflow_call:
 
+# A called run takes its caller's name in github.workflow, so its group never matches the
+# caller's own group or this workflow's push run on the same commit, and cancels neither.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

@@ -38,9 +38,19 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
+  # The pull request checks, run again on the release commit. The ruleset checked the release PR
+  # before the merge, but not the merged commit or the toolchain on the day it ships.
+  ci:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    permissions:
+      contents: read # the ceiling for the called workflow's jobs
+    # actionlint rejects the `$/` self-repository syntax, so keep `./` and silence zizmor's suggestion.
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+
   # Runs repository code (pnpm install, the build), so it gets a read-only token.
   build:
-    needs: release-please
+    needs: [release-please, ci]
     if: needs.release-please.outputs.created == 'true'
     strategy:
       # publish needs every leg, so a failed leg already blocks the release.
@@ -234,9 +244,9 @@ jobs:
           # 10 files: the 9 build files and latest.json. --clobber lets a re-run of this job finish.
           gh release upload "$TAG" "${expected[@]}" latest.json --clobber
 
-          # The install section goes first so it is the first thing a visitor sees.
+          # The install section goes last, after a divider, so the changelog comes first.
           # The heading check lets a re-run of this job finish without adding it twice.
-          if [[ "$notes" == "## Installation"* ]]; then
+          if [[ "$notes" == *"## Installation"* ]]; then
             printf '%s\n' "$notes" > "$RUNNER_TEMP/notes.md"
           else
             # Quoted heredoc, so the backticks and <details> tags need no escaping.
@@ -252,8 +262,6 @@ jobs:
           | macOS (Intel)         | Not supported                                         |
           | Windows (x64)         | `GitThreads_@VERSION@_x64-setup.exe`                  |
           | Linux (x64)           | `GitThreads_@VERSION@_amd64.AppImage` or `_amd64.deb` |
-
-          GitThreads updates itself. When a new version has downloaded, the account menu shows a dot, and Settings offers **Restart to update**.
 
           ### macOS
 
@@ -294,6 +302,6 @@ jobs:
           </details>
           EOF
             install="$(< "$RUNNER_TEMP/install.md")"
-            printf '%s\n\n%s\n' "${install//@VERSION@/$version}" "$notes" > "$RUNNER_TEMP/notes.md"
+            printf '%s\n\n---\n\n%s\n' "$notes" "${install//@VERSION@/$version}" > "$RUNNER_TEMP/notes.md"
           fi
           gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --draft=false --latest

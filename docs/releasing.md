@@ -21,9 +21,10 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 - That merge is a push to `main`, so the workflow runs again.
 - This time `release-please` sees a merged release PR. It creates the tag `vX.Y.Z` and a draft release with the changelog as its notes, and it reports `created=true`.
 
-**4. The build starts here.**
+**4. The checks run again, then the build starts.**
 
-- The `build` job runs on macOS, Windows, and Ubuntu 22.04. Each runner checks out the tag, builds, and signs with the updater key.
+- The `ci` job runs every CI check on the release commit. The release PR passed them before the merge, but the merged commit and the stable Rust toolchain can differ from what that run checked.
+- The `build` job starts only after every check passes. It runs on macOS, Windows, and Ubuntu 22.04. Each runner checks out the tag, builds, and signs with the updater key.
 - Each leg uploads its files as a workflow artifact.
 
 **5. `publish` finishes the release.**
@@ -32,7 +33,7 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 - It attaches 10 files and flips the draft to published and Latest.
 - Installed apps see it within four hours.
 
-**Summary:** Merging feature PRs never builds anything. The release PR merge is the only trigger for a build. A failed build leaves a draft that users can't see (see "If a release fails").
+**Summary:** Merging feature PRs never builds anything. The release PR merge is the only trigger for a build, and the build waits for the CI checks on that commit. A failed check or build leaves a draft that users can't see (see "If a release fails").
 
 ## Commit titles
 
@@ -53,11 +54,12 @@ Squash merging is the only merge method and the PR title becomes the commit on `
 
 `.github/workflows/release.yml` runs on every push to `main`. release-please keeps the current version in `.release-please-manifest.json` and takes its settings from `release-please-config.json`. `src-tauri/tauri.conf.json` has no `version`, so the app takes its version from `Cargo.toml`.
 
-| Job              | Runs on                                                 | What it does                                                                                                                                                                                                                                                                                                                                                     |
-| ---------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `release-please` | Ubuntu, environment `release-bot`                       | Opens or updates the release pull request. When that pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Runs no repository code, because it holds the release bot's key                                                                                                                                       |
-| `build`          | macOS, Windows, and Ubuntu 22.04, environment `release` | Only after a release was created. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                                                                                        |
-| `publish`        | Ubuntu                                                  | Checks that the build legs produced exactly the 9 expected files, writes `latest.json` from them, attaches all 10 files, puts an Installation section (the file to download per system and the install steps for macOS, Windows, and Linux, each in a collapsible block) at the top of the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
+| Job              | Runs on                                                 | What it does                                                                                                                                                                                                                                                                                                                                                                                           |
+| ---------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `release-please` | Ubuntu, environment `release-bot`                       | Opens or updates the release pull request. When that pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Runs no repository code, because it holds the release bot's key                                                                                                                                                                             |
+| `ci`             | The runners of `ci.yml`                                 | Only after a release was created. Calls `ci.yml`, so the release commit passes the same checks as a pull request. Read-only token, no environment                                                                                                                                                                                                                                                      |
+| `build`          | macOS, Windows, and Ubuntu 22.04, environment `release` | Only after `ci` passes. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                                                                                                                                        |
+| `publish`        | Ubuntu                                                  | Checks that the build legs produced exactly the 9 expected files, writes `latest.json` from them, attaches all 10 files, puts an Installation section (the file to download per system and the install steps for macOS, Windows, and Linux, each in a collapsible block) in the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
 
 ## What GitHub needs
 
@@ -93,7 +95,7 @@ Installed copies find the new version within four hours (see "New versions" in `
 
 ## If a release fails
 
-A failed build leaves the release a draft, so users see nothing and the previous version stays Latest. Nothing retries on its own, and GitHub's failure notification for the run is the only alert.
+A failed check or build leaves the release a draft, so users see nothing and the previous version stays Latest. Nothing retries on its own, and GitHub's failure notification for the run is the only alert.
 
 **Retry a transient failure.** Re-run the failed jobs to fix a runner, network, or flaky-install problem:
 
@@ -102,7 +104,7 @@ A failed build leaves the release a draft, so users see nothing and the previous
 - Legs that passed keep their artifacts, and `publish` runs once every leg has succeeded. `publish` replaces files that are already attached, so a re-run also finishes a half-uploaded release.
 - The workflow keeps artifacts for 7 days (`retention-days` in `release.yml`). After that, re-run the whole workflow instead of only the failed jobs.
 
-**Fix a failure in the code.** A re-run builds the same tagged code, so it fails again. Merge the fix and release the next version from the new release PR, then delete the failed draft release but keep its tag, which release-please uses to find where the next changelog starts.
+**Fix a failure in the code.** A re-run checks and builds the same tagged code, so it fails again. Merge the fix and release the next version from the new release PR, then delete the failed draft release but keep its tag, which release-please uses to find where the next changelog starts.
 
 ## Choose a version
 

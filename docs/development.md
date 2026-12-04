@@ -79,7 +79,7 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every pull request and every push to `main`:
+`.github/workflows/ci.yml` runs on every pull request and every push to `main`. The Release workflow also calls it on the release commit before it builds (see `docs/releasing.md`):
 
 | Job              | Runs on                                           | What it checks                                                                                                                                                                           |
 | ---------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
