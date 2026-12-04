@@ -16,7 +16,7 @@ import { AttentionPrompt } from './attention-prompt';
 import { CiRunView } from './ci-run-view';
 import { ConversationHeader } from './conversation-header';
 import styles from './conversation-pane.module.css';
-import { ConversationTimeline } from './conversation-timeline';
+import { ConversationTimeline, firstNewItemId } from './conversation-timeline';
 import { DeleteBranchBanner } from './delete-branch-banner';
 import { NewUpdatesBanner } from './new-updates-banner';
 import { LinkFailureBanner } from './link-failure-banner';
@@ -157,13 +157,14 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     }
     body = <CiRunView ciRun={conversation.ciRun} />;
   } else if (conversation) {
+    const newSince = dividerSince?.threadId === threadId ? dividerSince.since : null;
     body =
       attention !== null && eventCategory !== null ? (
         <ConversationTimeline key={item?.key} conversation={conversation} collapse={{ events: attention.events, expanded: expansion.expanded, onExpand: expansion.expand }} />
       ) : (
         <>
-          <ConversationTimeline key={thread.id} conversation={conversation} newSince={dividerSince?.threadId === threadId ? dividerSince.since : null} endBreak={conversation.kind === 'pullRequest'} />
-          {conversation.kind === 'pullRequest' && <PrChecks key={thread.id} threadId={thread.id} checksUrl={`${conversation.htmlUrl}/checks`} />}
+          <ConversationTimeline key={thread.id} conversation={conversation} newSince={newSince} endBreak={conversation.kind === 'pullRequest'} />
+          {conversation.kind === 'pullRequest' && <PrChecks key={thread.id} threadId={thread.id} checksUrl={`${conversation.htmlUrl}/checks`} changedSince={firstNewItemId(conversation.items, newSince) === null ? newSince : null} />}
         </>
       );
   } else if (error?.kind === 'offline') {

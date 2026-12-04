@@ -11,6 +11,7 @@ import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { CheckItem } from './check-item';
+import { NewDivider } from './conversation-timeline';
 import type { Tone } from './check-item';
 import { ExternalLink } from './external-link';
 import { CHECKS_FAILED_TITLE, describeChecksFailure } from './pr-checks-failure';
@@ -137,17 +138,25 @@ function ChecksBox({ checks }: { checks: PullRequestChecks }) {
   );
 }
 
+const CHECKS_CHANGED_TEXT = 'PR checks changed since you last read';
+
+function isLaterThan(time: string | null, since: string): boolean {
+  return time !== null && Date.parse(time) > Date.parse(since);
+}
+
 type PrChecksProps = {
   threadId: string;
   /** Where "Open on GitHub" goes when the checks can't load. */
   checksUrl: string;
+  /** The pane's "new since" anchor, or `null` when a timeline item already carries the divider or the thread was read at open. */
+  changedSince?: string | null;
 };
 
 type Result = { threadId: string; afterRetry: boolean } & ({ checks: PullRequestChecks; error?: undefined } | { checks?: undefined; error: ConversationError });
 type Attempt = { count: number; byReader: boolean };
 
 /** Fetches the pull request's current checks every time it mounts and keeps none of them. */
-export function PrChecks({ threadId, checksUrl }: PrChecksProps) {
+export function PrChecks({ threadId, checksUrl, changedSince = null }: PrChecksProps) {
   const [result, setResult] = useState<Result | null>(null);
   const [attempt, setAttempt] = useState<Attempt>({ count: 0, byReader: false });
   const offline = useSyncStore((state) => state.syncStatus?.state === 'offline');
@@ -238,9 +247,14 @@ export function PrChecks({ threadId, checksUrl }: PrChecksProps) {
     content = <ChecksBox checks={loaded.checks} />;
   }
 
+  const changed = changedSince !== null && loaded?.checks !== undefined && loaded.checks.checks.some((check) => isLaterThan(check.completedAt, changedSince) || isLaterThan(check.startedAt, changedSince));
+
   return (
-    <section ref={sectionRef} tabIndex={-1} aria-label="PR checks">
-      {content}
-    </section>
+    <>
+      {changed && <NewDivider label={CHECKS_CHANGED_TEXT} />}
+      <section ref={sectionRef} tabIndex={-1} aria-label="PR checks">
+        {content}
+      </section>
+    </>
   );
 }

@@ -2536,7 +2536,7 @@ const WORKFLOW_RUN_ID_BASE = 32_000_000_000;
  * Gives the pull requests their head commit's checks, as GitHub's checks list shows them. One open pull request, in the
  * repository of the seeded CI notification when it has one, fails with a mix of every state: a failing and a cancelled
  * required check, successful and skipped ones, a running one, a third-party app, and a commit status. One pull request has no
- * checks at all. The rest pass. It draws from its own random stream, so every other part of the inbox stays the same for a seed.
+ * checks at all. One unread open pull request is read after its last timeline item, so its checks are the only thing new. The rest pass. It draws from its own random stream, so every other part of the inbox stays the same for a seed.
  */
 function addPullRequestChecks(r: Random, ctx: Context, threads: MockThread[]) {
   const pullRequests = threads.flatMap((thread) => (thread.conversation.kind === 'pullRequest' ? [{ thread, conversation: thread.conversation }] : []));
@@ -2593,6 +2593,14 @@ function addPullRequestChecks(r: Random, ctx: Context, threads: MockThread[]) {
     }
     const names = ['lint', 'test-webview', 'test-rust (ubuntu-22.04)'];
     conversation.checks = { state: 'SUCCESS', contexts: names.slice(0, r.int(1, names.length)).map((name) => run(name, 'SUCCESS', 0)) };
+  }
+  const checkedOnly = pullRequests.find((pullRequest) => pullRequest !== failing && pullRequest !== unchecked && pullRequest.thread.notification.unread && pullRequest.conversation.state === 'OPEN');
+  if (checkedOnly) {
+    // Read after the last timeline item and before its checks start, so the checks are the only thing new.
+    const { notification } = checkedOnly.thread;
+    const lastMs = Date.parse(checkedOnly.conversation.timeline.at(-1)?.createdAt ?? checkedOnly.conversation.createdAt);
+    notification.last_read_at = toIso(lastMs + MINUTE_MS / 2);
+    notification.updated_at = toIso(Math.max(Date.parse(notification.updated_at), lastMs + 2 * MINUTE_MS));
   }
 }
 

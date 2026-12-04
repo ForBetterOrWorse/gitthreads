@@ -521,4 +521,18 @@ describe('CI threads', () => {
     expect(failedRun?.html_url).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+$/);
     expect(failedRun?.head_sha).toMatch(/^[0-9a-f]{40}$/);
   });
+
+  it('should seed an unread pull request whose checks are the only thing newer than its read time', () => {
+    const matches = inboxFor({ seed: 1 }).threads.filter(({ notification, conversation }) => {
+      if (conversation.kind !== 'pullRequest' || !notification.unread || notification.last_read_at === null || !conversation.checks) {
+        return false;
+      }
+      const readAt = Date.parse(notification.last_read_at);
+      const lastItem = Date.parse(conversation.timeline.at(-1)?.createdAt ?? conversation.createdAt);
+      const checkStarts = conversation.checks.contexts.map((context) => Date.parse('startedAt' in context ? (context.startedAt ?? '') : context.createdAt));
+      return lastItem <= readAt && checkStarts.some((start) => start > readAt) && readAt < Date.parse(notification.updated_at);
+    });
+
+    expect(matches.length).toBeGreaterThan(0);
+  });
 });

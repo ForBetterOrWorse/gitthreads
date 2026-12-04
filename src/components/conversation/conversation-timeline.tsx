@@ -693,7 +693,7 @@ const PREVIOUS_REVIEW_STATES: Record<string, string> = {
 const NEW_DIVIDER_TEXT = 'New since you last read';
 
 /** Returns the id of the first item, in reading order, created after `newSince`. Replies and review comments count. */
-function firstNewItemId(items: ConversationItem[], newSince: string | null): string | null {
+export function firstNewItemId(items: ConversationItem[], newSince: string | null): string | null {
   if (newSince === null) {
     return null;
   }
@@ -710,10 +710,10 @@ function firstNewItemId(items: ConversationItem[], newSince: string | null): str
   return null;
 }
 
-function NewDivider() {
+export function NewDivider({ label = NEW_DIVIDER_TEXT }: { label?: string }) {
   return (
-    <div role="separator" aria-label={NEW_DIVIDER_TEXT} className={styles.newDivider}>
-      {NEW_DIVIDER_TEXT}
+    <div role="separator" aria-label={label} className={styles.newDivider}>
+      {label}
     </div>
   );
 }
