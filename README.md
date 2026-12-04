@@ -42,7 +42,7 @@
       <img src="docs/images/thread.png" alt="GitThreads showing a merged pull request, &quot;docs: update API documentation #32&quot;. The sidebar lists Inbox, Priority groups, and repositories with unread counts, and the middle column lists notifications. The conversation on the right opens with the description, then an approval by one reviewer, then a review comment with a nested reply that shows a code diff." width="100%">
     </td>
     <td width="50%" valign="top">
-      <img src="docs/images/need-attention.png" alt="GitThreads with the Need attention group expanded in the sidebar, showing Mentioned you, Mentioned your team, Review requests, Assigned, Approval requests, and Security alerts, each with a count. Mentioned you is selected. On the right, a closed pull request shows only the comment that mentions the user, under the notice &quot;Showing comments that mention you&quot; with a View full thread button. Other activity is collapsed behind &quot;Load more&quot; rows." width="100%">
+      <img src="docs/images/need-attention.png" alt="GitThreads with the Need attention group expanded in the sidebar, showing Mentioned you, Mentioned your team, Review requests, Assigned, Approval requests, and Security alerts, each with a count. Mentioned you is selected. On the right, an open pull request shows only the comment that mentions the user, under the notice &quot;Showing comments that mention you&quot; with a Show all button. Other activity is collapsed behind &quot;Load more&quot; rows." width="100%">
     </td>
   </tr>
   <tr>
