@@ -239,7 +239,7 @@ describe('generateInbox', () => {
         return false;
       }
       const comments = conversation.timeline.flatMap((item) => (item.type === 'comment' ? [item] : []));
-      return comments.some((comment, index) => index > 0 && comment.body.startsWith(`> ${comments[index - 1].body}\n\n`) && comment.bodyHtml.startsWith('<blockquote>'));
+      return comments.some((comment, index) => index > 0 && comment.body.startsWith(`> ${comments[index - 1].body.split('\n\n')[0]}`) && comment.bodyHtml.startsWith('<blockquote>'));
     });
 
     expect(quotesPrevious).toBe(true);

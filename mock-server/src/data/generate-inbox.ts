@@ -1305,7 +1305,7 @@ function buildTimeline(ctx: Context, plan: ThreadPlan, updatedMs: number, allowR
   const bodies = fillBodies(ctx, plan, count, mentionAt);
   const rendered = bodies.map(paragraph);
   if (plan.quoteReply) {
-    const exchange = quoteExchange(r);
+    const exchange = quoteExchange();
     kinds[count - 2] = 'comment';
     rendered[count - 2] = exchange.quoted;
     rendered[count - 1] = exchange.reply;

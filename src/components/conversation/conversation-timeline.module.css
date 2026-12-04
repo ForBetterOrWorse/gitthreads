@@ -267,6 +267,24 @@
   text-underline-offset: 0.05rem;
 }
 
+/* Quoted text matches github.com's markdown-body: a thin bar flush with the text edge, 16px of padding, and muted text. Without this the browser's default 40px margin pushes the quote far in. */
+.markdown blockquote {
+  margin-block: 0 var(--base-size-16);
+  margin-inline: 0;
+  padding-block: 0;
+  padding-inline: var(--base-size-16);
+  color: var(--fgColor-muted);
+  border-inline-start: var(--borderWidth-thicker) solid var(--borderColor-default);
+}
+
+.markdown blockquote > :first-child {
+  margin-block-start: 0;
+}
+
+.markdown blockquote > :last-child {
+  margin-block-end: 0;
+}
+
 .markdown [data-mention] {
   font-weight: var(--base-text-weight-semibold);
   text-decoration: none;
