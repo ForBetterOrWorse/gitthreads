@@ -22,6 +22,7 @@ import { NewUpdatesBanner } from './new-updates-banner';
 import { LinkFailureBanner } from './link-failure-banner';
 import { openItemOnGithub } from './open-on-github';
 import { PrChecks } from './pr-checks';
+import { restrictedReason } from './restricted-reason';
 import { useAttentionExpansion } from './use-attention-expansion';
 import { type LoadError, useConversation } from './use-conversation';
 
@@ -52,10 +53,6 @@ function errorReason(error: ShownError, authMethod: AuthMethod | null, autoRetry
 }
 
 const LOAD_FAILED_TITLE = "Couldn't load this conversation.";
-
-function restrictedReason(org: string | null): string {
-  return `${org ?? 'This organization'} hasn't approved GitThreads. Ask an owner of the organization to approve it.`;
-}
 
 type ConversationPaneProps = {
   /** Opens the personal access token panel. Without it, the "Use a token" action does not render. Receives the button so focus can return to it. */
@@ -166,7 +163,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       ) : (
         <>
           <ConversationTimeline key={thread.id} conversation={conversation} newSince={dividerSince?.threadId === threadId ? dividerSince.since : null} endBreak={conversation.kind === 'pullRequest'} />
-          {conversation.kind === 'pullRequest' && <PrChecks key={thread.id} threadId={thread.id} />}
+          {conversation.kind === 'pullRequest' && <PrChecks key={thread.id} threadId={thread.id} checksUrl={`${conversation.htmlUrl}/checks`} />}
         </>
       );
   } else if (error?.kind === 'offline') {

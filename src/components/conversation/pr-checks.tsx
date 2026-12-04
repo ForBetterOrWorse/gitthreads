@@ -1,14 +1,19 @@
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, SkipIcon, StopIcon, XCircleFillIcon } from '@primer/octicons-react';
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, LinkExternalIcon, SkipIcon, StopIcon, XCircleFillIcon } from '@primer/octicons-react';
 import type { Icon } from '@primer/octicons-react';
 import { Banner, Button, IconButton, Label, Stack, VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Check } from '../../ipc/bindings/Check';
+import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
-import { fetchPrChecks } from '../../ipc/commands';
+import { fetchPrChecks, isConversationError, openLink } from '../../ipc/commands';
+import { useSessionStore } from '../../store/session-store';
+import { useSyncStore } from '../../store/sync-store';
+import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { CheckItem } from './check-item';
 import type { Tone } from './check-item';
 import { ExternalLink } from './external-link';
+import { CHECKS_FAILED_TITLE, describeChecksFailure } from './pr-checks-failure';
 import { categoryCounts, categoryOf, checkLabel, countsLine, groupChecks, resultText, summaryHeading } from './pr-checks-groups';
 import type { CheckCategory, CheckGroup } from './pr-checks-groups';
 import styles from './pr-checks.module.css';
@@ -134,24 +139,37 @@ function ChecksBox({ checks }: { checks: PullRequestChecks }) {
 
 type PrChecksProps = {
   threadId: string;
+  /** Where "Open on GitHub" goes when the checks can't load. */
+  checksUrl: string;
 };
 
+type Result = { threadId: string; afterRetry: boolean } & ({ checks: PullRequestChecks; error?: undefined } | { checks?: undefined; error: ConversationError });
+type Attempt = { count: number; byReader: boolean };
+
 /** Fetches the pull request's current checks every time it mounts and keeps none of them. */
-export function PrChecks({ threadId }: PrChecksProps) {
-  const [result, setResult] = useState<{ threadId: string; checks: PullRequestChecks | null } | null>(null);
-  const [attempt, setAttempt] = useState(0);
+export function PrChecks({ threadId, checksUrl }: PrChecksProps) {
+  const [result, setResult] = useState<Result | null>(null);
+  const [attempt, setAttempt] = useState<Attempt>({ count: 0, byReader: false });
+  const offline = useSyncStore((state) => state.syncStatus?.state === 'offline');
+  const wasOffline = useRef(offline);
+  const authMethod = useSessionStore((state) => state.session?.authMethod ?? null);
+  const sectionRef = useRef<HTMLElement>(null);
+  const bannerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let stale = false;
     fetchPrChecks(threadId).then(
       (checks) => {
         if (!stale) {
-          setResult({ threadId, checks });
+          setResult({ threadId, checks, afterRetry: attempt.byReader });
         }
       },
-      () => {
+      (reason: unknown) => {
+        if (!isConversationError(reason)) {
+          throw reason;
+        }
         if (!stale) {
-          setResult({ threadId, checks: null });
+          setResult({ threadId, error: reason, afterRetry: attempt.byReader });
         }
       }
     );
@@ -160,12 +178,33 @@ export function PrChecks({ threadId }: PrChecksProps) {
     };
   }, [threadId, attempt]);
 
+  const loaded = result?.threadId === threadId ? result : null;
+
   const retry = () => {
+    // The banner and its button unmount below, so focus moves to the section first.
+    sectionRef.current?.focus();
     setResult(null);
-    setAttempt((count) => count + 1);
+    setAttempt((previous) => ({ count: previous.count + 1, byReader: true }));
   };
 
-  const loaded = result?.threadId === threadId ? result : null;
+  useEffect(() => {
+    const cameBackOnline = wasOffline.current && !offline;
+    wasOffline.current = offline;
+    if (cameBackOnline && loaded?.error?.kind === 'offline') {
+      setResult(null);
+      setAttempt((previous) => ({ count: previous.count + 1, byReader: false }));
+    }
+  }, [offline, loaded]);
+
+  useEffect(() => {
+    if (loaded?.error && loaded.afterRetry) {
+      bannerRef.current?.focus();
+    }
+  }, [loaded]);
+
+  // After a retry the focus move says what happened, so only a failure the reader didn't ask for is announced.
+  useAnnounceOnShow(loaded?.error && !loaded.afterRetry ? `${CHECKS_FAILED_TITLE} ${describeChecksFailure(loaded.error, authMethod).description}` : null);
+
   let content;
   if (loaded === null) {
     content = (
@@ -174,13 +213,34 @@ export function PrChecks({ threadId }: PrChecksProps) {
         <SkeletonText lines={2} aria-hidden="true" />
       </div>
     );
-  } else if (loaded.checks === null) {
-    content = <Banner title="Couldn't load PR checks." variant="critical" primaryAction={<Banner.PrimaryAction onClick={retry}>Try again</Banner.PrimaryAction>} />;
+  } else if (loaded.error) {
+    const failure = describeChecksFailure(loaded.error, authMethod);
+    content = (
+      <Banner
+        ref={bannerRef}
+        title={CHECKS_FAILED_TITLE}
+        variant={failure.variant}
+        primaryAction={failure.action === 'retry' ? <Banner.PrimaryAction onClick={retry}>Try again</Banner.PrimaryAction> : undefined}
+        secondaryAction={
+          failure.action === 'openOnGithub' ? (
+            <Banner.SecondaryAction trailingVisual={LinkExternalIcon} onClick={() => void openLink(checksUrl)}>
+              Open on GitHub
+            </Banner.SecondaryAction>
+          ) : undefined
+        }
+      >
+        <Banner.Description>{failure.description}</Banner.Description>
+      </Banner>
+    );
   } else if (loaded.checks.checks.length === 0) {
     content = <p className={styles.message}>The latest commit has no checks.</p>;
   } else {
     content = <ChecksBox checks={loaded.checks} />;
   }
 
-  return <section aria-label="PR checks">{content}</section>;
+  return (
+    <section ref={sectionRef} tabIndex={-1} aria-label="PR checks">
+      {content}
+    </section>
+  );
 }
