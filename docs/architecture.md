@@ -109,7 +109,7 @@ The database is SQLite through `rusqlite` (bundled), and the code is in `src-tau
 
 - The runner turns `foreign_keys` off before migrating. SQLite ignores that pragma inside a transaction, and with it on, the drop step of a create-copy-drop-rename rebuild of `thread` would cascade-delete every event and conversation. Each migration runs `PRAGMA foreign_key_check` before it commits.
 - `schema_snapshot.sql` holds the schema of a fresh database. A test fails when it drifts. Regeneration is in `docs/development.md`.
-- The rules for changing the schema before and after the first release are in `AGENTS.md` ("Database schema").
+- The rules for changing the schema are in `AGENTS.md` ("Database schema").
 
 ### Thread rules
 
