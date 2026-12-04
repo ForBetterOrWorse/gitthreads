@@ -1,6 +1,5 @@
-import { MarkGithubIcon } from '@primer/octicons-react';
-import { Banner, Stack, VisuallyHidden } from '@primer/react';
-import { Blankslate, SkeletonText } from '@primer/react/experimental';
+import { Banner, VisuallyHidden } from '@primer/react';
+import { SkeletonText } from '@primer/react/experimental';
 import { useEffect, useMemo, useRef } from 'react';
 import { isNotificationEvent, isWholeThread } from '../../inbox/home-of';
 import { runTriageAction } from '../../inbox/run-triage-action';
@@ -11,6 +10,7 @@ import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import { formatTime } from '../app-shell/format-time';
+import { MissingContent } from '../feedback/missing-content';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { AttentionPrompt } from './attention-prompt';
 import { CiRunView } from './ci-run-view';
@@ -129,11 +129,9 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     return (
       <div className={styles.pane}>
         <LinkFailureBanner />
-        <Stack justify="center" padding="normal" gap="none" className={styles.empty}>
-          <Blankslate size="small">
-            <Blankslate.Heading>Select {noun === 'item' ? 'an item' : 'a thread'} to read it</Blankslate.Heading>
-          </Blankslate>
-        </Stack>
+        <div className={styles.empty}>
+          <MissingContent placement="pane" title={`Select ${noun === 'item' ? 'an item' : 'a thread'} to read it`} />
+        </div>
       </div>
     );
   }
@@ -141,15 +139,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   let body;
   if (conversation?.kind === 'none') {
     body = (
-      <Stack justify="center" gap="none" className={styles.centered}>
-        <Blankslate size="small">
-          <Blankslate.Heading>Details for this notification aren&apos;t available</Blankslate.Heading>
-          {/* PrimaryAction passes its props to Primer's Button, but its types leave out leadingVisual. */}
-          <Blankslate.PrimaryAction {...({ leadingVisual: MarkGithubIcon } as object)} onClick={() => openItemOnGithub(itemKey(thread.id, attention?.category))}>
-            Open on GitHub
-          </Blankslate.PrimaryAction>
-        </Blankslate>
-      </Stack>
+      <MissingContent placement="pane" headingLevel="h3" title="Details for this notification aren't available" primaryAction={{ label: 'Open on GitHub', external: true, onClick: () => openItemOnGithub(itemKey(thread.id, attention?.category)) }} />
     );
   } else if (conversation?.kind === 'ciRun') {
     if (conversation.ciRun === null) {
@@ -168,14 +158,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
         </>
       );
   } else if (error?.kind === 'offline') {
-    body = (
-      <Stack justify="center" gap="none" className={styles.centered}>
-        <Blankslate size="small">
-          <Blankslate.Heading>This conversation hasn&apos;t been loaded yet</Blankslate.Heading>
-          <Blankslate.Description>It&apos;ll load when you&apos;re back online.</Blankslate.Description>
-        </Blankslate>
-      </Stack>
-    );
+    body = <MissingContent placement="pane" headingLevel="h3" title="This conversation hasn't been loaded yet" description="It'll load when you're back online." />;
   } else if (error?.kind === 'restricted') {
     body = (
       <Banner title={LOAD_FAILED_TITLE} variant="warning" primaryAction={onUseToken ? <Banner.PrimaryAction onClick={(event) => onUseToken(event.currentTarget)}>Use a token</Banner.PrimaryAction> : undefined}>

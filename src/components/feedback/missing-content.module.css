@@ -1,0 +1,15 @@
+.pane {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-block-size: 100%;
+}
+
+.visual {
+  color: var(--fgColor-muted);
+}
+
+/* Primer's Blankslate ignores its size prop here and renders every heading at 1rem. */
+.root .heading {
+  font: var(--text-title-shorthand-medium);
+}

@@ -1,12 +1,3 @@
-.centered {
-  min-block-size: 100%;
-}
-
-/* Primer's Blankslate ignores its size prop here and renders every heading at 1rem. */
-.centered h2 {
-  font: var(--text-title-shorthand-medium);
-}
-
 .box {
   overflow: hidden;
   border: var(--borderWidth-thin) solid var(--borderColor-default);
