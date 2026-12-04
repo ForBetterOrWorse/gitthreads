@@ -1,6 +1,6 @@
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, SkipIcon, StopIcon, XCircleFillIcon } from '@primer/octicons-react';
 import type { Icon } from '@primer/octicons-react';
-import { Button, IconButton, Label, Stack, VisuallyHidden } from '@primer/react';
+import { Banner, Button, IconButton, Label, Stack, VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Check } from '../../ipc/bindings/Check';
@@ -139,6 +139,7 @@ type PrChecksProps = {
 /** Fetches the pull request's current checks every time it mounts and keeps none of them. */
 export function PrChecks({ threadId }: PrChecksProps) {
   const [result, setResult] = useState<{ threadId: string; checks: PullRequestChecks | null } | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let stale = false;
@@ -157,7 +158,12 @@ export function PrChecks({ threadId }: PrChecksProps) {
     return () => {
       stale = true;
     };
-  }, [threadId]);
+  }, [threadId, attempt]);
+
+  const retry = () => {
+    setResult(null);
+    setAttempt((count) => count + 1);
+  };
 
   const loaded = result?.threadId === threadId ? result : null;
   let content;
@@ -169,7 +175,7 @@ export function PrChecks({ threadId }: PrChecksProps) {
       </div>
     );
   } else if (loaded.checks === null) {
-    content = <p className={styles.message}>Couldn&apos;t load PR checks. They&apos;ll load the next time you open this pull request.</p>;
+    content = <Banner title="Couldn't load PR checks." variant="critical" primaryAction={<Banner.PrimaryAction onClick={retry}>Try again</Banner.PrimaryAction>} />;
   } else if (loaded.checks.checks.length === 0) {
     content = <p className={styles.message}>The latest commit has no checks.</p>;
   } else {

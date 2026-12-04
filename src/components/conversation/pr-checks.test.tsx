@@ -78,16 +78,23 @@ describe('PrChecks', () => {
     expect(await screen.findByText('The latest commit has no checks.')).toBeVisible();
   });
 
-  it('should explain a load failure without a retry control', async () => {
+  it('should offer to try again after a load failure and show the checks when the retry works', async () => {
+    let calls = 0;
     installTauriMocks({
       fetch_pr_checks: () => {
-        throw { kind: 'other', message: 'boom' };
+        calls += 1;
+        if (calls === 1) {
+          throw { kind: 'other', message: 'boom' };
+        }
+        return checks({ state: null });
       },
     });
     render(<PrChecks threadId="t1" />);
 
-    expect(await screen.findByText("Couldn't load PR checks. They'll load the next time you open this pull request.")).toBeVisible();
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load PR checks.")).toBeVisible();
+    await userEvent.click(screen.getAllByRole('button', { name: 'Try again' })[0]);
+
+    expect(await screen.findByText('The latest commit has no checks.')).toBeVisible();
   });
 
   it('should link to all checks when GitHub has more than the first page', async () => {
