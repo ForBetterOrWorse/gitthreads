@@ -31,8 +31,9 @@ use crate::github::limits::RequestError;
 use crate::links::{subject_id, thread_html_url};
 use crate::state::{ClosableDb, lock_db};
 
-/// A guard against a cursor loop. 100 items per page, so this is 5,000 timeline items.
-const MAX_PAGES: usize = 50;
+/// A guard against a cursor loop. The queries read 30 or 100 items per page, so this is at least
+/// 6,000 timeline items.
+const MAX_PAGES: usize = 200;
 
 const GITHUB_PREFIX: &str = "https://github.com/";
 const RELEASE_ACCEPT: &str = "application/vnd.github.html+json";
@@ -278,6 +279,31 @@ struct Request<'a> {
     number: i64,
 }
 
+/// Fetches one timeline page, trying once more after a transient failure. A long thread's page can
+/// time out on GitHub's side, and the second try keeps the pages already fetched.
+async fn fetch_page<D: DeserializeOwned>(
+    request: &Request<'_>,
+    after: Option<&str>,
+) -> Result<D, RequestError> {
+    let send = || {
+        request.client.graphql(
+            request.operation,
+            request.query,
+            json!({
+                "owner": request.owner,
+                "name": request.name,
+                "number": request.number,
+                "after": after,
+            }),
+            request.token,
+        )
+    };
+    match send().await {
+        Err(error) if error.is_transient() => send().await,
+        result => result,
+    }
+}
+
 /// Fetches every timeline page and appends the later pages' nodes to the first page's, in order.
 async fn fetch_pages<D, T, N>(
     request: &Request<'_>,
@@ -290,19 +316,7 @@ where
     let mut first: Option<T> = None;
     let mut after: Option<String> = None;
     for _ in 0..MAX_PAGES {
-        let data: D = request
-            .client
-            .graphql(
-                request.operation,
-                request.query,
-                json!({
-                    "owner": request.owner,
-                    "name": request.name,
-                    "number": request.number,
-                    "after": after,
-                }),
-                request.token,
-            )
+        let data: D = fetch_page(request, after.as_deref())
             .await
             .map_err(map_error)?;
         let mut page = subject(data).ok_or(ConversationError::NotFound)?;
@@ -948,6 +962,102 @@ mod tests {
             .collect();
         assert_eq!(ids, ["post", "IC_1", "IC_2", "IC_3", "IC_4"]);
         assert_eq!(request_count(&server).await, 3);
+    }
+
+    async fn mount_failures(
+        server: &MockServer,
+        after: Value,
+        response: ResponseTemplate,
+        times: u64,
+    ) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"variables": {"after": after}})))
+            .respond_with(response)
+            .up_to_n_times(times)
+            .with_priority(1)
+            .mount(server)
+            .await;
+    }
+
+    fn timed_out() -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({"data": null, "errors": [{
+            "message": "Something went wrong while executing your query. This may be the result of a timeout."
+        }]}))
+    }
+
+    #[tokio::test]
+    async fn should_retry_a_failed_page_once_without_refetching_earlier_pages() {
+        for failure in [ResponseTemplate::new(502), timed_out()] {
+            let server = MockServer::start().await;
+            mount_page(
+                &server,
+                "IssueConversation",
+                Value::Null,
+                issue_page(vec![comment("IC_1")], Some("c1")),
+            )
+            .await;
+            mount_page(
+                &server,
+                "IssueConversation",
+                json!("c1"),
+                issue_page(vec![comment("IC_2")], None),
+            )
+            .await;
+            mount_failures(&server, json!("c1"), failure, 1).await;
+            let (_dir, db) = db_with_thread("Issue", UPDATED);
+
+            let conversation = run(&server, &db).await.unwrap();
+
+            let ids: Vec<&str> = conversation
+                .items
+                .iter()
+                .map(ConversationItem::id)
+                .collect();
+            assert_eq!(ids, ["post", "IC_1", "IC_2"]);
+            assert_eq!(request_count(&server).await, 3);
+        }
+    }
+
+    #[tokio::test]
+    async fn should_fail_when_the_retry_of_a_page_fails_too() {
+        let server = MockServer::start().await;
+        mount_failures(&server, Value::Null, ResponseTemplate::new(502), 2).await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            issue_page(vec![comment("IC_1")], None),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+
+        assert_eq!(
+            run(&server, &db).await.unwrap_err(),
+            ConversationError::Other {
+                message: REASON_GENERIC.to_owned()
+            }
+        );
+        assert_eq!(request_count(&server).await, 2);
+    }
+
+    #[tokio::test]
+    async fn should_not_retry_an_answer_that_a_second_try_cannot_change() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"repository": {"issue": null}},
+                "errors": [{"type": "NOT_FOUND", "message": "Could not resolve"}],
+            })))
+            .mount(&server)
+            .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+
+        assert_eq!(
+            run(&server, &db).await.unwrap_err(),
+            ConversationError::NotFound
+        );
+        assert_eq!(request_count(&server).await, 1);
     }
 
     #[tokio::test]

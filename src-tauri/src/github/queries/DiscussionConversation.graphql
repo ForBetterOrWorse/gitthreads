@@ -15,7 +15,7 @@ query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $af
         login
         avatarUrl
       }
-      comments(first: 100, after: $after) {
+      comments(first: 30, after: $after) {
         pageInfo {
           hasNextPage
           endCursor

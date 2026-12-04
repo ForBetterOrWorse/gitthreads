@@ -21,6 +21,8 @@ import {
 type ConversationItem = MockTimelineItem;
 
 export const PAGE_SIZE = 100;
+/** The page size of the pull request timeline and discussion comments, which the app's queries keep small because each item nests its own list. */
+export const PARENT_PAGE_SIZE = 30;
 export const NESTED_PAGE_SIZE = 50;
 /** The windows the `IssueActivityFields` and `DiscussionActivityFields` fragments read: the last 25 timeline items, and the last 10 review comments, discussion comments, and replies. */
 export const ACTIVITY_TIMELINE_ITEMS = 25;
@@ -517,7 +519,7 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
       nameWithOwner: pullRequest.headRepository.nameWithOwner,
       defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name },
     },
-    timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true), after, (item) => timelineNode(item, { id: nodeId(pullRequest), typename: 'PullRequest' })),
+    timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true), after, (item) => timelineNode(item, { id: nodeId(pullRequest), typename: 'PullRequest' }), PARENT_PAGE_SIZE),
   };
 }
 
@@ -549,7 +551,7 @@ export function discussionShape(discussion: MockDiscussionConversation, after: s
     createdAt: discussion.createdAt,
     closed: discussion.closed,
     author: author(discussion.author),
-    comments: paginate(discussion.comments, after, discussionCommentNode),
+    comments: paginate(discussion.comments, after, discussionCommentNode, PARENT_PAGE_SIZE),
   };
 }
 

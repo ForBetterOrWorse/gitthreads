@@ -21,6 +21,21 @@ pub enum RequestError {
     GraphQl(Vec<String>),
 }
 
+impl RequestError {
+    /// A failure that the same request can get past on a second try: no answer in time, a GitHub
+    /// server error, or an untyped GraphQL error, which is how GitHub reports a query that timed
+    /// out on its side.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Offline | Self::GraphQl(_) => true,
+            Self::Http { status, .. } => *status >= 500,
+            Self::RateLimited { .. } | Self::Unauthorized | Self::NotFound | Self::Forbidden(_) => {
+                false
+            }
+        }
+    }
+}
+
 fn header_i64(headers: &HeaderMap, name: &str) -> Option<i64> {
     headers.get(name)?.to_str().ok()?.trim().parse().ok()
 }
