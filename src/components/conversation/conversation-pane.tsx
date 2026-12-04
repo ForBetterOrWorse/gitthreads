@@ -13,6 +13,7 @@ import { useViewStore } from '../../store/view-store';
 import { formatTime } from '../app-shell/format-time';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { AttentionPrompt } from './attention-prompt';
+import { CiRunView } from './ci-run-view';
 import { ConversationHeader } from './conversation-header';
 import styles from './conversation-pane.module.css';
 import { ConversationTimeline } from './conversation-timeline';
@@ -153,6 +154,11 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
         </Blankslate>
       </Stack>
     );
+  } else if (conversation?.kind === 'ciRun') {
+    if (conversation.ciRun === null) {
+      throw new Error('A ciRun conversation has no ciRun.');
+    }
+    body = <CiRunView ciRun={conversation.ciRun} />;
   } else if (conversation) {
     body =
       attention !== null && eventCategory !== null ? (

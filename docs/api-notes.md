@@ -87,7 +87,26 @@ From one page of 50:
 
 - Reasons seen: `author`, `comment`, `review_requested`, `state_change`, `subscribed`.
 - `latest_comment_url` is `null` on some pull requests (no comments yet), so parsers treat it as optional.
-- `Discussion`, `Release`, `CheckSuite`, and `Commit` threads were not in the sample. Whether a discussion's `subject.url` is `null` is unverified. Keep the `FindDiscussion` fallback, and have the mock produce discussions with `subject.url: null`.
+- `Discussion`, `Release`, and `Commit` threads were not in the sample. GitHub doesn't document their shapes; these come from public code that reads real notifications (checked 2026-12-04):
+  - `Discussion`: `subject.url` is `null`. The app reads the number from `subject.url` when one is present, and otherwise finds the discussion with the `FindDiscussion` search by title. The mock produces discussions with `subject.url: null`.
+  - `Release`: `subject.url` is always `https://api.github.com/repos/{owner}/{repo}/releases/{id}`.
+  - `Commit`: `subject.url` is `https://api.github.com/repos/{owner}/{repo}/commits/{sha}`, and `latest_comment_url` is `null` or a commit comment at `https://api.github.com/repos/{owner}/{repo}/comments/{id}`.
+
+### CI notifications (`CheckSuite`)
+
+Captured from a test repository (observed 2026-12-04):
+
+- `subject.type` is `"CheckSuite"` and the reason is `ci_activity`. `subject.url` and `subject.latest_comment_url` are `null`. No field carries a run id, and the thread id is the notification id.
+- The title reads `<workflow name> workflow run[, Attempt #<n>] <outcome> for <branch> branch`. The captured title is `Notification test workflow run failed for test/ci-notification branch`. GitHub does not document titles. Public code that parses real titles (checked 2026-12-04) shows the rest: `, Attempt #<n>` on a re-run, and the outcomes `succeeded`, `failed`, `failed at startup`, `cancelled`, and `skipped`. `failed at startup` is the run conclusion `startup_failure`, not `failure`.
+- GitHub's docs don't list the `is:` filters of the Actions run search. It takes a run conclusion: `is:success`, `is:failure`, `is:startup_failure`, `is:cancelled`, and `is:skipped` each list only runs with that conclusion (checked 2026-12-04 on a public repo).
+- GitHub opens one thread per failed run, so two failed runs of the same workflow on a branch give two threads with identical titles.
+- The notification arrives about 22 seconds after the run's `updated_at`. The run matching allows 2 minutes (`docs/adr/2026-12-04-ci-run-matching.md`).
+- It is delivered only when the user has "On GitHub" turned on for Actions in their notification settings.
+
+Who is notified, from [Notifications for workflow runs](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs) (checked 2026-12-04):
+
+- A user is notified about workflow runs they triggered, which the run's `triggering_actor` records. The run matching requires it to be the signed-in user.
+- A scheduled workflow notifies the user who created it, or the user who last changed its cron syntax, or the user who re-enabled it. That user need not be the run's `triggering_actor`, so such a notification shows the fallback.
 
 ## 4. Release notes over REST
 
@@ -306,7 +325,7 @@ The conversation parsers run against the mock server and `wiremock` fixtures sha
 
 ## 8. Comment URLs in activity checks
 
-This section follows the GitHub GraphQL reference, checked 2026-11-26. The rows for `IssueComment`, `PullRequestReview`, and `PullRequestReviewComment` came from a summary of the reference page and are unconfirmed against the live API.
+This section follows GitHub's public GraphQL schema ([`schema.docs.graphql`](https://docs.github.com/public/fpt/schema.docs.graphql), checked 2026-12-04).
 
 - `IssueComment`, `PullRequestReview`, `PullRequestReviewComment`, and `DiscussionComment` (comments and replies) have a `url` field, a scalar, so selecting it adds no cost.
 - `AssignedEvent`, `ReviewRequestedEvent`, and `ReopenedEvent` have no `url`.

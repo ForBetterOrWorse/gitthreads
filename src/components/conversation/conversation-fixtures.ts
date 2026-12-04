@@ -1,3 +1,4 @@
+import type { CiRun } from '../../ipc/bindings/CiRun';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { Thread } from '../../ipc/bindings/Thread';
 
@@ -40,7 +41,19 @@ export function makeConversation(overrides: Partial<Conversation> = {}): Convers
     htmlUrl: 'https://github.com/acme/frontend/pull/42',
     items: [],
     branch: null,
+    ciRun: null,
     fetchedForUpdatedAt: '2026-06-01T12:00:00Z',
+    ...overrides,
+  };
+}
+
+export function makeCiRun(overrides: Partial<CiRun> = {}): CiRun {
+  return {
+    workflowName: 'CI',
+    branch: 'main',
+    outcome: 'failure',
+    runsUrl: 'https://github.com/acme/frontend/actions?query=branch%3Amain',
+    result: { kind: 'noMatch' },
     ...overrides,
   };
 }

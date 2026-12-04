@@ -1,0 +1,83 @@
+.centered {
+  min-block-size: 100%;
+}
+
+/* Primer's Blankslate ignores its size prop here and renders every heading at 1rem. */
+.centered h2 {
+  font: var(--text-title-shorthand-medium);
+}
+
+.box {
+  overflow: hidden;
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+}
+
+.top {
+  text-align: center;
+}
+
+.workflowIcon {
+  color: var(--fgColor-accent);
+}
+
+.jobs {
+  inline-size: 100%;
+  border-collapse: collapse;
+  border-block-start: var(--borderWidth-thin) solid var(--borderColor-default);
+  font: var(--text-body-shorthand-medium);
+}
+
+.step {
+  color: var(--fgColor-muted);
+  overflow-wrap: anywhere;
+}
+
+.jobs th,
+.jobs td {
+  padding-block: var(--base-size-12);
+  padding-inline: var(--base-size-16);
+  text-align: start;
+  vertical-align: middle;
+}
+
+.jobs th {
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.jobs .statusCell {
+  inline-size: 1%;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.jobName {
+  color: var(--fgColor-default);
+  overflow-wrap: anywhere;
+}
+
+.detail {
+  color: var(--fgColor-muted);
+  font: var(--text-body-shorthand-small);
+  overflow-wrap: anywhere;
+}
+
+.sha {
+  font-family: var(--fontStack-monospace);
+}
+
+.success {
+  color: var(--fgColor-success);
+}
+
+.danger {
+  color: var(--fgColor-danger);
+}
+
+.muted {
+  color: var(--fgColor-muted);
+}
+
+.attention {
+  color: var(--fgColor-attention);
+}

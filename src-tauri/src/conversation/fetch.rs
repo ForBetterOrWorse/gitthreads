@@ -1,6 +1,8 @@
 //! Fetching a thread's conversation: the stale check, paginated GraphQL requests, normalization,
 //! and the cache write. `fetch_conversation` is the dispatch point: issues and pull requests,
-//! discussions, and commits use GraphQL; releases use REST. Other types have nothing to read.
+//! discussions, and commits use GraphQL; releases and CI runs use REST. A CI notification is
+//! matched to a workflow run by its title and time, and only a title the app can read sends a
+//! request. Other types have nothing to read.
 
 use std::future::Future;
 
@@ -9,6 +11,9 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
+use super::ci_run::{
+    CiTitle, RawJobsResponse, RawRunsResponse, RunMatch, ci_job, match_runs, parse_title,
+};
 use super::normalize::{
     CONVERSATION_FORMAT, Connection, RawCommit, RawDiscussion, RawDiscussionNode, RawIssue,
     RawPullRequest, RawRelease, ThreadMeta, normalize_commit, normalize_discussion,
@@ -20,7 +25,10 @@ use crate::auth::refresh::{
 use crate::db::account;
 use crate::db::conversations::{self, FetchThread};
 use crate::db::threads;
-use crate::dto::{AuthMethod, Conversation, ConversationError, ConversationKind, SubjectType};
+use crate::dto::{
+    AuthMethod, CiRun, CiRunDetails, CiRunResult, Conversation, ConversationError,
+    ConversationKind, SubjectType,
+};
 use crate::error::AppError;
 use crate::github::GitHubClient;
 use crate::github::graphql::{
@@ -28,7 +36,7 @@ use crate::github::graphql::{
     find_discussion_number,
 };
 use crate::github::limits::RequestError;
-use crate::links::{subject_id, thread_html_url};
+use crate::links::{require_github, runs_url, subject_id, thread_html_url};
 use crate::state::{ClosableDb, lock_db};
 
 /// A guard against a cursor loop. The queries read 30 or 100 items per page, so this is at least
@@ -36,6 +44,8 @@ use crate::state::{ClosableDb, lock_db};
 const MAX_PAGES: usize = 200;
 
 const GITHUB_PREFIX: &str = "https://github.com/";
+const CI_RUNS_PER_PAGE: &str = "30";
+const CI_JOBS_PER_PAGE: &str = "100";
 const RELEASE_ACCEPT: &str = "application/vnd.github.html+json";
 const REASON_UNAUTHORIZED: &str = "GitHub rejected the token";
 /// For failures the reader can only retry: a GitHub server error, unreadable data from GitHub, or
@@ -167,8 +177,9 @@ fn forbidden_unless_oauth(
     }
 }
 
-/// The stored conversation, from SQLite only. A missing row, a closed DB, or a payload that no
-/// longer parses gives `None`.
+/// The stored conversation, from SQLite only. A missing row, a closed DB, a payload stored in
+/// another format than `CONVERSATION_FORMAT`, or a payload that no longer parses gives `None`, so
+/// the pane shows its loader instead of content that is about to change shape.
 pub fn cached(db: &ClosableDb, thread_id: &str) -> Result<Option<Conversation>, AppError> {
     let db = lock_db(db);
     let Some(conn) = db.as_ref() else {
@@ -178,11 +189,13 @@ pub fn cached(db: &ClosableDb, thread_id: &str) -> Result<Option<Conversation>, 
         return Ok(None);
     }
     Ok(conversations::get(conn, thread_id)?
+        .filter(|stored| stored.format == CONVERSATION_FORMAT)
         .and_then(|stored| serde_json::from_str(&stored.payload_json).ok()))
 }
 
 pub(super) struct Lookup {
     pub(super) account_id: i64,
+    pub(super) viewer_login: String,
     pub(super) thread: FetchThread,
     pub(super) cached: Option<Conversation>,
 }
@@ -205,6 +218,7 @@ pub(super) fn lookup(db: &ClosableDb, thread_id: &str) -> Result<Lookup, Convers
         .and_then(|stored| serde_json::from_str(&stored.payload_json).ok());
     Ok(Lookup {
         account_id: row.account.id,
+        viewer_login: row.account.login,
         thread,
         cached,
     })
@@ -221,16 +235,26 @@ fn html_url(thread: &FetchThread) -> Result<String, ConversationError> {
     .map_err(|_| other(REASON_GENERIC))
 }
 
-/// Subject types whose conversation is fetched. Every other type is `kind: none`.
-fn is_readable(subject_type: SubjectType) -> bool {
-    matches!(
-        subject_type,
-        SubjectType::Issue
-            | SubjectType::PullRequest
-            | SubjectType::Discussion
-            | SubjectType::Commit
-            | SubjectType::Release
-    )
+/// Where a thread's conversation is read from.
+enum Source {
+    IssueOrPullRequest,
+    Discussion,
+    Commit,
+    Release,
+    CiRun(CiTitle),
+}
+
+/// The source for a thread, or `None` when there is nothing to read and the thread is
+/// `kind: none` with no request. A CI thread needs a title the app can parse.
+fn source(thread: &FetchThread) -> Option<Source> {
+    match thread.subject_type {
+        SubjectType::Issue | SubjectType::PullRequest => Some(Source::IssueOrPullRequest),
+        SubjectType::Discussion => Some(Source::Discussion),
+        SubjectType::Commit => Some(Source::Commit),
+        SubjectType::Release => Some(Source::Release),
+        SubjectType::CheckSuite => parse_title(&thread.subject_title).map(Source::CiRun),
+        _ => None,
+    }
 }
 
 fn thread_meta(
@@ -265,6 +289,7 @@ fn none_conversation(
         html_url: html_url(thread)?,
         items: Vec::new(),
         branch: None,
+        ci_run: None,
         fetched_for_updated_at: thread.updated_at.clone(),
     })
 }
@@ -565,20 +590,118 @@ async fn fetch_release(
     Ok(normalize_release(&meta, release, &thread.subject_title))
 }
 
+/// Finds the workflow run a CI notification was about and, when exactly one fits, its jobs. Zero or
+/// several fitting runs give a conversation without details.
+async fn fetch_ci_run(
+    env: &FetchEnv<'_>,
+    thread_id: &str,
+    thread: &FetchThread,
+    viewer_login: &str,
+    title: &CiTitle,
+    token: &SecretString,
+) -> Result<Conversation, ConversationError> {
+    let notified_at = chrono::DateTime::parse_from_rfc3339(&thread.updated_at)
+        .map_err(|_| other(REASON_GENERIC))?
+        .with_timezone(&chrono::Utc);
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("branch", &title.branch)
+        .append_pair("status", "completed")
+        .append_pair("per_page", CI_RUNS_PER_PAGE)
+        .finish();
+    let runs_path = format!(
+        "/repos/{}/{}/actions/runs?{query}",
+        thread.repo_owner, thread.repo_name
+    );
+    let runs: RawRunsResponse = env
+        .github
+        .rest_get(&runs_path, token, None)
+        .await
+        .map_err(map_error)?
+        .json()
+        .map_err(map_error)?;
+    let fallback_url = runs_url(&thread.repo_html_url, &title.branch, title.outcome)
+        .map_err(|_| other(REASON_GENERIC))?;
+    let (html_url, result) = match match_runs(title, viewer_login, notified_at, &runs.workflow_runs)
+    {
+        RunMatch::One(run) => {
+            let run_url =
+                require_github(run.html_url.clone()).map_err(|_| other(REASON_GENERIC))?;
+            let jobs_path = format!(
+                "/repos/{}/{}/actions/runs/{}/attempts/{}/jobs?per_page={CI_JOBS_PER_PAGE}",
+                thread.repo_owner, thread.repo_name, run.id, title.attempt
+            );
+            let jobs: RawJobsResponse = env
+                .github
+                .rest_get(&jobs_path, token, None)
+                .await
+                .map_err(map_error)?
+                .json()
+                .map_err(map_error)?;
+            let total_jobs = jobs.total_count;
+            let jobs = jobs
+                .jobs
+                .into_iter()
+                .map(|job| ci_job(job, &run_url))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| other(REASON_GENERIC))?;
+            let details = CiRunDetails {
+                run_number: run.run_number,
+                html_url: run_url.clone(),
+                head_sha: run.head_sha.clone(),
+                commit_headline: run
+                    .head_commit
+                    .as_ref()
+                    .and_then(|commit| commit.message.lines().next())
+                    .unwrap_or_default()
+                    .to_owned(),
+                started_at: run.run_started_at.clone(),
+                jobs,
+                total_jobs,
+            };
+            (run_url, CiRunResult::Found(details))
+        }
+        RunMatch::None => (fallback_url.clone(), CiRunResult::NoMatch),
+        RunMatch::Many => (fallback_url.clone(), CiRunResult::Ambiguous),
+    };
+    Ok(Conversation {
+        thread_id: thread_id.to_owned(),
+        kind: ConversationKind::CiRun,
+        title: thread.subject_title.clone(),
+        number: None,
+        state: None,
+        close_reason: None,
+        html_url,
+        items: Vec::new(),
+        branch: None,
+        ci_run: Some(CiRun {
+            workflow_name: title.workflow_name.clone(),
+            branch: title.branch.clone(),
+            outcome: title.outcome,
+            runs_url: fallback_url,
+            result,
+        }),
+        fetched_for_updated_at: thread.updated_at.clone(),
+    })
+}
+
 async fn fetch_with_token(
     env: &FetchEnv<'_>,
     thread_id: &str,
     thread: &FetchThread,
     token: &SecretString,
+    viewer_login: &str,
+    source: &Source,
 ) -> Result<Conversation, ConversationError> {
-    match thread.subject_type {
-        SubjectType::Issue | SubjectType::PullRequest => {
+    match source {
+        Source::IssueOrPullRequest => {
             fetch_issue_or_pull_request(env, thread_id, thread, token).await
         }
-        SubjectType::Discussion => fetch_discussion(env, thread_id, thread, token).await,
-        SubjectType::Commit => fetch_commit(env, thread_id, thread, token).await,
-        SubjectType::Release => fetch_release(env, thread_id, thread, token).await,
-        _ => none_conversation(thread_id, thread),
+        Source::Discussion => fetch_discussion(env, thread_id, thread, token).await,
+        Source::Commit => fetch_commit(env, thread_id, thread, token).await,
+        Source::Release => fetch_release(env, thread_id, thread, token).await,
+        Source::CiRun(title) => {
+            fetch_ci_run(env, thread_id, thread, viewer_login, title, token).await
+        }
     }
 }
 
@@ -586,11 +709,13 @@ async fn fetch_with_token(
 async fn fetch_from_github(
     env: &FetchEnv<'_>,
     account_id: i64,
+    viewer_login: &str,
     thread_id: &str,
     thread: &FetchThread,
+    source: &Source,
 ) -> Result<Conversation, ConversationError> {
     with_fresh_token(env, auth_error, is_unauthorized, |token| async move {
-        fetch_with_token(env, thread_id, thread, &token)
+        fetch_with_token(env, thread_id, thread, &token, viewer_login, source)
             .await
             .map_err(|error| forbidden_unless_oauth(error, env.auth, account_id))
     })
@@ -605,16 +730,18 @@ pub async fn fetch_conversation(
 ) -> Result<Conversation, ConversationError> {
     let Lookup {
         account_id,
+        viewer_login,
         thread,
         cached,
     } = lookup(env.db, thread_id)?;
     if let Some(conversation) = cached {
         return Ok(conversation);
     }
-    if !is_readable(thread.subject_type) {
+    let Some(source) = source(&thread) else {
         return none_conversation(thread_id, &thread);
-    }
-    let conversation = fetch_from_github(env, account_id, thread_id, &thread).await?;
+    };
+    let conversation =
+        fetch_from_github(env, account_id, &viewer_login, thread_id, &thread, &source).await?;
     if let Ok(payload) = serde_json::to_string(&conversation) {
         let db = lock_db(env.db);
         if let Some(conn) = db.as_ref() {
@@ -648,7 +775,7 @@ mod tests {
         ACCOUNT_ID, auth, auth_at, oauth_expiring_in, rotated_pair_reply, session_status,
     };
     use crate::db::test_support::temp_db;
-    use crate::dto::{Account, ConversationItem, SessionStatus};
+    use crate::dto::{Account, CiConclusion, CiRunOutcome, ConversationItem, SessionStatus};
     use crate::github::test_support::mock_client;
     use std::sync::Arc;
 
@@ -1110,13 +1237,12 @@ mod tests {
         let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
         assert!(body["query"].as_str().unwrap().contains("diffHunk"));
 
-        // A row an older normalizer wrote still serves the offline view, but a fetch replaces it.
+        // A row an older normalizer wrote is not served, and a fetch replaces it.
         {
             let db = lock_db(&db);
             let payload = serde_json::to_string(&conversation).unwrap();
             conversations::put(db.as_ref().unwrap(), "t1", UPDATED, 0, &payload).unwrap();
         }
-        assert!(cached(&db, "t1").unwrap().is_some());
         assert_eq!(run(&server, &db).await.unwrap(), conversation);
         assert_eq!(run(&server, &db).await.unwrap(), conversation);
         assert_eq!(request_count(&server).await, 2);
@@ -1311,15 +1437,293 @@ mod tests {
     #[tokio::test]
     async fn should_return_none_without_a_request_for_other_types() {
         let server = MockServer::start().await;
-        let (_dir, db) = db_with_thread("CheckSuite", UPDATED);
+        let (_dir, db) = db_with_thread("RepositoryInvitation", UPDATED);
 
         let conversation = run(&server, &db).await.unwrap();
 
         assert_eq!(conversation.kind, ConversationKind::None);
         assert_eq!(conversation.title, "Title");
         assert!(conversation.items.is_empty());
-        assert_eq!(conversation.html_url, "https://github.com/o/r/actions");
+        assert_eq!(conversation.html_url, "https://github.com/o/r");
         assert_eq!(request_count(&server).await, 0);
+    }
+
+    const CI_TITLE: &str = "CI workflow run failed for feat/login-form branch";
+    const CI_NOTIFIED: &str = "2026-12-04T13:00:14Z";
+
+    fn ci_run_json(id: i64, html_url: &str) -> Value {
+        json!({
+            "id": id, "name": "CI", "head_branch": "feat/login-form",
+            "conclusion": "failure", "updated_at": "2026-12-04T12:59:52Z", "run_attempt": 1,
+            "triggering_actor": {"login": "octo"}, "run_number": 142, "html_url": html_url,
+            "head_sha": "a1b2c3d",
+            "head_commit": {"message": "fix: handle empty list\n\nlong body"},
+            "run_started_at": "2026-12-04T12:59:26Z",
+        })
+    }
+
+    async fn mount_ci_runs(server: &MockServer, runs: Vec<Value>) {
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"total_count": runs.len(), "workflow_runs": runs})),
+            )
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_ci_jobs(server: &MockServer, run_id: i64, body: Value) {
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/repos/o/r/actions/runs/{run_id}/attempts/1/jobs"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server)
+            .await;
+    }
+
+    fn ci_thread(title: &str) -> (tempfile::TempDir, ClosableDb) {
+        db_with_subject("CheckSuite", title, None, None, CI_NOTIFIED)
+    }
+
+    fn found_run_url() -> &'static str {
+        "https://github.com/o/r/actions/runs/30000000001"
+    }
+
+    fn jobs_body() -> Value {
+        json!({"total_count": 142, "jobs": [
+            {"name": "CI / lint", "conclusion": "success", "started_at": "2026-12-04T12:59:27Z",
+             "completed_at": "2026-12-04T13:01:03Z",
+             "html_url": "https://github.com/o/r/actions/runs/30000000001/job/1", "steps": []},
+            {"name": "CI / test", "conclusion": "failure", "started_at": "2026-12-04T12:59:27Z",
+             "completed_at": "2026-12-04T12:59:37Z",
+             "html_url": "https://github.com/o/r/actions/runs/30000000001/job/2",
+             "steps": [
+                {"name": "Set up job", "conclusion": "success"},
+                {"name": "Run tests", "conclusion": "failure"},
+                {"name": "Later failure", "conclusion": "failure"},
+             ]},
+            {"name": "CI / deploy", "conclusion": "skipped", "started_at": null,
+             "completed_at": null,
+             "html_url": "https://github.com/o/r/actions/runs/30000000001/job/3"},
+            {"name": "CI / odd", "conclusion": "some_future_value", "started_at": null,
+             "completed_at": null,
+             "html_url": "https://github.com/o/r/actions/runs/30000000001/job/4"},
+        ]})
+    }
+
+    #[tokio::test]
+    async fn should_fetch_the_matching_run_and_its_jobs_and_cache_the_result() {
+        let server = MockServer::start().await;
+        mount_ci_runs(
+            &server,
+            vec![
+                ci_run_json(30000000001, found_run_url()),
+                // A run by someone else on the same branch must not match.
+                json!({"id": 5, "name": "CI", "head_branch": "feat/login-form",
+                    "conclusion": "failure", "updated_at": "2026-12-04T12:59:52Z", "run_attempt": 1,
+                    "triggering_actor": {"login": "other"}, "run_number": 1,
+                    "html_url": "https://github.com/o/r/actions/runs/5", "head_sha": "x"}),
+            ],
+        )
+        .await;
+        mount_ci_jobs(&server, 30000000001, jobs_body()).await;
+        let (_dir, db) = ci_thread(CI_TITLE);
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(conversation.kind, ConversationKind::CiRun);
+        assert_eq!(conversation.title, CI_TITLE);
+        assert!(conversation.items.is_empty());
+        assert_eq!(conversation.number, None);
+        assert_eq!(conversation.state, None);
+        assert_eq!(conversation.html_url, found_run_url());
+        let ci = conversation.ci_run.clone().unwrap();
+        assert_eq!(ci.workflow_name, "CI");
+        assert_eq!(ci.branch, "feat/login-form");
+        assert_eq!(ci.outcome, CiRunOutcome::Failure);
+        assert_eq!(
+            ci.runs_url,
+            "https://github.com/o/r/actions?query=branch%3Afeat%2Flogin-form+is%3Afailure"
+        );
+        let CiRunResult::Found(details) = ci.result else {
+            panic!("expected a found run");
+        };
+        assert_eq!(details.run_number, 142);
+        assert_eq!(details.html_url, found_run_url());
+        assert_eq!(details.head_sha, "a1b2c3d");
+        assert_eq!(details.commit_headline, "fix: handle empty list");
+        assert_eq!(details.started_at.as_deref(), Some("2026-12-04T12:59:26Z"));
+        assert_eq!(details.total_jobs, 142);
+        let jobs: Vec<_> = details
+            .jobs
+            .iter()
+            .map(|job| {
+                (
+                    job.name.as_str(),
+                    job.conclusion,
+                    job.failed_step.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            jobs,
+            [
+                ("CI / lint", Some(CiConclusion::Success), None),
+                ("CI / test", Some(CiConclusion::Failure), Some("Run tests")),
+                ("CI / deploy", Some(CiConclusion::Skipped), None),
+                ("CI / odd", None, None),
+            ]
+        );
+        assert_eq!(
+            details.jobs[1].html_url,
+            "https://github.com/o/r/actions/runs/30000000001/job/2"
+        );
+        assert_eq!(
+            details.jobs[0].completed_at.as_deref(),
+            Some("2026-12-04T13:01:03Z")
+        );
+
+        let runs_requests = requests_to(&server, "/repos/o/r/actions/runs").await;
+        assert_eq!(runs_requests.len(), 1);
+        let query: std::collections::HashMap<_, _> = runs_requests[0]
+            .url
+            .query_pairs()
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect();
+        assert_eq!(query["branch"], "feat/login-form");
+        assert_eq!(query["status"], "completed");
+        assert_eq!(query["per_page"], "30");
+        assert_eq!(request_count(&server).await, 2);
+
+        let second = run(&server, &db).await.unwrap();
+        assert_eq!(second, conversation);
+        assert_eq!(request_count(&server).await, 2);
+    }
+
+    #[tokio::test]
+    async fn should_fetch_the_jobs_of_the_attempt_a_rerun_title_names() {
+        let server = MockServer::start().await;
+        let mut rerun = ci_run_json(30000000001, found_run_url());
+        rerun["run_attempt"] = json!(2);
+        mount_ci_runs(&server, vec![rerun]).await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/30000000001/attempts/2/jobs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(jobs_body()))
+            .mount(&server)
+            .await;
+        let (_dir, db) = ci_thread("CI workflow run, Attempt #2 failed for feat/login-form branch");
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        let CiRunResult::Found(details) = conversation.ci_run.unwrap().result else {
+            panic!("expected a found run");
+        };
+        assert_eq!(details.jobs.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn should_send_no_jobs_request_when_runs_are_ambiguous_or_missing() {
+        let two = vec![
+            ci_run_json(1, "https://github.com/o/r/actions/runs/1"),
+            ci_run_json(2, "https://github.com/o/r/actions/runs/2"),
+        ];
+        let cases = [
+            (two, CiRunResult::Ambiguous),
+            (Vec::new(), CiRunResult::NoMatch),
+        ];
+        for (runs, expected) in cases {
+            let server = MockServer::start().await;
+            mount_ci_runs(&server, runs).await;
+            let (_dir, db) = ci_thread(CI_TITLE);
+
+            let conversation = run(&server, &db).await.unwrap();
+
+            let ci = conversation.ci_run.unwrap();
+            assert_eq!(ci.result, expected);
+            assert_eq!(conversation.html_url, ci.runs_url);
+            assert_eq!(request_count(&server).await, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn should_send_no_request_for_a_ci_title_it_cannot_read() {
+        let server = MockServer::start().await;
+        let (_dir, db) = ci_thread("Tests workflow run cancelled");
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(conversation.kind, ConversationKind::None);
+        assert_eq!(conversation.ci_run, None);
+        assert_eq!(request_count(&server).await, 0);
+        assert_eq!(cached(&db, "t1").unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn should_refuse_a_run_or_job_link_outside_github() {
+        let foreign_run = ci_run_json(30000000001, "https://evil.example/o/r/actions/runs/1");
+        let server = MockServer::start().await;
+        mount_ci_runs(&server, vec![foreign_run]).await;
+        mount_ci_jobs(&server, 30000000001, jobs_body()).await;
+        let (_dir, db) = ci_thread(CI_TITLE);
+        assert_eq!(run(&server, &db).await.unwrap_err(), other(REASON_GENERIC));
+        assert_eq!(cached(&db, "t1").unwrap(), None);
+
+        let server = MockServer::start().await;
+        mount_ci_runs(&server, vec![ci_run_json(30000000001, found_run_url())]).await;
+        mount_ci_jobs(
+            &server,
+            30000000001,
+            json!({"total_count": 1, "jobs": [{
+                "name": "CI / test", "conclusion": "failure",
+                "html_url": "https://evil.example/job/1",
+            }]}),
+        )
+        .await;
+        let (_dir, db) = ci_thread(CI_TITLE);
+        assert_eq!(run(&server, &db).await.unwrap_err(), other(REASON_GENERIC));
+        assert_eq!(cached(&db, "t1").unwrap(), None);
+    }
+
+    fn store_payload_at_format(db: &ClosableDb, conversation: &Conversation, format: i64) {
+        let guard = lock_db(db);
+        let payload = serde_json::to_string(conversation).unwrap();
+        conversations::put(
+            guard.as_ref().unwrap(),
+            "t1",
+            &conversation.fetched_for_updated_at,
+            format,
+            &payload,
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn should_refetch_a_ci_thread_cached_in_an_older_format() {
+        let server = MockServer::start().await;
+        mount_ci_runs(&server, vec![ci_run_json(30000000001, found_run_url())]).await;
+        mount_ci_jobs(&server, 30000000001, jobs_body()).await;
+        let (_dir, db) = ci_thread(CI_TITLE);
+        let stale = none_conversation("t1", &lookup(&db, "t1").unwrap().thread).unwrap();
+        store_payload_at_format(&db, &stale, CONVERSATION_FORMAT - 1);
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(conversation.kind, ConversationKind::CiRun);
+        assert_eq!(request_count(&server).await, 2);
+    }
+
+    #[tokio::test]
+    async fn should_serve_only_a_current_format_payload_from_the_cache() {
+        let (_dir, db) = ci_thread(CI_TITLE);
+        let conversation = none_conversation("t1", &lookup(&db, "t1").unwrap().thread).unwrap();
+
+        store_payload_at_format(&db, &conversation, CONVERSATION_FORMAT - 1);
+        assert_eq!(cached(&db, "t1").unwrap(), None);
+
+        store_payload_at_format(&db, &conversation, CONVERSATION_FORMAT);
+        assert_eq!(cached(&db, "t1").unwrap(), Some(conversation));
     }
 
     fn discussion_comment(id: &str, replies: Value) -> Value {

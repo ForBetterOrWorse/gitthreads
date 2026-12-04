@@ -695,6 +695,7 @@ pub enum ConversationKind {
     Discussion,
     Release,
     Commit,
+    CiRun,
     None,
 }
 
@@ -1244,7 +1245,135 @@ pub struct Conversation {
     pub html_url: String,
     pub items: Vec<ConversationItem>,
     pub branch: Option<ConversationBranch>,
+    /// Set only when `kind` is `ciRun`.
+    pub ci_run: Option<CiRun>,
     pub fetched_for_updated_at: String,
+}
+
+/// A job's outcome in GitHub's Actions API: the values of `conclusion` in GitHub's job schema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum CiConclusion {
+    Success,
+    Failure,
+    Neutral,
+    Cancelled,
+    Skipped,
+    TimedOut,
+    ActionRequired,
+}
+
+impl CiConclusion {
+    const ALL: [Self; 7] = [
+        Self::Success,
+        Self::Failure,
+        Self::Neutral,
+        Self::Cancelled,
+        Self::Skipped,
+        Self::TimedOut,
+        Self::ActionRequired,
+    ];
+
+    /// The `conclusion` value GitHub's Actions API uses.
+    pub fn github_value(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::Failure => "failure",
+            Self::Neutral => "neutral",
+            Self::Cancelled => "cancelled",
+            Self::Skipped => "skipped",
+            Self::TimedOut => "timed_out",
+            Self::ActionRequired => "action_required",
+        }
+    }
+
+    /// The conclusion for a value from GitHub, or `None` for a value this app does not know.
+    pub fn from_github_value(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|conclusion| conclusion.github_value() == value)
+    }
+}
+
+/// A workflow run's outcome as a CI notification title names it. Each maps to one value of the
+/// run's `conclusion`. It is apart from `CiConclusion` because a run can fail at startup, which a
+/// job cannot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum CiRunOutcome {
+    Success,
+    Failure,
+    StartupFailure,
+    Cancelled,
+    Skipped,
+}
+
+impl CiRunOutcome {
+    /// The run `conclusion` value GitHub's Actions API uses.
+    pub fn github_value(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::Failure => "failure",
+            Self::StartupFailure => "startup_failure",
+            Self::Cancelled => "cancelled",
+            Self::Skipped => "skipped",
+        }
+    }
+}
+
+/// What a CI notification resolves to: the workflow and branch from its title, and the run it
+/// matched, when exactly one did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct CiRun {
+    pub workflow_name: String,
+    pub branch: String,
+    pub outcome: CiRunOutcome,
+    /// A github.com link to the repo's runs on this branch with this outcome, for when no run is
+    /// shown.
+    pub runs_url: String,
+    pub result: CiRunResult,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum CiRunResult {
+    Found(CiRunDetails),
+    NoMatch,
+    Ambiguous,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct CiRunDetails {
+    #[ts(type = "number")]
+    pub run_number: i64,
+    pub html_url: String,
+    pub head_sha: String,
+    pub commit_headline: String,
+    pub started_at: Option<String>,
+    pub jobs: Vec<CiJob>,
+    /// The job count GitHub reports. It exceeds `jobs.len()` when the run has more than one page.
+    #[ts(type = "number")]
+    pub total_jobs: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct CiJob {
+    pub name: String,
+    pub conclusion: Option<CiConclusion>,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
+    pub html_url: String,
+    /// The name of the first step that failed.
+    pub failed_step: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, TS)]
