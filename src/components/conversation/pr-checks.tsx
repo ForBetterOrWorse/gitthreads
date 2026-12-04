@@ -3,6 +3,7 @@ import type { Icon } from '@primer/octicons-react';
 import { Banner, Button, IconButton, Label, Stack, VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import type { Check } from '../../ipc/bindings/Check';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
@@ -18,6 +19,7 @@ import { CHECKS_FAILED_TITLE, describeChecksFailure } from './pr-checks-failure'
 import { categoryCounts, categoryOf, checkLabel, countsLine, groupChecks, resultText, summaryHeading } from './pr-checks-groups';
 import type { CheckCategory, CheckGroup } from './pr-checks-groups';
 import styles from './pr-checks.module.css';
+import { revealInScrollParent } from './reveal-in-scroll-parent';
 
 const RING_CLASS: Record<Tone, string> = { success: styles.ringSuccess, danger: styles.ringDanger, muted: styles.ringMuted, attention: styles.ringAttention };
 
@@ -78,23 +80,23 @@ function CheckRow({ check }: { check: Check }) {
   );
 }
 
-/** When the user opens a section, scrolls just enough to show all of it. Does nothing if it already fits, and skips the first render. */
-function useRevealOnExpand<T extends HTMLElement>(expanded: boolean) {
+/** When the user opens a section, scrolls just enough to show it down to the bottom of the checks box. Does nothing if it already fits, and skips the first render. */
+function useRevealOnExpand<T extends HTMLElement>(expanded: boolean, boxRef: RefObject<HTMLDivElement | null>) {
   const ref = useRef<T>(null);
   const wasExpanded = useRef(expanded);
   useEffect(() => {
     if (expanded && !wasExpanded.current) {
-      ref.current?.scrollIntoView({ block: 'nearest' });
+      revealInScrollParent(ref.current!, boxRef.current!);
     }
     wasExpanded.current = expanded;
-  }, [expanded]);
+  }, [expanded, boxRef]);
   return ref;
 }
 
-function CheckGroupSection({ group }: { group: CheckGroup }) {
+function CheckGroupSection({ group, boxRef }: { group: CheckGroup; boxRef: RefObject<HTMLDivElement | null> }) {
   const [expanded, setExpanded] = useState(group.id === 'failing');
   const listId = useId();
-  const listRef = useRevealOnExpand<HTMLUListElement>(expanded);
+  const listRef = useRevealOnExpand<HTMLUListElement>(expanded, boxRef);
   return (
     <div className={styles.group}>
       <Button variant="invisible" size="small" trailingAction={expanded ? ChevronDownIcon : ChevronRightIcon} aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(!expanded)}>
@@ -112,10 +114,11 @@ function CheckGroupSection({ group }: { group: CheckGroup }) {
 function ChecksBox({ checks }: { checks: PullRequestChecks }) {
   const [expanded, setExpanded] = useState(true);
   const bodyId = useId();
-  const bodyRef = useRevealOnExpand<HTMLDivElement>(expanded);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRevealOnExpand<HTMLDivElement>(expanded, boxRef);
   const hidden = checks.totalCount - checks.checks.length;
   return (
-    <div className={styles.box}>
+    <div ref={boxRef} className={styles.box}>
       <Stack direction="horizontal" align="center" gap="normal" padding="normal">
         <StatusRing checks={checks.checks} />
         <span className={styles.summary}>
@@ -126,7 +129,7 @@ function ChecksBox({ checks }: { checks: PullRequestChecks }) {
       </Stack>
       <div id={bodyId} ref={bodyRef} hidden={!expanded} className={styles.body}>
         {groupChecks(checks.checks).map((group) => (
-          <CheckGroupSection key={group.id} group={group} />
+          <CheckGroupSection key={group.id} group={group} boxRef={boxRef} />
         ))}
         {hidden > 0 && (
           <p className={styles.more}>

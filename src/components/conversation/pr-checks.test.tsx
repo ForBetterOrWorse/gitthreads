@@ -28,6 +28,11 @@ const mixed = checks({
 });
 
 describe('PrChecks', () => {
+  // In the app the checks sit inside the conversation pane, which scrolls; opening a section scrolls that pane.
+  beforeEach(() => {
+    document.body.style.overflowY = 'auto';
+  });
+
   it('should start the failing group expanded and the others collapsed', async () => {
     installTauriMocks({ fetch_pr_checks: () => mixed });
     render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} />);
