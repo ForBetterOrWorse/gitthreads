@@ -11,6 +11,8 @@ const RATE_LIMIT = 5000;
 const NOTIFICATIONS_MAX_PER_PAGE = 50;
 const TEAMS_MAX_PER_PAGE = 100;
 const TEAMS_DEFAULT_PER_PAGE = 30;
+const ACTIONS_MAX_PER_PAGE = 100;
+const ACTIONS_DEFAULT_PER_PAGE = 30;
 const ALL_SCOPES = 'notifications, read:org, repo';
 
 type AuthResult = { ok: true; token: string; account: AccountName } | { ok: false };
@@ -300,6 +302,40 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
           }
         }
         return notFound();
+      })
+    ),
+
+    http.get(
+      '/repos/:owner/:repo/actions/runs',
+      guarded(({ request, params }, { account }) => {
+        const { inbox, lastModified } = state.accounts[account];
+        const fullName = `${String(params.owner)}/${String(params.repo)}`;
+        if (!inbox.repos.some((repo) => repo.full_name === fullName)) {
+          return notFound();
+        }
+        const url = new URL(request.url);
+        const branch = url.searchParams.get('branch');
+        const status = url.searchParams.get('status');
+        const perPage = Math.min(parsePositiveInt(url.searchParams.get('per_page'), ACTIONS_DEFAULT_PER_PAGE), ACTIONS_MAX_PER_PAGE);
+        const matching = inbox.workflowRuns
+          .filter((run) => run.repository.full_name === fullName && (branch === null || run.head_branch === branch) && (status === null || run.status === status))
+          .sort((a, b) => b.created_at.localeCompare(a.created_at));
+        return HttpResponse.json({ total_count: matching.length, workflow_runs: matching.slice(0, perPage) }, { headers: rateLimitHeaders(lastModified) });
+      })
+    ),
+
+    http.get(
+      '/repos/:owner/:repo/actions/runs/:run_id/jobs',
+      guarded(({ request, params }, { account }) => {
+        const { inbox, lastModified } = state.accounts[account];
+        const fullName = `${String(params.owner)}/${String(params.repo)}`;
+        const runId = Number(params.run_id);
+        if (!inbox.workflowRuns.some((run) => run.id === runId && run.repository.full_name === fullName)) {
+          return notFound();
+        }
+        const perPage = Math.min(parsePositiveInt(new URL(request.url).searchParams.get('per_page'), ACTIONS_DEFAULT_PER_PAGE), ACTIONS_MAX_PER_PAGE);
+        const jobs = inbox.workflowJobs.filter((job) => job.run_id === runId);
+        return HttpResponse.json({ total_count: jobs.length, jobs: jobs.slice(0, perPage) }, { headers: rateLimitHeaders(lastModified) });
       })
     ),
   ];

@@ -7,6 +7,8 @@ import { createRandom, type Random, type WeightedEntry } from './random';
 type ThreadSchema = components['schemas']['thread'];
 type Repository = components['schemas']['minimal-repository'];
 type SimpleUser = components['schemas']['simple-user'];
+type WorkflowRunSchema = components['schemas']['workflow-run'];
+type JobSchema = components['schemas']['job'];
 
 export const subjectTypes = ['Issue', 'PullRequest', 'Discussion', 'Release', 'Commit', 'CheckSuite', 'WorkflowRun', 'RepositoryVulnerabilityAlert', 'RepositoryDependabotAlertsThread', 'RepositoryInvitation', 'Other'] as const;
 
@@ -544,11 +546,29 @@ export interface MockThread {
   latestCommentBody: string | null;
 }
 
+/** The fields of GitHub's workflow run that the app reads, under GitHub's names. */
+export type MockWorkflowRun = Pick<WorkflowRunSchema, 'name' | 'head_branch' | 'head_sha' | 'run_number' | 'event' | 'status' | 'conclusion' | 'workflow_id' | 'html_url' | 'created_at' | 'updated_at' | 'run_started_at' | 'actor' | 'triggering_actor'> & {
+  id: number;
+  head_commit: { id: string; message: string };
+  repository: Pick<Repository, 'id' | 'name' | 'full_name' | 'html_url'>;
+};
+
+/** The fields of GitHub's workflow job that the app reads, under GitHub's names. */
+export type MockWorkflowJob = Pick<JobSchema, 'name' | 'status' | 'conclusion' | 'started_at' | 'completed_at' | 'html_url'> & {
+  id: number;
+  run_id: number;
+  steps: Pick<NonNullable<JobSchema['steps']>[number], 'name' | 'number' | 'status' | 'conclusion' | 'started_at' | 'completed_at'>[];
+};
+
 export interface MockInbox {
   user: MockUser;
   teams: string[];
   repos: Repository[];
   threads: MockThread[];
+  /** Workflow runs of every repository, for the CI threads. */
+  workflowRuns: MockWorkflowRun[];
+  /** The jobs of those runs. */
+  workflowJobs: MockWorkflowJob[];
 }
 
 export interface GenerateInboxOptions {
@@ -593,8 +613,11 @@ interface ThreadPlan {
   justOpened?: boolean;
   /** Ends the conversation with a reply that quotes the comment before it. Issues and pull requests only. */
   quoteReply?: boolean;
-  /** Gives a `CheckSuite` thread a failed run's title. */
-  ciFailed?: boolean;
+  /**
+   * Gives a `CheckSuite` thread a failed run's title and decides how many workflow runs match it: `one` (with runs that each fail
+   * one filter of the app's match), `many` (two runs that both match), or `none` (a failed run well outside the time window).
+   */
+  ciRunMatch?: 'one' | 'many' | 'none';
 }
 
 interface Context {
@@ -606,6 +629,18 @@ interface Context {
   numbers: Map<string, number>;
   releases: Map<string, number>;
   idCounter: number;
+  /** The CheckSuite threads built so far, for `addWorkflowRuns`. */
+  ciThreads: CiThread[];
+}
+
+interface CiThread {
+  threadId: string;
+  repo: Repository;
+  workflow: string;
+  branch: string;
+  outcome: NonNullable<ThreadPlan['ciRunMatch']>;
+  /** Set for the seeded threads, which also get runs that each fail one filter. */
+  seeded: boolean;
 }
 
 const BASE_TIME_MS = Date.UTC(2026, 10, 16, 12, 0, 0);
@@ -707,7 +742,7 @@ const coveragePlans: readonly ThreadPlan[] = [
   { reason: 'approval_requested', type: 'WorkflowRun' },
   { reason: 'security_alert', type: 'RepositoryVulnerabilityAlert' },
   { reason: 'security_alert', type: 'RepositoryDependabotAlertsThread' },
-  { reason: 'ci_activity', type: 'CheckSuite', ciFailed: true },
+  { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'one' },
   { reason: 'ci_activity', type: 'WorkflowRun' },
   { reason: 'invitation', type: 'RepositoryInvitation' },
   { reason: 'subscribed', type: 'Other' },
@@ -747,6 +782,8 @@ const coveragePlans: readonly ThreadPlan[] = [
   { reason: 'assign', type: 'Issue', justOpened: true },
   { reason: 'mention', type: 'Issue', justOpened: true },
   { reason: 'team_mention', type: 'PullRequest', justOpened: true },
+  { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'many' },
+  { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'none' },
 ];
 
 const orgs: readonly { login: string; repos: readonly (readonly [name: string, isPrivate: boolean])[] }[] = [
@@ -844,8 +881,24 @@ const commitHeadlines = ['Initial commit', 'Add README.md', 'Update package.json
 
 const releasePhrases = ['Major release', 'Bug fixes and improvements', 'Beta release', 'New features', 'Patch release'];
 
-const failedCheckSuiteTitles = ['CI workflow run failed for main', 'Lint workflow run failed for a pull request'];
-const checkSuiteTitles = [...failedCheckSuiteTitles, 'Tests workflow run cancelled'];
+const ciWorkflows = ['CI', 'Lint', 'Tests'];
+const ciBranches = ['main', 'develop', 'release/1.4', 'chore/update-deps'];
+
+/** Seeded CI threads sit on their own workflow and branch, so no run of one falls in another's time window. */
+const seededCi = {
+  one: { workflow: 'CI', branch: 'feat/login-form' },
+  many: { workflow: 'Build', branch: 'main' },
+  none: { workflow: 'Tests', branch: 'fix/flaky-sync' },
+} as const;
+
+const workflowIds: Record<string, number> = { CI: 101, Lint: 102, Tests: 103, Build: 104 };
+
+const commitMessages = [
+  'Fix the settings loader\n\nThe loader read the file before the migration finished.',
+  'Update dependencies\n\nBumps the lockfile and drops two unused packages.',
+  'Add a retry to the sync job',
+  'Refactor the inbox filters\n\nNo behavior change.',
+];
 
 function toIso(ms: number): string {
   return `${new Date(ms).toISOString().slice(0, 19)}Z`;
@@ -1247,6 +1300,8 @@ interface Built {
   latestCommentUrl: string | null;
   conversation: MockConversation;
   latestCommentBody: string | null;
+  /** Set for a CheckSuite thread: the workflow and branch its title names. */
+  ci?: { workflow: string; branch: string };
 }
 
 function buildIssue(ctx: Context, plan: ThreadPlan, repo: Repository, updatedMs: number): Built {
@@ -1479,11 +1534,15 @@ function buildOther(ctx: Context, plan: ThreadPlan, repo: Repository): Built {
   const { r } = ctx;
   let title = 'Repository activity';
   let subjectUrl: string | null = null;
+  let ci: Built['ci'];
   switch (plan.type) {
-    case 'CheckSuite':
-      title = r.pick(plan.ciFailed ? failedCheckSuiteTitles : checkSuiteTitles);
-      subjectUrl = `${apiUrl(repo)}/check-suites/${r.int(100_000_000, 999_999_999)}`;
+    case 'CheckSuite': {
+      const random = { workflow: r.pick(ciWorkflows), branch: r.pick(ciBranches) };
+      const { workflow, branch } = plan.ciRunMatch ? seededCi[plan.ciRunMatch] : random;
+      title = `${workflow} workflow run failed for ${branch} branch`;
+      ci = { workflow, branch };
       break;
+    }
     case 'WorkflowRun':
       title = plan.reason === 'approval_requested' ? 'deploy-production workflow run is waiting for approval' : 'CI workflow run succeeded';
       break;
@@ -1501,7 +1560,7 @@ function buildOther(ctx: Context, plan: ThreadPlan, repo: Repository): Built {
     default:
       break;
   }
-  return { title, subjectUrl, latestCommentUrl: null, latestCommentBody: null, conversation: { kind: 'none', title } };
+  return { title, subjectUrl, latestCommentUrl: null, latestCommentBody: null, conversation: { kind: 'none', title }, ci };
 }
 
 function buildSubject(ctx: Context, plan: ThreadPlan, repo: Repository, updatedMs: number): Built {
@@ -1598,6 +1657,9 @@ function buildThread(ctx: Context, index: number): MockThread {
   const updatedMs = BASE_TIME_MS - r.int(1, 30 * DAY_MINUTES) * MINUTE_MS;
   const built = buildSubject(ctx, plan, repo, updatedMs);
   const id = String(2_000_000_000 + index * 1000 + r.int(0, 999));
+  if (built.ci) {
+    ctx.ciThreads.push({ threadId: id, repo, ...built.ci, outcome: plan.ciRunMatch ?? 'one', seeded: plan.ciRunMatch !== undefined });
+  }
   const { unread, lastReadAt } = readState(ctx, plan, index, built.conversation, updatedMs);
   const url = `https://api.github.com/notifications/threads/${id}`;
   return {
@@ -2387,11 +2449,139 @@ function addLabelBursts(r: Random, threads: MockThread[]) {
   }
 }
 
+/** Offsets the seed of the stream `buildWorkflowRuns` draws from, so it never repeats another stream. */
+const WORKFLOW_RUN_SEED_OFFSET = 463_812_907;
+
+interface RunSpec {
+  repo: Repository;
+  workflow: string;
+  branch: string;
+  conclusion: 'failure' | 'success';
+  actor: string;
+  /** When the run finished, as a time before its notification. */
+  finishedMs: number;
+}
+
+function loginId(login: string): number {
+  return Array.from(login).reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 9_000_000, 7) + 1_000_000;
+}
+
+function buildJobs(r: Random, run: MockWorkflowRun, nextJobId: () => number): MockWorkflowJob[] {
+  const failed = run.conclusion === 'failure';
+  const startMs = Date.parse(run.run_started_at ?? run.created_at);
+  const endMs = Date.parse(run.updated_at);
+  const job = (name: string, conclusion: 'success' | 'failure' | 'skipped', stepNames: string[], failingStep: string | null): MockWorkflowJob => {
+    const id = nextJobId();
+    const skipped = conclusion === 'skipped';
+    const jobStart = skipped ? endMs : startMs + r.int(2, 8) * SECOND_MS;
+    return {
+      id,
+      run_id: run.id,
+      name: `${run.name} / ${name}`,
+      status: 'completed',
+      conclusion,
+      started_at: toIso(jobStart),
+      completed_at: toIso(skipped ? jobStart : endMs),
+      html_url: `${run.repository.html_url}/actions/runs/${run.id}/job/${id}`,
+      steps: skipped
+        ? []
+        : stepNames.map((stepName, index) => ({
+            name: stepName,
+            number: index + 1,
+            status: 'completed',
+            conclusion: stepName === failingStep ? 'failure' : 'success',
+            started_at: toIso(jobStart + index * SECOND_MS),
+            completed_at: toIso(jobStart + (index + 1) * SECOND_MS),
+          })),
+    };
+  };
+  const setup = ['Set up job', 'Run actions/checkout@v4', 'Install dependencies'];
+  const lint = job('lint', 'success', [...setup, 'Run lint'], null);
+  if (!failed) {
+    return [lint, job('test', 'success', [...setup, 'Run tests'], null)];
+  }
+  return [lint, job('test', 'failure', [...setup, 'Run tests'], 'Run tests'), job('deploy', 'skipped', [], null)];
+}
+
+/**
+ * Builds the workflow runs and jobs that the CI threads' notifications refer to. A run's `updated_at` falls before its thread's
+ * notification, the way GitHub notifies a little after a run finishes. It draws from its own random stream and its own ids, so
+ * every other part of the inbox stays the same for a seed.
+ */
+function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { workflowRuns: MockWorkflowRun[]; workflowJobs: MockWorkflowJob[] } {
+  const workflowRuns: MockWorkflowRun[] = [];
+  const workflowJobs: MockWorkflowJob[] = [];
+  const updatedAtByThread = new Map(threads.map(({ notification }) => [notification.id, Date.parse(notification.updated_at)]));
+  const runNumbers = new Map<string, number>();
+  let runCounter = 0;
+  let jobCounter = 0;
+  const nextJobId = () => {
+    jobCounter += 1;
+    return 31_000_000_000 + jobCounter;
+  };
+  const otherActor = otherUserLogins.find((name) => name !== ctx.login) ?? otherUserLogins[0];
+
+  const addRun = ({ repo, workflow, branch, conclusion, actor, finishedMs }: RunSpec) => {
+    runCounter += 1;
+    const id = 30_000_000_000 + runCounter;
+    const numberKey = `${repo.full_name}/${workflow}`;
+    const runNumber = (runNumbers.get(numberKey) ?? r.int(40, 400)) + 1;
+    runNumbers.set(numberKey, runNumber);
+    const headSha = hex40(r);
+    const createdMs = finishedMs - r.int(60, 300) * SECOND_MS;
+    const user = buildSimpleUser(actor, loginId(actor), 'User');
+    const run: MockWorkflowRun = {
+      id,
+      name: workflow,
+      head_branch: branch,
+      head_sha: headSha,
+      head_commit: { id: headSha, message: r.pick(commitMessages) },
+      run_number: runNumber,
+      event: 'push',
+      status: 'completed',
+      conclusion,
+      workflow_id: workflowIds[workflow],
+      html_url: `${repo.html_url}/actions/runs/${id}`,
+      created_at: toIso(createdMs),
+      run_started_at: toIso(createdMs),
+      updated_at: toIso(finishedMs),
+      actor: user,
+      triggering_actor: user,
+      repository: { id: repo.id, name: repo.name, full_name: repo.full_name, html_url: repo.html_url },
+    };
+    workflowRuns.push(run);
+    workflowJobs.push(...buildJobs(r, run, nextJobId));
+  };
+
+  for (const { threadId, repo, workflow, branch, outcome, seeded } of ctx.ciThreads) {
+    const notifiedMs = updatedAtByThread.get(threadId);
+    if (notifiedMs === undefined) {
+      throw new Error(`No thread ${threadId} for its CI runs`);
+    }
+    const failed = (offsetSeconds: number, actor = ctx.login): RunSpec => ({ repo, workflow, branch, conclusion: 'failure', actor, finishedMs: notifiedMs - offsetSeconds * SECOND_MS });
+    if (outcome === 'none') {
+      addRun(failed(10 * 60));
+      continue;
+    }
+    addRun(failed(r.int(15, 25)));
+    if (outcome === 'many') {
+      addRun(failed(r.int(45, 55)));
+    }
+    if (seeded && outcome === 'one') {
+      addRun({ ...failed(r.int(26, 35)), branch: 'main' });
+      addRun({ ...failed(r.int(36, 45)), conclusion: 'success' });
+      addRun({ ...failed(r.int(46, 55)), actor: otherActor });
+      addRun({ ...failed(r.int(56, 65)), workflow: 'Lint' });
+    }
+  }
+  return { workflowRuns, workflowJobs };
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
   const users = otherUserLogins.map((name) => buildUser(name, r.int(1_000_000, 9_999_999)));
-  const ctx: Context = { r, login, teams, repos, users, numbers: new Map(), releases: new Map(), idCounter: 0 };
+  const ctx: Context = { r, login, teams, repos, users, numbers: new Map(), releases: new Map(), idCounter: 0, ciThreads: [] };
 
   const threads = Array.from({ length: threadCount }, (_, index) => buildThread(ctx, index)).sort((a, b) => b.notification.updated_at.localeCompare(a.notification.updated_at) || a.notification.id.localeCompare(b.notification.id));
   addPullRequestActivity(createRandom(seed + PULL_REQUEST_ACTIVITY_SEED_OFFSET), ctx, threads);
@@ -2407,10 +2597,14 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   addDeploymentAndPinEvents(createRandom(seed + DEPLOYMENT_SEED_OFFSET), threads);
   addLabelBursts(createRandom(seed + LABEL_BURST_SEED_OFFSET), threads);
 
+  const { workflowRuns, workflowJobs } = buildWorkflowRuns(createRandom(seed + WORKFLOW_RUN_SEED_OFFSET), ctx, threads);
+
   return {
     user: buildUser(login, userId),
     teams: [...teams],
     repos,
     threads,
+    workflowRuns,
+    workflowJobs,
   };
 }

@@ -68,6 +68,8 @@ describe('authentication', () => {
       ['DELETE', `/notifications/threads/${id}`],
       ['PUT', `/notifications/threads/${id}/subscription`],
       ['GET', `/repos/${release.fullName}/releases/${release.conversation.id}`],
+      ['GET', `/repos/${release.fullName}/actions/runs`],
+      ['GET', `/repos/${release.fullName}/actions/runs/1/jobs`],
     ];
 
     for (const [method, path] of paths) {
@@ -352,6 +354,77 @@ describe('GET /repos/:owner/:repo/releases/:id', () => {
     const { fullName } = firstRelease(state);
 
     expect((await call(`/repos/${fullName}/releases/999999999`)).status).toBe(404);
+  });
+});
+
+describe('GET /repos/:owner/:repo/actions/runs', () => {
+  function seededRepo(state: MockState) {
+    const { workflowRuns } = state.accounts.mainuser.inbox;
+    const fullName = workflowRuns[0].repository.full_name;
+    return { fullName, runs: workflowRuns.filter((run) => run.repository.full_name === fullName) };
+  }
+
+  it('should list only the repository runs, filtered by branch and status, newest first', async () => {
+    const { state, call } = setup();
+    const { fullName, runs } = seededRepo(state);
+    const branch = runs[0].head_branch as string;
+
+    const body = await (await call(`/repos/${fullName}/actions/runs?branch=${encodeURIComponent(branch)}&status=completed`)).json();
+
+    const expected = runs.filter((run) => run.head_branch === branch);
+    expect(body.total_count).toBe(expected.length);
+    expect(body.workflow_runs.map((run: { id: number }) => run.id).sort()).toEqual(expected.map((run) => run.id).sort());
+    const created = body.workflow_runs.map((run: { created_at: string }) => run.created_at);
+    expect(created).toEqual([...created].sort().reverse());
+    expect((await (await call(`/repos/${fullName}/actions/runs?status=in_progress`)).json()).workflow_runs).toEqual([]);
+  });
+
+  it('should cap the page at per_page and still count every match', async () => {
+    const { state, call } = setup();
+    const { fullName, runs } = seededRepo(state);
+    expect(runs.length).toBeGreaterThan(1);
+
+    const body = await (await call(`/repos/${fullName}/actions/runs?per_page=1`)).json();
+
+    expect(body.workflow_runs).toHaveLength(1);
+    expect(body.total_count).toBe(runs.length);
+  });
+
+  it('should answer 404 for an unknown repository', async () => {
+    const { call } = setup();
+
+    expect((await call('/repos/nobody/nothing/actions/runs')).status).toBe(404);
+  });
+});
+
+describe('GET /repos/:owner/:repo/actions/runs/:run_id/jobs', () => {
+  it('should list the jobs of the run, and cap them at per_page', async () => {
+    const { state, call } = setup();
+    const { inbox } = state.accounts.mainuser;
+    const run = inbox.workflowRuns.find((candidate) => candidate.conclusion === 'failure');
+    if (!run) {
+      throw new Error('Inbox has no failed run');
+    }
+    const jobs = inbox.workflowJobs.filter((job) => job.run_id === run.id);
+    const path = `/repos/${run.repository.full_name}/actions/runs/${run.id}/jobs`;
+
+    const body = await (await call(path)).json();
+    const capped = await (await call(`${path}?per_page=1`)).json();
+
+    expect(body.total_count).toBe(jobs.length);
+    expect(body.jobs.map((job: { id: number }) => job.id)).toEqual(jobs.map((job) => job.id));
+    expect(capped.jobs).toHaveLength(1);
+    expect(capped.total_count).toBe(jobs.length);
+  });
+
+  it('should answer 404 for an unknown run, and for a run of another repository', async () => {
+    const { state, call } = setup();
+    const { workflowRuns, repos } = state.accounts.mainuser.inbox;
+    const run = workflowRuns[0];
+    const other = repos.find((repo) => repo.full_name !== run.repository.full_name);
+
+    expect((await call(`/repos/${run.repository.full_name}/actions/runs/1/jobs`)).status).toBe(404);
+    expect((await call(`/repos/${other?.full_name}/actions/runs/${run.id}/jobs`)).status).toBe(404);
   });
 });
 
