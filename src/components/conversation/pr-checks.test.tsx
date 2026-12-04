@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Check } from '../../ipc/bindings/Check';
@@ -153,6 +153,20 @@ describe('PrChecks', () => {
         const shown = within(section).queryAllByRole('button', { name }).length > 0;
         expect(shown).toBe(name === action);
       }
+    });
+
+    it('should show nothing for a session that ended', async () => {
+      installTauriMocks({
+        fetch_pr_checks: () => {
+          throw { kind: 'sessionEnded' };
+        },
+      });
+      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} />);
+
+      const section = await screen.findByRole('region', { name: 'PR checks' });
+      await waitFor(() => expect(within(section).queryByText('Loading PR checks')).not.toBeInTheDocument());
+      expect(within(section).queryByText(TITLE)).not.toBeInTheDocument();
+      expect(within(section).queryByRole('button')).not.toBeInTheDocument();
     });
 
     it('should open the checks page on GitHub', async () => {

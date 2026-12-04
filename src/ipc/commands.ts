@@ -113,7 +113,7 @@ export function isDeviceSignInFailure(value: unknown): value is DeviceSignInFail
   return typeof value === 'object' && value !== null && 'kind' in value && typeof value.kind === 'string' && DEVICE_SIGN_IN_FAILURE_KINDS.has(value.kind);
 }
 
-const CONVERSATION_ERROR_KINDS: ReadonlySet<string> = new Set(['offline', 'notFound', 'forbidden', 'rateLimited', 'restricted', 'gone', 'other']);
+const CONVERSATION_ERROR_KINDS: ReadonlySet<string> = new Set(['offline', 'notFound', 'forbidden', 'rateLimited', 'restricted', 'gone', 'sessionEnded', 'other']);
 
 /** `fetchConversation` rejects with a `ConversationError`. Use this guard in a `catch`. */
 export function isConversationError(value: unknown): value is ConversationError {

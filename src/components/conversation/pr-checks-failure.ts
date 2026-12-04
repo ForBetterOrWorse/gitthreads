@@ -18,7 +18,8 @@ function forbiddenReason(authMethod: AuthMethod | null): string {
   return `GitHub denied access to them. ${tokenStep} an owner of the repository or its organization for access.`;
 }
 
-export function describeChecksFailure(error: ConversationError, authMethod: AuthMethod | null): ChecksFailure {
+/** `null` when the section shows no message: a session that ended is answered by the sign-in screen. */
+export function describeChecksFailure(error: ConversationError, authMethod: AuthMethod | null): ChecksFailure | null {
   switch (error.kind) {
     case 'offline':
       return { variant: 'info', description: "They'll load when you're back online.", action: 'none' };
@@ -30,6 +31,8 @@ export function describeChecksFailure(error: ConversationError, authMethod: Auth
       return { variant: 'warning', description: restrictedReason(error.org), action: 'openOnGithub' };
     case 'notFound':
       return { variant: 'critical', description: 'The pull request may have been deleted, or you lost access to it.', action: 'openOnGithub' };
+    case 'sessionEnded':
+      return null;
     case 'gone':
       return { variant: 'critical', description: 'Something went wrong.', action: 'retry' };
     case 'other':

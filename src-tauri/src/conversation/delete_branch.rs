@@ -113,6 +113,7 @@ fn clear_cached_branch(env: &FetchEnv<'_>, thread_id: &str) {
 fn conversation_error(failure: ConversationError, url: &str) -> DeleteBranchError {
     match failure {
         ConversationError::Other { message } => error(message, url),
+        ConversationError::SessionEnded => error(REASON_UNAUTHORIZED, url),
         ConversationError::Offline => error(REASON_OFFLINE, url),
         ConversationError::RateLimited { .. } => error(REASON_RATE_LIMITED, url),
         ConversationError::NotFound

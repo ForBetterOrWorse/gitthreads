@@ -6,8 +6,8 @@ import { useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 
-/** `gone` never reaches the UI as an error, because the hook reloads the inbox instead. */
-export type LoadError = Exclude<ConversationError, { kind: 'gone' }>;
+/** `gone` never reaches the UI as an error, because the hook reloads the inbox instead. `sessionEnded` never does either, because the app shows the sign-in screen. */
+export type LoadError = Exclude<ConversationError, { kind: 'gone' | 'sessionEnded' }>;
 
 /** Automatic retries after a rate limit, per opened thread. After the last one, the reader retries. */
 export const MAX_AUTO_RETRIES = 3;
@@ -86,6 +86,10 @@ export function useConversation(threadId: string | null, updatedAt: string | nul
             .getState()
             .load()
             .catch(() => undefined);
+          return;
+        }
+        if (failure.kind === 'sessionEnded') {
+          // The session is already `tokenInvalid` or signed out, so the sign-in screen replaces the app.
           return;
         }
         update({ error: failure, autoRetryAt: failure.kind === 'rateLimited' ? nextAutoRetryAt(failure.resumeAt) : null });

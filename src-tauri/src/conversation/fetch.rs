@@ -47,7 +47,6 @@ const MAX_PAGES: usize = 200;
 const GITHUB_PREFIX: &str = "https://github.com/";
 const CI_JOBS_PER_PAGE: &str = "100";
 const RELEASE_ACCEPT: &str = "application/vnd.github.html+json";
-const REASON_UNAUTHORIZED: &str = "GitHub rejected the token";
 /// For failures the reader can only retry: a GitHub server error, unreadable data from GitHub, or
 /// a local database failure. The Try again button sits next to it, so it names no next step.
 pub(super) const REASON_GENERIC: &str = "Something went wrong.";
@@ -130,7 +129,7 @@ pub fn map_error(error: RequestError) -> ConversationError {
         RequestError::RateLimited { resume_at } => ConversationError::RateLimited {
             resume_at: resume_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         },
-        RequestError::Unauthorized => other(REASON_UNAUTHORIZED),
+        RequestError::Unauthorized => ConversationError::SessionEnded,
         RequestError::Http { .. } | RequestError::GraphQl(_) => other(REASON_GENERIC),
     }
 }
@@ -376,16 +375,15 @@ where
 /// Why no token could be had. A refused refresh has already set the session to `tokenInvalid`.
 pub(super) fn auth_error(error: AuthError) -> ConversationError {
     match error {
-        AuthError::SignedOut => other(REASON_GENERIC),
-        AuthError::Rejected => other(REASON_UNAUTHORIZED),
+        AuthError::SignedOut | AuthError::Rejected => ConversationError::SessionEnded,
         AuthError::Network => ConversationError::Offline,
         AuthError::Storage(_) => other(REASON_CREDENTIAL),
     }
 }
 
-/// `map_error` turns a `401` into this fixed reason, so it is how a caller recognizes one.
+/// `map_error` turns a `401` into `SessionEnded`, so it is how a caller recognizes one.
 pub(super) fn is_unauthorized(error: &ConversationError) -> bool {
-    matches!(error, ConversationError::Other { message } if message == REASON_UNAUTHORIZED)
+    matches!(error, ConversationError::SessionEnded)
 }
 
 /// Runs `attempt` with a fresh token. When it fails as `unauthorized`, refreshes an OAuth token once
@@ -991,7 +989,7 @@ mod tests {
 
         let (result, _store, _store_dir, status) = run_with_refused_oauth_token(&server, &db).await;
 
-        assert_eq!(result.unwrap_err(), other(REASON_UNAUTHORIZED));
+        assert_eq!(result.unwrap_err(), ConversationError::SessionEnded);
         assert_eq!(status, SessionStatus::TokenInvalid);
         assert_eq!(
             requests_to(&server, "/login/oauth/access_token")
@@ -1000,6 +998,45 @@ mod tests {
             1
         );
         assert_eq!(requests_to(&server, "/graphql").await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn should_end_the_session_when_a_token_without_a_refresh_token_gets_401() {
+        let server = MockServer::start().await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(FileStore::in_dir(dir.path()));
+        store
+            .set(
+                ACCOUNT_ID,
+                &Credential::Pat {
+                    token: SecretString::from("ghp_old"),
+                },
+            )
+            .unwrap();
+        let auth = auth_at(&server.uri(), store as Arc<dyn CredentialStore>);
+        let github = mock_client(&server.uri());
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth,
+            db: &db,
+        };
+
+        let result = fetch_conversation(&env, "t1").await;
+
+        assert_eq!(result.unwrap_err(), ConversationError::SessionEnded);
+        assert_eq!(session_status(&auth).await, SessionStatus::TokenInvalid);
+        assert_eq!(requests_to(&server, "/graphql").await.len(), 1);
+        assert!(
+            requests_to(&server, "/login/oauth/access_token")
+                .await
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -2094,9 +2131,7 @@ mod tests {
         );
         assert_eq!(
             map_error(RequestError::Unauthorized),
-            ConversationError::Other {
-                message: REASON_UNAUTHORIZED.to_owned()
-            }
+            ConversationError::SessionEnded
         );
     }
 

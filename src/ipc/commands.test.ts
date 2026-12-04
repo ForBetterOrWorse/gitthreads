@@ -102,6 +102,7 @@ describe('commands', () => {
   it('should recognize conversation errors with isConversationError', () => {
     expect(isConversationError({ kind: 'forbidden', message: 'no' })).toBe(true);
     expect(isConversationError({ kind: 'offline' })).toBe(true);
+    expect(isConversationError({ kind: 'sessionEnded' })).toBe(true);
     expect(isConversationError({ kind: 'invalid' })).toBe(false);
     expect(isConversationError('offline')).toBe(false);
     expect(isConversationError(null)).toBe(false);

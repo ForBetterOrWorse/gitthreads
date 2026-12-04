@@ -1487,6 +1487,10 @@ pub enum ConversationError {
     /// removed it is on its way to the webview, so the UI shows no error for this.
     #[error("the thread is no longer in the inbox")]
     Gone,
+    /// The session ended (a rejected token or a sign-out); the app shows the sign-in screen, so the
+    /// UI shows no error.
+    #[error("the session ended")]
+    SessionEnded,
     #[error("{message}")]
     Other { message: String },
 }

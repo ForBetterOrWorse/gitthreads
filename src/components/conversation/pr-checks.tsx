@@ -215,7 +215,8 @@ export function PrChecks({ threadId, checksUrl, changedSince = null }: PrChecksP
   }, [loaded]);
 
   // After a retry the focus move says what happened, so only a failure the reader didn't ask for is announced.
-  useAnnounceOnShow(loaded?.error && !loaded.afterRetry ? `${CHECKS_FAILED_TITLE} ${describeChecksFailure(loaded.error, authMethod).description}` : null);
+  const failure = loaded?.error ? describeChecksFailure(loaded.error, authMethod) : null;
+  useAnnounceOnShow(failure && !loaded?.afterRetry ? `${CHECKS_FAILED_TITLE} ${failure.description}` : null);
 
   let content;
   if (loaded === null) {
@@ -226,8 +227,7 @@ export function PrChecks({ threadId, checksUrl, changedSince = null }: PrChecksP
       </div>
     );
   } else if (loaded.error) {
-    const failure = describeChecksFailure(loaded.error, authMethod);
-    content = (
+    content = failure && (
       <Banner
         ref={bannerRef}
         title={CHECKS_FAILED_TITLE}
