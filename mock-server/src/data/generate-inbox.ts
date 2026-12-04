@@ -547,7 +547,10 @@ export interface MockThread {
 }
 
 /** The fields of GitHub's workflow run that the app reads, under GitHub's names. */
-export type MockWorkflowRun = Pick<WorkflowRunSchema, 'name' | 'head_branch' | 'head_sha' | 'run_number' | 'event' | 'status' | 'conclusion' | 'workflow_id' | 'html_url' | 'created_at' | 'updated_at' | 'run_started_at' | 'actor' | 'triggering_actor'> & {
+export type MockWorkflowRun = Pick<
+  WorkflowRunSchema,
+  'name' | 'head_branch' | 'head_sha' | 'run_number' | 'event' | 'status' | 'conclusion' | 'workflow_id' | 'html_url' | 'created_at' | 'updated_at' | 'run_started_at' | 'actor' | 'triggering_actor'
+> & {
   id: number;
   head_commit: { id: string; message: string };
   repository: Pick<Repository, 'id' | 'name' | 'full_name' | 'html_url'>;
@@ -2477,7 +2480,7 @@ function buildJobs(r: Random, run: MockWorkflowRun, nextJobId: () => number): Mo
     return {
       id,
       run_id: run.id,
-      name: `${run.name} / ${name}`,
+      name,
       status: 'completed',
       conclusion,
       started_at: toIso(jobStart),

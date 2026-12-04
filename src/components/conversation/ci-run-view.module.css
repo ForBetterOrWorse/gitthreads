@@ -13,39 +13,46 @@
   border-radius: var(--borderRadius-medium);
 }
 
-.boxHeader {
-  background-color: var(--bgColor-muted);
+.top {
+  text-align: center;
 }
 
-.summary {
-  flex: 1 1 20rem;
-  min-inline-size: 0;
+.workflowIcon {
+  color: var(--fgColor-accent);
 }
 
 .jobs {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.row {
+  inline-size: 100%;
+  border-collapse: collapse;
   border-block-start: var(--borderWidth-thin) solid var(--borderColor-default);
+  font: var(--text-body-shorthand-medium);
 }
 
-/* Lines the 16px icon up with the first 20px line of text beside it. */
-.icon {
-  flex-shrink: 0;
-  inline-size: var(--base-size-16);
-  margin-block-start: var(--base-size-2);
+.step {
+  color: var(--fgColor-muted);
+  overflow-wrap: anywhere;
 }
 
-.jobText {
-  min-inline-size: 0;
+.jobs th,
+.jobs td {
+  padding-block: var(--base-size-12);
+  padding-inline: var(--base-size-16);
+  text-align: start;
+  vertical-align: middle;
+}
+
+.jobs th {
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.jobs .statusCell {
+  inline-size: 1%;
+  white-space: nowrap;
+  text-align: center;
 }
 
 .jobName {
   color: var(--fgColor-default);
-  font-weight: var(--base-text-weight-semibold);
   overflow-wrap: anywhere;
 }
 

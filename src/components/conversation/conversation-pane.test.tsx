@@ -320,11 +320,11 @@ describe('ConversationPane', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent('Loading conversation');
     expect(screen.queryByRole('heading', { name: "Notification details aren't available" })).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: "Details for this notification aren't available" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Details for this notification aren't available.")).not.toBeInTheDocument();
 
     await act(async () => fetched.resolve(makeConversation({ kind: 'ciRun', state: null, ciRun: makeCiRun() })));
 
-    expect(await screen.findByRole('heading', { name: "Details for this notification aren't available" })).toBeInTheDocument();
+    expect(await screen.findByText("Details for this notification aren't available.")).toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 

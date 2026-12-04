@@ -10,7 +10,7 @@ import { CiRunTitle, CiRunView, formatDuration, formatOutcome } from './ci-run-v
 const RUN_URL = 'https://github.com/acme/frontend/actions/runs/142';
 
 function makeJob(overrides: Partial<CiJob> = {}): CiJob {
-  return { name: 'CI / lint', conclusion: 'success', startedAt: '2026-06-01T12:00:00Z', completedAt: '2026-06-01T12:01:36Z', htmlUrl: `${RUN_URL}/job/1`, failedStep: null, ...overrides };
+  return { name: 'lint', conclusion: 'success', startedAt: '2026-06-01T12:00:00Z', completedAt: '2026-06-01T12:01:36Z', htmlUrl: `${RUN_URL}/job/1`, failedStep: null, ...overrides };
 }
 
 function foundRun(jobs: CiJob[], totalJobs = jobs.length): CiRun {
@@ -61,18 +61,21 @@ describe('CiRunView', () => {
   it("should show each job's outcome and duration and the failed step", () => {
     const jobs = [
       makeJob(),
-      makeJob({ name: 'CI / test', conclusion: 'failure', completedAt: '2026-06-01T12:00:10Z', failedStep: 'Run unit tests' }),
-      makeJob({ name: 'CI / deploy', conclusion: 'skipped', completedAt: null }),
-      makeJob({ name: 'CI / docs', conclusion: null, completedAt: null }),
+      makeJob({ name: 'test', conclusion: 'failure', completedAt: '2026-06-01T12:00:10Z', failedStep: 'Run unit tests' }),
+      makeJob({ name: 'deploy', conclusion: 'skipped', completedAt: null }),
+      makeJob({ name: 'docs', conclusion: null, completedAt: null }),
     ];
     render(<CiRunView ciRun={foundRun(jobs)} />);
 
     expect(screen.getByRole('heading', { name: 'CI: Some jobs were not successful' })).toBeInTheDocument();
-    const rows = screen.getAllByRole('listitem');
+    const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1);
+    expect(within(rows[0]).getByRole('img', { name: 'Succeeded' })).toBeInTheDocument();
     expect(within(rows[0]).getByText('Succeeded in 1 minute and 36 seconds')).toBeInTheDocument();
+    expect(within(rows[1]).getByRole('img', { name: 'Failed' })).toBeInTheDocument();
     expect(within(rows[1]).getByText('Failed in 10 seconds')).toBeInTheDocument();
     expect(within(rows[1]).getByText('Failed step: Run unit tests')).toBeInTheDocument();
     expect(within(rows[2]).getByText('Skipped')).toBeInTheDocument();
+    expect(within(rows[3]).queryByRole('img')).not.toBeInTheDocument();
     expect(rows[3]).toHaveTextContent(/^CI \/ docs$/);
   });
 
@@ -104,7 +107,8 @@ describe('CiRunView', () => {
     const ciRun = makeCiRun({ result: { kind } });
     render(<CiRunView ciRun={ciRun} />);
 
-    expect(screen.getByRole('heading', { name: "Details for this notification aren't available" })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'CI: Some jobs were not successful' })).toBeInTheDocument();
+    expect(screen.getByText("Details for this notification aren't available.")).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Open on GitHub' }));
 
     expect(openLink).toHaveBeenCalledWith({ url: ciRun.runsUrl });

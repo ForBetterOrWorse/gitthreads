@@ -1,7 +1,8 @@
-import { AlertIcon, CheckCircleFillIcon, MarkGithubIcon, SkipIcon, SquareFillIcon, StopIcon, XCircleFillIcon } from '@primer/octicons-react';
+import { AlertIcon, CheckCircleFillIcon, MarkGithubIcon, SkipIcon, SquareFillIcon, StopIcon, WorkflowIcon, XCircleFillIcon } from '@primer/octicons-react';
 import { BranchName, Button, Heading, Link, RelativeTime, Stack } from '@primer/react';
 import { Blankslate } from '@primer/react/experimental';
-import { useId, type ComponentType, type ReactNode } from 'react';
+import type { Icon } from '@primer/octicons-react';
+import { useId, type ReactNode } from 'react';
 import type { CiConclusion } from '../../ipc/bindings/CiConclusion';
 import type { CiJob } from '../../ipc/bindings/CiJob';
 import type { CiRun } from '../../ipc/bindings/CiRun';
@@ -14,7 +15,7 @@ type Tone = 'success' | 'danger' | 'muted' | 'attention';
 
 const TONE_CLASS: Record<Tone, string> = { success: styles.success, danger: styles.danger, muted: styles.muted, attention: styles.attention };
 
-function appearance(conclusion: CiConclusion): { Icon: ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' }>; tone: Tone } {
+function appearance(conclusion: CiConclusion): { Icon: Icon; tone: Tone } {
   switch (conclusion) {
     case 'success':
       return { Icon: CheckCircleFillIcon, tone: 'success' };
@@ -117,68 +118,80 @@ function ExternalLink({ url, className, children }: { url: string; className?: s
   );
 }
 
-function StatusIcon({ conclusion }: { conclusion: CiConclusion | null }) {
-  if (conclusion === null) {
-    return <span className={styles.icon} />;
-  }
+/** The icon names the outcome for screen readers, since it is the only thing in the Status column. */
+function StatusIcon({ conclusion }: { conclusion: CiConclusion }) {
   const { Icon, tone } = appearance(conclusion);
-  return <Icon aria-hidden="true" className={`${styles.icon} ${TONE_CLASS[tone]}`} />;
+  return <Icon size={24} aria-label={outcomeWord(conclusion)} className={TONE_CLASS[tone]} />;
 }
 
-function JobRow({ job }: { job: CiJob }) {
+function JobRow({ workflowName, job }: { workflowName: string; job: CiJob }) {
   return (
-    <Stack as="li" direction="horizontal" align="start" gap="condensed" paddingBlock="condensed" paddingInline="normal" className={styles.row}>
-      <StatusIcon conclusion={job.conclusion} />
-      <Stack gap="none" className={styles.jobText}>
-        <ExternalLink url={job.htmlUrl} className={styles.jobName}>
-          {job.name}
-        </ExternalLink>
-        {job.conclusion !== null && <span className={styles.detail}>{formatOutcome(job.conclusion, job.startedAt, job.completedAt)}</span>}
-        {job.failedStep !== null && <span className={styles.detail}>Failed step: {job.failedStep}</span>}
-      </Stack>
-    </Stack>
+    <tr>
+      <td className={styles.statusCell}>{job.conclusion !== null && <StatusIcon conclusion={job.conclusion} />}</td>
+      <td>
+        <Stack gap="none">
+          <ExternalLink url={job.htmlUrl} className={styles.jobName}>
+            <strong>{workflowName}</strong> / {job.name}
+          </ExternalLink>
+          {job.conclusion !== null && <span>{formatOutcome(job.conclusion, job.startedAt, job.completedAt)}</span>}
+          {job.failedStep !== null && <span className={styles.step}>Failed step: {job.failedStep}</span>}
+        </Stack>
+      </td>
+    </tr>
   );
 }
 
+/** Follows GitHub's email for a workflow run: the summary and one button in a centered top section, then a Status and Job table. */
 function FoundRun({ ciRun, details }: { ciRun: CiRun; details: CiRunDetails }) {
   const hidden = details.totalJobs - details.jobs.length;
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className={styles.box}>
-      <Stack direction="horizontal" justify="space-between" align="start" gap="normal" wrap="wrap" padding="normal" className={styles.boxHeader}>
-        <Stack direction="horizontal" align="start" gap="condensed" className={styles.summary}>
-          <StatusIcon conclusion={ciRun.conclusion} />
-          <Stack gap="condensed">
-            <Heading as="h2" variant="small" id={headingId}>
-              {ciRun.workflowName}: {runSummary(ciRun.conclusion)}
-            </Heading>
-            <span className={styles.detail}>
-              Run #{details.runNumber} on <BranchName as="span">{ciRun.branch}</BranchName> · <span className={styles.sha}>{details.headSha.slice(0, 7)}</span> {details.commitHeadline}
-              {details.startedAt !== null && (
-                <>
-                  {' '}
-                  · Started <RelativeTime date={new Date(details.startedAt)} />
-                </>
-              )}
-            </span>
-          </Stack>
+      <Stack align="center" gap="normal" padding="spacious" className={styles.top}>
+        <WorkflowIcon size={32} aria-hidden="true" className={styles.workflowIcon} />
+        <Stack align="center" gap="condensed">
+          <Heading as="h2" variant="medium" id={headingId}>
+            {ciRun.workflowName}: {runSummary(ciRun.conclusion)}
+          </Heading>
+          <span className={styles.detail}>
+            Run #{details.runNumber} · <span className={styles.sha}>{details.headSha.slice(0, 7)}</span> {details.commitHeadline}
+            {details.startedAt !== null && (
+              <>
+                {' '}
+                · Started <RelativeTime date={new Date(details.startedAt)} />
+              </>
+            )}
+          </span>
         </Stack>
         <Button variant="primary" size="small" leadingVisual={MarkGithubIcon} onClick={() => open(details.htmlUrl)}>
           Open on GitHub
         </Button>
       </Stack>
-      <ul className={styles.jobs}>
-        {details.jobs.map((job, index) => (
-          <JobRow key={index} job={job} />
-        ))}
-        {hidden > 0 && (
-          <Stack as="li" gap="none" paddingBlock="condensed" paddingInline="normal" className={styles.row}>
-            <ExternalLink url={details.htmlUrl} className={styles.detail}>
-              + {hidden} more {hidden === 1 ? 'job' : 'jobs'} on GitHub
-            </ExternalLink>
-          </Stack>
-        )}
-      </ul>
+      <table className={styles.jobs}>
+        <thead>
+          <tr>
+            <th scope="col" className={styles.statusCell}>
+              Status
+            </th>
+            <th scope="col">Job</th>
+          </tr>
+        </thead>
+        <tbody>
+          {details.jobs.map((job, index) => (
+            <JobRow key={index} workflowName={ciRun.workflowName} job={job} />
+          ))}
+          {hidden > 0 && (
+            <tr>
+              <td />
+              <td>
+                <ExternalLink url={details.htmlUrl}>
+                  + {hidden} more {hidden === 1 ? 'job' : 'jobs'} on GitHub
+                </ExternalLink>
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
     </section>
   );
 }
@@ -205,11 +218,14 @@ export function CiRunView({ ciRun }: CiRunViewProps) {
   if (result.kind === 'found') {
     return <FoundRun ciRun={ciRun} details={result} />;
   }
-  // No workflow run, or more than one, matches the notification. Either way the reader sees the same thing. The header's title already names the workflow and branch.
+  // No workflow run, or more than one, matches the notification. Either way the reader sees the same thing: the summary the found view would lead with, and no jobs.
   return (
     <Stack justify="center" gap="none" className={styles.centered}>
       <Blankslate size="small">
-        <Blankslate.Heading>Details for this notification aren&apos;t available</Blankslate.Heading>
+        <Blankslate.Heading>
+          {ciRun.workflowName}: {runSummary(ciRun.conclusion)}
+        </Blankslate.Heading>
+        <Blankslate.Description>Details for this notification aren&apos;t available.</Blankslate.Description>
         {/* PrimaryAction passes its props to Primer's Button, but its types leave out leadingVisual. */}
         <Blankslate.PrimaryAction {...({ leadingVisual: MarkGithubIcon } as object)} onClick={() => open(ciRun.runsUrl)}>
           Open on GitHub
