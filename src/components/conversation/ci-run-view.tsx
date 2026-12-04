@@ -7,6 +7,7 @@ import type { CiConclusion } from '../../ipc/bindings/CiConclusion';
 import type { CiJob } from '../../ipc/bindings/CiJob';
 import type { CiRun } from '../../ipc/bindings/CiRun';
 import type { CiRunDetails } from '../../ipc/bindings/CiRunDetails';
+import type { CiRunOutcome } from '../../ipc/bindings/CiRunOutcome';
 import { openLink } from '../../ipc/commands';
 import { showOpenFailure } from './open-on-github';
 import styles from './ci-run-view.module.css';
@@ -52,22 +53,18 @@ function outcomeWord(conclusion: CiConclusion): string {
   }
 }
 
-function runSummary(conclusion: CiConclusion): string {
-  switch (conclusion) {
+function runSummary(outcome: CiRunOutcome): string {
+  switch (outcome) {
     case 'success':
       return 'All jobs were successful';
     case 'failure':
       return 'Some jobs were not successful';
-    case 'neutral':
-      return 'Run finished';
+    case 'startupFailure':
+      return 'Workflow run failed at startup';
     case 'cancelled':
-      return 'Run was cancelled';
+      return 'Workflow run was cancelled';
     case 'skipped':
-      return 'Run was skipped';
-    case 'timedOut':
-      return 'Run timed out';
-    case 'actionRequired':
-      return 'Run needs action';
+      return 'Workflow run was skipped';
   }
 }
 
@@ -151,7 +148,7 @@ function FoundRun({ ciRun, details }: { ciRun: CiRun; details: CiRunDetails }) {
         <WorkflowIcon size={32} aria-hidden="true" className={styles.workflowIcon} />
         <Stack align="center" gap="condensed">
           <Heading as="h2" variant="medium" id={headingId}>
-            {ciRun.workflowName}: {runSummary(ciRun.conclusion)}
+            {ciRun.workflowName}: {runSummary(ciRun.outcome)}
           </Heading>
           <span className={styles.detail}>
             Run #{details.runNumber} · <span className={styles.sha}>{details.headSha.slice(0, 7)}</span> {details.commitHeadline}
@@ -167,31 +164,34 @@ function FoundRun({ ciRun, details }: { ciRun: CiRun; details: CiRunDetails }) {
           Open on GitHub
         </Button>
       </Stack>
-      <table className={styles.jobs}>
-        <thead>
-          <tr>
-            <th scope="col" className={styles.statusCell}>
-              Status
-            </th>
-            <th scope="col">Job</th>
-          </tr>
-        </thead>
-        <tbody>
-          {details.jobs.map((job, index) => (
-            <JobRow key={index} workflowName={ciRun.workflowName} job={job} />
-          ))}
-          {hidden > 0 && (
+      {/* A run that failed at startup never started a job. */}
+      {details.totalJobs > 0 && (
+        <table className={styles.jobs}>
+          <thead>
             <tr>
-              <td />
-              <td>
-                <ExternalLink url={details.htmlUrl}>
-                  + {hidden} more {hidden === 1 ? 'job' : 'jobs'} on GitHub
-                </ExternalLink>
-              </td>
+              <th scope="col" className={styles.statusCell}>
+                Status
+              </th>
+              <th scope="col">Job</th>
             </tr>
-          )}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {details.jobs.map((job, index) => (
+              <JobRow key={index} workflowName={ciRun.workflowName} job={job} />
+            ))}
+            {hidden > 0 && (
+              <tr>
+                <td />
+                <td>
+                  <ExternalLink url={details.htmlUrl}>
+                    + {hidden} more {hidden === 1 ? 'job' : 'jobs'} on GitHub
+                  </ExternalLink>
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      )}
     </section>
   );
 }
@@ -223,7 +223,7 @@ export function CiRunView({ ciRun }: CiRunViewProps) {
     <Stack justify="center" gap="none" className={styles.centered}>
       <Blankslate size="small">
         <Blankslate.Heading>
-          {ciRun.workflowName}: {runSummary(ciRun.conclusion)}
+          {ciRun.workflowName}: {runSummary(ciRun.outcome)}
         </Blankslate.Heading>
         <Blankslate.Description>Details for this notification aren&apos;t available.</Blankslate.Description>
         {/* PrimaryAction passes its props to Primer's Button, but its types leave out leadingVisual. */}

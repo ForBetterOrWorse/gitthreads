@@ -397,14 +397,18 @@ describe('generateInbox', () => {
 describe('CI threads', () => {
   const MINUTE_MS = 60_000;
 
+  const outcomeConclusions: Record<string, string> = { succeeded: 'success', failed: 'failure', 'failed at startup': 'startup_failure', cancelled: 'cancelled', skipped: 'skipped' };
+  const titlePattern = /^(.+) workflow run(?:, Attempt #(\d+))? (succeeded|failed at startup|failed|cancelled|skipped) for (.+) branch$/;
+
   /** The runs the app keeps for a CheckSuite notification, with `skip` naming one filter to leave out. */
   function matchingRuns(inbox: MockInbox, thread: MockThread, skip?: 'name' | 'branch' | 'conclusion' | 'actor') {
     const { notification } = thread;
-    const parsed = /^(.+) workflow run failed for (.+) branch$/.exec(notification.subject.title);
+    const parsed = titlePattern.exec(notification.subject.title);
     if (!parsed) {
       throw new Error(`Title is not in GitHub's format: ${notification.subject.title}`);
     }
-    const [, workflow, branch] = parsed;
+    const [, workflow, attemptText, outcome, branch] = parsed;
+    const attempt = attemptText === undefined ? 1 : Number(attemptText);
     const notifiedMs = Date.parse(notification.updated_at);
     return inbox.workflowRuns.filter((run) => {
       const updatedMs = Date.parse(run.updated_at);
@@ -413,7 +417,8 @@ describe('CI threads', () => {
         run.status === 'completed' &&
         (skip === 'name' || run.name === workflow) &&
         (skip === 'branch' || run.head_branch === branch) &&
-        (skip === 'conclusion' || run.conclusion === 'failure') &&
+        (skip === 'conclusion' || run.conclusion === outcomeConclusions[outcome]) &&
+        run.run_attempt === attempt &&
         (skip === 'actor' || run.triggering_actor?.login === inbox.user.login) &&
         updatedMs >= notifiedMs - 2 * MINUTE_MS &&
         updatedMs <= notifiedMs + MINUTE_MS
@@ -430,7 +435,7 @@ describe('CI threads', () => {
 
     expect(suites.length).toBeGreaterThanOrEqual(3);
     for (const { notification } of suites) {
-      expect(notification.subject.title).toMatch(/^\S.* workflow run failed for \S+ branch$/);
+      expect(notification.subject.title).toMatch(titlePattern);
       expect(notification.subject.url).toBeNull();
       expect(notification.subject.latest_comment_url).toBeNull();
     }
@@ -444,6 +449,44 @@ describe('CI threads', () => {
       expect(counts.filter((count) => count === 0)).toHaveLength(1);
       expect(counts.filter((count) => count >= 2)).toHaveLength(1);
       expect(counts.filter((count) => count === 1).length).toBe(counts.length - 2);
+    }
+  });
+
+  it('should seed every title form with exactly one matching run', () => {
+    const inbox = inboxFor({ seed: 1 });
+    const forms = [
+      { title: / workflow run succeeded for /, conclusion: 'success', attempt: 1 },
+      { title: / workflow run failed at startup for /, conclusion: 'startup_failure', attempt: 1 },
+      { title: / workflow run cancelled for /, conclusion: 'cancelled', attempt: 1 },
+      { title: / workflow run skipped for /, conclusion: 'skipped', attempt: 1 },
+      { title: / workflow run, Attempt #2 failed for /, conclusion: 'failure', attempt: 2 },
+    ];
+
+    for (const form of forms) {
+      const threads = checkSuites(inbox).filter(({ notification }) => form.title.test(notification.subject.title));
+      expect(threads).toHaveLength(1);
+      const runs = matchingRuns(inbox, threads[0]);
+      expect(runs).toHaveLength(1);
+      expect(runs[0].conclusion).toBe(form.conclusion);
+      expect(runs[0].run_attempt).toBe(form.attempt);
+    }
+    expect(checkSuites(inbox).filter(({ notification }) => notification.subject.title.includes('Attempt #1'))).toHaveLength(0);
+  });
+
+  it('should give a run that failed at startup no jobs, and a skipped run only skipped jobs', () => {
+    const inbox = inboxFor({ seed: 1 });
+    const jobsOf = (conclusion: string) => inbox.workflowRuns.filter((run) => run.conclusion === conclusion).map((run) => inbox.workflowJobs.filter((job) => job.run_id === run.id));
+
+    expect(jobsOf('startup_failure').length).toBeGreaterThan(0);
+    for (const jobs of jobsOf('startup_failure')) {
+      expect(jobs).toHaveLength(0);
+    }
+    for (const jobs of jobsOf('skipped')) {
+      expect(jobs.length).toBeGreaterThan(0);
+      expect(jobs.every((job) => job.conclusion === 'skipped')).toBe(true);
+    }
+    for (const jobs of jobsOf('cancelled')) {
+      expect(jobs.map((job) => job.conclusion)).toEqual(['success', 'cancelled', 'skipped']);
     }
   });
 

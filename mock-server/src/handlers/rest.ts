@@ -325,12 +325,13 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
     ),
 
     http.get(
-      '/repos/:owner/:repo/actions/runs/:run_id/jobs',
+      '/repos/:owner/:repo/actions/runs/:run_id/attempts/:attempt_number/jobs',
       guarded(({ request, params }, { account }) => {
         const { inbox, lastModified } = state.accounts[account];
         const fullName = `${String(params.owner)}/${String(params.repo)}`;
         const runId = Number(params.run_id);
-        if (!inbox.workflowRuns.some((run) => run.id === runId && run.repository.full_name === fullName)) {
+        // The mock keeps only the latest attempt of a run.
+        if (!inbox.workflowRuns.some((run) => run.id === runId && run.repository.full_name === fullName && run.run_attempt === Number(params.attempt_number))) {
           return notFound();
         }
         const perPage = Math.min(parsePositiveInt(new URL(request.url).searchParams.get('per_page'), ACTIONS_DEFAULT_PER_PAGE), ACTIONS_MAX_PER_PAGE);

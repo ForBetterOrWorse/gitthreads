@@ -619,16 +619,16 @@ async fn fetch_ci_run(
         .map_err(map_error)?
         .json()
         .map_err(map_error)?;
-    let fallback_url =
-        runs_url(&thread.repo_html_url, &title.branch).map_err(|_| other(REASON_GENERIC))?;
+    let fallback_url = runs_url(&thread.repo_html_url, &title.branch, title.outcome)
+        .map_err(|_| other(REASON_GENERIC))?;
     let (html_url, result) = match match_runs(title, viewer_login, notified_at, &runs.workflow_runs)
     {
         RunMatch::One(run) => {
             let run_url =
                 require_github(run.html_url.clone()).map_err(|_| other(REASON_GENERIC))?;
             let jobs_path = format!(
-                "/repos/{}/{}/actions/runs/{}/jobs?per_page={CI_JOBS_PER_PAGE}",
-                thread.repo_owner, thread.repo_name, run.id
+                "/repos/{}/{}/actions/runs/{}/attempts/{}/jobs?per_page={CI_JOBS_PER_PAGE}",
+                thread.repo_owner, thread.repo_name, run.id, title.attempt
             );
             let jobs: RawJobsResponse = env
                 .github
@@ -676,7 +676,7 @@ async fn fetch_ci_run(
         ci_run: Some(CiRun {
             workflow_name: title.workflow_name.clone(),
             branch: title.branch.clone(),
-            conclusion: title.outcome,
+            outcome: title.outcome,
             runs_url: fallback_url,
             result,
         }),
@@ -775,7 +775,7 @@ mod tests {
         ACCOUNT_ID, auth, auth_at, oauth_expiring_in, rotated_pair_reply, session_status,
     };
     use crate::db::test_support::temp_db;
-    use crate::dto::{Account, CiConclusion, ConversationItem, SessionStatus};
+    use crate::dto::{Account, CiConclusion, CiRunOutcome, ConversationItem, SessionStatus};
     use crate::github::test_support::mock_client;
     use std::sync::Arc;
 
@@ -1454,7 +1454,7 @@ mod tests {
     fn ci_run_json(id: i64, html_url: &str) -> Value {
         json!({
             "id": id, "name": "CI", "head_branch": "feat/login-form",
-            "conclusion": "failure", "updated_at": "2026-12-04T12:59:52Z",
+            "conclusion": "failure", "updated_at": "2026-12-04T12:59:52Z", "run_attempt": 1,
             "triggering_actor": {"login": "octo"}, "run_number": 142, "html_url": html_url,
             "head_sha": "a1b2c3d",
             "head_commit": {"message": "fix: handle empty list\n\nlong body"},
@@ -1475,7 +1475,9 @@ mod tests {
 
     async fn mount_ci_jobs(server: &MockServer, run_id: i64, body: Value) {
         Mock::given(method("GET"))
-            .and(path(format!("/repos/o/r/actions/runs/{run_id}/jobs")))
+            .and(path(format!(
+                "/repos/o/r/actions/runs/{run_id}/attempts/1/jobs"
+            )))
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
             .mount(server)
             .await;
@@ -1520,7 +1522,7 @@ mod tests {
                 ci_run_json(30000000001, found_run_url()),
                 // A run by someone else on the same branch must not match.
                 json!({"id": 5, "name": "CI", "head_branch": "feat/login-form",
-                    "conclusion": "failure", "updated_at": "2026-12-04T12:59:52Z",
+                    "conclusion": "failure", "updated_at": "2026-12-04T12:59:52Z", "run_attempt": 1,
                     "triggering_actor": {"login": "other"}, "run_number": 1,
                     "html_url": "https://github.com/o/r/actions/runs/5", "head_sha": "x"}),
             ],
@@ -1540,7 +1542,7 @@ mod tests {
         let ci = conversation.ci_run.clone().unwrap();
         assert_eq!(ci.workflow_name, "CI");
         assert_eq!(ci.branch, "feat/login-form");
-        assert_eq!(ci.conclusion, CiConclusion::Failure);
+        assert_eq!(ci.outcome, CiRunOutcome::Failure);
         assert_eq!(
             ci.runs_url,
             "https://github.com/o/r/actions?query=branch%3Afeat%2Flogin-form+is%3Afailure"
@@ -1598,6 +1600,27 @@ mod tests {
         let second = run(&server, &db).await.unwrap();
         assert_eq!(second, conversation);
         assert_eq!(request_count(&server).await, 2);
+    }
+
+    #[tokio::test]
+    async fn should_fetch_the_jobs_of_the_attempt_a_rerun_title_names() {
+        let server = MockServer::start().await;
+        let mut rerun = ci_run_json(30000000001, found_run_url());
+        rerun["run_attempt"] = json!(2);
+        mount_ci_runs(&server, vec![rerun]).await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/30000000001/attempts/2/jobs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(jobs_body()))
+            .mount(&server)
+            .await;
+        let (_dir, db) = ci_thread("CI workflow run, Attempt #2 failed for feat/login-form branch");
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        let CiRunResult::Found(details) = conversation.ci_run.unwrap().result else {
+            panic!("expected a found run");
+        };
+        assert_eq!(details.jobs.len(), 4);
     }
 
     #[tokio::test]

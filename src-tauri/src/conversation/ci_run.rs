@@ -5,7 +5,7 @@
 use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
 
-use crate::dto::{CiConclusion, CiJob};
+use crate::dto::{CiConclusion, CiJob, CiRunOutcome};
 use crate::error::AppError;
 use crate::links::require_github;
 
@@ -19,12 +19,26 @@ const WINDOW_AFTER: Duration = Duration::minutes(1);
 const TITLE_BRANCH_SUFFIX: &str = " branch";
 const TITLE_BRANCH_SEPARATOR: &str = " for ";
 const TITLE_RUN_MARKER: &str = " workflow run";
+const TITLE_ATTEMPT_MARKER: &str = ", Attempt #";
+
+/// The outcome phrases GitHub writes in CI notification titles. No phrase is a suffix of another,
+/// so at most one matches.
+const TITLE_OUTCOMES: [(&str, CiRunOutcome); 5] = [
+    ("succeeded", CiRunOutcome::Success),
+    ("failed", CiRunOutcome::Failure),
+    ("failed at startup", CiRunOutcome::StartupFailure),
+    ("cancelled", CiRunOutcome::Cancelled),
+    ("skipped", CiRunOutcome::Skipped),
+];
 
 /// The parts of a CI notification title.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CiTitle {
     pub workflow_name: String,
-    pub outcome: CiConclusion,
+    /// The run attempt the notification is about. A title without `, Attempt #<n>` is about the
+    /// first attempt.
+    pub attempt: i64,
+    pub outcome: CiRunOutcome,
     pub branch: String,
 }
 
@@ -47,6 +61,8 @@ pub struct RawRun {
     pub head_branch: Option<String>,
     pub conclusion: Option<String>,
     pub updated_at: String,
+    /// The latest attempt. A re-run keeps the run's id and raises this.
+    pub run_attempt: Option<i64>,
     pub triggering_actor: Option<RawRunActor>,
     pub run_number: i64,
     pub html_url: String,
@@ -116,33 +132,44 @@ pub enum RunMatch<'a> {
     Many,
 }
 
-/// Parses `<workflow name> workflow run <outcome> for <branch> branch`. It reads from the end
-/// because the workflow name may contain spaces and even " for ". An unrecognized outcome word
-/// gives `None`, so the thread keeps its plain pane.
+/// Parses `<workflow name> workflow run[, Attempt #<n>] <outcome> for <branch> branch`. It reads
+/// from the end because the workflow name may contain spaces and even " for ". An unrecognized
+/// outcome gives `None`, so the thread keeps its plain pane.
 pub fn parse_title(title: &str) -> Option<CiTitle> {
     let rest = title.strip_suffix(TITLE_BRANCH_SUFFIX)?;
     let (rest, branch) = rest.rsplit_once(TITLE_BRANCH_SEPARATOR)?;
     if branch.is_empty() || branch.contains(char::is_whitespace) {
         return None;
     }
-    let (rest, outcome_word) = rest.rsplit_once(' ')?;
-    let outcome = match outcome_word {
-        "failed" => CiConclusion::Failure,
-        _ => return None,
+    let (rest, outcome) = TITLE_OUTCOMES.iter().find_map(|&(phrase, outcome)| {
+        let rest = rest.strip_suffix(phrase)?.strip_suffix(' ')?;
+        Some((rest, outcome))
+    })?;
+    let (workflow_name, attempt) = match rest.strip_suffix(TITLE_RUN_MARKER) {
+        Some(name) => (name, 1),
+        None => {
+            let (rest, digits) = rest.rsplit_once(TITLE_ATTEMPT_MARKER)?;
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let attempt = digits.parse::<i64>().ok().filter(|n| *n >= 1)?;
+            (rest.strip_suffix(TITLE_RUN_MARKER)?, attempt)
+        }
     };
-    let workflow_name = rest.strip_suffix(TITLE_RUN_MARKER)?;
     if workflow_name.is_empty() {
         return None;
     }
     Some(CiTitle {
         workflow_name: workflow_name.to_string(),
+        attempt,
         outcome,
         branch: branch.to_string(),
     })
 }
 
 /// Picks the run a notification was about. GitHub notifies whoever triggered the run, so the
-/// viewer must be the triggering actor. A run whose `updated_at` does not parse is excluded.
+/// viewer must be the triggering actor. A run lists only its latest attempt, so a run re-run since
+/// the notification no longer fits. A run whose `updated_at` does not parse is excluded.
 pub fn match_runs<'a>(
     title: &CiTitle,
     viewer_login: &str,
@@ -155,6 +182,7 @@ pub fn match_runs<'a>(
         run.name.as_deref() == Some(title.workflow_name.as_str())
             && run.head_branch.as_deref() == Some(title.branch.as_str())
             && run.conclusion.as_deref() == Some(title.outcome.github_value())
+            && run.run_attempt == Some(title.attempt)
             && run
                 .triggering_actor
                 .as_ref()
@@ -193,6 +221,7 @@ mod tests {
             head_branch: Some("test/ci-notification".to_string()),
             conclusion: Some("failure".to_string()),
             updated_at: updated_at.to_string(),
+            run_attempt: Some(1),
             triggering_actor: Some(RawRunActor {
                 login: "octocat".to_string(),
             }),
@@ -218,7 +247,61 @@ mod tests {
         let parsed = parse_title(CAPTURED_TITLE).unwrap();
         assert_eq!(parsed.workflow_name, "Notification test");
         assert_eq!(parsed.branch, "test/ci-notification");
-        assert_eq!(parsed.outcome, CiConclusion::Failure);
+        assert_eq!(parsed.outcome, CiRunOutcome::Failure);
+        assert_eq!(parsed.attempt, 1);
+    }
+
+    #[test]
+    fn should_parse_every_title_form() {
+        let cases = [
+            (
+                "CI workflow run succeeded for main branch",
+                CiRunOutcome::Success,
+                1,
+            ),
+            (
+                "CI workflow run failed for main branch",
+                CiRunOutcome::Failure,
+                1,
+            ),
+            (
+                "CI workflow run failed at startup for main branch",
+                CiRunOutcome::StartupFailure,
+                1,
+            ),
+            (
+                "CI workflow run cancelled for main branch",
+                CiRunOutcome::Cancelled,
+                1,
+            ),
+            (
+                "CI workflow run skipped for main branch",
+                CiRunOutcome::Skipped,
+                1,
+            ),
+            (
+                "CI workflow run, Attempt #3 failed for main branch",
+                CiRunOutcome::Failure,
+                3,
+            ),
+            (
+                "CI workflow run, Attempt #2 failed at startup for main branch",
+                CiRunOutcome::StartupFailure,
+                2,
+            ),
+            (
+                "CI workflow run, Attempt #12 succeeded for main branch",
+                CiRunOutcome::Success,
+                12,
+            ),
+        ];
+        for (title, outcome, attempt) in cases {
+            let parsed = parse_title(title).unwrap_or_else(|| panic!("{title:?}"));
+            assert_eq!(parsed.workflow_name, "CI", "{title:?}");
+            assert_eq!(parsed.branch, "main", "{title:?}");
+            assert_eq!(parsed.outcome, outcome, "{title:?}");
+            assert_eq!(parsed.attempt, attempt, "{title:?}");
+        }
     }
 
     #[test]
@@ -240,7 +323,12 @@ mod tests {
     #[test]
     fn should_reject_titles_it_cannot_read() {
         let cases = [
-            "Notification test workflow run cancelled for main branch",
+            "Notification test workflow run unknown-status for main branch",
+            "Notification test workflow run timed out for main branch",
+            "Notification test workflow run, Attempt #0 failed for main branch",
+            "Notification test workflow run, Attempt #+2 failed for main branch",
+            "Notification test workflow run, Attempt # failed for main branch",
+            "Notification test workflow run, Attempt #two failed for main branch",
             "Notification test workflow run failed for main",
             "Notification test workflow run failed for  branch",
             " workflow run failed for main branch",
@@ -275,6 +363,33 @@ mod tests {
     fn should_exclude_a_run_with_another_conclusion() {
         let mut other = run(1, "2026-12-04T12:59:52Z");
         other.conclusion = Some("cancelled".to_string());
+        assert_eq!(matched_id(&[other], NOTIFIED), None);
+    }
+
+    #[test]
+    fn should_tell_apart_attempts_of_the_same_run() {
+        let mut rerun = run(1, "2026-12-04T12:59:52Z");
+        rerun.run_attempt = Some(2);
+        let runs = [rerun];
+        let first = title();
+        let second = parse_title(
+            "Notification test workflow run, Attempt #2 failed for test/ci-notification branch",
+        )
+        .unwrap();
+        assert_eq!(
+            match_runs(&first, "octocat", at(NOTIFIED), &runs),
+            RunMatch::None
+        );
+        assert!(matches!(
+            match_runs(&second, "octocat", at(NOTIFIED), &runs),
+            RunMatch::One(run) if run.id == 1
+        ));
+    }
+
+    #[test]
+    fn should_exclude_a_run_with_no_attempt_number() {
+        let mut other = run(1, "2026-12-04T12:59:52Z");
+        other.run_attempt = None;
         assert_eq!(matched_id(&[other], NOTIFIED), None);
     }
 

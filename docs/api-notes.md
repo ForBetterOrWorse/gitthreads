@@ -87,17 +87,18 @@ From one page of 50:
 
 - Reasons seen: `author`, `comment`, `review_requested`, `state_change`, `subscribed`.
 - `latest_comment_url` is `null` on some pull requests (no comments yet), so parsers treat it as optional.
-- `Discussion`, `Release`, and `Commit` threads were not in the sample. Their shapes come from open-source notification clients that read real notifications (checked 2026-12-04):
-  - `Discussion`: `subject.url` is `null` ([github_discussion_notification_url](https://github.com/araxeus/github_discussion_notification_url): "the `subject.url` is not populated (null)"). Gitify ignores `subject.url` and finds the discussion over GraphQL ([`discussion.ts`](https://github.com/gitify-app/gitify/blob/main/src/renderer/utils/forges/github/handlers/discussion.ts)). The app reads the number from `subject.url` when one is present, and otherwise finds the discussion with the `FindDiscussion` search by title. The mock produces discussions with `subject.url: null`.
-  - `Release`: `subject.url` is `https://api.github.com/repos/{owner}/{repo}/releases/{id}` ([`release.ts`](https://github.com/gitify-app/gitify/blob/main/src/renderer/utils/forges/github/handlers/release.ts) reads it as always present).
-  - `Commit`: `subject.url` is `https://api.github.com/repos/{owner}/{repo}/commits/{sha}`, and `latest_comment_url` is `null` or a commit comment at `https://api.github.com/repos/{owner}/{repo}/comments/{id}` ([`commit.ts`](https://github.com/gitify-app/gitify/blob/main/src/renderer/utils/forges/github/handlers/commit.ts)).
+- `Discussion`, `Release`, and `Commit` threads were not in the sample. GitHub doesn't document their shapes; these come from public code that reads real notifications (checked 2026-12-04):
+  - `Discussion`: `subject.url` is `null`. The app reads the number from `subject.url` when one is present, and otherwise finds the discussion with the `FindDiscussion` search by title. The mock produces discussions with `subject.url: null`.
+  - `Release`: `subject.url` is always `https://api.github.com/repos/{owner}/{repo}/releases/{id}`.
+  - `Commit`: `subject.url` is `https://api.github.com/repos/{owner}/{repo}/commits/{sha}`, and `latest_comment_url` is `null` or a commit comment at `https://api.github.com/repos/{owner}/{repo}/comments/{id}`.
 
 ### CI notifications (`CheckSuite`)
 
 Captured from a test repository (observed 2026-12-04):
 
 - `subject.type` is `"CheckSuite"` and the reason is `ci_activity`. `subject.url` and `subject.latest_comment_url` are `null`. No field carries a run id, and the thread id is the notification id.
-- The title reads `<workflow name> workflow run[, Attempt #<n>] <outcome> for <branch> branch`. The captured title is `Notification test workflow run failed for test/ci-notification branch`. GitHub does not document titles. Gitify's parser ([`checkSuite.ts`](https://github.com/gitify-app/gitify/blob/main/src/renderer/utils/forges/github/handlers/checkSuite.ts), checked 2026-12-04) adds the rest: the `, Attempt #<n>` part on a re-run, and the outcomes `succeeded`, `failed`, `failed at startup`, `cancelled`, and `skipped`. The app reads only `failed` without an attempt number, so the other titles show the generic pane.
+- The title reads `<workflow name> workflow run[, Attempt #<n>] <outcome> for <branch> branch`. The captured title is `Notification test workflow run failed for test/ci-notification branch`. GitHub does not document titles. Public code that parses real titles (checked 2026-12-04) shows the rest: `, Attempt #<n>` on a re-run, and the outcomes `succeeded`, `failed`, `failed at startup`, `cancelled`, and `skipped`. `failed at startup` is the run conclusion `startup_failure`, not `failure`.
+- GitHub's docs don't list the `is:` filters of the Actions run search. It takes a run conclusion: `is:success`, `is:failure`, `is:startup_failure`, `is:cancelled`, and `is:skipped` each list only runs with that conclusion (checked 2026-12-04 on a public repo).
 - GitHub opens one thread per failed run, so two failed runs of the same workflow on a branch give two threads with identical titles.
 - The notification arrives about 22 seconds after the run's `updated_at`. The run matching allows 2 minutes (`docs/adr/2026-12-04-ci-run-matching.md`).
 - It is delivered only when the user has "On GitHub" turned on for Actions in their notification settings.

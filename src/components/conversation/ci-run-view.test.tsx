@@ -100,6 +100,14 @@ describe('CiRunView', () => {
     expect(openLink).toHaveBeenNthCalledWith(2, { url: `${RUN_URL}/job/1` });
   });
 
+  it('should show a run that failed at startup without a job table', () => {
+    render(<CiRunView ciRun={{ ...foundRun([]), outcome: 'startupFailure' }} />);
+
+    expect(screen.getByRole('heading', { name: 'CI: Workflow run failed at startup' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open on GitHub' })).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
   it.each(['noMatch', 'ambiguous'] as const)('should say a %s run has no details and open the failed runs on GitHub', async (kind) => {
     const user = userEvent.setup();
     const openLink = vi.fn();

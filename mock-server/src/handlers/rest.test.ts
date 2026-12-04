@@ -69,7 +69,7 @@ describe('authentication', () => {
       ['PUT', `/notifications/threads/${id}/subscription`],
       ['GET', `/repos/${release.fullName}/releases/${release.conversation.id}`],
       ['GET', `/repos/${release.fullName}/actions/runs`],
-      ['GET', `/repos/${release.fullName}/actions/runs/1/jobs`],
+      ['GET', `/repos/${release.fullName}/actions/runs/1/attempts/1/jobs`],
     ];
 
     for (const [method, path] of paths) {
@@ -397,7 +397,7 @@ describe('GET /repos/:owner/:repo/actions/runs', () => {
   });
 });
 
-describe('GET /repos/:owner/:repo/actions/runs/:run_id/jobs', () => {
+describe('GET /repos/:owner/:repo/actions/runs/:run_id/attempts/:attempt_number/jobs', () => {
   it('should list the jobs of the run, and cap them at per_page', async () => {
     const { state, call } = setup();
     const { inbox } = state.accounts.mainuser;
@@ -406,7 +406,7 @@ describe('GET /repos/:owner/:repo/actions/runs/:run_id/jobs', () => {
       throw new Error('Inbox has no failed run');
     }
     const jobs = inbox.workflowJobs.filter((job) => job.run_id === run.id);
-    const path = `/repos/${run.repository.full_name}/actions/runs/${run.id}/jobs`;
+    const path = `/repos/${run.repository.full_name}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`;
 
     const body = await (await call(path)).json();
     const capped = await (await call(`${path}?per_page=1`)).json();
@@ -423,8 +423,21 @@ describe('GET /repos/:owner/:repo/actions/runs/:run_id/jobs', () => {
     const run = workflowRuns[0];
     const other = repos.find((repo) => repo.full_name !== run.repository.full_name);
 
-    expect((await call(`/repos/${run.repository.full_name}/actions/runs/1/jobs`)).status).toBe(404);
-    expect((await call(`/repos/${other?.full_name}/actions/runs/${run.id}/jobs`)).status).toBe(404);
+    expect((await call(`/repos/${run.repository.full_name}/actions/runs/1/attempts/1/jobs`)).status).toBe(404);
+    expect((await call(`/repos/${other?.full_name}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`)).status).toBe(404);
+  });
+
+  it("should answer 404 for an attempt that is not the run's latest", async () => {
+    const { state, call } = setup();
+    const run = state.accounts.mainuser.inbox.workflowRuns.find((candidate) => candidate.run_attempt === 2);
+    if (!run) {
+      throw new Error('Inbox has no re-run');
+    }
+    const base = `/repos/${run.repository.full_name}/actions/runs/${run.id}`;
+
+    expect((await call(`${base}/attempts/1/jobs`)).status).toBe(404);
+    expect((await call(`${base}/attempts/3/jobs`)).status).toBe(404);
+    expect((await call(`${base}/attempts/2/jobs`)).status).toBe(200);
   });
 });
 

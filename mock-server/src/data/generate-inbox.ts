@@ -549,7 +549,7 @@ export interface MockThread {
 /** The fields of GitHub's workflow run that the app reads, under GitHub's names. */
 export type MockWorkflowRun = Pick<
   WorkflowRunSchema,
-  'name' | 'head_branch' | 'head_sha' | 'run_number' | 'event' | 'status' | 'conclusion' | 'workflow_id' | 'html_url' | 'created_at' | 'updated_at' | 'run_started_at' | 'actor' | 'triggering_actor'
+  'name' | 'head_branch' | 'head_sha' | 'run_number' | 'event' | 'status' | 'conclusion' | 'run_attempt' | 'workflow_id' | 'html_url' | 'created_at' | 'updated_at' | 'run_started_at' | 'actor' | 'triggering_actor'
 > & {
   id: number;
   head_commit: { id: string; message: string };
@@ -621,7 +621,26 @@ interface ThreadPlan {
    * one filter of the app's match), `many` (two runs that both match), or `none` (a failed run well outside the time window).
    */
   ciRunMatch?: 'one' | 'many' | 'none';
+  /** The outcome phrase in a `CheckSuite` title. Defaults to `failed`. */
+  ciOutcome?: CiOutcome;
+  /** The attempt of the run. A title names it from attempt 2 on (`, Attempt #2`). Defaults to 1. */
+  ciAttempt?: number;
 }
+
+/** The outcome phrases of a CI notification title. */
+type CiOutcome = 'succeeded' | 'failed' | 'failed at startup' | 'cancelled' | 'skipped';
+
+/** The conclusion of a workflow run. */
+type RunConclusion = 'success' | 'failure' | 'startup_failure' | 'cancelled' | 'skipped';
+
+/** The run conclusion that each title outcome phrase stands for. */
+const ciOutcomeConclusions: Record<CiOutcome, RunConclusion> = {
+  succeeded: 'success',
+  failed: 'failure',
+  'failed at startup': 'startup_failure',
+  cancelled: 'cancelled',
+  skipped: 'skipped',
+};
 
 interface Context {
   r: Random;
@@ -642,6 +661,10 @@ interface CiThread {
   workflow: string;
   branch: string;
   outcome: NonNullable<ThreadPlan['ciRunMatch']>;
+  conclusion: RunConclusion;
+  attempt: number;
+  /** Set for a seeded title form (any outcome but failed, or a re-run), which gets one run and no near misses. */
+  form: boolean;
   /** Set for the seeded threads, which also get runs that each fail one filter. */
   seeded: boolean;
 }
@@ -787,6 +810,11 @@ const coveragePlans: readonly ThreadPlan[] = [
   { reason: 'team_mention', type: 'PullRequest', justOpened: true },
   { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'many' },
   { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'none' },
+  { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'one', ciOutcome: 'succeeded' },
+  { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'one', ciOutcome: 'failed at startup' },
+  { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'one', ciOutcome: 'cancelled' },
+  { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'one', ciOutcome: 'skipped' },
+  { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'one', ciOutcome: 'failed', ciAttempt: 2 },
 ];
 
 const orgs: readonly { login: string; repos: readonly (readonly [name: string, isPrivate: boolean])[] }[] = [
@@ -894,7 +922,16 @@ const seededCi = {
   none: { workflow: 'Tests', branch: 'fix/flaky-sync' },
 } as const;
 
-const workflowIds: Record<string, number> = { CI: 101, Lint: 102, Tests: 103, Build: 104 };
+/** One workflow and branch per seeded title form, keyed by `<outcome>#<attempt>`. */
+const seededCiForms: Record<string, { workflow: string; branch: string }> = {
+  'succeeded#1': { workflow: 'Release', branch: 'release/2.0' },
+  'failed at startup#1': { workflow: 'Deploy', branch: 'feat/deploy-config' },
+  'cancelled#1': { workflow: 'Nightly', branch: 'chore/nightly-build' },
+  'skipped#1': { workflow: 'Docs', branch: 'docs/update-readme' },
+  'failed#2': { workflow: 'Integration', branch: 'fix/retry-upload' },
+};
+
+const workflowIds: Record<string, number> = { CI: 101, Lint: 102, Tests: 103, Build: 104, Release: 105, Deploy: 106, Nightly: 107, Docs: 108, Integration: 109 };
 
 const commitMessages = [
   'Fix the settings loader\n\nThe loader read the file before the migration finished.',
@@ -1303,8 +1340,8 @@ interface Built {
   latestCommentUrl: string | null;
   conversation: MockConversation;
   latestCommentBody: string | null;
-  /** Set for a CheckSuite thread: the workflow and branch its title names. */
-  ci?: { workflow: string; branch: string };
+  /** Set for a CheckSuite thread: what its title names. */
+  ci?: Pick<CiThread, 'workflow' | 'branch' | 'conclusion' | 'attempt' | 'form'>;
 }
 
 function buildIssue(ctx: Context, plan: ThreadPlan, repo: Repository, updatedMs: number): Built {
@@ -1541,9 +1578,12 @@ function buildOther(ctx: Context, plan: ThreadPlan, repo: Repository): Built {
   switch (plan.type) {
     case 'CheckSuite': {
       const random = { workflow: r.pick(ciWorkflows), branch: r.pick(ciBranches) };
-      const { workflow, branch } = plan.ciRunMatch ? seededCi[plan.ciRunMatch] : random;
-      title = `${workflow} workflow run failed for ${branch} branch`;
-      ci = { workflow, branch };
+      const outcome = plan.ciOutcome ?? 'failed';
+      const attempt = plan.ciAttempt ?? 1;
+      const form = outcome !== 'failed' || attempt > 1;
+      const { workflow, branch } = form ? seededCiForms[`${outcome}#${attempt}`] : plan.ciRunMatch ? seededCi[plan.ciRunMatch] : random;
+      title = `${workflow} workflow run${attempt > 1 ? `, Attempt #${attempt}` : ''} ${outcome} for ${branch} branch`;
+      ci = { workflow, branch, conclusion: ciOutcomeConclusions[outcome], attempt, form };
       break;
     }
     case 'WorkflowRun':
@@ -2459,7 +2499,8 @@ interface RunSpec {
   repo: Repository;
   workflow: string;
   branch: string;
-  conclusion: 'failure' | 'success';
+  conclusion: RunConclusion;
+  attempt: number;
   actor: string;
   /** When the run finished, as a time before its notification. */
   finishedMs: number;
@@ -2470,10 +2511,11 @@ function loginId(login: string): number {
 }
 
 function buildJobs(r: Random, run: MockWorkflowRun, nextJobId: () => number): MockWorkflowJob[] {
-  const failed = run.conclusion === 'failure';
   const startMs = Date.parse(run.run_started_at ?? run.created_at);
   const endMs = Date.parse(run.updated_at);
-  const job = (name: string, conclusion: 'success' | 'failure' | 'skipped', stepNames: string[], failingStep: string | null): MockWorkflowJob => {
+  type JobConclusion = 'success' | 'failure' | 'cancelled' | 'skipped';
+  /** The last step takes the job's conclusion: it is the step that failed or was running when the job was cancelled. */
+  const job = (name: string, conclusion: JobConclusion, stepNames: string[]): MockWorkflowJob => {
     const id = nextJobId();
     const skipped = conclusion === 'skipped';
     const jobStart = skipped ? endMs : startMs + r.int(2, 8) * SECOND_MS;
@@ -2492,18 +2534,27 @@ function buildJobs(r: Random, run: MockWorkflowRun, nextJobId: () => number): Mo
             name: stepName,
             number: index + 1,
             status: 'completed',
-            conclusion: stepName === failingStep ? 'failure' : 'success',
+            conclusion: index === stepNames.length - 1 && conclusion !== 'success' ? conclusion : 'success',
             started_at: toIso(jobStart + index * SECOND_MS),
             completed_at: toIso(jobStart + (index + 1) * SECOND_MS),
           })),
     };
   };
   const setup = ['Set up job', 'Run actions/checkout@v4', 'Install dependencies'];
-  const lint = job('lint', 'success', [...setup, 'Run lint'], null);
-  if (!failed) {
-    return [lint, job('test', 'success', [...setup, 'Run tests'], null)];
+  const lint = (conclusion: JobConclusion) => job('lint', conclusion, [...setup, 'Run lint']);
+  switch (run.conclusion) {
+    case 'startup_failure':
+      // GitHub never starts a job for a run that fails at startup.
+      return [];
+    case 'success':
+      return [lint('success'), job('test', 'success', [...setup, 'Run tests'])];
+    case 'cancelled':
+      return [lint('success'), job('test', 'cancelled', [...setup, 'Run tests']), job('deploy', 'skipped', [])];
+    case 'skipped':
+      return [lint('skipped'), job('test', 'skipped', []), job('deploy', 'skipped', [])];
+    default:
+      return [lint('success'), job('test', 'failure', [...setup, 'Run tests']), job('deploy', 'skipped', [])];
   }
-  return [lint, job('test', 'failure', [...setup, 'Run tests'], 'Run tests'), job('deploy', 'skipped', [], null)];
 }
 
 /**
@@ -2524,7 +2575,7 @@ function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { wo
   };
   const otherActor = otherUserLogins.find((name) => name !== ctx.login) ?? otherUserLogins[0];
 
-  const addRun = ({ repo, workflow, branch, conclusion, actor, finishedMs }: RunSpec) => {
+  const addRun = ({ repo, workflow, branch, conclusion, attempt, actor, finishedMs }: RunSpec) => {
     runCounter += 1;
     const id = 30_000_000_000 + runCounter;
     const numberKey = `${repo.full_name}/${workflow}`;
@@ -2543,6 +2594,7 @@ function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { wo
       event: 'push',
       status: 'completed',
       conclusion,
+      run_attempt: attempt,
       workflow_id: workflowIds[workflow],
       html_url: `${repo.html_url}/actions/runs/${id}`,
       created_at: toIso(createdMs),
@@ -2556,12 +2608,12 @@ function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { wo
     workflowJobs.push(...buildJobs(r, run, nextJobId));
   };
 
-  for (const { threadId, repo, workflow, branch, outcome, seeded } of ctx.ciThreads) {
+  for (const { threadId, repo, workflow, branch, outcome, seeded, form, conclusion, attempt } of ctx.ciThreads) {
     const notifiedMs = updatedAtByThread.get(threadId);
     if (notifiedMs === undefined) {
       throw new Error(`No thread ${threadId} for its CI runs`);
     }
-    const failed = (offsetSeconds: number, actor = ctx.login): RunSpec => ({ repo, workflow, branch, conclusion: 'failure', actor, finishedMs: notifiedMs - offsetSeconds * SECOND_MS });
+    const failed = (offsetSeconds: number, actor = ctx.login): RunSpec => ({ repo, workflow, branch, conclusion, attempt, actor, finishedMs: notifiedMs - offsetSeconds * SECOND_MS });
     if (outcome === 'none') {
       addRun(failed(10 * 60));
       continue;
@@ -2570,7 +2622,7 @@ function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { wo
     if (outcome === 'many') {
       addRun(failed(r.int(45, 55)));
     }
-    if (seeded && outcome === 'one') {
+    if (seeded && !form && outcome === 'one') {
       addRun({ ...failed(r.int(26, 35)), branch: 'main' });
       addRun({ ...failed(r.int(36, 45)), conclusion: 'success' });
       addRun({ ...failed(r.int(46, 55)), actor: otherActor });

@@ -51,7 +51,7 @@ export function makeCiRun(overrides: Partial<CiRun> = {}): CiRun {
   return {
     workflowName: 'CI',
     branch: 'main',
-    conclusion: 'failure',
+    outcome: 'failure',
     runsUrl: 'https://github.com/acme/frontend/actions?query=branch%3Amain',
     result: { kind: 'noMatch' },
     ...overrides,

@@ -1296,6 +1296,33 @@ impl CiConclusion {
     }
 }
 
+/// A workflow run's outcome as a CI notification title names it. Each maps to one value of the
+/// run's `conclusion`. It is apart from `CiConclusion` because a run can fail at startup, which a
+/// job cannot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum CiRunOutcome {
+    Success,
+    Failure,
+    StartupFailure,
+    Cancelled,
+    Skipped,
+}
+
+impl CiRunOutcome {
+    /// The run `conclusion` value GitHub's Actions API uses.
+    pub fn github_value(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::Failure => "failure",
+            Self::StartupFailure => "startup_failure",
+            Self::Cancelled => "cancelled",
+            Self::Skipped => "skipped",
+        }
+    }
+}
+
 /// What a CI notification resolves to: the workflow and branch from its title, and the run it
 /// matched, when exactly one did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1304,8 +1331,9 @@ impl CiConclusion {
 pub struct CiRun {
     pub workflow_name: String,
     pub branch: String,
-    pub conclusion: CiConclusion,
-    /// A github.com link to the repo's failed runs on this branch, for when no run is shown.
+    pub outcome: CiRunOutcome,
+    /// A github.com link to the repo's runs on this branch with this outcome, for when no run is
+    /// shown.
     pub runs_url: String,
     pub result: CiRunResult,
 }

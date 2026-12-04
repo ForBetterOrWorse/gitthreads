@@ -1,6 +1,6 @@
 use url::Url;
 
-use crate::dto::SubjectType;
+use crate::dto::{CiRunOutcome, SubjectType};
 use crate::error::AppError;
 
 const GITHUB_PREFIX: &str = "https://github.com/";
@@ -114,13 +114,19 @@ pub fn require_github(url: String) -> Result<String, AppError> {
     }
 }
 
-/// The repo's Actions page filtered to failed runs on `branch`. Used when a CI notification
-/// cannot be tied to one run.
-pub fn runs_url(repo_html_url: &str, branch: &str) -> Result<String, AppError> {
+/// The repo's Actions page filtered to `branch` and `outcome`. GitHub's run search takes the run
+/// conclusion as its `is:` filter. Used when a CI notification cannot be tied to one run.
+pub fn runs_url(
+    repo_html_url: &str,
+    branch: &str,
+    outcome: CiRunOutcome,
+) -> Result<String, AppError> {
     let mut url = Url::parse(&format!("{}/actions", repo_html_url.trim_end_matches('/')))
         .map_err(|_| AppError::ForeignLink)?;
-    url.query_pairs_mut()
-        .append_pair("query", &format!("branch:{branch} is:failure"));
+    url.query_pairs_mut().append_pair(
+        "query",
+        &format!("branch:{branch} is:{}", outcome.github_value()),
+    );
     require_github(url.into())
 }
 
@@ -161,9 +167,27 @@ mod tests {
             ),
         ];
         for (branch, expected) in cases {
-            let url = runs_url("https://github.com/o/r", branch).unwrap();
+            let url = runs_url("https://github.com/o/r", branch, CiRunOutcome::Failure).unwrap();
             assert_eq!(url, expected);
             assert_eq!(require_github(url.clone()).unwrap(), url);
+        }
+    }
+
+    #[test]
+    fn should_filter_the_runs_url_by_outcome() {
+        let cases = [
+            (CiRunOutcome::Success, "branch%3Amain+is%3Asuccess"),
+            (CiRunOutcome::Failure, "branch%3Amain+is%3Afailure"),
+            (CiRunOutcome::Cancelled, "branch%3Amain+is%3Acancelled"),
+            (CiRunOutcome::Skipped, "branch%3Amain+is%3Askipped"),
+            (CiRunOutcome::StartupFailure, "branch%3Amain+is%3Astartup_failure"),
+        ];
+        for (outcome, query) in cases {
+            assert_eq!(
+                runs_url("https://github.com/o/r", "main", outcome).unwrap(),
+                format!("https://github.com/o/r/actions?query={query}"),
+                "{outcome:?}"
+            );
         }
     }
 
@@ -171,7 +195,10 @@ mod tests {
     fn should_refuse_a_runs_url_off_github() {
         for repo in ["https://evil.example/o/r", "http://github.com/o/r"] {
             assert!(
-                matches!(runs_url(repo, "main"), Err(AppError::ForeignLink)),
+                matches!(
+                    runs_url(repo, "main", CiRunOutcome::Failure),
+                    Err(AppError::ForeignLink)
+                ),
                 "{repo}"
             );
         }

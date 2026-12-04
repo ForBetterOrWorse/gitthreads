@@ -3,6 +3,8 @@ date: 2026-12-04
 status: accepted
 amends:
   - 2026-12-03-conversation-timeline-items.md
+amended-by:
+  - 2026-12-04-ci-title-forms.md
 ---
 
 # ADR: CI run matching
