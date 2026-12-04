@@ -2,7 +2,7 @@ import { CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, MarkGithubIc
 import type { Icon } from '@primer/octicons-react';
 import { Button, IconButton, Label, Stack, VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { Check } from '../../ipc/bindings/Check';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
 import { fetchPrChecks } from '../../ipc/commands';
@@ -88,15 +88,29 @@ function CheckRow({ check }: { check: Check }) {
   );
 }
 
+/** When the user opens a section, scrolls just enough to show all of it. Does nothing if it already fits, and skips the first render. */
+function useRevealOnExpand<T extends HTMLElement>(expanded: boolean) {
+  const ref = useRef<T>(null);
+  const wasExpanded = useRef(expanded);
+  useEffect(() => {
+    if (expanded && !wasExpanded.current) {
+      ref.current?.scrollIntoView({ block: 'nearest' });
+    }
+    wasExpanded.current = expanded;
+  }, [expanded]);
+  return ref;
+}
+
 function CheckGroupSection({ group }: { group: CheckGroup }) {
   const [expanded, setExpanded] = useState(group.id === 'failing');
   const listId = useId();
+  const listRef = useRevealOnExpand<HTMLUListElement>(expanded);
   return (
     <div className={styles.group}>
       <Button variant="invisible" size="small" trailingAction={expanded ? ChevronDownIcon : ChevronRightIcon} aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(!expanded)}>
         {group.title}
       </Button>
-      <ul id={listId} hidden={!expanded} className={styles.list}>
+      <ul id={listId} ref={listRef} hidden={!expanded} className={styles.list}>
         {group.checks.map((check, index) => (
           <CheckRow key={index} check={check} />
         ))}
@@ -108,6 +122,7 @@ function CheckGroupSection({ group }: { group: CheckGroup }) {
 function ChecksBox({ checks }: { checks: PullRequestChecks }) {
   const [expanded, setExpanded] = useState(true);
   const bodyId = useId();
+  const bodyRef = useRevealOnExpand<HTMLDivElement>(expanded);
   const hidden = checks.totalCount - checks.checks.length;
   return (
     <div className={styles.box}>
@@ -119,7 +134,7 @@ function ChecksBox({ checks }: { checks: PullRequestChecks }) {
         </span>
         <IconButton icon={expanded ? ChevronDownIcon : ChevronRightIcon} variant="invisible" aria-label="PR checks details" aria-expanded={expanded} aria-controls={bodyId} onClick={() => setExpanded(!expanded)} />
       </Stack>
-      <div id={bodyId} hidden={!expanded} className={styles.body}>
+      <div id={bodyId} ref={bodyRef} hidden={!expanded} className={styles.body}>
         {groupChecks(checks.checks).map((group) => (
           <CheckGroupSection key={group.id} group={group} />
         ))}
