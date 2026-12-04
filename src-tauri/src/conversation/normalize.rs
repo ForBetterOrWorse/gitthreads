@@ -20,7 +20,7 @@ const GITHUB_PREFIX: &str = "https://github.com/";
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 5;
+pub const CONVERSATION_FORMAT: i64 = 6;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -1214,6 +1214,7 @@ pub fn normalize_issue(meta: &ThreadMeta, issue: RawIssue) -> Conversation {
         html_url: html_url(meta, issue.url),
         items,
         branch: None,
+        ci_run: None,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }
@@ -1279,6 +1280,7 @@ pub fn normalize_pull_request(meta: &ThreadMeta, pull_request: RawPullRequest) -
         html_url: html_url(meta, pull_request.url),
         items,
         branch,
+        ci_run: None,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }
@@ -1337,6 +1339,7 @@ pub fn normalize_discussion(meta: &ThreadMeta, discussion: RawDiscussion) -> Con
         html_url: html_url(meta, discussion.url),
         items,
         branch: None,
+        ci_run: None,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }
@@ -1364,6 +1367,7 @@ pub fn normalize_commit(meta: &ThreadMeta, commit: RawCommit) -> Option<Conversa
         html_url: html_url(meta, commit.url),
         items,
         branch: None,
+        ci_run: None,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     })
 }
@@ -1390,6 +1394,7 @@ pub fn normalize_release(
         html_url: html_url(meta, release.html_url),
         items: vec![post("post", release.body_html, published, release.author)],
         branch: None,
+        ci_run: None,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }

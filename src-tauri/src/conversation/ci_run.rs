@@ -5,6 +5,10 @@
 use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
 
+use crate::dto::{CiConclusion, CiJob};
+use crate::error::AppError;
+use crate::links::require_github;
+
 /// How long before the notification a run may have finished. GitHub delivers a notification some
 /// seconds after the run ends; the window is kept narrow so a second failed run of the same
 /// workflow a few minutes later does not match the first thread.
@@ -16,27 +20,11 @@ const TITLE_BRANCH_SUFFIX: &str = " branch";
 const TITLE_BRANCH_SEPARATOR: &str = " for ";
 const TITLE_RUN_MARKER: &str = " workflow run";
 
-// TODO: replace with `dto::CiConclusion` once the DTO exists.
-/// The conclusion a title announces. Only a failed run has been seen in a title.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CiOutcome {
-    Failure,
-}
-
-impl CiOutcome {
-    /// The `conclusion` value GitHub's runs API uses for this outcome.
-    fn run_conclusion(self) -> &'static str {
-        match self {
-            CiOutcome::Failure => "failure",
-        }
-    }
-}
-
 /// The parts of a CI notification title.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CiTitle {
     pub workflow_name: String,
-    pub outcome: CiOutcome,
+    pub outcome: CiConclusion,
     pub branch: String,
 }
 
@@ -67,6 +55,59 @@ pub struct RawRun {
     pub run_started_at: Option<String>,
 }
 
+/// The Actions runs response.
+#[derive(Debug, Deserialize)]
+pub struct RawRunsResponse {
+    pub workflow_runs: Vec<RawRun>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawStep {
+    pub name: String,
+    pub conclusion: Option<String>,
+}
+
+/// One entry of `jobs` in the Actions jobs response. Conclusions stay strings because GitHub may
+/// add values.
+#[derive(Debug, Deserialize)]
+pub struct RawJob {
+    pub name: String,
+    pub conclusion: Option<String>,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
+    pub html_url: Option<String>,
+    pub steps: Option<Vec<RawStep>>,
+}
+
+/// The Actions jobs response. `total_count` can exceed `jobs.len()`.
+#[derive(Debug, Deserialize)]
+pub struct RawJobsResponse {
+    pub total_count: i64,
+    pub jobs: Vec<RawJob>,
+}
+
+/// Maps a job from GitHub. A conclusion this app does not know becomes `None`. A job without a
+/// page of its own links to `run_html_url`. A link off github.com is refused.
+pub fn ci_job(raw: RawJob, run_html_url: &str) -> Result<CiJob, AppError> {
+    let failed_step = raw
+        .steps
+        .unwrap_or_default()
+        .into_iter()
+        .find(|step| step.conclusion.as_deref() == Some(CiConclusion::Failure.github_value()))
+        .map(|step| step.name);
+    Ok(CiJob {
+        name: raw.name,
+        conclusion: raw
+            .conclusion
+            .as_deref()
+            .and_then(CiConclusion::from_github_value),
+        started_at: raw.started_at,
+        completed_at: raw.completed_at,
+        html_url: require_github(raw.html_url.unwrap_or_else(|| run_html_url.to_owned()))?,
+        failed_step,
+    })
+}
+
 /// The result of matching a title against a page of runs.
 #[derive(Debug, PartialEq)]
 pub enum RunMatch<'a> {
@@ -86,7 +127,7 @@ pub fn parse_title(title: &str) -> Option<CiTitle> {
     }
     let (rest, outcome_word) = rest.rsplit_once(' ')?;
     let outcome = match outcome_word {
-        "failed" => CiOutcome::Failure,
+        "failed" => CiConclusion::Failure,
         _ => return None,
     };
     let workflow_name = rest.strip_suffix(TITLE_RUN_MARKER)?;
@@ -113,7 +154,7 @@ pub fn match_runs<'a>(
     let mut fitting = runs.iter().filter(|run| {
         run.name.as_deref() == Some(title.workflow_name.as_str())
             && run.head_branch.as_deref() == Some(title.branch.as_str())
-            && run.conclusion.as_deref() == Some(title.outcome.run_conclusion())
+            && run.conclusion.as_deref() == Some(title.outcome.github_value())
             && run
                 .triggering_actor
                 .as_ref()
@@ -177,7 +218,7 @@ mod tests {
         let parsed = parse_title(CAPTURED_TITLE).unwrap();
         assert_eq!(parsed.workflow_name, "Notification test");
         assert_eq!(parsed.branch, "test/ci-notification");
-        assert_eq!(parsed.outcome, CiOutcome::Failure);
+        assert_eq!(parsed.outcome, CiConclusion::Failure);
     }
 
     #[test]

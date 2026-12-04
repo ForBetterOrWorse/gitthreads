@@ -97,6 +97,12 @@ pub fn thread_html_url(
         | SubjectType::RepositoryDependabotAlertsThread => format!("{repo}/security/dependabot"),
         SubjectType::RepositoryInvitation | SubjectType::Other => repo.to_owned(),
     };
+    require_github(url)
+}
+
+/// `url` when it is an https link on github.com, else `ForeignLink`. Every link built from stored
+/// or third-party data passes through this before it reaches the webview.
+pub fn require_github(url: String) -> Result<String, AppError> {
     let on_github = url.starts_with(GITHUB_PREFIX)
         && Url::parse(&url).is_ok_and(|parsed| {
             parsed.scheme() == "https" && parsed.host_str() == Some("github.com")
@@ -106,6 +112,16 @@ pub fn thread_html_url(
     } else {
         Err(AppError::ForeignLink)
     }
+}
+
+/// The repo's Actions page filtered to failed runs on `branch`. Used when a CI notification
+/// cannot be tied to one run.
+pub fn runs_url(repo_html_url: &str, branch: &str) -> Result<String, AppError> {
+    let mut url = Url::parse(&format!("{}/actions", repo_html_url.trim_end_matches('/')))
+        .map_err(|_| AppError::ForeignLink)?;
+    url.query_pairs_mut()
+        .append_pair("query", &format!("branch:{branch} is:failure"));
+    require_github(url.into())
 }
 
 const FRAGMENT_PREFIXES: [&str; 4] = [
@@ -131,6 +147,35 @@ pub fn event_fragment(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_encode_the_branch_in_the_runs_url() {
+        let cases = [
+            (
+                "feat/login-form",
+                "https://github.com/o/r/actions?query=branch%3Afeat%2Flogin-form+is%3Afailure",
+            ),
+            (
+                "fix/a&b#c%d",
+                "https://github.com/o/r/actions?query=branch%3Afix%2Fa%26b%23c%25d+is%3Afailure",
+            ),
+        ];
+        for (branch, expected) in cases {
+            let url = runs_url("https://github.com/o/r", branch).unwrap();
+            assert_eq!(url, expected);
+            assert_eq!(require_github(url.clone()).unwrap(), url);
+        }
+    }
+
+    #[test]
+    fn should_refuse_a_runs_url_off_github() {
+        for repo in ["https://evil.example/o/r", "http://github.com/o/r"] {
+            assert!(
+                matches!(runs_url(repo, "main"), Err(AppError::ForeignLink)),
+                "{repo}"
+            );
+        }
+    }
 
     #[test]
     fn should_accept_the_four_comment_fragment_shapes() {

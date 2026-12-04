@@ -40,6 +40,7 @@ export function makeConversation(overrides: Partial<Conversation> = {}): Convers
     htmlUrl: 'https://github.com/acme/frontend/pull/42',
     items: [],
     branch: null,
+    ciRun: null,
     fetchedForUpdatedAt: '2026-06-01T12:00:00Z',
     ...overrides,
   };

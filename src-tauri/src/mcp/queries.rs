@@ -796,6 +796,7 @@ mod tests {
             html_url: "https://github.com/octo/app/issues/12".into(),
             items,
             branch: None,
+            ci_run: None,
             fetched_for_updated_at: fetched_for.into(),
         };
         conversations::put(
