@@ -16,7 +16,7 @@ use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 
 use super::activity_check::{CHECK_VERSION, CheckError, run_checks};
-use super::apply::{PageOutcome, SyncContext, apply_page, finish_reconcile};
+use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish_reconcile};
 use crate::actions::RecentlyDone;
 use crate::alerts::{self, AlertItem, AlertRules};
 use crate::auth::refresh::{Auth, AuthError, fresh_access_token, refresh_after_unauthorized};
@@ -39,6 +39,9 @@ pub const INBOX_CHANGED_EVENT: &str = "inbox-changed";
 pub const SYNC_STATUS_EVENT: &str = "sync-status";
 
 const FIRST_PAGE: &str = "/notifications?all=true&per_page=50";
+/// `per_page` must equal `FIRST_PAGE`'s. Both listings sort by `updated_at` descending, so a done
+/// thread on page k of the `all=true` listing is within the first k pages of the done listing.
+const DONE_FIRST_PAGE: &str = "/notifications?all=true&is_done=true&per_page=50";
 const USER_PATH: &str = "/user";
 const POLL_INTERVAL_HEADER: &str = "x-poll-interval";
 const MIN_POLL_INTERVAL_SECS: u64 = 60;
@@ -443,6 +446,20 @@ impl Syncer {
         Ok(outcome)
     }
 
+    /// Hides the threads a done page names, in one transaction like `apply`.
+    fn apply_done(&mut self, page: &[Notification]) -> Result<(), Failure> {
+        let hidden = self.with_db(|conn| {
+            let tx = conn.transaction()?;
+            let hidden = apply_done_page(&tx, page)?;
+            tx.commit()?;
+            Ok(hidden)
+        })?;
+        if !hidden.is_empty() {
+            self.changes.mark_changed();
+        }
+        Ok(())
+    }
+
     fn save_poll_state(&mut self, state: &PollState) -> Result<(), Failure> {
         self.with_db(|conn| poll_state::put(conn, state))?;
         self.poll_interval_secs = state.poll_interval_secs;
@@ -685,6 +702,21 @@ impl Syncer {
         let mut seen: HashSet<String> = HashSet::new();
         let mut high_water = None;
 
+        let mut done_response = self.fetch(DONE_FIRST_PAGE, token, None).await?;
+        let done_etag = etag(&done_response.headers);
+        let mut done_pages = 0;
+        loop {
+            let page = parse_page(&done_response)?;
+            self.apply_done(&page)?;
+            done_pages += 1;
+            match next_link(&done_response.headers) {
+                Some(next) if done_pages < MAX_PAGES => {
+                    done_response = self.fetch(&next, token, None).await?;
+                }
+                _ => break,
+            }
+        }
+
         let mut response = self.fetch(FIRST_PAGE, token, None).await?;
         let walk_etag = etag(&response.headers);
         let mut interval = poll_interval(&response.headers);
@@ -732,7 +764,7 @@ impl Syncer {
             poll_interval_secs: interval.unwrap_or(previous.poll_interval_secs),
             high_water_updated_at: high_water.or(previous.high_water_updated_at),
             last_success_at: Some(now_rfc3339()),
-            done_etag: previous.done_etag,
+            done_etag,
         };
         self.save_poll_state(&state)?;
         Ok(())
@@ -743,10 +775,21 @@ impl Syncer {
     async fn poll(&mut self, token: &SecretString) -> Result<(), Failure> {
         self.require_account()?;
         let previous = self.with_db(|conn| poll_state::get(conn))?;
+        let done_first = self
+            .fetch(DONE_FIRST_PAGE, token, previous.done_etag.as_deref())
+            .await?;
+        let mut done_next = None;
+        let mut done_etag = previous.done_etag.clone();
+        if !is_not_modified(&done_first) {
+            self.apply_done(&parse_page(&done_first)?)?;
+            done_etag = etag(&done_first.headers);
+            done_next = next_link(&done_first.headers);
+        }
         let first = self
             .fetch(FIRST_PAGE, token, previous.etag.as_deref())
             .await?;
         let mut state = PollState {
+            done_etag,
             poll_interval_secs: poll_interval(&first.headers)
                 .unwrap_or(previous.poll_interval_secs),
             last_success_at: Some(now_rfc3339()),
@@ -767,6 +810,11 @@ impl Syncer {
                 let next = next_link(&response.headers)
                     .filter(|_| outcome.all_newer_than_high_water && pages < MAX_PAGES);
                 let Some(next) = next else { break };
+                if let Some(done_link) = done_next.take() {
+                    let done_page = self.fetch(&done_link, token, None).await?;
+                    self.apply_done(&parse_page(&done_page)?)?;
+                    done_next = next_link(&done_page.headers);
+                }
                 response = self.fetch(&next, token, None).await?;
             }
             state.high_water_updated_at = high_water;
@@ -1297,6 +1345,23 @@ mod tests {
         )
     }
 
+    /// A mock GitHub whose done listing is empty unless a test mounts one with a higher priority.
+    async fn start_server() -> MockServer {
+        let server = MockServer::start().await;
+        mount_empty_done_listing(&server).await;
+        server
+    }
+
+    async fn mount_empty_done_listing(server: &MockServer) {
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param("is_done", "true"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(&[])))
+            .with_priority(255)
+            .mount(server)
+            .await;
+    }
+
     async fn mount_user(server: &MockServer, expiry_header: &str) {
         Mock::given(method("GET"))
             .and(path("/user"))
@@ -1327,12 +1392,14 @@ mod tests {
     async fn mount_single_page_inbox(server: &MockServer, items: &[(&str, &str)], etag: &str) {
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(header("if-none-match", etag))
             .respond_with(ResponseTemplate::new(304).insert_header("etag", etag))
             .mount(server)
             .await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_json(page(items))
@@ -1348,7 +1415,10 @@ mod tests {
             .await
             .unwrap()
             .into_iter()
-            .filter(|request| request.url.path() == "/notifications")
+            .filter(|request| {
+                request.url.path() == "/notifications"
+                    && !request.url.query_pairs().any(|(key, _)| key == "is_done")
+            })
             .collect()
     }
 
@@ -1359,10 +1429,11 @@ mod tests {
 
     #[tokio::test]
     async fn should_poll_at_the_larger_of_x_poll_interval_and_sixty_seconds() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_signed_in_basics(&server).await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(header("if-none-match", "\"e1\""))
             .respond_with(
                 ResponseTemplate::new(304)
@@ -1374,6 +1445,7 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(header("if-none-match", "\"e1\""))
             .respond_with(
                 ResponseTemplate::new(304)
@@ -1384,6 +1456,7 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_json(page(&[("1", "2026-11-16T06:00:00Z")]))
@@ -1404,9 +1477,10 @@ mod tests {
 
     #[tokio::test]
     async fn should_send_the_stored_etag_verbatim_and_store_the_new_one_after_a_200() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(query_param("all", "true"))
             .and(query_param("per_page", "50"))
             .and(header("if-none-match", "\"abc\""))
@@ -1446,7 +1520,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_wait_nothing_after_a_tick_that_took_longer_than_the_poll_interval() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         let harness = Harness::new(&server.uri());
         let mut syncer = harness.syncer();
         syncer.tick_started = Instant::now()
@@ -1460,7 +1534,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_wait_the_rest_of_the_poll_interval_after_a_shorter_tick() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         let harness = Harness::new(&server.uri());
         let mut syncer = harness.syncer();
         syncer.tick_started = Instant::now().checked_sub(Duration::from_secs(20)).unwrap();
@@ -1479,7 +1553,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_emit_no_inbox_changed_after_a_304() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
         let harness = Harness::new(&server.uri());
         harness.mark_first_sync_done();
@@ -1504,7 +1578,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_emit_inbox_changed_with_new_ids_after_a_changed_poll() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_single_page_inbox(
             &server,
             &[("2", "2026-11-16T07:00:00Z"), ("1", "2026-11-16T06:00:00Z")],
@@ -1531,7 +1605,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_set_rate_limited_and_skip_requests_until_resume_at() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         Mock::given(method("GET"))
             .and(path("/user"))
             .respond_with(
@@ -1604,6 +1678,7 @@ mod tests {
         let listener = TcpListener::bind(addr).expect("the reserved port was taken");
         let server = MockServer::builder().listener(listener).start().await;
         mount_signed_in_basics(&server).await;
+        mount_empty_done_listing(&server).await;
         mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
 
         harness.wake();
@@ -1616,9 +1691,10 @@ mod tests {
 
     #[tokio::test]
     async fn should_stop_paging_at_items_at_or_below_the_high_water_mark() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(query_param("page", "2"))
             .respond_with(ResponseTemplate::new(200).set_body_json(page(&[])))
             .expect(0)
@@ -1626,6 +1702,7 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(query_param_is_missing("page"))
             .respond_with(
                 ResponseTemplate::new(200)
@@ -1661,9 +1738,10 @@ mod tests {
 
     #[tokio::test]
     async fn should_follow_next_links_while_every_item_is_newer_than_the_high_water_mark() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(query_param("page", "2"))
             .respond_with(
                 ResponseTemplate::new(200)
@@ -1675,6 +1753,7 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(query_param("page", "3"))
             .respond_with(ResponseTemplate::new(200).set_body_json(page(&[])))
             .expect(0)
@@ -1682,6 +1761,7 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(query_param_is_missing("page"))
             .respond_with(
                 ResponseTemplate::new(200)
@@ -1709,15 +1789,17 @@ mod tests {
 
     #[tokio::test]
     async fn should_mark_nothing_done_when_a_reconcile_fails_on_a_later_page() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(query_param("page", "2"))
             .respond_with(ResponseTemplate::new(500).set_body_json(json!({"message": "boom"})))
             .mount(&server)
             .await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(query_param_is_missing("page"))
             .respond_with(
                 ResponseTemplate::new(200)
@@ -1855,9 +1937,10 @@ mod tests {
 
     #[tokio::test]
     async fn should_record_the_walk_start_time_even_when_the_walk_fails() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .respond_with(ResponseTemplate::new(500).set_body_json(json!({"message": "boom"})))
             .mount(&server)
             .await;
@@ -1877,7 +1960,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_send_one_conditional_request_with_the_syncing_state_on_refresh_after_launch() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_signed_in_basics(&server).await;
         mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
         let mut harness = Harness::new(&server.uri());
@@ -1905,9 +1988,10 @@ mod tests {
 
     #[tokio::test]
     async fn should_keep_a_thread_that_moves_to_page_one_during_a_reconcile_walk() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(query_param("page", "2"))
             .respond_with(ResponseTemplate::new(200).set_body_json(page(&[])))
             .expect(1)
@@ -1915,6 +1999,7 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(header("if-none-match", "\"walk\""))
             .respond_with(
                 ResponseTemplate::new(200)
@@ -1929,6 +2014,7 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(query_param_is_missing("page"))
             .respond_with(
                 ResponseTemplate::new(200)
@@ -1969,7 +2055,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_keep_the_walk_etag_when_the_page_one_recheck_is_not_modified() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_single_page_inbox(&server, &[("a", "2026-11-16T06:00:00Z")], "\"walk\"").await;
         let harness = Harness::new(&server.uri());
 
@@ -1991,7 +2077,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_set_token_invalid_and_stop_on_a_401() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         Mock::given(method("GET"))
             .and(path("/user"))
             .respond_with(
@@ -2065,16 +2151,18 @@ mod tests {
 
     #[tokio::test]
     async fn should_refresh_once_and_retry_the_unit_after_a_401_on_an_oauth_token() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_refresh(&server, rotated_pair()).await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(header("authorization", "Bearer gho_old"))
             .respond_with(ResponseTemplate::new(401))
             .mount(&server)
             .await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .and(header("authorization", "Bearer gho_new"))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(page(&[("1", "2026-11-16T06:00:00Z")])),
@@ -2107,7 +2195,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_stop_after_one_refresh_when_the_new_token_also_gets_401() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_refresh(&server, rotated_pair()).await;
         Mock::given(method("GET"))
             .and(path("/user"))
@@ -2131,7 +2219,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_set_token_invalid_once_and_stop_when_the_refresh_is_refused() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_refresh(&server, json!({"error": "bad_refresh_token"})).await;
         Mock::given(method("GET"))
             .and(path("/user"))
@@ -2157,7 +2245,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_retry_offline_when_the_refresh_cannot_reach_github() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         Mock::given(method("POST"))
             .and(path("/login/oauth/access_token"))
             .respond_with(ResponseTemplate::new(503))
@@ -2185,7 +2273,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_store_and_announce_a_new_token_expiry() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_user(&server, "2026-12-01 07:00:00 UTC").await;
         let harness = Harness::new(&server.uri());
         let syncer = harness.syncer();
@@ -2222,7 +2310,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_report_whether_the_team_handles_changed() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_teams(
             &server,
             json!([{"slug": "web", "organization": {"login": "mock-org"}}]),
@@ -2249,7 +2337,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_emit_inbox_changed_once_after_the_launch_sequence() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_signed_in_basics(&server).await;
         mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
         let mut harness = Harness::new(&server.uri());
@@ -2273,7 +2361,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_end_the_loop_on_stop() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_signed_in_basics(&server).await;
         mount_single_page_inbox(&server, &[], "\"e1\"").await;
         let mut harness = Harness::new(&server.uri());
@@ -2290,7 +2378,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_write_nothing_once_stopped() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
         let harness = Harness::new(&server.uri());
         let stopped = Arc::new(AtomicBool::new(false));
@@ -2421,7 +2509,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_drain_every_queued_check_in_one_tick_and_then_stay_silent() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         let mut timelines: HashMap<i64, Value> = (1..30)
             .map(|number| (number, comment_nodes("thanks", "2026-11-16T06:30:00Z")))
             .collect();
@@ -2459,7 +2547,8 @@ mod tests {
         let result = syncer.run_work(Work::Poll).await;
         syncer.settle(result).await;
         let requests_after = server.received_requests().await.unwrap().len();
-        assert_eq!(requests_after - requests_before, 1);
+        // The done listing's page 1 and the `all=true` page 1.
+        assert_eq!(requests_after - requests_before, 2);
         assert_eq!(checked_numbers(&server).await.len(), 30);
         assert_eq!(harness.recorder.inbox_changes().len(), 1);
     }
@@ -2521,7 +2610,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_requeue_activity_checks_at_launch_when_the_team_list_changed() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_issue_check(
             &server,
             1,
@@ -2537,6 +2626,7 @@ mod tests {
         .await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(json!([mention_notification(
                     "t1",
@@ -2642,7 +2732,7 @@ mod tests {
             (true, true, InboxChangeSource::Refresh),
             (true, false, InboxChangeSource::Sync),
         ] {
-            let server = MockServer::start().await;
+            let server = start_server().await;
             let harness = Harness::new(&server.uri());
             harness
                 .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
@@ -2661,7 +2751,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_alert_once_when_an_activity_check_finds_a_mention() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         let harness = Harness::new(&server.uri());
         harness
             .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
@@ -2686,7 +2776,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_not_alert_for_a_category_the_user_turned_off() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         let harness = Harness::new(&server.uri());
         harness
             .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
@@ -2711,7 +2801,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_alert_on_new_activity_in_a_repo_whose_owner_rule_is_on() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         let harness = Harness::new(&server.uri());
         let updated_at = "2026-11-16T06:00:00Z";
         mount_issue_check(&server, 1, "thanks", updated_at).await;
@@ -2750,11 +2840,12 @@ mod tests {
 
     #[tokio::test]
     async fn should_alert_on_a_new_mention_in_a_thread_that_already_has_an_attention_event() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         let harness = Harness::new(&server.uri());
         mount_issue_check(&server, 1, "ping @mockuser again", "2026-11-16T06:00:00Z").await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_json(json!([mention_notification(
@@ -2807,7 +2898,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_not_alert_when_a_check_sees_a_stored_event_again_after_updated_at_moves() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         let harness = Harness::new(&server.uri());
         mount_issue_check_nodes(
             &server,
@@ -2820,6 +2911,7 @@ mod tests {
         .await;
         Mock::given(method("GET"))
             .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_json(json!([mention_notification(
@@ -2865,7 +2957,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_not_alert_for_old_backlog_surfacing_through_a_check() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         let harness = Harness::new(&server.uri());
         harness
             .arrange_mention_tick(&server, "2026-11-16T04:00:00Z")
@@ -2887,7 +2979,7 @@ mod tests {
             ("many items", Some(5), false, "t5"),
             ("many items after sign back in", Some(5), true, "t5"),
         ] {
-            let server = MockServer::start().await;
+            let server = start_server().await;
             let harness = Harness::new(&server.uri());
             match many {
                 None => {
@@ -2919,7 +3011,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_not_alert_for_a_plain_new_notification() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_single_page_inbox(&server, &[("2", "2026-11-16T07:00:00Z")], "\"e2\"").await;
         let harness = Harness::new(&server.uri());
         harness.mark_first_sync_done();
@@ -2938,7 +3030,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_keep_alert_state_across_a_failed_tick() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         let harness = Harness::new(&server.uri());
         harness
             .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
@@ -2968,7 +3060,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_not_bring_back_a_queued_done_thread_that_a_poll_lists() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_single_page_inbox(
             &server,
             &[("2", "2026-11-16T09:00:00Z"), ("1", "2026-11-16T08:00:00Z")],
@@ -3011,6 +3103,105 @@ mod tests {
         assert_eq!(listed, ["2"]);
     }
 
+    async fn mount_done_listing(server: &MockServer, items: &[(&str, &str)], etag: &str) {
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param("is_done", "true"))
+            .and(header("if-none-match", etag))
+            .respond_with(ResponseTemplate::new(304).insert_header("etag", etag))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param("is_done", "true"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(items))
+                    .insert_header("etag", etag),
+            )
+            .mount(server)
+            .await;
+    }
+
+    impl Harness {
+        fn visible_ids(&self) -> Vec<String> {
+            let db = lock_db(&self.shared.db);
+            threads::list_for_ui(db.as_ref().unwrap())
+                .unwrap()
+                .into_iter()
+                .map(|thread| thread.id)
+                .collect()
+        }
+
+        fn hide(&self, id: &str) {
+            let db = lock_db(&self.shared.db);
+            db.as_ref()
+                .unwrap()
+                .execute("UPDATE thread SET is_done = 1 WHERE id = ?1", params![id])
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn should_keep_a_thread_hidden_when_both_listings_name_it_and_no_row_exists() {
+        for work in [Work::Poll, Work::Reconcile] {
+            let server = start_server().await;
+            mount_done_listing(&server, &[("1", "2026-11-16T06:00:00Z")], "\"d1\"").await;
+            mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+            let harness = Harness::new(&server.uri());
+            let mut syncer = harness.syncer();
+
+            let result = syncer.run_work(work).await;
+            syncer.settle(result).await;
+
+            assert_eq!(harness.visible_ids(), Vec::<String>::new(), "{work:?}");
+            assert_eq!(
+                harness.recorder.inbox_changes(),
+                Vec::<Vec<String>>::new(),
+                "{work:?}"
+            );
+            assert_eq!(
+                harness.poll_state().done_etag.as_deref(),
+                Some("\"d1\""),
+                "{work:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_keep_a_hidden_row_hidden_when_the_done_listing_is_not_modified() {
+        let server = start_server().await;
+        mount_done_listing(&server, &[("1", "2026-11-16T06:00:00Z")], "\"d1\"").await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        harness.seed(&[("1", "2026-11-16T06:00:00Z")]);
+        harness.hide("1");
+        harness.put_poll_state(&PollState {
+            done_etag: Some("\"d1\"".to_owned()),
+            ..PollState::default()
+        });
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+
+        assert_eq!(harness.visible_ids(), Vec::<String>::new());
+        assert_eq!(harness.poll_state().done_etag.as_deref(), Some("\"d1\""));
+    }
+
+    #[tokio::test]
+    async fn should_show_a_done_thread_again_when_its_updated_at_moved() {
+        let server = start_server().await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T07:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        harness.seed(&[("1", "2026-11-16T06:00:00Z")]);
+        harness.hide("1");
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+
+        assert_eq!(harness.visible_ids(), ["1"]);
+    }
+
     async fn woke(wake: &Notify) -> bool {
         tokio::time::timeout(Duration::from_millis(100), wake.notified())
             .await
@@ -3019,7 +3210,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_wake_the_action_queue_after_a_successful_tick_and_not_while_offline() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
         let harness = Harness::new(&server.uri());
         let mut syncer = harness.syncer();
@@ -3033,7 +3224,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_set_the_badge_to_the_unread_item_count_after_a_change() {
-        let server = MockServer::start().await;
+        let server = start_server().await;
         mount_single_page_inbox(
             &server,
             &[("2", "2026-11-16T07:00:00Z"), ("1", "2026-11-16T06:00:00Z")],
