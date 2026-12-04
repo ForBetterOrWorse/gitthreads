@@ -125,6 +125,11 @@ pub fn apply_page(
         if ctx.pending_done.contains(&n.id) {
             continue;
         }
+        if threads::done_state(tx, &n.id)?
+            .is_some_and(|(is_done, stored)| is_done && !threads::is_newer(&n.updated_at, &stored))
+        {
+            continue;
+        }
 
         let subject_type = SubjectType::from_api(&n.subject.kind);
         let subject_number = parse_subject_number(n.subject.url.as_deref());
@@ -142,6 +147,36 @@ pub fn apply_page(
     Ok(outcome)
 }
 
+/// Marks threads done from GitHub's done listing: a visible row is hidden with the listed
+/// `updated_at` stored, so the next full listing at that time does not revive it, and an unknown
+/// thread becomes a hidden row. Returns the ids that were visible and are now hidden.
+pub fn apply_done_page(tx: &Transaction, page: &[Notification]) -> rusqlite::Result<Vec<String>> {
+    let mut hidden = Vec::new();
+    for n in page {
+        match threads::done_state(tx, &n.id)? {
+            None => {
+                let subject_type = SubjectType::from_api(&n.subject.kind);
+                let subject_number = parse_subject_number(n.subject.url.as_deref());
+                threads::insert_from_notification(tx, n, subject_type, subject_number, true)?;
+            }
+            Some((true, stored)) => {
+                if threads::is_newer(&n.updated_at, &stored) {
+                    threads::set_updated_at(tx, &n.id, &n.updated_at)?;
+                }
+            }
+            Some((false, stored)) => {
+                if threads::is_newer(&stored, &n.updated_at) {
+                    continue;
+                }
+                threads::mark_done_on_github_in_tx(tx, std::slice::from_ref(&n.id))?;
+                threads::set_updated_at(tx, &n.id, &n.updated_at)?;
+                hidden.push(n.id.clone());
+            }
+        }
+    }
+    Ok(hidden)
+}
+
 pub fn finish_reconcile(
     tx: &Transaction,
     ctx: &SyncContext,
@@ -151,8 +186,9 @@ pub fn finish_reconcile(
         .into_iter()
         .filter(|id| !ctx.pending_done.contains(id))
         .collect();
-    threads::mark_done_in_tx(tx, &missing)?;
-    Ok(missing)
+    let visible = threads::not_done_among(tx, &missing)?;
+    threads::drop_unlisted_in_tx(tx, &missing)?;
+    Ok(visible)
 }
 
 #[cfg(test)]
@@ -371,6 +407,251 @@ mod tests {
         assert!(again.is_empty());
     }
 
+    /// `(total, uncleared)` attention events of a thread.
+    fn event_counts(conn: &Connection, id: &str) -> (i64, i64) {
+        conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(cleared = 0), 0) FROM attention_event WHERE thread_id = ?1",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    }
+
+    enum Listing {
+        /// A page of the `all=true` listing, applied with the stored `updated_at` as high-water mark.
+        All(&'static str),
+        /// A page of the `is_done=true` listing.
+        Done(&'static str),
+    }
+
+    struct DoneCase {
+        name: &'static str,
+        /// `(is_done, bookmarked)` of the row stored at `2026-11-16T06:00:00Z`, or no row.
+        stored: Option<(bool, bool)>,
+        listing: Listing,
+        is_done: bool,
+        /// `(total, uncleared)` attention events afterward.
+        events: (i64, i64),
+        /// Whether the cached conversation survives.
+        conversation: bool,
+        updated_at: &'static str,
+        /// `new_ids` for an `all=true` page, the returned hidden ids for a done page.
+        reported: &'static [&'static str],
+        /// `all_newer_than_high_water` for an `all=true` page.
+        all_newer: bool,
+        /// The stored title afterward. Every listed page carries the title "retitled".
+        title: &'static str,
+    }
+
+    #[test]
+    fn should_keep_done_rows_hidden_until_newer_activity_and_hide_threads_the_done_listing_names() {
+        const T0: &str = "2026-11-16T06:00:00Z";
+        const NEWER: &str = "2026-11-16T09:00:00Z";
+        const OLDER: &str = "2026-11-16T04:00:00Z";
+        let case =
+            |name, stored, listing, is_done, events, conversation, updated_at, reported| DoneCase {
+                name,
+                stored,
+                listing,
+                is_done,
+                events,
+                conversation,
+                updated_at,
+                reported,
+                all_newer: false,
+                title: "t",
+            };
+        let cases = [
+            case(
+                "relisted done row, same time",
+                Some((true, false)),
+                Listing::All(T0),
+                true,
+                (1, 0),
+                false,
+                T0,
+                &[],
+            ),
+            case(
+                "relisted done bookmarked row, same time",
+                Some((true, true)),
+                Listing::All(T0),
+                true,
+                (1, 0),
+                true,
+                T0,
+                &[],
+            ),
+            DoneCase {
+                all_newer: true,
+                title: "retitled",
+                ..case(
+                    "relisted done row, newer",
+                    Some((true, false)),
+                    Listing::All(NEWER),
+                    false,
+                    (2, 1),
+                    false,
+                    NEWER,
+                    &["1"],
+                )
+            },
+            DoneCase {
+                all_newer: true,
+                title: "retitled",
+                ..case(
+                    "relisted done bookmarked row, newer",
+                    Some((true, true)),
+                    Listing::All(NEWER),
+                    false,
+                    (2, 1),
+                    true,
+                    NEWER,
+                    &["1"],
+                )
+            },
+            case(
+                "done listing, visible row",
+                Some((false, false)),
+                Listing::Done(T0),
+                true,
+                (1, 0),
+                false,
+                T0,
+                &["1"],
+            ),
+            case(
+                "done listing, visible bookmarked row, newer",
+                Some((false, true)),
+                Listing::Done(NEWER),
+                true,
+                (1, 0),
+                true,
+                NEWER,
+                &["1"],
+            ),
+            case(
+                "done listing, hidden row",
+                Some((true, false)),
+                Listing::Done(T0),
+                true,
+                (1, 0),
+                false,
+                T0,
+                &[],
+            ),
+            DoneCase {
+                title: "retitled",
+                ..case(
+                    "done listing, unknown id",
+                    None,
+                    Listing::Done(T0),
+                    true,
+                    (0, 0),
+                    false,
+                    T0,
+                    &[],
+                )
+            },
+            case(
+                "done listing, stale",
+                Some((false, false)),
+                Listing::Done(OLDER),
+                false,
+                (1, 1),
+                true,
+                T0,
+                &[],
+            ),
+        ];
+        for c in cases {
+            let (_dir, mut conn) = temp_db();
+            let page_for = |updated_at: &str, title: &str| {
+                let mut n = notification("1", "approval_requested", "WorkflowRun", "", updated_at);
+                n.subject.title = title.to_owned();
+                [n]
+            };
+            if let Some((is_done, bookmarked)) = c.stored {
+                apply(&mut conn, &ctx(&[]), &page_for(T0, "t"), None);
+                conversations::put(&conn, "1", T0, 1, "{}").unwrap();
+                if bookmarked {
+                    threads::set_bookmarked(&conn, &strings(&["1"]), true).unwrap();
+                }
+                if is_done {
+                    threads::mark_done_local(&conn, &strings(&["1"])).unwrap();
+                }
+            }
+
+            match c.listing {
+                Listing::All(updated_at) => {
+                    let outcome = apply(
+                        &mut conn,
+                        &ctx(&[]),
+                        &page_for(updated_at, "retitled"),
+                        Some(T0),
+                    );
+                    assert_eq!(outcome.new_ids, strings(c.reported), "{}", c.name);
+                    assert_eq!(outcome.all_newer_than_high_water, c.all_newer, "{}", c.name);
+                }
+                Listing::Done(updated_at) => {
+                    let tx = conn.transaction().unwrap();
+                    let hidden = apply_done_page(&tx, &page_for(updated_at, "retitled")).unwrap();
+                    tx.commit().unwrap();
+                    assert_eq!(hidden, strings(c.reported), "{}", c.name);
+                }
+            }
+
+            assert_eq!(count(&conn, "1"), 1, "{}", c.name);
+            assert_eq!(
+                column::<String>(&conn, "1", "subject_title"),
+                c.title,
+                "{}",
+                c.name
+            );
+            assert_eq!(
+                column::<bool>(&conn, "1", "is_done"),
+                c.is_done,
+                "{}",
+                c.name
+            );
+            assert_eq!(event_counts(&conn, "1"), c.events, "{}", c.name);
+            assert_eq!(
+                conversations::get(&conn, "1").unwrap().is_some(),
+                c.conversation,
+                "{}",
+                c.name
+            );
+            assert_eq!(
+                column::<String>(&conn, "1", "updated_at"),
+                c.updated_at,
+                "{}",
+                c.name
+            );
+            if let Some((_, bookmarked)) = c.stored {
+                assert_eq!(
+                    column::<bool>(&conn, "1", "bookmarked"),
+                    bookmarked,
+                    "{}",
+                    c.name
+                );
+            }
+
+            // A later `all=true` listing at the stored time never changes the state.
+            apply(
+                &mut conn,
+                &ctx(&[]),
+                &page_for(c.updated_at, "retitled"),
+                None,
+            );
+            assert_eq!(
+                column::<bool>(&conn, "1", "is_done"),
+                c.is_done,
+                "{} (relisted)",
+                c.name
+            );
+        }
+    }
+
     struct NeverEnds;
 
     impl crate::sync::poller::Sleeper for NeverEnds {
@@ -413,7 +694,11 @@ mod tests {
         ];
         let outcome = apply(&mut conn, &context, &newer, None);
         assert!(outcome.new_ids.is_empty() && outcome.changed_ids.is_empty());
-        assert_eq!(count(&conn, "sent"), 0);
+        assert!(column::<bool>(&conn, "sent", "is_done"));
+        assert_eq!(
+            column::<String>(&conn, "sent", "updated_at"),
+            "2026-11-16T06:00:00Z"
+        );
         assert_eq!(
             column::<String>(&conn, "queued", "updated_at"),
             "2026-11-16T06:00:00Z"

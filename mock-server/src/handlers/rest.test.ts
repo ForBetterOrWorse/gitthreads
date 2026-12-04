@@ -128,7 +128,8 @@ describe('accounts', () => {
 
     expect(state.accounts.otheruser.inbox).toEqual(otheruserBefore);
     expect(state.accounts.otheruser.version).toBe(otheruserVersion);
-    expect((await call(`/notifications/threads/${id}`, { method: 'PATCH', token: 'ghp_mainuser' })).status).toBe(404);
+    const mainuserDone: { id: string }[] = await (await call('/notifications?all=true&is_done=true', { token: 'ghp_mainuser' })).json();
+    expect(mainuserDone.map((thread) => thread.id)).toEqual([id]);
   });
 });
 
@@ -212,7 +213,7 @@ describe('GET /notifications', () => {
     expect(a).not.toBe(b);
   });
 
-  it('should walk every Link next and return each non-done thread exactly once', async () => {
+  it('should walk every Link next and return each thread exactly once, done threads included', async () => {
     const { state, call } = setup(180);
     const doneId = state.accounts.mainuser.inbox.threads[0].notification.id;
     await call(`/notifications/threads/${doneId}`, { method: 'DELETE' });
@@ -228,7 +229,8 @@ describe('GET /notifications', () => {
       pages += 1;
     }
 
-    const expected = state.accounts.mainuser.inbox.threads.map((thread) => thread.notification.id).filter((id) => id !== doneId);
+    const expected = state.accounts.mainuser.inbox.threads.map((thread) => thread.notification.id);
+    expect(ids).toContain(doneId);
     expect(pages).toBeGreaterThan(1);
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual([...expected].sort());
@@ -288,15 +290,41 @@ describe('thread writes', () => {
     expect(unread.some((thread) => thread.id === id)).toBe(false);
   });
 
-  it('should remove a thread from the list on DELETE', async () => {
+  it.each([
+    ['all=true', [false]],
+    ['all=true&is_done=false', [false]],
+    ['all=true&is_done=true', [false]],
+    ['', []],
+  ])('should mark a thread done and read on DELETE, and show it in ?%s with unread %j', async (query, unread) => {
     const { state, call } = setup();
-    const id = state.accounts.mainuser.inbox.threads[0].notification.id;
+    const id = firstUnreadId(state);
 
     const response = await call(`/notifications/threads/${id}`, { method: 'DELETE' });
-    const all: { id: string }[] = await (await call('/notifications?all=true&per_page=50')).json();
+    const body: { id: string; unread: boolean }[] = await (await call(`/notifications?${query}&per_page=50`)).json();
 
     expect(response.status).toBe(204);
-    expect(all.some((thread) => thread.id === id)).toBe(false);
+    expect(body.filter((thread) => thread.id === id).map((thread) => thread.unread)).toEqual(unread);
+  });
+
+  it('should list only done threads with is_done=true', async () => {
+    const { state, call } = setup();
+    const ids = state.accounts.mainuser.inbox.threads.slice(0, 2).map((thread) => thread.notification.id);
+    for (const id of ids) {
+      await call(`/notifications/threads/${id}`, { method: 'DELETE' });
+    }
+
+    const body: { id: string }[] = await (await call('/notifications?all=true&is_done=true&per_page=50')).json();
+
+    expect(body.map((thread) => thread.id).sort()).toEqual([...ids].sort());
+  });
+
+  it('should accept PATCH and DELETE on a done thread', async () => {
+    const { state, call } = setup();
+    const id = firstUnreadId(state);
+    await call(`/notifications/threads/${id}`, { method: 'DELETE' });
+
+    expect((await call(`/notifications/threads/${id}`, { method: 'PATCH' })).status).toBe(205);
+    expect((await call(`/notifications/threads/${id}`, { method: 'DELETE' })).status).toBe(204);
   });
 
   it('should return the subscription for PUT with ignored true', async () => {

@@ -112,9 +112,12 @@ function teamObject(entry: string, index: number) {
 }
 
 export function createRestHandlers(state: MockState): RequestHandler[] {
+  // New activity replaces a thread's notification object, so the thread leaves this set, the way
+  // GitHub moves a done thread back to the inbox.
   const done = new WeakSet<MockNotification>();
 
-  const findNotification = (account: AccountName, id: string) => state.accounts[account].inbox.threads.find((thread) => thread.notification.id === id && !done.has(thread.notification))?.notification;
+  // GitHub accepts a PATCH or DELETE on a done thread, so a done thread is still found.
+  const findNotification = (account: AccountName, id: string) => state.accounts[account].inbox.threads.find((thread) => thread.notification.id === id)?.notification;
 
   type Context = { request: Request; params: Record<string, string | readonly string[] | undefined> };
   type Options = { threadWrite?: boolean };
@@ -186,6 +189,9 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
         const { inbox, version, lastModified } = state.accounts[account];
         const url = new URL(request.url);
         const showAll = url.searchParams.get('all') === 'true';
+        // Mirrors observed GitHub behavior: `is_done=true` lists only done threads, and `is_done=false`
+        // is ignored, so every other listing still includes done threads (read, since Done marks them read).
+        const onlyDone = url.searchParams.get('is_done') === 'true';
         const perPage = Math.min(parsePositiveInt(url.searchParams.get('per_page'), NOTIFICATIONS_MAX_PER_PAGE), NOTIFICATIONS_MAX_PER_PAGE);
         const page = parsePositiveInt(url.searchParams.get('page'), 1);
         const etag = strongEtag(version, url);
@@ -203,7 +209,7 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
             ? []
             : inbox.threads
                 .map((thread) => thread.notification)
-                .filter((notification) => !done.has(notification) && (showAll || notification.unread))
+                .filter((notification) => (!onlyDone || done.has(notification)) && (showAll || notification.unread))
                 .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
         const link = buildLinkHeader(url, page, perPage, visible.length);
         if (link) {
@@ -240,8 +246,11 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
             return notFound();
           }
           done.add(notification);
+          notification.unread = false;
           state.touch(account);
-          return new Response(null, { status: 204, headers: rateLimitHeaders(state.accounts[account].lastModified) });
+          const { lastModified } = state.accounts[account];
+          notification.last_read_at = lastModified.toISOString();
+          return new Response(null, { status: 204, headers: rateLimitHeaders(lastModified) });
         },
         { threadWrite: true }
       )

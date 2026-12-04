@@ -182,8 +182,10 @@ describe('POST /__mock/tick', () => {
     const response = await post(url, '/__mock/tick', { kind: 'mention', account: 'mainuser' });
     const threadId = await threadIdOf(response);
     const listed = await listAll(url);
+    const doneListing: { id: string }[] = await (await fetch(`${url}/notifications?all=true&is_done=true&per_page=50`, { headers: auth })).json();
 
     expect(listed[0].id).toBe(threadId);
+    expect(doneListing.some((thread) => thread.id === threadId)).toBe(false);
   });
 
   it('should change only the named account', async () => {

@@ -326,7 +326,7 @@ Set one with `pnpm mock:tick scenario <name>` or `POST /__mock/scenario {"name":
 
 ### Ticks
 
-`POST /__mock/tick {"kind": "<kind>", "account": "<account>"}` changes one account's inbox so its next poll sees new activity. Leave `account` out to tick `mainuser` and `otheruser`, each with its own change. A `409` stops the run, so accounts earlier in the order keep their change. Every tick sets `unread: true`, gives the thread an `updated_at` later than every other thread, and changes the `ETag`. A thread marked done reappears when a tick updates it.
+`POST /__mock/tick {"kind": "<kind>", "account": "<account>"}` changes one account's inbox so its next poll sees new activity. Leave `account` out to tick `mainuser` and `otheruser`, each with its own change. A `409` stops the run, so accounts earlier in the order keep their change. Every tick sets `unread: true`, gives the thread an `updated_at` later than every other thread, and changes the `ETag`. As on GitHub, `DELETE` marks a thread done and read and keeps it in `all=true` listings, `is_done=true` lists only done threads, and `is_done=false` is ignored. A thread marked done leaves the done listing when a tick updates it.
 
 | Kind                      | Effect                                                                                                                   |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------ |

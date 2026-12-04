@@ -3,6 +3,7 @@ date: 2026-11-18
 status: accepted
 amended-by:
   - 2026-11-26-local-data-retention.md
+  - 2026-12-04-done-from-done-listing.md
 ---
 
 # ADR: Local bookmarks
