@@ -63,8 +63,12 @@ export function DataSettings() {
       <Stack gap="normal">
         <Text size="medium">A backup holds your inbox and settings. It includes thread titles from private repositories, so keep the file somewhere private.</Text>
         <Stack direction="horizontal" gap="condensed">
-          <Button leadingVisual={DownloadIcon} onClick={() => void handleExport()}>Export data</Button>
-          <Button leadingVisual={UploadIcon} onClick={() => void handleImport()}>Import data</Button>
+          <Button leadingVisual={DownloadIcon} onClick={() => void handleExport()}>
+            Export data
+          </Button>
+          <Button leadingVisual={UploadIcon} onClick={() => void handleImport()}>
+            Import data
+          </Button>
         </Stack>
         <BannerSlot>{result ? <InlineMessage variant={result.variant}>{result.text}</InlineMessage> : null}</BannerSlot>
       </Stack>

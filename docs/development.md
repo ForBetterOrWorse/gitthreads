@@ -65,10 +65,11 @@ The library builds as `rlib` only (`crate-type` in `src-tauri/Cargo.toml`). Taur
 
 ## Checks before a commit
 
-Run all four. Each must pass with no errors:
+Run all five. Each must pass with no errors:
 
 ```bash
 pnpm lint
+pnpm format:check
 pnpm typecheck
 pnpm test
 pnpm test:rust
@@ -83,7 +84,7 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 | Job              | Runs on                                           | What it checks                                                                                                                                                                           |
 | ---------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `lint-workflows` | Ubuntu                                            | `actionlint` and `zizmor` on the workflow files                                                                                                                                          |
-| `test-webview`   | Ubuntu                                            | `pnpm lint`, `pnpm typecheck`, `pnpm test`                                                                                                                                               |
+| `test-webview`   | Ubuntu                                            | `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test`                                                                                                                          |
 | `test-rust`      | macOS, Windows, and Ubuntu 22.04, each on its own | `pnpm build:web`, then `pnpm test:rust`. On macOS it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding you did not regenerate and commit fails the run |
 
 - **`test-rust` waits for `lint-workflows` and `test-webview`.** The three-OS matrix is the costly part, so it does not start when a cheap check has already failed. A new push cancels the run in progress.

@@ -121,7 +121,19 @@ describe('AppShell', () => {
       get_inbox: () => ({ threads: [thread], sync: idle }),
       check_now: () => undefined,
       get_cached_conversation: () => null,
-      fetch_conversation: () => ({ threadId: 'a', kind: 'issue', title: 'Crash on start', number: 7, state: 'open', closeReason: null, htmlUrl: 'https://github.com/acme/web/issues/7', items: [], branch: null, ciRun: null, fetchedForUpdatedAt: thread.updatedAt }),
+      fetch_conversation: () => ({
+        threadId: 'a',
+        kind: 'issue',
+        title: 'Crash on start',
+        number: 7,
+        state: 'open',
+        closeReason: null,
+        htmlUrl: 'https://github.com/acme/web/issues/7',
+        items: [],
+        branch: null,
+        ciRun: null,
+        fetchedForUpdatedAt: thread.updatedAt,
+      }),
     });
     useViewStore.setState({ nav: { kind: 'bookmarked' }, openId: null });
     render(<AppShell />);
