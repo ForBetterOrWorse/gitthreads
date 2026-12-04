@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, MarkGithubIcon, SkipIcon, StopIcon, XCircleFillIcon } from '@primer/octicons-react';
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, SkipIcon, StopIcon, XCircleFillIcon } from '@primer/octicons-react';
 import type { Icon } from '@primer/octicons-react';
 import { Button, IconButton, Label, Stack, VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
@@ -6,14 +6,13 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { Check } from '../../ipc/bindings/Check';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
 import { fetchPrChecks } from '../../ipc/commands';
+import { CheckItem } from './check-item';
+import type { Tone } from './check-item';
 import { ExternalLink } from './external-link';
 import { categoryCounts, categoryOf, checkLabel, countsLine, groupChecks, resultText, summaryHeading } from './pr-checks-groups';
 import type { CheckCategory, CheckGroup } from './pr-checks-groups';
 import styles from './pr-checks.module.css';
 
-type Tone = 'success' | 'danger' | 'muted' | 'attention';
-
-const TONE_CLASS: Record<Tone, string> = { success: styles.success, danger: styles.danger, muted: styles.muted, attention: styles.attention };
 const RING_CLASS: Record<Tone, string> = { success: styles.ringSuccess, danger: styles.ringDanger, muted: styles.ringMuted, attention: styles.ringAttention };
 
 const APPEARANCE: Record<CheckCategory, { Icon: Icon; tone: Tone }> = {
@@ -59,32 +58,17 @@ function StatusRing({ checks }: { checks: Check[] }) {
   );
 }
 
-/** The result beside it ("Failing after 2m") says the same in words, so the icon is decoration. */
+/** The result beside the title ("Failing after 2m") says the same in words, so the icon is decoration. */
 function CheckRow({ check }: { check: Check }) {
-  const { Icon, tone } = APPEARANCE[categoryOf(check)];
-  const label = checkLabel(check);
   return (
-    <li className={styles.row}>
-      <Stack direction="horizontal" align="center" gap="condensed">
-        <Icon size={16} aria-hidden="true" className={TONE_CLASS[tone]} />
-        {check.workflowName !== null && (
-          <span className={styles.app} aria-hidden="true">
-            <MarkGithubIcon size={16} />
-          </span>
-        )}
-        <span className={styles.main}>
-          {check.url === null ? (
-            <span className={styles.name}>{label}</span>
-          ) : (
-            <ExternalLink url={check.url} className={styles.link}>
-              {label}
-            </ExternalLink>
-          )}{' '}
-          <span className={styles.result}>{resultText(check)}</span>
-        </span>
-        {check.isRequired && <Label variant="secondary">Required</Label>}
-      </Stack>
-    </li>
+    <CheckItem
+      icon={APPEARANCE[categoryOf(check)]}
+      fromWorkflow={check.workflowName !== null}
+      title={checkLabel(check)}
+      url={check.url}
+      result={resultText(check)}
+      trailing={check.isRequired ? <Label variant="secondary">Required</Label> : undefined}
+    />
   );
 }
 

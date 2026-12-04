@@ -146,8 +146,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     body = (
       <Stack justify="center" gap="none" className={styles.centered}>
         <Blankslate size="small">
-          <Blankslate.Heading>Notification details aren&apos;t available</Blankslate.Heading>
-          <Blankslate.Description>GitHub sends only a title for this kind of notification.</Blankslate.Description>
+          <Blankslate.Heading>Details for this notification aren&apos;t available</Blankslate.Heading>
           {/* PrimaryAction passes its props to Primer's Button, but its types leave out leadingVisual. */}
           <Blankslate.PrimaryAction {...({ leadingVisual: MarkGithubIcon } as object)} onClick={() => openItemOnGithub(itemKey(thread.id, attention?.category))}>
             Open on GitHub
