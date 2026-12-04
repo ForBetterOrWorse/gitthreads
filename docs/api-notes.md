@@ -14,8 +14,28 @@ Poll with `If-None-Match: <ETag>`. `If-Modified-Since` never returns `304` on th
 | `?per_page=50` (no `all`) | `If-None-Match: <ETag>`              | `304`         | 0                             |
 
 - The probe sent each repeat seconds after the first call, with the value from the first response, so the list had not changed.
-- The `ETag` is strong, with no `W/` prefix. It is a quoted 64-character lowercase hex string, for example `"3f2a9c...e1"`. Send it back verbatim, quotes included.
+- On these two URLs the `ETag` is strong, with no `W/` prefix. It is a quoted 64-character lowercase hex string, for example `"3f2a9c...e1"`. Send it back verbatim, quotes included.
 - The `ETag` differs between the `all=true` and plain URLs, so it is tied to the exact query.
+- The done listing, `?all=true&is_done=true&per_page=50`, returns a weak `ETag` (`W/"..."`), and a repeat with that value verbatim in `If-None-Match` returns `304` (observed 2026-12-04). Its rate-limit cost was not recorded.
+
+## Done threads: read the `is_done=true` listing
+
+Observed on 2026-12-04 with a classic token, after marking a thread done through `DELETE /notifications/threads/{id}`:
+
+| Query                                       | Lists the done thread? |
+| ------------------------------------------- | ---------------------- |
+| `GET /notifications?all=true`               | Yes, `unread: false`   |
+| `GET /notifications?all=true&is_done=false` | Yes (filter ignored)   |
+| `GET /notifications?all=true&is_done=true`  | Yes                    |
+| github.com inbox (web)                      | No                     |
+
+- `all=true` lists a done thread the same as a thread that is only read, so the absence of a thread from it says nothing about Done.
+- The REST docs say `is_done=false` excludes done threads. GitHub ignores it, so there is no listing of only the threads that are not done. [Community discussion #152852](https://github.com/orgs/community/discussions/152852) reports the same.
+- `is_done=true` lists only done threads.
+- Done does not change the thread's `updated_at`, so a thread marked done keeps its place in both listings.
+- Not checked against the API: new activity on a done thread takes it out of the `is_done=true` listing and moves its `updated_at`. GitHub's web inbox moves such a thread back to the inbox, and the app assumes the API matches.
+
+The app reads both listings in every sync, so a quiet poll costs two requests: the done listing's page 1, then `all=true` page 1, each with its own stored `ETag`.
 
 ## Authentication: classic tokens only
 
@@ -339,9 +359,9 @@ This section follows GitHub's public GraphQL schema ([`schema.docs.graphql`](htt
 
 ## Rate-limit cost summary
 
-| Call                      | Cost                                                                                              |
-| ------------------------- | ------------------------------------------------------------------------------------------------- |
-| `GET /user`               | 1 request                                                                                         |
-| `GET /notifications` page | 1 request; `0` for a `304` from `If-None-Match` (a repeat with `If-Modified-Since` still costs 1) |
-| Release `GET`             | 1 request                                                                                         |
-| Each GraphQL query above  | 1 point                                                                                           |
+| Call                      | Cost                                                                                                                                                     |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /user`               | 1 request                                                                                                                                                |
+| `GET /notifications` page | 1 request; `0` for a `304` from `If-None-Match` (a repeat with `If-Modified-Since` still costs 1). The `is_done=true` listing's `304` cost is unmeasured |
+| Release `GET`             | 1 request                                                                                                                                                |
+| Each GraphQL query above  | 1 point                                                                                                                                                  |
