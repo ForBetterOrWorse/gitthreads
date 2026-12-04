@@ -589,6 +589,10 @@ export type MockWorkflowRun = Pick<
   id: number;
   head_commit: { id: string; message: string };
   repository: Pick<Repository, 'id' | 'name' | 'full_name' | 'html_url'>;
+  /** The open pull requests GitHub ties to the run. Empty for a run from a fork. */
+  pull_requests: { number: number; head: { ref: string }; base: { repo: { url: string } } }[];
+  /** The repository the head branch lives in. */
+  head_repository: { full_name: string; owner: { login: string } };
 };
 
 /** The fields of GitHub's workflow job that the app reads, under GitHub's names. */
@@ -2715,6 +2719,8 @@ function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { wo
       actor: user,
       triggering_actor: user,
       repository: { id: repo.id, name: repo.name, full_name: repo.full_name, html_url: repo.html_url },
+      pull_requests: [],
+      head_repository: { full_name: repo.full_name, owner: { login: repo.full_name.split('/')[0] } },
     };
     workflowRuns.push(run);
     workflowJobs.push(...buildJobs(r, run, nextJobId));
@@ -2744,6 +2750,43 @@ function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { wo
   return { workflowRuns, workflowJobs };
 }
 
+/**
+ * Gives the seeded CI threads a pull request to fold into. The failing-checks pull request takes the head branch of the
+ * seeded `one` CI thread, and an open pull request in the re-run CI thread's repository becomes a fork's pull request on that
+ * thread's branch. Every run on a pull request's head branch then lists it, as GitHub does, except a fork's runs, which list
+ * none. The `none` and `many` CI threads' branches have no pull request.
+ */
+function linkRunsToPullRequests(ctx: Context, threads: MockThread[], workflowRuns: MockWorkflowRun[]) {
+  const openPullRequests = threads.flatMap((thread) => (thread.conversation.kind === 'pullRequest' && thread.conversation.state === 'OPEN' ? [{ repo: thread.notification.repository, conversation: thread.conversation }] : []));
+  const sameBranchCi = ctx.ciThreads.find((ci) => ci.seeded && !ci.form && ci.outcome === 'one');
+  const failing = openPullRequests.find(({ repo, conversation }) => repo.full_name === sameBranchCi?.repo.full_name && conversation.checks?.state === 'FAILURE');
+  if (sameBranchCi && failing) {
+    failing.conversation.headRefName = sameBranchCi.branch;
+    if (failing.conversation.headRef) {
+      failing.conversation.headRef.name = sameBranchCi.branch;
+    }
+  }
+  const forkCi = ctx.ciThreads.find((ci) => ci.form && ci.attempt === 2);
+  const forkPullRequest = openPullRequests.find(({ repo, conversation }) => repo.full_name === forkCi?.repo.full_name && conversation !== failing?.conversation);
+  if (forkCi && forkPullRequest) {
+    forkPullRequest.conversation.headRefName = forkCi.branch;
+    forkPullRequest.conversation.headRepository.nameWithOwner = `octofork/${forkCi.repo.name}`;
+  }
+  for (const { repo, conversation } of openPullRequests) {
+    for (const run of workflowRuns) {
+      if (run.repository.full_name !== repo.full_name || run.head_branch !== conversation.headRefName) {
+        continue;
+      }
+      if (conversation.headRepository.nameWithOwner === repo.full_name) {
+        run.pull_requests.push({ number: conversation.number, head: { ref: conversation.headRefName }, base: { repo: { url: apiUrl(repo) } } });
+      } else {
+        const [owner] = conversation.headRepository.nameWithOwner.split('/');
+        run.head_repository = { full_name: conversation.headRepository.nameWithOwner, owner: { login: owner } };
+      }
+    }
+  }
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
@@ -2766,6 +2809,7 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   addPullRequestChecks(createRandom(seed + PULL_REQUEST_CHECKS_SEED_OFFSET), ctx, threads);
 
   const { workflowRuns, workflowJobs } = buildWorkflowRuns(createRandom(seed + WORKFLOW_RUN_SEED_OFFSET), ctx, threads);
+  linkRunsToPullRequests(ctx, threads, workflowRuns);
 
   return {
     user: buildUser(login, userId),

@@ -522,6 +522,29 @@ describe('CI threads', () => {
     expect(failedRun?.head_sha).toMatch(/^[0-9a-f]{40}$/);
   });
 
+  it('should seed one CI thread that links to the failing-checks pull request, one that links to a fork pull request, and one with none', () => {
+    const inbox = inboxFor({ seed: 1, login: 'mainuser' });
+    const runsOn = (branch: string) => inbox.workflowRuns.filter((run) => run.head_branch === branch);
+    const failing = inbox.threads.find(({ conversation }) => conversation.kind === 'pullRequest' && conversation.headRefName === 'feat/login-form');
+
+    expect(failing?.conversation.kind === 'pullRequest' && failing.conversation.checks?.state).toBe('FAILURE');
+    const failingNumber = failing?.conversation.kind === 'pullRequest' ? failing.conversation.number : -1;
+    expect(runsOn('feat/login-form').length).toBeGreaterThan(0);
+    for (const run of runsOn('feat/login-form')) {
+      expect(run.pull_requests.map((pull) => pull.number)).toEqual([failingNumber]);
+    }
+    const forkRuns = runsOn('fix/retry-upload');
+    expect(forkRuns.length).toBeGreaterThan(0);
+    for (const run of forkRuns) {
+      expect(run.pull_requests).toEqual([]);
+      expect(run.head_repository.owner.login).toBe('octofork');
+    }
+    for (const run of runsOn('fix/flaky-sync')) {
+      expect(run.pull_requests).toEqual([]);
+      expect(run.head_repository.full_name).toBe(run.repository.full_name);
+    }
+  });
+
   it('should seed an unread pull request whose checks are the only thing newer than its read time', () => {
     const matches = inboxFor({ seed: 1 }).threads.filter(({ notification, conversation }) => {
       if (conversation.kind !== 'pullRequest' || !notification.unread || notification.last_read_at === null || !conversation.checks) {

@@ -13,6 +13,7 @@ use serde_json::json;
 
 use super::ci_run::{
     CiTitle, RawJobsResponse, RawRunsResponse, RunMatch, ci_job, match_runs, parse_title,
+    runs_request_path,
 };
 use super::normalize::{
     CONVERSATION_FORMAT, Connection, RawCommit, RawDiscussion, RawDiscussionNode, RawIssue,
@@ -44,7 +45,6 @@ use crate::state::{ClosableDb, lock_db};
 const MAX_PAGES: usize = 200;
 
 const GITHUB_PREFIX: &str = "https://github.com/";
-const CI_RUNS_PER_PAGE: &str = "30";
 const CI_JOBS_PER_PAGE: &str = "100";
 const RELEASE_ACCEPT: &str = "application/vnd.github.html+json";
 const REASON_UNAUTHORIZED: &str = "GitHub rejected the token";
@@ -603,15 +603,7 @@ async fn fetch_ci_run(
     let notified_at = chrono::DateTime::parse_from_rfc3339(&thread.updated_at)
         .map_err(|_| other(REASON_GENERIC))?
         .with_timezone(&chrono::Utc);
-    let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("branch", &title.branch)
-        .append_pair("status", "completed")
-        .append_pair("per_page", CI_RUNS_PER_PAGE)
-        .finish();
-    let runs_path = format!(
-        "/repos/{}/{}/actions/runs?{query}",
-        thread.repo_owner, thread.repo_name
-    );
+    let runs_path = runs_request_path(&thread.repo_owner, &thread.repo_name, &title.branch);
     let runs: RawRunsResponse = env
         .github
         .rest_get(&runs_path, token, None)

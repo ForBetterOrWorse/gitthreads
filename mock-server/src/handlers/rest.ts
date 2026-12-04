@@ -334,6 +334,31 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
     ),
 
     http.get(
+      '/repos/:owner/:repo/pulls',
+      guarded(({ request, params }, { account }) => {
+        const { inbox, lastModified } = state.accounts[account];
+        const fullName = `${String(params.owner)}/${String(params.repo)}`;
+        if (!inbox.repos.some((repo) => repo.full_name === fullName)) {
+          return notFound();
+        }
+        const url = new URL(request.url);
+        // GitHub reads `head` as `<owner>:<branch>`; a bare branch matches no pull request.
+        const head = url.searchParams.get('head');
+        const stateFilter = url.searchParams.get('state') ?? 'open';
+        const pulls = inbox.threads.flatMap(({ conversation, notification }) => {
+          if (conversation.kind !== 'pullRequest' || notification.repository.full_name !== fullName) {
+            return [];
+          }
+          const open = conversation.state === 'OPEN';
+          const stateMatches = stateFilter === 'all' || (stateFilter === 'open') === open;
+          const headMatches = head === null || head === `${conversation.headRepository.nameWithOwner.split('/')[0]}:${conversation.headRefName}`;
+          return stateMatches && headMatches ? [{ number: conversation.number, state: open ? 'open' : 'closed', title: conversation.title, html_url: conversation.htmlUrl, head: { ref: conversation.headRefName } }] : [];
+        });
+        return HttpResponse.json(pulls, { headers: rateLimitHeaders(lastModified) });
+      })
+    ),
+
+    http.get(
       '/repos/:owner/:repo/actions/runs/:run_id/attempts/:attempt_number/jobs',
       guarded(({ request, params }, { account }) => {
         const { inbox, lastModified } = state.accounts[account];

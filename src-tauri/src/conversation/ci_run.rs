@@ -256,6 +256,28 @@ pub fn match_runs<'a>(
     }
 }
 
+const CI_RUNS_PER_PAGE: &str = "30";
+
+/// The request for the completed runs on `branch`. The conversation pane and the pull request
+/// link step both send it, so they read the same runs.
+pub fn runs_request_path(owner: &str, name: &str, branch: &str) -> String {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("branch", branch)
+        .append_pair("status", "completed")
+        .append_pair("per_page", CI_RUNS_PER_PAGE)
+        .finish();
+    format!("/repos/{owner}/{name}/actions/runs?{query}")
+}
+
+/// The request for the open pull requests whose head is `branch` on `fork_owner`'s fork.
+pub fn head_search_path(owner: &str, name: &str, fork_owner: &str, branch: &str) -> String {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("head", &format!("{fork_owner}:{branch}"))
+        .append_pair("state", "open")
+        .finish();
+    format!("/repos/{owner}/{name}/pulls?{query}")
+}
+
 /// Where a CI notification's pull request was found.
 #[derive(Debug, PartialEq)]
 pub enum PrLink {
@@ -272,8 +294,6 @@ pub enum PrLink {
 /// Finds the pull request for the title's branch from the viewer's runs on it. A run counts a
 /// pull request only when its head is the branch and its base is this repository, so a failure
 /// on `main` never links to a pull request that merely targets `main`.
-// Used by the sync step that resolves CI threads to pull requests.
-#[allow(dead_code)]
 pub fn pr_for_branch(
     title: &CiTitle,
     viewer_login: &str,
@@ -314,8 +334,6 @@ pub fn pr_for_branch(
 }
 
 /// Reads the head search result: exactly one open pull request links.
-// Used by the sync step that resolves CI threads to pull requests.
-#[allow(dead_code)]
 pub fn pr_from_head_search(pulls: &[RawPull]) -> PrLink {
     match pulls {
         [] => PrLink::None,

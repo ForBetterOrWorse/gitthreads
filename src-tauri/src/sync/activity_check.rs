@@ -111,7 +111,7 @@ pub struct CheckRun {
 }
 
 /// Errors tied to one thread. The thread is marked checked so it is not retried every tick.
-fn is_thread_scoped(error: &RequestError) -> bool {
+pub(super) fn is_thread_scoped(error: &RequestError) -> bool {
     match error {
         RequestError::NotFound | RequestError::Forbidden(_) | RequestError::GraphQl(_) => true,
         RequestError::Http { status, .. } => *status == 200,
@@ -119,7 +119,7 @@ fn is_thread_scoped(error: &RequestError) -> bool {
     }
 }
 
-fn with_db<T>(
+pub(super) fn with_db<T>(
     db: &ClosableDb,
     stopped: &AtomicBool,
     f: impl FnOnce(&mut Connection) -> rusqlite::Result<T>,
