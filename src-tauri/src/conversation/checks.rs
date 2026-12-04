@@ -1,0 +1,482 @@
+//! A pull request's current check results. They are fetched from GitHub on every call and never
+//! stored: a check finishes without moving the thread's `updated_at`, so a cached copy would go
+//! stale unnoticed.
+
+use secrecy::SecretString;
+use serde::Deserialize;
+use serde_json::json;
+
+use super::fetch::{
+    FetchEnv, REASON_GENERIC, auth_error, forbidden_unless_oauth, html_url, is_unauthorized,
+    lookup, map_error, other, with_fresh_token,
+};
+use crate::db::conversations::FetchThread;
+use crate::dto::{
+    Check, CheckConclusion, CheckRollupState, CheckStatus, ConversationError, PullRequestChecks,
+    SubjectType,
+};
+use crate::github::graphql::PULL_REQUEST_CHECKS;
+use crate::links::require_github;
+
+#[derive(Debug, Deserialize)]
+struct ChecksData {
+    repository: Option<ChecksRepository>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChecksRepository {
+    #[serde(rename = "pullRequest")]
+    pull_request: Option<RawChecksPullRequest>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawChecksPullRequest {
+    #[serde(rename = "statusCheckRollup")]
+    status_check_rollup: Option<RawRollup>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawRollup {
+    state: String,
+    contexts: RawContexts,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawContexts {
+    total_count: i64,
+    nodes: Option<Vec<Option<RawContext>>>,
+}
+
+/// A rollup entry. A type the query does not select arrives with only `__typename` and is
+/// skipped.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "__typename")]
+enum RawContext {
+    CheckRun(RawCheckRun),
+    StatusContext(RawStatusContext),
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawCheckRun {
+    name: String,
+    status: String,
+    conclusion: Option<String>,
+    started_at: Option<String>,
+    completed_at: Option<String>,
+    details_url: Option<String>,
+    is_required: bool,
+    check_suite: Option<RawCheckSuite>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawCheckSuite {
+    workflow_run: Option<RawWorkflowRun>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawWorkflowRun {
+    event: String,
+    workflow: Option<RawWorkflow>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawWorkflow {
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawStatusContext {
+    context: String,
+    state: String,
+    target_url: Option<String>,
+    created_at: Option<String>,
+    is_required: bool,
+}
+
+fn rollup_state(value: &str) -> CheckRollupState {
+    match value {
+        "ERROR" => CheckRollupState::Error,
+        "EXPECTED" => CheckRollupState::Expected,
+        "FAILURE" => CheckRollupState::Failure,
+        "PENDING" => CheckRollupState::Pending,
+        "SUCCESS" => CheckRollupState::Success,
+        _ => CheckRollupState::Unknown,
+    }
+}
+
+fn check_status(value: &str) -> CheckStatus {
+    match value {
+        "COMPLETED" => CheckStatus::Completed,
+        "IN_PROGRESS" => CheckStatus::InProgress,
+        "PENDING" => CheckStatus::Pending,
+        "QUEUED" => CheckStatus::Queued,
+        "REQUESTED" => CheckStatus::Requested,
+        "WAITING" => CheckStatus::Waiting,
+        _ => CheckStatus::Unknown,
+    }
+}
+
+fn check_conclusion(value: &str) -> CheckConclusion {
+    match value {
+        "ACTION_REQUIRED" => CheckConclusion::ActionRequired,
+        "CANCELLED" => CheckConclusion::Cancelled,
+        "FAILURE" => CheckConclusion::Failure,
+        "NEUTRAL" => CheckConclusion::Neutral,
+        "SKIPPED" => CheckConclusion::Skipped,
+        "STALE" => CheckConclusion::Stale,
+        "STARTUP_FAILURE" => CheckConclusion::StartupFailure,
+        "SUCCESS" => CheckConclusion::Success,
+        "TIMED_OUT" => CheckConclusion::TimedOut,
+        _ => CheckConclusion::Unknown,
+    }
+}
+
+/// A link from a third-party response, kept only when it is on github.com.
+fn github_link(url: Option<String>) -> Option<String> {
+    url.and_then(|url| require_github(url).ok())
+}
+
+fn parse_check_run(run: RawCheckRun) -> Check {
+    let workflow_run = run.check_suite.and_then(|suite| suite.workflow_run);
+    let (workflow_name, event) = match workflow_run {
+        Some(RawWorkflowRun { event, workflow }) => {
+            (workflow.map(|workflow| workflow.name), Some(event))
+        }
+        None => (None, None),
+    };
+    Check {
+        name: run.name,
+        workflow_name,
+        event,
+        status: check_status(&run.status),
+        conclusion: run.conclusion.as_deref().map(check_conclusion),
+        started_at: run.started_at,
+        completed_at: run.completed_at,
+        url: github_link(run.details_url),
+        is_required: run.is_required,
+    }
+}
+
+fn parse_status_context(status: RawStatusContext) -> Check {
+    let (check_status, conclusion) = match status.state.as_str() {
+        "SUCCESS" => (CheckStatus::Completed, Some(CheckConclusion::Success)),
+        "FAILURE" | "ERROR" => (CheckStatus::Completed, Some(CheckConclusion::Failure)),
+        "PENDING" | "EXPECTED" => (CheckStatus::Pending, None),
+        _ => (CheckStatus::Unknown, None),
+    };
+    Check {
+        name: status.context,
+        workflow_name: None,
+        event: None,
+        status: check_status,
+        conclusion,
+        started_at: status.created_at,
+        completed_at: None,
+        url: github_link(status.target_url),
+        is_required: status.is_required,
+    }
+}
+
+fn parse(data: ChecksData, checks_url: String) -> Result<PullRequestChecks, ConversationError> {
+    let pull_request = data
+        .repository
+        .and_then(|repository| repository.pull_request)
+        .ok_or(ConversationError::NotFound)?;
+    let Some(rollup) = pull_request.status_check_rollup else {
+        return Ok(PullRequestChecks {
+            state: None,
+            checks: Vec::new(),
+            total_count: 0,
+            checks_url,
+        });
+    };
+    let checks = rollup
+        .contexts
+        .nodes
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|context| match context {
+            RawContext::CheckRun(run) => Some(parse_check_run(run)),
+            RawContext::StatusContext(status) => Some(parse_status_context(status)),
+            RawContext::Other => None,
+        })
+        .collect();
+    Ok(PullRequestChecks {
+        state: Some(rollup_state(&rollup.state)),
+        checks,
+        total_count: rollup.contexts.total_count,
+        checks_url,
+    })
+}
+
+async fn fetch_with_token(
+    env: &FetchEnv<'_>,
+    thread: &FetchThread,
+    number: i64,
+    checks_url: &str,
+    token: &SecretString,
+) -> Result<PullRequestChecks, ConversationError> {
+    let data: ChecksData = env
+        .github
+        .graphql(
+            "PullRequestChecks",
+            PULL_REQUEST_CHECKS,
+            json!({
+                "owner": thread.repo_owner,
+                "name": thread.repo_name,
+                "number": number,
+            }),
+            token,
+        )
+        .await
+        .map_err(map_error)?;
+    parse(data, checks_url.to_owned())
+}
+
+/// The current checks of a pull request thread, always from GitHub. A `401` refreshes an OAuth
+/// token once and asks again. The read is safe to repeat.
+pub async fn fetch_pr_checks(
+    env: &FetchEnv<'_>,
+    thread_id: &str,
+) -> Result<PullRequestChecks, ConversationError> {
+    let found = lookup(env.db, thread_id)?;
+    let thread = found.thread;
+    if thread.subject_type != SubjectType::PullRequest {
+        return Err(ConversationError::NotFound);
+    }
+    let number = thread.subject_number.ok_or_else(|| other(REASON_GENERIC))?;
+    let checks_url = format!("{}/checks", html_url(&thread)?);
+    with_fresh_token(env, auth_error, is_unauthorized, |token| {
+        let (thread, checks_url) = (&thread, &checks_url);
+        async move {
+            fetch_with_token(env, thread, number, checks_url, &token)
+                .await
+                .map_err(|error| forbidden_unless_oauth(error, env.auth, found.account_id))
+        }
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    const CHECKS_URL: &str = "https://github.com/o/r/pull/7/checks";
+
+    fn parsed(data: &Value) -> PullRequestChecks {
+        let data: ChecksData = serde_json::from_value(data.clone()).unwrap();
+        parse(data, CHECKS_URL.to_owned()).unwrap()
+    }
+
+    fn rollup(state: &str, total: i64, nodes: Value) -> Value {
+        json!({"repository": {"pullRequest": {"statusCheckRollup": {
+            "state": state,
+            "contexts": {"totalCount": total, "nodes": nodes},
+        }}}})
+    }
+
+    fn check_run(overrides: Value) -> Value {
+        let mut run = json!({
+            "__typename": "CheckRun",
+            "name": "test-rust (macos-latest)",
+            "status": "COMPLETED",
+            "conclusion": "FAILURE",
+            "startedAt": "2026-12-05T10:00:00Z",
+            "completedAt": "2026-12-05T10:05:00Z",
+            "detailsUrl": "https://github.com/o/r/actions/runs/1/job/2",
+            "isRequired": true,
+            "checkSuite": {
+                "workflowRun": {"event": "pull_request", "workflow": {"name": "CI"}},
+                "app": {"name": "GitHub Actions"},
+            },
+        });
+        for (key, value) in overrides.as_object().unwrap() {
+            run[key] = value.clone();
+        }
+        run
+    }
+
+    fn status_context(overrides: Value) -> Value {
+        let mut status = json!({
+            "__typename": "StatusContext",
+            "context": "ci/external",
+            "state": "SUCCESS",
+            "description": "Passed",
+            "targetUrl": "https://github.com/o/r/status/1",
+            "createdAt": "2026-12-05T10:01:00Z",
+            "isRequired": false,
+        });
+        for (key, value) in overrides.as_object().unwrap() {
+            status[key] = value.clone();
+        }
+        status
+    }
+
+    #[test]
+    fn should_parse_check_runs_and_a_status_context_with_the_rollup_state() {
+        let data = rollup(
+            "FAILURE",
+            3,
+            json!([
+                check_run(json!({})),
+                check_run(json!({
+                    "name": "Vercel",
+                    "status": "IN_PROGRESS",
+                    "conclusion": null,
+                    "completedAt": null,
+                    "isRequired": false,
+                    "checkSuite": {"workflowRun": null, "app": {"name": "Vercel"}},
+                })),
+                status_context(json!({"state": "FAILURE"})),
+            ]),
+        );
+
+        let checks = parsed(&data);
+
+        assert_eq!(checks.state, Some(CheckRollupState::Failure));
+        assert_eq!(checks.total_count, 3);
+        assert_eq!(checks.checks_url, CHECKS_URL);
+        assert_eq!(
+            checks.checks,
+            vec![
+                Check {
+                    name: "test-rust (macos-latest)".to_owned(),
+                    workflow_name: Some("CI".to_owned()),
+                    event: Some("pull_request".to_owned()),
+                    status: CheckStatus::Completed,
+                    conclusion: Some(CheckConclusion::Failure),
+                    started_at: Some("2026-12-05T10:00:00Z".to_owned()),
+                    completed_at: Some("2026-12-05T10:05:00Z".to_owned()),
+                    url: Some("https://github.com/o/r/actions/runs/1/job/2".to_owned()),
+                    is_required: true,
+                },
+                Check {
+                    name: "Vercel".to_owned(),
+                    workflow_name: None,
+                    event: None,
+                    status: CheckStatus::InProgress,
+                    conclusion: None,
+                    started_at: Some("2026-12-05T10:00:00Z".to_owned()),
+                    completed_at: None,
+                    url: Some("https://github.com/o/r/actions/runs/1/job/2".to_owned()),
+                    is_required: false,
+                },
+                Check {
+                    name: "ci/external".to_owned(),
+                    workflow_name: None,
+                    event: None,
+                    status: CheckStatus::Completed,
+                    conclusion: Some(CheckConclusion::Failure),
+                    started_at: Some("2026-12-05T10:01:00Z".to_owned()),
+                    completed_at: None,
+                    url: Some("https://github.com/o/r/status/1".to_owned()),
+                    is_required: false,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn should_map_each_status_context_state_to_a_status_and_conclusion() {
+        let cases = [
+            (
+                "SUCCESS",
+                CheckStatus::Completed,
+                Some(CheckConclusion::Success),
+            ),
+            (
+                "FAILURE",
+                CheckStatus::Completed,
+                Some(CheckConclusion::Failure),
+            ),
+            (
+                "ERROR",
+                CheckStatus::Completed,
+                Some(CheckConclusion::Failure),
+            ),
+            ("PENDING", CheckStatus::Pending, None),
+            ("EXPECTED", CheckStatus::Pending, None),
+        ];
+        for (state, status, conclusion) in cases {
+            let data = rollup(
+                "PENDING",
+                1,
+                json!([status_context(json!({"state": state}))]),
+            );
+
+            let check = parsed(&data).checks.remove(0);
+
+            assert_eq!(
+                (check.status, check.conclusion),
+                (status, conclusion),
+                "{state}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_keep_an_unknown_conclusion_status_and_rollup_state_as_unknown() {
+        let data = rollup(
+            "SOMETHING_NEW",
+            1,
+            json!([check_run(
+                json!({"status": "PARKED", "conclusion": "VAPORIZED"})
+            )]),
+        );
+
+        let checks = parsed(&data);
+
+        assert_eq!(checks.state, Some(CheckRollupState::Unknown));
+        assert_eq!(checks.checks[0].status, CheckStatus::Unknown);
+        assert_eq!(checks.checks[0].conclusion, Some(CheckConclusion::Unknown));
+    }
+
+    #[test]
+    fn should_drop_a_link_that_is_not_on_github() {
+        let data = rollup(
+            "SUCCESS",
+            2,
+            json!([
+                check_run(json!({"detailsUrl": "https://ci.example.com/build/9"})),
+                status_context(json!({"targetUrl": "https://github.com.evil.example/x"})),
+            ]),
+        );
+
+        let checks = parsed(&data);
+
+        assert_eq!(checks.checks[0].url, None);
+        assert_eq!(checks.checks[1].url, None);
+    }
+
+    #[test]
+    fn should_return_no_state_for_a_pull_request_without_a_rollup() {
+        let data = json!({"repository": {"pullRequest": {"statusCheckRollup": null}}});
+
+        let checks = parsed(&data);
+
+        assert_eq!(checks.state, None);
+        assert!(checks.checks.is_empty());
+        assert_eq!(checks.total_count, 0);
+        assert_eq!(checks.checks_url, CHECKS_URL);
+    }
+
+    #[test]
+    fn should_report_not_found_for_a_missing_pull_request() {
+        let data: ChecksData =
+            serde_json::from_value(json!({"repository": {"pullRequest": null}})).unwrap();
+
+        assert_eq!(
+            parse(data, CHECKS_URL.to_owned()),
+            Err(ConversationError::NotFound)
+        );
+    }
+}

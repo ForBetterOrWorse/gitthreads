@@ -1376,6 +1376,89 @@ pub struct CiJob {
     pub failed_step: Option<String>,
 }
 
+/// The combined state of a pull request's head commit: GitHub's `StatusState`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum CheckRollupState {
+    Error,
+    Expected,
+    Failure,
+    Pending,
+    Success,
+    Unknown,
+}
+
+/// Where a check is in its run: GitHub's `CheckStatusState`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum CheckStatus {
+    Completed,
+    InProgress,
+    Pending,
+    Queued,
+    Requested,
+    Waiting,
+    Unknown,
+}
+
+/// How a finished check ended: GitHub's `CheckConclusionState`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum CheckConclusion {
+    ActionRequired,
+    Cancelled,
+    Failure,
+    Neutral,
+    Skipped,
+    Stale,
+    StartupFailure,
+    Success,
+    TimedOut,
+    Unknown,
+}
+
+/// One check on a pull request's head commit. A commit status maps `context` to `name` and
+/// `createdAt` to `started_at`; `SUCCESS` is completed with a success, `FAILURE` and `ERROR` are
+/// completed with a failure, and `PENDING` and `EXPECTED` are pending with no conclusion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct Check {
+    pub name: String,
+    /// The workflow of a GitHub Actions check. `None` for a third-party app or a commit status.
+    pub workflow_name: Option<String>,
+    /// The event that triggered the workflow run, such as `pull_request`.
+    pub event: Option<String>,
+    pub status: CheckStatus,
+    /// `None` until the check completes.
+    pub conclusion: Option<CheckConclusion>,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
+    /// A github.com link to the check's details. `None` when GitHub gave none or it points
+    /// elsewhere.
+    pub url: Option<String>,
+    pub is_required: bool,
+}
+
+/// A pull request's current check results, fetched on every call and never stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct PullRequestChecks {
+    /// The rollup state. `None` when the head commit has no checks.
+    pub state: Option<CheckRollupState>,
+    /// The first 100 checks.
+    pub checks: Vec<Check>,
+    /// How many checks the pull request has, which exceeds `checks` past 100.
+    #[ts(type = "number")]
+    pub total_count: i64,
+    /// The pull request's checks page on github.com.
+    pub checks_url: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]

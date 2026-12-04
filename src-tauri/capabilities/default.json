@@ -30,6 +30,7 @@
     "allow-send-queued-actions",
     "allow-get-cached-conversation",
     "allow-fetch-conversation",
+    "allow-fetch-pr-checks",
     "allow-delete-branch",
     "allow-open-link",
     "allow-open-on-github",

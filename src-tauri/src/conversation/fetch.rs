@@ -50,7 +50,7 @@ const RELEASE_ACCEPT: &str = "application/vnd.github.html+json";
 const REASON_UNAUTHORIZED: &str = "GitHub rejected the token";
 /// For failures the reader can only retry: a GitHub server error, unreadable data from GitHub, or
 /// a local database failure. The Try again button sits next to it, so it names no next step.
-const REASON_GENERIC: &str = "Something went wrong.";
+pub(super) const REASON_GENERIC: &str = "Something went wrong.";
 const REASON_CREDENTIAL: &str = "Couldn't read the sign-in saved on this computer. Unlock your computer's storage, or allow access if it asks.";
 
 /// Everything a fetch reads or writes.
@@ -107,7 +107,7 @@ fn storage(_: impl std::fmt::Debug) -> ConversationError {
     }
 }
 
-fn other(message: &str) -> ConversationError {
+pub(super) fn other(message: &str) -> ConversationError {
     ConversationError::Other {
         message: message.to_owned(),
     }
@@ -162,7 +162,7 @@ fn org_in_message(message: &str) -> Option<String> {
 /// Keeps `Restricted` only when the stored credential is `OAuth`: a classic token is exempt from
 /// OAuth App access restrictions, so its `403` is a plain `Forbidden`. Covers a REST 403 `message`
 /// and a GraphQL `FORBIDDEN` message, which `map_error` both receives as `Forbidden`.
-fn forbidden_unless_oauth(
+pub(super) fn forbidden_unless_oauth(
     error: ConversationError,
     auth: &Auth,
     account_id: i64,
@@ -224,7 +224,7 @@ pub(super) fn lookup(db: &ClosableDb, thread_id: &str) -> Result<Lookup, Convers
     })
 }
 
-fn html_url(thread: &FetchThread) -> Result<String, ConversationError> {
+pub(super) fn html_url(thread: &FetchThread) -> Result<String, ConversationError> {
     thread_html_url(
         &thread.repo_html_url,
         thread.subject_type,
@@ -384,7 +384,7 @@ pub(super) fn auth_error(error: AuthError) -> ConversationError {
 }
 
 /// `map_error` turns a `401` into this fixed reason, so it is how a caller recognizes one.
-fn is_unauthorized(error: &ConversationError) -> bool {
+pub(super) fn is_unauthorized(error: &ConversationError) -> bool {
     matches!(error, ConversationError::Other { message } if message == REASON_UNAUTHORIZED)
 }
 

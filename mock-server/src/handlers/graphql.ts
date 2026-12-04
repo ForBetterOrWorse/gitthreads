@@ -4,7 +4,7 @@ import type { MockConversation, MockDiscussionConversation, MockInbox, MockIssue
 import type { AccountName } from '../accounts';
 import type { MockState } from '../mock-state';
 import { authenticate } from './accepted-token';
-import { type ActivityRef, commitShape, discussionActivityShape, discussionSearchNode, discussionShape, discussionStateShape, issueActivityShape, issueShape, issueStateShape, pullRequestShape } from './graphql-shapes';
+import { type ActivityRef, commitShape, discussionActivityShape, discussionSearchNode, discussionShape, discussionStateShape, issueActivityShape, issueShape, issueStateShape, pullRequestChecksShape, pullRequestShape } from './graphql-shapes';
 
 export const SLOW_DELAY_MS = 3000;
 const INITIAL_RATE_LIMIT = 5000;
@@ -110,6 +110,13 @@ const repositoryOperations: Operation[] = [
     path: ['repository', 'pullRequest'],
     repoOf: (_inbox, variables) => repoName(variables),
     resolve: (inbox, variables) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => pullRequestShape(pullRequest, variables.after as string | null | undefined)),
+  },
+  {
+    name: 'PullRequestChecks',
+    kind: 'query',
+    path: ['repository', 'pullRequest'],
+    repoOf: (_inbox, variables) => repoName(variables),
+    resolve: (inbox, variables) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => pullRequestChecksShape(pullRequest.checks)),
   },
   {
     name: 'DiscussionConversation',
