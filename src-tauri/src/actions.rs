@@ -1224,7 +1224,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_delete_the_thread_and_remove_the_row_on_mark_done() {
+    async fn should_hide_the_row_and_keep_it_on_mark_done() {
         let h = Harness::new(&["t1"]).await;
         Mock::given(method("DELETE"))
             .and(path("/notifications/threads/t1"))
@@ -1235,7 +1235,7 @@ mod tests {
 
         h.run(NetworkAction::MarkDone, &["t1"]).await;
 
-        assert_eq!(h.row("t1"), None);
+        assert_eq!(h.row("t1"), Some((true, false, false, true)));
         assert!(h.queued().is_empty());
     }
 
@@ -1356,9 +1356,9 @@ mod tests {
         );
         assert!(refusals[0].removed_thread_ids.is_empty());
         assert_eq!(*h.recorder.badges.lock().unwrap(), vec![1]);
-        assert_eq!(h.row("t1"), None);
-        assert!(h.row("t2").is_some());
-        assert_eq!(h.row("t3"), None);
+        assert_eq!(h.row("t1"), Some((true, false, false, true)));
+        assert_eq!(h.row("t2"), Some((true, false, false, false)));
+        assert_eq!(h.row("t3"), Some((true, false, false, true)));
         assert!(h.queued().is_empty());
         assert_eq!(h.grace_ids(), vec!["t1", "t3"]);
     }
@@ -1746,7 +1746,7 @@ mod tests {
         h.run(NetworkAction::MarkDone, &["t1"]).await;
 
         assert_eq!(*saw_pending.lock().unwrap(), Some(true));
-        assert_eq!(h.row("t1"), None);
+        assert_eq!(h.row("t1"), Some((true, false, false, true)));
     }
 
     #[tokio::test]
@@ -1886,7 +1886,7 @@ mod tests {
             .map(|r| r.method.to_string())
             .collect();
         assert_eq!(verbs, ["PATCH", "DELETE"]);
-        assert_eq!(h.row("t1"), None);
+        assert_eq!(h.row("t1"), Some((false, false, false, true)));
         assert!(h.queued().is_empty());
     }
 

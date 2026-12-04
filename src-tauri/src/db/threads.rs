@@ -61,6 +61,45 @@ fn parse_optional<T>(
         .transpose()
 }
 
+/// Inserts the row for a thread the app has no row for. `is_done` makes it a hidden row.
+pub fn insert_from_notification(
+    tx: &Transaction,
+    n: &Notification,
+    subject_type: SubjectType,
+    subject_number: Option<i64>,
+    is_done: bool,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO thread (
+            id, repo_full_name, repo_owner, repo_name, repo_private, repo_html_url,
+            subject_type, subject_title, subject_url, subject_number, reason,
+            unread_remote, local_unread, updated_at,
+            last_read_at, repo_owner_avatar_url, owner_type, is_author, is_done
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13, ?14, ?15, ?16, ?17, ?18)",
+        params![
+            n.id,
+            n.repository.full_name,
+            n.repository.owner.login,
+            n.repository.name,
+            n.repository.private,
+            n.repository.html_url,
+            subject_type.as_str(),
+            n.subject.title,
+            n.subject.url,
+            subject_number,
+            n.reason,
+            n.unread,
+            n.updated_at,
+            n.last_read_at,
+            n.repository.owner.avatar_url,
+            OwnerType::from_api(&n.repository.owner.kind).as_str(),
+            n.reason == "author",
+            is_done,
+        ],
+    )?;
+    Ok(())
+}
+
 pub fn upsert_from_notification(
     tx: &Transaction,
     n: &Notification,
@@ -85,33 +124,7 @@ pub fn upsert_from_notification(
     let is_author = n.reason == "author";
 
     let Some(existing) = existing else {
-        tx.execute(
-            "INSERT INTO thread (
-                id, repo_full_name, repo_owner, repo_name, repo_private, repo_html_url,
-                subject_type, subject_title, subject_url, subject_number, reason,
-                unread_remote, local_unread, updated_at,
-                last_read_at, repo_owner_avatar_url, owner_type, is_author
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13, ?14, ?15, ?16, ?17)",
-            params![
-                n.id,
-                n.repository.full_name,
-                n.repository.owner.login,
-                n.repository.name,
-                n.repository.private,
-                n.repository.html_url,
-                subject_type.as_str(),
-                n.subject.title,
-                n.subject.url,
-                subject_number,
-                n.reason,
-                n.unread,
-                n.updated_at,
-                n.last_read_at,
-                n.repository.owner.avatar_url,
-                owner_type,
-                is_author,
-            ],
-        )?;
+        insert_from_notification(tx, n, subject_type, subject_number, false)?;
         return Ok(UpsertOutcome {
             is_new: true,
             updated_at_changed: false,
@@ -131,7 +144,8 @@ pub fn upsert_from_notification(
             unread_remote = ?12,
             local_unread = CASE WHEN ?15 AND NOT ?12 THEN 0 ELSE local_unread END,
             unread_since = CASE WHEN ?15 AND (NOT ?12 OR NOT local_unread) THEN NULL ELSE unread_since END,
-            updated_at = ?13, last_read_at = ?14, is_done = 0, repo_owner_avatar_url = ?16,
+            updated_at = ?13, last_read_at = ?14, is_done = CASE WHEN ?15 THEN 0 ELSE is_done END,
+            repo_owner_avatar_url = ?16,
             owner_type = ?17, is_author = is_author OR ?18,
             unsubscribed = CASE WHEN ?15 THEN 0 ELSE unsubscribed END
          WHERE id = ?1",
@@ -159,7 +173,7 @@ pub fn upsert_from_notification(
     Ok(UpsertOutcome {
         is_new: false,
         updated_at_changed: n.updated_at != existing.updated_at,
-        was_done: existing.is_done,
+        was_done: existing.is_done && newer,
     })
 }
 
@@ -470,18 +484,35 @@ pub fn set_unsubscribed(
     tx.commit()
 }
 
+/// Done on GitHub, whether the app sent it or GitHub lists it as done.
 pub fn mark_done_local(conn: &Connection, ids: &[String]) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
-    mark_done_in_tx(&tx, ids)?;
+    mark_done_on_github_in_tx(&tx, ids)?;
     tx.commit()
 }
 
-pub fn mark_done_in_tx(tx: &Transaction, ids: &[String]) -> rusqlite::Result<()> {
+/// Hides every thread and clears its attention events. An unbookmarked thread also drops its cached
+/// conversation, which nothing shows and a fetch rebuilds.
+pub fn mark_done_on_github_in_tx(tx: &Transaction, ids: &[String]) -> rusqlite::Result<()> {
+    let mut hide = tx.prepare("UPDATE thread SET is_done = 1 WHERE id = ?1")?;
+    let mut drop_conversation = tx.prepare(
+        "DELETE FROM conversation WHERE thread_id = ?1
+           AND EXISTS (SELECT 1 FROM thread WHERE id = ?1 AND bookmarked = 0)",
+    )?;
+    for id in ids {
+        attention_events::clear(tx, id, None)?;
+        hide.execute(params![id])?;
+        drop_conversation.execute(params![id])?;
+    }
+    Ok(())
+}
+
+/// GitHub no longer lists these threads. An unbookmarked thread is deleted, and a bookmarked one is
+/// hidden with its attention events cleared.
+pub fn drop_unlisted_in_tx(tx: &Transaction, ids: &[String]) -> rusqlite::Result<()> {
     let mut keep = tx.prepare("UPDATE thread SET is_done = 1 WHERE id = ?1 AND bookmarked = 1")?;
     let mut delete = tx.prepare("DELETE FROM thread WHERE id = ?1 AND bookmarked = 0")?;
     for id in ids {
-        // A bookmarked thread stays, so its events are cleared. An unbookmarked thread's events
-        // go with the row.
         attention_events::clear(tx, id, None)?;
         keep.execute(params![id])?;
         delete.execute(params![id])?;
@@ -489,11 +520,12 @@ pub fn mark_done_in_tx(tx: &Transaction, ids: &[String]) -> rusqlite::Result<()>
     Ok(())
 }
 
+/// Every thread the walk did not list, hidden or not.
 pub fn missing_since_reconcile(
     conn: &Connection,
     ids_seen: &HashSet<String>,
 ) -> rusqlite::Result<Vec<String>> {
-    let mut stmt = conn.prepare("SELECT id FROM thread WHERE is_done = 0 ORDER BY id")?;
+    let mut stmt = conn.prepare("SELECT id FROM thread ORDER BY id")?;
     let ids = stmt
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -501,6 +533,40 @@ pub fn missing_since_reconcile(
         .into_iter()
         .filter(|id| !ids_seen.contains(id))
         .collect())
+}
+
+/// The ids among `ids` whose row is not done.
+pub fn not_done_among(conn: &Connection, ids: &[String]) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT is_done FROM thread WHERE id = ?1")?;
+    let mut visible = Vec::new();
+    for id in ids {
+        if stmt
+            .query_row(params![id], |row| row.get::<_, bool>(0))
+            .optional()?
+            == Some(false)
+        {
+            visible.push(id.clone());
+        }
+    }
+    Ok(visible)
+}
+
+/// The `is_done` and `updated_at` stored for a thread, or `None` without a row.
+pub fn done_state(conn: &Connection, id: &str) -> rusqlite::Result<Option<(bool, String)>> {
+    conn.query_row(
+        "SELECT is_done, updated_at FROM thread WHERE id = ?1",
+        params![id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+}
+
+pub fn set_updated_at(tx: &Transaction, id: &str, updated_at: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE thread SET updated_at = ?2 WHERE id = ?1",
+        params![id, updated_at],
+    )?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -775,7 +841,7 @@ mod tests {
     }
 
     #[test]
-    fn should_delete_an_unbookmarked_thread_and_its_conversation_on_done() {
+    fn should_hide_an_unbookmarked_thread_and_drop_its_conversation_on_done() {
         let (_dir, mut conn) = temp_db();
         upsert(
             &mut conn,
@@ -790,7 +856,8 @@ mod tests {
         let conversations: i64 = conn
             .query_row("SELECT COUNT(*) FROM conversation", [], |row| row.get(0))
             .unwrap();
-        assert_eq!((threads, conversations), (0, 0));
+        assert_eq!((threads, conversations), (1, 0));
+        assert!(column::<bool>(&conn, "1", "is_done"));
         assert!(list_for_ui(&conn).unwrap().is_empty());
     }
 
@@ -887,7 +954,7 @@ mod tests {
     }
 
     #[test]
-    fn should_report_non_done_threads_missing_from_a_reconcile() {
+    fn should_report_every_thread_missing_from_a_reconcile_hidden_or_not() {
         let (_dir, mut conn) = temp_db();
         for id in ["1", "2", "3"] {
             upsert(
@@ -899,7 +966,10 @@ mod tests {
         set_bookmarked(&conn, &ids(&["3"]), true).unwrap();
         mark_done_local(&conn, &ids(&["3"])).unwrap();
         let seen: HashSet<String> = ["1".to_string()].into();
-        assert_eq!(missing_since_reconcile(&conn, &seen).unwrap(), ids(&["2"]));
+        assert_eq!(
+            missing_since_reconcile(&conn, &seen).unwrap(),
+            ids(&["2", "3"])
+        );
     }
 
     #[test]
@@ -1402,7 +1472,7 @@ mod tests {
     }
 
     #[test]
-    fn should_clear_every_event_of_a_done_thread_and_keep_other_threads_events() {
+    fn should_clear_every_event_of_done_threads_bookmarked_or_not() {
         let (_dir, mut conn) = temp_db();
         for id in ["1", "2"] {
             upsert(
@@ -1421,7 +1491,7 @@ mod tests {
         }
         set_bookmarked(&conn, &ids(&["1"]), true).unwrap();
         mark_done_local(&conn, &ids(&["1", "2"])).unwrap();
-        // Thread 1 stays as a bookmarked Done thread with cleared events; thread 2 is gone.
+        // Both threads stay as Done rows with every event cleared.
         let remaining: Vec<(String, bool)> = conn
             .prepare("SELECT thread_id, cleared FROM attention_event")
             .unwrap()
@@ -1429,8 +1499,8 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
-        assert_eq!(remaining.len(), 2);
-        assert!(remaining.iter().all(|(id, cleared)| id == "1" && *cleared));
+        assert_eq!(remaining.len(), 4);
+        assert!(remaining.iter().all(|(_, cleared)| *cleared));
         assert!(list_for_ui(&conn).unwrap()[0].attention.is_empty());
     }
 
