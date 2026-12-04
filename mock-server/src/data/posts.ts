@@ -57,6 +57,32 @@ const discussionIntros = [
 
 const discussionQuestions = ['Does this cover the cases you run into day to day?', 'Is anything here going to be painful to migrate?', 'Would you rather we do this in one release or spread it over two?', 'Who wants to help review the first draft?'];
 
+const quoteExchanges: readonly { quoted: string; reply: readonly string[] }[] = [
+  {
+    quoted: 'Another option is to run the migration in batches overnight, so the table never locks during working hours. Rows written during a batch would be picked up by the next one.',
+    reply: [
+      'This is close to what we tried last year. The batches worked, but rows edited twice in one night ended up with the older value, so we would need a `updated_at` check before each write.',
+      'Have you measured how long a full batch takes on the production copy? If it fits in an hour, I would rather do one short maintenance window than keep two code paths alive for weeks.',
+    ],
+  },
+  {
+    quoted: 'We could cache the rendered page for anonymous visitors and skip the cache for anyone signed in. That covers most of the traffic without touching the session code.',
+    reply: [
+      'I like that it leaves the session code alone. One catch: the banner for expired trials is rendered for anonymous visitors too, so it would need to move into a client-side check first.',
+      'If someone picks up the banner change, I am happy to review the caching part right after.',
+    ],
+  },
+];
+
+/** A longer comment and a reply that opens by quoting it, as GitHub's "Quote reply" does. */
+export function quoteExchange(r: Random): { quoted: RenderedBody; reply: RenderedBody } {
+  const { quoted, reply } = r.pick(quoteExchanges);
+  return {
+    quoted: renderBody([{ kind: 'p', text: quoted }]),
+    reply: renderBody([{ kind: 'quote', text: quoted }, ...reply.map((text): Block => ({ kind: 'p', text }))]),
+  };
+}
+
 function distinct(r: Random, items: readonly string[], count: number): string[] {
   const pool = [...items];
   return Array.from({ length: count }, () => pool.splice(r.int(0, pool.length - 1), 1)[0]);

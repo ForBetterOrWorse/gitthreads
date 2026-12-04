@@ -1,7 +1,7 @@
 import type { components } from '@octokit/openapi-types';
 import { mockAvatarUrl } from './avatar';
-import { escapeHtml, paragraphHtml } from './markdown';
-import { discussionPost, issuePost, pullRequestPost } from './posts';
+import { escapeHtml, paragraph, paragraphHtml, type RenderedBody } from './markdown';
+import { discussionPost, issuePost, pullRequestPost, quoteExchange } from './posts';
 import { createRandom, type Random, type WeightedEntry } from './random';
 
 type ThreadSchema = components['schemas']['thread'];
@@ -591,6 +591,10 @@ interface ThreadPlan {
    * or assignment, and it was never read.
    */
   justOpened?: boolean;
+  /** Ends the conversation with a reply that quotes the comment before it. Issues and pull requests only. */
+  quoteReply?: boolean;
+  /** Gives a `CheckSuite` thread a failed run's title. */
+  ciFailed?: boolean;
 }
 
 interface Context {
@@ -703,7 +707,7 @@ const coveragePlans: readonly ThreadPlan[] = [
   { reason: 'approval_requested', type: 'WorkflowRun' },
   { reason: 'security_alert', type: 'RepositoryVulnerabilityAlert' },
   { reason: 'security_alert', type: 'RepositoryDependabotAlertsThread' },
-  { reason: 'ci_activity', type: 'CheckSuite' },
+  { reason: 'ci_activity', type: 'CheckSuite', ciFailed: true },
   { reason: 'ci_activity', type: 'WorkflowRun' },
   { reason: 'invitation', type: 'RepositoryInvitation' },
   { reason: 'subscribed', type: 'Other' },
@@ -716,6 +720,7 @@ const coveragePlans: readonly ThreadPlan[] = [
   { reason: 'subscribed', type: 'PullRequest', outcome: 'closed' },
   { reason: 'state_change', type: 'Issue' },
   { reason: 'comment', type: 'Issue' },
+  { reason: 'comment', type: 'Issue', quoteReply: true, neverRead: true },
   { reason: 'review_requested', type: 'PullRequest', reviewers: ['user'], neverRead: true },
   { reason: 'review_requested', type: 'PullRequest', reviewers: ['team'], neverRead: true },
   { reason: 'review_requested', type: 'PullRequest', reviewers: ['team', 'user'], neverRead: true },
@@ -839,7 +844,8 @@ const commitHeadlines = ['Initial commit', 'Add README.md', 'Update package.json
 
 const releasePhrases = ['Major release', 'Bug fixes and improvements', 'Beta release', 'New features', 'Patch release'];
 
-const checkSuiteTitles = ['CI workflow run failed for main', 'Lint workflow run failed for a pull request', 'Tests workflow run cancelled'];
+const failedCheckSuiteTitles = ['CI workflow run failed for main', 'Lint workflow run failed for a pull request'];
+const checkSuiteTitles = [...failedCheckSuiteTitles, 'Tests workflow run cancelled'];
 
 function toIso(ms: number): string {
   return `${new Date(ms).toISOString().slice(0, 19)}Z`;
@@ -1033,6 +1039,9 @@ function mentionText(ctx: Context, plan: ThreadPlan): string | null {
 const SEPARATED_MENTION_COMMENTS = 5;
 
 function minimumCommentCount(plan: ThreadPlan): number {
+  if (plan.quoteReply) {
+    return 2;
+  }
   if (!isMention(plan)) {
     return 0;
   }
@@ -1098,7 +1107,7 @@ function buildReviewComments(ctx: Context, reviewer: MockAuthor, createdAtMs: nu
   const add = (author: MockAuthor, bodies: readonly string[], thread: Pick<MockReviewComment, 'path' | 'diffHunk' | 'replyTo'>) => {
     const body = comments.length === mentionAt && mention !== null ? mention : r.pick(bodies);
     // A second apart, so the comments of a review keep their order.
-    comments.push({ ...buildComment(ctx, body, createdAtMs + comments.length * 1000, author), ...thread });
+    comments.push({ ...buildComment(ctx, paragraph(body), createdAtMs + comments.length * 1000, author), ...thread });
   };
   while (comments.length < count) {
     const path = r.pick(filePaths);
@@ -1113,8 +1122,8 @@ function buildReviewComments(ctx: Context, reviewer: MockAuthor, createdAtMs: nu
   return comments;
 }
 
-function buildComment(ctx: Context, body: string, createdAtMs: number, author: MockAuthor): MockComment {
-  return { id: nextId(ctx, 'IC'), author, createdAt: toIso(createdAtMs), body, bodyHtml: paragraphHtml(body) };
+function buildComment(ctx: Context, { body, bodyHtml }: RenderedBody, createdAtMs: number, author: MockAuthor): MockComment {
+  return { id: nextId(ctx, 'IC'), author, createdAt: toIso(createdAtMs), body, bodyHtml };
 }
 
 interface Timeline {
@@ -1160,6 +1169,13 @@ function buildTimeline(ctx: Context, plan: ThreadPlan, updatedMs: number, allowR
   }
   const mentionAt = mentionsInComments(plan) ? mentionIndex(plan, count) : null;
   const bodies = fillBodies(ctx, plan, count, mentionAt);
+  const rendered = bodies.map(paragraph);
+  if (plan.quoteReply) {
+    const exchange = quoteExchange(r);
+    kinds[count - 2] = 'comment';
+    rendered[count - 2] = exchange.quoted;
+    rendered[count - 1] = exchange.reply;
+  }
   const extras = attentionEvents(ctx, plan);
   const total = count + extras.length + events.filter((spec) => spec.withPrevious === undefined).length;
   // A just-opened thread gets one more time than it has items: the first is the opening, and the events follow within seconds.
@@ -1169,7 +1185,7 @@ function buildTimeline(ctx: Context, plan: ThreadPlan, updatedMs: number, allowR
   const items: MockTimelineItem[] = kinds.map((kind, index) => {
     const author = pickOther(ctx);
     const mentionInReview = kind === 'review' && plan.mentionInReview === true && index === mentionAt;
-    const comment = buildComment(ctx, mentionInReview ? r.pick(genericBodies) : bodies[index], times[index], author);
+    const comment = buildComment(ctx, mentionInReview ? paragraph(r.pick(genericBodies)) : rendered[index], times[index], author);
     if (kind === 'comment') {
       return { type: 'comment', ...comment };
     }
@@ -1209,7 +1225,7 @@ function buildTimeline(ctx: Context, plan: ThreadPlan, updatedMs: number, allowR
   return {
     items,
     createdAtMs: opening === null ? (times[0] ?? updatedMs) - r.int(60, 20_000) * MINUTE_MS : opening[0],
-    lastCommentBody: count > 0 ? bodies[count - 1] : null,
+    lastCommentBody: count > 0 ? rendered[count - 1].body : null,
   };
 }
 
@@ -1371,11 +1387,11 @@ function buildDiscussion(ctx: Context, plan: ThreadPlan, repo: Repository, updat
   const times = ascendingTimes(r, total, updatedMs);
   let cursor = 0;
   const comments: MockDiscussionComment[] = replyCounts.map((replyCount) => {
-    const comment = buildComment(ctx, bodies[cursor], times[cursor], pickOther(ctx));
+    const comment = buildComment(ctx, paragraph(bodies[cursor]), times[cursor], pickOther(ctx));
     cursor += 1;
     const replies: MockComment[] = [];
     for (let i = 0; i < replyCount; i += 1) {
-      replies.push(buildComment(ctx, bodies[cursor], times[cursor], pickOther(ctx)));
+      replies.push(buildComment(ctx, paragraph(bodies[cursor]), times[cursor], pickOther(ctx)));
       cursor += 1;
     }
     return { ...comment, replies };
@@ -1426,7 +1442,7 @@ function buildCommit(ctx: Context, plan: ThreadPlan, repo: Repository, updatedMs
       messageBodyHtml: paragraphHtml(messageBody),
       author: pickOther(ctx),
       committedDate: toIso(updatedMs - r.int(60, 5000) * MINUTE_MS),
-      comments: bodies.map((body, index) => buildComment(ctx, body, times[index], pickOther(ctx))),
+      comments: bodies.map((body, index) => buildComment(ctx, paragraph(body), times[index], pickOther(ctx))),
     },
   };
 }
@@ -1465,7 +1481,7 @@ function buildOther(ctx: Context, plan: ThreadPlan, repo: Repository): Built {
   let subjectUrl: string | null = null;
   switch (plan.type) {
     case 'CheckSuite':
-      title = r.pick(checkSuiteTitles);
+      title = r.pick(plan.ciFailed ? failedCheckSuiteTitles : checkSuiteTitles);
       subjectUrl = `${apiUrl(repo)}/check-suites/${r.int(100_000_000, 999_999_999)}`;
       break;
     case 'WorkflowRun':

@@ -5,7 +5,8 @@ export type Block =
   | { kind: 'ul'; items: readonly string[] }
   | { kind: 'ol'; items: readonly string[] }
   | { kind: 'tasks'; items: readonly (readonly [done: boolean, text: string])[] }
-  | { kind: 'code'; text: string };
+  | { kind: 'code'; text: string }
+  | { kind: 'quote'; text: string };
 
 export interface RenderedBody {
   body: string;
@@ -40,6 +41,8 @@ function blockMarkdown(block: Block): string {
       return block.items.map(([done, text]) => `- [${done ? 'x' : ' '}] ${text}`).join('\n');
     case 'code':
       return `\`\`\`\n${block.text}\n\`\`\``;
+    case 'quote':
+      return `> ${block.text}`;
   }
 }
 
@@ -57,6 +60,8 @@ function blockHtml(block: Block): string {
       return `<ul class="contains-task-list">${block.items.map(([done, text]) => `<li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled${done ? ' checked' : ''}> ${inlineHtml(text)}</li>`).join('')}</ul>`;
     case 'code':
       return `<pre><code>${escapeHtml(block.text)}</code></pre>`;
+    case 'quote':
+      return `<blockquote>\n<p>${inlineHtml(block.text)}</p>\n</blockquote>`;
   }
 }
 
@@ -67,4 +72,9 @@ export function renderBody(blocks: readonly Block[]): RenderedBody {
 /** The HTML of a one-paragraph comment. */
 export function paragraphHtml(text: string): string {
   return blockHtml({ kind: 'p', text });
+}
+
+/** A one-paragraph comment. */
+export function paragraph(text: string): RenderedBody {
+  return { body: text, bodyHtml: paragraphHtml(text) };
 }

@@ -14,9 +14,10 @@ describe('renderBody', () => {
         ],
       },
       { kind: 'code', text: 'a < b' },
+      { kind: 'quote', text: 'As @alice-dev said' },
     ]);
 
-    expect(body).toBe('### Summary\n\nUse `fetch` & retry\n\n1. One\n2. Two\n\n- [x] Done\n- [ ] Open\n\n```\na < b\n```');
+    expect(body).toBe('### Summary\n\nUse `fetch` & retry\n\n1. One\n2. Two\n\n- [x] Done\n- [ ] Open\n\n```\na < b\n```\n\n> As @alice-dev said');
     expect(bodyHtml).toBe(
       [
         '<h3>Summary</h3>',
@@ -24,6 +25,7 @@ describe('renderBody', () => {
         '<ol><li>One</li><li>Two</li></ol>',
         '<ul class="contains-task-list"><li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled checked> Done</li><li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled> Open</li></ul>',
         '<pre><code>a &lt; b</code></pre>',
+        '<blockquote>\n<p>As <a class="user-mention notranslate" href="https://github.com/alice-dev">@alice-dev</a> said</p>\n</blockquote>',
       ].join('\n')
     );
   });

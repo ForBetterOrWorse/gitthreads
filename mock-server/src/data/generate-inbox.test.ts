@@ -227,6 +227,24 @@ describe('generateInbox', () => {
     }
   });
 
+  it.each([1, 2, 3])('should seed a failed CI run with seed %i', (seed) => {
+    const { threads } = inboxFor({ seed });
+
+    expect(threads.some(({ notification }) => notification.subject.type === 'CheckSuite' && notification.subject.title.includes('failed'))).toBe(true);
+  });
+
+  it.each([1, 2, 3])('should seed a comment that quotes the comment before it with seed %i', (seed) => {
+    const quotesPrevious = inboxFor({ seed }).threads.some(({ conversation }) => {
+      if (conversation.kind !== 'issue') {
+        return false;
+      }
+      const comments = conversation.timeline.flatMap((item) => (item.type === 'comment' ? [item] : []));
+      return comments.some((comment, index) => index > 0 && comment.body.startsWith(`> ${comments[index - 1].body}\n\n`) && comment.bodyHtml.startsWith('<blockquote>'));
+    });
+
+    expect(quotesPrevious).toBe(true);
+  });
+
   it('should seed a commit mention', () => {
     const { threads } = inboxFor();
 
