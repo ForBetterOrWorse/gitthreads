@@ -1106,11 +1106,13 @@ type ConversationTimelineProps = {
    * `expanded` names the runs that show by their first item id, and `onExpand` asks to show one.
    */
   collapse?: { events: AttentionEventRef[]; expanded: Set<string>; onExpand: (firstId: string) => void };
+  /** Ends the timeline with a dividing line, for content that follows it. The last item's rail then runs down to the line. */
+  endBreak?: boolean;
 };
 
 const NONE_EXPANDED = new Set<string>();
 
-export function ConversationTimeline({ conversation, newSince = null, collapse }: ConversationTimelineProps) {
+export function ConversationTimeline({ conversation, newSince = null, collapse, endBreak = false }: ConversationTimelineProps) {
   const [focusId, setFocusId] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const events = collapse?.events;
@@ -1232,6 +1234,7 @@ export function ConversationTimeline({ conversation, newSince = null, collapse }
             </Fragment>
           );
         })}
+        {endBreak && segments.length > 0 && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
       </Timeline>
     </div>
   );

@@ -21,6 +21,7 @@ import { DeleteBranchBanner } from './delete-branch-banner';
 import { NewUpdatesBanner } from './new-updates-banner';
 import { LinkFailureBanner } from './link-failure-banner';
 import { openItemOnGithub } from './open-on-github';
+import { PrChecks } from './pr-checks';
 import { useAttentionExpansion } from './use-attention-expansion';
 import { type LoadError, useConversation } from './use-conversation';
 
@@ -164,7 +165,10 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       attention !== null && eventCategory !== null ? (
         <ConversationTimeline key={item?.key} conversation={conversation} collapse={{ events: attention.events, expanded: expansion.expanded, onExpand: expansion.expand }} />
       ) : (
-        <ConversationTimeline key={thread.id} conversation={conversation} newSince={dividerSince?.threadId === threadId ? dividerSince.since : null} />
+        <>
+          <ConversationTimeline key={thread.id} conversation={conversation} newSince={dividerSince?.threadId === threadId ? dividerSince.since : null} endBreak={conversation.kind === 'pullRequest'} />
+          {conversation.kind === 'pullRequest' && <PrChecks key={thread.id} threadId={thread.id} />}
+        </>
       );
   } else if (error?.kind === 'offline') {
     body = (

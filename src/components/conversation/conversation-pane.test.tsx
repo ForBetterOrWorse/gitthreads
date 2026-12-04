@@ -97,7 +97,7 @@ describe('ConversationPane', () => {
     render(<ConversationPane />);
 
     expect(await screen.findByText('Open')).toBeInTheDocument();
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByText('Loading conversation')).not.toBeInTheDocument();
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     await act(async () => fetched.resolve(makeConversation({ state: 'merged' })));
 
