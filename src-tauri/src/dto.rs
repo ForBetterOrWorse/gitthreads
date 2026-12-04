@@ -1250,7 +1250,7 @@ pub struct Conversation {
     pub fetched_for_updated_at: String,
 }
 
-/// A job or run outcome in GitHub's Actions API.
+/// A job's outcome in GitHub's Actions API: the values of `conclusion` in GitHub's job schema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -1262,12 +1262,10 @@ pub enum CiConclusion {
     Skipped,
     TimedOut,
     ActionRequired,
-    Stale,
-    StartupFailure,
 }
 
 impl CiConclusion {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 7] = [
         Self::Success,
         Self::Failure,
         Self::Neutral,
@@ -1275,8 +1273,6 @@ impl CiConclusion {
         Self::Skipped,
         Self::TimedOut,
         Self::ActionRequired,
-        Self::Stale,
-        Self::StartupFailure,
     ];
 
     /// The `conclusion` value GitHub's Actions API uses.
@@ -1289,8 +1285,6 @@ impl CiConclusion {
             Self::Skipped => "skipped",
             Self::TimedOut => "timed_out",
             Self::ActionRequired => "action_required",
-            Self::Stale => "stale",
-            Self::StartupFailure => "startup_failure",
         }
     }
 
