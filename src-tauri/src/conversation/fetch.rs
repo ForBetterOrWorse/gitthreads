@@ -4,7 +4,10 @@
 //! matched to a workflow run by its title and time, and only a title the app can read sends a
 //! request. Other types have nothing to read.
 
+use std::collections::hash_map::RandomState;
 use std::future::Future;
+use std::hash::{BuildHasher, Hasher};
+use std::time::Duration;
 
 use secrecy::SecretString;
 use serde::Deserialize;
@@ -39,6 +42,7 @@ use crate::github::graphql::{
 use crate::github::limits::RequestError;
 use crate::links::{require_github, runs_url, subject_id, thread_html_url};
 use crate::state::{ClosableDb, lock_db};
+use crate::sync::poller::Sleeper;
 
 /// A guard against a cursor loop. The queries read 30 or 100 items per page, so this is at least
 /// 6,000 timeline items.
@@ -57,6 +61,7 @@ pub struct FetchEnv<'a> {
     pub github: &'a GitHubClient,
     pub auth: &'a Auth,
     pub db: &'a ClosableDb,
+    pub sleeper: &'a dyn Sleeper,
 }
 
 #[derive(Debug, Deserialize)]
@@ -304,10 +309,22 @@ struct Request<'a> {
     owner: &'a str,
     name: &'a str,
     number: i64,
+    sleeper: &'a dyn Sleeper,
 }
 
-/// Fetches one timeline page, trying once more after a transient failure. A long thread's page can
-/// time out on GitHub's side, and the second try keeps the pages already fetched.
+/// The wait before a later page is sent again.
+const PAGE_RETRY_WAIT: Duration = Duration::from_secs(2);
+
+/// `PAGE_RETRY_WAIT` times a random factor from 0.8 to 1.2, so clients that failed together do not
+/// resend together.
+fn page_retry_wait() -> Duration {
+    let unit = RandomState::new().build_hasher().finish() as f64 / u64::MAX as f64;
+    PAGE_RETRY_WAIT.mul_f64(0.8 + 0.4 * unit)
+}
+
+/// Fetches one timeline page. After a transient failure, a later page waits and is sent once more:
+/// a long thread's page can time out on GitHub's side, and the resend keeps the pages already
+/// fetched. The first page is sent once, because the caller's own retry would cost the same.
 async fn fetch_page<D: DeserializeOwned>(
     request: &Request<'_>,
     after: Option<&str>,
@@ -326,7 +343,10 @@ async fn fetch_page<D: DeserializeOwned>(
         )
     };
     match send().await {
-        Err(error) if error.is_transient() => send().await,
+        Err(error) if after.is_some() && error.is_transient() => {
+            request.sleeper.sleep(page_retry_wait()).await;
+            send().await
+        }
         result => result,
     }
 }
@@ -450,6 +470,7 @@ async fn fetch_issue_or_pull_request(
         owner: &thread.repo_owner,
         name: &thread.repo_name,
         number,
+        sleeper: env.sleeper,
     };
     if is_issue {
         let issue = fetch_pages::<IssueData, RawIssue, _>(
@@ -514,6 +535,7 @@ async fn fetch_discussion(
         owner: &thread.repo_owner,
         name: &thread.repo_name,
         number,
+        sleeper: env.sleeper,
     };
     let discussion = fetch_pages::<DiscussionData, RawDiscussion, RawDiscussionNode>(
         &request,
@@ -770,7 +792,20 @@ mod tests {
     use crate::db::test_support::temp_db;
     use crate::dto::{Account, CiConclusion, CiRunOutcome, ConversationItem, SessionStatus};
     use crate::github::test_support::mock_client;
+    use crate::sync::poller::{SleepFuture, TokioSleeper};
     use std::sync::Arc;
+
+    #[derive(Default)]
+    struct RecordingSleeper {
+        waits: Mutex<Vec<Duration>>,
+    }
+
+    impl Sleeper for RecordingSleeper {
+        fn sleep(&self, duration: Duration) -> SleepFuture {
+            self.waits.lock().unwrap().push(duration);
+            Box::pin(std::future::ready(()))
+        }
+    }
 
     struct FixedToken;
 
@@ -866,11 +901,20 @@ mod tests {
     }
 
     async fn run(server: &MockServer, db: &ClosableDb) -> Result<Conversation, ConversationError> {
+        run_waiting(server, db, &RecordingSleeper::default()).await
+    }
+
+    async fn run_waiting(
+        server: &MockServer,
+        db: &ClosableDb,
+        sleeper: &RecordingSleeper,
+    ) -> Result<Conversation, ConversationError> {
         let github = mock_client(&server.uri());
         let env = FetchEnv {
             github: &github,
             auth: &auth(Arc::new(FixedToken)),
             db,
+            sleeper,
         };
         fetch_conversation(&env, "t1").await
     }
@@ -941,6 +985,7 @@ mod tests {
             github: &github,
             auth: &auth,
             db,
+            sleeper: &TokioSleeper,
         };
         let result = fetch_conversation(&env, "t1").await;
         (result, store, dir, session_status(&auth).await)
@@ -1028,6 +1073,7 @@ mod tests {
             github: &github,
             auth: &auth,
             db: &db,
+            sleeper: &TokioSleeper,
         };
 
         let result = fetch_conversation(&env, "t1").await;
@@ -1165,8 +1211,9 @@ mod tests {
             .await;
             mount_failures(&server, json!("c1"), failure, 1).await;
             let (_dir, db) = db_with_thread("Issue", UPDATED);
+            let sleeper = RecordingSleeper::default();
 
-            let conversation = run(&server, &db).await.unwrap();
+            let conversation = run_waiting(&server, &db, &sleeper).await.unwrap();
 
             let ids: Vec<&str> = conversation
                 .items
@@ -1175,27 +1222,58 @@ mod tests {
                 .collect();
             assert_eq!(ids, ["post", "IC_1", "IC_2"]);
             assert_eq!(request_count(&server).await, 3);
+            let waits = sleeper.waits.lock().unwrap();
+            assert_eq!(waits.len(), 1);
+            assert!(
+                (Duration::from_millis(1600)..=Duration::from_millis(2400)).contains(&waits[0]),
+                "{:?}",
+                waits[0]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_not_resend_a_failed_first_page() {
+        for failure in [ResponseTemplate::new(502), timed_out()] {
+            let server = MockServer::start().await;
+            mount_failures(&server, Value::Null, failure, 1).await;
+            mount_page(
+                &server,
+                "IssueConversation",
+                Value::Null,
+                issue_page(vec![comment("IC_1")], None),
+            )
+            .await;
+            let (_dir, db) = db_with_thread("Issue", UPDATED);
+            let sleeper = RecordingSleeper::default();
+
+            assert_eq!(
+                run_waiting(&server, &db, &sleeper).await.unwrap_err(),
+                ConversationError::ServerError
+            );
+            assert_eq!(request_count(&server).await, 1);
+            assert!(sleeper.waits.lock().unwrap().is_empty());
         }
     }
 
     #[tokio::test]
     async fn should_fail_when_the_retry_of_a_page_fails_too() {
         let server = MockServer::start().await;
-        mount_failures(&server, Value::Null, ResponseTemplate::new(502), 2).await;
         mount_page(
             &server,
             "IssueConversation",
             Value::Null,
-            issue_page(vec![comment("IC_1")], None),
+            issue_page(vec![comment("IC_1")], Some("c1")),
         )
         .await;
+        mount_failures(&server, json!("c1"), ResponseTemplate::new(502), 2).await;
         let (_dir, db) = db_with_thread("Issue", UPDATED);
 
         assert_eq!(
             run(&server, &db).await.unwrap_err(),
             ConversationError::ServerError
         );
-        assert_eq!(request_count(&server).await, 2);
+        assert_eq!(request_count(&server).await, 3);
     }
 
     #[tokio::test]
@@ -1338,6 +1416,7 @@ mod tests {
             github: &github,
             auth: &auth(Arc::new(FixedCredential(credential))),
             db,
+            sleeper: &TokioSleeper,
         };
         fetch_conversation(&env, "t1").await
     }
@@ -1455,6 +1534,7 @@ mod tests {
             github: &github,
             auth: &auth(Arc::new(FixedToken)),
             db: &db,
+            sleeper: &TokioSleeper,
         };
         assert_eq!(
             fetch_conversation(&env, "t1").await.unwrap_err(),
@@ -2086,6 +2166,7 @@ mod tests {
             github: &github,
             auth: &auth(Arc::new(FixedToken)),
             db: &db,
+            sleeper: &TokioSleeper,
         };
         assert_eq!(
             fetch_conversation(&env, "t1").await.unwrap_err(),

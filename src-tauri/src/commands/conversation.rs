@@ -5,6 +5,7 @@ use crate::conversation::{checks, delete_branch};
 use crate::dto::{Conversation, ConversationError, DeleteBranchError, PullRequestChecks};
 use crate::error::AppError;
 use crate::state::AppState;
+use crate::sync::poller::TokioSleeper;
 
 /// The stored conversation. Reads SQLite only.
 #[tauri::command]
@@ -26,6 +27,7 @@ pub async fn fetch_conversation(
         github: &state.github,
         auth: &state.auth,
         db: &state.db,
+        sleeper: &TokioSleeper,
     };
     fetch::fetch_conversation(&env, &thread_id).await
 }
@@ -41,6 +43,7 @@ pub async fn fetch_pr_checks(
         github: &state.github,
         auth: &state.auth,
         db: &state.db,
+        sleeper: &TokioSleeper,
     };
     checks::fetch_pr_checks(&env, &thread_id).await
 }
@@ -53,6 +56,7 @@ pub async fn delete_branch(app: AppHandle, thread_id: String) -> Result<(), Dele
         github: &state.github,
         auth: &state.auth,
         db: &state.db,
+        sleeper: &TokioSleeper,
     };
     delete_branch::delete_branch(&env, &thread_id).await
 }

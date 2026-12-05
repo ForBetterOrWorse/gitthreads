@@ -210,6 +210,7 @@ mod tests {
     use crate::dto::{Account, ConversationBranch, ConversationKind, ConversationState};
     use crate::github::test_support::mock_client;
     use crate::state::ClosableDb;
+    use crate::sync::poller::TokioSleeper;
     use std::sync::Arc;
 
     struct FixedToken;
@@ -417,6 +418,7 @@ mod tests {
             github: &github,
             auth: &auth(Arc::new(FixedToken)),
             db,
+            sleeper: &TokioSleeper,
         };
         delete_branch(&env, "t1").await
     }
@@ -476,6 +478,7 @@ mod tests {
             github: &github,
             auth: &auth,
             db: &db,
+            sleeper: &TokioSleeper,
         };
 
         delete_branch(&env, "t1").await.unwrap();
@@ -664,6 +667,7 @@ mod tests {
             github: &github,
             auth: &auth(Arc::new(FixedToken)),
             db: &db,
+            sleeper: &TokioSleeper,
         };
 
         let failure = delete_branch(&env, "t1").await.unwrap_err();
