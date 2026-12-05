@@ -282,8 +282,8 @@ describe('ConversationPane', () => {
     open([makeThread()]);
     render(<ConversationPane />);
 
-    expect(await screen.findByRole('heading', { name: "Couldn't load this conversation." })).toBeInTheDocument();
-    expect(screen.getByText("You're offline. GitThreads will load this conversation when you're back online.")).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: "This conversation isn't loaded yet." })).toBeInTheDocument();
+    expect(screen.getByText("It will load when you're back online.")).toBeInTheDocument();
   });
 
   it('should not refetch in a loop when GitHub reports offline but the sync status does not', async () => {
@@ -292,7 +292,7 @@ describe('ConversationPane', () => {
     open([makeThread()]);
     render(<ConversationPane />);
 
-    await screen.findByText(/You're offline/);
+    await screen.findByText(/back online/);
     await act(async () => undefined);
 
     expect(fetchConversation).toHaveBeenCalledOnce();

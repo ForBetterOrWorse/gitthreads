@@ -34,6 +34,12 @@ const TARGET_PHRASES: Record<ErrorSubject['target'], string> = {
   prChecks: 'PR checks',
 };
 
+const NOT_LOADED_TITLES: Record<ErrorSubject['target'], string> = {
+  conversation: "This conversation isn't loaded yet.",
+  pullRequest: "This pull request isn't loaded yet.",
+  prChecks: "PR checks aren't loaded yet.",
+};
+
 function itemNoun(itemType: SubjectType): string {
   switch (itemType) {
     case 'PullRequest':
@@ -90,7 +96,8 @@ export function describeGithubError(error: ConversationError, subject: ErrorSubj
       if (savedCopy) {
         return null;
       }
-      return { title: loadTitle, description: `You're offline. GitThreads will load ${phrase} when you're back online.`, variant: 'info', icon: AlertIcon, actions: [] };
+      // Nothing failed, and the connection banner already says the app is offline, so the title says what is missing.
+      return { title: NOT_LOADED_TITLES[subject.target], description: "It will load when you're back online.", variant: 'info', icon: AlertIcon, actions: [] };
     case 'rateLimited':
       return { title: loadTitle, description: rateLimitReason(error.resumeAt, context.autoRetryAt), variant: savedCopy ? 'warning' : 'critical', icon: AlertIcon, actions: context.autoRetryAt === null ? ['openOnGithub'] : [] };
     case 'other':

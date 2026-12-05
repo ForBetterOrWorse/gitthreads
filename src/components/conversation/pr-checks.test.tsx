@@ -113,9 +113,9 @@ describe('PrChecks', () => {
 
   describe('when the checks fail to load', () => {
     const resumeAt = '2026-06-01T12:30:00Z';
-    const cases: { name: string; error: ConversationError; action: 'Try again' | 'Open on GitHub' | null }[] = [
-      { name: 'offline', error: { kind: 'offline' }, action: null },
-      { name: 'other', error: { kind: 'other', message: 'GitHub rejected the token' }, action: 'Try again' },
+    const cases: { name: string; error: ConversationError; title: string; action: 'Try again' | 'Open on GitHub' | null }[] = [
+      { name: 'offline', error: { kind: 'offline' }, title: "PR checks aren't loaded yet.", action: null },
+      { name: 'other', error: { kind: 'other', message: 'GitHub rejected the token' }, title: TITLE, action: 'Try again' },
     ];
 
     beforeEach(() => {
@@ -124,7 +124,7 @@ describe('PrChecks', () => {
       setAnnouncer(null);
     });
 
-    it.each(cases)('should show the $name failure in the section with $action', async ({ error, action }) => {
+    it.each(cases)('should show the $name failure in the section with $action', async ({ error, title, action }) => {
       installTauriMocks({
         fetch_pr_checks: () => {
           throw error;
@@ -133,7 +133,7 @@ describe('PrChecks', () => {
       render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
 
       const section = await screen.findByRole('region', { name: 'PR checks' });
-      expect(await within(section).findByText(TITLE)).toBeVisible();
+      expect(await within(section).findByText(title)).toBeVisible();
       expect(within(section).queryAllByRole('button', { name: 'Try again' }).length > 0).toBe(action === 'Try again');
       expect(within(section).queryAllByRole('button', { name: 'Open on GitHub' }).length > 0).toBe(action === 'Try again');
     });
