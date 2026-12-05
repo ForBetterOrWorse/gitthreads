@@ -29,9 +29,10 @@ use reqwest::blocking::Client;
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::{Value, json};
 
+use gitthreads_lib::github::API_VERSION;
+
 const BASE: &str = "https://api.github.com";
 const API_HOST: &str = "api.github.com";
-const API_VERSION: &str = "2026-03-10";
 const ACCEPT_JSON: &str = "application/vnd.github+json";
 const ACCEPT_HTML: &str = "application/vnd.github.html+json";
 const PUBLIC_OWNER: &str = "cli";

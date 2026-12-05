@@ -20,7 +20,7 @@ use limits::RequestError;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_REDIRECTS: usize = 10;
-const API_VERSION: &str = "2026-03-10";
+pub const API_VERSION: &str = "2026-03-10";
 const USER_AGENT: &str = "GitThreads";
 pub(crate) const DEFAULT_ACCEPT: &str = "application/vnd.github+json";
 
