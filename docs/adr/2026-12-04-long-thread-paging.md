@@ -1,6 +1,7 @@
 ---
 date: 2026-12-04
 status: accepted
+amended-by: [2026-12-05-retry-limits.md]
 ---
 
 # ADR: Long thread paging

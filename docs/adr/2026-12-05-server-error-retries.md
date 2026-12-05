@@ -2,7 +2,7 @@
 date: 2026-12-05
 status: accepted
 amends: [2026-12-05-thread-error-states.md]
-amended-by: [2026-12-05-server-error-try-again.md]
+amended-by: [2026-12-05-retry-limits.md]
 ---
 
 # ADR: Server error retries

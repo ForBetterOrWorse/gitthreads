@@ -2,7 +2,7 @@
 date: 2026-12-05
 status: accepted
 amends: [2026-12-05-pr-checks.md]
-amended-by: [2026-12-05-server-error-retries.md]
+amended-by: [2026-12-05-server-error-retries.md, 2026-12-05-retry-limits.md]
 ---
 
 # ADR: Thread error states
