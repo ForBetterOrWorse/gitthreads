@@ -1,7 +1,7 @@
-import { MarkGithubIcon } from '@primer/octicons-react';
 import { Button } from '@primer/react';
 import { Blankslate } from '@primer/react/experimental';
 import { useId, type Ref } from 'react';
+import { OPENS_BROWSER_ICON } from '../external-button';
 import type { Message } from './message';
 import styles from './missing-content.module.css';
 
@@ -45,7 +45,7 @@ export function MissingContent({ title, description, icon: Icon, action, placeme
         {description && <Blankslate.Description id={descriptionId}>{description}</Blankslate.Description>}
         {/* Blankslate.PrimaryAction is always a primary button, and a way out of missing content is never the action a view exists for. */}
         {action && (
-          <Button size="small" leadingVisual={action.external ? MarkGithubIcon : undefined} onClick={action.onClick} className={styles.action}>
+          <Button size="small" trailingVisual={action.external ? OPENS_BROWSER_ICON : undefined} onClick={action.onClick} className={styles.action}>
             {action.label}
           </Button>
         )}

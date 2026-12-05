@@ -1,7 +1,7 @@
-import { MarkGithubIcon } from '@primer/octicons-react';
 import { Banner } from '@primer/react';
 import type { Ref } from 'react';
 import { BannerSlot } from '../app-shell/banner-slot';
+import { OPENS_BROWSER_ICON } from '../external-button';
 import type { Message } from './message';
 
 type MessageBannerProps = {
@@ -24,7 +24,7 @@ export function MessageBanner({ message, ref }: MessageBannerProps) {
           variant={message.variant}
           primaryAction={
             message.action && (
-              <Banner.PrimaryAction onClick={message.action.onClick} leadingVisual={message.action.external ? MarkGithubIcon : undefined}>
+              <Banner.PrimaryAction onClick={message.action.onClick} trailingVisual={message.action.external ? OPENS_BROWSER_ICON : undefined}>
                 {message.action.label}
               </Banner.PrimaryAction>
             )

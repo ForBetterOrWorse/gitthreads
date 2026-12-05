@@ -1,4 +1,4 @@
-import { AlertIcon, GitMergeIcon, MarkGithubIcon } from '@primer/octicons-react';
+import { AlertIcon, GitMergeIcon } from '@primer/octicons-react';
 import { BranchName, Button, Tooltip } from '@primer/react';
 import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
@@ -6,6 +6,7 @@ import type { DeleteBranchError } from '../../ipc/bindings/DeleteBranchError';
 import { deleteBranch, isDeleteBranchError, openLink } from '../../ipc/commands';
 import { useInboxStore } from '../../store/inbox-store';
 import { useSyncStore } from '../../store/sync-store';
+import { ExternalButton } from '../external-button';
 import { describeDeleteBranchFailure, type DeleteBranchEntry } from '../feedback/github-errors';
 import { showOpenFailure } from './open-on-github';
 import { PanelPrompt } from './panel-prompt';
@@ -130,9 +131,7 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
         descriptionId={reasonId}
         actions={
           <>
-            <Button leadingVisual={MarkGithubIcon} onClick={() => viewPullRequest(error.pullRequestUrl)}>
-              View pull request on GitHub
-            </Button>
+            <ExternalButton onClick={() => viewPullRequest(error.pullRequestUrl)}>View pull request on GitHub</ExternalButton>
             {/* Until a retry can work, the button stays in place but disabled, and the description beside it says when it will work. */}
             {canDeleteAgain && (
               <Button aria-disabled={retryBlocked} aria-describedby={retryBlocked ? reasonId : undefined} onClick={remove}>

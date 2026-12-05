@@ -1,5 +1,5 @@
-import { AlertIcon, CheckCircleFillIcon, MarkGithubIcon, SkipIcon, SquareFillIcon, StopIcon, WorkflowIcon, XCircleFillIcon } from '@primer/octicons-react';
-import { BranchName, Button, Heading, RelativeTime, Stack } from '@primer/react';
+import { AlertIcon, CheckCircleFillIcon, SkipIcon, SquareFillIcon, StopIcon, WorkflowIcon, XCircleFillIcon } from '@primer/octicons-react';
+import { BranchName, Heading, RelativeTime, Stack } from '@primer/react';
 import type { Icon } from '@primer/octicons-react';
 import { useId } from 'react';
 import type { CiConclusion } from '../../ipc/bindings/CiConclusion';
@@ -7,6 +7,7 @@ import type { CiJob } from '../../ipc/bindings/CiJob';
 import type { CiRun } from '../../ipc/bindings/CiRun';
 import type { CiRunDetails } from '../../ipc/bindings/CiRunDetails';
 import type { CiRunOutcome } from '../../ipc/bindings/CiRunOutcome';
+import { ExternalButton } from '../external-button';
 import { MissingContent } from '../feedback/missing-content';
 import { CheckItem } from './check-item';
 import type { Tone } from './check-item';
@@ -132,9 +133,9 @@ function FoundRun({ ciRun, details }: { ciRun: CiRun; details: CiRunDetails }) {
             )}
           </span>
         </Stack>
-        <Button variant="primary" size="small" leadingVisual={MarkGithubIcon} onClick={() => openExternal(details.htmlUrl)}>
+        <ExternalButton size="small" onClick={() => openExternal(details.htmlUrl)}>
           Open on GitHub
-        </Button>
+        </ExternalButton>
       </Stack>
       {/* A run that failed at startup never started a job. */}
       {details.totalJobs > 0 && (
