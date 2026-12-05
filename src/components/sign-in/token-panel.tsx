@@ -1,5 +1,5 @@
 import { EyeClosedIcon, EyeIcon, TriangleRightIcon } from '@primer/octicons-react';
-import { Banner, Button, Details, FormControl, Stack, TextInput, VisuallyHidden } from '@primer/react';
+import { Button, Details, FormControl, Stack, TextInput, VisuallyHidden } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { SignInError } from '../../ipc/bindings/SignInError';
@@ -96,6 +96,20 @@ function errorContent(error: SignInError): ReactNode {
   }
 }
 
+function Disclosure({ summary, children }: { summary: string; children: ReactNode }) {
+  return (
+    <Details className={styles.disclosure}>
+      <Details.Summary className={styles.summary}>
+        <TriangleRightIcon className={styles.caret} />
+        {summary}
+      </Details.Summary>
+      <Stack padding="spacious" gap="condensed" className={styles.well}>
+        {children}
+      </Stack>
+    </Details>
+  );
+}
+
 export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', successText, mockTokens, offerSignOut = false }: TokenPanelProps) {
   const [token, setToken] = useState('');
   // A new object per success, so a second replacement is announced again.
@@ -103,6 +117,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
   const [revealed, setRevealed] = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
   const stepsId = useId();
+  const scopeStepsId = useId();
   const moreStepsId = useId();
   const errorId = useId();
   const mockHintId = useId();
@@ -142,21 +157,10 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
     openLink(NEW_TOKEN_URL).catch(() => setOpenFailed(true));
   }
 
-  const describedBy = [stepsId, moreStepsId, mockTokens ? mockHintId : null, tokenError ? errorId : null].filter(Boolean).join(' ');
+  const describedBy = [stepsId, scopeStepsId, moreStepsId, mockTokens ? mockHintId : null, tokenError ? errorId : null].filter(Boolean).join(' ');
 
   return (
     <Stack as="form" gap="normal" onSubmit={handleSubmit} noValidate>
-      <Banner title="Why a personal access token?" variant="info">
-        <Banner.Description>
-          <Stack gap="condensed">
-            <p className={styles.paragraph}>As of November 2026, GitHub&apos;s notifications API accepts only classic personal access tokens, so fine-grained and GitHub App tokens don&apos;t work.</p>
-            <p className={styles.paragraph}>
-              After you paste your token here, GitThreads stores it in your operating system&apos;s credential storage. Only the part of the app that talks to GitHub can read it, and it sends the token only to GitHub. The app&apos;s UI never reads,
-              receives, or shows the token again.
-            </p>
-          </Stack>
-        </Banner.Description>
-      </Banner>
       <Stack gap="normal">
         <ol id={stepsId} className={styles.steps}>
           <li>
@@ -170,6 +174,15 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
             )}
             .<BannerSlot className={styles.fallback}>{openFailed ? <OpenLinkFallback address={NEW_TOKEN_URL} /> : null}</BannerSlot>
           </li>
+        </ol>
+        <Disclosure summary="Why a personal access token?">
+          <p className={styles.paragraph}>GitHub&apos;s notifications API accepts only classic personal access tokens, so fine-grained and GitHub App tokens don&apos;t work.</p>
+          <p className={styles.paragraph}>
+            After you paste your token here, GitThreads stores it in your operating system&apos;s credential storage. Only the part of the app that talks to GitHub can read it, and it sends the token only to GitHub. The app&apos;s UI never reads,
+            receives, or shows the token again.
+          </p>
+        </Disclosure>
+        <ol id={scopeStepsId} className={styles.steps} start={2}>
           <li>
             Keep only these three scopes selected:
             <ul className={styles.scopes}>
@@ -185,15 +198,9 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
             </ul>
           </li>
         </ol>
-        <Details className={styles.disclosure}>
-          <Details.Summary className={styles.summary}>
-            <TriangleRightIcon className={styles.caret} />
-            Illustration of the required scopes
-          </Details.Summary>
-          <Stack padding="spacious" gap="none" className={styles.well}>
-            <ScopeIllustration />
-          </Stack>
-        </Details>
+        <Disclosure summary="Illustration of the required scopes">
+          <ScopeIllustration />
+        </Disclosure>
         <ol id={moreStepsId} className={styles.steps} start={3}>
           <li>Choose an expiration.</li>
           <li>{SSO_NOTE}</li>
