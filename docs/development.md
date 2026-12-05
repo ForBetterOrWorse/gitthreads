@@ -40,20 +40,20 @@ Install dependencies with `pnpm install`.
 
 Run from the repository root.
 
-| Script                         | Purpose                                                                                                                                       |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm dev`                     | Run the app in a Tauri window                                                                                                                 |
-| `pnpm dev:web`                 | Run the UI in a browser (no Rust core)                                                                                                        |
-| `pnpm build`                   | macOS only. Build the release `.app` (`tauri build --bundles app`; no DMG, because the DMG bundler drives Finder and needs Automation access) |
-| `pnpm build:debug`             | macOS only. Build a debug `.app`                                                                                                              |
-| `pnpm build:web`               | Type-check and build the UI only                                                                                                              |
-| `pnpm clean`                   | Delete the Rust build output in `src-tauri/target/` ([Free disk space](#free-disk-space))                                                     |
-| `pnpm gen:types`               | Regenerate `src/ipc/bindings/*.ts`                                                                                                            |
-| `pnpm test`                    | Run the UI tests                                                                                                                              |
-| `pnpm test:rust`               | Run the Rust tests                                                                                                                            |
-| `pnpm lint`                    | Lint with ESLint                                                                                                                              |
-| `pnpm typecheck`               | Type-check the UI and `mock-server`                                                                                                           |
-| `pnpm check:graphql-changelog` | Report GraphQL schema changes to watched types ([GraphQL changelog watch](#graphql-changelog-watch))                                          |
+| Script             | Purpose                                                                                                                                       |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm dev`         | Run the app in a Tauri window                                                                                                                 |
+| `pnpm dev:web`     | Run the UI in a browser (no Rust core)                                                                                                        |
+| `pnpm build`       | macOS only. Build the release `.app` (`tauri build --bundles app`; no DMG, because the DMG bundler drives Finder and needs Automation access) |
+| `pnpm build:debug` | macOS only. Build a debug `.app`                                                                                                              |
+| `pnpm build:web`   | Type-check and build the UI only                                                                                                              |
+| `pnpm clean`       | Delete the Rust build output in `src-tauri/target/` ([Free disk space](#free-disk-space))                                                     |
+| `pnpm gen:types`   | Regenerate `src/ipc/bindings/*.ts`                                                                                                            |
+| `pnpm test`        | Run the UI tests                                                                                                                              |
+| `pnpm test:rust`   | Run the Rust tests                                                                                                                            |
+| `pnpm lint`        | Lint with ESLint                                                                                                                              |
+| `pnpm typecheck`   | Type-check the UI and `mock-server`                                                                                                           |
+| `pnpm check:api`   | Report changes in GitHub's REST and GraphQL APIs that touch the app ([API change watch](#api-change-watch))                                   |
 
 ## Free disk space
 
@@ -95,36 +95,9 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 
 Releases are covered in `docs/releasing.md`.
 
-### GraphQL changelog watch
+### API change watch
 
-GitHub changes its GraphQL schema in place and lists every change in a dated changelog. Its docs count an added enum value as a "dangerous" change, one that does not break existing queries, and announce a breaking change at least three months ahead, effective on the first day of a quarter (checked 2026-12-03). The conversation queries list their timeline types in an explicit `itemTypes` list, so a type GitHub adds later is never requested, and a new member of a union the parser reads has no fragment and its row is dropped. The watch catches both.
-
-`.github/workflows/graphql-changelog.yml` runs at 06:00 UTC on the 1st of each month, and on demand from the Actions tab (`workflow_dispatch`). It runs `node scripts/check-graphql-changelog.mjs` with no install, and it fails when the changelog touches a watched type. The failed-run notice is the alert. Run the same check locally with `pnpm check:graphql-changelog`.
-
-The script fetches `https://raw.githubusercontent.com/github/docs/main/src/graphql/data/fpt/changelog.json` and reads `.github/graphql-changelog.json`:
-
-| Field            | Holds                                                                                                                                                                                                                     |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `checkedThrough` | The date of the newest changelog entry already handled. Only entries after it are read.                                                                                                                                   |
-| `schemaNames`    | The two timeline item type enums, the two timeline unions, and the unions the parser reads (`ReferencedSubject`, `IssueOrPullRequest`, `Closer`). Matched in schema changes and upcoming changes.                         |
-| `upcomingNames`  | Every object and interface type that `PullRequestConversation.graphql` and `IssueConversation.graphql` select fields on. Matched in upcoming changes only, so a planned removal of a field the app reads is caught early. |
-
-`upcomingNames` is matched in upcoming changes only because GitHub adds fields to types such as `PullRequest` and `Issue` often (14 added fields in five 2026 entries, checked 2026-12-03), and an added field never affects the app. When a conversation query starts selecting fields on a new type, add the type to `upcomingNames`.
-
-A name matches only inside `<code>` markup, never in prose. The JSON writes some changes as `<code>Type</code>`, upcoming changes as `<code>Type.field</code>`, and some enum and union changes in a malformed shape with the type name after the closing tag (`Enum value 'ARCHIVED_EVENT<code>was added to enum</code>PullRequestTimelineItemsItemType'`). The JSON mixes the well-formed and malformed shapes, sometimes within one entry (checked 2026-12-03). The script matches all three, and `scripts/check-graphql-changelog.test.ts` covers each shape.
-
-GitHub disables scheduled workflows in a public repository after 60 days with no repository activity (checked 2026-12-03). If the monthly run stops appearing in the Actions tab, enable the workflow again there.
-
-| Result         | Output                                                                                    | Exit |
-| -------------- | ----------------------------------------------------------------------------------------- | ---- |
-| No change      | One line: `GraphQL schema: no changes to watched types since <date>, newest entry <date>` | 0    |
-| A change       | Each matching change with its date, then the newest entry's date                          | 1    |
-| Fetch or shape | An error naming the failed fetch, or the field that does not match the expected shape     | 1    |
-
-To handle a failure:
-
-1. **A change.** Run the audit steps in `docs/api-notes.md` ("Timeline types: shown and excluded") for each named type. Add the type to the queries or record it as excluded. For an upcoming removal of a field the app reads, change the query before the date the change takes effect. In the same commit, set `checkedThrough` to the newest entry's date from the output. The monthly run keeps failing until that commit lands.
-2. **A fetch or shape error.** GitHub may have moved or reshaped the changelog file in the `github/docs` repository. Find its new path or shape, then update `CHANGELOG_URL` or the shape check in the script.
+A monthly workflow watches GitHub's REST and GraphQL descriptions for changes that touch the app. `pnpm check:api` runs the same check locally. How it works and how to handle its pull request: `docs/api-notes.md`, "API change watch".
 
 ## Local data
 

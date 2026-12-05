@@ -887,7 +887,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/graphql"))
             .and(header("authorization", "Bearer ghp_mock"))
-            .and(header("x-github-api-version", "2026-03-10"))
+            .and(header("x-github-api-version", crate::github::API_VERSION))
             .and(header("user-agent", "GitThreads"))
             .and(body_partial_json(json!({
                 "operationName": "Viewer",

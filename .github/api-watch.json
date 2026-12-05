@@ -1,0 +1,823 @@
+{
+  "graphql": {
+    "checkedThrough": "2026-11-25",
+    "schemaNames": [
+      "PullRequestTimelineItemsItemType",
+      "IssueTimelineItemsItemType",
+      "PullRequestTimelineItems",
+      "IssueTimelineItems",
+      "ReferencedSubject",
+      "IssueOrPullRequest",
+      "Closer"
+    ],
+    "upcomingNames": [
+      "Actor",
+      "AddedToMergeQueueEvent",
+      "AddedToProjectV2Event",
+      "AddedToStackEvent",
+      "AssignedEvent",
+      "AutoMergeDisabledEvent",
+      "AutoMergeEnabledEvent",
+      "AutoRebaseEnabledEvent",
+      "AutoSquashEnabledEvent",
+      "AutomaticBaseChangeFailedEvent",
+      "AutomaticBaseChangeSucceededEvent",
+      "BaseRefChangedEvent",
+      "BaseRefDeletedEvent",
+      "BaseRefForcePushedEvent",
+      "BlockedByAddedEvent",
+      "BlockedByRemovedEvent",
+      "BlockingAddedEvent",
+      "BlockingRemovedEvent",
+      "Bot",
+      "ClosedEvent",
+      "CommentDeletedEvent",
+      "Commit",
+      "ConnectedEvent",
+      "ConvertToDraftEvent",
+      "ConvertedFromDraftEvent",
+      "ConvertedToDiscussionEvent",
+      "CrossReferencedEvent",
+      "DemilestonedEvent",
+      "DeployedEvent",
+      "Deployment",
+      "DeploymentEnvironmentChangedEvent",
+      "DeploymentStatus",
+      "DisconnectedEvent",
+      "Discussion",
+      "GitActor",
+      "GitObject",
+      "HeadRefDeletedEvent",
+      "HeadRefForcePushedEvent",
+      "HeadRefRestoredEvent",
+      "Issue",
+      "IssueComment",
+      "IssueCommentPinnedEvent",
+      "IssueCommentUnpinnedEvent",
+      "IssueFieldAddedEvent",
+      "IssueFieldChangedEvent",
+      "IssueFieldDate",
+      "IssueFieldMultiSelect",
+      "IssueFieldNumber",
+      "IssueFieldRemovedEvent",
+      "IssueFieldSingleSelect",
+      "IssueFieldText",
+      "IssueFieldTimelineOption",
+      "IssueTimelineItemsConnection",
+      "IssueType",
+      "IssueTypeAddedEvent",
+      "IssueTypeChangedEvent",
+      "IssueTypeRemovedEvent",
+      "Label",
+      "LabeledEvent",
+      "LockedEvent",
+      "Mannequin",
+      "MarkedAsDuplicateEvent",
+      "MergedEvent",
+      "MilestonedEvent",
+      "Organization",
+      "PageInfo",
+      "ParentIssueAddedEvent",
+      "ParentIssueRemovedEvent",
+      "PinnedEvent",
+      "ProjectV2",
+      "ProjectV2ItemStatusChangedEvent",
+      "PullRequest",
+      "PullRequestCommit",
+      "PullRequestReview",
+      "PullRequestReviewComment",
+      "PullRequestReviewCommentConnection",
+      "PullRequestTimelineItemsConnection",
+      "Query",
+      "RateLimit",
+      "ReadyForReviewEvent",
+      "Ref",
+      "ReferencedEvent",
+      "RemovedFromMergeQueueEvent",
+      "RemovedFromProjectV2Event",
+      "RemovedFromStackEvent",
+      "RenamedTitleEvent",
+      "ReopenedEvent",
+      "Repository",
+      "ReviewDismissedEvent",
+      "ReviewRequestRemovedEvent",
+      "ReviewRequestedEvent",
+      "SubIssueAddedEvent",
+      "SubIssueRemovedEvent",
+      "Team",
+      "TeamConnection",
+      "TransferredEvent",
+      "UnassignedEvent",
+      "UnlabeledEvent",
+      "UnlockedEvent",
+      "UnmarkedAsDuplicateEvent",
+      "UnpinnedEvent",
+      "User",
+      "UserBlockedEvent"
+    ]
+  },
+  "rest": {
+    "operations": [
+      {
+        "verb": "get",
+        "path": "/user",
+        "category": "users",
+        "parameters": [],
+        "fields": [
+          "id",
+          "login",
+          "avatar_url"
+        ]
+      },
+      {
+        "verb": "get",
+        "path": "/user/teams",
+        "category": "teams",
+        "parameters": [
+          "per_page"
+        ],
+        "fields": [
+          "slug",
+          "organization.login"
+        ]
+      },
+      {
+        "verb": "get",
+        "path": "/notifications",
+        "category": "activity",
+        "parameters": [
+          "all",
+          "is_done",
+          "per_page"
+        ],
+        "fields": [
+          "id",
+          "unread",
+          "reason",
+          "updated_at",
+          "last_read_at",
+          "subject.title",
+          "subject.url",
+          "subject.latest_comment_url",
+          "subject.type",
+          "repository.name",
+          "repository.full_name",
+          "repository.private",
+          "repository.html_url",
+          "repository.owner.login",
+          "repository.owner.avatar_url",
+          "repository.owner.type"
+        ]
+      },
+      {
+        "verb": "patch",
+        "path": "/notifications/threads/{thread_id}",
+        "category": "activity",
+        "parameters": [
+          "thread_id"
+        ],
+        "fields": []
+      },
+      {
+        "verb": "delete",
+        "path": "/notifications/threads/{thread_id}",
+        "category": "activity",
+        "parameters": [
+          "thread_id"
+        ],
+        "fields": []
+      },
+      {
+        "verb": "put",
+        "path": "/notifications/threads/{thread_id}/subscription",
+        "category": "activity",
+        "parameters": [
+          "thread_id"
+        ],
+        "fields": [
+          "ignored"
+        ]
+      },
+      {
+        "verb": "get",
+        "path": "/repos/{owner}/{repo}/releases/{release_id}",
+        "category": "releases",
+        "parameters": [
+          "owner",
+          "repo",
+          "release_id"
+        ],
+        "fields": [
+          "name",
+          "tag_name",
+          "html_url",
+          "body_html",
+          "author.login",
+          "author.avatar_url",
+          "published_at",
+          "created_at"
+        ]
+      },
+      {
+        "verb": "get",
+        "path": "/repos/{owner}/{repo}/actions/runs",
+        "category": "actions",
+        "parameters": [
+          "owner",
+          "repo",
+          "branch",
+          "status",
+          "per_page"
+        ],
+        "fields": [
+          "workflow_runs.id",
+          "workflow_runs.name",
+          "workflow_runs.head_branch",
+          "workflow_runs.conclusion",
+          "workflow_runs.updated_at",
+          "workflow_runs.run_attempt",
+          "workflow_runs.triggering_actor.login",
+          "workflow_runs.run_number",
+          "workflow_runs.html_url",
+          "workflow_runs.head_sha",
+          "workflow_runs.head_commit.message",
+          "workflow_runs.run_started_at",
+          "workflow_runs.pull_requests.number",
+          "workflow_runs.pull_requests.head.ref",
+          "workflow_runs.pull_requests.base.repo.url",
+          "workflow_runs.head_repository.full_name",
+          "workflow_runs.head_repository.owner.login"
+        ]
+      },
+      {
+        "verb": "get",
+        "path": "/repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs",
+        "category": "actions",
+        "parameters": [
+          "owner",
+          "repo",
+          "run_id",
+          "attempt_number",
+          "per_page"
+        ],
+        "fields": [
+          "total_count",
+          "jobs.name",
+          "jobs.conclusion",
+          "jobs.started_at",
+          "jobs.completed_at",
+          "jobs.html_url",
+          "jobs.steps.name",
+          "jobs.steps.conclusion"
+        ]
+      },
+      {
+        "verb": "get",
+        "path": "/repos/{owner}/{repo}/pulls",
+        "category": "pulls",
+        "parameters": [
+          "owner",
+          "repo",
+          "head",
+          "state"
+        ],
+        "fields": [
+          "number"
+        ]
+      }
+    ],
+    "snapshot": {
+      "get /user": {
+        "exists": true,
+        "parameters": {},
+        "statusCodes": [
+          "200",
+          "304",
+          "401",
+          "403"
+        ],
+        "progAccess": {
+          "userToServerRest": true,
+          "serverToServer": false,
+          "fineGrainedPat": true,
+          "permissions": []
+        },
+        "fields": {
+          "id": [
+            "integer"
+          ],
+          "login": [
+            "string"
+          ],
+          "avatar_url": [
+            "string"
+          ]
+        }
+      },
+      "get /user/teams": {
+        "exists": true,
+        "parameters": {
+          "per_page": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "integer"
+            ]
+          }
+        },
+        "statusCodes": [
+          "200",
+          "304",
+          "403",
+          "404"
+        ],
+        "progAccess": {
+          "userToServerRest": true,
+          "serverToServer": false,
+          "fineGrainedPat": true,
+          "permissions": []
+        },
+        "fields": {
+          "slug": [
+            "string"
+          ],
+          "organization.login": [
+            "string"
+          ]
+        }
+      },
+      "get /notifications": {
+        "exists": true,
+        "parameters": {
+          "all": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "boolean"
+            ]
+          },
+          "is_done": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "boolean"
+            ]
+          },
+          "per_page": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "integer"
+            ]
+          }
+        },
+        "statusCodes": [
+          "200",
+          "304",
+          "401",
+          "403",
+          "422"
+        ],
+        "progAccess": {
+          "userToServerRest": false,
+          "serverToServer": false,
+          "fineGrainedPat": false,
+          "permissions": []
+        },
+        "fields": {
+          "id": [
+            "string"
+          ],
+          "unread": [
+            "boolean"
+          ],
+          "reason": [
+            "string"
+          ],
+          "updated_at": [
+            "string"
+          ],
+          "last_read_at": [
+            "null",
+            "string"
+          ],
+          "subject.title": [
+            "string"
+          ],
+          "subject.url": [
+            "string"
+          ],
+          "subject.latest_comment_url": [
+            "string"
+          ],
+          "subject.type": [
+            "string"
+          ],
+          "repository.name": [
+            "string"
+          ],
+          "repository.full_name": [
+            "string"
+          ],
+          "repository.private": [
+            "boolean"
+          ],
+          "repository.html_url": [
+            "string"
+          ],
+          "repository.owner.login": [
+            "string"
+          ],
+          "repository.owner.avatar_url": [
+            "string"
+          ],
+          "repository.owner.type": [
+            "string"
+          ]
+        }
+      },
+      "patch /notifications/threads/{thread_id}": {
+        "exists": true,
+        "parameters": {
+          "thread_id": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "integer"
+            ]
+          }
+        },
+        "statusCodes": [
+          "205",
+          "304",
+          "403"
+        ],
+        "progAccess": {
+          "userToServerRest": false,
+          "serverToServer": false,
+          "fineGrainedPat": false,
+          "permissions": []
+        },
+        "fields": {}
+      },
+      "delete /notifications/threads/{thread_id}": {
+        "exists": true,
+        "parameters": {
+          "thread_id": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "integer"
+            ]
+          }
+        },
+        "statusCodes": [
+          "204"
+        ],
+        "progAccess": {
+          "userToServerRest": false,
+          "serverToServer": false,
+          "fineGrainedPat": false,
+          "permissions": []
+        },
+        "fields": {}
+      },
+      "put /notifications/threads/{thread_id}/subscription": {
+        "exists": true,
+        "parameters": {
+          "thread_id": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "integer"
+            ]
+          }
+        },
+        "statusCodes": [
+          "200",
+          "304",
+          "401",
+          "403"
+        ],
+        "progAccess": {
+          "userToServerRest": false,
+          "serverToServer": false,
+          "fineGrainedPat": false,
+          "permissions": []
+        },
+        "fields": {
+          "ignored": [
+            "boolean"
+          ]
+        }
+      },
+      "get /repos/{owner}/{repo}/releases/{release_id}": {
+        "exists": true,
+        "parameters": {
+          "owner": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "repo": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "release_id": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "integer"
+            ]
+          }
+        },
+        "statusCodes": [
+          "200",
+          "401"
+        ],
+        "progAccess": {
+          "userToServerRest": true,
+          "serverToServer": true,
+          "fineGrainedPat": true,
+          "permissions": [
+            "\"Contents\" repository permissions: read"
+          ]
+        },
+        "fields": {
+          "name": [
+            "null",
+            "string"
+          ],
+          "tag_name": [
+            "string"
+          ],
+          "html_url": [
+            "string"
+          ],
+          "body_html": [
+            "string"
+          ],
+          "author.login": [
+            "string"
+          ],
+          "author.avatar_url": [
+            "string"
+          ],
+          "published_at": [
+            "null",
+            "string"
+          ],
+          "created_at": [
+            "string"
+          ]
+        }
+      },
+      "get /repos/{owner}/{repo}/actions/runs": {
+        "exists": true,
+        "parameters": {
+          "owner": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "repo": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "branch": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "string"
+            ]
+          },
+          "status": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "string"
+            ]
+          },
+          "per_page": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "integer"
+            ]
+          }
+        },
+        "statusCodes": [
+          "200",
+          "304"
+        ],
+        "progAccess": {
+          "userToServerRest": true,
+          "serverToServer": true,
+          "fineGrainedPat": true,
+          "permissions": [
+            "\"Actions\" repository permissions: read"
+          ]
+        },
+        "fields": {
+          "workflow_runs.id": [
+            "integer"
+          ],
+          "workflow_runs.name": [
+            "null",
+            "string"
+          ],
+          "workflow_runs.head_branch": [
+            "null",
+            "string"
+          ],
+          "workflow_runs.conclusion": [
+            "null",
+            "string"
+          ],
+          "workflow_runs.updated_at": [
+            "string"
+          ],
+          "workflow_runs.run_attempt": [
+            "integer"
+          ],
+          "workflow_runs.triggering_actor.login": [
+            "string"
+          ],
+          "workflow_runs.run_number": [
+            "integer"
+          ],
+          "workflow_runs.html_url": [
+            "string"
+          ],
+          "workflow_runs.head_sha": [
+            "string"
+          ],
+          "workflow_runs.head_commit.message": [
+            "string"
+          ],
+          "workflow_runs.run_started_at": [
+            "string"
+          ],
+          "workflow_runs.pull_requests.number": [
+            "integer"
+          ],
+          "workflow_runs.pull_requests.head.ref": [
+            "string"
+          ],
+          "workflow_runs.pull_requests.base.repo.url": [
+            "string"
+          ],
+          "workflow_runs.head_repository.full_name": [
+            "string"
+          ],
+          "workflow_runs.head_repository.owner.login": [
+            "string"
+          ]
+        }
+      },
+      "get /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs": {
+        "exists": true,
+        "parameters": {
+          "owner": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "repo": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "run_id": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "integer"
+            ]
+          },
+          "attempt_number": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "integer"
+            ]
+          },
+          "per_page": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "integer"
+            ]
+          }
+        },
+        "statusCodes": [
+          "200",
+          "404"
+        ],
+        "progAccess": {
+          "userToServerRest": true,
+          "serverToServer": true,
+          "fineGrainedPat": true,
+          "permissions": [
+            "\"Actions\" repository permissions: read"
+          ]
+        },
+        "fields": {
+          "total_count": [
+            "integer"
+          ],
+          "jobs.name": [
+            "string"
+          ],
+          "jobs.conclusion": [
+            "null",
+            "string"
+          ],
+          "jobs.started_at": [
+            "string"
+          ],
+          "jobs.completed_at": [
+            "null",
+            "string"
+          ],
+          "jobs.html_url": [
+            "null",
+            "string"
+          ],
+          "jobs.steps.name": [
+            "string"
+          ],
+          "jobs.steps.conclusion": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "get /repos/{owner}/{repo}/pulls": {
+        "exists": true,
+        "parameters": {
+          "owner": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "repo": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          },
+          "head": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "string"
+            ]
+          },
+          "state": {
+            "in": "query",
+            "required": false,
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "statusCodes": [
+          "200",
+          "304",
+          "422"
+        ],
+        "progAccess": {
+          "userToServerRest": true,
+          "serverToServer": true,
+          "fineGrainedPat": true,
+          "permissions": [
+            "\"Pull requests\" repository permissions: read"
+          ]
+        },
+        "fields": {
+          "number": [
+            "integer"
+          ]
+        }
+      }
+    }
+  }
+}

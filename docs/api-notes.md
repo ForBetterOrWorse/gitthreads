@@ -189,7 +189,7 @@ Probed on a public repository. Each query cost `1` point (`rateLimit { cost }`).
 
 ### Timeline types: shown and excluded
 
-The conversation queries pass an explicit `itemTypes` list, so GitHub returns only the listed types. A type GitHub adds later is never requested, and a new member of a union the parser reads (`ReferencedSubject`, `IssueOrPullRequest`, `Closer`) has no fragment, so its row is dropped. A maintainer repeats the audit below when the GraphQL changelog check reports a change ([GraphQL changelog watch](development.md#graphql-changelog-watch)).
+The conversation queries pass an explicit `itemTypes` list, so GitHub returns only the listed types. A type GitHub adds later is never requested, and a new member of a union the parser reads (`ReferencedSubject`, `IssueOrPullRequest`, `Closer`) has no fragment, so its row is dropped. A maintainer repeats the audit below when the [API change watch](#api-change-watch) reports a GraphQL change.
 
 The rule for every type: a type gets a row if GitHub's page draws it as its own row. A type is excluded if GitHub's page does not draw it, or if what it shows is already in the pane.
 
@@ -382,6 +382,91 @@ This section follows GitHub's public GraphQL schema ([`schema.docs.graphql`](htt
   - `#discussioncomment-<digits>`: discussion comments and replies.
 
   The app drops any other fragment. It stores only the fragment and appends it to the page it builds from stored fields, so the host and path never come from `url`. GitHub ignores a fragment it does not recognize.
+
+## API change watch
+
+The app's tests run against the mock server, which does not model GitHub's API versions or schema, so a change on GitHub's side leaves CI green. A monthly workflow, "GitHub API watch", fills that gap for both APIs. It reads only public files from the `github/docs` repository and never calls `api.github.com`, so it needs no token. When either API changed in a way that touches the app, it opens one pull request titled "GitHub API watch: changes to review". The report on both APIs is the pull request body. Merging the pull request advances the recorded markers. The decision is in `docs/adr/2026-12-06-api-change-watch.md`.
+
+### Sources
+
+All files are under `https://raw.githubusercontent.com/github/docs/main/`.
+
+| API     | File                                          | Use                                                                                       |
+| ------- | --------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| GraphQL | `src/graphql/data/fpt/changelog.json`         | The dated list of schema changes and upcoming changes.                                    |
+| REST    | `src/rest/lib/config.json`                    | `api-versions.fpt`: the versions GitHub supports.                                         |
+| REST    | `src/rest/data/fpt-<version>/<category>.json` | The endpoint descriptions of one version. Each category maps subcategories to operations. |
+
+An operation in a description has `verb`, `requestPath`, `parameters` (`name`, `in`, `required`, `schema`), `statusCodes`, `progAccess`, and `codeExamples[].response.schema`. The check ignores the HTML descriptions. GitHub's REST breaking-change notes (`https://docs.github.com/en/rest/about-the-rest-api/breaking-changes`) are prose, so the script does not read them. A maintainer reads them during a review.
+
+### What each check covers
+
+- **GraphQL.** Changelog entries dated after `graphql.checkedThrough` that name a watched type. A change moves `checkedThrough` to the newest entry's date.
+- **REST.** A version in `config.json` newer than `API_VERSION` (`src-tauri/src/github/mod.rs`), and every difference between the recorded snapshot and the newest version's descriptions: an operation removed, a listed parameter removed, moved, retyped, or given a different `required` flag, changed status codes, changed `progAccess`, and a response field removed or retyped. A change writes the new snapshot. For a newer version it also rewrites the `API_VERSION` line. The report lists a newer version as "New version X. The app sends Y.", then each difference.
+
+The REST check reads the descriptions of the newest version. When there is no newer version, that is the version the app sends. REST descriptions carry no dates, so the REST markers are the `API_VERSION` constant and the snapshot instead of a date.
+
+### The watch file
+
+`.github/api-watch.json` has a `graphql` object and a `rest` object. The script writes it as plain two-space JSON, and `.prettierignore` lists it so a reformat does not fight the next run.
+
+| Field                    | Holds                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `graphql.checkedThrough` | The date of the newest changelog entry already handled. Only entries after it are read.                                                                                                                                                                                                                                                                                                                                     |
+| `graphql.schemaNames`    | The two timeline item type enums, the two timeline unions, and the unions the parser reads (`ReferencedSubject`, `IssueOrPullRequest`, `Closer`). Matched in schema changes and upcoming changes.                                                                                                                                                                                                                           |
+| `graphql.upcomingNames`  | Every object and interface type that `PullRequestConversation.graphql` and `IssueConversation.graphql` select fields on. Matched in upcoming changes only.                                                                                                                                                                                                                                                                  |
+| `rest.operations`        | The hand-kept list of every REST call the app makes. Each entry has `verb`, `path`, `category` (the description file that holds it), `parameters` (the query parameters the app sends), and `fields` (the response fields its parser reads). A field path is dotted, and an array is transparent: `workflow_runs.pull_requests.head.ref` reaches into the runs, then their pull requests. Body parameters are not recorded. |
+| `rest.snapshot`          | What the script recorded last time for each operation: whether it exists, each listed parameter's location, `required` flag, and type, the status codes, `progAccess`, and each listed field's type. An operation that has no `progAccess` in GitHub's data is recorded with every value false.                                                                                                                             |
+
+When the app adds a REST call or starts reading a new response field, add it to `rest.operations`. Run `pnpm check:api`, which reports it as "not in the snapshot yet". Then run `node scripts/api-watch.mjs --write` to record it. `--write` also advances any other marker that has a pending change, so run it after you have handled those changes.
+
+#### GraphQL matching
+
+GitHub changes its GraphQL schema in place and lists every change in the changelog. Its docs count an added enum value as a "dangerous" change, one that does not break existing queries, and announce a breaking change at least three months ahead, effective on the first day of a quarter (checked 2026-12-03). The conversation queries list their timeline types in an explicit `itemTypes` list, so a type GitHub adds later is never requested, and a new member of a union the parser reads has no fragment and its row is dropped. The watch catches both.
+
+`upcomingNames` is matched in upcoming changes only because GitHub adds fields to types such as `PullRequest` and `Issue` often (14 added fields in five 2026 entries, checked 2026-12-03), and an added field never affects the app. A planned removal of a field the app reads is caught early this way. When a conversation query starts selecting fields on a new type, add the type to `upcomingNames`.
+
+A name matches only inside `<code>` markup, never in prose. The JSON writes some changes as `<code>Type</code>`, upcoming changes as `<code>Type.field</code>`, and some enum and union changes in a malformed shape with the type name after the closing tag (`Enum value 'ARCHIVED_EVENT<code>was added to enum</code>PullRequestTimelineItemsItemType'`). The JSON mixes the well-formed and malformed shapes, sometimes within one entry (checked 2026-12-03). The script matches all three, and `scripts/api-watch-graphql.test.ts` covers each shape.
+
+#### Known gaps
+
+- GitHub publishes free-text strings, such as a notification's `reason` and `subject.type`, as a plain `string` with no list of values (checked 2026-12-06). A new value cannot be detected.
+- The descriptions do not record behavior, such as which events produce a notification. The watch cannot catch a change there.
+- A REST call that is missing from `rest.operations` is not watched.
+- Bumping `API_VERSION` applies the new version's breaking changes to every call at once. CI stays green because the mocks do not model versions, so the review is the only check.
+
+### Running the check
+
+`pnpm check:api` runs `node scripts/api-watch.mjs`, which prints the report and writes nothing. `--write` also updates the watch file and the `API_VERSION` line. `--report <file>` also saves the report to a file. Each check ends as unchanged, changed, or unreadable. A source is unreadable when its fetch fails or its shape does not match what the script expects.
+
+| Result                                | Exit |
+| ------------------------------------- | ---- |
+| Both unchanged                        | 0    |
+| At least one changed                  | 2    |
+| None changed, at least one unreadable | 1    |
+
+An unchanged REST section reads "No change. Version `<version>`, newest supported." An unchanged GraphQL section reads "No change to watched types since `<date>`. Newest entry `<date>`." An unreadable section starts with "⚠️ Source unreadable:", then the URL, the error, and the script to fix. A missing or malformed `pub const API_VERSION` line in `mod.rs`, or a watch file that fails its shape check, prints "API watch failed: ..." and exits 1.
+
+### The workflow
+
+`.github/workflows/api-watch.yml` runs at 06:00 UTC on the 1st of each month, and on demand from the Actions tab (`workflow_dispatch`).
+
+- A read-only job runs the script. It installs no dependencies.
+- While a pull request from the branch `bot/api-watch` is open, the job checks without writing. It fails only when a source is unreadable, because the open pull request is already the reminder. It never rewrites the branch, so a maintainer's commits on it are safe. Changes newer than the pull request are picked up on the first run after it merges.
+- With no such pull request open, a change makes the job save the changes and the report. A second job then opens the pull request. It runs no repository code, accepts only changes to `.github/api-watch.json` and the `API_VERSION` line, and needs only the permissions contents write and pull requests write.
+- That second job runs only on `main`, so a manual run from another branch cannot open the pull request.
+- The second job overwrites a leftover `bot/api-watch` branch. This is safe because it runs only while no watch pull request is open. A pull request closed without merging leaves the markers unchanged, so the next run reports the same changes again.
+- An unreadable source with no other change fails the run, because a passing run would hide that the watch cannot see. An unreadable source alongside a change appears as a "⚠️ Source unreadable" section in the pull request body.
+- A failed scheduled run notifies the person who created the workflow or last changed its cron (checked 2026-12-06).
+- GitHub disables scheduled workflows in a public repository after 60 days with no repository activity (checked 2026-12-03). If the monthly run stops appearing in the Actions tab, enable the workflow again there.
+
+### Handling a pull request
+
+1. Read both sections of the pull request body.
+2. For GraphQL changes, run the audit steps under "Timeline types: shown and excluded" for each named type. Add the type to the queries or record it as excluded. For an upcoming removal of a field the app reads, change the query before the date the change takes effect.
+3. For REST changes, read GitHub's breaking-change notes for any new version. Check each listed difference against the code that makes the call.
+4. Push code and mock fixes to the pull request branch, wait for CI, and squash-merge, so the marker update and the fixes land as one commit.
+5. For a "⚠️ Source unreadable" section, or a failed run, find the source's new path or shape in the `github/docs` repository. Then update the source path or the shape check in the script the section names.
 
 ## Rate-limit cost summary
 

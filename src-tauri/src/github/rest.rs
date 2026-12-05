@@ -181,7 +181,7 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/user"))
             .and(header("authorization", "Bearer ghp_mock"))
-            .and(header("x-github-api-version", "2026-03-10"))
+            .and(header("x-github-api-version", crate::github::API_VERSION))
             .and(header("accept", "application/vnd.github+json"))
             .and(header("user-agent", "GitThreads"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"login": "mockuser"})))
