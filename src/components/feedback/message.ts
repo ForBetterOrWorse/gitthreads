@@ -6,6 +6,8 @@ export type MessageAction = {
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
   /** Opens a page in the browser: draws the external-link icon after the label. */
   external?: boolean;
+  /** While set, the button stays focusable but is `aria-disabled`, and this text is its description: why it can't be pressed yet, and when. */
+  unavailableReason?: string;
 };
 
 export type Message = {

@@ -1,6 +1,7 @@
 import { AlertIcon, GitMergeIcon } from '@primer/octicons-react';
 import { BranchName, Button, Tooltip } from '@primer/react';
-import { useEffect, useId, useReducer, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { useIsBefore } from '../../hooks/use-is-before';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { DeleteBranchError } from '../../ipc/bindings/DeleteBranchError';
 import { deleteBranch, isDeleteBranchError, openLink } from '../../ipc/commands';
@@ -24,18 +25,11 @@ type Failure = { refId: string; error: DeleteBranchError; entry: DeleteBranchEnt
 /** After an offline or rate-limit failure, a retry can't help until the app is back online or GitHub's limit has reset. */
 function useRetryBlocked(error: DeleteBranchError | null): boolean {
   const stillOffline = useSyncStore((state) => state.syncStatus?.state === 'offline');
-  const [, rerender] = useReducer((count: number) => count + 1, 0);
   const failure = error?.failure;
   const kind = failure?.kind === 'request' ? failure.error.kind : null;
   const resumeAt = failure?.kind === 'request' && failure.error.kind === 'rateLimited' ? Date.parse(failure.error.resumeAt) : null;
-  useEffect(() => {
-    if (resumeAt === null || resumeAt <= Date.now()) {
-      return;
-    }
-    const timer = setTimeout(rerender, resumeAt - Date.now());
-    return () => clearTimeout(timer);
-  }, [resumeAt]);
-  return (kind === 'offline' && stillOffline) || (resumeAt !== null && Date.now() < resumeAt);
+  const beforeResume = useIsBefore(resumeAt);
+  return (kind === 'offline' && stillOffline) || beforeResume;
 }
 
 export function DeleteBranchBanner({ threadId, conversation, unavailableReason }: DeleteBranchBannerProps) {
