@@ -165,7 +165,7 @@ function describesPullRequest(error: FetchError): boolean {
 
 /** Fetches the pull request's current checks every time it mounts and keeps none of them. */
 export function PrChecks({ threadId, checksUrl, changedSince = null, onPullRequestError }: PrChecksProps) {
-  const { data, error, loading, autoRetryAt, retry, retriedByReader } = useGithubFetch(threadId, fetchPrChecks, { fetchName: 'prChecks' });
+  const { data, error, loading, autoRetryAt, retryAt, retriesUsedUp, retry, retriedByReader } = useGithubFetch(threadId, fetchPrChecks, { fetchName: 'prChecks' });
   const sectionRef = useRef<HTMLElement>(null);
   const messageRef = useRef<HTMLElement>(null);
 
@@ -180,7 +180,7 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
     return () => onPullRequestError(null);
   }, [pullRequestError, onPullRequestError]);
 
-  const entry = sectionError === null ? null : describeGithubError(sectionError, { target: 'prChecks', itemType: 'PullRequest' }, { authMethod: null, contentShown: false, savedCopy: false, autoRetryAt, canUseToken: false });
+  const entry = sectionError === null ? null : describeGithubError(sectionError, { target: 'prChecks', itemType: 'PullRequest' }, { authMethod: null, contentShown: false, savedCopy: false, autoRetryAt, retryAt, retriesUsedUp, canUseToken: false });
   if (sectionError !== null && entry === null) {
     throw new Error(`The catalog has no entry for a ${sectionError.kind} PR checks error.`);
   }
@@ -194,11 +194,12 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
     }
   }, [entry, retriedByReader]);
 
-  function toAction(id: ActionId): MessageAction {
+  function toAction(id: ActionId, unavailableReason?: string): MessageAction {
     switch (id) {
       case 'retry':
         return {
           label: 'Try again',
+          unavailableReason,
           // The message and its button unmount while the retry runs, so focus moves to the section first.
           onClick: () => {
             sectionRef.current?.focus();
@@ -218,7 +219,13 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
 
   let content;
   if (entry !== null) {
-    content = <MessageBanner ref={messageRef} placement="section" message={{ title: entry.title, description: entry.description, variant: entry.variant, icon: entry.icon, action: entry.action === null ? undefined : toAction(entry.action) }} />;
+    content = (
+      <MessageBanner
+        ref={messageRef}
+        placement="section"
+        message={{ title: entry.title, description: entry.description, variant: entry.variant, icon: entry.icon, action: entry.action === null ? undefined : toAction(entry.action, entry.unavailableReason) }}
+      />
+    );
   } else if (loading || data === null) {
     content = (
       <div role="status">

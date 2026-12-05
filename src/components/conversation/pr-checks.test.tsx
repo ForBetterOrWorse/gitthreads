@@ -7,7 +7,6 @@ import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
-import { MAX_AUTO_RETRIES } from '../../hooks/use-github-fetch';
 import { setAnnouncer } from '../live-region/announce';
 import { PrChecks } from './pr-checks';
 
@@ -139,7 +138,7 @@ describe('PrChecks', () => {
       expect(within(section).queryAllByRole('button', { name: 'Open on GitHub' }).length > 0).toBe(action === 'Open on GitHub');
     });
 
-    it('should not offer Try again when rate limited', async () => {
+    it('should offer no Try again while a rate-limit retry is scheduled', async () => {
       installTauriMocks({
         fetch_pr_checks: () => {
           throw { kind: 'rateLimited', resumeAt };
@@ -185,12 +184,14 @@ describe('PrChecks', () => {
       expect(onPullRequestError).toHaveBeenLastCalledWith(null);
     });
 
-    it('should offer Try again once the automatic retries after a server error run out', async () => {
+    it('should show Try again waiting, then ready, then swap to Open on GitHub after three failed presses', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       vi.spyOn(Math, 'random').mockReturnValue(0.5);
       try {
         let calls = 0;
+        const openLink = vi.fn();
         installTauriMocks({
+          open_link: openLink,
           fetch_pr_checks: () => {
             calls += 1;
             throw { kind: 'serverError' };
@@ -201,17 +202,36 @@ describe('PrChecks', () => {
         expect(await within(section).findByText(TITLE)).toBeVisible();
         expect(within(section).queryByRole('button')).not.toBeInTheDocument();
 
-        // Each retry is scheduled only after the one before it fails, so time moves on once per retry.
-        for (let retry = 0; retry < MAX_AUTO_RETRIES; retry += 1) {
-          await act(() => vi.advanceTimersByTimeAsync(2 * 60_000));
+        // Each automatic retry is scheduled only after the one before it fails, so time moves on once per retry.
+        for (let retry = 0; retry < 3; retry += 1) {
+          await act(() => vi.advanceTimersByTimeAsync(2 * 60_000 - 1));
         }
-        await act(() => vi.advanceTimersByTimeAsync(2 * 60_000));
-        const [tryAgain] = await within(section).findAllByRole('button', { name: 'Try again' });
-        const automaticCalls = calls;
-        await userEvent.click(tryAgain);
+        expect(calls).toBe(4);
+        const waiting = (await within(section).findAllByRole('button', { name: 'Try again' }))[0];
+        expect(waiting).toHaveAttribute('aria-disabled', 'true');
+        expect(waiting).toHaveAccessibleDescription(/^You can try again at /);
+        await userEvent.click(waiting);
+        expect(calls).toBe(4);
 
-        expect(automaticCalls).toBe(MAX_AUTO_RETRIES + 1);
-        await waitFor(() => expect(calls).toBe(automaticCalls + 1));
+        // The waits after a failed press are 2, 4, and 5 minutes.
+        for (const [press, minutes] of [
+          [1, 2],
+          [2, 4],
+          [3, 5],
+        ]) {
+          await act(() => vi.advanceTimersByTimeAsync(minutes * 60_000));
+          expect(within(section).getByText('GitHub had a problem.')).toBeVisible();
+          const ready = (await within(section).findAllByRole('button', { name: 'Try again' }))[0];
+          expect(ready).not.toHaveAttribute('aria-disabled', 'true');
+          await userEvent.click(ready);
+          await waitFor(() => expect(calls).toBe(4 + press));
+          await within(section).findByText(TITLE);
+        }
+
+        expect(await within(section).findByText('GitHub is still having problems.')).toBeVisible();
+        expect(within(section).queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+        await userEvent.click(within(section).getAllByRole('button', { name: 'Open on GitHub' })[0]);
+        expect(openLink).toHaveBeenCalledWith({ url: CHECKS_URL });
       } finally {
         vi.useRealTimers();
         vi.restoreAllMocks();

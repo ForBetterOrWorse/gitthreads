@@ -4,13 +4,10 @@ import { isConversationError } from '../ipc/commands';
 import { useInboxStore } from '../store/inbox-store';
 import { useSessionStore } from '../store/session-store';
 import { useSyncStore } from '../store/sync-store';
-import { AUTOMATIC_RETRIES, type BudgetEntry, clearBudget, fetchStep, isWaiting, readBudget, recordFailure } from './retry-budget';
+import { type BudgetEntry, clearBudget, fetchStep, isWaiting, readBudget, recordFailure } from './retry-budget';
 
 /** `gone` never reaches the UI as an error, because the hook reloads the inbox instead. `sessionEnded` never does either, because the app shows the sign-in screen. */
 export type FetchError = Exclude<ConversationError, { kind: 'gone' | 'sessionEnded' }>;
-
-/** How many automatic retries a read gets after a rate limit or a server error, before the reader's Try again takes over. */
-export const MAX_AUTO_RETRIES = AUTOMATIC_RETRIES;
 
 type Settled<T> = {
   key: string;

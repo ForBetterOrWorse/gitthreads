@@ -9,7 +9,11 @@ import type { Message } from './message';
 export type ActionId = 'retry' | 'openOnGithub' | 'useToken';
 
 /** One action at most: the one step that can help now, or `null` when the app is already handling it or nothing can. */
-export type ErrorEntry = Omit<Message, 'action'> & { action: ActionId | null };
+export type ErrorEntry = Omit<Message, 'action'> & {
+  action: ActionId | null;
+  /** Set while Try again is shown but cannot work yet: why, and when it will. The pane sets it as the button's description. */
+  unavailableReason?: string;
+};
 
 export type ErrorSubject = {
   /** What the failed request was about. It fills the title and phrases like "this conversation". */
@@ -26,6 +30,10 @@ export type ErrorContext = {
   savedCopy: boolean;
   /** When GitThreads will try again by itself, or null when it will not. */
   autoRetryAt: string | null;
+  /** When Try again turns on, or null when it works now. It is also set while an automatic retry is scheduled. */
+  retryAt: string | null;
+  /** The reader's tries are spent, so the message offers Open on GitHub in place of Try again. */
+  retriesUsedUp: boolean;
   /** The token panel can be opened from here. */
   canUseToken: boolean;
 };
@@ -74,13 +82,35 @@ function forbiddenReason(authMethod: AuthMethod | null): string {
   return `GitHub denied access. ${tokenStep} an owner of the repository or its organization for access.`;
 }
 
-function rateLimitReason(resumeAt: string, autoRetryAt: string | null): string {
-  return autoRetryAt === null ? `GitHub's rate limit was reached. It resets at ${formatTime(resumeAt)}.` : `GitHub's rate limit was reached. GitThreads will try again at ${formatTime(autoRetryAt)}.`;
+const RATE_LIMIT_PROBLEM = "GitHub's rate limit was reached.";
+
+type Retrying = { description: string; action: ActionId | null; unavailableReason?: string };
+
+/** What the message says and offers, by where the fetch is in its retry schedule: an automatic retry is scheduled, Try again is waiting, Try again is ready, or the tries are used up. */
+function retrying(problem: string, context: ErrorContext, usedUp: { description: string }): Retrying {
+  if (context.retriesUsedUp) {
+    return { ...usedUp, action: 'openOnGithub' };
+  }
+  if (context.retryAt !== null && context.autoRetryAt === null) {
+    const unavailableReason = `You can try again at ${formatTime(context.retryAt)}.`;
+    return { description: `${problem} ${unavailableReason}`, action: 'retry', unavailableReason };
+  }
+  return { description: problem, action: context.autoRetryAt === null ? 'retry' : null };
 }
 
-function serverErrorReason(savedCopy: boolean, autoRetryAt: string | null): string {
-  const problem = savedCopy ? 'GitHub had a problem, so this may be out of date.' : 'GitHub had a problem.';
-  return autoRetryAt === null ? problem : `${problem} GitThreads will try again in a moment.`;
+function rateLimitState(resumeAt: string, context: ErrorContext): Retrying {
+  if (context.autoRetryAt !== null) {
+    return { description: `${RATE_LIMIT_PROBLEM} GitThreads will try again at ${formatTime(context.autoRetryAt)}.`, action: null };
+  }
+  return retrying(RATE_LIMIT_PROBLEM, context, { description: `${RATE_LIMIT_PROBLEM} It resets at ${formatTime(resumeAt)}.` });
+}
+
+function serverErrorState(context: ErrorContext): Retrying {
+  const problem = context.savedCopy ? 'GitHub had a problem, so this may be out of date.' : 'GitHub had a problem.';
+  if (context.autoRetryAt !== null) {
+    return { description: `${problem} GitThreads will try again in a moment.`, action: null };
+  }
+  return retrying(problem, context, { description: context.savedCopy ? 'GitHub is still having problems, so this may be out of date.' : 'GitHub is still having problems.' });
 }
 
 function sentence(text: string): string {
@@ -108,14 +138,16 @@ export function describeGithubError(error: ConversationError, subject: ErrorSubj
       }
       // Nothing failed, and the connection banner already says the app is offline, so the title says what is missing.
       return { title: NOT_LOADED_TITLES[subject.target], description: "It will load when you're back online.", variant: 'info', icon: AlertIcon, action: null };
-    case 'rateLimited':
-      return { title: loadTitle, description: rateLimitReason(error.resumeAt, context.autoRetryAt), variant, icon: AlertIcon, action: context.autoRetryAt === null ? 'openOnGithub' : null };
+    case 'rateLimited': {
+      const state = rateLimitState(error.resumeAt, context);
+      return { title: loadTitle, variant, icon: AlertIcon, ...state, description: withNote(state.description) };
+    }
     case 'serverError':
       // A server error often passes within minutes, so once the app stops retrying, the reader can try again later.
-      return { title: loadTitle, description: serverErrorReason(savedCopy, context.autoRetryAt), variant, icon: AlertIcon, action: context.autoRetryAt === null ? 'retry' : null };
+      return { title: loadTitle, variant, icon: AlertIcon, ...serverErrorState(context) };
     case 'other':
-      // What is left can pass once the reader fixes it, such as a locked credential store, so the reader retries it.
-      return { title: loadTitle, description: withNote(sentence(error.message)), variant, icon: AlertIcon, action: 'retry' };
+      // What is left can pass once the reader fixes it, such as a locked credential store, so the reader retries it, a few times.
+      return { title: loadTitle, description: withNote(sentence(error.message)), variant, icon: AlertIcon, action: context.retriesUsedUp ? 'openOnGithub' : 'retry' };
     // A lasting error is about the item, not the request, so with the content on screen the title names what happened to it.
     case 'forbidden':
       return {

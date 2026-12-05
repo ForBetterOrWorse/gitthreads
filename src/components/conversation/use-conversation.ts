@@ -13,6 +13,10 @@ export type UseConversationResult = {
   loading: boolean;
   /** When a rate-limited load will be tried again on its own, as an ISO time. `null` once the reader has to retry. */
   autoRetryAt: string | null;
+  /** When Try again turns on, as an ISO time, or `null` when it works now. */
+  retryAt: string | null;
+  /** The reader's tries are spent, so Try again is no longer offered. */
+  retriesUsedUp: boolean;
   /** The reader's Try again. */
   retry: () => void;
   /** The last result came from `retry`. */
@@ -55,6 +59,8 @@ export function useConversation(threadId: string | null, updatedAt: string | nul
     error,
     loading: threadId !== null && conversation === null && error === null,
     autoRetryAt: fetched.autoRetryAt,
+    retryAt: fetched.retryAt,
+    retriesUsedUp: fetched.retriesUsedUp,
     retry: fetched.retry,
     retriedByReader: fetched.retriedByReader,
   };

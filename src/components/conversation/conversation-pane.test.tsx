@@ -271,6 +271,30 @@ describe('ConversationPane', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
+  it('should show a disabled Try again with the time when a saved copy is shown after a server error', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => Promise.reject({ kind: 'serverError' } satisfies ConversationError) });
+      open([makeThread()]);
+      render(<ConversationPane />);
+
+      // Each automatic retry is scheduled only after the one before it fails.
+      await screen.findByText(/GitThreads will try again in a moment/);
+      for (let retry = 0; retry < 3; retry += 1) {
+        await act(() => vi.advanceTimersByTimeAsync(2 * 60_000 - 1));
+      }
+
+      const tryAgain = (await screen.findAllByRole('button', { name: 'Try again' }))[0];
+      expect(tryAgain).toHaveAttribute('aria-disabled', 'true');
+      expect(tryAgain).toHaveAccessibleDescription(/^You can try again at /);
+      expect(screen.getByRole('region', { name: "Couldn't refresh this conversation." })).toHaveTextContent('GitHub had a problem, so this may be out of date. You can try again at');
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('should revalidate the open conversation when a sync moves its updatedAt', async () => {
     const fetchConversation = vi
       .fn<() => Promise<Conversation>>()
