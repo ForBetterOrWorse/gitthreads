@@ -1,5 +1,5 @@
 import { EyeClosedIcon, EyeIcon, TriangleRightIcon } from '@primer/octicons-react';
-import { Banner, Button, Details, FormControl, Stack, TextInput } from '@primer/react';
+import { Banner, Button, Details, FormControl, Stack, TextInput, VisuallyHidden } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { SignInError } from '../../ipc/bindings/SignInError';
@@ -28,9 +28,9 @@ type TokenPanelProps = {
   error: SignInError | null;
   busy: boolean;
   submitLabel?: string;
-  /** Shown next to the button once the token is accepted, until the field changes. Without it, the parent shows the outcome. */
+  /** Shown under the field, where a refusal shows, once the token is accepted, until the field changes. Without it, the parent shows the outcome. */
   successText?: string;
-  /** In mock mode, two fixture tokens for the same account, shown under the field so a replacement can switch between them. */
+  /** In mock mode, two fixture tokens for the same account, shown as the field's placeholder so a replacement can switch between them. */
   mockTokens?: readonly [string, string];
   /** On the expired sign-in screen, another account's token shows a Sign out button with its refusal. */
   offerSignOut?: boolean;
@@ -105,6 +105,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
   const stepsId = useId();
   const moreStepsId = useId();
   const errorId = useId();
+  const mockHintId = useId();
   const tokenRef = useRef<HTMLInputElement>(null);
   const tokenError = error && isTokenError(error) ? error : null;
   const submitError = error && !isTokenError(error) ? error : null;
@@ -141,7 +142,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
     openLink(NEW_TOKEN_URL).catch(() => setOpenFailed(true));
   }
 
-  const describedBy = tokenError ? `${stepsId} ${moreStepsId} ${errorId}` : `${stepsId} ${moreStepsId}`;
+  const describedBy = [stepsId, moreStepsId, mockTokens ? mockHintId : null, tokenError ? errorId : null].filter(Boolean).join(' ');
 
   return (
     <Stack as="form" gap="normal" onSubmit={handleSubmit} noValidate>
@@ -199,16 +200,19 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
           <li>Paste the token below.</li>
         </ol>
       </Stack>
-      <FormControl>
+      {/* Room for a one-line status stays reserved under the field, so the button does not move when it shows. */}
+      <FormControl className={tokenError || success ? undefined : styles.reserveStatus}>
         <FormControl.Label>Personal access token</FormControl.Label>
         <TextInput
           ref={tokenRef}
           block
           monospace
+          className={styles.token}
           type={revealed ? 'text' : 'password'}
           autoComplete="off"
           spellCheck={false}
           value={token}
+          placeholder={mockTokens ? `Use ${mockTokens[0]} or ${mockTokens[1]}` : undefined}
           readOnly={busy}
           aria-describedby={describedBy}
           onChange={(event) => {
@@ -218,14 +222,16 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
           trailingAction={<TextInput.Action icon={revealed ? EyeClosedIcon : EyeIcon} aria-label={revealed ? 'Hide token' : 'Show token'} onClick={() => setRevealed((value) => !value)} />}
         />
         {mockTokens ? (
-          <FormControl.Caption>
-            Mock mode: switch between <code className={styles.code}>{mockTokens[0]}</code> and <code className={styles.code}>{mockTokens[1]}</code>.
-          </FormControl.Caption>
+          <VisuallyHidden id={mockHintId}>
+            Mock mode: switch between {mockTokens[0]} and {mockTokens[1]}.
+          </VisuallyHidden>
         ) : null}
         {tokenError ? (
           <FormControl.Validation variant="error" id={errorId}>
             {errorContent(tokenError)}
           </FormControl.Validation>
+        ) : success ? (
+          <FormControl.Validation variant="success">{success.text}</FormControl.Validation>
         ) : null}
       </FormControl>
       <BannerSlot>
@@ -233,8 +239,6 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
           <OtherAccountBanner signedIn={submitError.signedIn} attempted={submitError.attempted} />
         ) : submitError ? (
           <InlineMessage variant="critical">{errorText(submitError, offerSignOut)}</InlineMessage>
-        ) : success ? (
-          <InlineMessage variant="success">{success.text}</InlineMessage>
         ) : null}
       </BannerSlot>
       <Stack direction="horizontal" justify="end" gap="none">

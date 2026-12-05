@@ -60,7 +60,8 @@ describe('ReplaceTokenForm', () => {
     installTauriMocks({});
     render(<ReplaceTokenForm />);
 
-    expect(screen.queryByText('ghp_2_octocat') !== null).toBe(shown);
+    expect(screen.getByLabelText('Personal access token').hasAttribute('placeholder')).toBe(shown);
+    expect(screen.queryByPlaceholderText('Use ghp_octocat or ghp_2_octocat') !== null).toBe(shown);
   });
 
   it('should show the refusal and not sign in when the token is for a different account', async () => {
