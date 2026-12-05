@@ -1,7 +1,7 @@
 import type { AuthMethod } from '../../ipc/bindings/AuthMethod';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import { formatTime } from '../app-shell/format-time';
-import { restrictedReason } from './restricted-reason';
+import { restrictedReason } from '../feedback/github-errors';
 
 export const CHECKS_FAILED_TITLE = "Couldn't load PR checks.";
 

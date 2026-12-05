@@ -1,0 +1,161 @@
+import { AlertIcon } from '@primer/octicons-react';
+import type { AuthMethod } from '../../ipc/bindings/AuthMethod';
+import type { ConversationError } from '../../ipc/bindings/ConversationError';
+import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
+import type { SubjectType } from '../../ipc/bindings/SubjectType';
+import { formatTime } from '../app-shell/format-time';
+import type { Message } from './message';
+
+export type ActionId = 'retry' | 'openOnGithub' | 'useToken';
+
+/** The first id is the primary action and the second the secondary one: Primer allows two at most. */
+export type ErrorEntry = Omit<Message, 'primaryAction' | 'secondaryAction'> & { actions: ActionId[] };
+
+export type ErrorSubject = {
+  /** What the failed request was about. It fills the title and phrases like "this conversation". */
+  target: 'conversation' | 'pullRequest' | 'prChecks';
+  /** The thread's subject type. It names the item in "This pull request may have been deleted". */
+  itemType: SubjectType;
+};
+
+export type ErrorContext = {
+  authMethod: AuthMethod | null;
+  /** A saved copy is shown, so the message is a warning banner above it rather than a stand-in for the content. */
+  savedCopy: boolean;
+  /** When GitThreads will try again by itself, or null when it will not. */
+  autoRetryAt: string | null;
+  /** The token panel can be opened from here. */
+  canUseToken: boolean;
+};
+
+const TARGET_PHRASES: Record<ErrorSubject['target'], string> = {
+  conversation: 'this conversation',
+  pullRequest: 'this pull request',
+  prChecks: 'PR checks',
+};
+
+function itemNoun(itemType: SubjectType): string {
+  switch (itemType) {
+    case 'PullRequest':
+      return 'pull request';
+    case 'Issue':
+      return 'issue';
+    case 'Discussion':
+      return 'discussion';
+    case 'Commit':
+      return 'commit';
+    case 'Release':
+      return 'release';
+    case 'CheckSuite':
+    case 'WorkflowRun':
+      return 'CI run';
+    default:
+      return 'item';
+  }
+}
+
+export function restrictedReason(org: string | null): string {
+  return `${org ?? 'This organization'} hasn't approved GitThreads. Ask an owner of the organization to approve it.`;
+}
+
+/** A token's scopes are checked only at sign-in and a classic token's scopes can be edited on GitHub later, so a token user hears both causes. */
+function forbiddenReason(authMethod: AuthMethod | null): string {
+  const tokenStep = authMethod === 'pat' ? 'Check that your token can read this repository, or ask' : 'Ask';
+  return `GitHub denied access. ${tokenStep} an owner of the repository or its organization for access.`;
+}
+
+function rateLimitReason(resumeAt: string, autoRetryAt: string | null): string {
+  return autoRetryAt === null ? `GitHub's rate limit was reached. It resets at ${formatTime(resumeAt)}.` : `GitHub's rate limit was reached. GitThreads will try again at ${formatTime(autoRetryAt)}.`;
+}
+
+function sentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+const SAVED_COPY_NOTE = 'This is a saved copy.';
+
+/** `null` when the pane shows nothing: the sign-in screen answers a session that ended, the inbox reload answers a thread that left the data, and the connection banner already says the app is offline. */
+export function describeGithubError(error: ConversationError, subject: ErrorSubject, context: ErrorContext): ErrorEntry | null {
+  const { savedCopy } = context;
+  const phrase = TARGET_PHRASES[subject.target];
+  const noun = itemNoun(subject.itemType);
+  const loadTitle = savedCopy ? `Couldn't refresh ${phrase}.` : `Couldn't load ${phrase}.`;
+  const withNote = (text: string) => (savedCopy ? `${text} ${SAVED_COPY_NOTE}` : text);
+
+  switch (error.kind) {
+    case 'gone':
+    case 'sessionEnded':
+      return null;
+    case 'offline':
+      if (savedCopy) {
+        return null;
+      }
+      return { title: loadTitle, description: `You're offline. GitThreads will load ${phrase} when you're back online.`, variant: 'info', icon: AlertIcon, actions: [] };
+    case 'rateLimited':
+      return { title: loadTitle, description: rateLimitReason(error.resumeAt, context.autoRetryAt), variant: savedCopy ? 'warning' : 'critical', icon: AlertIcon, actions: context.autoRetryAt === null ? ['openOnGithub'] : [] };
+    case 'other':
+      return { title: loadTitle, description: withNote(sentence(error.message)), variant: savedCopy ? 'warning' : 'critical', icon: AlertIcon, actions: ['retry', 'openOnGithub'] };
+    case 'forbidden':
+      return {
+        title: savedCopy ? `You may have lost access to this ${noun}.` : loadTitle,
+        description: withNote(forbiddenReason(context.authMethod)),
+        variant: savedCopy ? 'warning' : 'critical',
+        icon: AlertIcon,
+        actions: ['openOnGithub'],
+      };
+    case 'notFound':
+      return {
+        title: savedCopy ? `This ${noun} may have been deleted.` : loadTitle,
+        description: withNote(savedCopy ? 'You may also have lost access to it.' : `The ${noun} may have been deleted, or you lost access to it.`),
+        variant: savedCopy ? 'warning' : 'critical',
+        icon: AlertIcon,
+        actions: ['openOnGithub'],
+      };
+    case 'restricted':
+      return { title: loadTitle, description: withNote(restrictedReason(error.org)), variant: 'warning', icon: AlertIcon, actions: [context.canUseToken ? 'useToken' : 'openOnGithub'] };
+  }
+}
+
+/** The result box offers these: its own link to the pull request, and a second delete. */
+export type DeleteBranchActionId = 'viewPullRequest' | 'deleteAgain';
+
+export type DeleteBranchEntry = {
+  title: string;
+  description: string;
+  actions: DeleteBranchActionId[];
+};
+
+const DELETE_BRANCH_TITLE = "Couldn't delete the branch.";
+
+/**
+ * `null` when the box shows nothing: the sign-in screen answers a session that ended, and a thread that left the local data
+ * takes the pane with it when the inbox reloads, so its pull request link would only be the fallback URL.
+ */
+export function describeDeleteBranchFailure(failure: DeleteBranchFailure): DeleteBranchEntry | null {
+  switch (failure.kind) {
+    case 'refused':
+      return { title: DELETE_BRANCH_TITLE, description: failure.reason, actions: ['viewPullRequest'] };
+    case 'githubDenied':
+      return { title: DELETE_BRANCH_TITLE, description: failure.message, actions: ['viewPullRequest'] };
+    case 'request':
+      return describeRequestFailure(failure.error);
+  }
+}
+
+function describeRequestFailure(error: ConversationError): DeleteBranchEntry | null {
+  switch (error.kind) {
+    case 'gone':
+    case 'sessionEnded':
+      return null;
+    case 'offline':
+      return { title: DELETE_BRANCH_TITLE, description: "You're offline. Delete the branch again when you're back online.", actions: ['viewPullRequest'] };
+    case 'rateLimited':
+      return { title: DELETE_BRANCH_TITLE, description: rateLimitReason(error.resumeAt, null), actions: ['viewPullRequest'] };
+    case 'other':
+      return { title: DELETE_BRANCH_TITLE, description: sentence(error.message), actions: ['viewPullRequest', 'deleteAgain'] };
+    case 'notFound':
+    case 'forbidden':
+    case 'restricted':
+      throw new Error(`Delete branch never returns a ${error.kind} request failure.`);
+  }
+}

@@ -22,7 +22,7 @@ import { NewUpdatesBanner } from './new-updates-banner';
 import { LinkFailureBanner } from './link-failure-banner';
 import { openItemOnGithub } from './open-on-github';
 import { PrChecks } from './pr-checks';
-import { restrictedReason } from './restricted-reason';
+import { restrictedReason } from '../feedback/github-errors';
 import { useAttentionExpansion } from './use-attention-expansion';
 import { type LoadError, useConversation } from './use-conversation';
 
