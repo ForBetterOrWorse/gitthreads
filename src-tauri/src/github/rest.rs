@@ -1,10 +1,9 @@
-use chrono::Utc;
 use reqwest::header::{ACCEPT, HeaderMap, IF_NONE_MATCH};
 use reqwest::{Method, StatusCode};
 use secrecy::SecretString;
 use serde::de::DeserializeOwned;
 
-use super::limits::{RequestError, classify};
+use super::limits::{Api, RequestError, classify};
 use super::{GitHubClient, body_message, read_response};
 
 #[derive(Debug, Clone)]
@@ -79,6 +78,9 @@ impl GitHubClient {
         token: &SecretString,
         extras: Extras<'_>,
     ) -> Result<RestResponse, RequestError> {
+        if let Some(resume_at) = self.gate.blocked_until(Api::Rest, self.clock.now()) {
+            return Err(RequestError::RateLimited { resume_at });
+        }
         let url = self.resolve(path)?;
         let mut request = self.authorize(self.http.request(method, url.clone()), &url, token)?;
         if let Some(etag) = extras.if_none_match {
@@ -100,7 +102,8 @@ impl GitHubClient {
             });
         }
         let message = body_message(&raw.body);
-        if let Some(error) = classify(raw.status, &raw.headers, Utc::now(), &message) {
+        if let Some(error) = classify(raw.status, &raw.headers, self.clock.now(), &message) {
+            self.gate.note(Api::Rest, &error, &raw.headers);
             return Err(error);
         }
         if (300..400).contains(&raw.status) {
@@ -121,6 +124,7 @@ impl GitHubClient {
 mod tests {
     use super::*;
     use crate::github::test_support::mock_client;
+    use chrono::Utc;
     use serde_json::json;
     use wiremock::matchers::{body_json, header, header_exists, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};

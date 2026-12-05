@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::limits::{RequestError, classify, explicit_resume_at, fallback_resume_at};
+use super::limits::{Api, RequestError, classify, explicit_resume_at, fallback_resume_at};
 use super::{GitHubClient, body_message, read_response};
 use crate::classify::attention::is_after;
 use crate::classify::{ActivityEvent, ActivityFacts};
@@ -307,6 +307,9 @@ impl GitHubClient {
         variables: Value,
         token: &SecretString,
     ) -> Result<GraphQlResponse, RequestError> {
+        if let Some(resume_at) = self.gate.blocked_until(Api::GraphQl, self.clock.now()) {
+            return Err(RequestError::RateLimited { resume_at });
+        }
         let url = self.graphql_url.clone();
         let request = self
             .authorize(self.http.post(url.clone()), &url, token)?
@@ -317,9 +320,10 @@ impl GitHubClient {
             }));
 
         let raw = read_response(request, Some(operation)).await?;
-        let now = Utc::now();
+        let now = self.clock.now();
         let message = body_message(&raw.body);
         if let Some(error) = classify(raw.status, &raw.headers, now, &message) {
+            self.gate.note(Api::GraphQl, &error, &raw.headers);
             return Err(error);
         }
         if raw.status != 200 {
@@ -345,7 +349,9 @@ impl GitHubClient {
         {
             let resume_at =
                 explicit_resume_at(&raw.headers, now).unwrap_or_else(|| fallback_resume_at(now));
-            return Err(RequestError::RateLimited { resume_at });
+            let error = RequestError::RateLimited { resume_at };
+            self.gate.note(Api::GraphQl, &error, &raw.headers);
+            return Err(error);
         }
         Ok(GraphQlResponse {
             data: envelope.data,

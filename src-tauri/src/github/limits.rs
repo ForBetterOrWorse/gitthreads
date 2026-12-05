@@ -1,3 +1,5 @@
+use std::sync::Mutex;
+
 use chrono::{DateTime, Duration, Utc};
 use reqwest::header::HeaderMap;
 
@@ -32,6 +34,67 @@ impl RequestError {
             Self::RateLimited { .. } | Self::Unauthorized | Self::NotFound | Self::Forbidden(_) => {
                 false
             }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Api {
+    Rest,
+    GraphQl,
+}
+
+#[derive(Debug, Default)]
+struct ResumeTimes {
+    rest: Option<DateTime<Utc>>,
+    graphql: Option<DateTime<Utc>>,
+}
+
+impl ResumeTimes {
+    fn slot(&mut self, api: Api) -> &mut Option<DateTime<Utc>> {
+        match api {
+            Api::Rest => &mut self.rest,
+            Api::GraphQl => &mut self.graphql,
+        }
+    }
+}
+
+/// The latest resume time GitHub gave for each API. Requests to an API wait until its time. A
+/// secondary limit (an answer with `retry-after`) applies to the whole integration, so it blocks
+/// both APIs.
+#[derive(Debug, Default)]
+pub struct RateLimitGate {
+    resume: Mutex<ResumeTimes>,
+}
+
+impl RateLimitGate {
+    /// The time `api` may be used again, or `None` when it may be used now.
+    pub fn blocked_until(&self, api: Api, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        let mut resume = self
+            .resume
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (*resume.slot(api)).filter(|resume_at| *resume_at > now)
+    }
+
+    /// Stores the resume time of a `RateLimited` answer, keeping the later time. Other errors are
+    /// ignored. `headers` are the answer's headers.
+    pub fn note(&self, api: Api, error: &RequestError, headers: &HeaderMap) {
+        let RequestError::RateLimited { resume_at } = error else {
+            return;
+        };
+        let apis: &[Api] = if headers.contains_key("retry-after") {
+            &[Api::Rest, Api::GraphQl]
+        } else {
+            &[api]
+        };
+        let mut resume = self
+            .resume
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for api in apis {
+            let slot = resume.slot(*api);
+            *slot = Some(slot.map_or(*resume_at, |current| current.max(*resume_at)));
         }
     }
 }
@@ -112,6 +175,31 @@ mod tests {
             map.insert(*name, HeaderValue::from_str(value).unwrap());
         }
         map
+    }
+
+    fn rate_limited(resume_at: DateTime<Utc>) -> RequestError {
+        RequestError::RateLimited { resume_at }
+    }
+
+    #[test]
+    fn should_send_again_once_the_resume_time_has_passed() {
+        let gate = RateLimitGate::default();
+        let resume_at = now() + Duration::seconds(60);
+        gate.note(Api::Rest, &rate_limited(resume_at), &HeaderMap::new());
+
+        assert_eq!(gate.blocked_until(Api::Rest, now()), Some(resume_at));
+        assert_eq!(gate.blocked_until(Api::Rest, resume_at), None);
+    }
+
+    #[test]
+    fn should_keep_the_later_resume_time() {
+        let gate = RateLimitGate::default();
+        let later = now() + Duration::seconds(600);
+        let earlier = now() + Duration::seconds(60);
+        gate.note(Api::Rest, &rate_limited(later), &HeaderMap::new());
+        gate.note(Api::Rest, &rate_limited(earlier), &HeaderMap::new());
+
+        assert_eq!(gate.blocked_until(Api::Rest, now()), Some(later));
     }
 
     #[test]

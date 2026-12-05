@@ -1025,6 +1025,7 @@ mod tests {
     use std::net::TcpListener;
 
     use super::*;
+    use crate::actions::Clock;
     use crate::alerts::AlertKind;
     use crate::auth::credentials::{Credential, CredentialStore, FileStore};
     use crate::db;
@@ -1173,15 +1174,30 @@ mod tests {
     struct ScriptedSleeper {
         requests: mpsc::UnboundedSender<Duration>,
         release: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<()>>>,
+        clock: Arc<SkewedClock>,
+    }
+
+    /// The system time plus the waits the test has released, so the client sees a wait pass
+    /// without the test sleeping.
+    struct SkewedClock {
+        skew: Mutex<chrono::Duration>,
+    }
+
+    impl Clock for SkewedClock {
+        fn now(&self) -> DateTime<Utc> {
+            Utc::now() + *self.skew.lock().unwrap()
+        }
     }
 
     impl Sleeper for ScriptedSleeper {
         fn sleep(&self, duration: Duration) -> SleepFuture {
             let requests = self.requests.clone();
             let release = Arc::clone(&self.release);
+            let clock = Arc::clone(&self.clock);
             Box::pin(async move {
                 let _ = requests.send(duration);
                 release.lock().await.recv().await;
+                *clock.skew.lock().unwrap() += chrono::Duration::from_std(duration).unwrap();
             })
         }
     }
@@ -1218,6 +1234,9 @@ mod tests {
             let recorder = Arc::new(Recorder::default());
             let (requests, sleeps) = mpsc::unbounded_channel();
             let (release, release_rx) = mpsc::unbounded_channel();
+            let clock = Arc::new(SkewedClock {
+                skew: Mutex::new(chrono::Duration::zero()),
+            });
             let session = Arc::new(RwLock::new(Session {
                 status: SessionStatus::SignedIn,
                 account: Some(account),
@@ -1234,7 +1253,7 @@ mod tests {
             )
             .unwrap();
             let shared = SyncShared {
-                github: mock_client(api_url),
+                github: mock_client(api_url).with_clock(Arc::clone(&clock) as Arc<dyn Clock>),
                 auth: Arc::new(auth),
                 db: Arc::new(Mutex::new(Some(conn))),
                 session,
@@ -1244,6 +1263,7 @@ mod tests {
                 sleeper: Arc::new(ScriptedSleeper {
                     requests,
                     release: Arc::new(tokio::sync::Mutex::new(release_rx)),
+                    clock,
                 }),
                 action_wake: Arc::new(Notify::new()),
             };
