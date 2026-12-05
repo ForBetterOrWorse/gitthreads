@@ -62,10 +62,22 @@ describe('describeGithubError', () => {
     expect(describeGithubError(error, SUBJECT, { ...CONTEXT, ...context })).toMatchObject({ action: expectedAction, description });
   });
 
+  it.each<[string, ConversationError, Partial<ErrorContext>, string]>([
+    ['serverError', SERVER_ERROR, AUTOMATIC, 'warning'],
+    ['rateLimited', RATE_LIMITED, AUTOMATIC, 'warning'],
+    ['forbidden', FORBIDDEN, {}, 'warning'],
+    ['notFound', { kind: 'notFound' }, {}, 'warning'],
+    ['restricted', RESTRICTED, {}, 'warning'],
+    ['other, which waits on Try again', OTHER, {}, 'critical'],
+    ['other, with content shown', OTHER, { contentShown: true }, 'warning'],
+  ])('should mark only a failure the reader must resolve as critical: %s', (_name, error, context, variant) => {
+    expect(describeGithubError(error, SUBJECT, { ...CONTEXT, ...context })?.variant).toBe(variant);
+  });
+
   const ABOVE_RATE_LIMIT = { statedAbove: [RATE_LIMITED] };
 
   it.each<[string, ConversationError, Partial<ErrorContext>, { variant: string; description: string | null; action: ActionId | null } | null]>([
-    ['nothing above, nothing shown', SERVER_ERROR, AUTOMATIC, { variant: 'critical', description: 'GitHub had a problem. GitThreads will try again in a moment.', action: null }],
+    ['nothing above, nothing shown', SERVER_ERROR, AUTOMATIC, { variant: 'warning', description: 'GitHub had a problem. GitThreads will try again in a moment.', action: null }],
     ['the same reason above, nothing shown', RATE_LIMITED, { ...AUTOMATIC, ...ABOVE_RATE_LIMIT }, { variant: 'muted', description: null, action: null }],
     ['the same reason above, used up', RATE_LIMITED, { ...USED_UP, ...ABOVE_RATE_LIMIT }, { variant: 'muted', description: null, action: 'openOnGithub' }],
     ['the same reason above, content shown', RATE_LIMITED, { ...AUTOMATIC, ...SAVED, ...ABOVE_RATE_LIMIT }, null],

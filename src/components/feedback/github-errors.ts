@@ -139,7 +139,8 @@ function describeAlone(error: ConversationError, subject: ErrorSubject, context:
   const phrase = TARGET_PHRASES[subject.target];
   const noun = itemNoun(subject.itemType);
   const loadTitle = contentShown ? `Couldn't refresh ${phrase}.` : `Couldn't load ${phrase}.`;
-  const variant = contentShown ? 'warning' : 'critical';
+  // A failed read is a warning, as Primer's degraded-experience pattern asks. Red is for an error the reader must resolve, so only missing content that waits on the reader's Try again is critical.
+  const variant = 'warning';
   const withNote = (text: string) => (savedCopy ? `${text} ${SAVED_COPY_NOTE}` : text);
 
   switch (error.kind) {
@@ -161,7 +162,7 @@ function describeAlone(error: ConversationError, subject: ErrorSubject, context:
       return { title: loadTitle, variant, icon: AlertIcon, ...serverErrorState(context) };
     case 'other':
       // What is left can pass once the reader fixes it, such as a locked credential store, so the reader retries it, a few times.
-      return { title: loadTitle, description: withNote(sentence(error.message)), variant, icon: AlertIcon, action: context.retriesUsedUp ? 'openOnGithub' : 'retry' };
+      return { title: loadTitle, description: withNote(sentence(error.message)), variant: contentShown ? 'warning' : 'critical', icon: AlertIcon, action: context.retriesUsedUp ? 'openOnGithub' : 'retry' };
     // A lasting error is about the item, not the request, so with the content on screen the title names what happened to it.
     case 'forbidden':
       return {
@@ -183,7 +184,7 @@ function describeAlone(error: ConversationError, subject: ErrorSubject, context:
       return {
         title: contentShown ? restrictedTitle(error.org) : loadTitle,
         description: withNote(contentShown ? RESTRICTED_STEP : `${restrictedTitle(error.org)} ${RESTRICTED_STEP}`),
-        variant: 'warning',
+        variant,
         icon: AlertIcon,
         action: context.canUseToken ? 'useToken' : 'openOnGithub',
       };
