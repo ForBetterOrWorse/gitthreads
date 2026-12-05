@@ -1,6 +1,7 @@
 import { VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import { isNotificationEvent, isWholeThread } from '../../inbox/home-of';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { itemKey, listNoun, resolveItem } from '../../inbox/select-items';
@@ -41,6 +42,8 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const item = useMemo(() => (openId === null ? null : resolveItem(applyPending(threads, pending), openId)), [threads, pending, openId]);
   const thread = item?.thread ?? null;
   const threadId = thread?.id ?? null;
+  const [prChecksError, setPrChecksError] = useState<{ threadId: string; error: ConversationError } | null>(null);
+  const reportPullRequestError = useCallback((error: ConversationError | null) => setPrChecksError(error === null || threadId === null ? null : { threadId, error }), [threadId]);
   // An item of an event category shows only its events. A whole-thread item, an item whose events only the notification shows
   // (a mention on a commit or release has no entry in the conversation), and a thread item show the whole conversation.
   const attention = item?.attention ?? null;
@@ -63,8 +66,12 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // The reader's Try again moves focus to the body so it is not lost with the button, and a failed retry moves it to the new message.
   const entry = thread !== null && error !== null ? describeGithubError(error, { target: 'conversation', itemType: thread.subjectType }, { authMethod, savedCopy, autoRetryAt, canUseToken: onUseToken !== undefined }) : null;
   const missing = conversation === null ? entry : null;
-  // A refresh error that appears beside the conversation. It is the one pane error for now: it wins over any other error for the same item.
-  const paneError = conversation === null ? null : entry;
+  // An error that appears beside the conversation: the refresh's, or the one PR checks found about the pull request. Both describe the same item, so the refresh's replaces the other.
+  const prChecksEntry =
+    thread !== null && prChecksError?.threadId === thread.id
+      ? describeGithubError(prChecksError.error, { target: 'pullRequest', itemType: thread.subjectType }, { authMethod, savedCopy: true, autoRetryAt: null, canUseToken: onUseToken !== undefined })
+      : null;
+  const paneError = conversation === null ? null : (entry ?? prChecksEntry);
   // A link failure comes first because the reader just clicked, and it can be dismissed. The pane banners that wait show once it clears.
   const shownPaneError = linkFailure === null ? paneError : null;
   const shownNewUpdates = linkFailure === null && shownPaneError === null && hasNewUpdates;
@@ -172,7 +179,9 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       ) : (
         <>
           <ConversationTimeline key={thread.id} conversation={conversation} newSince={newSince} endBreak={conversation.kind === 'pullRequest'} />
-          {conversation.kind === 'pullRequest' && <PrChecks key={thread.id} threadId={thread.id} checksUrl={`${conversation.htmlUrl}/checks`} changedSince={firstNewItemId(conversation.items, newSince) === null ? newSince : null} />}
+          {conversation.kind === 'pullRequest' && (
+            <PrChecks key={thread.id} threadId={thread.id} checksUrl={`${conversation.htmlUrl}/checks`} changedSince={firstNewItemId(conversation.items, newSince) === null ? newSince : null} onPullRequestError={reportPullRequestError} />
+          )}
         </>
       );
   } else if (missing) {

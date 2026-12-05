@@ -136,6 +136,16 @@ describe('ConversationPane', () => {
     expect(screen.queryByRole('heading', { name: "Couldn't load this conversation." })).not.toBeInTheDocument();
   });
 
+  it('should warn of lost access and show no PR checks section when the checks request is forbidden', async () => {
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => makeConversation(), fetch_pr_checks: () => Promise.reject({ kind: 'forbidden' } satisfies ConversationError) });
+    open([makeThread()]);
+    render(<ConversationPane />);
+
+    expect(await screen.findByRole('region', { name: 'You may have lost access to this pull request.' })).toBeInTheDocument();
+    expect(screen.getByText('Open')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'PR checks' })).not.toBeInTheDocument();
+  });
+
   it('should show no banner when the refresh fails offline with a saved copy', async () => {
     installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => Promise.reject({ kind: 'offline' } satisfies ConversationError) });
     open([makeThread()]);
