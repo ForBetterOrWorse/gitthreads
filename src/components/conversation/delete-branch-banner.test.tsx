@@ -56,17 +56,18 @@ describe('DeleteBranchBanner', () => {
 
   it('should show the reason and a link that opens the pull request when deleting fails', async () => {
     const user = userEvent.setup();
-    const failure: DeleteBranchError = { reason: 'Resource not accessible by personal access token', pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
+    const reason = 'Resource not accessible by personal access token';
+    const failure: DeleteBranchError = { failure: { kind: 'githubDenied', message: reason }, pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
     const openLink = vi.fn();
     installTauriMocks({ delete_branch: () => Promise.reject(failure), open_link: openLink });
     renderBanner();
 
     await user.click(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]);
 
-    expect(await screen.findByText(failure.reason)).toBeInTheDocument();
+    expect(await screen.findByText(reason)).toBeInTheDocument();
     const region = screen.getByRole('region', { name: "Couldn't delete the branch." });
     expect(region).toHaveFocus();
-    expect(region).toHaveAccessibleDescription(failure.reason);
+    expect(region).toHaveAccessibleDescription(reason);
     expect(screen.getAllByRole('button', { name: 'Delete branch' })[0]).toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: 'View pull request on GitHub' })[0]);
     expect(openLink).toHaveBeenCalledExactlyOnceWith({ url: failure.pullRequestUrl });
@@ -74,7 +75,7 @@ describe('DeleteBranchBanner', () => {
 
   it('should offer the pull request link to copy when it cannot open', async () => {
     const user = userEvent.setup();
-    const failure: DeleteBranchError = { reason: 'The branch no longer exists.', pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
+    const failure: DeleteBranchError = { failure: { kind: 'refused', reason: 'The branch no longer exists.' }, pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
     installTauriMocks({ delete_branch: () => Promise.reject(failure), open_link: () => Promise.reject('no browser') });
     renderBanner();
     await user.click(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]);

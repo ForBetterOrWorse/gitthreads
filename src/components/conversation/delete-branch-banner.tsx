@@ -3,6 +3,7 @@ import { BranchName, Button, Tooltip } from '@primer/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { DeleteBranchError } from '../../ipc/bindings/DeleteBranchError';
+import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
 import { deleteBranch, isDeleteBranchError, openLink } from '../../ipc/commands';
 import { showOpenFailure } from './open-on-github';
 import { PanelPrompt } from './panel-prompt';
@@ -13,6 +14,28 @@ type DeleteBranchBannerProps = {
   /** Why deleting is unavailable (offline), or `null` while it works. */
   unavailableReason: string | null;
 };
+
+function failureText(failure: DeleteBranchFailure): string {
+  switch (failure.kind) {
+    case 'refused':
+      return failure.reason;
+    case 'githubDenied':
+      return failure.message;
+    case 'request':
+      switch (failure.error.kind) {
+        case 'offline':
+          return "You're offline.";
+        case 'rateLimited':
+          return 'GitHub rate limit reached';
+        case 'sessionEnded':
+          return 'GitHub rejected the token';
+        case 'other':
+          return failure.error.message;
+        default:
+          return 'GitHub returned an error';
+      }
+  }
+}
 
 type Phase = { refId: string; step: 'deleting' | 'deleted' };
 type Failure = { refId: string; error: DeleteBranchError };
@@ -51,7 +74,7 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
         setPhase({ refId, step: 'deleted' });
       },
       (reason: unknown) => {
-        const fallback: DeleteBranchError = { reason: 'Something went wrong. Try again later.', pullRequestUrl: conversation?.htmlUrl ?? '' };
+        const fallback: DeleteBranchError = { failure: { kind: 'refused', reason: 'Something went wrong. Try again later.' }, pullRequestUrl: conversation?.htmlUrl ?? '' };
         setFailure({ refId, error: isDeleteBranchError(reason) ? reason : fallback });
         setPhase(null);
       }
@@ -90,7 +113,7 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
       <PanelPrompt
         tile={{ icon: <AlertIcon size={24} />, tone: 'critical' }}
         title="Couldn't delete the branch."
-        description={error.reason}
+        description={failureText(error.failure)}
         descriptionId={reasonId}
         actions={
           <>

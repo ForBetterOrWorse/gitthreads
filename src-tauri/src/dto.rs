@@ -1498,11 +1498,28 @@ pub enum ConversationError {
 /// Why a branch could not be deleted. `pull_request_url` backs the "View pull request" link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, TS)]
 #[serde(rename_all = "camelCase")]
-#[error("{reason}")]
+#[error("{failure}")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct DeleteBranchError {
-    pub reason: String,
+    pub failure: DeleteBranchFailure,
     pub pull_request_url: String,
+}
+
+/// What stopped the deletion. `Request` nests the `ConversationError` under `error`, because that
+/// enum is itself tagged on `kind`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum DeleteBranchFailure {
+    /// A rule kept the branch: not merged, already gone, new commits, the default branch, no pull
+    /// request, or not a pull request.
+    #[error("{reason}")]
+    Refused { reason: String },
+    /// GitHub refused the deletion and said why, such as branch protection.
+    #[error("{message}")]
+    GithubDenied { message: String },
+    #[error("{error}")]
+    Request { error: ConversationError },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
