@@ -1,7 +1,8 @@
 import { getResponse } from 'msw';
-import type { MockConversation, MockConversationOnlyItem, MockInbox, MockThread } from '../data/generate-inbox';
+import { generateInbox, type MockConversation, type MockConversationOnlyItem, type MockInbox, type MockThread } from '../data/generate-inbox';
 import { createMockState, type MockState, type Scenario } from '../mock-state';
-import { createGraphqlHandlers, findForbiddenRepo, SLOW_DELAY_MS } from './graphql';
+import { createGraphqlHandlers, findForbiddenRepo, FIRST_ANSWER_GRACE_MS, SLOW_DELAY_MS } from './graphql';
+import { createRestHandlers } from './rest';
 import { PAGE_SIZE } from './graphql-shapes';
 
 const BASE_URL = 'http://127.0.0.1:4010';
@@ -746,7 +747,7 @@ describe('conversation events', () => {
 
   it('should serve every conversation-only item type to the conversation queries and keep each out of the activity window', async () => {
     const state = createState();
-    const threads = state.accounts.mainuser.inbox.threads;
+    const threads = state.accounts.mainuser.inbox.threads.filter((t) => t.failure === undefined);
     const pullRequests = threads.filter((t) => t.conversation.kind === 'pullRequest');
     const issues = threads.filter((t) => t.conversation.kind === 'issue');
     const conversation = (await Promise.all([...pullRequests.map((thread) => conversationNodes(state, 'PullRequestConversation', thread)), ...issues.map((thread) => conversationNodes(state, 'IssueConversation', thread))])).flat();
@@ -767,7 +768,7 @@ describe('conversation events', () => {
 
   it('should serve isMinimized and minimizedReason on every comment, review, and review comment of a pull request', async () => {
     const state = createState();
-    const threads = state.accounts.mainuser.inbox.threads.filter((t) => t.conversation.kind === 'pullRequest');
+    const threads = state.accounts.mainuser.inbox.threads.filter((t) => t.conversation.kind === 'pullRequest' && t.failure === undefined);
     const all = (await Promise.all(threads.map((thread) => conversationNodes(state, 'PullRequestConversation', thread)))).flat();
     const reviews = all.filter((node) => node.__typename === 'PullRequestReview');
     const authored = [...all.filter((node) => node.__typename === 'IssueComment'), ...reviews, ...reviews.flatMap((node) => (node.comments as { nodes: Record<string, unknown>[] }).nodes)];
@@ -1017,7 +1018,263 @@ describe('auth and scenarios', () => {
   });
 });
 
+describe('error-case threads', () => {
+  type Kind = 'serverError' | 'rateLimited' | 'forbidden' | 'notFound' | 'restricted' | 'branchProtected';
+  type FailingOperation = 'IssueConversation' | 'PullRequestConversation' | 'DiscussionConversation' | 'CommitConversation' | 'PullRequestChecks' | 'DeleteRef';
+
+  const cases: [title: string, operation: FailingOperation, kind: Kind][] = [
+    ['Conversation: server error', 'IssueConversation', 'serverError'],
+    ['Conversation: rate limit', 'IssueConversation', 'rateLimited'],
+    ['Conversation: access denied', 'IssueConversation', 'forbidden'],
+    ['Conversation: not found', 'IssueConversation', 'notFound'],
+    ["Conversation: org hasn't approved", 'IssueConversation', 'restricted'],
+    ['Conversation: pull request not found', 'PullRequestConversation', 'notFound'],
+    ['Conversation: discussion not found', 'DiscussionConversation', 'notFound'],
+    ['Conversation: commit not found', 'CommitConversation', 'notFound'],
+    ['PR checks: server error', 'PullRequestChecks', 'serverError'],
+    ['PR checks: rate limit', 'PullRequestChecks', 'rateLimited'],
+    ['PR checks: access denied', 'PullRequestChecks', 'forbidden'],
+    ['PR checks: not found', 'PullRequestChecks', 'notFound'],
+    ["PR checks: org hasn't approved", 'PullRequestChecks', 'restricted'],
+    ['Delete branch: server error', 'DeleteRef', 'serverError'],
+    ['Delete branch: rate limit', 'DeleteRef', 'rateLimited'],
+    ['Delete branch: branch protection', 'DeleteRef', 'branchProtected'],
+    ['Delete branch: access denied', 'DeleteRef', 'forbidden'],
+    ['Delete branch: branch already deleted', 'DeleteRef', 'notFound'],
+  ];
+
+  const paths: Record<FailingOperation, string[]> = {
+    IssueConversation: ['repository', 'issue'],
+    PullRequestConversation: ['repository', 'pullRequest'],
+    DiscussionConversation: ['repository', 'discussion'],
+    CommitConversation: ['repository', 'object'],
+    PullRequestChecks: ['repository', 'pullRequest'],
+    DeleteRef: ['deleteRef'],
+  };
+
+  function errorCase(state: MockState, title: string) {
+    const thread = state.accounts.mainuser.inbox.threads.find((candidate) => candidate.notification.subject.title === title);
+    if (!thread) {
+      throw new Error(`No error case titled ${title}`);
+    }
+    return { thread, conversation: thread.conversation, ...split(thread.notification.repository.full_name) };
+  }
+
+  function pullRequestOf(state: MockState, title: string) {
+    const found = errorCase(state, title);
+    if (found.conversation.kind !== 'pullRequest') {
+      throw new Error(`${title} is not a pull request`);
+    }
+    return { ...found, conversation: found.conversation };
+  }
+
+  /** The Delete branch rules the app checks on a fresh `PullRequestConversation` answer before it deletes. */
+  function deletable(pullRequest: { headRefOid: string; headRef: { name: string; target: { oid: string } } | null; headRepository: { defaultBranchRef: { name: string } } }): boolean {
+    return pullRequest.headRef !== null && pullRequest.headRef.target.oid === pullRequest.headRefOid && pullRequest.headRef.name !== pullRequest.headRepository.defaultBranchRef.name;
+  }
+
+  /** The response the app maps to each failure kind: GitHub's shape for that failure, with the failed field null. */
+  function plannedResponse(kind: Kind, path: string[]): { status: number; body: unknown } {
+    const nullAt = path.reduceRight<unknown>((inner, key) => ({ [key]: inner }), null) as Record<string, unknown>;
+    const failed = (error: Record<string, unknown>) => ({ status: 200, body: { data: expect.objectContaining(nullAt), errors: [{ path, ...error }] } });
+    switch (kind) {
+      case 'serverError':
+        return { status: 500, body: { message: 'Server Error' } };
+      case 'rateLimited':
+        return { status: 200, body: { data: null, errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }] } };
+      case 'forbidden':
+        return failed({ type: 'FORBIDDEN', message: 'Resource not accessible by personal access token' });
+      case 'notFound':
+        return failed({ type: 'NOT_FOUND', message: expect.any(String) });
+      case 'restricted':
+        return failed({ type: 'FORBIDDEN', message: expect.stringContaining('the `mock-org` organization has enabled OAuth App access restrictions') });
+      case 'branchProtected':
+        return failed({ message: 'Cannot delete this branch: it is protected by a branch protection rule.' });
+    }
+  }
+
+  function variablesFor(operation: FailingOperation, { conversation, owner, name }: ReturnType<typeof errorCase>) {
+    switch (conversation.kind) {
+      case 'pullRequest':
+        return operation === 'DeleteRef' ? { refId: conversation.headRef?.id } : { owner, name, number: conversation.number };
+      case 'commit':
+        return { owner, name, oid: conversation.oid };
+      case 'issue':
+      case 'discussion':
+        return { owner, name, number: conversation.number };
+      default:
+        throw new Error(`No GraphQL request for a ${conversation.kind} case`);
+    }
+  }
+
+  it.each(cases)('should fail %s with its planned response', async (title, operation, kind) => {
+    const state = createState();
+
+    const response = await run(state, operation, variablesFor(operation, errorCase(state, title)));
+
+    expect(response).toEqual(plannedResponse(kind, paths[operation]));
+  });
+
+  // The app's activity check covers issues, pull requests, and discussions; a commit has none.
+  const activityCases = cases.flatMap(([title, operation]) => (operation === 'CommitConversation' ? [] : [[title, operation === 'DiscussionConversation' ? 'discussion' : 'issueOrPullRequest'] as const]));
+
+  it.each(activityCases)('should answer the activity check of %s', async (title, field) => {
+    const state = createState();
+    const { conversation, owner, name } = errorCase(state, title);
+    const number = 'number' in conversation ? conversation.number : null;
+
+    const { body } = await runBatch(state, [{ owner, name, number: Number(number), field }]);
+
+    expect(body.errors).toBeUndefined();
+    expect(body.data?.t0[field]).not.toBeNull();
+  });
+
+  it('should find the discussion case by its title, as the app does before it asks for the conversation', async () => {
+    const state = createState();
+    const { conversation, owner, name } = errorCase(state, 'Conversation: discussion not found');
+
+    const { body } = await run(state, 'FindDiscussion', { query: `repo:${owner}/${name} in:title "Conversation: discussion not found"` });
+
+    expect(body.data?.search.nodes).toEqual([expect.objectContaining({ number: 'number' in conversation ? conversation.number : null, title: 'Conversation: discussion not found' })]);
+  });
+
+  const otherQueries: Partial<Record<FailingOperation, string>> = { PullRequestConversation: 'PullRequestChecks', PullRequestChecks: 'PullRequestConversation', DeleteRef: 'PullRequestChecks' };
+  const pullRequestCases = cases.flatMap(([title, operation]) => {
+    const other = otherQueries[operation];
+    return other === undefined ? [] : [[title, other] as const];
+  });
+
+  it.each(pullRequestCases)('should answer the other pull request query of %s (%s)', async (title, query) => {
+    const state = createState();
+    const { conversation, owner, name } = pullRequestOf(state, title);
+
+    const { body } = await run(state, query, { owner, name, number: conversation.number });
+
+    expect(body.errors).toBeUndefined();
+    expect(body.data?.repository.pullRequest).not.toBeNull();
+  });
+
+  it('should keep the head branch of a Delete branch case after its failure, so it can be retried', async () => {
+    const state = createState();
+    const { conversation } = errorCase(state, 'Delete branch: branch protection');
+    const refId = conversation.kind === 'pullRequest' ? conversation.headRef?.id : null;
+    const version = state.accounts.mainuser.version;
+
+    await run(state, 'DeleteRef', { refId });
+    const retry = await run(state, 'DeleteRef', { refId });
+
+    expect(retry.body.errors?.[0].message).toBe('Cannot delete this branch: it is protected by a branch protection rule.');
+    expect(conversation.kind === 'pullRequest' && conversation.headRef?.id).toBe(refId);
+    expect(state.accounts.mainuser.version).toBe(version);
+  });
+
+  describe('refresh cases', () => {
+    const refreshCases: [title: string, kind: Kind][] = [
+      ['Refresh: server error', 'serverError'],
+      ['Refresh: rate limit', 'rateLimited'],
+      ['Refresh: access denied', 'forbidden'],
+      ['Refresh: not found', 'notFound'],
+      ["Refresh: org hasn't approved", 'restricted'],
+    ];
+
+    /** The app's inbox sync: page 1 of the `all=true` listing. */
+    async function listNotifications(state: MockState): Promise<{ id: string; unread: boolean }[]> {
+      const request = new Request(`${BASE_URL}/notifications?all=true&per_page=50`, { headers: { authorization: 'token ghp_mainuser' } });
+      const response = await getResponse(createRestHandlers(state), request, { baseUrl: BASE_URL });
+      if (!response) {
+        throw new Error('No handler matched GET /notifications');
+      }
+      return (await response.json()) as { id: string; unread: boolean }[];
+    }
+
+    it.each(refreshCases)('should answer %s until a listing shows its new activity, then fail with its planned response', async (title, kind) => {
+      const state = createState();
+      const found = errorCase(state, title);
+      const variables = variablesFor('IssueConversation', found);
+      const version = state.accounts.mainuser.version;
+
+      const first = await run(state, 'IssueConversation', variables);
+      const beforeListing = await run(state, 'IssueConversation', variables);
+      const listing = await listNotifications(state);
+      const later = await run(state, 'IssueConversation', variables);
+
+      for (const answer of [first, beforeListing]) {
+        expect(answer.status).toBe(200);
+        expect(answer.body.errors).toBeUndefined();
+        expect(answer.body.data?.repository.issue.title).toBe(title);
+      }
+      expect(state.accounts.mainuser.version).toBeGreaterThan(version);
+      expect(listing[0]).toMatchObject({ id: found.thread.notification.id, unread: false });
+      expect(later).toEqual(plannedResponse(kind, paths.IssueConversation));
+    });
+
+    it('should answer a refresh case again after a reset', async () => {
+      const state = createState();
+      const variables = variablesFor('IssueConversation', errorCase(state, 'Refresh: server error'));
+      await run(state, 'IssueConversation', variables);
+      await listNotifications(state);
+
+      state.reset();
+      const { status, body } = await run(state, 'IssueConversation', variables);
+
+      expect(status).toBe(200);
+      expect(body.errors).toBeUndefined();
+    });
+  });
+
+  describe('branch change cases', () => {
+    interface PullRequestAnswer {
+      headRefOid: string;
+      headRef: { id: string; name: string; target: { oid: string } } | null;
+      headRepository: { defaultBranchRef: { name: string } };
+    }
+
+    const changeCases: [title: string, changed: (answer: PullRequestAnswer) => boolean][] = [
+      ['Delete branch: new commits after merge', (answer) => answer.headRef?.target.oid !== answer.headRefOid],
+      ['Delete branch: became the default branch', (answer) => answer.headRepository.defaultBranchRef.name === answer.headRef?.name],
+    ];
+
+    function stateAt(clock: { ms: number }): MockState {
+      return createMockState({ seed: 1, threadCount: 200, now: () => new Date(clock.ms) });
+    }
+
+    it.each(changeCases)('should show %s deletable to its first requests and changed after the grace period', async (title, changed) => {
+      const clock = { ms: Date.parse('2026-11-16T12:00:00Z') };
+      const state = stateAt(clock);
+      const { conversation, owner, name } = pullRequestOf(state, title);
+      const variables = { owner, name, number: conversation.number };
+
+      const first = await run(state, 'PullRequestConversation', variables);
+      const duplicate = await run(state, 'PullRequestConversation', variables);
+      clock.ms += FIRST_ANSWER_GRACE_MS;
+      const later = await run(state, 'PullRequestConversation', variables);
+
+      const answers = [first, duplicate, later].map(({ body }) => body.data?.repository.pullRequest as PullRequestAnswer);
+      expect(answers.map(deletable)).toEqual([true, true, false]);
+      expect(changed(answers[2])).toBe(true);
+    });
+
+    it.each(changeCases)('should keep the branch of %s when DeleteRef reaches it', async (title) => {
+      const state = stateAt({ ms: Date.parse('2026-11-16T12:00:00Z') });
+      const { conversation } = pullRequestOf(state, title);
+      const refId = conversation.headRef?.id;
+
+      const { body } = await run(state, 'DeleteRef', { refId });
+
+      expect(body.data?.deleteRef).toBeNull();
+      expect(body.errors).toEqual([{ path: ['deleteRef'], message: expect.stringContaining('should have refused') }]);
+      expect(conversation.headRef?.id).toBe(refId);
+    });
+  });
+});
+
 describe('forbidden-repo scenario', () => {
+  it('should lock the same repository whether or not the inbox holds the error cases', () => {
+    const options = { seed: 1, threadCount: 200, login: 'mainuser', userId: 1001 };
+
+    expect(findForbiddenRepo(generateInbox({ ...options, errorCases: true }))).toBe(findForbiddenRepo(generateInbox(options)));
+  });
+
   it('should answer FORBIDDEN for that repository', async () => {
     const state = createState();
     state.scenario = 'forbidden-repo';

@@ -1,16 +1,18 @@
-import { MarkGithubIcon } from '@primer/octicons-react';
-import { Banner, Stack, VisuallyHidden } from '@primer/react';
-import { Blankslate, SkeletonText } from '@primer/react/experimental';
-import { useEffect, useMemo, useRef } from 'react';
+import { VisuallyHidden } from '@primer/react';
+import { SkeletonText } from '@primer/react/experimental';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import { isNotificationEvent, isWholeThread } from '../../inbox/home-of';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { itemKey, listNoun, resolveItem } from '../../inbox/select-items';
-import type { AuthMethod } from '../../ipc/bindings/AuthMethod';
 import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
-import { formatTime } from '../app-shell/format-time';
+import { type ActionId, type ErrorEntry, describeGithubError } from '../feedback/github-errors';
+import type { Message, MessageAction } from '../feedback/message';
+import { MessageBanner } from '../feedback/message-banner';
+import { MissingContent } from '../feedback/missing-content';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { AttentionPrompt } from './attention-prompt';
 import { CiRunView } from './ci-run-view';
@@ -22,37 +24,9 @@ import { NewUpdatesBanner } from './new-updates-banner';
 import { LinkFailureBanner } from './link-failure-banner';
 import { openItemOnGithub } from './open-on-github';
 import { PrChecks } from './pr-checks';
-import { restrictedReason } from './restricted-reason';
 import { useAttentionExpansion } from './use-attention-expansion';
-import { type LoadError, useConversation } from './use-conversation';
-
-type ShownError = Exclude<LoadError, { kind: 'offline' | 'restricted' }>;
-
-/** GitThreads checks a token's scopes only at sign-in, and a classic token's scopes can be edited on GitHub later, so a token user hears both causes. A GitHub sign-in always holds the scopes GitThreads asked for. */
-function forbiddenReason(authMethod: AuthMethod | null): string {
-  const tokenStep = authMethod === 'pat' ? 'Check that your token can read this repository, or ask' : 'Ask';
-  return `GitHub denied access to this conversation. ${tokenStep} an owner of the repository or its organization for access.`;
-}
-
-/** While an automatic retry is scheduled, the line gives its time; afterwards it gives GitHub's time and the reader retries. */
-function rateLimitReason(resumeAt: string, autoRetryAt: string | null): string {
-  return autoRetryAt === null ? `GitHub rate limit reached. Try again after ${formatTime(resumeAt)}.` : `GitHub rate limit reached. GitThreads will try again at ${formatTime(autoRetryAt)}.`;
-}
-
-function errorReason(error: ShownError, authMethod: AuthMethod | null, autoRetryAt: string | null): string {
-  switch (error.kind) {
-    case 'notFound':
-      return 'It may have been deleted or you lost access.';
-    case 'forbidden':
-      return forbiddenReason(authMethod);
-    case 'rateLimited':
-      return rateLimitReason(error.resumeAt, autoRetryAt);
-    case 'other':
-      return error.message;
-  }
-}
-
-const LOAD_FAILED_TITLE = "Couldn't load this conversation.";
+import { useConversation } from './use-conversation';
+import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 
 type ConversationPaneProps = {
   /** Opens the personal access token panel. Without it, the "Use a token" action does not render. Receives the button so focus can return to it. */
@@ -69,11 +43,16 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const item = useMemo(() => (openId === null ? null : resolveItem(applyPending(threads, pending), openId)), [threads, pending, openId]);
   const thread = item?.thread ?? null;
   const threadId = thread?.id ?? null;
+  const [prChecksError, setPrChecksError] = useState<{ threadId: string; error: ConversationError } | null>(null);
+  const reportPullRequestError = useCallback((error: ConversationError | null) => setPrChecksError(error === null || threadId === null ? null : { threadId, error }), [threadId]);
   // An item of an event category shows only its events. A whole-thread item, an item whose events only the notification shows
   // (a mention on a commit or release has no entry in the conversation), and a thread item show the whole conversation.
   const attention = item?.attention ?? null;
   const eventCategory = attention !== null && !isWholeThread(attention.category) && !attention.events.every(isNotificationEvent) ? attention.category : null;
-  const { conversation, error, loading, autoRetryAt, retry, stopAutoRetry } = useConversation(threadId, thread?.updatedAt ?? null);
+  const { conversation, savedCopy, error, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useConversation(threadId, thread?.updatedAt ?? null);
+  const linkFailure = useViewStore((state) => state.linkFailure);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const missingRef = useRef<HTMLDivElement>(null);
   const hasNewUpdates = useInboxStore((state) => threadId !== null && state.hasNewUpdates(threadId));
   const loadedItems = conversation === null || conversation.kind === 'none' ? null : conversation.items;
   const expansion = useAttentionExpansion(item?.key ?? null, eventCategory === null ? null : loadedItems, eventCategory === null ? null : (attention?.events ?? null));
@@ -84,10 +63,41 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const dividerSince = useViewStore((state) => state.dividerSince);
   const setDividerSince = useViewStore((state) => state.setDividerSince);
 
-  // The load error banner shows while the thread has no conversation, so it is announced from the same text.
-  // Stopping automatic retries keeps focus on the same banner button while its label and the reason change, so the new reason is announced too.
-  const shownError = conversation === null && error !== null && error.kind !== 'offline' ? error : null;
-  useAnnounceOnShow(shownError ? `${LOAD_FAILED_TITLE} ${shownError.kind === 'restricted' ? restrictedReason(shownError.org) : errorReason(shownError, authMethod, autoRetryAt)}` : null, { key: autoRetryAt ?? shownError });
+  // The app banner says when GitHub's rate limit holds every request, so the pane leaves that reason to it. Offline replaces that banner, so then the pane says it.
+  const rateLimitResumeAt = useShownRateLimit();
+  const statedByApp = useMemo<ConversationError[]>(() => (rateLimitResumeAt === null ? [] : [{ kind: 'rateLimited', resumeAt: rateLimitResumeAt }]), [rateLimitResumeAt]);
+  // With nothing to show, the error replaces the conversation. With a conversation, it is a warning banner above it.
+  // The reader's Try again moves focus to the body so it is not lost with the button, and a failed retry moves it to the new message.
+  const entry =
+    thread !== null && error !== null
+      ? describeGithubError(error, { target: 'conversation', itemType: thread.subjectType }, { authMethod, contentShown: conversation !== null, savedCopy, autoRetryAt, retriesUsedUp, canUseToken: onUseToken !== undefined, statedAbove: statedByApp })
+      : null;
+  const missing = conversation === null ? entry : null;
+  // An error that appears beside the conversation: the refresh's, or the one PR checks found about the pull request. Both describe the same item, so the refresh's replaces the other.
+  const prChecksEntry =
+    thread !== null && prChecksError?.threadId === thread.id
+      ? describeGithubError(
+          prChecksError.error,
+          { target: 'pullRequest', itemType: thread.subjectType },
+          { authMethod, contentShown: true, savedCopy, autoRetryAt: null, retriesUsedUp: false, canUseToken: onUseToken !== undefined, statedAbove: statedByApp }
+        )
+      : null;
+  const paneError = conversation === null ? null : (entry ?? prChecksEntry);
+  // A link failure comes first because the reader just clicked, and it can be dismissed. The pane banners that wait show once it clears.
+  const shownPaneError = linkFailure === null ? paneError : null;
+  const shownNewUpdates = linkFailure === null && shownPaneError === null && hasNewUpdates;
+  // PR checks render only while the pane banner isn't about the pull request, so a pane banner above them is the refresh's.
+  const statedAboveChecks = shownPaneError !== null && error !== null ? [...statedByApp, error] : statedByApp;
+
+  // An error nobody asked for is announced once. After the reader's Try again, the focus move to the new message reads it instead.
+  const announced = missing !== null ? (retriedByReader ? null : missing) : shownPaneError;
+  useAnnounceOnShow(announced === null ? null : [announced.title, announced.description].filter((text) => text !== null).join(' '));
+
+  useEffect(() => {
+    if (retriedByReader && conversation === null && error !== null) {
+      missingRef.current?.focus();
+    }
+  }, [retriedByReader, conversation, error]);
 
   // Captured once per opened thread, before the mark-read effect below changes the thread. Declared first so it runs first.
   // A thread opened with new updates is not marked read, so loading them captures again from the loaded thread.
@@ -129,28 +139,43 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     return (
       <div className={styles.pane}>
         <LinkFailureBanner />
-        <Stack justify="center" padding="normal" gap="none" className={styles.empty}>
-          <Blankslate size="small">
-            <Blankslate.Heading>Select {noun === 'item' ? 'an item' : 'a thread'} to read it</Blankslate.Heading>
-          </Blankslate>
-        </Stack>
+        <div className={styles.empty}>
+          <MissingContent title={`Select ${noun === 'item' ? 'an item' : 'a thread'} to read it`} />
+        </div>
       </div>
     );
   }
 
+  const openThreadId = thread.id;
+
+  function messageFor(shown: ErrorEntry): Message {
+    const { action, ...rest } = shown;
+    return { ...rest, action: action === null ? undefined : toAction(action) };
+  }
+
+  function toAction(id: ActionId): MessageAction {
+    switch (id) {
+      case 'retry':
+        return {
+          label: 'Try again',
+          onClick: () => {
+            bodyRef.current?.focus();
+            retry();
+          },
+        };
+      case 'openOnGithub':
+        return { label: 'Open on GitHub', external: true, onClick: () => openItemOnGithub(itemKey(openThreadId, attention?.category)) };
+      case 'useToken':
+        if (onUseToken === undefined) {
+          throw new Error('The catalog offers Use a token only when the pane can open the token panel.');
+        }
+        return { label: 'Use a token', onClick: (event) => onUseToken(event.currentTarget) };
+    }
+  }
+
   let body;
   if (conversation?.kind === 'none') {
-    body = (
-      <Stack justify="center" gap="none" className={styles.centered}>
-        <Blankslate size="small">
-          <Blankslate.Heading>Details for this notification aren&apos;t available</Blankslate.Heading>
-          {/* PrimaryAction passes its props to Primer's Button, but its types leave out leadingVisual. */}
-          <Blankslate.PrimaryAction {...({ leadingVisual: MarkGithubIcon } as object)} onClick={() => openItemOnGithub(itemKey(thread.id, attention?.category))}>
-            Open on GitHub
-          </Blankslate.PrimaryAction>
-        </Blankslate>
-      </Stack>
-    );
+    body = <MissingContent headingLevel="h3" title="Details for this notification aren't available" action={{ label: 'Open on GitHub', external: true, onClick: () => openItemOnGithub(itemKey(thread.id, attention?.category)) }} />;
   } else if (conversation?.kind === 'ciRun') {
     if (conversation.ciRun === null) {
       throw new Error('A ciRun conversation has no ciRun.');
@@ -163,35 +188,22 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
         <ConversationTimeline key={item?.key} conversation={conversation} collapse={{ events: attention.events, expanded: expansion.expanded, onExpand: expansion.expand }} />
       ) : (
         <>
-          <ConversationTimeline key={thread.id} conversation={conversation} newSince={newSince} endBreak={conversation.kind === 'pullRequest'} />
-          {conversation.kind === 'pullRequest' && <PrChecks key={thread.id} threadId={thread.id} checksUrl={`${conversation.htmlUrl}/checks`} changedSince={firstNewItemId(conversation.items, newSince) === null ? newSince : null} />}
+          {/* The break separates the timeline from PR checks, which show nothing while they report an error about the whole pull request. */}
+          <ConversationTimeline key={thread.id} conversation={conversation} newSince={newSince} endBreak={conversation.kind === 'pullRequest' && prChecksEntry === null} />
+          {conversation.kind === 'pullRequest' && (
+            <PrChecks
+              key={`checks:${thread.id}`}
+              threadId={thread.id}
+              checksUrl={`${conversation.htmlUrl}/checks`}
+              changedSince={firstNewItemId(conversation.items, newSince) === null ? newSince : null}
+              onPullRequestError={reportPullRequestError}
+              statedAbove={statedAboveChecks}
+            />
+          )}
         </>
       );
-  } else if (error?.kind === 'offline') {
-    body = (
-      <Stack justify="center" gap="none" className={styles.centered}>
-        <Blankslate size="small">
-          <Blankslate.Heading>This conversation hasn&apos;t been loaded yet</Blankslate.Heading>
-          <Blankslate.Description>It&apos;ll load when you&apos;re back online.</Blankslate.Description>
-        </Blankslate>
-      </Stack>
-    );
-  } else if (error?.kind === 'restricted') {
-    body = (
-      <Banner title={LOAD_FAILED_TITLE} variant="warning" primaryAction={onUseToken ? <Banner.PrimaryAction onClick={(event) => onUseToken(event.currentTarget)}>Use a token</Banner.PrimaryAction> : undefined}>
-        <Banner.Description>{restrictedReason(error.org)}</Banner.Description>
-      </Banner>
-    );
-  } else if (error) {
-    body = (
-      <Banner
-        title={LOAD_FAILED_TITLE}
-        variant="critical"
-        primaryAction={autoRetryAt === null ? <Banner.PrimaryAction onClick={retry}>Try again</Banner.PrimaryAction> : <Banner.PrimaryAction onClick={stopAutoRetry}>Stop retrying</Banner.PrimaryAction>}
-      >
-        <Banner.Description>{errorReason(error, authMethod, autoRetryAt)}</Banner.Description>
-      </Banner>
-    );
+  } else if (missing) {
+    body = <MissingContent ref={missingRef} headingLevel="h3" title={missing.title} description={missing.description} icon={missing.icon} action={messageFor(missing).action} />;
   } else if (loading) {
     body = (
       <div role="status">
@@ -206,9 +218,10 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   return (
     <div className={styles.pane}>
       <LinkFailureBanner />
-      <NewUpdatesBanner threadId={thread.id} shown={hasNewUpdates} />
+      <MessageBanner placement="pane" message={shownPaneError === null ? null : messageFor(shownPaneError)} />
+      <NewUpdatesBanner threadId={thread.id} shown={shownNewUpdates} />
       <ConversationHeader thread={thread} attention={item?.attention} conversation={conversation} unavailableReason={unavailableReason} />
-      <div className={styles.body}>
+      <div ref={bodyRef} tabIndex={-1} className={styles.body}>
         {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} expansion={expansion} unavailableReason={unavailableReason} />}
         <DeleteBranchBanner threadId={thread.id} conversation={conversation} unavailableReason={unavailableReason} />
         {body}

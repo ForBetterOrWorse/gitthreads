@@ -16,7 +16,7 @@ import { emitMockEvent, installTauriMocks } from './test/tauri-mocks';
 const signedOut: Session = { status: 'signedOut', account: null, authMethod: null, tokenExpiresAt: null, mockMode: true };
 const account = { id: 1, login: 'octocat', avatarUrl: 'https://example.test/a.png' };
 const signedIn: Session = { ...signedOut, status: 'signedIn', account, authMethod: 'pat' };
-const inbox = { threads: [], sync: { state: 'idle' as const, lastUpdatedAt: null } };
+const inbox = { threads: [], sync: { state: 'idle' as const, lastUpdatedAt: null }, rateLimitHold: null };
 const ready = (): LaunchState => 'ready';
 const alertRules: AlertRule[] = [
   { scope: 'group', key: 'need-attention', enabled: true },
@@ -34,7 +34,7 @@ describe('App', () => {
     useSessionStore.setState({ session: null });
     useInboxStore.setState({ loaded: false });
     usePreferencesStore.setState({ singleKeyShortcuts: false, colorMode: 'auto' });
-    useViewStore.setState({ screen: 'inbox', settingsSection: 'general' });
+    useViewStore.setState({ screen: 'inbox', settingsSection: 'general', openId: null });
   });
 
   it('should show only the out-of-date screen and never read the session when the data file is newer', async () => {

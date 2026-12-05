@@ -26,7 +26,7 @@ use tauri::async_runtime::RwLock;
 use tauri::{Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
-use dto::{SessionStatus, SyncStatus};
+use dto::{RateLimitHold, SessionStatus, SyncStatus};
 
 use auth::credentials::{CredentialStore, FileStore, KeychainStore};
 use auth::refresh::Auth;
@@ -36,7 +36,23 @@ use config::Config;
 use dto::Session;
 use github::GitHubClient;
 use state::AppState;
-use sync::poller::stored_status;
+use sync::poller::{RATE_LIMIT_HOLD_EVENT, stored_status};
+
+/// Emits `rate-limit-hold` each time the client's rate-limit hold is set or moves. A hold that ends
+/// sends nothing, because the webview hides it once its time passes. The task ends when the client
+/// is dropped.
+fn forward_rate_limit_holds(app: &tauri::AppHandle, github: &GitHubClient) {
+    let app = app.clone();
+    let mut hold = github.subscribe_rate_limit_hold();
+    tauri::async_runtime::spawn(async move {
+        while hold.changed().await.is_ok() {
+            let resume_at = *hold.borrow_and_update();
+            if let Some(resume_at) = resume_at {
+                let _ = app.emit(RATE_LIMIT_HOLD_EVENT, RateLimitHold::new(resume_at));
+            }
+        }
+    });
+}
 
 fn build_state(
     app: &tauri::AppHandle,
@@ -55,6 +71,7 @@ fn build_state(
         session,
     } = auth::session::launch(&config, &data_dir, credentials.as_ref())?;
     let github = GitHubClient::new(&config)?;
+    forward_rate_limit_holds(app, &github);
     let session = Arc::new(RwLock::new(session));
     let emitter = app.clone();
     let auth = Auth::new(

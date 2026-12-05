@@ -9,6 +9,7 @@ import type { BackupPreferences } from './bindings/BackupPreferences';
 import type { Conversation } from './bindings/Conversation';
 import type { ConversationError } from './bindings/ConversationError';
 import type { DeleteBranchError } from './bindings/DeleteBranchError';
+import type { DeleteBranchFailure } from './bindings/DeleteBranchFailure';
 import type { DeviceCode } from './bindings/DeviceCode';
 import type { DeviceSignInFailure } from './bindings/DeviceSignInFailure';
 import type { ExportError } from './bindings/ExportError';
@@ -113,7 +114,19 @@ export function isDeviceSignInFailure(value: unknown): value is DeviceSignInFail
   return typeof value === 'object' && value !== null && 'kind' in value && typeof value.kind === 'string' && DEVICE_SIGN_IN_FAILURE_KINDS.has(value.kind);
 }
 
-const CONVERSATION_ERROR_KINDS: ReadonlySet<string> = new Set(['offline', 'notFound', 'forbidden', 'rateLimited', 'restricted', 'gone', 'other']);
+// A record keyed by the generated union, so a kind added in Rust fails to compile here until it is listed.
+const CONVERSATION_ERROR_KIND_TABLE: Record<ConversationError['kind'], true> = {
+  offline: true,
+  notFound: true,
+  forbidden: true,
+  rateLimited: true,
+  restricted: true,
+  gone: true,
+  sessionEnded: true,
+  serverError: true,
+  other: true,
+};
+const CONVERSATION_ERROR_KINDS: ReadonlySet<string> = new Set(Object.keys(CONVERSATION_ERROR_KIND_TABLE));
 
 /** `fetchConversation` rejects with a `ConversationError`. Use this guard in a `catch`. */
 export function isConversationError(value: unknown): value is ConversationError {
@@ -122,7 +135,23 @@ export function isConversationError(value: unknown): value is ConversationError 
 
 /** `deleteBranch` rejects with a `DeleteBranchError`. Use this guard in a `catch`. */
 export function isDeleteBranchError(value: unknown): value is DeleteBranchError {
-  return typeof value === 'object' && value !== null && 'reason' in value && typeof value.reason === 'string' && 'pullRequestUrl' in value && typeof value.pullRequestUrl === 'string';
+  return typeof value === 'object' && value !== null && 'pullRequestUrl' in value && typeof value.pullRequestUrl === 'string' && 'failure' in value && isDeleteBranchFailure(value.failure);
+}
+
+function isDeleteBranchFailure(value: unknown): value is DeleteBranchFailure {
+  if (typeof value !== 'object' || value === null || !('kind' in value)) {
+    return false;
+  }
+  switch (value.kind) {
+    case 'refused':
+      return 'reason' in value && typeof value.reason === 'string';
+    case 'githubDenied':
+      return 'message' in value && typeof value.message === 'string';
+    case 'request':
+      return 'error' in value && isConversationError(value.error);
+    default:
+      return false;
+  }
 }
 
 const EXPORT_ERROR_KINDS: ReadonlySet<string> = new Set(['diskFull', 'noAccess', 'other']);

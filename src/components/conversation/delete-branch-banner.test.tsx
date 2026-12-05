@@ -1,7 +1,10 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { DeleteBranchError } from '../../ipc/bindings/DeleteBranchError';
+import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
+import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { LiveRegion } from '../live-region/live-region';
@@ -12,6 +15,10 @@ const merged = makeConversation({
   state: 'merged',
   branch: { name: 'fix/flaky-test', refId: 'REF_1', repoNameWithOwner: 'acme/frontend' },
 });
+
+function failureOf(failure: DeleteBranchFailure): DeleteBranchError {
+  return { failure, pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
+}
 
 function renderBanner(overrides: { conversation?: typeof merged | null; unavailableReason?: string | null } = {}) {
   const { conversation = merged, unavailableReason = null } = overrides;
@@ -26,6 +33,7 @@ function renderBanner(overrides: { conversation?: typeof merged | null; unavaila
 describe('DeleteBranchBanner', () => {
   beforeEach(() => {
     useViewStore.setState({ linkFailure: null });
+    useSyncStore.setState({ syncStatus: null });
   });
 
   it('should render nothing when the conversation has no branch', () => {
@@ -56,25 +64,26 @@ describe('DeleteBranchBanner', () => {
 
   it('should show the reason and a link that opens the pull request when deleting fails', async () => {
     const user = userEvent.setup();
-    const failure: DeleteBranchError = { reason: 'Resource not accessible by personal access token', pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
+    const reason = 'Resource not accessible by personal access token';
+    const failure: DeleteBranchError = { failure: { kind: 'githubDenied', message: reason }, pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
     const openLink = vi.fn();
     installTauriMocks({ delete_branch: () => Promise.reject(failure), open_link: openLink });
     renderBanner();
 
     await user.click(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]);
 
-    expect(await screen.findByText(failure.reason)).toBeInTheDocument();
+    expect(await screen.findByText(reason)).toBeInTheDocument();
     const region = screen.getByRole('region', { name: "Couldn't delete the branch." });
     expect(region).toHaveFocus();
-    expect(region).toHaveAccessibleDescription(failure.reason);
-    expect(screen.getAllByRole('button', { name: 'Delete branch' })[0]).toBeInTheDocument();
+    expect(region).toHaveAccessibleDescription(reason);
+    expect(screen.queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: 'View pull request on GitHub' })[0]);
     expect(openLink).toHaveBeenCalledExactlyOnceWith({ url: failure.pullRequestUrl });
   });
 
   it('should offer the pull request link to copy when it cannot open', async () => {
     const user = userEvent.setup();
-    const failure: DeleteBranchError = { reason: 'The branch no longer exists.', pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
+    const failure: DeleteBranchError = { failure: { kind: 'refused', reason: 'The branch no longer exists.' }, pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
     installTauriMocks({ delete_branch: () => Promise.reject(failure), open_link: () => Promise.reject('no browser') });
     renderBanner();
     await user.click(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]);
@@ -84,17 +93,152 @@ describe('DeleteBranchBanner', () => {
     await vi.waitFor(() => expect(useViewStore.getState().linkFailure).toEqual({ address: failure.pullRequestUrl }));
   });
 
-  it('should fall back to a generic reason and the conversation link for an unexpected failure', async () => {
+  it('should offer Delete branch again after an unknown failure, and delete on the second try', async () => {
     const user = userEvent.setup();
-    const openLink = vi.fn();
-    installTauriMocks({ delete_branch: () => Promise.reject('boom'), open_link: openLink });
+    const command = vi
+      .fn()
+      .mockRejectedValueOnce(failureOf({ kind: 'request', error: { kind: 'other', message: 'GitHub is having trouble.' } }))
+      .mockResolvedValueOnce(undefined);
+    installTauriMocks({ delete_branch: command });
+    renderBanner();
+    await user.click(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]);
+
+    await user.click((await screen.findAllByRole('button', { name: 'Delete branch' }))[0]);
+
+    expect(await screen.findByText(/was deleted/)).toBeInTheDocument();
+    expect(command).toHaveBeenCalledTimes(2);
+  });
+
+  it('should show no failure box when the session ended', async () => {
+    const user = userEvent.setup();
+    const command = vi.fn().mockRejectedValue(failureOf({ kind: 'request', error: { kind: 'sessionEnded' } }));
+    installTauriMocks({ delete_branch: command });
     renderBanner();
 
     await user.click(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]);
-    await user.click((await screen.findAllByRole('button', { name: 'View pull request on GitHub' }))[0]);
 
-    expect(screen.getByText('Something went wrong. Try again later.')).toBeInTheDocument();
-    expect(openLink).toHaveBeenCalledExactlyOnceWith({ url: 'https://github.com/acme/frontend/pull/42' });
+    await vi.waitFor(() => expect(command).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole('region', { name: "Couldn't delete the branch." })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]).toBeInTheDocument();
+  });
+
+  describe('when a retry cannot help yet', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function failWith(error: ConversationError) {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: new Date('2026-06-01T12:00:00Z') });
+      const command = vi.fn(() => Promise.reject(failureOf({ kind: 'request', error })));
+      installTauriMocks({ delete_branch: command });
+      renderBanner();
+      fireEvent.click(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const region = screen.getByRole('region', { name: "Couldn't delete the branch." });
+      const button = within(region).getByRole('button', { name: 'Delete branch' });
+      // A disabled Delete branch must not send the request again.
+      fireEvent.click(button);
+      expect(command).toHaveBeenCalledTimes(1);
+      return button;
+    }
+
+    it('should keep Delete branch disabled, with the reason as its description, until the rate limit resets', async () => {
+      const button = await failWith({ kind: 'rateLimited', resumeAt: '2026-06-01T12:02:00Z' });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).toHaveAccessibleDescription(/rate limit/);
+
+      act(() => {
+        vi.advanceTimersByTime(119_000);
+      });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(button).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    it('should keep Delete branch disabled, with the reason as its description, until the app is back online', async () => {
+      useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+      const button = await failWith({ kind: 'offline' });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).toHaveAccessibleDescription(/back online/);
+
+      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null } }));
+
+      expect(button).not.toHaveAttribute('aria-disabled', 'true');
+    });
+  });
+
+  describe('after server errors', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: new Date('2026-06-01T12:00:00Z') });
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+
+    async function press(name: string | RegExp) {
+      fireEvent.click(screen.getAllByRole('button', { name })[0]);
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+
+    function failureRegion() {
+      return screen.getByRole('region', { name: "Couldn't delete the branch." });
+    }
+
+    it('should keep Delete branch disabled until 15 seconds after a server error', async () => {
+      const command = vi.fn(() => Promise.reject(failureOf({ kind: 'request', error: { kind: 'serverError' } })));
+      installTauriMocks({ delete_branch: command });
+      renderBanner();
+      await press('Delete branch fix/flaky-test');
+      const button = within(failureRegion()).getByRole('button', { name: 'Delete branch' });
+
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).toHaveAccessibleDescription(/You can delete the branch at /);
+      fireEvent.click(button);
+      expect(command).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        vi.advanceTimersByTime(14_000);
+      });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(button).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    it('should leave only View pull request on GitHub after the third failure', async () => {
+      const command = vi.fn(() => Promise.reject(failureOf({ kind: 'request', error: { kind: 'serverError' } })));
+      installTauriMocks({ delete_branch: command });
+      renderBanner();
+      await press('Delete branch fix/flaky-test');
+      act(() => {
+        vi.advanceTimersByTime(15_000);
+      });
+      await press('Delete branch');
+      act(() => {
+        vi.advanceTimersByTime(30_000);
+      });
+      expect(within(failureRegion()).getByRole('button', { name: 'Delete branch' })).not.toHaveAttribute('aria-disabled', 'true');
+      await press('Delete branch');
+
+      expect(command).toHaveBeenCalledTimes(3);
+      expect(within(failureRegion()).queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
+      expect(within(failureRegion()).getByRole('button', { name: 'View pull request on GitHub' })).toBeInTheDocument();
+    });
   });
 
   it('should block activation and show the reason while unavailable', async () => {

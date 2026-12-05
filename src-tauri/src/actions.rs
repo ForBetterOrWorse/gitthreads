@@ -995,7 +995,7 @@ mod tests {
             let recorder = Arc::new(Recorder::default());
             let api_url = api_url.unwrap_or_else(|| server.uri());
             let shared = QueueShared {
-                github: mock_client(&api_url),
+                github: mock_client(&api_url).with_clock(Arc::clone(&time) as Arc<dyn Clock>),
                 auth: Arc::new(auth_at(
                     &server.uri(),
                     Arc::clone(&credentials) as Arc<dyn CredentialStore>,

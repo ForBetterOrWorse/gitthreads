@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { delay, http, HttpResponse, type RequestHandler } from 'msw';
 import type { AccountName } from '../accounts';
-import type { MockNotification } from '../data/generate-inbox';
+import type { MockNotification, MockThread } from '../data/generate-inbox';
 import type { MockState } from '../mock-state';
 import { authenticate, tokenKind } from './accepted-token';
 
@@ -146,6 +146,17 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
 
   const notFound = () => HttpResponse.json({ message: 'Not Found' }, { status: 404 });
 
+  /** The answer of an error case whose conversation request fails, or null to answer normally. The REST cases fail only as not found. */
+  const conversationFailure = ({ failure, notification }: MockThread): Response | null => {
+    if (failure?.operation !== 'conversation') {
+      return null;
+    }
+    if (failure.kind !== 'notFound' || failure.timing !== undefined) {
+      throw new Error(`The REST handlers fail a conversation only as not found, every time: ${notification.subject.title}`);
+    }
+    return notFound();
+  };
+
   return [
     http.get(
       '/user',
@@ -186,7 +197,7 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
     http.get(
       '/notifications',
       guarded(({ request }, { account }) => {
-        const { inbox, version, lastModified } = state.accounts[account];
+        const { inbox, version, lastModified, firstAnswers } = state.accounts[account];
         const url = new URL(request.url);
         const showAll = url.searchParams.get('all') === 'true';
         // Mirrors observed GitHub behavior: `is_done=true` lists only done threads, and `is_done=false`
@@ -215,7 +226,15 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
         if (link) {
           headers.link = link;
         }
-        return HttpResponse.json(visible.slice((page - 1) * perPage, page * perPage), { headers });
+        const listed = visible.slice((page - 1) * perPage, page * perPage);
+        // A refresh error case fails once the app has seen its moved `updated_at`, which this listing shows.
+        for (const notification of listed) {
+          const first = firstAnswers.get(notification.id);
+          if (first) {
+            first.listed = true;
+          }
+        }
+        return HttpResponse.json(listed, { headers });
       })
     ),
 
@@ -294,6 +313,10 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
         for (const thread of inbox.threads) {
           const { conversation, notification } = thread;
           if (conversation.kind === 'release' && conversation.id === id && notification.repository.full_name === fullName) {
+            const failed = conversationFailure(thread);
+            if (failed) {
+              return failed;
+            }
             return HttpResponse.json(
               {
                 id: conversation.id,
@@ -324,6 +347,13 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
         }
         const url = new URL(request.url);
         const branch = url.searchParams.get('branch');
+        // A CI notification names its branch in the title, and the app asks for that branch's runs.
+        const ciThread =
+          branch === null ? undefined : inbox.threads.find(({ notification }) => notification.repository.full_name === fullName && notification.subject.type === 'CheckSuite' && notification.subject.title.endsWith(` for ${branch} branch`));
+        const failed = ciThread === undefined ? null : conversationFailure(ciThread);
+        if (failed) {
+          return failed;
+        }
         const status = url.searchParams.get('status');
         const perPage = Math.min(parsePositiveInt(url.searchParams.get('per_page'), ACTIONS_DEFAULT_PER_PAGE), ACTIONS_MAX_PER_PAGE);
         const matching = inbox.workflowRuns

@@ -19,6 +19,7 @@
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "gen:types": "cargo test --manifest-path src-tauri/Cargo.toml export_bindings",
     "lint": "eslint . --quiet",
+    "format:check": "prettier --check --log-level warn .",
     "typecheck": "tsc --noEmit --pretty false && tsc -p mock-server --pretty false",
     "tauri": "tauri",
     "check:new-version": "bash scripts/check-new-version.sh",

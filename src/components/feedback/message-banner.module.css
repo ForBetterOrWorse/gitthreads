@@ -1,0 +1,14 @@
+.muted {
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  color: var(--fgColor-muted);
+}
+
+.icon {
+  flex: none;
+}
+
+.title {
+  flex: 1;
+  font-weight: var(--base-text-weight-semibold);
+}

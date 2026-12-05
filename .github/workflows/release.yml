@@ -65,11 +65,11 @@ jobs:
           - os: windows-latest
             artifact: release-windows
             bundles: nsis
-            rust-target: ""
+            rust-target: ''
           - os: ubuntu-22.04
             artifact: release-linux
             bundles: appimage,deb
-            rust-target: ""
+            rust-target: ''
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     environment: release

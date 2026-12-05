@@ -1,0 +1,69 @@
+import { Banner, Button, Stack } from '@primer/react';
+import { useId, type Ref } from 'react';
+import { BannerSlot } from '../app-shell/banner-slot';
+import { OPENS_BROWSER_ICON } from '../external-button';
+import type { Message } from './message';
+import styles from './message-banner.module.css';
+
+type MessageBannerProps = {
+  /** `null` while nothing should show. */
+  message: Message | null;
+  /** `pane` is flush at the top edge of one pane and about that pane's content. `section` is a bordered box in place of one section's content, about that section only. */
+  placement: 'pane' | 'section';
+  /** The banner takes focus programmatically, so a caller can move focus to it. */
+  ref?: Ref<HTMLElement>;
+};
+
+/** A message as a banner whose box shows its scope: one pane, or one section within it. */
+export function MessageBanner({ message, placement, ref }: MessageBannerProps) {
+  if (message === null) {
+    return <BannerSlot>{null}</BannerSlot>;
+  }
+  const { variant } = message;
+  return <BannerSlot>{variant === 'muted' ? <MutedBox message={message} ref={ref} /> : <MessageAsBanner message={message} variant={variant} placement={placement} ref={ref} />}</BannerSlot>;
+}
+
+type MessageAsBannerProps = { message: Message; variant: Exclude<Message['variant'], 'muted'>; placement: MessageBannerProps['placement']; ref?: Ref<HTMLElement> };
+
+function MessageAsBanner({ message, variant, placement, ref }: MessageAsBannerProps) {
+  return (
+    <Banner
+      ref={ref}
+      tabIndex={-1}
+      flush={placement === 'pane'}
+      title={message.title}
+      variant={variant}
+      primaryAction={
+        message.action && (
+          <Banner.PrimaryAction onClick={message.action.onClick} trailingVisual={message.action.external ? OPENS_BROWSER_ICON : undefined}>
+            {message.action.label}
+          </Banner.PrimaryAction>
+        )
+      }
+    >
+      {message.description !== null && <Banner.Description>{message.description}</Banner.Description>}
+    </Banner>
+  );
+}
+
+/** A quiet bordered box: the reason is in a banner above, so this only marks what is missing. */
+function MutedBox({ message, ref }: { message: Message; ref?: Ref<HTMLElement> }) {
+  const Icon = message.icon;
+  const titleId = useId();
+  // A caller can move focus here, so the box carries the title as its name.
+  return (
+    <div ref={ref as Ref<HTMLDivElement>} tabIndex={-1} role="group" aria-labelledby={titleId} className={styles.muted}>
+      <Stack direction="horizontal" align="center" gap="condensed" padding="normal">
+        <Icon aria-hidden="true" className={styles.icon} />
+        <span id={titleId} className={styles.title}>
+          {message.title}
+        </span>
+        {message.action && (
+          <Button size="small" trailingVisual={message.action.external ? OPENS_BROWSER_ICON : undefined} onClick={message.action.onClick}>
+            {message.action.label}
+          </Button>
+        )}
+      </Stack>
+    </div>
+  );
+}

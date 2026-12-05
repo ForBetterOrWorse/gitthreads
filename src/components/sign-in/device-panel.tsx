@@ -1,4 +1,4 @@
-import { CheckIcon, CopyIcon, LinkExternalIcon } from '@primer/octicons-react';
+import { CheckIcon, CopyIcon } from '@primer/octicons-react';
 import { Banner, Button, IconButton, Spinner, Stack } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
 import { useEffect, useRef, useState } from 'react';
@@ -7,6 +7,7 @@ import type { DeviceSignInFailure } from '../../ipc/bindings/DeviceSignInFailure
 import { cancelDeviceSignIn, isDeviceSignInFailure, openLink, startDeviceSignIn } from '../../ipc/commands';
 import { onDeviceSignInFailed } from '../../ipc/events';
 import { BannerSlot } from '../app-shell/banner-slot';
+import { ExternalButton } from '../external-button';
 import { announce } from '../live-region/announce';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { Link } from '../link';
@@ -181,9 +182,9 @@ export function DevicePanel({ onUseToken, onWaitingChange }: DevicePanelProps) {
         </div>
         <BannerSlot>
           {openFailed ? null : (
-            <Button ref={openRef} variant="primary" trailingVisual={LinkExternalIcon} onClick={() => handleOpen(code.verificationUri)}>
+            <ExternalButton ref={openRef} variant="primary" onClick={() => handleOpen(code.verificationUri)}>
               Open GitHub
-            </Button>
+            </ExternalButton>
           )}
         </BannerSlot>
         <BannerSlot className={styles.banner}>{openFailed ? <OpenLinkFallback address={code.verificationUri} /> : null}</BannerSlot>

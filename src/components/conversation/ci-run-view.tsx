@@ -1,6 +1,5 @@
-import { AlertIcon, CheckCircleFillIcon, MarkGithubIcon, SkipIcon, SquareFillIcon, StopIcon, WorkflowIcon, XCircleFillIcon } from '@primer/octicons-react';
-import { BranchName, Button, Heading, RelativeTime, Stack } from '@primer/react';
-import { Blankslate } from '@primer/react/experimental';
+import { AlertIcon, CheckCircleFillIcon, SkipIcon, SquareFillIcon, StopIcon, WorkflowIcon, XCircleFillIcon } from '@primer/octicons-react';
+import { BranchName, Heading, RelativeTime, Stack } from '@primer/react';
 import type { Icon } from '@primer/octicons-react';
 import { useId } from 'react';
 import type { CiConclusion } from '../../ipc/bindings/CiConclusion';
@@ -8,6 +7,8 @@ import type { CiJob } from '../../ipc/bindings/CiJob';
 import type { CiRun } from '../../ipc/bindings/CiRun';
 import type { CiRunDetails } from '../../ipc/bindings/CiRunDetails';
 import type { CiRunOutcome } from '../../ipc/bindings/CiRunOutcome';
+import { ExternalButton } from '../external-button';
+import { MissingContent } from '../feedback/missing-content';
 import { CheckItem } from './check-item';
 import type { Tone } from './check-item';
 import { ExternalLink, openExternal } from './external-link';
@@ -132,9 +133,9 @@ function FoundRun({ ciRun, details }: { ciRun: CiRun; details: CiRunDetails }) {
             )}
           </span>
         </Stack>
-        <Button variant="primary" size="small" leadingVisual={MarkGithubIcon} onClick={() => openExternal(details.htmlUrl)}>
+        <ExternalButton size="small" onClick={() => openExternal(details.htmlUrl)}>
           Open on GitHub
-        </Button>
+        </ExternalButton>
       </Stack>
       {/* A run that failed at startup never started a job. */}
       {details.totalJobs > 0 && (
@@ -178,18 +179,5 @@ export function CiRunView({ ciRun }: CiRunViewProps) {
     return <FoundRun ciRun={ciRun} details={result} />;
   }
   // No workflow run, or more than one, matches the notification. Either way the reader sees the same thing: the summary the found view would lead with, and no jobs.
-  return (
-    <Stack justify="center" gap="none" className={styles.centered}>
-      <Blankslate size="small">
-        <Blankslate.Heading>
-          {ciRun.workflowName}: {runSummary(ciRun.outcome)}
-        </Blankslate.Heading>
-        <Blankslate.Description>Details for this notification aren&apos;t available.</Blankslate.Description>
-        {/* PrimaryAction passes its props to Primer's Button, but its types leave out leadingVisual. */}
-        <Blankslate.PrimaryAction {...({ leadingVisual: MarkGithubIcon } as object)} onClick={() => openExternal(ciRun.runsUrl)}>
-          Open on GitHub
-        </Blankslate.PrimaryAction>
-      </Blankslate>
-    </Stack>
-  );
+  return <MissingContent title={`${ciRun.workflowName}: ${runSummary(ciRun.outcome)}`} description="Details for this notification aren't available." action={{ label: 'Open on GitHub', external: true, onClick: () => openExternal(ciRun.runsUrl) }} />;
 }

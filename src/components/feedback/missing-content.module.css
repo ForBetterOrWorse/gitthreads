@@ -1,0 +1,23 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-block-size: 100%;
+  box-sizing: border-box;
+  /* The icon and text read as centered a little low, so the bottom padding lifts them. */
+  padding-block-end: var(--base-size-32);
+}
+
+.visual {
+  color: var(--fgColor-muted);
+}
+
+/* Primer's Blankslate ignores its size prop here and renders every heading at 1rem. */
+.root .heading {
+  font: var(--text-title-shorthand-medium);
+}
+
+/* Matches the space Blankslate puts above its own actions. */
+.action {
+  margin-block-start: var(--base-size-16);
+}

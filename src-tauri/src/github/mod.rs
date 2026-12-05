@@ -7,12 +7,14 @@ pub mod teams;
 use std::sync::Arc;
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
 use reqwest::redirect::Policy;
 use reqwest::{Client, RequestBuilder};
 use secrecy::{ExposeSecret, SecretString};
 use url::Url;
 
+use crate::actions::{Clock, SystemClock};
 use crate::config::Config;
 use limits::RequestError;
 
@@ -22,12 +24,24 @@ const API_VERSION: &str = "2026-03-10";
 const USER_AGENT: &str = "GitThreads";
 pub(crate) const DEFAULT_ACCEPT: &str = "application/vnd.github+json";
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GitHubClient {
     http: Client,
     api_url: Url,
     graphql_url: Url,
     budget: Arc<graphql::GraphqlBudget>,
+    gate: Arc<limits::RateLimitGate>,
+    clock: Arc<dyn Clock>,
+}
+
+impl std::fmt::Debug for GitHubClient {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GitHubClient")
+            .field("api_url", &self.api_url)
+            .field("graphql_url", &self.graphql_url)
+            .finish_non_exhaustive()
+    }
 }
 
 impl GitHubClient {
@@ -73,7 +87,57 @@ impl GitHubClient {
             api_url,
             graphql_url,
             budget: Arc::default(),
+            gate: Arc::default(),
+            clock: Arc::new(SystemClock),
         })
+    }
+
+    /// Uses `clock` for classifying rate limits and for the rate-limit gate.
+    #[cfg(test)]
+    pub(crate) fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// Waits exactly the rate-limit time, so tests can compare times.
+    #[cfg(test)]
+    pub(crate) fn without_jitter(mut self) -> Self {
+        fn none() -> f64 {
+            0.0
+        }
+        self.gate = Arc::new(limits::RateLimitGate::with_random(none));
+        self
+    }
+
+    /// Records GitHub's answer with the rate-limit gate. A rate limit comes back with the gate's
+    /// time, which includes the backoff and jitter, so every caller waits for the same moment. Any
+    /// other error is an answer that ends the API's hold.
+    fn settle(
+        &self,
+        api: limits::Api,
+        error: RequestError,
+        headers: &reqwest::header::HeaderMap,
+        now: DateTime<Utc>,
+    ) -> RequestError {
+        match error {
+            RequestError::RateLimited { resume_at } => RequestError::RateLimited {
+                resume_at: self.gate.note_rate_limit(api, resume_at, headers, now),
+            },
+            other => {
+                self.gate.note_answer(api);
+                other
+            }
+        }
+    }
+
+    /// Receives the latest rate-limit resume time across both APIs each time it changes.
+    pub fn subscribe_rate_limit_hold(&self) -> tokio::sync::watch::Receiver<Option<DateTime<Utc>>> {
+        self.gate.subscribe()
+    }
+
+    /// The latest rate-limit resume time across both APIs, while it is still in the future.
+    pub fn rate_limit_hold(&self) -> Option<DateTime<Utc>> {
+        self.gate.hold_at(self.clock.now())
     }
 
     /// Reduces a URL taken from a GitHub response to its path and query on the configured API base.
@@ -255,7 +319,9 @@ pub(crate) mod test_support {
     }
 
     pub fn mock_client(uri: &str) -> GitHubClient {
-        GitHubClient::new(&mock_config(uri)).unwrap()
+        GitHubClient::new(&mock_config(uri))
+            .unwrap()
+            .without_jitter()
     }
 
     /// The `kN` numbers of an `ActivityBatch` or `StateBatch` request, in alias order.
@@ -318,6 +384,7 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::*;
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn should_rebase_a_foreign_host_url_onto_the_configured_base() {
@@ -482,5 +549,67 @@ mod tests {
         );
         assert!(line.contains(" /notifications -> 200"));
         assert!(!line.contains('?'));
+    }
+
+    #[tokio::test]
+    async fn should_not_send_a_request_while_a_rate_limit_is_in_force() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(429).insert_header("retry-after", "600"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = mock_client(&server.uri());
+        let token = SecretString::from("ghp_mock");
+
+        let first = client.rest_get("/user", &token, None).await.unwrap_err();
+        let RequestError::RateLimited { resume_at } = first else {
+            panic!("expected a rate limit, got {first:?}");
+        };
+        let second = client.rest_get("/user", &token, None).await.unwrap_err();
+        assert_eq!(second, RequestError::RateLimited { resume_at });
+        let graphql = client
+            .graphql::<serde_json::Value>("Op", "query Op { viewer { login } }", json!({}), &token)
+            .await
+            .unwrap_err();
+        assert_eq!(graphql, RequestError::RateLimited { resume_at });
+    }
+
+    #[tokio::test]
+    async fn should_not_block_rest_for_a_graphql_primary_limit() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/graphql"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                "data": null,
+                "errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::path("/user"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = mock_client(&server.uri());
+        let token = SecretString::from("ghp_mock");
+
+        let graphql = || {
+            client.graphql::<serde_json::Value>(
+                "Op",
+                "query Op { viewer { login } }",
+                json!({}),
+                &token,
+            )
+        };
+        assert!(matches!(
+            graphql().await,
+            Err(RequestError::RateLimited { .. })
+        ));
+        assert!(matches!(
+            graphql().await,
+            Err(RequestError::RateLimited { .. })
+        ));
+        client.rest_get("/user", &token, None).await.unwrap();
     }
 }

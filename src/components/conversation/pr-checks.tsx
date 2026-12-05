@@ -1,21 +1,22 @@
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, LinkExternalIcon, SkipIcon, StopIcon, XCircleFillIcon } from '@primer/octicons-react';
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, SkipIcon, StopIcon, XCircleFillIcon } from '@primer/octicons-react';
 import type { Icon } from '@primer/octicons-react';
-import { Banner, Button, IconButton, Label, Stack, VisuallyHidden } from '@primer/react';
+import { Button, IconButton, Label, Stack, VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { Check } from '../../ipc/bindings/Check';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
-import { fetchPrChecks, isConversationError, openLink } from '../../ipc/commands';
-import { useSessionStore } from '../../store/session-store';
-import { useSyncStore } from '../../store/sync-store';
+import { type FetchError, useGithubFetch } from '../../hooks/use-github-fetch';
+import { fetchPrChecks, openLink } from '../../ipc/commands';
+import { type ActionId, describeGithubError } from '../feedback/github-errors';
+import type { MessageAction } from '../feedback/message';
+import { MessageBanner } from '../feedback/message-banner';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { CheckItem } from './check-item';
 import { NewDivider } from './conversation-timeline';
 import type { Tone } from './check-item';
 import { ExternalLink } from './external-link';
-import { CHECKS_FAILED_TITLE, describeChecksFailure } from './pr-checks-failure';
 import { categoryCounts, categoryOf, checkLabel, countsLine, groupChecks, resultText, summaryHeading } from './pr-checks-groups';
 import type { CheckCategory, CheckGroup } from './pr-checks-groups';
 import styles from './pr-checks.module.css';
@@ -153,104 +154,88 @@ type PrChecksProps = {
   checksUrl: string;
   /** The pane's "new since" anchor, or `null` when a timeline item already carries the divider or the thread was read at open. */
   changedSince?: string | null;
+  /** Called with an error that describes the whole pull request (access lost, deleted, restricted), and with `null` once it clears. The section shows nothing for it. Must stay the same function while the thread is open. */
+  onPullRequestError: (error: ConversationError | null) => void;
+  /** Errors that the app and pane banners above already state, so the section doesn't say the same reason again. */
+  statedAbove: ConversationError[];
 };
 
-type Result = { threadId: string; afterRetry: boolean } & ({ checks: PullRequestChecks; error?: undefined } | { checks?: undefined; error: ConversationError });
-type Attempt = { count: number; byReader: boolean };
+/** These describe the pull request, not its checks, so the pane shows them and the section leaves no empty label behind. */
+function describesPullRequest(error: FetchError): boolean {
+  return error.kind === 'forbidden' || error.kind === 'notFound' || error.kind === 'restricted';
+}
 
 /** Fetches the pull request's current checks every time it mounts and keeps none of them. */
-export function PrChecks({ threadId, checksUrl, changedSince = null }: PrChecksProps) {
-  const [result, setResult] = useState<Result | null>(null);
-  const [attempt, setAttempt] = useState<Attempt>({ count: 0, byReader: false });
-  const offline = useSyncStore((state) => state.syncStatus?.state === 'offline');
-  const wasOffline = useRef(offline);
-  const authMethod = useSessionStore((state) => state.session?.authMethod ?? null);
+export function PrChecks({ threadId, checksUrl, changedSince = null, onPullRequestError, statedAbove }: PrChecksProps) {
+  const { data, error, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useGithubFetch(threadId, fetchPrChecks, { fetchName: 'prChecks' });
   const sectionRef = useRef<HTMLElement>(null);
-  const bannerRef = useRef<HTMLDivElement>(null);
+  const messageRef = useRef<HTMLElement>(null);
+
+  const pullRequestError = error !== null && describesPullRequest(error) ? error : null;
+  const sectionError = pullRequestError === null ? error : null;
 
   useEffect(() => {
-    let stale = false;
-    fetchPrChecks(threadId).then(
-      (checks) => {
-        if (!stale) {
-          setResult({ threadId, checks, afterRetry: attempt.byReader });
-        }
-      },
-      (reason: unknown) => {
-        if (!isConversationError(reason)) {
-          throw reason;
-        }
-        if (!stale) {
-          setResult({ threadId, error: reason, afterRetry: attempt.byReader });
-        }
-      }
-    );
-    return () => {
-      stale = true;
-    };
-  }, [threadId, attempt]);
-
-  const loaded = result?.threadId === threadId ? result : null;
-
-  const retry = () => {
-    // The banner and its button unmount below, so focus moves to the section first.
-    sectionRef.current?.focus();
-    setResult(null);
-    setAttempt((previous) => ({ count: previous.count + 1, byReader: true }));
-  };
-
-  useEffect(() => {
-    const cameBackOnline = wasOffline.current && !offline;
-    wasOffline.current = offline;
-    if (cameBackOnline && loaded?.error?.kind === 'offline') {
-      setResult(null);
-      setAttempt((previous) => ({ count: previous.count + 1, byReader: false }));
+    if (pullRequestError === null) {
+      return;
     }
-  }, [offline, loaded]);
+    onPullRequestError(pullRequestError);
+    return () => onPullRequestError(null);
+  }, [pullRequestError, onPullRequestError]);
+
+  const entry =
+    sectionError === null ? null : describeGithubError(sectionError, { target: 'prChecks', itemType: 'PullRequest' }, { authMethod: null, contentShown: false, savedCopy: false, autoRetryAt, retriesUsedUp, canUseToken: false, statedAbove });
+  if (sectionError !== null && entry === null) {
+    throw new Error(`The catalog has no entry for a ${sectionError.kind} PR checks error.`);
+  }
+
+  // After the reader's Try again the focus move says what happened, so only a failure the reader didn't ask for is announced.
+  useAnnounceOnShow(entry && !retriedByReader ? [entry.title, entry.description].filter((text) => text !== null).join(' ') : null);
 
   useEffect(() => {
-    if (loaded?.error && loaded.afterRetry) {
-      bannerRef.current?.focus();
+    if (entry !== null && retriedByReader) {
+      messageRef.current?.focus();
     }
-  }, [loaded]);
+  }, [entry, retriedByReader]);
 
-  // After a retry the focus move says what happened, so only a failure the reader didn't ask for is announced.
-  useAnnounceOnShow(loaded?.error && !loaded.afterRetry ? `${CHECKS_FAILED_TITLE} ${describeChecksFailure(loaded.error, authMethod).description}` : null);
+  function toAction(id: ActionId): MessageAction {
+    switch (id) {
+      case 'retry':
+        return {
+          label: 'Try again',
+          // The message and its button unmount while the retry runs, so focus moves to the section first.
+          onClick: () => {
+            sectionRef.current?.focus();
+            retry();
+          },
+        };
+      case 'openOnGithub':
+        return { label: 'Open on GitHub', external: true, onClick: () => void openLink(checksUrl) };
+      case 'useToken':
+        throw new Error('PR checks never offer Use a token.');
+    }
+  }
+
+  if (pullRequestError !== null) {
+    return null;
+  }
 
   let content;
-  if (loaded === null) {
+  if (entry !== null) {
+    content = <MessageBanner ref={messageRef} placement="section" message={{ title: entry.title, description: entry.description, variant: entry.variant, icon: entry.icon, action: entry.action === null ? undefined : toAction(entry.action) }} />;
+  } else if (loading || data === null) {
     content = (
       <div role="status">
         <VisuallyHidden>Loading PR checks</VisuallyHidden>
         <SkeletonText lines={2} aria-hidden="true" />
       </div>
     );
-  } else if (loaded.error) {
-    const failure = describeChecksFailure(loaded.error, authMethod);
-    content = (
-      <Banner
-        ref={bannerRef}
-        title={CHECKS_FAILED_TITLE}
-        variant={failure.variant}
-        primaryAction={failure.action === 'retry' ? <Banner.PrimaryAction onClick={retry}>Try again</Banner.PrimaryAction> : undefined}
-        secondaryAction={
-          failure.action === 'openOnGithub' ? (
-            <Banner.SecondaryAction trailingVisual={LinkExternalIcon} onClick={() => void openLink(checksUrl)}>
-              Open on GitHub
-            </Banner.SecondaryAction>
-          ) : undefined
-        }
-      >
-        <Banner.Description>{failure.description}</Banner.Description>
-      </Banner>
-    );
-  } else if (loaded.checks.checks.length === 0) {
+  } else if (data.checks.length === 0) {
     content = <p className={styles.message}>The latest commit has no checks.</p>;
   } else {
-    content = <ChecksBox checks={loaded.checks} />;
+    content = <ChecksBox checks={data} />;
   }
 
-  const changed = changedSince !== null && loaded?.checks !== undefined && loaded.checks.checks.some((check) => isLaterThan(check.completedAt, changedSince) || isLaterThan(check.startedAt, changedSince));
+  const changed = changedSince !== null && data !== null && data.checks.some((check) => isLaterThan(check.completedAt, changedSince) || isLaterThan(check.startedAt, changedSince));
 
   return (
     <>

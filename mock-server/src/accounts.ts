@@ -15,12 +15,14 @@ export interface AccountProfile {
   seedOffset: number;
   /** Starts with no threads, whatever thread count the server uses. Ticks that name no account leave it empty. */
   startsEmpty: boolean;
+  /** Holds the `mock-org/error-cases` threads, each of which always fails one request. */
+  errorCases: boolean;
 }
 
 export const accountProfiles: Record<AccountName, AccountProfile> = {
-  mainuser: { login: 'mainuser', userId: 1001, seedOffset: 0, startsEmpty: false },
-  otheruser: { login: 'otheruser', userId: 1002, seedOffset: 1000, startsEmpty: false },
-  emptyuser: { login: 'emptyuser', userId: 1003, seedOffset: 2000, startsEmpty: true },
+  mainuser: { login: 'mainuser', userId: 1001, seedOffset: 0, startsEmpty: false, errorCases: true },
+  otheruser: { login: 'otheruser', userId: 1002, seedOffset: 1000, startsEmpty: false, errorCases: false },
+  emptyuser: { login: 'emptyuser', userId: 1003, seedOffset: 2000, startsEmpty: true, errorCases: false },
 };
 
 /** The accounts a tick changes when it names none. */

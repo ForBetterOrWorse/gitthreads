@@ -1,12 +1,12 @@
 import { http, HttpResponse, type RequestHandler } from 'msw';
-import type { MockAuthor, MockComment, MockInbox, MockNotification, MockThread } from './data/generate-inbox';
+import { ERROR_CASES_REPO, type MockAuthor, type MockComment, type MockInbox, type MockNotification, type MockThread } from './data/generate-inbox';
 import { mockAvatarUrl } from './data/avatar';
 import { paragraphHtml } from './data/markdown';
 import { issuePost, pullRequestPost } from './data/posts';
 import { createRandom } from './data/random';
 import { expireAccessTokens } from './handlers/oauth';
 import { type AccountName, accountNames, defaultTickAccounts, isAccountName } from './accounts';
-import { type AccountData, accountDeviceOutcomes, deviceOutcomes, isDeviceOutcome, isScenario, type MockState } from './mock-state';
+import { type AccountData, accountDeviceOutcomes, deviceOutcomes, isDeviceOutcome, isScenario, type MockState, nextUpdateTime } from './mock-state';
 
 export const tickKinds = ['new', 'new-pr', 'mention', 'team-mention', 'comment-without-mention', 'approval'] as const;
 
@@ -19,7 +19,6 @@ export function isTickKind(value: unknown): value is TickKind {
 type Repository = MockInbox['repos'][number];
 type CommentThread = MockThread & { conversation: { kind: 'issue' | 'pullRequest' | 'discussion' } };
 
-const SECOND_MS = 1000;
 const FIRST_TICK_ID = 3_000_000_000;
 const TICK_AUTHOR: MockAuthor = { login: 'mock-tick', avatarUrl: mockAvatarUrl('mock-tick') };
 const PLAIN_COMMENT = 'Thanks, I pushed an update that addresses the feedback.';
@@ -46,12 +45,6 @@ function oldestFirst(a: MockThread, b: MockThread): number {
   return a.notification.updated_at.localeCompare(b.notification.updated_at) || a.notification.id.localeCompare(b.notification.id);
 }
 
-function nextTickTime(data: AccountData): string {
-  const latestUpdate = data.inbox.threads.reduce((latest, thread) => Math.max(latest, Date.parse(thread.notification.updated_at)), 0);
-  const ms = Math.max(Date.now(), data.lastModified.getTime(), latestUpdate) + SECOND_MS;
-  return `${new Date(ms).toISOString().slice(0, 19)}Z`;
-}
-
 function nextThreadId(data: AccountData): string {
   const highest = data.inbox.threads.reduce((max, thread) => Math.max(max, Number(thread.notification.id) || 0), FIRST_TICK_ID - 1);
   return String(highest + 1);
@@ -67,8 +60,9 @@ function nextNumber(data: AccountData, repo: Repository): number {
   return highest + 1;
 }
 
+/** A repository for a new thread. The error-cases repository holds only its failing threads, so a tick never lands there. */
 function pickRepository(data: AccountData): Repository {
-  const { repos } = data.inbox;
+  const repos = data.inbox.repos.filter((repo) => repo.full_name !== ERROR_CASES_REPO);
   const open = repos.filter((repo) => !repo.private);
   const pool = open.length > 0 ? open : repos;
   return pool[data.version % pool.length];
@@ -228,7 +222,7 @@ function commentWithoutMentionTick(data: AccountData, updatedAt: string): MockTh
 
 export function applyTick(state: MockState, account: AccountName, kind: TickKind): { threadId: string } {
   const data = state.accounts[account];
-  const updatedAt = nextTickTime(data);
+  const updatedAt = nextUpdateTime(data);
   let thread: MockThread;
   switch (kind) {
     case 'new':

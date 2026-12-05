@@ -420,6 +420,24 @@ impl SyncStatus {
 pub struct Inbox {
     pub threads: Vec<Thread>,
     pub sync: SyncStatus,
+    pub rate_limit_hold: Option<RateLimitHold>,
+}
+
+/// GitHub is rate limiting the app: no request goes out until `resume_at`. It is the latest resume
+/// time across the REST and GraphQL APIs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct RateLimitHold {
+    pub resume_at: String,
+}
+
+impl RateLimitHold {
+    pub fn new(resume_at: chrono::DateTime<chrono::Utc>) -> Self {
+        Self {
+            resume_at: resume_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -1487,6 +1505,14 @@ pub enum ConversationError {
     /// removed it is on its way to the webview, so the UI shows no error for this.
     #[error("the thread is no longer in the inbox")]
     Gone,
+    /// The session ended (a rejected token or a sign-out); the app shows the sign-in screen, so the
+    /// UI shows no error.
+    #[error("the session ended")]
+    SessionEnded,
+    /// GitHub failed on its side: a `5xx`, or an untyped GraphQL error such as a query that timed
+    /// out. It often passes on its own, so the webview fetches again by itself a few times.
+    #[error("GitHub had a server error")]
+    ServerError,
     #[error("{message}")]
     Other { message: String },
 }
@@ -1494,11 +1520,28 @@ pub enum ConversationError {
 /// Why a branch could not be deleted. `pull_request_url` backs the "View pull request" link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, TS)]
 #[serde(rename_all = "camelCase")]
-#[error("{reason}")]
+#[error("{failure}")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct DeleteBranchError {
-    pub reason: String,
+    pub failure: DeleteBranchFailure,
     pub pull_request_url: String,
+}
+
+/// What stopped the deletion. `Request` nests the `ConversationError` under `error`, because that
+/// enum is itself tagged on `kind`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum DeleteBranchFailure {
+    /// A rule kept the branch: not merged, already gone, new commits, the default branch, no pull
+    /// request, or not a pull request.
+    #[error("{reason}")]
+    Refused { reason: String },
+    /// GitHub refused the deletion and said why, such as branch protection.
+    #[error("{message}")]
+    GithubDenied { message: String },
+    #[error("{error}")]
+    Request { error: ConversationError },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

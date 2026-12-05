@@ -4,6 +4,7 @@ import type { AlertClicked } from './bindings/AlertClicked';
 import type { AppUpdate } from './bindings/AppUpdate';
 import type { DeviceSignInFailed } from './bindings/DeviceSignInFailed';
 import type { InboxChanged } from './bindings/InboxChanged';
+import type { RateLimitHold } from './bindings/RateLimitHold';
 import type { Session } from './bindings/Session';
 import type { SyncStatus } from './bindings/SyncStatus';
 
@@ -12,6 +13,7 @@ export type EventTable = {
   'actions-failed': ActionsFailed;
   'alert-clicked': AlertClicked;
   'sync-status': SyncStatus;
+  'rate-limit-hold': RateLimitHold;
   'session-changed': Session;
   'device-sign-in-failed': DeviceSignInFailed;
   'app-update-changed': AppUpdate;
@@ -37,6 +39,10 @@ export function onAlertClicked(callback: (payload: AlertClicked) => void): Promi
 
 export function onSyncStatus(callback: (payload: SyncStatus) => void): Promise<UnlistenFn> {
   return subscribe('sync-status', callback);
+}
+
+export function onRateLimitHold(callback: (payload: RateLimitHold) => void): Promise<UnlistenFn> {
+  return subscribe('rate-limit-hold', callback);
 }
 
 export function onSessionChanged(callback: (payload: Session) => void): Promise<UnlistenFn> {

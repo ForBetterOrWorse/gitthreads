@@ -577,10 +577,36 @@ export interface MockNoConversation {
 
 export type MockConversation = MockIssueConversation | MockPullRequestConversation | MockDiscussionConversation | MockCommitConversation | MockReleaseConversation | MockNoConversation;
 
+/** How a failing request fails. Each kind is a response GitHub gives. */
+export type MockFailureKind = 'serverError' | 'rateLimited' | 'forbidden' | 'notFound' | 'restricted' | 'branchProtected';
+
+/**
+ * The request of a thread that fails: `conversation` is the conversation request of its type (the GraphQL query, or the REST
+ * release or workflow runs request), `checks` the pull request checks query.
+ */
+export type MockFailureOperation = 'conversation' | 'checks' | 'deleteRef';
+
+export interface MockFailure {
+  operation: MockFailureOperation;
+  kind: MockFailureKind;
+  /**
+   * Unset: every request fails. `afterRefresh`: the first request succeeds and moves the thread's `updated_at` forward, so the
+   * app's next sync sees a change and asks again; every request after a notifications listing has shown that change fails.
+   */
+  timing?: 'afterRefresh';
+}
+
+/** How a merged pull request changes after its first `PullRequestConversation` answer, so the re-check before Delete branch refuses. */
+export type MockBranchChange = 'newCommits' | 'defaultBranch';
+
 export interface MockThread {
   notification: MockNotification;
   conversation: MockConversation;
   latestCommentBody: string | null;
+  /** Set on most error-case threads: one request of the thread fails this way, and every other request succeeds. */
+  failure?: MockFailure;
+  /** Set on the error-case pull requests that change between display and Delete branch. `DeleteRef` never removes their branch. */
+  branchChange?: MockBranchChange;
 }
 
 /** The fields of GitHub's workflow run that the app reads, under GitHub's names. */
@@ -623,6 +649,8 @@ export interface GenerateInboxOptions {
   /** GitHub user id of the signed-in user. */
   userId: number;
   teams?: string[];
+  /** Adds the `mock-org/error-cases` repository and its threads, each failing one request. */
+  errorCases?: boolean;
 }
 
 type PullRequestOutcome = 'open' | 'draft' | 'closed' | 'merged-live' | 'merged-deleted';
@@ -2811,7 +2839,222 @@ function linkRunsToPullRequests(ctx: Context, threads: MockThread[], workflowRun
   }
 }
 
-export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'] }: GenerateInboxOptions): MockInbox {
+export const ERROR_CASES_REPO = 'mock-org/error-cases';
+
+type ErrorCaseType = 'Issue' | 'PullRequest' | 'Discussion' | 'Commit' | 'Release' | 'CheckSuite';
+
+interface ErrorCase {
+  /** The issue or pull request number, and the source of the thread id. Fixed per case, so a case keeps its thread id when cases are added. */
+  number: number;
+  title: string;
+  type: ErrorCaseType;
+  failure?: MockFailure;
+  branchChange?: MockBranchChange;
+}
+
+/** The workflow run branch of the CI run case. The workflow runs request names it, which is how the mock finds the case. */
+export const ERROR_CASE_CI_BRANCH = 'error-case-ci';
+
+const notFound = (operation: MockFailureOperation): MockFailure => ({ operation, kind: 'notFound' });
+const refresh = (kind: MockFailureKind): MockFailure => ({ operation: 'conversation', kind, timing: 'afterRefresh' });
+
+/** In the order of their place in the inbox, newest first, so each group sits together. Each title names the request that fails and how. */
+const errorCases: readonly ErrorCase[] = [
+  { number: 1, title: 'Conversation: server error', type: 'Issue', failure: { operation: 'conversation', kind: 'serverError' } },
+  { number: 2, title: 'Conversation: rate limit', type: 'Issue', failure: { operation: 'conversation', kind: 'rateLimited' } },
+  { number: 3, title: 'Conversation: access denied', type: 'Issue', failure: { operation: 'conversation', kind: 'forbidden' } },
+  { number: 4, title: 'Conversation: not found', type: 'Issue', failure: notFound('conversation') },
+  { number: 5, title: "Conversation: org hasn't approved", type: 'Issue', failure: { operation: 'conversation', kind: 'restricted' } },
+  { number: 14, title: 'Conversation: pull request not found', type: 'PullRequest', failure: notFound('conversation') },
+  { number: 15, title: 'Conversation: discussion not found', type: 'Discussion', failure: notFound('conversation') },
+  { number: 16, title: 'Conversation: commit not found', type: 'Commit', failure: notFound('conversation') },
+  { number: 17, title: 'Conversation: release not found', type: 'Release', failure: notFound('conversation') },
+  // GitHub's CI title format, which the app must parse to request the runs. The workflow name carries the case.
+  { number: 18, title: `Conversation: CI run not found workflow run failed for ${ERROR_CASE_CI_BRANCH} branch`, type: 'CheckSuite', failure: notFound('conversation') },
+  { number: 19, title: 'Refresh: server error', type: 'Issue', failure: refresh('serverError') },
+  { number: 20, title: 'Refresh: rate limit', type: 'Issue', failure: refresh('rateLimited') },
+  { number: 21, title: 'Refresh: access denied', type: 'Issue', failure: refresh('forbidden') },
+  { number: 22, title: 'Refresh: not found', type: 'Issue', failure: refresh('notFound') },
+  { number: 23, title: "Refresh: org hasn't approved", type: 'Issue', failure: refresh('restricted') },
+  { number: 6, title: 'PR checks: server error', type: 'PullRequest', failure: { operation: 'checks', kind: 'serverError' } },
+  { number: 7, title: 'PR checks: rate limit', type: 'PullRequest', failure: { operation: 'checks', kind: 'rateLimited' } },
+  { number: 8, title: 'PR checks: access denied', type: 'PullRequest', failure: { operation: 'checks', kind: 'forbidden' } },
+  { number: 9, title: 'PR checks: not found', type: 'PullRequest', failure: notFound('checks') },
+  { number: 10, title: "PR checks: org hasn't approved", type: 'PullRequest', failure: { operation: 'checks', kind: 'restricted' } },
+  { number: 11, title: 'Delete branch: server error', type: 'PullRequest', failure: { operation: 'deleteRef', kind: 'serverError' } },
+  { number: 12, title: 'Delete branch: rate limit', type: 'PullRequest', failure: { operation: 'deleteRef', kind: 'rateLimited' } },
+  { number: 13, title: 'Delete branch: branch protection', type: 'PullRequest', failure: { operation: 'deleteRef', kind: 'branchProtected' } },
+  { number: 24, title: 'Delete branch: access denied', type: 'PullRequest', failure: { operation: 'deleteRef', kind: 'forbidden' } },
+  { number: 25, title: 'Delete branch: branch already deleted', type: 'PullRequest', failure: notFound('deleteRef') },
+  { number: 26, title: 'Delete branch: new commits after merge', type: 'PullRequest', branchChange: 'newCommits' },
+  { number: 27, title: 'Delete branch: became the default branch', type: 'PullRequest', branchChange: 'defaultBranch' },
+];
+
+/** Outside the range of drawn repository ids, so it never matches a generated one. */
+const ERROR_CASES_REPO_ID = 1_000_000_001;
+/** Below the generated thread ids (from 2,000,000,000) and the mock tick ids (from 3,000,000,000). */
+const ERROR_CASE_THREAD_ID_BASE = 1_900_000_000;
+/** Older than every generated thread, which is at most 30 days before `BASE_TIME_MS`, so the error cases sit at the bottom of the inbox. */
+const ERROR_CASES_NEWEST_MS = BASE_TIME_MS - 40 * DAY_MINUTES * MINUTE_MS;
+
+const branchChangeDescriptions: Record<MockBranchChange, string> = {
+  newCommits: 'After this pull request first loads, its branch gets a new commit, so Delete branch refuses.',
+  defaultBranch: "After this pull request first loads, its branch becomes the repository's default branch, so Delete branch refuses.",
+};
+
+function errorCaseDescription({ failure, branchChange }: ErrorCase): string {
+  if (branchChange) {
+    return branchChangeDescriptions[branchChange];
+  }
+  if (!failure) {
+    throw new Error('An error case needs a failure or a branch change');
+  }
+  if (failure.timing === 'afterRefresh') {
+    return 'This conversation loads once. After the next sync, loading it again always fails.';
+  }
+  switch (failure.operation) {
+    case 'conversation':
+      return 'Loading this conversation always fails.';
+    case 'checks':
+      return 'The conversation loads, and loading the checks always fails.';
+    case 'deleteRef':
+      return 'Deleting the head branch always fails, and the branch stays.';
+  }
+}
+
+interface ErrorCaseContext {
+  repo: Repository;
+  self: MockAuthor;
+  other: MockAuthor;
+  createdAt: string;
+  updatedAt: string;
+  description: string;
+}
+
+/** The pull request of a case. A Delete branch case is merged, by the user, with a head branch that still exists and is not the default branch: when the app offers Delete branch. */
+function errorCasePullRequest(errorCase: ErrorCase, { repo, self, other, createdAt, description }: ErrorCaseContext): MockPullRequestConversation {
+  const { number, title, failure, branchChange } = errorCase;
+  const merged = failure?.operation === 'deleteRef' || branchChange !== undefined;
+  const headRefName = `fix/error-case-${number}`;
+  const headRefOid = String(number).padStart(40, '0');
+  return {
+    kind: 'pullRequest',
+    title,
+    number,
+    state: merged ? 'MERGED' : 'OPEN',
+    isDraft: false,
+    merged,
+    htmlUrl: `${repo.html_url}/pull/${number}`,
+    ...paragraph(description),
+    author: merged ? self : other,
+    createdAt,
+    headRefName,
+    headRefOid,
+    headRef: { id: `REF_kwDOerr${String(number).padStart(6, '0')}`, name: headRefName, target: { oid: headRefOid } },
+    headRepository: { nameWithOwner: repo.full_name, defaultBranchRef: { name: 'main' } },
+    timeline: [],
+    checks: {
+      state: 'SUCCESS',
+      contexts: [
+        {
+          __typename: 'CheckRun',
+          name: 'test',
+          status: 'COMPLETED',
+          conclusion: 'SUCCESS',
+          startedAt: createdAt,
+          completedAt: createdAt,
+          detailsUrl: null,
+          isRequired: false,
+          workflow: { name: 'CI', event: 'pull_request' },
+          appName: 'GitHub Actions',
+        },
+      ],
+    },
+  };
+}
+
+/** The conversation of a case and its notification's subject URL, as GitHub gives each type. */
+function errorCaseSubject(errorCase: ErrorCase, context: ErrorCaseContext): { conversation: MockConversation; subjectUrl: string | null } {
+  const { number, title, type } = errorCase;
+  const { repo, other, createdAt, updatedAt, description } = context;
+  const api = apiUrl(repo);
+  const { body, bodyHtml } = paragraph(description);
+  switch (type) {
+    case 'Issue':
+      return {
+        conversation: { kind: 'issue', title, number, state: 'OPEN', stateReason: null, htmlUrl: `${repo.html_url}/issues/${number}`, body, bodyHtml, author: other, createdAt, timeline: [] },
+        subjectUrl: `${api}/issues/${number}`,
+      };
+    case 'PullRequest':
+      return { conversation: errorCasePullRequest(errorCase, context), subjectUrl: `${api}/pulls/${number}` };
+    case 'Discussion':
+      return {
+        conversation: { kind: 'discussion', title, number, closed: false, htmlUrl: `${repo.html_url}/discussions/${number}`, body, bodyHtml, author: other, createdAt, updatedAt, comments: [] },
+        subjectUrl: null,
+      };
+    case 'Commit': {
+      const oid = String(number).padStart(40, '0');
+      return {
+        conversation: { kind: 'commit', title, oid, htmlUrl: `${repo.html_url}/commit/${oid}`, messageHeadline: title, messageBody: body, messageBodyHtml: bodyHtml, author: other, committedDate: createdAt, comments: [] },
+        subjectUrl: `${api}/commits/${oid}`,
+      };
+    }
+    case 'Release': {
+      const id = ERROR_CASE_THREAD_ID_BASE + number;
+      const tagName = `v0.0.${number}`;
+      return {
+        conversation: { kind: 'release', title, id, name: title, tagName, htmlUrl: `${repo.html_url}/releases/tag/${tagName}`, bodyHtml, author: other, publishedAt: updatedAt, draft: false, prerelease: false },
+        subjectUrl: `${api}/releases/${id}`,
+      };
+    }
+    case 'CheckSuite':
+      return { conversation: { kind: 'none', title }, subjectUrl: null };
+  }
+}
+
+function errorCaseReason({ type, failure, branchChange }: ErrorCase): string {
+  if (type === 'CheckSuite') {
+    return 'ci_activity';
+  }
+  return failure?.operation === 'deleteRef' || branchChange !== undefined ? 'author' : 'subscribed';
+}
+
+/**
+ * One thread per error case, in a public `mock-org` repository. They are fixed, with no random draws, and read, so they leave
+ * the generated inbox and its unread counts unchanged.
+ */
+function buildErrorCases(org: SimpleUser, self: MockAuthor, other: MockAuthor): { repo: Repository; threads: MockThread[] } {
+  const repo = buildRepository(org, 'error-cases', ERROR_CASES_REPO_ID, false);
+  const threads = errorCases.map((errorCase, index): MockThread => {
+    const { number, title, type, failure, branchChange } = errorCase;
+    const id = String(ERROR_CASE_THREAD_ID_BASE + number);
+    const updatedMs = ERROR_CASES_NEWEST_MS - index * MINUTE_MS;
+    const updatedAt = toIso(updatedMs);
+    const createdAt = toIso(updatedMs - DAY_MINUTES * MINUTE_MS);
+    const { conversation, subjectUrl } = errorCaseSubject(errorCase, { repo, self, other, createdAt, updatedAt, description: errorCaseDescription(errorCase) });
+    const url = `https://api.github.com/notifications/threads/${id}`;
+    return {
+      notification: {
+        id,
+        repository: repo,
+        subject: { title, url: subjectUrl, latest_comment_url: subjectUrl, type },
+        reason: errorCaseReason(errorCase),
+        unread: false,
+        updated_at: updatedAt,
+        last_read_at: updatedAt,
+        url,
+        subscription_url: `${url}/subscription`,
+      },
+      conversation,
+      latestCommentBody: null,
+      ...(failure && { failure }),
+      ...(branchChange && { branchChange }),
+    };
+  });
+  return { repo, threads };
+}
+
+export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'], errorCases: withErrorCases = false }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
   const users = otherUserLogins.map((name) => buildUser(name, r.int(1_000_000, 9_999_999)));
@@ -2834,6 +3077,18 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
 
   const { workflowRuns, workflowJobs } = buildWorkflowRuns(createRandom(seed + WORKFLOW_RUN_SEED_OFFSET), ctx, threads);
   linkRunsToPullRequests(ctx, threads, workflowRuns);
+
+  // Added last: the seeded passes walk `threads` and `ctx.repos` and draw as they go, so a case placed earlier would change the
+  // generated threads, and a pass run after would change the fixed cases.
+  if (withErrorCases) {
+    const org = repos.find((repo) => repo.owner.login === 'mock-org')?.owner;
+    if (!org) {
+      throw new Error('The generated repositories have no mock-org owner');
+    }
+    const errors = buildErrorCases(org, toAuthor(buildUser(login, userId)), toAuthor(users[0]));
+    repos.push(errors.repo);
+    threads.push(...errors.threads);
+  }
 
   return {
     user: buildUser(login, userId),

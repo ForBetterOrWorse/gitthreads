@@ -14,14 +14,5 @@
 .empty {
   flex: 1;
   min-block-size: 0;
-}
-
-.centered {
-  min-block-size: 100%;
-}
-
-/* Primer's Blankslate ignores its size prop here and renders every heading at 1rem. */
-.empty h2,
-.centered h2 {
-  font: var(--text-title-shorthand-medium);
+  padding: var(--base-size-16);
 }

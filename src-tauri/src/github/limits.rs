@@ -1,5 +1,10 @@
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
+use std::sync::Mutex;
+
 use chrono::{DateTime, Duration, Utc};
 use reqwest::header::HeaderMap;
+use tokio::sync::watch;
 
 const FALLBACK_BACKOFF_SECONDS: i64 = 60;
 
@@ -33,6 +38,168 @@ impl RequestError {
                 false
             }
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Api {
+    Rest,
+    GraphQl,
+}
+
+/// One API's hold: the time it may be used again, and how many limits in a row it has hit. The
+/// hold stays after its time passes, until a request to the API gets an answer that isn't a rate
+/// limit, so a limit hit again right after the reset counts as a repeat.
+#[derive(Debug, Default, Clone, Copy)]
+struct Slot {
+    resume_at: Option<DateTime<Utc>>,
+    repeats: u32,
+}
+
+#[derive(Debug, Default)]
+struct Slots {
+    rest: Slot,
+    graphql: Slot,
+}
+
+impl Slots {
+    fn slot(&mut self, api: Api) -> &mut Slot {
+        match api {
+            Api::Rest => &mut self.rest,
+            Api::GraphQl => &mut self.graphql,
+        }
+    }
+
+    fn latest(&self) -> Option<DateTime<Utc>> {
+        self.rest.resume_at.max(self.graphql.resume_at)
+    }
+}
+
+/// The shortest wait after a limit hit again right after the reset: 2, 4, then 5 minutes. GitHub
+/// asks clients to back off further when a limit persists, and its own time wins when later.
+const REPEAT_FLOOR_SECS: [i64; 3] = [120, 240, 300];
+/// Each wait is lengthened by up to this share, so clients limited together do not retry together.
+const MAX_JITTER: f64 = 0.2;
+
+/// A number from 0 up to 1.
+fn random_unit() -> f64 {
+    RandomState::new().build_hasher().finish() as f64 / u64::MAX as f64
+}
+
+/// The rate-limit schedule for every GitHub request. Requests to an API wait until its resume time.
+/// A secondary limit (an answer with `retry-after`) applies to the whole integration, so it blocks
+/// both APIs. The gate adds the backoff for a repeated limit and the jitter, so every caller waits
+/// for the same time. The latest time across both APIs is also published, so a listener learns of
+/// a hold without polling.
+#[derive(Debug)]
+pub struct RateLimitGate {
+    slots: Mutex<Slots>,
+    hold: watch::Sender<Option<DateTime<Utc>>>,
+    random: fn() -> f64,
+}
+
+impl Default for RateLimitGate {
+    fn default() -> Self {
+        Self::with_random(random_unit)
+    }
+}
+
+impl RateLimitGate {
+    pub(crate) fn with_random(random: fn() -> f64) -> Self {
+        Self {
+            slots: Mutex::default(),
+            hold: watch::channel(None).0,
+            random,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Slots> {
+        self.slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Receives the latest resume time across both APIs each time it changes.
+    pub fn subscribe(&self) -> watch::Receiver<Option<DateTime<Utc>>> {
+        self.hold.subscribe()
+    }
+
+    /// The latest resume time across both APIs while it is still in the future.
+    pub fn hold_at(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        (*self.hold.borrow()).filter(|resume_at| *resume_at > now)
+    }
+
+    /// The time `api` may be used again, or `None` when it may be used now.
+    pub fn blocked_until(&self, api: Api, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.lock()
+            .slot(api)
+            .resume_at
+            .filter(|resume_at| *resume_at > now)
+    }
+
+    /// Records a rate limit GitHub answered with `resume_at` and returns the time every caller
+    /// waits for. A limit hit after the previous hold's time counts as a repeat and gets a longer
+    /// floor. Answers to requests sent during the same hold are not repeats, so requests in flight
+    /// together back off once. `headers` are the answer's headers.
+    pub fn note_rate_limit(
+        &self,
+        api: Api,
+        resume_at: DateTime<Utc>,
+        headers: &HeaderMap,
+        now: DateTime<Utc>,
+    ) -> DateTime<Utc> {
+        let apis: &[Api] = if headers.contains_key("retry-after") {
+            &[Api::Rest, Api::GraphQl]
+        } else {
+            &[api]
+        };
+        let mut slots = self.lock();
+        let mut repeats = 0;
+        let mut current = None;
+        for api in apis {
+            let slot = slots.slot(*api);
+            match slot.resume_at {
+                None => slot.repeats = 0,
+                Some(held) if held <= now => slot.repeats += 1,
+                Some(_) => {}
+            }
+            repeats = repeats.max(slot.repeats);
+            current = current.max(slot.resume_at.filter(|held| *held > now));
+        }
+        let floor = repeats.checked_sub(1).map_or(0, |index| {
+            REPEAT_FLOOR_SECS[(index as usize).min(REPEAT_FLOOR_SECS.len() - 1)]
+        });
+        let base = resume_at.max(now + Duration::seconds(floor));
+        let wait = (base - now).max(Duration::zero());
+        let jitter = Duration::milliseconds(
+            (wait.num_milliseconds() as f64 * MAX_JITTER * (self.random)()) as i64,
+        );
+        let held = current.map_or(base + jitter, |current| current.max(base + jitter));
+        for api in apis {
+            slots.slot(*api).resume_at = Some(held);
+        }
+        self.publish(&slots);
+        held
+    }
+
+    /// Records that `api` answered with something other than a rate limit, which ends its hold.
+    pub fn note_answer(&self, api: Api) {
+        let mut slots = self.lock();
+        let slot = slots.slot(api);
+        if slot.resume_at.is_none() {
+            return;
+        }
+        *slot = Slot::default();
+        self.publish(&slots);
+    }
+
+    fn publish(&self, slots: &Slots) {
+        let latest = slots.latest();
+        self.hold.send_if_modified(|published| {
+            let changed = *published != latest;
+            *published = latest;
+            changed
+        });
     }
 }
 
@@ -112,6 +279,122 @@ mod tests {
             map.insert(*name, HeaderValue::from_str(value).unwrap());
         }
         map
+    }
+
+    fn no_jitter() -> f64 {
+        0.0
+    }
+
+    fn gate() -> RateLimitGate {
+        RateLimitGate::with_random(no_jitter)
+    }
+
+    fn after(seconds: i64) -> DateTime<Utc> {
+        now() + Duration::seconds(seconds)
+    }
+
+    /// GitHub's 60 s fallback, answered at `at`.
+    fn limit(gate: &RateLimitGate, api: Api, at: DateTime<Utc>) -> DateTime<Utc> {
+        gate.note_rate_limit(api, at + Duration::seconds(60), &HeaderMap::new(), at)
+    }
+
+    #[test]
+    fn should_send_again_once_the_resume_time_has_passed() {
+        let gate = gate();
+        let resume_at = limit(&gate, Api::Rest, now());
+
+        assert_eq!(resume_at, after(60));
+        assert_eq!(gate.blocked_until(Api::Rest, now()), Some(resume_at));
+        assert_eq!(gate.blocked_until(Api::Rest, resume_at), None);
+        assert_eq!(gate.blocked_until(Api::GraphQl, now()), None);
+    }
+
+    #[test]
+    fn should_keep_the_later_resume_time() {
+        let gate = gate();
+        gate.note_rate_limit(Api::Rest, after(600), &HeaderMap::new(), now());
+
+        assert_eq!(
+            gate.note_rate_limit(Api::Rest, after(60), &HeaderMap::new(), now()),
+            after(600)
+        );
+        assert_eq!(gate.blocked_until(Api::Rest, now()), Some(after(600)));
+    }
+
+    #[test]
+    fn should_lengthen_the_wait_each_time_the_limit_returns_after_the_reset() {
+        let gate = gate();
+        let mut at = now();
+        let mut waits = Vec::new();
+        for _ in 0..5 {
+            let resume_at = limit(&gate, Api::GraphQl, at);
+            waits.push((resume_at - at).num_seconds());
+            at = resume_at;
+        }
+
+        assert_eq!(waits, vec![60, 120, 240, 300, 300]);
+    }
+
+    #[test]
+    fn should_back_off_once_for_requests_limited_during_the_same_hold() {
+        let gate = gate();
+        limit(&gate, Api::GraphQl, now());
+        limit(&gate, Api::GraphQl, after(1));
+
+        assert_eq!(limit(&gate, Api::GraphQl, after(61)), after(61 + 120));
+    }
+
+    #[test]
+    fn should_start_over_after_an_answer_that_is_not_a_rate_limit() {
+        let gate = gate();
+        let first = limit(&gate, Api::GraphQl, now());
+        limit(&gate, Api::GraphQl, first);
+        gate.note_answer(Api::GraphQl);
+
+        assert_eq!(limit(&gate, Api::GraphQl, after(1000)), after(1060));
+    }
+
+    #[test]
+    fn should_add_jitter_only_after_github_time() {
+        fn half() -> f64 {
+            0.5
+        }
+        let gate = RateLimitGate::with_random(half);
+
+        assert_eq!(limit(&gate, Api::Rest, now()), after(66));
+    }
+
+    #[test]
+    fn should_block_both_apis_after_a_secondary_limit() {
+        let gate = gate();
+        let resume_at = gate.note_rate_limit(
+            Api::Rest,
+            after(900),
+            &headers(&[("retry-after", "900")]),
+            now(),
+        );
+
+        assert_eq!(gate.blocked_until(Api::GraphQl, now()), Some(resume_at));
+        assert_eq!(gate.blocked_until(Api::Rest, now()), Some(resume_at));
+    }
+
+    #[test]
+    fn should_publish_the_hold_when_it_changes() {
+        let gate = gate();
+        let mut hold = gate.subscribe();
+
+        let first = gate.note_rate_limit(Api::GraphQl, after(600), &HeaderMap::new(), now());
+        assert!(hold.has_changed().unwrap());
+        assert_eq!(*hold.borrow_and_update(), Some(first));
+
+        gate.note_rate_limit(Api::GraphQl, after(60), &HeaderMap::new(), now());
+        assert!(!hold.has_changed().unwrap());
+        assert_eq!(gate.hold_at(now()), Some(first));
+        assert_eq!(gate.hold_at(first), None);
+
+        gate.note_answer(Api::GraphQl);
+        assert!(hold.has_changed().unwrap());
+        assert_eq!(*hold.borrow_and_update(), None);
     }
 
     #[test]

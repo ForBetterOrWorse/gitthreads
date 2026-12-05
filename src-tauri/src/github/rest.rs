@@ -1,10 +1,9 @@
-use chrono::Utc;
 use reqwest::header::{ACCEPT, HeaderMap, IF_NONE_MATCH};
 use reqwest::{Method, StatusCode};
 use secrecy::SecretString;
 use serde::de::DeserializeOwned;
 
-use super::limits::{RequestError, classify};
+use super::limits::{Api, RequestError, classify};
 use super::{GitHubClient, body_message, read_response};
 
 #[derive(Debug, Clone)]
@@ -79,6 +78,9 @@ impl GitHubClient {
         token: &SecretString,
         extras: Extras<'_>,
     ) -> Result<RestResponse, RequestError> {
+        if let Some(resume_at) = self.gate.blocked_until(Api::Rest, self.clock.now()) {
+            return Err(RequestError::RateLimited { resume_at });
+        }
         let url = self.resolve(path)?;
         let mut request = self.authorize(self.http.request(method, url.clone()), &url, token)?;
         if let Some(etag) = extras.if_none_match {
@@ -92,7 +94,9 @@ impl GitHubClient {
         }
 
         let raw = read_response(request, None).await?;
+        let now = self.clock.now();
         if raw.status == StatusCode::NOT_MODIFIED.as_u16() {
+            self.gate.note_answer(Api::Rest);
             return Ok(RestResponse {
                 status: raw.status,
                 headers: raw.headers,
@@ -100,9 +104,10 @@ impl GitHubClient {
             });
         }
         let message = body_message(&raw.body);
-        if let Some(error) = classify(raw.status, &raw.headers, Utc::now(), &message) {
-            return Err(error);
+        if let Some(error) = classify(raw.status, &raw.headers, now, &message) {
+            return Err(self.settle(Api::Rest, error, &raw.headers, now));
         }
+        self.gate.note_answer(Api::Rest);
         if (300..400).contains(&raw.status) {
             return Err(RequestError::Http {
                 status: raw.status,
@@ -121,6 +126,7 @@ impl GitHubClient {
 mod tests {
     use super::*;
     use crate::github::test_support::mock_client;
+    use chrono::Utc;
     use serde_json::json;
     use wiremock::matchers::{body_json, header, header_exists, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};

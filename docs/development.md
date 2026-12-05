@@ -65,10 +65,11 @@ The library builds as `rlib` only (`crate-type` in `src-tauri/Cargo.toml`). Taur
 
 ## Checks before a commit
 
-Run all four. Each must pass with no errors:
+Run all five. Each must pass with no errors:
 
 ```bash
 pnpm lint
+pnpm format:check
 pnpm typecheck
 pnpm test
 pnpm test:rust
@@ -83,7 +84,7 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 | Job              | Runs on                                           | What it checks                                                                                                                                                                           |
 | ---------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `lint-workflows` | Ubuntu                                            | `actionlint` and `zizmor` on the workflow files                                                                                                                                          |
-| `test-webview`   | Ubuntu                                            | `pnpm lint`, `pnpm typecheck`, `pnpm test`                                                                                                                                               |
+| `test-webview`   | Ubuntu                                            | `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test`                                                                                                                          |
 | `test-rust`      | macOS, Windows, and Ubuntu 22.04, each on its own | `pnpm build:web`, then `pnpm test:rust`. On macOS it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding you did not regenerate and commit fails the run |
 
 - **`test-rust` waits for `lint-workflows` and `test-webview`.** The three-OS matrix is the costly part, so it does not start when a cheap check has already failed. A new push cancels the run in progress.
@@ -199,7 +200,7 @@ The mock server fakes the GitHub REST and GraphQL endpoints the app calls, from 
 
 The mock server has three accounts, each with its own user id, avatar, and inbox. The login matches the account name.
 
-- `mainuser` and `otheruser` each get a generated inbox, so switching between them shows different threads. Use them to check that one account's actions and data removal leave the other alone.
+- `mainuser` and `otheruser` each get a generated inbox, so switching between them shows different threads. Use them to check that one account's actions and data removal leave the other alone. `mainuser` also holds the error cases (see "Error cases").
 - `emptyuser` starts with no notifications, like an account that just signed up. Use it to see the empty states. Ticks that name no account skip it, so it stays empty until a tick names it, and a reset empties it again.
 
 The accounts share the organization and team names (`mock-org/frontend` and others), and nothing else. Mutations, ticks, and tokens act on one account.
@@ -322,6 +323,34 @@ Set one with `pnpm mock:tick scenario <name>` or `POST /__mock/scenario {"name":
 | `auth-revoked`   | `401` Bad credentials                                              | `401` Bad credentials                                          |
 | `action-failure` | Thread writes (`PATCH`, `DELETE`, `PUT subscription`) return `422` | Normal responses                                               |
 | `forbidden-repo` | Normal responses                                                   | `FORBIDDEN` error for operations on the first private repo     |
+
+### Error cases
+
+`mainuser`'s inbox also holds a public repository, `mock-org/error-cases`, for checking each error the app can show for one thread. Each thread in it fails one request in one way, and its title names the case, such as "PR checks: access denied". Open the thread to see the case. There is nothing to switch on, and a restart or `pnpm mock:tick reset` keeps the threads.
+
+- **One thread, not every request.** Only the thread's own request fails. The inbox sync and the activity check succeed for these threads, so the app shows no sync banner. The sync's own CI run lookup also gets the CI run case's `404`, which it treats as a thread with no pull request. The `server-error`, `rate-limited`, and `auth-revoked` scenarios fail every request instead, the sync included, and win over an error case while set.
+- **Out of the way.** The threads are read and older than every generated thread, so they sit at the bottom of the inbox and add nothing to unread counts. Find them in the sidebar under `mock-org` > `error-cases`. Ticks never add a thread to this repository. A "Refresh" case moves to the top of the inbox once it has been opened, and the mock keeps it read.
+- **Refresh over a saved copy.** A "Refresh" case loads the first time it is opened, and the mock then gives it new activity (a later `updated_at`). Press sync, or wait for the next sync: the sync sees the change, the open pane asks again, and that request fails, so the pane shows its warning banner over the saved copy. Every request after that sync fails too. After a mock server restart or `pnpm mock:tick reset`, the next request loads again.
+- **Delete branch.** The Delete branch cases are merged pull requests by `mainuser` whose head branch still exists. A failure never deletes the branch, so each case can be tried again.
+- **A pull request that changes.** "Delete branch: new commits after merge" and "Delete branch: became the default branch" load unchanged at first. Later answers show a new commit on the branch, or the branch as the repository's default, so the app's check right before deleting refuses. Wait two seconds after the pull request loads before pressing Delete branch: answers in the first two seconds still show it unchanged, because a dev build sends its first request twice. The mock never deletes these branches. If the delete request reaches it, it refuses with its own message.
+- **Org restriction.** The "org hasn't approved" cases answer with GitHub's OAuth App restriction message for `mock-org`. The app shows that case only with an OAuth sign-in, and reads it as access denied with a token. To see it, choose "Sign in with GitHub" and approve with `pnpm mock:tick device-flow approve mainuser`.
+
+The cases, by title:
+
+- **Conversation** (the conversation request fails every time): "Conversation: server error", "Conversation: rate limit", "Conversation: access denied", "Conversation: not found", and "Conversation: org hasn't approved" are issues. "Conversation: pull request not found", "Conversation: discussion not found", "Conversation: commit not found", and "Conversation: release not found" cover the other item types. The CI run case is titled "Conversation: CI run not found workflow run failed for error-case-ci branch", because the app asks for a CI run's details only when the title is in GitHub's format.
+- **Refresh** (issues that load once, then fail after the next sync): "Refresh: server error", "Refresh: rate limit", "Refresh: access denied", "Refresh: not found", and "Refresh: org hasn't approved".
+- **PR checks** (open pull requests whose conversation loads and whose checks query fails): "PR checks: server error", "PR checks: rate limit", "PR checks: access denied", "PR checks: not found", and "PR checks: org hasn't approved".
+- **Delete branch** (merged pull requests): "Delete branch: server error", "Delete branch: rate limit", "Delete branch: access denied", "Delete branch: branch protection", and "Delete branch: branch already deleted" fail the `deleteRef` mutation. "Delete branch: new commits after merge" and "Delete branch: became the default branch" change before the delete.
+
+| Case                | Response                                                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| server error        | `500`                                                                                                                                            |
+| rate limit          | `200` with a `RATE_LIMITED` error and no reset header, so the app waits its 60 s default                                                         |
+| access denied       | `200` with a `FORBIDDEN` error                                                                                                                   |
+| not found           | `200` with a `NOT_FOUND` error. The release and the CI run cases use REST, so they get a `404` for the release or for the branch's workflow runs |
+| org hasn't approved | `200` with a `FORBIDDEN` error that carries GitHub's OAuth App restriction message                                                               |
+| branch protection   | `200` with an untyped error and a branch protection message (the mock's own wording)                                                             |
+| branch deleted      | `200` with a `NOT_FOUND` error for the `deleteRef` mutation                                                                                      |
 
 ### Ticks
 

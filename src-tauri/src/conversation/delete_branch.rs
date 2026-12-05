@@ -5,12 +5,14 @@
 use secrecy::SecretString;
 use serde_json::{Value, json};
 
-use super::fetch::{FetchEnv, PullRequestData, auth_error, lookup, with_fresh_token};
+use super::fetch::{self, FetchEnv, PullRequestData, auth_error, lookup, with_fresh_token};
 use super::normalize::RawPullRequest;
 use crate::auth::refresh::AuthError;
 use crate::db::account;
 use crate::db::conversations::{self, FetchThread};
-use crate::dto::{Conversation, ConversationError, DeleteBranchError, SubjectType};
+use crate::dto::{
+    Conversation, ConversationError, DeleteBranchError, DeleteBranchFailure, SubjectType,
+};
 use crate::github::graphql::{DELETE_REF, PULL_REQUEST_CONVERSATION};
 use crate::github::limits::RequestError;
 use crate::links::thread_html_url;
@@ -24,32 +26,37 @@ const REASON_NOT_MERGED: &str = "The pull request isn't merged.";
 const REASON_BRANCH_GONE: &str = "The branch no longer exists.";
 const REASON_NEW_COMMITS: &str = "New commits were pushed after the merge.";
 const REASON_DEFAULT_BRANCH: &str = "It's the repository's default branch.";
-const REASON_OFFLINE: &str = "You're offline.";
-const REASON_RATE_LIMITED: &str = "GitHub rate limit reached";
-const REASON_UNAUTHORIZED: &str = "GitHub rejected the token";
-const REASON_GITHUB: &str = "GitHub returned an error";
 const REASON_NO_PULL_REQUEST: &str = "The pull request wasn't found.";
 
-fn error(reason: impl Into<String>, url: &str) -> DeleteBranchError {
+fn refused(reason: impl Into<String>, url: &str) -> DeleteBranchError {
     DeleteBranchError {
-        reason: reason.into(),
+        failure: DeleteBranchFailure::Refused {
+            reason: reason.into(),
+        },
         pull_request_url: url.to_owned(),
     }
 }
 
-/// GitHub's own message where it gave one, otherwise a fixed reason. Response bodies never pass
-/// through.
+fn request_failed(failure: ConversationError, url: &str) -> DeleteBranchError {
+    DeleteBranchError {
+        failure: DeleteBranchFailure::Request { error: failure },
+        pull_request_url: url.to_owned(),
+    }
+}
+
+/// GitHub's own message becomes `GithubDenied` where it gave one; a missing ref is the branch
+/// being gone. Response bodies never pass through.
 fn map_error(failure: RequestError, url: &str) -> DeleteBranchError {
-    let reason = match failure {
-        RequestError::Offline => REASON_OFFLINE.to_owned(),
-        RequestError::NotFound => REASON_BRANCH_GONE.to_owned(),
-        RequestError::Forbidden(message) => message,
-        RequestError::GraphQl(messages) if !messages.is_empty() => messages.join("; "),
-        RequestError::RateLimited { .. } => REASON_RATE_LIMITED.to_owned(),
-        RequestError::Unauthorized => REASON_UNAUTHORIZED.to_owned(),
-        RequestError::Http { .. } | RequestError::GraphQl(_) => REASON_GITHUB.to_owned(),
+    let denied = |message: String| DeleteBranchError {
+        failure: DeleteBranchFailure::GithubDenied { message },
+        pull_request_url: url.to_owned(),
     };
-    error(reason, url)
+    match failure {
+        RequestError::NotFound => refused(REASON_BRANCH_GONE, url),
+        RequestError::Forbidden(message) => denied(message),
+        RequestError::GraphQl(messages) if !messages.is_empty() => denied(messages.join("; ")),
+        other => request_failed(fetch::map_error(other), url),
+    }
 }
 
 fn thread_url(thread: &FetchThread) -> String {
@@ -110,33 +117,26 @@ fn clear_cached_branch(env: &FetchEnv<'_>, thread_id: &str) {
     }
 }
 
-fn conversation_error(failure: ConversationError, url: &str) -> DeleteBranchError {
-    match failure {
-        ConversationError::Other { message } => error(message, url),
-        ConversationError::Offline => error(REASON_OFFLINE, url),
-        ConversationError::RateLimited { .. } => error(REASON_RATE_LIMITED, url),
-        ConversationError::NotFound
-        | ConversationError::Gone
-        | ConversationError::Forbidden
-        | ConversationError::Restricted { .. } => error(REASON_GITHUB, url),
-    }
-}
-
 pub async fn delete_branch(env: &FetchEnv<'_>, thread_id: &str) -> Result<(), DeleteBranchError> {
     let found =
-        lookup(env.db, thread_id).map_err(|failure| conversation_error(failure, FALLBACK_URL))?;
+        lookup(env.db, thread_id).map_err(|failure| request_failed(failure, FALLBACK_URL))?;
     let thread = found.thread;
     let url = thread_url(&thread);
     let number = match (thread.subject_type, thread.subject_number) {
         (SubjectType::PullRequest, Some(number)) => number,
-        _ => return Err(error(REASON_NOT_A_PULL_REQUEST, &url)),
+        _ => return Err(refused(REASON_NOT_A_PULL_REQUEST, &url)),
     };
     // One `401` budget covers the fresh fetch and the mutation. A refused mutation deleted
     // nothing, so running both again with the new token is safe and re-checks the rules.
     with_fresh_token(
         env,
-        |failure: AuthError| conversation_error(auth_error(failure), &url),
-        |failure: &DeleteBranchError| failure.reason == REASON_UNAUTHORIZED,
+        |failure: AuthError| request_failed(auth_error(failure), &url),
+        |failure: &DeleteBranchError| {
+            failure.failure
+                == DeleteBranchFailure::Request {
+                    error: ConversationError::SessionEnded,
+                }
+        },
         |token| {
             let (thread, url) = (&thread, url.clone());
             async move { delete_with_token(env, thread, number, url, &token).await }
@@ -172,7 +172,7 @@ async fn delete_with_token(
     let pull_request = data
         .repository
         .and_then(|repository| repository.pull_request)
-        .ok_or_else(|| error(REASON_NO_PULL_REQUEST, &url))?;
+        .ok_or_else(|| refused(REASON_NO_PULL_REQUEST, &url))?;
     if let Some(fresh) = pull_request
         .url
         .as_deref()
@@ -181,7 +181,7 @@ async fn delete_with_token(
         fresh.clone_into(&mut url);
     }
 
-    let ref_id = check(&pull_request).map_err(|reason| error(reason, &url))?;
+    let ref_id = check(&pull_request).map_err(|reason| refused(reason, &url))?;
     env.github
         .graphql::<Value>("DeleteRef", DELETE_REF, json!({"refId": ref_id}), token)
         .await
@@ -210,6 +210,7 @@ mod tests {
     use crate::dto::{Account, ConversationBranch, ConversationKind, ConversationState};
     use crate::github::test_support::mock_client;
     use crate::state::ClosableDb;
+    use crate::sync::poller::TokioSleeper;
     use std::sync::Arc;
 
     struct FixedToken;
@@ -223,6 +224,89 @@ mod tests {
         }
         fn delete(&self, _: i64) -> Result<(), CredentialError> {
             Ok(())
+        }
+    }
+
+    fn refused_with(reason: &str) -> DeleteBranchFailure {
+        DeleteBranchFailure::Refused {
+            reason: reason.to_owned(),
+        }
+    }
+
+    #[test]
+    fn should_map_each_request_error_to_its_kind() {
+        let resume_at = chrono::DateTime::parse_from_rfc3339("2026-11-16T06:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let request = |error| DeleteBranchFailure::Request { error };
+        let denied = |message: &str| DeleteBranchFailure::GithubDenied {
+            message: message.to_owned(),
+        };
+        let other = || {
+            request(ConversationError::Other {
+                message: fetch::REASON_GENERIC.to_owned(),
+            })
+        };
+        let cases = [
+            (
+                "offline",
+                RequestError::Offline,
+                request(ConversationError::Offline),
+            ),
+            (
+                "not found is the branch being gone",
+                RequestError::NotFound,
+                refused_with(REASON_BRANCH_GONE),
+            ),
+            (
+                "forbidden keeps GitHub's message",
+                RequestError::Forbidden("Protected branch".to_owned()),
+                denied("Protected branch"),
+            ),
+            (
+                "graphql keeps GitHub's messages",
+                RequestError::GraphQl(vec!["One".to_owned(), "Two".to_owned()]),
+                denied("One; Two"),
+            ),
+            (
+                "graphql without messages is a server error",
+                RequestError::GraphQl(vec![]),
+                request(ConversationError::ServerError),
+            ),
+            (
+                "rate limited",
+                RequestError::RateLimited { resume_at },
+                request(ConversationError::RateLimited {
+                    resume_at: "2026-11-16T06:00:00Z".to_owned(),
+                }),
+            ),
+            (
+                "unauthorized ends the session",
+                RequestError::Unauthorized,
+                request(ConversationError::SessionEnded),
+            ),
+            (
+                "http 5xx is a server error",
+                RequestError::Http {
+                    status: 500,
+                    message: "secret".to_owned(),
+                },
+                request(ConversationError::ServerError),
+            ),
+            (
+                "other http",
+                RequestError::Http {
+                    status: 422,
+                    message: "secret".to_owned(),
+                },
+                other(),
+            ),
+        ];
+        for (label, input, expected) in cases {
+            let mapped = map_error(input, PR_URL);
+
+            assert_eq!(mapped.failure, expected, "{label}");
+            assert_eq!(mapped.pull_request_url, PR_URL, "{label}");
         }
     }
 
@@ -334,6 +418,7 @@ mod tests {
             github: &github,
             auth: &auth(Arc::new(FixedToken)),
             db,
+            sleeper: &TokioSleeper,
         };
         delete_branch(&env, "t1").await
     }
@@ -393,6 +478,7 @@ mod tests {
             github: &github,
             auth: &auth,
             db: &db,
+            sleeper: &TokioSleeper,
         };
 
         delete_branch(&env, "t1").await.unwrap();
@@ -485,7 +571,7 @@ mod tests {
 
             let failure = run(&server, &db).await.unwrap_err();
 
-            assert_eq!(failure.reason, reason, "{label}");
+            assert_eq!(failure.failure, refused_with(reason), "{label}");
             assert_eq!(failure.pull_request_url, PR_URL, "{label}");
             assert!(
                 requests_named(&server, "DeleteRef").await.is_empty(),
@@ -505,7 +591,7 @@ mod tests {
 
         let failure = run(&server, &db).await.unwrap_err();
 
-        assert_eq!(failure.reason, REASON_NOT_A_PULL_REQUEST);
+        assert_eq!(failure.failure, refused_with(REASON_NOT_A_PULL_REQUEST));
         assert_eq!(failure.pull_request_url, "https://github.com/o/r/issues/7");
         assert!(server.received_requests().await.unwrap().is_empty());
     }
@@ -517,7 +603,7 @@ mod tests {
 
         let failure = run(&server, &db).await.unwrap_err();
 
-        assert_eq!(failure.reason, REASON_NOT_A_PULL_REQUEST);
+        assert_eq!(failure.failure, refused_with(REASON_NOT_A_PULL_REQUEST));
         assert!(server.received_requests().await.unwrap().is_empty());
     }
 
@@ -539,44 +625,59 @@ mod tests {
         let failure = run(&server, &db).await.unwrap_err();
 
         assert_eq!(
-            failure.reason,
-            "Resource not accessible by personal access token"
+            failure.failure,
+            DeleteBranchFailure::GithubDenied {
+                message: "Resource not accessible by personal access token".to_owned(),
+            }
         );
         assert_eq!(failure.pull_request_url, PR_URL);
         assert!(cached(&db, "t1").unwrap().unwrap().branch.is_some());
     }
 
     #[tokio::test]
-    async fn should_return_a_fixed_reason_for_an_http_error_without_the_body() {
+    async fn should_return_a_generic_other_error_for_an_http_error_without_the_body() {
         let server = MockServer::start().await;
         mount_fetch(&server, pull_request(json!({}))).await;
         Mock::given(method("POST"))
             .and(path("/graphql"))
             .and(body_partial_json(json!({"operationName": "DeleteRef"})))
-            .respond_with(ResponseTemplate::new(500).set_body_string("secret internal trace"))
+            .respond_with(ResponseTemplate::new(422).set_body_string("secret internal trace"))
             .mount(&server)
             .await;
         let (_dir, db) = db_with_thread("PullRequest", Some(7));
 
         let failure = run(&server, &db).await.unwrap_err();
 
-        assert_eq!(failure.reason, REASON_GITHUB);
-        assert!(!failure.reason.contains("secret"));
+        assert_eq!(
+            failure.failure,
+            DeleteBranchFailure::Request {
+                error: ConversationError::Other {
+                    message: fetch::REASON_GENERIC.to_owned(),
+                },
+            }
+        );
+        assert!(!format!("{failure:?}").contains("secret"));
     }
 
     #[tokio::test]
-    async fn should_return_the_fixed_offline_reason_when_the_network_is_down() {
+    async fn should_return_an_offline_request_error_when_the_network_is_down() {
         let (_dir, db) = db_with_thread("PullRequest", Some(7));
         let github = mock_client("http://127.0.0.1:1");
         let env = FetchEnv {
             github: &github,
             auth: &auth(Arc::new(FixedToken)),
             db: &db,
+            sleeper: &TokioSleeper,
         };
 
         let failure = delete_branch(&env, "t1").await.unwrap_err();
 
-        assert_eq!(failure.reason, REASON_OFFLINE);
+        assert_eq!(
+            failure.failure,
+            DeleteBranchFailure::Request {
+                error: ConversationError::Offline,
+            }
+        );
         assert_eq!(failure.pull_request_url, "https://github.com/o/r/pull/7");
     }
 }

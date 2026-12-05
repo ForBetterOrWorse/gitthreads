@@ -12,7 +12,7 @@ describe('sync store', () => {
   });
 
   it('should keep a status event that arrives before the initial load finishes', async () => {
-    installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle }) });
+    installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle, rateLimitHold: null }) });
     await useSyncStore.getState().subscribe();
     await emitMockEvent('sync-status', offline);
 

@@ -1,9 +1,16 @@
 import { AlertIcon, GitMergeIcon } from '@primer/octicons-react';
 import { BranchName, Button, Tooltip } from '@primer/react';
 import { useEffect, useId, useRef, useState } from 'react';
+import { clearBudget, deleteBranchStep, readBudget, recordFailure, type RetryKind } from '../../hooks/retry-budget';
+import { useIsBefore } from '../../hooks/use-is-before';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { DeleteBranchError } from '../../ipc/bindings/DeleteBranchError';
+import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
 import { deleteBranch, isDeleteBranchError, openLink } from '../../ipc/commands';
+import { useInboxStore } from '../../store/inbox-store';
+import { useSyncStore } from '../../store/sync-store';
+import { ExternalButton } from '../external-button';
+import { describeDeleteBranchFailure, type DeleteBranchEntry } from '../feedback/github-errors';
 import { showOpenFailure } from './open-on-github';
 import { PanelPrompt } from './panel-prompt';
 
@@ -15,24 +22,44 @@ type DeleteBranchBannerProps = {
 };
 
 type Phase = { refId: string; step: 'deleting' | 'deleted' };
-type Failure = { refId: string; error: DeleteBranchError };
+type Failure = { refId: string; error: DeleteBranchError; entry: DeleteBranchEntry };
+
+const BUDGET_NAME = 'deleteBranch';
+
+function retryKindOf(failure: DeleteBranchFailure): RetryKind {
+  if (failure.kind === 'request' && (failure.error.kind === 'offline' || failure.error.kind === 'rateLimited' || failure.error.kind === 'serverError')) {
+    return failure.error.kind;
+  }
+  return 'other';
+}
+
+/** After a failure, a retry can't help until the app is back online, GitHub's limit has reset, or the pause after a server error has passed. */
+function useRetryBlocked(failure: Failure | null, nextTryAt: number | null): boolean {
+  const stillOffline = useSyncStore((state) => state.syncStatus?.state === 'offline');
+  const request = failure?.error.failure;
+  const offline = request?.kind === 'request' && request.error.kind === 'offline';
+  const beforeNextTry = useIsBefore(nextTryAt);
+  return (offline && stillOffline) || beforeNextTry;
+}
 
 export function DeleteBranchBanner({ threadId, conversation, unavailableReason }: DeleteBranchBannerProps) {
   const branch = conversation?.branch ?? null;
   const [phase, setPhase] = useState<Phase | null>(null);
-  const [failure, setFailure] = useState<Failure | null>(null);
   const resultRef = useRef<HTMLElement>(null);
   const reasonId = useId();
   const shownRefId = branch?.refId ?? null;
   const step = phase?.refId === shownRefId ? phase.step : null;
-  const error = failure?.refId === shownRefId ? failure.error : null;
+  // The budget outlives the pane, so a failure shows again, with its wait, when the thread is reopened.
+  const stored = readBudget<Failure>(BUDGET_NAME, threadId, Date.now());
+  const shownFailure = step === null && stored?.detail.refId === shownRefId ? stored.detail : null;
+  const retryBlocked = useRetryBlocked(shownFailure, stored?.nextTryAt ?? null);
 
   // The result replaces the Delete branch button, which held focus, so focus moves to it and a screen reader reads it.
   useEffect(() => {
-    if (step === 'deleted' || error) {
+    if (step === 'deleted' || shownFailure) {
       resultRef.current?.focus();
     }
-  }, [step, error]);
+  }, [step, shownFailure]);
 
   if (!branch) {
     return null;
@@ -41,19 +68,38 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
   const unavailable = unavailableReason !== null;
 
   function remove() {
-    if (unavailable || step !== null) {
+    if (unavailable || retryBlocked || step !== null) {
       return;
     }
-    setFailure(null);
     setPhase({ refId, step: 'deleting' });
     deleteBranch(threadId).then(
       () => {
+        clearBudget(BUDGET_NAME, threadId);
         setPhase({ refId, step: 'deleted' });
       },
       (reason: unknown) => {
-        const fallback: DeleteBranchError = { reason: 'Something went wrong. Try again later.', pullRequestUrl: conversation?.htmlUrl ?? '' };
-        setFailure({ refId, error: isDeleteBranchError(reason) ? reason : fallback });
+        if (!isDeleteBranchError(reason)) {
+          throw reason;
+        }
+        const now = Date.now();
+        const kind = retryKindOf(reason.failure);
+        const resumeAt = reason.failure.kind === 'request' && reason.failure.error.kind === 'rateLimited' ? Date.parse(reason.failure.error.resumeAt) : null;
+        const failures = (readBudget(BUDGET_NAME, threadId, now)?.failures ?? 0) + 1;
+        const wait = deleteBranchStep(kind, failures, resumeAt, now);
+        const entry = describeDeleteBranchFailure(reason.failure, wait);
+        if (entry !== null) {
+          recordFailure(BUDGET_NAME, threadId, () => wait, { refId, error: reason, entry }, now);
+        }
         setPhase(null);
+        if (entry === null) {
+          // A session that ended is answered by the sign-in screen. A thread that is gone is answered by reloading the inbox, which drops its pane.
+          if (reason.failure.kind === 'request' && reason.failure.error.kind === 'gone') {
+            useInboxStore
+              .getState()
+              .load()
+              .catch(() => undefined);
+          }
+        }
       }
     );
   }
@@ -85,20 +131,27 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
       />
     );
   }
-  if (error) {
+  if (shownFailure) {
+    const { error, entry } = shownFailure;
+    const canDeleteAgain = entry.actions.includes('deleteAgain');
     return (
       <PanelPrompt
         tile={{ icon: <AlertIcon size={24} />, tone: 'critical' }}
-        title="Couldn't delete the branch."
-        description={error.reason}
+        title={entry.title}
+        description={entry.description}
         descriptionId={reasonId}
         actions={
           <>
-            <Button onClick={() => viewPullRequest(error.pullRequestUrl)}>View pull request on GitHub</Button>
-            <Button onClick={remove}>Delete branch</Button>
+            <ExternalButton onClick={() => viewPullRequest(error.pullRequestUrl)}>View pull request on GitHub</ExternalButton>
+            {/* Until a retry can work, the button stays in place but disabled, and the description beside it says when it will work. */}
+            {canDeleteAgain && (
+              <Button aria-disabled={retryBlocked} aria-describedby={retryBlocked ? reasonId : undefined} onClick={remove}>
+                Delete branch
+              </Button>
+            )}
           </>
         }
-        focus={{ ref: resultRef, label: "Couldn't delete the branch." }}
+        focus={{ ref: resultRef, label: entry.title }}
       />
     );
   }
