@@ -37,18 +37,19 @@ describe('ReplaceTokenForm', () => {
     return signIn;
   }
 
-  it('should replace the token for the same account, clear the field and dismissal, and announce', async () => {
+  it('should replace the token for the same account, clear the field and dismissal, and show the result', async () => {
     const user = userEvent.setup();
     localStorage.setItem(NO_EXPIRY_DISMISSED_KEY, '1');
     const signIn = install({ account, sameAccount: true });
-    render(<Harness />);
+    // Without the live region, the only copy of the message is the one on screen.
+    render(<ReplaceTokenForm />);
 
     await openAndSubmit(user);
 
     await waitFor(() => expect(screen.getByLabelText('Personal access token')).toHaveValue(''));
     expect(signIn).toHaveBeenCalledWith({ token: 'ghp_mock' });
     expect(localStorage.getItem(NO_EXPIRY_DISMISSED_KEY)).toBeNull();
-    expect(await screen.findByText('Token replaced')).toBeInTheDocument();
+    expect(screen.getByText('Token replaced.')).toBeInTheDocument();
   });
 
   it('should show the refusal and not sign in when the token is for a different account', async () => {

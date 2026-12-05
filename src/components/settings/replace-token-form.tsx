@@ -3,7 +3,6 @@ import type { SignInError } from '../../ipc/bindings/SignInError';
 import { isSignInError } from '../../ipc/commands';
 import { useSessionStore } from '../../store/session-store';
 import { clearNoExpiryDismissal } from '../../store/storage-keys';
-import { announce } from '../live-region/announce';
 import { TokenPanel } from '../sign-in/token-panel';
 
 export function ReplaceTokenForm() {
@@ -32,8 +31,7 @@ export function ReplaceTokenForm() {
       setBusy(false);
     }
     clearNoExpiryDismissal();
-    announce('Token replaced');
   }
 
-  return <TokenPanel onSubmit={handleSubmit} error={error} busy={busy} submitLabel="Replace token" />;
+  return <TokenPanel onSubmit={handleSubmit} error={error} busy={busy} submitLabel="Replace token" successText="Token replaced." />;
 }

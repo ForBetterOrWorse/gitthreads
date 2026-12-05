@@ -28,6 +28,8 @@ type TokenPanelProps = {
   error: SignInError | null;
   busy: boolean;
   submitLabel?: string;
+  /** Shown next to the button once the token is accepted, until the field changes. Without it, the parent shows the outcome. */
+  successText?: string;
   /** On the expired sign-in screen, another account's token shows a Sign out button with its refusal. */
   offerSignOut?: boolean;
 };
@@ -90,8 +92,10 @@ function errorContent(error: SignInError): ReactNode {
   }
 }
 
-export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', offerSignOut = false }: TokenPanelProps) {
+export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', successText, offerSignOut = false }: TokenPanelProps) {
   const [token, setToken] = useState('');
+  // A new object per success, so a second replacement is announced again.
+  const [success, setSuccess] = useState<{ text: string } | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
   const stepsId = useId();
@@ -110,15 +114,20 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', off
 
   // Any other failure shows above the button, where focus is not, so it is announced.
   useAnnounceOnShow(submitError ? errorText(submitError, offerSignOut) : null, { key: submitError });
+  useAnnounceOnShow(success?.text ?? null, { key: success });
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (busy || token === '') {
       return;
     }
+    setSuccess(null);
     try {
       await onSubmit(token);
       setToken('');
+      if (successText) {
+        setSuccess({ text: successText });
+      }
     } catch {
       // The parent shows the refusal through the `error` prop.
     }
@@ -198,7 +207,10 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', off
           value={token}
           readOnly={busy}
           aria-describedby={describedBy}
-          onChange={(event) => setToken(event.target.value)}
+          onChange={(event) => {
+            setToken(event.target.value);
+            setSuccess(null);
+          }}
           trailingAction={<TextInput.Action icon={revealed ? EyeClosedIcon : EyeIcon} aria-label={revealed ? 'Hide token' : 'Show token'} onClick={() => setRevealed((value) => !value)} />}
         />
         {tokenError ? (
@@ -212,6 +224,8 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', off
           <OtherAccountBanner signedIn={submitError.signedIn} attempted={submitError.attempted} />
         ) : submitError ? (
           <InlineMessage variant="critical">{errorText(submitError, offerSignOut)}</InlineMessage>
+        ) : success ? (
+          <InlineMessage variant="success">{success.text}</InlineMessage>
         ) : null}
       </BannerSlot>
       <Stack direction="horizontal" justify="end" gap="none">
