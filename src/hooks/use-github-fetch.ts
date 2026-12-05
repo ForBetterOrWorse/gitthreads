@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ConversationError } from '../ipc/bindings/ConversationError';
 import { isConversationError } from '../ipc/commands';
 import { useInboxStore } from '../store/inbox-store';
@@ -135,7 +135,8 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
   const setRateLimitWaiter = useSyncStore((state) => state.setRateLimitWaiter);
 
   // A read waiting on a rate limit keeps the app banner up through its retry, so the banner doesn't drop at the reset and come back if the retry is limited again.
-  useEffect(() => {
+  // A layout effect registers it before the error paints, so the pane never shows the rate limit reason for a frame before the banner takes it over.
+  useLayoutEffect(() => {
     if (key === null || rateLimitRetryAt === null) {
       return;
     }

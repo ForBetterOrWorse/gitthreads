@@ -273,6 +273,22 @@ describe('ConversationPane', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
+  it('should never paint the rate limit reason in the pane, even for one frame', async () => {
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => Promise.reject({ kind: 'rateLimited', resumeAt: new Date(Date.now() + 10 * 60_000).toISOString() } satisfies ConversationError) });
+    open([makeThread()]);
+    let shown = false;
+    // A MutationObserver sees every DOM state, including one replaced before the next poll of findByRole.
+    const observer = new MutationObserver(() => {
+      shown ||= /rate limit/.test(document.body.textContent ?? '');
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    render(<ConversationPane />);
+
+    await screen.findByRole('group', { name: "Couldn't load this conversation." });
+    observer.disconnect();
+    expect(shown).toBe(false);
+  });
+
   it('should leave a rate limit over a saved copy to the app banner', async () => {
     const resumeAt = new Date(Date.now() + 10 * 60_000).toISOString();
     useSyncStore.setState({ rateLimitResumeAt: resumeAt });
