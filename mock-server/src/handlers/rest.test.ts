@@ -555,6 +555,7 @@ describe('scenarios', () => {
     ['server-error', 500, 500, 500, 500],
     ['auth-revoked', 401, 401, 401, 401],
     ['action-failure', 200, 200, 422, 200],
+    ['ci-runs-error', 200, 200, 205, 200],
   ])('should change only the documented responses in %s', async (scenario, user, notifications, patch, release) => {
     const { state, call } = setup(200);
     const id = firstUnreadId(state);
@@ -565,6 +566,16 @@ describe('scenarios', () => {
     expect((await call('/notifications')).status).toBe(notifications);
     expect((await call(`/notifications/threads/${id}`, { method: 'PATCH' })).status).toBe(patch);
     expect((await call(`/repos/${rel.fullName}/releases/${rel.conversation.id}`)).status).toBe(release);
+  });
+
+  it('should fail only the workflow runs list in the ci-runs-error scenario', async () => {
+    const { state, call } = setup();
+    const run = state.accounts.mainuser.inbox.workflowRuns[0];
+    const fullName = run.repository.full_name;
+    state.scenario = 'ci-runs-error';
+
+    expect((await call(`/repos/${fullName}/actions/runs`)).status).toBe(500);
+    expect((await call(`/repos/${fullName}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`)).status).toBe(200);
   });
 
   it('should return an empty list in the empty scenario', async () => {

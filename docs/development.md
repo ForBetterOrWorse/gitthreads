@@ -296,6 +296,7 @@ Set one with `pnpm mock:tick scenario <name>` or `POST /__mock/scenario {"name":
 | `auth-revoked`   | `401` Bad credentials                                              | `401` Bad credentials                                          |
 | `action-failure` | Thread writes (`PATCH`, `DELETE`, `PUT subscription`) return `422` | Normal responses                                               |
 | `forbidden-repo` | Normal responses                                                   | `FORBIDDEN` error for operations on the first private repo     |
+| `ci-runs-error`  | `GET /repos/:owner/:repo/actions/runs` returns `500`               | Normal responses                                               |
 
 ### Error cases
 
