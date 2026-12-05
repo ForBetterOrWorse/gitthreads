@@ -48,7 +48,6 @@ Two refinements came out of building it:
 ## Consequences
 
 - A user with a current saved copy of an issue or discussion sees no error when access was lost, until the thread changes. A request on every open would cost one GraphQL call per open for a rare case. Pull requests learn it through the PR checks request. Known gap.
-- A rejected token shows nothing in the pane for a request that was in flight when a new sign-in replaced the credential, until the next fetch. The stale request returns `sessionEnded` while the new session is signed in.
 - The catalog's copy is the single place to reword an error, and a new GitHub error kind needs one entry there.
 - The mock server cannot produce `restricted`, `notFound`, `gone`, or a `401`, so those cases rest on unit tests.
 - `restricted` still depends on the provisional restriction marker in `fetch.rs`.

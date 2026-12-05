@@ -195,20 +195,30 @@ pub async fn fresh_access_token(auth: &Auth) -> Result<SecretString, AuthError> 
     }
 }
 
-/// Called once after GitHub answers `401` to `rejected`. Returns the token to retry with, or `None`
-/// when there is nothing to refresh (`Pat`, or `OAuth` without a refresh token). In that case the
-/// session is already `tokenInvalid`, so the sign-in screen shows, and the caller keeps its usual
-/// `401` handling. Callers retry at most once per unit of work.
+/// Called once after GitHub answers `401` to `rejected`. Returns the token to retry with: the one
+/// that replaced `rejected` while the request ran (a new sign-in or another caller's refresh), or a
+/// refreshed one. Returns `None` when there is nothing to refresh (`Pat`, or `OAuth` without a
+/// refresh token). In that case the session is already `tokenInvalid`, so the sign-in screen shows,
+/// and the caller keeps its usual `401` handling. Callers retry at most once per unit of work.
 pub async fn refresh_after_unauthorized(
     auth: &Auth,
     rejected: &SecretString,
 ) -> Result<Option<SecretString>, AuthError> {
     let (account_id, credential) = stored_or_invalidate(auth).await?;
+    if let Some(replacement) = replacement_for(&credential, rejected) {
+        return Ok(Some(replacement));
+    }
     if refresh_token_of(&credential).is_none() {
         invalidate_rejected_token(auth, rejected).await;
         return Ok(None);
     }
     refresh(auth, account_id, &Need::Rejected(rejected)).await
+}
+
+/// The stored access token when it is no longer the rejected one.
+fn replacement_for(credential: &Credential, rejected: &SecretString) -> Option<SecretString> {
+    let stored = credential.access_token();
+    (stored.expose_secret() != rejected.expose_secret()).then(|| stored.clone())
 }
 
 /// Called when GitHub answers `401` to `rejected` and no refresh can help: there is nothing to
@@ -234,7 +244,11 @@ async fn refresh(
     // Another caller may have refreshed, signed out, or signed in while this one waited.
     let credential = auth.stored(account_id)?;
     let Some(refresh_token) = refresh_token_of(&credential) else {
-        return Ok(None);
+        // A sign-in without a refresh token may have replaced the rejected one while this caller waited.
+        return Ok(match need {
+            Need::Rejected(rejected) => replacement_for(&credential, rejected),
+            Need::Expiring => None,
+        });
     };
     let still_needed = match need {
         Need::Expiring => is_expiring(&credential, auth.now()),
@@ -875,13 +889,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_keep_the_session_after_a_401_when_a_new_sign_in_replaced_the_token() {
+    async fn should_retry_with_the_new_token_and_keep_the_session_after_a_401_when_a_new_sign_in_replaced_the_token()
+     {
         let h = Harness::new(Credential::pat("ghp_mock_new")).await;
 
         assert_eq!(
             tok_opt(refresh_after_unauthorized(&h.auth, &SecretString::from("ghp_mock")).await),
-            Ok(None)
+            Ok(Some("ghp_mock_new".to_owned()))
         );
+        assert_eq!(h.refresh_requests().await, 0);
         assert_eq!(h.status().await, SessionStatus::SignedIn);
         assert!(h.notified.lock().unwrap().is_empty());
     }
