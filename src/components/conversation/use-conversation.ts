@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
+import { AUTO_RETRY_FLOOR_MS, MAX_AUTO_RETRIES } from '../../hooks/use-github-fetch';
 import { fetchConversation, getCachedConversation, isConversationError } from '../../ipc/commands';
 import { useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
@@ -8,11 +9,6 @@ import { useSyncStore } from '../../store/sync-store';
 
 /** `gone` never reaches the UI as an error, because the hook reloads the inbox instead. `sessionEnded` never does either, because the app shows the sign-in screen. */
 export type LoadError = Exclude<ConversationError, { kind: 'gone' | 'sessionEnded' }>;
-
-/** Automatic retries after a rate limit, per opened thread. After the last one, the reader retries. */
-export const MAX_AUTO_RETRIES = 3;
-/** Each automatic retry waits for GitHub's time and at least this long, doubled per retry (1, 2, then 4 minutes), so a missing or early time from GitHub never causes fast repeats. */
-export const AUTO_RETRY_FLOOR_MS = 60_000;
 
 type Loaded = { threadId: string; conversation: Conversation | null; error: LoadError | null; autoRetryAt: string | null };
 
