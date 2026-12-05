@@ -389,7 +389,7 @@ The sidebar is built on Primer's `TreeView` (`docs/adr/2026-11-28-sidebar-tree-n
 Primer's `Banner` has no live role, so the polite live region (`src/components/live-region/`) is the only channel that speaks, through `announce()`. Each message has one source:
 
 - A `Banner` or a `MissingContent` that appears while focus is elsewhere announces its own text through `useAnnounceOnShow`. Neither has a live role.
-- A banner that replaces the control the user pressed takes focus instead. When Try again unmounts its own button, focus moves to the region that holds the result, and then to the new message if the retry fails too. A failed retry is not announced again, because the focus move reads it.
+- A result that replaces the control the user pressed takes focus instead, such as Delete branch's result box (`PanelPrompt`, named by its title). When Try again unmounts its own button, focus moves to the region that holds the result, and then to the new message if the retry fails too. `MissingContent`'s root is a group named by its title and described by its description, so the focus move reads the message, and a failed retry is not announced again. A pane banner over content the user may be reading is announced and never takes focus.
 - Triage results are announced from the end of `applyAction`, so every way of triggering an action speaks the same text.
 - New notifications are announced from the `inbox-changed` handler, once per item version.
 

@@ -1,7 +1,7 @@
 import { LinkExternalIcon } from '@primer/octicons-react';
 import { Button } from '@primer/react';
 import { Blankslate } from '@primer/react/experimental';
-import type { Ref } from 'react';
+import { useId, type Ref } from 'react';
 import type { Message } from './message';
 import styles from './missing-content.module.css';
 
@@ -19,8 +19,18 @@ type MissingContentProps = MissingContentMessage & {
 
 /** Shown in place of content that is not there: an error, a state with nothing to show, or details that are not available. */
 export function MissingContent({ title, description, icon: Icon, primaryAction, secondaryAction, placement, headingLevel = 'h2', ref }: MissingContentProps) {
+  const headingId = useId();
+  const descriptionId = useId();
+  // A caller can move focus here, so the root carries the title as its name and the description, which a screen reader reads on focus.
   return (
-    <div ref={ref} tabIndex={-1} className={[styles.root, placement === 'pane' ? styles.pane : undefined].filter(Boolean).join(' ')}>
+    <div
+      ref={ref}
+      tabIndex={-1}
+      role="group"
+      aria-labelledby={title ? headingId : undefined}
+      aria-describedby={description ? descriptionId : undefined}
+      className={[styles.root, placement === 'pane' ? styles.pane : undefined].filter(Boolean).join(' ')}
+    >
       <Blankslate size="small">
         {Icon && (
           <Blankslate.Visual className={styles.visual}>
@@ -28,11 +38,11 @@ export function MissingContent({ title, description, icon: Icon, primaryAction, 
           </Blankslate.Visual>
         )}
         {title && (
-          <Blankslate.Heading as={headingLevel} className={styles.heading}>
+          <Blankslate.Heading id={headingId} as={headingLevel} className={styles.heading}>
             {title}
           </Blankslate.Heading>
         )}
-        {description && <Blankslate.Description>{description}</Blankslate.Description>}
+        {description && <Blankslate.Description id={descriptionId}>{description}</Blankslate.Description>}
         {primaryAction && (
           // PrimaryAction passes its props to Primer's Button, but its types leave out the visuals.
           <Blankslate.PrimaryAction {...(primaryAction.external ? ({ trailingVisual: LinkExternalIcon } as object) : {})} onClick={primaryAction.onClick}>

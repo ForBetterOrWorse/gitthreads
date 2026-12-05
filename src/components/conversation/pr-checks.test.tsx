@@ -224,9 +224,9 @@ describe('PrChecks', () => {
       await act(async () => rejectRetry({ kind: 'other', message: 'boom again' }));
       await within(section).findByText('boom again.');
       expect(section).not.toHaveFocus();
-      // The message root takes focus and has no role to query by.
-      /* eslint-disable-next-line testing-library/no-node-access */
-      expect(document.activeElement).toHaveTextContent('boom again.');
+      const message = screen.getByRole('group', { name: "Couldn't load PR checks." });
+      expect(message).toHaveFocus();
+      expect(message).toHaveAccessibleDescription('boom again.');
     });
 
     it('should announce a failure on first load once, and not announce a failed retry', async () => {

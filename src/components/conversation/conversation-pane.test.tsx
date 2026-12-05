@@ -243,11 +243,9 @@ describe('ConversationPane', () => {
     /* eslint-enable testing-library/no-node-access */
     await act(async () => retried.reject({ kind: 'other', message: 'still broken' }));
 
-    const heading = await screen.findByRole('heading', { name: "Couldn't load this conversation." });
-    // eslint-disable-next-line testing-library/no-node-access
-    const message = document.activeElement;
-    expect(message).not.toBe(body);
-    expect(message).toContainElement(heading);
+    const message = await screen.findByRole('group', { name: "Couldn't load this conversation." });
+    expect(message).toHaveFocus();
+    expect(message).toHaveAccessibleDescription('still broken.');
     expect(messages).toEqual(["Couldn't load this conversation. boom."]);
     setAnnouncer(null);
   });
