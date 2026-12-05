@@ -98,11 +98,12 @@ The section rests on four decisions (`docs/adr/2026-12-05-pr-checks.md`):
 - **"Changed" comes from the check times.** The app compares each check's start and finish times with the anchor. The times describe exactly what the section shows, which a notification cannot do.
 - **Checks have their own query, fetched on every open.** A check finishes without moving the thread's `updated_at`, so a result stored with the conversation would go stale unnoticed. A separate query also keeps the rollup off every page of the conversation query.
 
-When the checks can't load, the section says why and offers the action that fits the cause:
+When the checks can't load, the cause decides what shows (the general rules are in "When GitHub can't be reached"):
 
-- An error that passes on its own (a rate limit, a server error) offers Try again, which fetches again.
-- A lasting error (lost access to the repository, an organization that hasn't approved the app, a deleted pull request) offers Open on GitHub, because a retry can't help. The reason names who can fix it.
-- While offline, the section waits and fetches again when the app reconnects.
+- A server error shows a message in the section's place with Try again, which fetches again.
+- A rate limit shows a message in the section's place and fetches again on its own at the reset.
+- Offline, the section waits and fetches again when the app reconnects.
+- Lost access to the repository, an organization that hasn't approved the app, or a deleted pull request describes the whole pull request, not its checks. The section disappears, and the conversation pane shows the error above the saved conversation. The checks request is the first to learn this, because a current saved copy sends no request on open.
 
 Known gaps:
 
@@ -120,6 +121,19 @@ Known gaps:
 - A CI title in any other form shows the generic "not available" pane.
 - Open on GitHub for a CI notification (the header icon, the list row action, and the keyboard shortcut) opens the repository's Actions page, not the matched workflow run, because the link is built from the notification, which names no run. The button in the pane opens the run.
 - A re-run after the notification, a notification delivered late, a renamed workflow, or a scheduled run triggered by someone else shows the fallback.
+
+## When GitHub can't be reached
+
+The conversation pane, the PR checks section, and Delete branch each ask GitHub for something, and each can fail. They follow the same rules, so the same failure reads the same way in all three (`docs/adr/2026-12-05-thread-error-states.md`):
+
+- **Content stays when a refresh fails.** A saved conversation keeps showing, and one warning above it says the copy may be out of date. Without that warning a stale copy looks current. The exception is offline, which the app's connection banner already says. With nothing to show, the error takes the place of the content.
+- **A lasting error names who can fix it.** Lost access, a deleted item, and an organization that hasn't approved the app offer Open on GitHub, and the reason says whose action fixes it (a repository owner, an organization owner, the user's own token). A retry can't succeed, so none is offered. An unknown error offers Try again and Open on GitHub together, because it may pass and the user needs a way forward if it doesn't.
+- **A rate limit waits for its reset.** The app fetches again by itself once GitHub accepts requests, a few times per opened thread, so a button before then would only fail. When those retries are used up, Open on GitHub is the way forward. A reader's own Try again does not use them up.
+- **A rejected token goes to sign-in.** When GitHub rejects the token and the refresh fails, or the user is signed out, the app replaces the window with the sign-in screen. The pane shows no error, because it would only flash before the switch.
+- **Delete branch comes back only when a retry can help.** After a server error the button is offered again. After offline or a rate limit it is offered again once the app is online or GitHub's limit has reset. Delete branch never retries by itself, so without the button the message would tell the user to try again with nothing to press. A refusal such as branch protection offers only a link to the pull request.
+- **A user's own action keeps its result beside it.** Delete branch, sign-in, settings, and the list's failed actions show their failures next to the control the user pressed, not in the pane.
+
+Known gap: with a current saved copy, the app sends no request on open, so lost access to an issue or discussion shows only once the thread changes. Pull requests learn it through the PR checks request. A request on every open would cost one GraphQL call per open for a rare case.
 
 ## Repositories by owner
 
