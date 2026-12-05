@@ -134,6 +134,12 @@ impl Credential {
         }
     }
 
+    /// Whether `token` is this credential's access token, so a caller can compare without reading
+    /// either token's text.
+    pub fn has_access_token(&self, token: &SecretString) -> bool {
+        self.access_token().expose_secret() == token.expose_secret()
+    }
+
     /// The access token's text, for tests that assert on it.
     #[cfg(test)]
     pub fn exposed_access_token(&self) -> &str {

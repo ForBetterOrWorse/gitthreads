@@ -576,6 +576,9 @@ pub enum SignInError {
     Invalid,
     #[error("the token is not a classic personal access token")]
     NotClassic,
+    /// Replace token was given the token the account already signs in with.
+    #[error("the token is the one already saved")]
+    SameToken,
     #[error("the token is missing scopes: {}", .missing.join(", "))]
     MissingScopes { missing: Vec<String> },
     #[error("the token has scopes the app does not use: {}", .extra.join(", "))]

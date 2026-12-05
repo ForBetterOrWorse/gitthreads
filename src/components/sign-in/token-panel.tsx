@@ -30,6 +30,8 @@ type TokenPanelProps = {
   submitLabel?: string;
   /** Shown next to the button once the token is accepted, until the field changes. Without it, the parent shows the outcome. */
   successText?: string;
+  /** In mock mode, two fixture tokens for the same account, shown under the field so a replacement can switch between them. */
+  mockTokens?: readonly [string, string];
   /** On the expired sign-in screen, another account's token shows a Sign out button with its refusal. */
   offerSignOut?: boolean;
 };
@@ -44,6 +46,8 @@ function errorText(error: SignInError, offerSignOut: boolean): string {
       return "Couldn't sign in with this token. Check that you copied all of it and that it hasn't expired.";
     case 'notClassic':
       return "Use a classic token instead. Fine-grained tokens can't read notifications.";
+    case 'sameToken':
+      return "This is the token you're already signed in with. Paste a new token.";
     case 'missingScopes':
       return `${MISSING_LEAD} ${error.missing.join(', ')}. ${MISSING_FIX}`;
     case 'extraScopes':
@@ -60,7 +64,7 @@ function errorText(error: SignInError, offerSignOut: boolean): string {
 
 /** A refusal of the token itself belongs to the field. Any other failure belongs to the button. */
 function isTokenError(error: SignInError): boolean {
-  return error.kind === 'invalid' || error.kind === 'notClassic' || error.kind === 'missingScopes' || error.kind === 'extraScopes';
+  return error.kind === 'invalid' || error.kind === 'notClassic' || error.kind === 'sameToken' || error.kind === 'missingScopes' || error.kind === 'extraScopes';
 }
 
 /** Scopes in code style, comma-separated, with `lastSeparator` before the last one. */
@@ -92,7 +96,7 @@ function errorContent(error: SignInError): ReactNode {
   }
 }
 
-export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', successText, offerSignOut = false }: TokenPanelProps) {
+export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', successText, mockTokens, offerSignOut = false }: TokenPanelProps) {
   const [token, setToken] = useState('');
   // A new object per success, so a second replacement is announced again.
   const [success, setSuccess] = useState<{ text: string } | null>(null);
@@ -213,6 +217,11 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
           }}
           trailingAction={<TextInput.Action icon={revealed ? EyeClosedIcon : EyeIcon} aria-label={revealed ? 'Hide token' : 'Show token'} onClick={() => setRevealed((value) => !value)} />}
         />
+        {mockTokens ? (
+          <FormControl.Caption>
+            Mock mode: switch between <code className={styles.code}>{mockTokens[0]}</code> and <code className={styles.code}>{mockTokens[1]}</code>.
+          </FormControl.Caption>
+        ) : null}
         {tokenError ? (
           <FormControl.Validation variant="error" id={errorId}>
             {errorContent(tokenError)}

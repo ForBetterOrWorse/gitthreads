@@ -8,7 +8,9 @@ import { TokenPanel } from '../sign-in/token-panel';
 export function ReplaceTokenForm() {
   const validateToken = useSessionStore((state) => state.validateToken);
   const signIn = useSessionStore((state) => state.signIn);
-  const currentLogin = useSessionStore((state) => state.session?.account?.login ?? 'the signed-in account');
+  const login = useSessionStore((state) => state.session?.account?.login);
+  const mockMode = useSessionStore((state) => state.session?.mockMode ?? false);
+  const currentLogin = login ?? 'the signed-in account';
   const [error, setError] = useState<SignInError | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -33,5 +35,5 @@ export function ReplaceTokenForm() {
     clearNoExpiryDismissal();
   }
 
-  return <TokenPanel onSubmit={handleSubmit} error={error} busy={busy} submitLabel="Replace token" successText="Token replaced." />;
+  return <TokenPanel onSubmit={handleSubmit} error={error} busy={busy} submitLabel="Replace token" successText="Token replaced." mockTokens={mockMode && login ? [`ghp_${login}`, `ghp_2_${login}`] : undefined} />;
 }

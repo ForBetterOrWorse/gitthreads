@@ -52,6 +52,17 @@ describe('ReplaceTokenForm', () => {
     expect(screen.getByText('Token replaced.')).toBeInTheDocument();
   });
 
+  it.each([
+    [true, true],
+    [false, false],
+  ])('should show the mock tokens to switch between only in mock mode (mock mode: %s)', (mockMode, shown) => {
+    useSessionStore.setState({ session: { ...signedIn, mockMode } });
+    installTauriMocks({});
+    render(<ReplaceTokenForm />);
+
+    expect(screen.queryByText('ghp_2_octocat') !== null).toBe(shown);
+  });
+
   it('should show the refusal and not sign in when the token is for a different account', async () => {
     const user = userEvent.setup();
     const signIn = install({ account: { ...account, login: 'hubot' }, sameAccount: false });
@@ -82,6 +93,7 @@ describe('ReplaceTokenForm', () => {
 
   it.each([
     ['validate_token', { kind: 'invalid' }, "Couldn't sign in with this token. Check that you copied all of it and that it hasn't expired."],
+    ['validate_token', { kind: 'sameToken' }, "This is the token you're already signed in with. Paste a new token."],
     ['sign_in', { kind: 'notClassic' }, "Use a classic token instead. Fine-grained tokens can't read notifications."],
   ])('should show the refusal from %s and keep the token in the form', async (command, refusal, message) => {
     const user = userEvent.setup();
