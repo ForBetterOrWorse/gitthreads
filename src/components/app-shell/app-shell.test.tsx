@@ -31,6 +31,7 @@ describe('AppShell', () => {
     localStorage.clear();
     useSessionStore.setState({ session });
     useSyncStore.setState({ syncStatus: null });
+    useViewStore.setState({ openId: null });
     installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle, rateLimitHold: null }), check_now: () => undefined });
   });
 

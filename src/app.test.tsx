@@ -34,7 +34,7 @@ describe('App', () => {
     useSessionStore.setState({ session: null });
     useInboxStore.setState({ loaded: false });
     usePreferencesStore.setState({ singleKeyShortcuts: false, colorMode: 'auto' });
-    useViewStore.setState({ screen: 'inbox', settingsSection: 'general' });
+    useViewStore.setState({ screen: 'inbox', settingsSection: 'general', openId: null });
   });
 
   it('should show only the out-of-date screen and never read the session when the data file is newer', async () => {
