@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,7 +43,7 @@ describe('ConversationPane', () => {
   beforeEach(() => {
     useInboxStore.setState({ threads: [], incoming: null, pending: new Map() });
     useViewStore.setState({ nav: { kind: 'bookmarked' }, scope: 'view', query: '', openId: null, selection: new Set(), failure: null, linkFailure: null, dividerSince: null });
-    useSyncStore.setState({ syncStatus: idle });
+    useSyncStore.setState({ syncStatus: idle, rateLimitResumeAt: null });
     useSessionStore.setState({ session: null });
   });
 
@@ -267,32 +267,41 @@ describe('ConversationPane', () => {
     open([makeThread()]);
     render(<ConversationPane />);
 
-    expect(await screen.findByText(/GitThreads will try again at/)).toBeInTheDocument();
+    // The app banner gives the reason and the time, so the pane shows only what is missing.
+    const missing = await screen.findByRole('group', { name: "Couldn't load this conversation." });
+    expect(missing).not.toHaveTextContent(/rate limit/);
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
-  it('should show a disabled Try again with the time when a saved copy is shown after a server error', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.spyOn(Math, 'random').mockReturnValue(0.5);
-    try {
-      installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => Promise.reject({ kind: 'serverError' } satisfies ConversationError) });
-      open([makeThread()]);
-      render(<ConversationPane />);
+  it('should leave a rate limit over a saved copy to the app banner', async () => {
+    const resumeAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    useSyncStore.setState({ rateLimitResumeAt: resumeAt });
+    installTauriMocks({
+      get_cached_conversation: () => makeConversation(),
+      fetch_conversation: () => Promise.reject({ kind: 'rateLimited', resumeAt } satisfies ConversationError),
+      fetch_pr_checks: () => new Promise<PullRequestChecks>(() => undefined),
+    });
+    open([makeThread()]);
+    render(<ConversationPane />);
 
-      // Each automatic retry is scheduled only after the one before it fails.
-      await screen.findByText(/GitThreads will try again in a moment/);
-      for (let retry = 0; retry < 3; retry += 1) {
-        await act(() => vi.advanceTimersByTimeAsync(2 * 60_000 - 1));
-      }
+    expect(await screen.findByText('Open')).toBeInTheDocument();
+    await act(async () => undefined);
+    expect(screen.queryByRole('region', { name: "Couldn't refresh this conversation." })).not.toBeInTheDocument();
+  });
 
-      const tryAgain = (await screen.findAllByRole('button', { name: 'Try again' }))[0];
-      expect(tryAgain).toHaveAttribute('aria-disabled', 'true');
-      expect(tryAgain).toHaveAccessibleDescription(/^You can try again at /);
-      expect(screen.getByRole('region', { name: "Couldn't refresh this conversation." })).toHaveTextContent('GitHub had a problem, so this may be out of date. You can try again at');
-    } finally {
-      vi.useRealTimers();
-      vi.restoreAllMocks();
-    }
+  it('should show only the PR checks title when the pane banner gives the same reason', async () => {
+    installTauriMocks({
+      get_cached_conversation: () => makeConversation(),
+      fetch_conversation: () => Promise.reject({ kind: 'serverError' } satisfies ConversationError),
+      fetch_pr_checks: () => Promise.reject({ kind: 'serverError' } satisfies ConversationError),
+    });
+    open([makeThread()]);
+    render(<ConversationPane />);
+
+    expect(await screen.findByRole('region', { name: "Couldn't refresh this conversation." })).toHaveTextContent('GitHub had a problem');
+    const checks = screen.getByRole('region', { name: 'PR checks' });
+    expect(await within(checks).findByText("Couldn't load PR checks.")).toBeVisible();
+    expect(within(checks).queryByText(/GitHub had a problem/)).not.toBeInTheDocument();
   });
 
   it('should revalidate the open conversation when a sync moves its updatedAt', async () => {
@@ -591,7 +600,7 @@ describe('ConversationPane', () => {
     const messages: string[] = [];
     setAnnouncer((message) => messages.push(message));
     const markRead = vi.fn(() => ({ threads: [makeThread({ unread: false })], removedThreadIds: [] }));
-    const getInbox = vi.fn(() => ({ threads: [], sync: idle }));
+    const getInbox = vi.fn(() => ({ threads: [], sync: idle, rateLimitHold: null }));
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), mark_read: markRead, get_inbox: getInbox });
     open([makeThread({ unread: true })]);
     render(<ConversationPane />);
@@ -610,7 +619,12 @@ describe('ConversationPane', () => {
     const user = userEvent.setup();
     const messages: string[] = [];
     setAnnouncer((message) => messages.push(message));
-    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), mark_read: () => ({ threads: [], removedThreadIds: [] }), get_inbox: () => ({ threads: [makeThread({ unread: false })], sync: idle }) });
+    installTauriMocks({
+      get_cached_conversation: () => null,
+      fetch_conversation: () => makeConversation(),
+      mark_read: () => ({ threads: [], removedThreadIds: [] }),
+      get_inbox: () => ({ threads: [makeThread({ unread: false })], sync: idle, rateLimitHold: null }),
+    });
     open([makeThread({ unread: false })]);
     render(<ConversationPane />);
     await screen.findByText('Open');

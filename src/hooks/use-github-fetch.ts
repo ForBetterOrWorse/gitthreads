@@ -14,8 +14,9 @@ type Settled<T> = {
   data: T | null;
   error: FetchError | null;
   autoRetryAt: string | null;
-  retryAt: string | null;
   retriesUsedUp: boolean;
+  /** The time the read retries after a rate limit. It stays set while that retry runs, and clears once GitHub answers it or the tries are used up. */
+  rateLimitRetryAt: string | null;
   byReader: boolean;
 };
 
@@ -27,11 +28,9 @@ export type UseGithubFetchResult<T> = {
   loading: boolean;
   /** When a fetch that hit a rate limit or a server error will run again on its own, as an ISO time. `null` when it will not. */
   autoRetryAt: string | null;
-  /** When Try again turns on, as an ISO time: after the next automatic retry, or after the wait that follows a failed try. `null` when it works now. */
-  retryAt: string | null;
-  /** The budget for this thread and fetch is spent, so Try again is no longer offered. */
+  /** The budget for this thread and fetch is spent, so the message offers Open on GitHub. */
   retriesUsedUp: boolean;
-  /** A reader's Try again. It fetches now and clears the error while it runs. It does nothing while `retryAt` is in the future. */
+  /** A reader's Try again. It fetches now and clears the error while it runs. It does nothing while an automatic retry is scheduled. */
   retry: () => void;
   /** The last result came from `retry`. */
   retriedByReader: boolean;
@@ -78,7 +77,7 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
       (data) => {
         if (!stale) {
           clearBudget(fetchName, id);
-          setSettled({ key: id, data, error: null, autoRetryAt: null, retryAt: null, retriesUsedUp: false, byReader });
+          setSettled({ key: id, data, error: null, autoRetryAt: null, retriesUsedUp: false, rateLimitRetryAt: null, byReader });
         }
       },
       (reason: unknown) => {
@@ -104,7 +103,7 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
         const now = Date.now();
         const tracking =
           counted === null
-            ? { autoRetryAt: null, retryAt: null, retriesUsedUp: false }
+            ? { autoRetryAt: null, retriesUsedUp: false, rateLimitRetryAt: null }
             : fromEntry(recordFailure(fetchName, id, (failures) => fetchStep(counted, failures, reason.kind === 'rateLimited' ? Date.parse(reason.resumeAt) : null, now), reason, now));
         setSettled((previous) => ({ data: previous?.key === id ? previous.data : null, key: id, error: reason, ...tracking, byReader }));
       }
@@ -115,7 +114,7 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
   }, [key, fetchName, revision, attempt]);
 
   const refetch = useCallback(() => {
-    setSettled((previous) => (previous ? { ...previous, error: null, autoRetryAt: null, retryAt: null } : previous));
+    setSettled((previous) => (previous ? { ...previous, error: null, autoRetryAt: null } : previous));
     setAttempt((value) => value + 1);
   }, []);
 
@@ -131,19 +130,19 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
   const data = own?.data ?? null;
   const error = own?.error ?? null;
   const autoRetryAt = error ? (own?.autoRetryAt ?? null) : null;
-  const settledRetryAt = error ? (own?.retryAt ?? null) : null;
-  const retryAt = settledRetryAt !== null && Date.parse(settledRetryAt) > Date.now() ? settledRetryAt : null;
-  const [, setClock] = useState(0);
+  const retriesUsedUp = error !== null && (own?.retriesUsedUp ?? false);
+  const rateLimitRetryAt = own?.rateLimitRetryAt ?? null;
+  const setRateLimitWaiter = useSyncStore((state) => state.setRateLimitWaiter);
 
-  // `retryAt` turns `null` once its time passes, so the hook renders again then.
+  // A read waiting on a rate limit keeps the app banner up through its retry, so the banner doesn't drop at the reset and come back if the retry is limited again.
   useEffect(() => {
-    if (retryAt === null) {
+    if (key === null || rateLimitRetryAt === null) {
       return;
     }
-    const timer = setTimeout(() => setClock((value) => value + 1), Math.max(0, Date.parse(retryAt) - Date.now()));
-    return () => clearTimeout(timer);
-  }, [retryAt]);
-  const retriesUsedUp = error !== null && (own?.retriesUsedUp ?? false);
+    const id = `${fetchName}:${key}`;
+    setRateLimitWaiter(id, rateLimitRetryAt);
+    return () => setRateLimitWaiter(id, null);
+  }, [fetchName, key, rateLimitRetryAt, setRateLimitWaiter]);
 
   useEffect(() => {
     if (autoRetryAt === null) {
@@ -175,7 +174,7 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
     }
   }, [authMethod, error, refetch]);
 
-  return { data, error, loading: key !== null && data === null && error === null, autoRetryAt, retryAt, retriesUsedUp, retry, retriedByReader: own?.byReader ?? false };
+  return { data, error, loading: key !== null && data === null && error === null, autoRetryAt, retriesUsedUp, retry, retriedByReader: own?.byReader ?? false };
 }
 
 /** Only these failures count toward the budget. The rest have their own way out, or offer Open on GitHub. */
@@ -183,7 +182,7 @@ function budgetKind(error: FetchError): 'serverError' | 'rateLimited' | 'other' 
   return error.kind === 'serverError' || error.kind === 'rateLimited' || error.kind === 'other' ? error.kind : null;
 }
 
-function fromEntry(entry: BudgetEntry<FetchError>): Pick<Settled<unknown>, 'error' | 'autoRetryAt' | 'retryAt' | 'retriesUsedUp'> {
-  const at = entry.nextTryAt === null ? null : new Date(entry.nextTryAt).toISOString();
-  return { error: entry.detail, autoRetryAt: entry.automatic ? at : null, retryAt: at, retriesUsedUp: entry.usedUp };
+function fromEntry(entry: BudgetEntry<FetchError>): Pick<Settled<unknown>, 'error' | 'autoRetryAt' | 'retriesUsedUp' | 'rateLimitRetryAt'> {
+  const autoRetryAt = entry.automatic && entry.nextTryAt !== null ? new Date(entry.nextTryAt).toISOString() : null;
+  return { error: entry.detail, autoRetryAt, retriesUsedUp: entry.usedUp, rateLimitRetryAt: entry.detail.kind === 'rateLimited' ? autoRetryAt : null };
 }

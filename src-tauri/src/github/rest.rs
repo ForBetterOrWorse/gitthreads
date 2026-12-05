@@ -94,7 +94,9 @@ impl GitHubClient {
         }
 
         let raw = read_response(request, None).await?;
+        let now = self.clock.now();
         if raw.status == StatusCode::NOT_MODIFIED.as_u16() {
+            self.gate.note_answer(Api::Rest);
             return Ok(RestResponse {
                 status: raw.status,
                 headers: raw.headers,
@@ -102,10 +104,10 @@ impl GitHubClient {
             });
         }
         let message = body_message(&raw.body);
-        if let Some(error) = classify(raw.status, &raw.headers, self.clock.now(), &message) {
-            self.gate.note(Api::Rest, &error, &raw.headers);
-            return Err(error);
+        if let Some(error) = classify(raw.status, &raw.headers, now, &message) {
+            return Err(self.settle(Api::Rest, error, &raw.headers, now));
         }
+        self.gate.note_answer(Api::Rest);
         if (300..400).contains(&raw.status) {
             return Err(RequestError::Http {
                 status: raw.status,

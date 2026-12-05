@@ -156,6 +156,8 @@ type PrChecksProps = {
   changedSince?: string | null;
   /** Called with an error that describes the whole pull request (access lost, deleted, restricted), and with `null` once it clears. The section shows nothing for it. Must stay the same function while the thread is open. */
   onPullRequestError: (error: ConversationError | null) => void;
+  /** Errors that the app and pane banners above already state, so the section doesn't say the same reason again. */
+  statedAbove: ConversationError[];
 };
 
 /** These describe the pull request, not its checks, so the pane shows them and the section leaves no empty label behind. */
@@ -164,8 +166,8 @@ function describesPullRequest(error: FetchError): boolean {
 }
 
 /** Fetches the pull request's current checks every time it mounts and keeps none of them. */
-export function PrChecks({ threadId, checksUrl, changedSince = null, onPullRequestError }: PrChecksProps) {
-  const { data, error, loading, autoRetryAt, retryAt, retriesUsedUp, retry, retriedByReader } = useGithubFetch(threadId, fetchPrChecks, { fetchName: 'prChecks' });
+export function PrChecks({ threadId, checksUrl, changedSince = null, onPullRequestError, statedAbove }: PrChecksProps) {
+  const { data, error, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useGithubFetch(threadId, fetchPrChecks, { fetchName: 'prChecks' });
   const sectionRef = useRef<HTMLElement>(null);
   const messageRef = useRef<HTMLElement>(null);
 
@@ -180,13 +182,14 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
     return () => onPullRequestError(null);
   }, [pullRequestError, onPullRequestError]);
 
-  const entry = sectionError === null ? null : describeGithubError(sectionError, { target: 'prChecks', itemType: 'PullRequest' }, { authMethod: null, contentShown: false, savedCopy: false, autoRetryAt, retryAt, retriesUsedUp, canUseToken: false });
+  const entry =
+    sectionError === null ? null : describeGithubError(sectionError, { target: 'prChecks', itemType: 'PullRequest' }, { authMethod: null, contentShown: false, savedCopy: false, autoRetryAt, retriesUsedUp, canUseToken: false, statedAbove });
   if (sectionError !== null && entry === null) {
     throw new Error(`The catalog has no entry for a ${sectionError.kind} PR checks error.`);
   }
 
   // After the reader's Try again the focus move says what happened, so only a failure the reader didn't ask for is announced.
-  useAnnounceOnShow(entry && !retriedByReader ? `${entry.title} ${entry.description}` : null);
+  useAnnounceOnShow(entry && !retriedByReader ? [entry.title, entry.description].filter((text) => text !== null).join(' ') : null);
 
   useEffect(() => {
     if (entry !== null && retriedByReader) {
@@ -194,12 +197,11 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
     }
   }, [entry, retriedByReader]);
 
-  function toAction(id: ActionId, unavailableReason?: string): MessageAction {
+  function toAction(id: ActionId): MessageAction {
     switch (id) {
       case 'retry':
         return {
           label: 'Try again',
-          unavailableReason,
           // The message and its button unmount while the retry runs, so focus moves to the section first.
           onClick: () => {
             sectionRef.current?.focus();
@@ -219,13 +221,7 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
 
   let content;
   if (entry !== null) {
-    content = (
-      <MessageBanner
-        ref={messageRef}
-        placement="section"
-        message={{ title: entry.title, description: entry.description, variant: entry.variant, icon: entry.icon, action: entry.action === null ? undefined : toAction(entry.action, entry.unavailableReason) }}
-      />
-    );
+    content = <MessageBanner ref={messageRef} placement="section" message={{ title: entry.title, description: entry.description, variant: entry.variant, icon: entry.icon, action: entry.action === null ? undefined : toAction(entry.action) }} />;
   } else if (loading || data === null) {
     content = (
       <div role="status">

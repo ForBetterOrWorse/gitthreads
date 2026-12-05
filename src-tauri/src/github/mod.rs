@@ -7,6 +7,7 @@ pub mod teams;
 use std::sync::Arc;
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
 use reqwest::redirect::Policy;
 use reqwest::{Client, RequestBuilder};
@@ -96,6 +97,47 @@ impl GitHubClient {
     pub(crate) fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
         self
+    }
+
+    /// Waits exactly the rate-limit time, so tests can compare times.
+    #[cfg(test)]
+    pub(crate) fn without_jitter(mut self) -> Self {
+        fn none() -> f64 {
+            0.0
+        }
+        self.gate = Arc::new(limits::RateLimitGate::with_random(none));
+        self
+    }
+
+    /// Records GitHub's answer with the rate-limit gate. A rate limit comes back with the gate's
+    /// time, which includes the backoff and jitter, so every caller waits for the same moment. Any
+    /// other error is an answer that ends the API's hold.
+    fn settle(
+        &self,
+        api: limits::Api,
+        error: RequestError,
+        headers: &reqwest::header::HeaderMap,
+        now: DateTime<Utc>,
+    ) -> RequestError {
+        match error {
+            RequestError::RateLimited { resume_at } => RequestError::RateLimited {
+                resume_at: self.gate.note_rate_limit(api, resume_at, headers, now),
+            },
+            other => {
+                self.gate.note_answer(api);
+                other
+            }
+        }
+    }
+
+    /// Receives the latest rate-limit resume time across both APIs each time it changes.
+    pub fn subscribe_rate_limit_hold(&self) -> tokio::sync::watch::Receiver<Option<DateTime<Utc>>> {
+        self.gate.subscribe()
+    }
+
+    /// The latest rate-limit resume time across both APIs, while it is still in the future.
+    pub fn rate_limit_hold(&self) -> Option<DateTime<Utc>> {
+        self.gate.hold_at(self.clock.now())
     }
 
     /// Reduces a URL taken from a GitHub response to its path and query on the configured API base.
@@ -277,7 +319,9 @@ pub(crate) mod test_support {
     }
 
     pub fn mock_client(uri: &str) -> GitHubClient {
-        GitHubClient::new(&mock_config(uri)).unwrap()
+        GitHubClient::new(&mock_config(uri))
+            .unwrap()
+            .without_jitter()
     }
 
     /// The `kN` numbers of an `ActivityBatch` or `StateBatch` request, in alias order.

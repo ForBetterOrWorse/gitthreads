@@ -31,7 +31,7 @@ describe('AppShell', () => {
     localStorage.clear();
     useSessionStore.setState({ session });
     useSyncStore.setState({ syncStatus: null });
-    installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle }), check_now: () => undefined });
+    installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle, rateLimitHold: null }), check_now: () => undefined });
   });
 
   afterEach(() => {
@@ -83,7 +83,7 @@ describe('AppShell', () => {
       isDone: false,
       newSince: null,
     } satisfies Thread;
-    installTauriMocks({ get_inbox: () => ({ threads: [thread], sync: idle }), check_now: () => undefined });
+    installTauriMocks({ get_inbox: () => ({ threads: [thread], sync: idle, rateLimitHold: null }), check_now: () => undefined });
     render(<AppShell />);
 
     const nav = screen.getByRole('navigation', { name: 'Inbox navigation' });
@@ -118,7 +118,7 @@ describe('AppShell', () => {
       newSince: null,
     } satisfies Thread;
     installTauriMocks({
-      get_inbox: () => ({ threads: [thread], sync: idle }),
+      get_inbox: () => ({ threads: [thread], sync: idle, rateLimitHold: null }),
       check_now: () => undefined,
       get_cached_conversation: () => null,
       fetch_conversation: () => ({
@@ -160,7 +160,7 @@ describe('AppShell', () => {
 
   it('should check for updates when the browser comes back online', async () => {
     const checkNow = vi.fn();
-    installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle }), check_now: checkNow });
+    installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle, rateLimitHold: null }), check_now: checkNow });
     render(<AppShell />);
 
     act(() => {
@@ -181,9 +181,9 @@ describe('AppShell', () => {
     await vi.waitFor(() => expect(announcer).toHaveBeenLastCalledWith("You're offline. Showing the last loaded inbox. Actions are unavailable."));
     await emitMockEvent('sync-status', idle);
     await vi.waitFor(() => expect(announcer).toHaveBeenLastCalledWith('Back online.'));
-    await emitMockEvent('sync-status', { lastUpdatedAt: idle.lastUpdatedAt, state: 'rateLimited', resumeAt: '2026-06-01T15:30:00Z' });
+    await emitMockEvent('rate-limit-hold', { resumeAt: new Date(Date.now() + 60 * 60_000).toISOString() });
 
-    await vi.waitFor(() => expect(announcer).toHaveBeenLastCalledWith(expect.stringMatching(/^GitHub rate limit reached\. Checking resumes at /)));
+    await vi.waitFor(() => expect(announcer).toHaveBeenLastCalledWith(expect.stringMatching(/^GitHub's rate limit was reached\. GitThreads will try again at /)));
   });
 
   it('should put the sync status and refresh button in the navigation footer', () => {

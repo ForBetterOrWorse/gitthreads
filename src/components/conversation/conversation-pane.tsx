@@ -26,6 +26,7 @@ import { openItemOnGithub } from './open-on-github';
 import { PrChecks } from './pr-checks';
 import { useAttentionExpansion } from './use-attention-expansion';
 import { useConversation } from './use-conversation';
+import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 
 type ConversationPaneProps = {
   /** Opens the personal access token panel. Without it, the "Use a token" action does not render. Receives the button so focus can return to it. */
@@ -48,7 +49,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // (a mention on a commit or release has no entry in the conversation), and a thread item show the whole conversation.
   const attention = item?.attention ?? null;
   const eventCategory = attention !== null && !isWholeThread(attention.category) && !attention.events.every(isNotificationEvent) ? attention.category : null;
-  const { conversation, savedCopy, error, loading, autoRetryAt, retryAt, retriesUsedUp, retry, retriedByReader } = useConversation(threadId, thread?.updatedAt ?? null);
+  const { conversation, savedCopy, error, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useConversation(threadId, thread?.updatedAt ?? null);
   const linkFailure = useViewStore((state) => state.linkFailure);
   const bodyRef = useRef<HTMLDivElement>(null);
   const missingRef = useRef<HTMLDivElement>(null);
@@ -62,26 +63,35 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const dividerSince = useViewStore((state) => state.dividerSince);
   const setDividerSince = useViewStore((state) => state.setDividerSince);
 
+  // The app banner says when GitHub's rate limit holds every request, so the pane leaves that reason to it. Offline replaces that banner, so then the pane says it.
+  const rateLimitResumeAt = useShownRateLimit();
+  const statedByApp = useMemo<ConversationError[]>(() => (rateLimitResumeAt === null ? [] : [{ kind: 'rateLimited', resumeAt: rateLimitResumeAt }]), [rateLimitResumeAt]);
   // With nothing to show, the error replaces the conversation. With a conversation, it is a warning banner above it.
   // The reader's Try again moves focus to the body so it is not lost with the button, and a failed retry moves it to the new message.
   const entry =
     thread !== null && error !== null
-      ? describeGithubError(error, { target: 'conversation', itemType: thread.subjectType }, { authMethod, contentShown: conversation !== null, savedCopy, autoRetryAt, retryAt, retriesUsedUp, canUseToken: onUseToken !== undefined })
+      ? describeGithubError(error, { target: 'conversation', itemType: thread.subjectType }, { authMethod, contentShown: conversation !== null, savedCopy, autoRetryAt, retriesUsedUp, canUseToken: onUseToken !== undefined, statedAbove: statedByApp })
       : null;
   const missing = conversation === null ? entry : null;
   // An error that appears beside the conversation: the refresh's, or the one PR checks found about the pull request. Both describe the same item, so the refresh's replaces the other.
   const prChecksEntry =
     thread !== null && prChecksError?.threadId === thread.id
-      ? describeGithubError(prChecksError.error, { target: 'pullRequest', itemType: thread.subjectType }, { authMethod, contentShown: true, savedCopy, autoRetryAt: null, retryAt: null, retriesUsedUp: false, canUseToken: onUseToken !== undefined })
+      ? describeGithubError(
+          prChecksError.error,
+          { target: 'pullRequest', itemType: thread.subjectType },
+          { authMethod, contentShown: true, savedCopy, autoRetryAt: null, retriesUsedUp: false, canUseToken: onUseToken !== undefined, statedAbove: statedByApp }
+        )
       : null;
   const paneError = conversation === null ? null : (entry ?? prChecksEntry);
   // A link failure comes first because the reader just clicked, and it can be dismissed. The pane banners that wait show once it clears.
   const shownPaneError = linkFailure === null ? paneError : null;
   const shownNewUpdates = linkFailure === null && shownPaneError === null && hasNewUpdates;
+  // PR checks render only while the pane banner isn't about the pull request, so a pane banner above them is the refresh's.
+  const statedAboveChecks = shownPaneError !== null && error !== null ? [...statedByApp, error] : statedByApp;
 
   // An error nobody asked for is announced once. After the reader's Try again, the focus move to the new message reads it instead.
   const announced = missing !== null ? (retriedByReader ? null : missing) : shownPaneError;
-  useAnnounceOnShow(announced === null ? null : `${announced.title} ${announced.description}`);
+  useAnnounceOnShow(announced === null ? null : [announced.title, announced.description].filter((text) => text !== null).join(' '));
 
   useEffect(() => {
     if (retriedByReader && conversation === null && error !== null) {
@@ -139,8 +149,8 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const openThreadId = thread.id;
 
   function messageFor(shown: ErrorEntry): Message {
-    const { action, unavailableReason, ...rest } = shown;
-    return { ...rest, action: action === null ? undefined : { ...toAction(action), unavailableReason } };
+    const { action, ...rest } = shown;
+    return { ...rest, action: action === null ? undefined : toAction(action) };
   }
 
   function toAction(id: ActionId): MessageAction {
@@ -181,7 +191,14 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
           {/* The break separates the timeline from PR checks, which show nothing while they report an error about the whole pull request. */}
           <ConversationTimeline key={thread.id} conversation={conversation} newSince={newSince} endBreak={conversation.kind === 'pullRequest' && prChecksEntry === null} />
           {conversation.kind === 'pullRequest' && (
-            <PrChecks key={`checks:${thread.id}`} threadId={thread.id} checksUrl={`${conversation.htmlUrl}/checks`} changedSince={firstNewItemId(conversation.items, newSince) === null ? newSince : null} onPullRequestError={reportPullRequestError} />
+            <PrChecks
+              key={`checks:${thread.id}`}
+              threadId={thread.id}
+              checksUrl={`${conversation.htmlUrl}/checks`}
+              changedSince={firstNewItemId(conversation.items, newSince) === null ? newSince : null}
+              onPullRequestError={reportPullRequestError}
+              statedAbove={statedAboveChecks}
+            />
           )}
         </>
       );

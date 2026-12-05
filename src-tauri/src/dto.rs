@@ -420,6 +420,24 @@ impl SyncStatus {
 pub struct Inbox {
     pub threads: Vec<Thread>,
     pub sync: SyncStatus,
+    pub rate_limit_hold: Option<RateLimitHold>,
+}
+
+/// GitHub is rate limiting the app: no request goes out until `resume_at`. It is the latest resume
+/// time across the REST and GraphQL APIs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct RateLimitHold {
+    pub resume_at: String,
+}
+
+impl RateLimitHold {
+    pub fn new(resume_at: chrono::DateTime<chrono::Utc>) -> Self {
+        Self {
+            resume_at: resume_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

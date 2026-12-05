@@ -38,6 +38,7 @@ use crate::state::{ClosableDb, lock_db};
 
 pub const INBOX_CHANGED_EVENT: &str = "inbox-changed";
 pub const SYNC_STATUS_EVENT: &str = "sync-status";
+pub const RATE_LIMIT_HOLD_EVENT: &str = "rate-limit-hold";
 
 const FIRST_PAGE: &str = "/notifications?all=true&per_page=50";
 /// `per_page` must equal `FIRST_PAGE`'s. Both listings sort by `updated_at` descending, so a done
@@ -47,8 +48,6 @@ const USER_PATH: &str = "/user";
 const POLL_INTERVAL_HEADER: &str = "x-poll-interval";
 const MIN_POLL_INTERVAL_SECS: u64 = 60;
 const OFFLINE_RETRY: Duration = Duration::from_secs(30);
-const RATE_LIMIT_BASE_BACKOFF_SECS: i64 = 60;
-const RATE_LIMIT_MAX_BACKOFF_SECS: i64 = 3600;
 const MAX_PAGES: usize = 200;
 const WALK_INTERVAL_SECS: i64 = 3600;
 const COMMAND_BUFFER: usize = 8;
@@ -349,7 +348,6 @@ struct Syncer {
     walk_started_at: Option<DateTime<Utc>>,
     poll_interval_secs: i64,
     resume_at: Option<DateTime<Utc>>,
-    rate_limit_streak: u32,
     changes: Changes,
     baseline: Option<TickBaseline>,
     /// True from a Refresh press until the unit of work it started settles.
@@ -376,7 +374,6 @@ impl Syncer {
             shared,
             stopped,
             resume_at: None,
-            rate_limit_streak: 0,
             changes: Changes::default(),
             baseline: None,
             refresh_requested: false,
@@ -851,17 +848,6 @@ impl Syncer {
         Duration::from_secs(secs.max(MIN_POLL_INTERVAL_SECS))
     }
 
-    /// The first rate limit in a row resumes exactly when GitHub said; repeats double a floor from 60 s.
-    fn backoff(&mut self, resume_at: DateTime<Utc>) -> DateTime<Utc> {
-        self.rate_limit_streak += 1;
-        if self.rate_limit_streak == 1 {
-            return resume_at;
-        }
-        let doublings = (self.rate_limit_streak - 1).min(6);
-        let floor = (RATE_LIMIT_BASE_BACKOFF_SECS << doublings).min(RATE_LIMIT_MAX_BACKOFF_SECS);
-        resume_at.max(Utc::now() + chrono::Duration::seconds(floor))
-    }
-
     fn rate_limit_remaining(&self) -> Option<Duration> {
         self.resume_at.map(duration_until)
     }
@@ -928,7 +914,6 @@ impl Syncer {
     async fn settle(&mut self, result: Result<(), Failure>) -> Next {
         match result {
             Ok(()) => {
-                self.rate_limit_streak = 0;
                 self.resume_at = None;
                 self.flush_changes();
                 let status = self.build_status(SyncState::Idle);
@@ -945,7 +930,6 @@ impl Syncer {
             }
             Err(Failure::RateLimited(resume_at)) => {
                 self.flush_changes();
-                let resume_at = self.backoff(resume_at);
                 self.resume_at = Some(resume_at);
                 self.set_status(SyncState::RateLimited {
                     resume_at: format_time(resume_at),
@@ -1694,18 +1678,6 @@ mod tests {
         let last = harness.recorder.statuses().last().cloned().unwrap();
         assert_eq!(last.state, SyncState::Idle);
         assert_eq!(harness.thread_count("1"), 1);
-    }
-
-    #[test]
-    fn should_double_the_backoff_on_repeated_rate_limits_and_honor_the_first_exactly() {
-        let harness = Harness::new("http://127.0.0.1:9");
-        let mut syncer = harness.syncer();
-        let soon = Utc::now() + chrono::Duration::seconds(30);
-        assert_eq!(syncer.backoff(soon), soon);
-        let second = syncer.backoff(soon);
-        assert!(duration_until(second) > Duration::from_secs(115));
-        let third = syncer.backoff(soon);
-        assert!(duration_until(third) > Duration::from_secs(235));
     }
 
     #[tokio::test]

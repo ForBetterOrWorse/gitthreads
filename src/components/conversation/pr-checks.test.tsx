@@ -35,7 +35,7 @@ describe('PrChecks', () => {
 
   it('should start the failing group expanded and the others collapsed', async () => {
     installTauriMocks({ fetch_pr_checks: () => mixed });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
 
     expect(await screen.findByRole('button', { name: '1 failing check' })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('button', { name: '1 successful check' })).toHaveAttribute('aria-expanded', 'false');
@@ -46,7 +46,7 @@ describe('PrChecks', () => {
 
   it('should show a group as expanded after its button is pressed', async () => {
     installTauriMocks({ fetch_pr_checks: () => mixed });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
 
     await userEvent.click(await screen.findByRole('button', { name: '1 successful check' }));
 
@@ -56,7 +56,7 @@ describe('PrChecks', () => {
 
   it('should collapse and expand the whole box from the header button', async () => {
     installTauriMocks({ fetch_pr_checks: () => mixed });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
 
     const toggle = await screen.findByRole('button', { name: 'PR checks details' });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -68,7 +68,7 @@ describe('PrChecks', () => {
 
   it('should not render a check without a url as a link', async () => {
     installTauriMocks({ fetch_pr_checks: () => mixed });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
 
     await userEvent.click(await screen.findByRole('button', { name: '1 skipped check' }));
 
@@ -78,7 +78,7 @@ describe('PrChecks', () => {
 
   it('should mark a required check and give the heading and counts', async () => {
     installTauriMocks({ fetch_pr_checks: () => mixed });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
 
     expect(await screen.findByText('Some checks were not successful')).toBeVisible();
     expect(screen.getByText('1 failing, 1 skipped, 1 successful checks')).toBeVisible();
@@ -87,7 +87,7 @@ describe('PrChecks', () => {
 
   it('should say when the commit has no checks', async () => {
     installTauriMocks({ fetch_pr_checks: () => checks({ state: null }) });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
 
     expect(await screen.findByText('The latest commit has no checks.')).toBeVisible();
   });
@@ -103,7 +103,7 @@ describe('PrChecks', () => {
         return checks({ state: null });
       },
     });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
 
     expect(await screen.findByText("Couldn't load PR checks.")).toBeVisible();
     await userEvent.click(screen.getAllByRole('button', { name: 'Try again' })[0]);
@@ -130,7 +130,7 @@ describe('PrChecks', () => {
           throw error;
         },
       });
-      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
 
       const section = await screen.findByRole('region', { name: 'PR checks' });
       expect(await within(section).findByText(title)).toBeVisible();
@@ -144,7 +144,7 @@ describe('PrChecks', () => {
           throw { kind: 'rateLimited', resumeAt };
         },
       });
-      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
 
       const section = await screen.findByRole('region', { name: 'PR checks' });
       expect(await within(section).findByText(TITLE)).toBeVisible();
@@ -157,7 +157,7 @@ describe('PrChecks', () => {
           throw error;
         },
       });
-      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
 
       await waitFor(() => expect(onPullRequestError).toHaveBeenCalledWith(error));
       expect(screen.queryByRole('region', { name: 'PR checks' })).not.toBeInTheDocument();
@@ -174,17 +174,17 @@ describe('PrChecks', () => {
           return checks({ state: null });
         },
       });
-      const { rerender } = render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+      const { rerender } = render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
       await waitFor(() => expect(onPullRequestError).toHaveBeenCalledWith({ kind: 'forbidden' }));
       expect(onPullRequestError).not.toHaveBeenCalledWith(null);
 
-      rerender(<PrChecks threadId="t2" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+      rerender(<PrChecks threadId="t2" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
 
       expect(await screen.findByText('The latest commit has no checks.')).toBeVisible();
       expect(onPullRequestError).toHaveBeenLastCalledWith(null);
     });
 
-    it('should show Try again waiting, then ready, then swap to Open on GitHub after three failed presses', async () => {
+    it('should retry a server error on its own with no button, then offer Open on GitHub', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       vi.spyOn(Math, 'random').mockReturnValue(0.5);
       try {
@@ -197,45 +197,38 @@ describe('PrChecks', () => {
             throw { kind: 'serverError' };
           },
         });
-        render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+        render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
         const section = await screen.findByRole('region', { name: 'PR checks' });
-        expect(await within(section).findByText(TITLE)).toBeVisible();
-        expect(within(section).queryByRole('button')).not.toBeInTheDocument();
 
         // Each automatic retry is scheduled only after the one before it fails, so time moves on once per retry.
-        for (let retry = 0; retry < 3; retry += 1) {
-          await act(() => vi.advanceTimersByTimeAsync(2 * 60_000 - 1));
-        }
-        expect(calls).toBe(4);
-        const waiting = (await within(section).findAllByRole('button', { name: 'Try again' }))[0];
-        expect(waiting).toHaveAttribute('aria-disabled', 'true');
-        expect(waiting).toHaveAccessibleDescription(/^You can try again at /);
-        await userEvent.click(waiting);
-        expect(calls).toBe(4);
-
-        // The waits after a failed press are 2, 4, and 5 minutes.
-        for (const [press, minutes] of [
-          [1, 2],
-          [2, 4],
-          [3, 5],
-        ]) {
-          await act(() => vi.advanceTimersByTimeAsync(minutes * 60_000));
-          expect(within(section).getByText('GitHub had a problem.')).toBeVisible();
-          const ready = (await within(section).findAllByRole('button', { name: 'Try again' }))[0];
-          expect(ready).not.toHaveAttribute('aria-disabled', 'true');
-          await userEvent.click(ready);
-          await waitFor(() => expect(calls).toBe(4 + press));
-          await within(section).findByText(TITLE);
+        for (const seconds of [15, 30, 60, 120, 240, 300]) {
+          expect(await within(section).findByText('GitHub had a problem. GitThreads will try again in a moment.')).toBeVisible();
+          expect(within(section).queryByRole('button')).not.toBeInTheDocument();
+          await act(() => vi.advanceTimersByTimeAsync(seconds * 1000 + 50));
         }
 
+        await waitFor(() => expect(calls).toBe(7));
         expect(await within(section).findByText('GitHub is still having problems.')).toBeVisible();
-        expect(within(section).queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
         await userEvent.click(within(section).getAllByRole('button', { name: 'Open on GitHub' })[0]);
         expect(openLink).toHaveBeenCalledWith({ url: CHECKS_URL });
       } finally {
         vi.useRealTimers();
         vi.restoreAllMocks();
       }
+    });
+
+    it('should show only the title when a banner above gives the same reason', async () => {
+      const error: ConversationError = { kind: 'rateLimited', resumeAt };
+      installTauriMocks({
+        fetch_pr_checks: () => {
+          throw error;
+        },
+      });
+      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[error]} />);
+
+      const section = await screen.findByRole('region', { name: 'PR checks' });
+      expect(await within(section).findByText(TITLE)).toBeVisible();
+      expect(within(section).queryByText(/rate limit/)).not.toBeInTheDocument();
     });
 
     it('should keep focus in the section on Try again, and move it to the message when the retry fails', async () => {
@@ -252,7 +245,7 @@ describe('PrChecks', () => {
           });
         },
       });
-      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
       const section = await screen.findByRole('region', { name: 'PR checks' });
       await within(section).findByText(TITLE);
       expect(section).not.toHaveFocus();
@@ -276,7 +269,7 @@ describe('PrChecks', () => {
           throw { kind: 'other', message: 'boom' };
         },
       });
-      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
       await userEvent.click((await screen.findAllByRole('button', { name: 'Try again' }))[0]);
       await screen.findAllByRole('button', { name: 'Try again' });
 
@@ -286,7 +279,7 @@ describe('PrChecks', () => {
 
   it('should link to all checks when GitHub has more than the first page', async () => {
     installTauriMocks({ fetch_pr_checks: () => checks({ checks: [check()], totalCount: 130 }) });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
 
     const section = await screen.findByRole('region', { name: 'PR checks' });
     expect(await within(section).findByText(/Showing 1 of 130 checks\./)).toBeVisible();

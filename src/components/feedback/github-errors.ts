@@ -11,8 +11,6 @@ export type ActionId = 'retry' | 'openOnGithub' | 'useToken';
 /** One action at most: the one step that can help now, or `null` when the app is already handling it or nothing can. */
 export type ErrorEntry = Omit<Message, 'action'> & {
   action: ActionId | null;
-  /** Set while Try again is shown but cannot work yet: why, and when it will. The pane sets it as the button's description. */
-  unavailableReason?: string;
 };
 
 export type ErrorSubject = {
@@ -30,12 +28,12 @@ export type ErrorContext = {
   savedCopy: boolean;
   /** When GitThreads will try again by itself, or null when it will not. */
   autoRetryAt: string | null;
-  /** When Try again turns on, or null when it works now. It is also set while an automatic retry is scheduled. */
-  retryAt: string | null;
-  /** The reader's tries are spent, so the message offers Open on GitHub in place of Try again. */
+  /** The tries are spent, so the message offers Open on GitHub. */
   retriesUsedUp: boolean;
   /** The token panel can be opened from here. */
   canUseToken: boolean;
+  /** Errors that banners above this message already state, such as the app's rate limit banner or the pane's banner. */
+  statedAbove: ConversationError[];
 };
 
 const TARGET_PHRASES: Record<ErrorSubject['target'], string> = {
@@ -84,33 +82,32 @@ function forbiddenReason(authMethod: AuthMethod | null): string {
 
 const RATE_LIMIT_PROBLEM = "GitHub's rate limit was reached.";
 
-type Retrying = { description: string; action: ActionId | null; unavailableReason?: string };
+type Retrying = { description: string; action: ActionId | null };
 
-/** What the message says and offers, by where the fetch is in its retry schedule: an automatic retry is scheduled, Try again is waiting, Try again is ready, or the tries are used up. */
-function retrying(problem: string, context: ErrorContext, usedUp: { description: string }): Retrying {
+/** A rate limit and a server error are retried automatically until the tries are used up, so one of the two always holds. */
+function retrying(context: ErrorContext, scheduled: (autoRetryAt: string) => string, usedUp: string): Retrying {
   if (context.retriesUsedUp) {
-    return { ...usedUp, action: 'openOnGithub' };
+    return { description: usedUp, action: 'openOnGithub' };
   }
-  if (context.retryAt !== null && context.autoRetryAt === null) {
-    const unavailableReason = `You can try again at ${formatTime(context.retryAt)}.`;
-    return { description: `${problem} ${unavailableReason}`, action: 'retry', unavailableReason };
+  if (context.autoRetryAt === null) {
+    throw new Error('A rate limit or server error is either waiting for an automatic retry or used up.');
   }
-  return { description: problem, action: context.autoRetryAt === null ? 'retry' : null };
+  return { description: scheduled(context.autoRetryAt), action: null };
 }
 
-function rateLimitState(resumeAt: string, context: ErrorContext): Retrying {
-  if (context.autoRetryAt !== null) {
-    return { description: `${RATE_LIMIT_PROBLEM} GitThreads will try again at ${formatTime(context.autoRetryAt)}.`, action: null };
-  }
-  return retrying(RATE_LIMIT_PROBLEM, context, { description: `${RATE_LIMIT_PROBLEM} It resets at ${formatTime(resumeAt)}.` });
+function rateLimitState(context: ErrorContext): Retrying {
+  // Once the retries are used up, GitHub's reset time has passed, so the message says the app stopped rather than naming it.
+  return retrying(context, (at) => `${RATE_LIMIT_PROBLEM} GitThreads will try again at ${formatTime(at)}.`, `${RATE_LIMIT_PROBLEM} GitThreads stopped trying again.`);
 }
 
 function serverErrorState(context: ErrorContext): Retrying {
   const problem = context.savedCopy ? 'GitHub had a problem, so this may be out of date.' : 'GitHub had a problem.';
-  if (context.autoRetryAt !== null) {
-    return { description: `${problem} GitThreads will try again in a moment.`, action: null };
-  }
-  return retrying(problem, context, { description: context.savedCopy ? 'GitHub is still having problems, so this may be out of date.' : 'GitHub is still having problems.' });
+  return retrying(context, () => `${problem} GitThreads will try again in a moment.`, context.savedCopy ? 'GitHub is still having problems, so this may be out of date.' : 'GitHub is still having problems.');
+}
+
+/** Two errors give the reader the same reason. An `other` error's reason is its message. */
+function sameReason(a: ConversationError, b: ConversationError): boolean {
+  return a.kind === b.kind && (a.kind !== 'other' || (b.kind === 'other' && a.message === b.message));
 }
 
 function sentence(text: string): string {
@@ -119,8 +116,25 @@ function sentence(text: string): string {
 
 const SAVED_COPY_NOTE = 'This may be out of date.';
 
-/** `null` when the pane shows nothing: the sign-in screen answers a session that ended, the inbox reload answers a thread that left the data, and the connection banner already says the app is offline. */
+/**
+ * `null` when the pane shows nothing: the sign-in screen answers a session that ended, the inbox reload answers a thread that left
+ * the data, and a banner above already gives the reason for content that is still on screen.
+ *
+ * A banner above that gives the same reason leaves missing content a muted title, since one reason said twice reads as two problems.
+ * Under a banner with another reason, missing content is a warning, because a red section below a yellow banner looks like the worse problem.
+ */
 export function describeGithubError(error: ConversationError, subject: ErrorSubject, context: ErrorContext): ErrorEntry | null {
+  const entry = describeAlone(error, subject, context);
+  if (entry === null || context.statedAbove.length === 0) {
+    return entry;
+  }
+  if (context.statedAbove.some((stated) => sameReason(stated, error))) {
+    return context.contentShown ? null : { ...entry, description: null, variant: 'muted' };
+  }
+  return entry.variant === 'critical' ? { ...entry, variant: 'warning' } : entry;
+}
+
+function describeAlone(error: ConversationError, subject: ErrorSubject, context: ErrorContext): ErrorEntry | null {
   const { contentShown, savedCopy } = context;
   const phrase = TARGET_PHRASES[subject.target];
   const noun = itemNoun(subject.itemType);
@@ -139,7 +153,7 @@ export function describeGithubError(error: ConversationError, subject: ErrorSubj
       // Nothing failed, and the connection banner already says the app is offline, so the title says what is missing.
       return { title: NOT_LOADED_TITLES[subject.target], description: "It will load when you're back online.", variant: 'info', icon: AlertIcon, action: null };
     case 'rateLimited': {
-      const state = rateLimitState(error.resumeAt, context);
+      const state = rateLimitState(context);
       return { title: loadTitle, variant, icon: AlertIcon, ...state, description: withNote(state.description) };
     }
     case 'serverError':

@@ -323,8 +323,7 @@ impl GitHubClient {
         let now = self.clock.now();
         let message = body_message(&raw.body);
         if let Some(error) = classify(raw.status, &raw.headers, now, &message) {
-            self.gate.note(Api::GraphQl, &error, &raw.headers);
-            return Err(error);
+            return Err(self.settle(Api::GraphQl, error, &raw.headers, now));
         }
         if raw.status != 200 {
             return Err(RequestError::Http {
@@ -350,9 +349,9 @@ impl GitHubClient {
             let resume_at =
                 explicit_resume_at(&raw.headers, now).unwrap_or_else(|| fallback_resume_at(now));
             let error = RequestError::RateLimited { resume_at };
-            self.gate.note(Api::GraphQl, &error, &raw.headers);
-            return Err(error);
+            return Err(self.settle(Api::GraphQl, error, &raw.headers, now));
         }
+        self.gate.note_answer(Api::GraphQl);
         Ok(GraphQlResponse {
             data: envelope.data,
             errors,

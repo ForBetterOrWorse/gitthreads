@@ -3,9 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MissingContent } from './missing-content';
 
-function showMissing(unavailableReason?: string) {
+function showMissing() {
   const onClick = vi.fn();
-  render(<MissingContent title="Could not load" description="GitHub had a problem." action={{ label: 'Try again', onClick, unavailableReason }} />);
+  render(<MissingContent title="Could not load" description="GitHub had a problem." action={{ label: 'Try again', onClick }} />);
   return onClick;
 }
 
@@ -14,15 +14,5 @@ describe('MissingContent action', () => {
     const onClick = showMissing();
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(onClick).toHaveBeenCalledOnce();
-  });
-
-  it('should keep a waiting action focusable, described by its reason, and ignore clicks', async () => {
-    const onClick = showMissing('You can try again at 3:15 PM.');
-    const button = screen.getByRole('button', { name: 'Try again' });
-    expect(button).toHaveAttribute('aria-disabled', 'true');
-    expect(button).not.toBeDisabled();
-    expect(button).toHaveAccessibleDescription('You can try again at 3:15 PM.');
-    await userEvent.click(button);
-    expect(onClick).not.toHaveBeenCalled();
   });
 });

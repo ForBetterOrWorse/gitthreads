@@ -24,9 +24,9 @@ describe('useGithubFetch', () => {
 
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(NOW) });
-    getInbox = vi.fn<() => Inbox>(() => ({ threads: [], sync: idle }));
+    getInbox = vi.fn<() => Inbox>(() => ({ threads: [], sync: idle, rateLimitHold: null }));
     installTauriMocks({ get_inbox: getInbox });
-    useSyncStore.setState({ syncStatus: null });
+    useSyncStore.setState({ syncStatus: null, rateLimitWaiters: new Map() });
     useSessionStore.setState({ session: null });
     resetRetryBudgets();
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
@@ -102,29 +102,48 @@ describe('useGithubFetch', () => {
 
   it.each<[string, () => ConversationError, number[]]>([
     ['serverError', () => ({ kind: 'serverError' }), [15, 30, 60, 120, 240, 300]],
-    ['rateLimited', () => rateLimited(new Date(Date.now()).toISOString()), [60, 120, 240, 300, 300, 300]],
-  ])('should follow the schedule after %s: three automatic retries, three presses, then used up', async (kind, failure, waits) => {
+    // The gate's time already holds the backoff, so the read waits exactly for it.
+    ['rateLimited', () => rateLimited(new Date(Date.now() + 90 * SECOND).toISOString()), [90, 90, 90, 90, 90, 90]],
+  ])('should retry after %s on its own six times, then be used up', async (kind, failure, waits) => {
     const fetcher = failing(failure);
     const { result } = renderHook(() => useGithubFetch('t1', fetcher, { fetchName }));
 
     for (let failures = 1; failures <= 6; failures += 1) {
       await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(failures));
       await waitFor(() => expect(result.current.error?.kind).toBe(kind));
-      expect(secondsUntil(result.current.retryAt)).toBeCloseTo(waits[failures - 1], 0);
-      expect(result.current.autoRetryAt !== null).toBe(failures <= 3);
+      expect(secondsUntil(result.current.autoRetryAt)).toBeCloseTo(waits[failures - 1], 0);
       expect(result.current.retriesUsedUp).toBe(false);
       await act(() => vi.advanceTimersByTimeAsync(waits[failures - 1] * SECOND + 50));
-      expect(result.current.retryAt === null).toBe(failures > 3);
-      if (failures > 3) {
-        act(() => result.current.retry());
-      }
     }
 
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(7));
     await waitFor(() => expect(result.current.retriesUsedUp).toBe(true));
-    expect(result.current.retryAt).toBeNull();
+    expect(result.current.autoRetryAt).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(60 * 60_000));
     expect(fetcher).toHaveBeenCalledTimes(7);
+  });
+
+  it('should count as waiting on the rate limit until its retry is answered', async () => {
+    const resumeAt = new Date(Date.now() + 60 * SECOND).toISOString();
+    let resolveRetry!: (value: string) => void;
+    const fetcher = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(rateLimited(resumeAt))
+      .mockReturnValueOnce(
+        new Promise<string>((resolve) => {
+          resolveRetry = resolve;
+        })
+      );
+    renderHook(() => useGithubFetch('t1', fetcher, { fetchName }));
+    const waiters = () => [...useSyncStore.getState().rateLimitWaiters.values()];
+    await waitFor(() => expect(waiters()).toEqual([resumeAt]));
+
+    await act(() => vi.advanceTimersByTimeAsync(60 * SECOND + 50));
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(waiters()).toEqual([resumeAt]);
+
+    await act(async () => resolveRetry('loaded'));
+    expect(waiters()).toEqual([]);
   });
 
   it('should offer Try again at once after other, and use it up after the fourth failure', async () => {
@@ -135,7 +154,6 @@ describe('useGithubFetch', () => {
       await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(failures));
       await waitFor(() => expect(result.current.error?.kind).toBe('other'));
       expect(result.current.autoRetryAt).toBeNull();
-      expect(result.current.retryAt).toBeNull();
       expect(result.current.retriesUsedUp).toBe(false);
       act(() => result.current.retry());
     }
@@ -148,30 +166,25 @@ describe('useGithubFetch', () => {
     const fetcher = failing(() => ({ kind: 'serverError' }));
     const { result, rerender } = renderHook(({ key }) => useGithubFetch(key, fetcher, { fetchName }), { initialProps: { key: 't1' } });
     await waitFor(() => expect(result.current.autoRetryAt).not.toBeNull());
-    const before = result.current.retryAt;
+    const before = result.current.autoRetryAt;
 
     rerender({ key: 't2' });
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
     rerender({ key: 't1' });
 
-    await waitFor(() => expect(result.current.retryAt).toBe(before));
+    await waitFor(() => expect(result.current.autoRetryAt).toBe(before));
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
-  it('should send no fetch for a press before retryAt', async () => {
+  it('should send no fetch for a press while an automatic retry is scheduled', async () => {
     const fetcher = failing(() => ({ kind: 'serverError' }));
     const { result } = renderHook(() => useGithubFetch('t1', fetcher, { fetchName }));
-    for (let failures = 1; failures <= 3; failures += 1) {
-      await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(failures));
-      await act(() => vi.advanceTimersByTimeAsync(2 ** (failures - 1) * 15 * SECOND + 50));
-    }
-    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(4));
-    await waitFor(() => expect(result.current.retryAt).not.toBeNull());
+    await waitFor(() => expect(result.current.autoRetryAt).not.toBeNull());
 
     act(() => result.current.retry());
-    await act(() => vi.advanceTimersByTimeAsync(60 * SECOND));
+    await act(() => vi.advanceTimersByTimeAsync(10 * SECOND));
 
-    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
   it('should clear the budget on a success', async () => {

@@ -2,6 +2,7 @@ import { Banner } from '@primer/react';
 import { useEffect, useRef, useState } from 'react';
 import type { Session } from '../../ipc/bindings/Session';
 import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
+import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 import { useSessionStore } from '../../store/session-store';
 import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
 import { signOutErrorText } from '../sign-in/sign-out-error-text';
@@ -44,13 +45,16 @@ function writeDismissed(): void {
 
 type Connection = { title: string; text: string; exit?: string };
 
-/** The banner for a lost connection or a rate limit. The same text goes to screen readers when it appears. */
-function connectionNotice(syncStatus: SyncStatus | null): Connection | null {
+/**
+ * The banner for a lost connection or a rate limit. Both hold back every GitHub request, so the banner spans the window and the panes
+ * leave the reason to it. The same text goes to screen readers when it appears.
+ */
+function connectionNotice(syncStatus: SyncStatus | null, rateLimitResumeAt: string | null): Connection | null {
   if (syncStatus?.state === 'offline') {
     return { title: 'Offline', text: "You're offline. Showing the last loaded inbox. Actions are unavailable.", exit: 'Back online.' };
   }
-  if (syncStatus?.state === 'rateLimited') {
-    return { title: 'Rate limited', text: `GitHub rate limit reached. Checking resumes at ${formatTime(syncStatus.resumeAt)}.` };
+  if (rateLimitResumeAt !== null) {
+    return { title: 'Rate limited', text: `GitHub's rate limit was reached. GitThreads will try again at ${formatTime(rateLimitResumeAt)}.` };
   }
   return null;
 }
@@ -71,9 +75,10 @@ export function AppBanners({ session, syncStatus, onReplaceToken, onNoExpiryDism
     onNoExpiryDismissed();
   }
 
-  const connection = connectionNotice(syncStatus);
+  const rateLimitResumeAt = useShownRateLimit();
+  const connection = connectionNotice(syncStatus, rateLimitResumeAt);
   // The first status found is not announced. A new resume time updates the text without a second announcement.
-  useAnnounceOnShow(syncStatus === null ? undefined : (connection?.text ?? null), { key: syncStatus?.state, exit: connection?.exit, skipInitial: true });
+  useAnnounceOnShow(syncStatus === null ? undefined : (connection?.text ?? null), { key: connection?.title, exit: connection?.exit, skipInitial: true });
 
   // An offline or rate limited end with nothing loaded drops this banner without an announcement; the connection banner takes over.
   const firstSync = useDelayedShow(syncStatus?.state === 'syncing' && syncStatus.lastUpdatedAt === null, FIRST_SYNC_BANNER_DELAY_MS);

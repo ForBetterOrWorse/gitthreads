@@ -15,20 +15,23 @@ describe('fetchStep', () => {
     expect((step.nextTryAt as number) - NOW).toBeCloseTo(15 * SECOND * factor, -1);
   });
 
-  it('should never land before GitHub resume time, whatever the jitter', () => {
+  it.each([0, 0.999999])('should retry a rate limit exactly when the gate lets requests through, whatever the jitter (%s)', (random) => {
     const resumeAt = NOW + 10 * MINUTE;
 
-    const step = fetchStep('rateLimited', 4, resumeAt, NOW, () => 0);
-
-    expect(step.nextTryAt).toBe(resumeAt);
+    expect(fetchStep('rateLimited', 4, resumeAt, NOW, () => random).nextTryAt).toBe(resumeAt);
   });
 
-  it('should add up to 20 percent of the time until resume when the jitter is high', () => {
-    const resumeAt = NOW + 10 * MINUTE;
+  it.each(['serverError', 'rateLimited'] as const)('should retry a %s on its own six times, then be used up', (kind) => {
+    for (let failures = 1; failures <= 6; failures++) {
+      expect(fetchStep(kind, failures, NOW + MINUTE, NOW, () => 0.5)).toMatchObject({ automatic: true, usedUp: false });
+    }
 
-    const step = fetchStep('rateLimited', 4, resumeAt, NOW, () => 0.999999);
+    expect(fetchStep(kind, 7, NOW + MINUTE, NOW, () => 0.5)).toEqual({ nextTryAt: null, automatic: false, usedUp: true });
+  });
 
-    expect((step.nextTryAt as number) - resumeAt).toBeCloseTo(2 * MINUTE, -2);
+  it('should leave other errors to the reader and be used up after three presses', () => {
+    expect(fetchStep('other', 3, null, NOW)).toEqual({ nextTryAt: null, automatic: false, usedUp: false });
+    expect(fetchStep('other', 4, null, NOW)).toEqual({ nextTryAt: null, automatic: false, usedUp: true });
   });
 
   it('should keep the floor at five minutes however many failures', () => {

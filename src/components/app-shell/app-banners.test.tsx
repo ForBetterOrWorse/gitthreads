@@ -5,6 +5,7 @@ import type { Session } from '../../ipc/bindings/Session';
 import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
 import { setAnnouncer } from '../live-region/announce';
 import { useSessionStore } from '../../store/session-store';
+import { useSyncStore } from '../../store/sync-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
 import { AppBanners } from './app-banners';
@@ -14,10 +15,10 @@ const NOW = new Date('2026-06-01T12:00:00Z');
 const inDays = (days: number) => new Date(NOW.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
 
 const session: Session = { status: 'signedIn', account: null, authMethod: 'pat', tokenExpiresAt: inDays(60), mockMode: false };
-const sync = (state: 'idle' | 'offline' | 'rateLimited', resumeAt = '2026-06-01T15:30:00Z'): SyncStatus => (state === 'rateLimited' ? { state, lastUpdatedAt: null, resumeAt } : { state, lastUpdatedAt: null });
+const sync = (state: 'idle' | 'offline'): SyncStatus => ({ state, lastUpdatedAt: null });
 
 const OFFLINE = /You're offline/;
-const RATE_LIMITED = /rate limit reached/;
+const RATE_LIMITED = /rate limit was reached/;
 const EXPIRING = /Your GitHub token expires on/;
 const EXPIRED = /Your GitHub token expired on/;
 const NO_EXPIRY = /Your GitHub token never expires/;
@@ -28,6 +29,7 @@ describe('AppBanners', () => {
     vi.setSystemTime(NOW);
     localStorage.clear();
     useSessionStore.setState({ signOutError: null });
+    useSyncStore.setState({ rateLimitResumeAt: null });
   });
 
   afterEach(() => {
@@ -38,7 +40,9 @@ describe('AppBanners', () => {
   it.each([
     { name: 'a healthy session', session, sync: sync('idle'), shown: [] },
     { name: 'offline', session, sync: sync('offline'), shown: [OFFLINE] },
-    { name: 'rate limited', session, sync: sync('rateLimited', inDays(0.01)), shown: [RATE_LIMITED] },
+    { name: 'rate limited', session, sync: sync('idle'), hold: inDays(0.01), shown: [RATE_LIMITED] },
+    { name: 'a rate limit that has passed', session, sync: sync('idle'), hold: inDays(-0.01), shown: [] },
+    { name: 'offline while rate limited', session, sync: sync('offline'), hold: inDays(0.01), shown: [OFFLINE] },
     { name: 'a token expiring in 6 days', session: { ...session, tokenExpiresAt: inDays(6) }, sync: sync('idle'), shown: [EXPIRING] },
     { name: 'a token that expired yesterday', session: { ...session, tokenExpiresAt: inDays(-1) }, sync: sync('idle'), shown: [EXPIRED] },
     { name: 'a token expiring in 8 days', session: { ...session, tokenExpiresAt: inDays(8) }, sync: sync('idle'), shown: [] },
@@ -47,7 +51,8 @@ describe('AppBanners', () => {
     { name: 'a GitHub sign-in, which has no token expiry', session: { ...session, authMethod: 'oauth' as const, tokenExpiresAt: null }, sync: sync('idle'), shown: [] },
     { name: 'a GitHub sign-in with a stale expiry value', session: { ...session, authMethod: 'oauth' as const, tokenExpiresAt: inDays(1) }, sync: sync('idle'), shown: [] },
     { name: 'offline with an expiring token', session: { ...session, tokenExpiresAt: inDays(3) }, sync: sync('offline'), shown: [OFFLINE, EXPIRING] },
-  ])('should show only the matching banners for $name', ({ session: current, sync: status, shown }) => {
+  ])('should show only the matching banners for $name', ({ session: current, sync: status, hold, shown }) => {
+    useSyncStore.setState({ rateLimitResumeAt: hold ?? null });
     render(<AppBanners session={current} syncStatus={status} onNoExpiryDismissed={() => {}} />);
 
     const visible = [OFFLINE, RATE_LIMITED, EXPIRING, EXPIRED, NO_EXPIRY].filter((text) => screen.queryByText(text) !== null);
@@ -130,15 +135,10 @@ describe('AppBanners', () => {
   });
 
   it('should show the formatted resume time in the rate limited banner', () => {
-    render(<AppBanners session={session} syncStatus={sync('rateLimited', '2026-06-01T15:30:00Z')} onNoExpiryDismissed={() => {}} />);
+    useSyncStore.setState({ rateLimitResumeAt: '2026-06-01T15:30:00Z' });
+    render(<AppBanners session={session} syncStatus={sync('idle')} onNoExpiryDismissed={() => {}} />);
 
-    expect(screen.getByText(`GitHub rate limit reached. Checking resumes at ${formatTime('2026-06-01T15:30:00Z')}.`)).toBeInTheDocument();
-  });
-
-  it('should not claim that actions are paused in the rate limited banner', () => {
-    render(<AppBanners session={session} syncStatus={sync('rateLimited', '2026-06-01T15:30:00Z')} onNoExpiryDismissed={() => {}} />);
-
-    expect(screen.queryByText(/Actions are/)).not.toBeInTheDocument();
+    expect(screen.getByText(`GitHub's rate limit was reached. GitThreads will try again at ${formatTime('2026-06-01T15:30:00Z')}.`)).toBeInTheDocument();
   });
 
   it('should list the offline or rate limited banner before the token banner', () => {

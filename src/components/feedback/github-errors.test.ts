@@ -7,7 +7,7 @@ import { describeDeleteBranchFailure, describeGithubError, type ActionId, type E
 const RESUME_AT = '2026-12-05T15:00:00Z';
 const RETRY_AT = '2026-12-05T15:05:00Z';
 const SUBJECT = { target: 'conversation', itemType: 'Issue' } as const;
-const CONTEXT: ErrorContext = { authMethod: 'oauth', contentShown: false, savedCopy: false, autoRetryAt: null, retryAt: null, retriesUsedUp: false, canUseToken: true };
+const CONTEXT: ErrorContext = { authMethod: 'oauth', contentShown: false, savedCopy: false, autoRetryAt: null, retriesUsedUp: false, canUseToken: true, statedAbove: [] };
 
 const OFFLINE: ConversationError = { kind: 'offline' };
 const NOT_FOUND: ConversationError = { kind: 'notFound' };
@@ -41,35 +41,42 @@ describe('describeGithubError', () => {
   });
 
   const SAVED = { contentShown: true, savedCopy: true };
-  const AUTOMATIC = { autoRetryAt: RETRY_AT, retryAt: RETRY_AT };
-  const WAITING = { retryAt: RETRY_AT };
+  const AUTOMATIC = { autoRetryAt: RETRY_AT };
   const USED_UP = { retriesUsedUp: true };
   const TIME = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
-  it.each<[string, ConversationError, Partial<ErrorContext>, ActionId | null, string, string | undefined]>([
-    ['serverError, automatic retry scheduled', SERVER_ERROR, AUTOMATIC, null, 'GitHub had a problem. GitThreads will try again in a moment.', undefined],
-    ['serverError, Try again waiting', SERVER_ERROR, WAITING, 'retry', `GitHub had a problem. You can try again at ${TIME(RETRY_AT)}.`, `You can try again at ${TIME(RETRY_AT)}.`],
-    ['serverError, Try again ready', SERVER_ERROR, {}, 'retry', 'GitHub had a problem.', undefined],
-    ['serverError, used up', SERVER_ERROR, USED_UP, 'openOnGithub', 'GitHub is still having problems.', undefined],
-    ['serverError, saved copy, automatic retry scheduled', SERVER_ERROR, { ...SAVED, ...AUTOMATIC }, null, 'GitHub had a problem, so this may be out of date. GitThreads will try again in a moment.', undefined],
-    ['serverError, saved copy, Try again waiting', SERVER_ERROR, { ...SAVED, ...WAITING }, 'retry', `GitHub had a problem, so this may be out of date. You can try again at ${TIME(RETRY_AT)}.`, `You can try again at ${TIME(RETRY_AT)}.`],
-    ['serverError, saved copy, Try again ready', SERVER_ERROR, SAVED, 'retry', 'GitHub had a problem, so this may be out of date.', undefined],
-    ['serverError, saved copy, used up', SERVER_ERROR, { ...SAVED, ...USED_UP }, 'openOnGithub', 'GitHub is still having problems, so this may be out of date.', undefined],
-    ['rateLimited, automatic retry scheduled', RATE_LIMITED, AUTOMATIC, null, `GitHub's rate limit was reached. GitThreads will try again at ${TIME(RETRY_AT)}.`, undefined],
-    ['rateLimited, Try again waiting', RATE_LIMITED, WAITING, 'retry', `GitHub's rate limit was reached. You can try again at ${TIME(RETRY_AT)}.`, `You can try again at ${TIME(RETRY_AT)}.`],
-    ['rateLimited, Try again ready', RATE_LIMITED, {}, 'retry', "GitHub's rate limit was reached.", undefined],
-    ['rateLimited, used up', RATE_LIMITED, USED_UP, 'openOnGithub', `GitHub's rate limit was reached. It resets at ${TIME(RESUME_AT)}.`, undefined],
-    ['rateLimited, saved copy, Try again waiting', RATE_LIMITED, { ...SAVED, ...WAITING }, 'retry', `GitHub's rate limit was reached. You can try again at ${TIME(RETRY_AT)}. This may be out of date.`, `You can try again at ${TIME(RETRY_AT)}.`],
-    ['rateLimited, saved copy, used up', RATE_LIMITED, { ...SAVED, ...USED_UP }, 'openOnGithub', `GitHub's rate limit was reached. It resets at ${TIME(RESUME_AT)}. This may be out of date.`, undefined],
-    ['other, Try again ready', OTHER, {}, 'retry', 'GitHub returned an error.', undefined],
-    ['other, used up', OTHER, USED_UP, 'openOnGithub', 'GitHub returned an error.', undefined],
-    ['other, saved copy, Try again ready', OTHER, SAVED, 'retry', 'GitHub returned an error. This may be out of date.', undefined],
-    ['other, saved copy, used up', OTHER, { ...SAVED, ...USED_UP }, 'openOnGithub', 'GitHub returned an error. This may be out of date.', undefined],
-  ])('should give the action and wording for %s', (_name, error, context, expectedAction, description, unavailableReason) => {
+  it.each<[string, ConversationError, Partial<ErrorContext>, ActionId | null, string]>([
+    ['serverError, automatic retry scheduled', SERVER_ERROR, AUTOMATIC, null, 'GitHub had a problem. GitThreads will try again in a moment.'],
+    ['serverError, used up', SERVER_ERROR, USED_UP, 'openOnGithub', 'GitHub is still having problems.'],
+    ['serverError, saved copy, automatic retry scheduled', SERVER_ERROR, { ...SAVED, ...AUTOMATIC }, null, 'GitHub had a problem, so this may be out of date. GitThreads will try again in a moment.'],
+    ['serverError, saved copy, used up', SERVER_ERROR, { ...SAVED, ...USED_UP }, 'openOnGithub', 'GitHub is still having problems, so this may be out of date.'],
+    ['rateLimited, automatic retry scheduled', RATE_LIMITED, AUTOMATIC, null, `GitHub's rate limit was reached. GitThreads will try again at ${TIME(RETRY_AT)}.`],
+    ['rateLimited, used up', RATE_LIMITED, USED_UP, 'openOnGithub', "GitHub's rate limit was reached. GitThreads stopped trying again."],
+    ['rateLimited, saved copy, automatic retry scheduled', RATE_LIMITED, { ...SAVED, ...AUTOMATIC }, null, `GitHub's rate limit was reached. GitThreads will try again at ${TIME(RETRY_AT)}. This may be out of date.`],
+    ['rateLimited, saved copy, used up', RATE_LIMITED, { ...SAVED, ...USED_UP }, 'openOnGithub', "GitHub's rate limit was reached. GitThreads stopped trying again. This may be out of date."],
+    ['other, Try again ready', OTHER, {}, 'retry', 'GitHub returned an error.'],
+    ['other, used up', OTHER, USED_UP, 'openOnGithub', 'GitHub returned an error.'],
+    ['other, saved copy, Try again ready', OTHER, SAVED, 'retry', 'GitHub returned an error. This may be out of date.'],
+    ['other, saved copy, used up', OTHER, { ...SAVED, ...USED_UP }, 'openOnGithub', 'GitHub returned an error. This may be out of date.'],
+  ])('should give the action and wording for %s', (_name, error, context, expectedAction, description) => {
+    expect(describeGithubError(error, SUBJECT, { ...CONTEXT, ...context })).toMatchObject({ action: expectedAction, description });
+  });
+
+  const ABOVE_RATE_LIMIT = { statedAbove: [RATE_LIMITED] };
+
+  it.each<[string, ConversationError, Partial<ErrorContext>, { variant: string; description: string | null; action: ActionId | null } | null]>([
+    ['nothing above, nothing shown', SERVER_ERROR, AUTOMATIC, { variant: 'critical', description: 'GitHub had a problem. GitThreads will try again in a moment.', action: null }],
+    ['the same reason above, nothing shown', RATE_LIMITED, { ...AUTOMATIC, ...ABOVE_RATE_LIMIT }, { variant: 'muted', description: null, action: null }],
+    ['the same reason above, used up', RATE_LIMITED, { ...USED_UP, ...ABOVE_RATE_LIMIT }, { variant: 'muted', description: null, action: 'openOnGithub' }],
+    ['the same reason above, content shown', RATE_LIMITED, { ...AUTOMATIC, ...SAVED, ...ABOVE_RATE_LIMIT }, null],
+    ['a server error above a server error', SERVER_ERROR, { ...AUTOMATIC, statedAbove: [SERVER_ERROR] }, { variant: 'muted', description: null, action: null }],
+    ['the same message above', OTHER, { statedAbove: [OTHER] }, { variant: 'muted', description: null, action: 'retry' }],
+    ['another message above', OTHER, { statedAbove: [{ kind: 'other', message: 'Something else.' }] }, { variant: 'warning', description: 'GitHub returned an error.', action: 'retry' }],
+    ['another reason above', SERVER_ERROR, { ...AUTOMATIC, ...ABOVE_RATE_LIMIT }, { variant: 'warning', description: 'GitHub had a problem. GitThreads will try again in a moment.', action: null }],
+  ])('should account for a banner above with %s', (_name, error, context, expected) => {
     const entry = describeGithubError(error, SUBJECT, { ...CONTEXT, ...context });
 
-    expect(entry).toMatchObject({ action: expectedAction, description });
-    expect(entry?.unavailableReason).toBe(unavailableReason);
+    expect(entry === null ? null : { variant: entry.variant, description: entry.description, action: entry.action }).toEqual(expected);
   });
 
   it.each<[string, Partial<ErrorContext>, string, string]>([

@@ -1,8 +1,9 @@
-import { Banner, VisuallyHidden } from '@primer/react';
+import { Banner, Button, Stack } from '@primer/react';
 import { useId, type Ref } from 'react';
 import { BannerSlot } from '../app-shell/banner-slot';
 import { OPENS_BROWSER_ICON } from '../external-button';
 import type { Message } from './message';
+import styles from './message-banner.module.css';
 
 type MessageBannerProps = {
   /** `null` while nothing should show. */
@@ -15,34 +16,54 @@ type MessageBannerProps = {
 
 /** A message as a banner whose box shows its scope: one pane, or one section within it. */
 export function MessageBanner({ message, placement, ref }: MessageBannerProps) {
-  const reasonId = useId();
-  const reason = message?.action?.unavailableReason;
+  if (message === null) {
+    return <BannerSlot>{null}</BannerSlot>;
+  }
+  const { variant } = message;
+  return <BannerSlot>{variant === 'muted' ? <MutedBox message={message} ref={ref} /> : <MessageAsBanner message={message} variant={variant} placement={placement} ref={ref} />}</BannerSlot>;
+}
+
+type MessageAsBannerProps = { message: Message; variant: Exclude<Message['variant'], 'muted'>; placement: MessageBannerProps['placement']; ref?: Ref<HTMLElement> };
+
+function MessageAsBanner({ message, variant, placement, ref }: MessageAsBannerProps) {
   return (
-    <BannerSlot>
-      {message === null ? null : (
-        <Banner
-          ref={ref}
-          tabIndex={-1}
-          flush={placement === 'pane'}
-          title={message.title}
-          variant={message.variant}
-          primaryAction={
-            message.action && (
-              <Banner.PrimaryAction
-                aria-disabled={reason !== undefined}
-                aria-describedby={reason === undefined ? undefined : reasonId}
-                onClick={reason === undefined ? message.action.onClick : undefined}
-                trailingVisual={message.action.external ? OPENS_BROWSER_ICON : undefined}
-              >
-                {message.action.label}
-              </Banner.PrimaryAction>
-            )
-          }
-        >
-          <Banner.Description>{message.description}</Banner.Description>
-          {reason !== undefined && <VisuallyHidden id={reasonId}>{reason}</VisuallyHidden>}
-        </Banner>
-      )}
-    </BannerSlot>
+    <Banner
+      ref={ref}
+      tabIndex={-1}
+      flush={placement === 'pane'}
+      title={message.title}
+      variant={variant}
+      primaryAction={
+        message.action && (
+          <Banner.PrimaryAction onClick={message.action.onClick} trailingVisual={message.action.external ? OPENS_BROWSER_ICON : undefined}>
+            {message.action.label}
+          </Banner.PrimaryAction>
+        )
+      }
+    >
+      {message.description !== null && <Banner.Description>{message.description}</Banner.Description>}
+    </Banner>
+  );
+}
+
+/** A quiet bordered box: the reason is in a banner above, so this only marks what is missing. */
+function MutedBox({ message, ref }: { message: Message; ref?: Ref<HTMLElement> }) {
+  const Icon = message.icon;
+  const titleId = useId();
+  // A caller can move focus here, so the box carries the title as its name.
+  return (
+    <div ref={ref as Ref<HTMLDivElement>} tabIndex={-1} role="group" aria-labelledby={titleId} className={styles.muted}>
+      <Stack direction="horizontal" align="center" gap="condensed" padding="normal">
+        <Icon aria-hidden="true" className={styles.icon} />
+        <span id={titleId} className={styles.title}>
+          {message.title}
+        </span>
+        {message.action && (
+          <Button size="small" trailingVisual={message.action.external ? OPENS_BROWSER_ICON : undefined} onClick={message.action.onClick}>
+            {message.action.label}
+          </Button>
+        )}
+      </Stack>
+    </div>
   );
 }
