@@ -1,4 +1,4 @@
-import { assertChangelogShape, findWatchedChanges } from './check-graphql-changelog.mjs';
+import { assertChangelogShape, checkGraphql, findWatchedChanges } from './api-watch-graphql.mjs';
 
 const watch = {
   checkedThrough: '2026-01-10',
@@ -76,5 +76,39 @@ describe('assertChangelogShape', () => {
 
   it('should accept a well-formed changelog', () => {
     expect(() => assertChangelogShape([entry('2026-02-01', {})])).not.toThrow();
+  });
+});
+
+describe('checkGraphql', () => {
+  const changelogUrl = 'https://raw.githubusercontent.com/github/docs/main/src/graphql/data/fpt/changelog.json';
+  const respond = (body: unknown, status = 200) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(body), { status }))
+    );
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('should report the hits and the newest entry date when a watched type changed', async () => {
+    const change = 'Member <code>X</code> was added to Union type <code>IssueTimelineItems</code>';
+    respond([entry('2026-02-01', { schemaChanges: [change] }), entry('2026-01-05', {})]);
+    expect(await checkGraphql(watch)).toEqual({ status: 'changed', checkedThrough: '2026-01-10', newest: '2026-02-01', hits: [{ date: '2026-02-01', list: 'schemaChanges', change }] });
+  });
+
+  it('should be unchanged when nothing after checkedThrough touches a watched type', async () => {
+    respond([entry('2026-02-01', { schemaChanges: ['Field <code>x</code> was added to object type <code>Other</code>'] })]);
+    expect(await checkGraphql(watch)).toEqual({ status: 'unchanged', checkedThrough: '2026-01-10', newest: '2026-02-01' });
+  });
+
+  it('should be unreadable, naming the URL, when the changelog returns an HTTP error', async () => {
+    respond({}, 500);
+    expect(await checkGraphql(watch)).toEqual({ status: 'unreadable', url: changelogUrl, error: `Fetching ${changelogUrl} returned HTTP 500.` });
+  });
+
+  it('should be unreadable when the changelog was reshaped', async () => {
+    respond({ entries: [] });
+    expect(await checkGraphql(watch)).toMatchObject({ status: 'unreadable', url: changelogUrl, error: 'Changelog JSON is not an array.' });
   });
 });

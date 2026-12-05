@@ -1,12 +1,8 @@
-// Tells a maintainer whether GitHub's GraphQL schema changelog has touched the types GitThreads depends on since
-// the date recorded in .github/graphql-changelog.json. The audit steps are in docs/api-notes.md, section
-// "Timeline types: shown and excluded".
-import { readFile } from 'node:fs/promises';
-import process from 'node:process';
-import { pathToFileURL } from 'node:url';
+// The GraphQL half of the GitHub API watch: whether GitHub's GraphQL schema changelog has touched the types GitThreads
+// depends on since the date recorded in `graphql.checkedThrough` of .github/api-watch.json.
+import { SourceError, readSource } from './api-watch-source.mjs';
 
-const CHANGELOG_URL = 'https://raw.githubusercontent.com/github/docs/main/src/graphql/data/fpt/changelog.json';
-const WATCH_FILE_URL = new URL('../.github/graphql-changelog.json', import.meta.url);
+export const CHANGELOG_URL = 'https://raw.githubusercontent.com/github/docs/main/src/graphql/data/fpt/changelog.json';
 
 /**
  * @typedef {{ title: string, changes: string[] }} ChangeGroup
@@ -118,37 +114,44 @@ export function stripTags(html) {
     .trim();
 }
 
-async function main() {
+/**
+ * @typedef {{ status: 'unchanged', checkedThrough: string, newest: string }
+ *   | { status: 'changed', checkedThrough: string, newest: string, hits: WatchedChange[] }
+ *   | { status: 'unreadable', url: string, error: string }} GraphqlResult
+ */
+
+/**
+ * @param {Watch} watch
+ * @returns {Promise<GraphqlResult>}
+ */
+export async function checkGraphql(watch) {
+  let changelog;
   try {
-    const watch = JSON.parse(await readFile(WATCH_FILE_URL, 'utf8'));
-    assertWatchShape(watch);
-
-    const response = await fetch(CHANGELOG_URL);
-    if (!response.ok) {
-      throw new Error(`Fetching ${CHANGELOG_URL} returned HTTP ${response.status}.`);
-    }
-    const changelog = await response.json();
-    assertChangelogShape(changelog);
-
-    const hits = findWatchedChanges(changelog, watch);
-    if (hits.length === 0) {
-      console.log(`GraphQL schema: no changes to watched types since ${watch.checkedThrough}, newest entry ${changelog[0].date}`);
-      return;
-    }
-    for (const { date, list, change } of hits) {
-      console.log(`${date} ${list}: ${stripTags(change)}`);
-    }
-    console.log(
-      `\n${hits.length} change(s) touch watched GraphQL types since ${watch.checkedThrough}, newest entry ${changelog[0].date}. ` +
-        'Follow the audit steps in docs/api-notes.md, section "Timeline types: shown and excluded", then set checkedThrough to the newest entry date.'
-    );
-    process.exitCode = 1;
+    changelog = await readSource(CHANGELOG_URL, assertChangelogShape);
   } catch (error) {
-    console.error(`GraphQL changelog check failed: ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = 1;
+    if (error instanceof SourceError) {
+      return { status: 'unreadable', url: error.url, error: error.message };
+    }
+    throw error;
   }
+  const newest = changelog[0].date;
+  const hits = findWatchedChanges(changelog, watch);
+  if (hits.length === 0) {
+    return { status: 'unchanged', checkedThrough: watch.checkedThrough, newest };
+  }
+  return { status: 'changed', checkedThrough: watch.checkedThrough, newest, hits };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  await main();
+/**
+ * The report section for the GraphQL check.
+ * @param {GraphqlResult} result
+ */
+export function formatGraphql(result) {
+  if (result.status === 'unreadable') {
+    return `⚠️ Source unreadable: ${result.url}\n${result.error}\nUpdate the source path or shape check in scripts/api-watch-graphql.mjs.`;
+  }
+  if (result.status === 'unchanged') {
+    return `No change to watched types since ${result.checkedThrough}. Newest entry ${result.newest}.`;
+  }
+  return result.hits.map(({ date, list, change }) => `- ${date} ${list}: ${stripTags(change)}`).join('\n');
 }

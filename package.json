@@ -23,7 +23,7 @@
     "typecheck": "tsc --noEmit --pretty false && tsc -p mock-server --pretty false",
     "tauri": "tauri",
     "check:new-version": "bash scripts/check-new-version.sh",
-    "check:graphql-changelog": "node scripts/check-graphql-changelog.mjs",
+    "check:api": "node scripts/api-watch.mjs",
     "mock-server": "tsx mock-server/src/server.ts",
     "mock:tick": "tsx mock-server/src/tick-cli.ts",
     "dev:mock": "tsx mock-server/src/dev-mock.ts",
