@@ -180,7 +180,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
         <>
           <ConversationTimeline key={thread.id} conversation={conversation} newSince={newSince} endBreak={conversation.kind === 'pullRequest'} />
           {conversation.kind === 'pullRequest' && (
-            <PrChecks key={thread.id} threadId={thread.id} checksUrl={`${conversation.htmlUrl}/checks`} changedSince={firstNewItemId(conversation.items, newSince) === null ? newSince : null} onPullRequestError={reportPullRequestError} />
+            <PrChecks key={`checks:${thread.id}`} threadId={thread.id} checksUrl={`${conversation.htmlUrl}/checks`} changedSince={firstNewItemId(conversation.items, newSince) === null ? newSince : null} onPullRequestError={reportPullRequestError} />
           )}
         </>
       );
