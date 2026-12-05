@@ -56,27 +56,25 @@ Squash merging is the only merge method and the PR title becomes the commit on `
 
 The release pull request bumps the app's version in `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` through `extra-files` entries of type `toml`. release-please parses a TOML file into objects of the form `{ start, end, value }`, so a `jsonpath` filter compares a key's `.value`: `$.package[?(@.name.value == 'gitthreads')].version`. A path that matches nothing does not fail the run. release-please logs `No entries modified` and leaves the file unchanged, so after a release pull request opens, check that it changes both Cargo files (release-please 17.12.0, checked 2026-12-04).
 
-| Job              | Runs on                                                 | What it does                                                                                                                                                                                                                                                                                                                                                                                |
-| ---------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `release-please` | Ubuntu, environment `release-bot`                       | Opens or updates the release pull request. When that pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Runs no repository code, because it holds the release bot's key                                                                                                                                                                  |
-| `ci`             | The runners of `ci.yml`                                 | Only after a release was created. Calls `ci.yml`, so the release commit passes the same checks as a pull request. Read-only token, no environment                                                                                                                                                                                                                                           |
-| `build`          | macOS, Windows, and Ubuntu 22.04, environment `release` | Only after `ci` passes. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                                                                                                                             |
-| `publish`        | Ubuntu                                                  | Checks that the build legs produced exactly the 9 expected files, writes `latest.json` from them, attaches all 10 files, puts an Installation section (the file to download per system and the install steps for macOS, Windows, and Linux, each in a collapsible block) in the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
+| Job              | Runs on                          | What it does                                                                                                                                                                                                                                                                                                                                                                                |
+| ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `release-please` | Ubuntu                           | Opens or updates the release pull request. When that pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Runs no repository code, because it can write to the repository                                                                                                                                                                  |
+| `ci`             | The runners of `ci.yml`          | Only after a release was created. Calls `ci.yml`, so the release commit passes the same checks as a pull request. Read-only token, no environment                                                                                                                                                                                                                                           |
+| `build`          | macOS, Windows, and Ubuntu 22.04 | Only after `ci` passes. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                                                                                                                             |
+| `publish`        | Ubuntu                           | Checks that the build legs produced exactly the 9 expected files, writes `latest.json` from them, attaches all 10 files, puts an Installation section (the file to download per system and the install steps for macOS, Windows, and Linux, each in a collapsible block) in the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
 
 ## What GitHub needs
 
-The workflow needs a GitHub App, two environments, and a ruleset. Without the App and the `release-bot` environment, every push to `main` fails the `release-please` job.
+The workflow needs a GitHub App, two environments, and a ruleset. Without the App, every push to `main` fails the `release-please` job.
 
-- **The release bot (GitHub App).** A pull request opened with the workflow's own `GITHUB_TOKEN` triggers no workflows, so the release pull request would never run CI and the ruleset would block it. The organization that owns the repository owns the App, and the App is installed on this repository only. Its webhook is off. Each run turns the App's key into a token that expires after an hour. Its repository permissions are:
+- **The GitHub App.** A pull request opened with the workflow's own `GITHUB_TOKEN` starts its checks only after a maintainer approves them, so the release pull request would wait for a click before the ruleset lets it merge (checked 2026-12-06). The App is installed on this repository only. Its webhook is off. Each run turns the App's key into a token that expires after an hour. Its repository permissions are:
   - **Contents:** Read and write.
   - **Pull requests:** Read and write.
   - **Issues:** Read and write. release-please labels its pull request `autorelease: pending` and finds the merged one by that label.
 
   The App has no other permissions. Without **Workflows**, a leaked token can't change `.github/workflows/`.
 
-- **The `release-bot` environment** holds the variable `RELEASE_APP_CLIENT_ID` (the App's Client ID, not its App ID) and the secret `RELEASE_APP_PRIVATE_KEY` (the contents of a private key `.pem` generated in the App's settings).
-- **The `release` environment** holds the updater signing key and its password, as the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
-- **Both environments** allow deployments from the `main` branch only, so a workflow run on any other branch can't read their secrets.
+- **Two environments** hold the App's credentials and the updater signing key, under the names `release.yml` reads. The App's credentials are its Client ID (not its App ID) and a private key `.pem` generated in the App's settings. Both environments allow deployments from the `main` branch only, so a workflow run on any other branch can't read their secrets.
 - **The ruleset on `main`** has these rules:
   - It requires a pull request.
   - It allows squash merges only.
@@ -114,17 +112,17 @@ To choose a version instead of the computed one, such as `1.0.0`, add the line `
 
 ## Rotate the keys
 
-- **The release bot's key.** Rotate it once a year, or at once if it may have leaked: generate a new private key in the App's settings, set it with the command below, delete the downloaded `.pem`, then delete the old key in the App's settings. The App can generate a new key at any time, so the `.pem` needs no backup.
+- **The App's key.** Rotate it once a year, or at once if it may have leaked: generate a new private key in the App's settings, set it as the secret `release.yml` reads with the command below, delete the downloaded `.pem`, then delete the old key in the App's settings. The App can generate a new key at any time, so the `.pem` needs no backup.
 
   ```bash
-  gh secret set RELEASE_APP_PRIVATE_KEY --env release-bot < <path to the downloaded .pem>
+  gh secret set <secret name> --env <environment> < <path to the downloaded .pem>
   ```
 
-- **The updater signing key.** Installed copies accept only updates signed with the key that matches the `plugins.updater.pubkey` built into them, so this key can't be replaced in one step. Back it up outside GitHub. If you lose it, installed copies never update again and their users must reinstall by hand. To change it, generate a new pair (`pnpm tauri signer generate`), put the new public key in `src-tauri/tauri.conf.json`, and release that version still signed with the old key. Once users have had time to update, replace the `release` environment's secrets with the new key and password. `gh` reads the password from a prompt, so it stays out of shell history:
+- **The updater signing key.** Installed copies accept only updates signed with the key that matches the `plugins.updater.pubkey` built into them, so this key can't be replaced in one step. Back it up outside GitHub. If you lose it, installed copies never update again and their users must reinstall by hand. To change it, generate a new pair (`pnpm tauri signer generate`), put the new public key in `src-tauri/tauri.conf.json`, and release that version still signed with the old key. Once users have had time to update, replace the key and password secrets that `release.yml` reads. `gh` reads the password from a prompt, so it stays out of shell history:
 
   ```bash
-  gh secret set TAURI_SIGNING_PRIVATE_KEY --env release < <path to the new key file>
-  gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --env release
+  gh secret set <key secret name> --env <environment> < <path to the new key file>
+  gh secret set <password secret name> --env <environment>
   ```
 
   Copies that skipped the bridge release must reinstall by hand.
