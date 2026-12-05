@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
@@ -132,38 +132,46 @@ describe('DeleteBranchBanner', () => {
 
     async function failWith(error: ConversationError) {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: new Date('2026-06-01T12:00:00Z') });
-      installTauriMocks({ delete_branch: () => Promise.reject(failureOf({ kind: 'request', error })) });
+      const command = vi.fn(() => Promise.reject(failureOf({ kind: 'request', error })));
+      installTauriMocks({ delete_branch: command });
       renderBanner();
       fireEvent.click(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]);
       await act(async () => {
         await Promise.resolve();
       });
-      expect(screen.getByRole('region', { name: "Couldn't delete the branch." })).toBeInTheDocument();
+      const region = screen.getByRole('region', { name: "Couldn't delete the branch." });
+      const button = within(region).getByRole('button', { name: 'Delete branch' });
+      // A disabled Delete branch must not send the request again.
+      fireEvent.click(button);
+      expect(command).toHaveBeenCalledTimes(1);
+      return button;
     }
 
-    it('should offer Delete branch after a rate limit only once the reset time passes', async () => {
-      await failWith({ kind: 'rateLimited', resumeAt: '2026-06-01T12:02:00Z' });
-      expect(screen.queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
+    it('should keep Delete branch disabled, with the reason as its description, until the rate limit resets', async () => {
+      const button = await failWith({ kind: 'rateLimited', resumeAt: '2026-06-01T12:02:00Z' });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).toHaveAccessibleDescription(/rate limit/);
 
       act(() => {
         vi.advanceTimersByTime(119_000);
       });
-      expect(screen.queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
+      expect(button).toHaveAttribute('aria-disabled', 'true');
 
       act(() => {
         vi.advanceTimersByTime(1_000);
       });
-      expect(screen.getByRole('button', { name: 'Delete branch' })).toBeInTheDocument();
+      expect(button).not.toHaveAttribute('aria-disabled', 'true');
     });
 
-    it('should offer Delete branch after being offline only once the app is back online', async () => {
+    it('should keep Delete branch disabled, with the reason as its description, until the app is back online', async () => {
       useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
-      await failWith({ kind: 'offline' });
-      expect(screen.queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
+      const button = await failWith({ kind: 'offline' });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).toHaveAccessibleDescription(/back online/);
 
       act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null } }));
 
-      expect(screen.getByRole('button', { name: 'Delete branch' })).toBeInTheDocument();
+      expect(button).not.toHaveAttribute('aria-disabled', 'true');
     });
   });
 

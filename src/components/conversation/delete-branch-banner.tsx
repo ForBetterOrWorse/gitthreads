@@ -1,4 +1,4 @@
-import { AlertIcon, GitMergeIcon } from '@primer/octicons-react';
+import { AlertIcon, GitMergeIcon, MarkGithubIcon } from '@primer/octicons-react';
 import { BranchName, Button, Tooltip } from '@primer/react';
 import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
@@ -62,7 +62,7 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
   const unavailable = unavailableReason !== null;
 
   function remove() {
-    if (unavailable || step !== null) {
+    if (unavailable || retryBlocked || step !== null) {
       return;
     }
     setFailure(null);
@@ -121,7 +121,7 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
   }
   if (shownFailure) {
     const { error, entry } = shownFailure;
-    const canDeleteAgain = entry.actions.includes('deleteAgain') && !retryBlocked;
+    const canDeleteAgain = entry.actions.includes('deleteAgain');
     return (
       <PanelPrompt
         tile={{ icon: <AlertIcon size={24} />, tone: 'critical' }}
@@ -130,8 +130,15 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
         descriptionId={reasonId}
         actions={
           <>
-            <Button onClick={() => viewPullRequest(error.pullRequestUrl)}>View pull request on GitHub</Button>
-            {canDeleteAgain && <Button onClick={remove}>Delete branch</Button>}
+            <Button leadingVisual={MarkGithubIcon} onClick={() => viewPullRequest(error.pullRequestUrl)}>
+              View pull request on GitHub
+            </Button>
+            {/* Until a retry can work, the button stays in place but disabled, and the description beside it says when it will work. */}
+            {canDeleteAgain && (
+              <Button aria-disabled={retryBlocked} aria-describedby={retryBlocked ? reasonId : undefined} onClick={remove}>
+                Delete branch
+              </Button>
+            )}
           </>
         }
         focus={{ ref: resultRef, label: entry.title }}

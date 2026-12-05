@@ -200,7 +200,7 @@ The mock server fakes the GitHub REST and GraphQL endpoints the app calls, from 
 
 The mock server has three accounts, each with its own user id, avatar, and inbox. The login matches the account name.
 
-- `mainuser` and `otheruser` each get a generated inbox, so switching between them shows different threads. Use them to check that one account's actions and data removal leave the other alone.
+- `mainuser` and `otheruser` each get a generated inbox, so switching between them shows different threads. Use them to check that one account's actions and data removal leave the other alone. `mainuser` also holds the error cases (see "Error cases").
 - `emptyuser` starts with no notifications, like an account that just signed up. Use it to see the empty states. Ticks that name no account skip it, so it stays empty until a tick names it, and a reset empties it again.
 
 The accounts share the organization and team names (`mock-org/frontend` and others), and nothing else. Mutations, ticks, and tokens act on one account.
@@ -323,6 +323,27 @@ Set one with `pnpm mock:tick scenario <name>` or `POST /__mock/scenario {"name":
 | `auth-revoked`   | `401` Bad credentials                                              | `401` Bad credentials                                          |
 | `action-failure` | Thread writes (`PATCH`, `DELETE`, `PUT subscription`) return `422` | Normal responses                                               |
 | `forbidden-repo` | Normal responses                                                   | `FORBIDDEN` error for operations on the first private repo     |
+
+### Error cases
+
+`mainuser`'s inbox also holds a public repository, `mock-org/error-cases`, for checking how the app shows each GitHub error. Each thread in it always fails one request in one way, and its title names the case, such as "PR checks: access denied". Open the thread to see the case. There is nothing to switch on, and a restart or `pnpm mock:tick reset` keeps the threads.
+
+- **One thread, not every request.** Only the thread's own request fails. The inbox sync and the activity check succeed for these threads, so the app shows no sync banner. The `server-error`, `rate-limited`, and `auth-revoked` scenarios fail every GraphQL request instead, the sync included, and win over an error case while set.
+- **Out of the way.** The threads are read and older than every generated thread, so they sit at the bottom of the inbox and add nothing to unread counts. Find them in the sidebar under `mock-org` > `error-cases`. Ticks never add a thread to this repository.
+- **Delete branch.** The Delete branch cases are merged pull requests by `mainuser` whose head branch still exists. A failure never deletes the branch, so each case can be tried again.
+- **Org restriction.** The "org hasn't approved" cases answer with GitHub's OAuth App restriction message for `mock-org`. The app shows that case only with an OAuth sign-in, and reads it as access denied with a token. To see it, choose "Sign in with GitHub" and approve with `pnpm mock:tick device-flow approve mainuser`.
+- **Not covered.** A failed refresh over a saved copy needs a thread that loaded once and then fails. Use scenarios for it: open a thread, set `server-error`, run `pnpm mock:tick mention`, and reopen the thread.
+
+The titles are "Conversation: _case_" (issues whose conversation query fails), "PR checks: _case_" (open pull requests whose conversation loads and whose checks query fails), and "Delete branch: _case_" (merged pull requests whose `deleteRef` mutation fails).
+
+| Case                | Conversation | PR checks | Delete branch | GraphQL response                                                                         |
+| ------------------- | ------------ | --------- | ------------- | ---------------------------------------------------------------------------------------- |
+| server error        | Yes          | Yes       | Yes           | `500`                                                                                    |
+| rate limit          | Yes          | Yes       | Yes           | `200` with a `RATE_LIMITED` error and no reset header, so the app waits its 60 s default |
+| access denied       | Yes          | Yes       | No            | `200` with a `FORBIDDEN` error                                                           |
+| not found           | Yes          | Yes       | No            | `200` with a `NOT_FOUND` error                                                           |
+| org hasn't approved | Yes          | Yes       | No            | `200` with a `FORBIDDEN` error that carries GitHub's OAuth App restriction message       |
+| branch protection   | No           | No        | Yes           | `200` with an untyped error and a branch protection message (the mock's own wording)     |
 
 ### Ticks
 

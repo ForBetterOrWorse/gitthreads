@@ -1,6 +1,6 @@
 import { HttpResponse } from 'msw';
 import { graphql, type GraphQLHandler, type GraphQLVariables } from 'msw/graphql';
-import type { MockConversation, MockDiscussionConversation, MockInbox, MockIssueConversation, MockPullRequestConversation, MockThread } from '../data/generate-inbox';
+import type { MockConversation, MockDiscussionConversation, MockFailureKind, MockFailureOperation, MockInbox, MockIssueConversation, MockPullRequestConversation, MockThread } from '../data/generate-inbox';
 import type { AccountName } from '../accounts';
 import type { MockState } from '../mock-state';
 import { authenticate } from './accepted-token';
@@ -31,6 +31,30 @@ interface Operation {
   repoOf(inbox: MockInbox, variables: GraphQLVariables): string | null;
   /** `changed` records a change to the inbox, which a mutation calls. */
   resolve(inbox: MockInbox, variables: GraphQLVariables, changed: () => void): Outcome;
+  /** Set on an operation that a thread's `failure` can name: which operation it is, and the thread a request is about. */
+  failable?: { operation: MockFailureOperation; threadOf(inbox: MockInbox, variables: GraphQLVariables): MockThread | null };
+}
+
+const RESTRICTION_MESSAGE = (org: string) => `Although you appear to have the correct authorization credentials, the \`${org}\` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited.`;
+
+/** The response GitHub gives for each failure kind, under the operation's `path`. */
+function failureResponse(kind: MockFailureKind, path: string[], repo: string, extra: Record<string, unknown>): Response {
+  const failed = (error: { type?: string; path: string[]; message: string }) => HttpResponse.json({ data: { ...wrap(path, null), ...extra }, errors: [error] });
+  switch (kind) {
+    case 'serverError':
+      return Response.json({ message: 'Server Error' }, { status: 500 });
+    case 'rateLimited':
+      return HttpResponse.json({ data: null, errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }] });
+    case 'forbidden':
+      return failed({ type: 'FORBIDDEN', path, message: 'Resource not accessible by personal access token' });
+    case 'notFound':
+      return failed({ type: 'NOT_FOUND', path, message: `Could not resolve to a node at ${path.join('.')}.` });
+    case 'restricted':
+      return failed({ type: 'FORBIDDEN', path, message: RESTRICTION_MESSAGE(repo.split('/')[0]) });
+    case 'branchProtected':
+      // GitHub's own wording for this refusal is not on record; the app shows whatever message it gets.
+      return failed({ path, message: 'Cannot delete this branch: it is protected by a branch protection rule.' });
+  }
 }
 
 /** The first private repository of the inbox, which the forbidden-repo scenario locks. */
@@ -46,12 +70,17 @@ function threadsOf(inbox: MockInbox, repo: string): MockThread[] {
   return inbox.threads.filter((thread) => thread.notification.repository.full_name === repo);
 }
 
+function findThread(inbox: MockInbox, variables: GraphQLVariables, kind: MockConversation['kind']): MockThread | null {
+  return (
+    threadsOf(inbox, repoName(variables)).find((thread) => {
+      const conversation = thread.conversation;
+      return conversation.kind === kind && 'number' in conversation && conversation.number === variables.number;
+    }) ?? null
+  );
+}
+
 function findConversation<K extends MockConversation['kind']>(inbox: MockInbox, variables: GraphQLVariables, kind: K): Extract<MockConversation, { kind: K }> | null {
-  const found = threadsOf(inbox, repoName(variables)).find((thread) => {
-    const conversation = thread.conversation;
-    return conversation.kind === kind && 'number' in conversation && conversation.number === variables.number;
-  });
-  return (found?.conversation as Extract<MockConversation, { kind: K }> | undefined) ?? null;
+  return (findThread(inbox, variables, kind)?.conversation as Extract<MockConversation, { kind: K }> | undefined) ?? null;
 }
 
 function notFound(path: string[], message: string): Outcome {
@@ -103,6 +132,7 @@ const repositoryOperations: Operation[] = [
     path: ['repository', 'issue'],
     repoOf: (_inbox, variables) => repoName(variables),
     resolve: (inbox, variables) => lookup(inbox, variables, 'issue', 'issue', 'an Issue', (issue) => issueShape(issue, variables.after as string | null | undefined)),
+    failable: { operation: 'conversation', threadOf: (inbox, variables) => findThread(inbox, variables, 'issue') },
   },
   {
     name: 'PullRequestConversation',
@@ -110,6 +140,7 @@ const repositoryOperations: Operation[] = [
     path: ['repository', 'pullRequest'],
     repoOf: (_inbox, variables) => repoName(variables),
     resolve: (inbox, variables) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => pullRequestShape(pullRequest, variables.after as string | null | undefined)),
+    failable: { operation: 'conversation', threadOf: (inbox, variables) => findThread(inbox, variables, 'pullRequest') },
   },
   {
     name: 'PullRequestChecks',
@@ -117,6 +148,7 @@ const repositoryOperations: Operation[] = [
     path: ['repository', 'pullRequest'],
     repoOf: (_inbox, variables) => repoName(variables),
     resolve: (inbox, variables) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => pullRequestChecksShape(pullRequest.checks)),
+    failable: { operation: 'checks', threadOf: (inbox, variables) => findThread(inbox, variables, 'pullRequest') },
   },
   {
     name: 'DiscussionConversation',
@@ -178,6 +210,7 @@ const deleteRef: Operation = {
     changed();
     return { value: { clientMutationId: null } };
   },
+  failable: { operation: 'deleteRef', threadOf: (inbox, variables) => findPullRequestByRef(inbox, variables.refId)?.thread ?? null },
 };
 
 function wrap(path: string[], value: unknown): Record<string, unknown> {
@@ -307,6 +340,11 @@ export function createGraphqlHandlers(state: MockState, { sleep = defaultSleep }
       const { inbox } = state.accounts[account];
       const repo = operation.repoOf(inbox, variables);
       const forbidden = state.scenario === 'forbidden-repo' && repo !== null && repo === findForbiddenRepo(inbox);
+      const { failable } = operation;
+      const failure = forbidden || !failable ? undefined : failable.threadOf(inbox, variables)?.failure;
+      if (failure !== undefined && failure.operation === failable?.operation && repo !== null) {
+        return failureResponse(failure.kind, operation.path, repo, extra);
+      }
       const outcome: Outcome = forbidden ? { error: { type: 'FORBIDDEN', path: operation.path, message: `Resource not accessible by personal access token for ${repo}` } } : operation.resolve(inbox, variables, () => state.touch(account));
 
       if ('error' in outcome) {

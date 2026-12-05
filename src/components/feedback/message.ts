@@ -4,7 +4,7 @@ import type { MouseEvent, ReactNode } from 'react';
 export type MessageAction = {
   label: string;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
-  /** Opens a page outside the app: draws the external-link icon. */
+  /** Opens a page on GitHub: draws the GitHub mark before the label. */
   external?: boolean;
 };
 

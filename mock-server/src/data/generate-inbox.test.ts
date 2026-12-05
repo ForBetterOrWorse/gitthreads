@@ -1,4 +1,4 @@
-import { generateInbox, subjectTypes, type GenerateInboxOptions, type MockPullRequestConversation, type MockInbox, type MockThread } from './generate-inbox';
+import { ERROR_CASES_REPO, generateInbox, subjectTypes, type GenerateInboxOptions, type MockPullRequestConversation, type MockInbox, type MockThread } from './generate-inbox';
 
 const classifyReasons = ['assign', 'review_requested', 'author', 'mention', 'team_mention', 'approval_requested', 'security_alert'];
 
@@ -27,6 +27,47 @@ describe('generateInbox', () => {
     for (const { notification } of partlyRead) {
       expect(Date.parse(notification.last_read_at as string)).toBeLessThan(Date.parse(notification.updated_at));
     }
+  });
+
+  describe('error cases', () => {
+    const THREAD_COUNT = 200;
+    const withCases = inboxFor({ seed: 1, threadCount: THREAD_COUNT, errorCases: true });
+    const errorThreads = withCases.threads.filter((thread) => thread.failure !== undefined);
+
+    it('should leave every generated thread, repository, and workflow run as the inbox without them', () => {
+      const without = inboxFor({ seed: 1, threadCount: THREAD_COUNT });
+
+      expect(withCases.threads.slice(0, THREAD_COUNT)).toEqual(without.threads);
+      expect(withCases.repos.slice(0, -1)).toEqual(without.repos);
+      expect(withCases.workflowRuns).toEqual(without.workflowRuns);
+      expect(withCases.workflowJobs).toEqual(without.workflowJobs);
+    });
+
+    it('should put every case in one public repository, read and older than every generated thread', () => {
+      const oldestGenerated = withCases.threads.slice(0, THREAD_COUNT).reduce((oldest, { notification }) => Math.min(oldest, Date.parse(notification.updated_at)), Infinity);
+
+      expect(errorThreads).toHaveLength(13);
+      for (const { notification } of errorThreads) {
+        expect(notification.repository).toMatchObject({ full_name: ERROR_CASES_REPO, private: false });
+        expect(notification.unread).toBe(false);
+        expect(Date.parse(notification.updated_at)).toBeLessThan(oldestGenerated);
+      }
+    });
+
+    it('should make each Delete branch case a merged pull request by the user with a deletable head branch', () => {
+      const deleteCases = errorThreads.filter((thread) => thread.failure?.operation === 'deleteRef');
+
+      expect(deleteCases).toHaveLength(3);
+      for (const { conversation, notification } of deleteCases) {
+        if (conversation.kind !== 'pullRequest') {
+          throw new Error(`${notification.subject.title} is not a pull request`);
+        }
+        expect(conversation.merged).toBe(true);
+        expect(conversation.author.login).toBe('mainuser');
+        expect(conversation.headRef?.target.oid).toBe(conversation.headRefOid);
+        expect(conversation.headRef?.name).not.toBe(conversation.headRepository.defaultBranchRef.name);
+      }
+    });
   });
 
   it('should use only generated avatars, never a real account photo', () => {

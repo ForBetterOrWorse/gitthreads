@@ -123,7 +123,7 @@ export function describeGithubError(error: ConversationError, subject: ErrorSubj
   }
 }
 
-/** The result box offers these: its own link to the pull request, and a second delete. After an offline or rate-limit failure the box holds the second delete back until the app is online again or the limit has reset. */
+/** The result box offers these: its own link to the pull request, and a second delete. After an offline or rate-limit failure the box keeps the second delete disabled until the app is online again or the limit has reset, and the description says when it will work. */
 export type DeleteBranchActionId = 'viewPullRequest' | 'deleteAgain';
 
 export type DeleteBranchEntry = {
@@ -155,9 +155,9 @@ function describeRequestFailure(error: ConversationError): DeleteBranchEntry | n
     case 'sessionEnded':
       return null;
     case 'offline':
-      return { title: DELETE_BRANCH_TITLE, description: "Couldn't reach GitHub. Delete the branch again when you're back online.", actions: ['viewPullRequest', 'deleteAgain'] };
+      return { title: DELETE_BRANCH_TITLE, description: "Couldn't reach GitHub. You can delete the branch once you're back online.", actions: ['viewPullRequest', 'deleteAgain'] };
     case 'rateLimited':
-      return { title: DELETE_BRANCH_TITLE, description: rateLimitReason(error.resumeAt, null), actions: ['viewPullRequest', 'deleteAgain'] };
+      return { title: DELETE_BRANCH_TITLE, description: `GitHub's rate limit was reached. You can delete the branch after ${formatTime(error.resumeAt)}.`, actions: ['viewPullRequest', 'deleteAgain'] };
     case 'other':
       return { title: DELETE_BRANCH_TITLE, description: sentence(error.message), actions: ['viewPullRequest', 'deleteAgain'] };
     case 'notFound':

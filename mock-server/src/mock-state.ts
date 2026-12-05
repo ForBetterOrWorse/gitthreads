@@ -51,7 +51,7 @@ export interface AccountData {
   lastModified: Date;
 }
 
-export interface MockStateOptions extends Omit<GenerateInboxOptions, 'login' | 'userId'> {
+export interface MockStateOptions extends Omit<GenerateInboxOptions, 'login' | 'userId' | 'errorCases'> {
   pollInterval?: number;
   now?: () => Date;
 }
@@ -87,9 +87,9 @@ export function createMockState({ pollInterval = 60, now = () => new Date(), ...
   const buildAccounts = () =>
     Object.fromEntries(
       accountNames.map((name) => {
-        const { login, userId, seedOffset, startsEmpty } = accountProfiles[name];
+        const { login, userId, seedOffset, startsEmpty, errorCases } = accountProfiles[name];
         const threadCount = startsEmpty ? 0 : inboxOptions.threadCount;
-        const inbox = generateInbox({ ...inboxOptions, seed: (inboxOptions.seed ?? 1) + seedOffset, threadCount, login, userId });
+        const inbox = generateInbox({ ...inboxOptions, seed: (inboxOptions.seed ?? 1) + seedOffset, threadCount, login, userId, errorCases });
         return [name, { inbox, version: 0, lastModified: now() }];
       })
     ) as Record<AccountName, AccountData>;

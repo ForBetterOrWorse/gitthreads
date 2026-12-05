@@ -1,5 +1,5 @@
 import { http, HttpResponse, type RequestHandler } from 'msw';
-import type { MockAuthor, MockComment, MockInbox, MockNotification, MockThread } from './data/generate-inbox';
+import { ERROR_CASES_REPO, type MockAuthor, type MockComment, type MockInbox, type MockNotification, type MockThread } from './data/generate-inbox';
 import { mockAvatarUrl } from './data/avatar';
 import { paragraphHtml } from './data/markdown';
 import { issuePost, pullRequestPost } from './data/posts';
@@ -67,8 +67,9 @@ function nextNumber(data: AccountData, repo: Repository): number {
   return highest + 1;
 }
 
+/** A repository for a new thread. The error-cases repository holds only its failing threads, so a tick never lands there. */
 function pickRepository(data: AccountData): Repository {
-  const { repos } = data.inbox;
+  const repos = data.inbox.repos.filter((repo) => repo.full_name !== ERROR_CASES_REPO);
   const open = repos.filter((repo) => !repo.private);
   const pool = open.length > 0 ? open : repos;
   return pool[data.version % pool.length];

@@ -32,7 +32,7 @@ The facts that shape the decision:
 
 Two refinements came out of building it:
 
-- **Delete branch is offered again after offline or a rate limit, once a retry can help.** The catalog lists Delete branch for `offline`, `rateLimited`, and `other`. The box holds the button back while the app is still offline and until GitHub's reset time. Delete branch has no automatic retry, so without the button the message would tell the user to delete again with nothing to press.
+- **After offline or a rate limit, Delete branch stays in the box, disabled until a retry can work.** The catalog lists Delete branch for `offline`, `rateLimited`, and `other`. While the app is still offline or before GitHub's reset time, the button is `aria-disabled` and described by the box's message, which says when it will work. Delete branch has no automatic retry, so the user comes back to press it, and a button that appears later without notice would go unnoticed. The reason sits in the message, never only in a tooltip, so a screen reader user hears it too. A refusal that no wait fixes (a rule, branch protection) shows no Delete branch.
 - **A reader's Try again does not count toward the automatic retries.** Only the retries the hook schedules at a rate limit's reset use up the three, and a reader's retry does not stop the later ones.
 
 ## Alternatives considered

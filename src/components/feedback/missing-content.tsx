@@ -1,4 +1,4 @@
-import { LinkExternalIcon } from '@primer/octicons-react';
+import { MarkGithubIcon } from '@primer/octicons-react';
 import { Button } from '@primer/react';
 import { Blankslate } from '@primer/react/experimental';
 import { useId, type Ref } from 'react';
@@ -45,13 +45,13 @@ export function MissingContent({ title, description, icon: Icon, primaryAction, 
         {description && <Blankslate.Description id={descriptionId}>{description}</Blankslate.Description>}
         {primaryAction && (
           // PrimaryAction passes its props to Primer's Button, but its types leave out the visuals.
-          <Blankslate.PrimaryAction {...(primaryAction.external ? ({ trailingVisual: LinkExternalIcon } as object) : {})} onClick={primaryAction.onClick}>
+          <Blankslate.PrimaryAction {...(primaryAction.external ? ({ leadingVisual: MarkGithubIcon } as object) : {})} onClick={primaryAction.onClick}>
             {primaryAction.label}
           </Blankslate.PrimaryAction>
         )}
         {/* SecondaryAction takes only an href, and an external page must open through the app's own link command. */}
         {secondaryAction && (
-          <Button variant="invisible" trailingVisual={secondaryAction.external ? LinkExternalIcon : undefined} onClick={secondaryAction.onClick}>
+          <Button variant="invisible" leadingVisual={secondaryAction.external ? MarkGithubIcon : undefined} onClick={secondaryAction.onClick}>
             {secondaryAction.label}
           </Button>
         )}

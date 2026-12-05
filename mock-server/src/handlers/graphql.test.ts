@@ -1,5 +1,5 @@
 import { getResponse } from 'msw';
-import type { MockConversation, MockConversationOnlyItem, MockInbox, MockThread } from '../data/generate-inbox';
+import { generateInbox, type MockConversation, type MockConversationOnlyItem, type MockInbox, type MockThread } from '../data/generate-inbox';
 import { createMockState, type MockState, type Scenario } from '../mock-state';
 import { createGraphqlHandlers, findForbiddenRepo, SLOW_DELAY_MS } from './graphql';
 import { PAGE_SIZE } from './graphql-shapes';
@@ -746,7 +746,7 @@ describe('conversation events', () => {
 
   it('should serve every conversation-only item type to the conversation queries and keep each out of the activity window', async () => {
     const state = createState();
-    const threads = state.accounts.mainuser.inbox.threads;
+    const threads = state.accounts.mainuser.inbox.threads.filter((t) => t.failure === undefined);
     const pullRequests = threads.filter((t) => t.conversation.kind === 'pullRequest');
     const issues = threads.filter((t) => t.conversation.kind === 'issue');
     const conversation = (await Promise.all([...pullRequests.map((thread) => conversationNodes(state, 'PullRequestConversation', thread)), ...issues.map((thread) => conversationNodes(state, 'IssueConversation', thread))])).flat();
@@ -1017,7 +1017,113 @@ describe('auth and scenarios', () => {
   });
 });
 
+describe('error-case threads', () => {
+  type Kind = 'serverError' | 'rateLimited' | 'forbidden' | 'notFound' | 'restricted' | 'branchProtected';
+  type FailingOperation = 'IssueConversation' | 'PullRequestChecks' | 'DeleteRef';
+
+  const cases: [title: string, operation: FailingOperation, kind: Kind][] = [
+    ['Conversation: server error', 'IssueConversation', 'serverError'],
+    ['Conversation: rate limit', 'IssueConversation', 'rateLimited'],
+    ['Conversation: access denied', 'IssueConversation', 'forbidden'],
+    ['Conversation: not found', 'IssueConversation', 'notFound'],
+    ["Conversation: org hasn't approved", 'IssueConversation', 'restricted'],
+    ['PR checks: server error', 'PullRequestChecks', 'serverError'],
+    ['PR checks: rate limit', 'PullRequestChecks', 'rateLimited'],
+    ['PR checks: access denied', 'PullRequestChecks', 'forbidden'],
+    ['PR checks: not found', 'PullRequestChecks', 'notFound'],
+    ["PR checks: org hasn't approved", 'PullRequestChecks', 'restricted'],
+    ['Delete branch: server error', 'DeleteRef', 'serverError'],
+    ['Delete branch: rate limit', 'DeleteRef', 'rateLimited'],
+    ['Delete branch: branch protection', 'DeleteRef', 'branchProtected'],
+  ];
+
+  const paths: Record<FailingOperation, string[]> = { IssueConversation: ['repository', 'issue'], PullRequestChecks: ['repository', 'pullRequest'], DeleteRef: ['deleteRef'] };
+
+  function errorCase(state: MockState, title: string) {
+    const thread = state.accounts.mainuser.inbox.threads.find((candidate) => candidate.notification.subject.title === title);
+    if (!thread || (thread.conversation.kind !== 'issue' && thread.conversation.kind !== 'pullRequest')) {
+      throw new Error(`No error-case issue or pull request titled ${title}`);
+    }
+    return { thread, conversation: thread.conversation, ...split(thread.notification.repository.full_name) };
+  }
+
+  /** The response the app maps to each failure kind: GitHub's shape for that failure, with the failed field null. */
+  function plannedResponse(kind: Kind, path: string[]): { status: number; body: unknown } {
+    const nullAt = path.reduceRight<unknown>((inner, key) => ({ [key]: inner }), null) as Record<string, unknown>;
+    const failed = (error: Record<string, unknown>) => ({ status: 200, body: { data: expect.objectContaining(nullAt), errors: [{ path, ...error }] } });
+    switch (kind) {
+      case 'serverError':
+        return { status: 500, body: { message: 'Server Error' } };
+      case 'rateLimited':
+        return { status: 200, body: { data: null, errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }] } };
+      case 'forbidden':
+        return failed({ type: 'FORBIDDEN', message: 'Resource not accessible by personal access token' });
+      case 'notFound':
+        return failed({ type: 'NOT_FOUND', message: expect.any(String) });
+      case 'restricted':
+        return failed({ type: 'FORBIDDEN', message: expect.stringContaining('the `mock-org` organization has enabled OAuth App access restrictions') });
+      case 'branchProtected':
+        return failed({ message: 'Cannot delete this branch: it is protected by a branch protection rule.' });
+    }
+  }
+
+  function variablesFor(operation: FailingOperation, { conversation, owner, name }: ReturnType<typeof errorCase>) {
+    return operation === 'DeleteRef' ? { refId: conversation.kind === 'pullRequest' ? conversation.headRef?.id : null } : { owner, name, number: conversation.number };
+  }
+
+  it.each(cases)('should fail %s with its planned response', async (title, operation, kind) => {
+    const state = createState();
+
+    const response = await run(state, operation, variablesFor(operation, errorCase(state, title)));
+
+    expect(response).toEqual(plannedResponse(kind, paths[operation]));
+  });
+
+  it.each(cases)('should answer the activity check of %s', async (title) => {
+    const state = createState();
+    const { conversation, owner, name } = errorCase(state, title);
+
+    const { body } = await runBatch(state, [{ owner, name, number: conversation.number, field: 'issueOrPullRequest' }]);
+
+    expect(body.errors).toBeUndefined();
+    expect(body.data?.t0.issueOrPullRequest).not.toBeNull();
+  });
+
+  const otherQueries: Record<Exclude<FailingOperation, 'IssueConversation'>, string> = { PullRequestChecks: 'PullRequestConversation', DeleteRef: 'PullRequestChecks' };
+  const pullRequestCases = cases.flatMap(([title, operation]) => (operation === 'IssueConversation' ? [] : [[title, otherQueries[operation]] as const]));
+
+  it.each(pullRequestCases)('should answer the other pull request query of %s (%s)', async (title, query) => {
+    const state = createState();
+    const { conversation, owner, name } = errorCase(state, title);
+
+    const { body } = await run(state, query, { owner, name, number: conversation.number });
+
+    expect(body.errors).toBeUndefined();
+    expect(body.data?.repository.pullRequest).not.toBeNull();
+  });
+
+  it('should keep the head branch of a Delete branch case after its failure, so it can be retried', async () => {
+    const state = createState();
+    const { conversation } = errorCase(state, 'Delete branch: branch protection');
+    const refId = conversation.kind === 'pullRequest' ? conversation.headRef?.id : null;
+    const version = state.accounts.mainuser.version;
+
+    await run(state, 'DeleteRef', { refId });
+    const retry = await run(state, 'DeleteRef', { refId });
+
+    expect(retry.body.errors?.[0].message).toBe('Cannot delete this branch: it is protected by a branch protection rule.');
+    expect(conversation.kind === 'pullRequest' && conversation.headRef?.id).toBe(refId);
+    expect(state.accounts.mainuser.version).toBe(version);
+  });
+});
+
 describe('forbidden-repo scenario', () => {
+  it('should lock the same repository whether or not the inbox holds the error cases', () => {
+    const options = { seed: 1, threadCount: 200, login: 'mainuser', userId: 1001 };
+
+    expect(findForbiddenRepo(generateInbox({ ...options, errorCases: true }))).toBe(findForbiddenRepo(generateInbox(options)));
+  });
+
   it('should answer FORBIDDEN for that repository', async () => {
     const state = createState();
     state.scenario = 'forbidden-repo';
