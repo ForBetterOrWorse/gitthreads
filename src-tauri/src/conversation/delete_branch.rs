@@ -268,9 +268,9 @@ mod tests {
                 denied("One; Two"),
             ),
             (
-                "graphql without messages",
+                "graphql without messages is a server error",
                 RequestError::GraphQl(vec![]),
-                other(),
+                request(ConversationError::ServerError),
             ),
             (
                 "rate limited",
@@ -285,9 +285,17 @@ mod tests {
                 request(ConversationError::SessionEnded),
             ),
             (
-                "http",
+                "http 5xx is a server error",
                 RequestError::Http {
                     status: 500,
+                    message: "secret".to_owned(),
+                },
+                request(ConversationError::ServerError),
+            ),
+            (
+                "other http",
+                RequestError::Http {
+                    status: 422,
                     message: "secret".to_owned(),
                 },
                 other(),
@@ -630,7 +638,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/graphql"))
             .and(body_partial_json(json!({"operationName": "DeleteRef"})))
-            .respond_with(ResponseTemplate::new(500).set_body_string("secret internal trace"))
+            .respond_with(ResponseTemplate::new(422).set_body_string("secret internal trace"))
             .mount(&server)
             .await;
         let (_dir, db) = db_with_thread("PullRequest", Some(7));

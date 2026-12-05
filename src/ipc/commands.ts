@@ -114,7 +114,19 @@ export function isDeviceSignInFailure(value: unknown): value is DeviceSignInFail
   return typeof value === 'object' && value !== null && 'kind' in value && typeof value.kind === 'string' && DEVICE_SIGN_IN_FAILURE_KINDS.has(value.kind);
 }
 
-const CONVERSATION_ERROR_KINDS: ReadonlySet<string> = new Set(['offline', 'notFound', 'forbidden', 'rateLimited', 'restricted', 'gone', 'sessionEnded', 'other']);
+// A record keyed by the generated union, so a kind added in Rust fails to compile here until it is listed.
+const CONVERSATION_ERROR_KIND_TABLE: Record<ConversationError['kind'], true> = {
+  offline: true,
+  notFound: true,
+  forbidden: true,
+  rateLimited: true,
+  restricted: true,
+  gone: true,
+  sessionEnded: true,
+  serverError: true,
+  other: true,
+};
+const CONVERSATION_ERROR_KINDS: ReadonlySet<string> = new Set(Object.keys(CONVERSATION_ERROR_KIND_TABLE));
 
 /** `fetchConversation` rejects with a `ConversationError`. Use this guard in a `catch`. */
 export function isConversationError(value: unknown): value is ConversationError {

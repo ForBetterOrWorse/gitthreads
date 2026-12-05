@@ -18,7 +18,7 @@ type MissingContentProps = MissingContentMessage & {
 };
 
 /** Shown in place of content that is not there: an error, a state with nothing to show, or details that are not available. */
-export function MissingContent({ title, description, icon: Icon, primaryAction, secondaryAction, placement, headingLevel = 'h2', ref }: MissingContentProps) {
+export function MissingContent({ title, description, icon: Icon, action, placement, headingLevel = 'h2', ref }: MissingContentProps) {
   const headingId = useId();
   const descriptionId = useId();
   // A caller can move focus here, so the root carries the title as its name and the description, which a screen reader reads on focus.
@@ -43,16 +43,10 @@ export function MissingContent({ title, description, icon: Icon, primaryAction, 
           </Blankslate.Heading>
         )}
         {description && <Blankslate.Description id={descriptionId}>{description}</Blankslate.Description>}
-        {primaryAction && (
-          // PrimaryAction passes its props to Primer's Button, but its types leave out the visuals.
-          <Blankslate.PrimaryAction {...(primaryAction.external ? ({ leadingVisual: MarkGithubIcon } as object) : {})} onClick={primaryAction.onClick}>
-            {primaryAction.label}
-          </Blankslate.PrimaryAction>
-        )}
-        {/* SecondaryAction takes only an href, and an external page must open through the app's own link command. */}
-        {secondaryAction && (
-          <Button variant="invisible" leadingVisual={secondaryAction.external ? MarkGithubIcon : undefined} onClick={secondaryAction.onClick}>
-            {secondaryAction.label}
+        {/* Blankslate.PrimaryAction is always a primary button, and a way out of missing content is never the action a view exists for. */}
+        {action && (
+          <Button size="small" leadingVisual={action.external ? MarkGithubIcon : undefined} onClick={action.onClick} className={styles.action}>
+            {action.label}
           </Button>
         )}
       </Blankslate>

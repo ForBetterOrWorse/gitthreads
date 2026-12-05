@@ -130,6 +130,9 @@ pub fn map_error(error: RequestError) -> ConversationError {
             resume_at: resume_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         },
         RequestError::Unauthorized => ConversationError::SessionEnded,
+        error @ (RequestError::Http { .. } | RequestError::GraphQl(_)) if error.is_transient() => {
+            ConversationError::ServerError
+        }
         RequestError::Http { .. } | RequestError::GraphQl(_) => other(REASON_GENERIC),
     }
 }
@@ -1190,9 +1193,7 @@ mod tests {
 
         assert_eq!(
             run(&server, &db).await.unwrap_err(),
-            ConversationError::Other {
-                message: REASON_GENERIC.to_owned()
-            }
+            ConversationError::ServerError
         );
         assert_eq!(request_count(&server).await, 2);
     }
@@ -1296,9 +1297,7 @@ mod tests {
             ),
             (
                 json!({"data": null, "errors": [{"message": "secret internal detail"}]}),
-                ConversationError::Other {
-                    message: REASON_GENERIC.to_owned(),
-                },
+                ConversationError::ServerError,
             ),
         ];
         for (body, expected) in cases {
@@ -2064,8 +2063,9 @@ mod tests {
     async fn should_map_release_rest_errors() {
         for (status, expected) in [
             (404, ConversationError::NotFound),
+            (500, ConversationError::ServerError),
             (
-                500,
+                422,
                 ConversationError::Other {
                     message: REASON_GENERIC.to_owned(),
                 },
@@ -2123,6 +2123,17 @@ mod tests {
         assert_eq!(
             map_error(RequestError::Http {
                 status: 500,
+                message: "body with details".to_owned()
+            }),
+            ConversationError::ServerError
+        );
+        assert_eq!(
+            map_error(RequestError::GraphQl(vec!["secret detail".to_owned()])),
+            ConversationError::ServerError
+        );
+        assert_eq!(
+            map_error(RequestError::Http {
+                status: 422,
                 message: "body with details".to_owned()
             }),
             ConversationError::Other {

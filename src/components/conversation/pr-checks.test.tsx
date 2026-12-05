@@ -7,6 +7,7 @@ import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
+import { MAX_AUTO_RETRIES } from '../../hooks/use-github-fetch';
 import { setAnnouncer } from '../live-region/announce';
 import { PrChecks } from './pr-checks';
 
@@ -135,7 +136,7 @@ describe('PrChecks', () => {
       const section = await screen.findByRole('region', { name: 'PR checks' });
       expect(await within(section).findByText(title)).toBeVisible();
       expect(within(section).queryAllByRole('button', { name: 'Try again' }).length > 0).toBe(action === 'Try again');
-      expect(within(section).queryAllByRole('button', { name: 'Open on GitHub' }).length > 0).toBe(action === 'Try again');
+      expect(within(section).queryAllByRole('button', { name: 'Open on GitHub' }).length > 0).toBe(action === 'Open on GitHub');
     });
 
     it('should not offer Try again when rate limited', async () => {
@@ -184,19 +185,31 @@ describe('PrChecks', () => {
       expect(onPullRequestError).toHaveBeenLastCalledWith(null);
     });
 
-    it('should open the checks page on GitHub', async () => {
-      const openLink = vi.fn();
-      installTauriMocks({
-        open_link: openLink,
-        fetch_pr_checks: () => {
-          throw { kind: 'other', message: 'boom' };
-        },
-      });
-      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+    it('should open the checks page on GitHub once the automatic retries after a server error run out', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const openLink = vi.fn();
+        installTauriMocks({
+          open_link: openLink,
+          fetch_pr_checks: () => {
+            throw { kind: 'serverError' };
+          },
+        });
+        render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} />);
+        const section = await screen.findByRole('region', { name: 'PR checks' });
+        expect(await within(section).findByText(TITLE)).toBeVisible();
+        expect(within(section).queryByRole('button')).not.toBeInTheDocument();
 
-      await userEvent.click((await screen.findAllByRole('button', { name: 'Open on GitHub' }))[0]);
+        // Each retry is scheduled only after the one before it fails, so time moves on once per retry.
+        for (let retry = 0; retry < MAX_AUTO_RETRIES; retry += 1) {
+          await act(() => vi.advanceTimersByTimeAsync(2 * 60_000));
+        }
+        await userEvent.click(await within(section).findByRole('button', { name: 'Open on GitHub' }));
 
-      expect(openLink).toHaveBeenCalledWith({ url: CHECKS_URL });
+        expect(openLink).toHaveBeenCalledWith({ url: CHECKS_URL });
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('should keep focus in the section on Try again, and move it to the message when the retry fails', async () => {

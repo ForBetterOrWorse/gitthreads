@@ -8,10 +8,12 @@ import { useSyncStore } from '../store/sync-store';
 /** `gone` never reaches the UI as an error, because the hook reloads the inbox instead. `sessionEnded` never does either, because the app shows the sign-in screen. */
 export type FetchError = Exclude<ConversationError, { kind: 'gone' | 'sessionEnded' }>;
 
-/** Automatic retries after a rate limit, per key. After the last one, the reader retries. */
+/** Automatic retries per key, after a rate limit or a server error. After the last one, the message offers Open on GitHub. */
 export const MAX_AUTO_RETRIES = 3;
-/** Each automatic retry waits for GitHub's time and at least this long, doubled per retry (1, 2, then 4 minutes), so a missing or early time from GitHub never causes fast repeats. */
-export const AUTO_RETRY_FLOOR_MS = 60_000;
+/** A retry after a rate limit waits for GitHub's time and at least this long, doubled per retry (1, 2, then 4 minutes), so a missing or early time from GitHub never causes fast repeats. */
+export const RATE_LIMIT_RETRY_FLOOR_MS = 60_000;
+/** A retry after a server error waits this long, doubled per retry (15, 30, then 60 seconds): long enough for a short GitHub outage to pass, short enough that the reader is still looking. */
+export const SERVER_ERROR_RETRY_FLOOR_MS = 15_000;
 
 type Settled<T> = { key: string; data: T | null; error: FetchError | null; autoRetryAt: string | null; byReader: boolean };
 
@@ -21,7 +23,7 @@ export type UseGithubFetchResult<T> = {
   error: FetchError | null;
   /** True until the first result or failure for the current key. */
   loading: boolean;
-  /** When a rate-limited fetch will run again on its own, as an ISO time. `null` once the reader has to retry. */
+  /** When a fetch that hit a rate limit or a server error will run again on its own, as an ISO time. `null` when it will not. */
   autoRetryAt: string | null;
   /** A reader's Try again. It fetches now and clears the error while it runs. */
   retry: () => void;
@@ -33,7 +35,7 @@ export type UseGithubFetchResult<T> = {
  * Fetches `fetcher(key)` and applies the rules every GitHub read shares. A result for a key that is no longer
  * requested is dropped. `gone` reloads the inbox and `sessionEnded` waits for the sign-in screen, and neither is
  * an error. After `offline` it fetches again when the app is back online, and after `restricted` when the
- * sign-in method changes. After a rate limit it fetches again on its own up to `MAX_AUTO_RETRIES` times per key.
+ * sign-in method changes. After a rate limit or a server error it fetches again on its own up to `MAX_AUTO_RETRIES` times per key.
  * A change of `revision` fetches again. A rejection that is not a `ConversationError` is a bug and is rethrown.
  */
 export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => Promise<T>, options: { revision?: unknown } = {}): UseGithubFetchResult<T> {
@@ -61,12 +63,15 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
     const reader = readerAttempt.current;
     const byReader = reader !== null && reader.key === id && reader.revision === revision && reader.attempt === attempt;
 
-    function nextAutoRetryAt(resumeAt: string): string | null {
-      if (autoRetries.current.count >= MAX_AUTO_RETRIES) {
+    function nextAutoRetryAt(reason: FetchError): string | null {
+      if ((reason.kind !== 'rateLimited' && reason.kind !== 'serverError') || autoRetries.current.count >= MAX_AUTO_RETRIES) {
         return null;
       }
-      const floor = Date.now() + AUTO_RETRY_FLOOR_MS * 2 ** autoRetries.current.count;
-      return new Date(Math.max(Date.parse(resumeAt), floor)).toISOString();
+      const backoff = 2 ** autoRetries.current.count;
+      if (reason.kind === 'serverError') {
+        return new Date(Date.now() + SERVER_ERROR_RETRY_FLOOR_MS * backoff).toISOString();
+      }
+      return new Date(Math.max(Date.parse(reason.resumeAt), Date.now() + RATE_LIMIT_RETRY_FLOOR_MS * backoff)).toISOString();
     }
 
     fetcherRef.current(id).then(
@@ -94,7 +99,7 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
           // The session is already `tokenInvalid` or signed out, so the sign-in screen replaces the app.
           return;
         }
-        const autoRetryAt = reason.kind === 'rateLimited' ? nextAutoRetryAt(reason.resumeAt) : null;
+        const autoRetryAt = nextAutoRetryAt(reason);
         setSettled((previous) => ({ data: previous?.key === id ? previous.data : null, key: id, error: reason, autoRetryAt, byReader }));
       }
     );

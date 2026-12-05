@@ -23,17 +23,10 @@ export function MessageBanner({ message, ref }: MessageBannerProps) {
           title={message.title}
           variant={message.variant}
           primaryAction={
-            message.primaryAction && (
-              <Banner.PrimaryAction onClick={message.primaryAction.onClick} leadingVisual={message.primaryAction.external ? MarkGithubIcon : undefined}>
-                {message.primaryAction.label}
+            message.action && (
+              <Banner.PrimaryAction onClick={message.action.onClick} leadingVisual={message.action.external ? MarkGithubIcon : undefined}>
+                {message.action.label}
               </Banner.PrimaryAction>
-            )
-          }
-          secondaryAction={
-            message.secondaryAction && (
-              <Banner.SecondaryAction onClick={message.secondaryAction.onClick} leadingVisual={message.secondaryAction.external ? MarkGithubIcon : undefined}>
-                {message.secondaryAction.label}
-              </Banner.SecondaryAction>
             )
           }
         >

@@ -1491,6 +1491,10 @@ pub enum ConversationError {
     /// UI shows no error.
     #[error("the session ended")]
     SessionEnded,
+    /// GitHub failed on its side: a `5xx`, or an untyped GraphQL error such as a query that timed
+    /// out. It often passes on its own, so the webview fetches again by itself a few times.
+    #[error("GitHub had a server error")]
+    ServerError,
     #[error("{message}")]
     Other { message: String },
 }

@@ -14,6 +14,6 @@ export type Message = {
   /** Banner variant. `MissingContent` ignores it and always draws the muted icon (Primer). */
   variant: 'critical' | 'warning' | 'info';
   icon: Icon; // AlertIcon for errors
-  primaryAction?: MessageAction;
-  secondaryAction?: MessageAction;
+  /** The one step that can help. A message offers one at most, so the reader never has to choose between ways out. */
+  action?: MessageAction;
 };

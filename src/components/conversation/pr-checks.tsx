@@ -218,9 +218,7 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
 
   let content;
   if (entry !== null) {
-    const { actions, ...rest } = entry;
-    const [primaryAction, secondaryAction] = actions.map(toAction);
-    content = <MissingContent ref={missingRef} placement="section" headingLevel="h3" title={rest.title} description={rest.description} icon={rest.icon} primaryAction={primaryAction} secondaryAction={secondaryAction} />;
+    content = <MissingContent ref={missingRef} placement="section" headingLevel="h3" title={entry.title} description={entry.description} icon={entry.icon} action={entry.action === null ? undefined : toAction(entry.action)} />;
   } else if (loading || data === null) {
     content = (
       <div role="status">

@@ -136,9 +136,8 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const openThreadId = thread.id;
 
   function messageFor(shown: ErrorEntry): Message {
-    const { actions, ...rest } = shown;
-    const [primaryAction, secondaryAction] = actions.map(toAction);
-    return { ...rest, primaryAction, secondaryAction };
+    const { action, ...rest } = shown;
+    return { ...rest, action: action === null ? undefined : toAction(action) };
   }
 
   function toAction(id: ActionId): MessageAction {
@@ -163,9 +162,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
 
   let body;
   if (conversation?.kind === 'none') {
-    body = (
-      <MissingContent placement="pane" headingLevel="h3" title="Details for this notification aren't available" primaryAction={{ label: 'Open on GitHub', external: true, onClick: () => openItemOnGithub(itemKey(thread.id, attention?.category)) }} />
-    );
+    body = <MissingContent placement="pane" headingLevel="h3" title="Details for this notification aren't available" action={{ label: 'Open on GitHub', external: true, onClick: () => openItemOnGithub(itemKey(thread.id, attention?.category)) }} />;
   } else if (conversation?.kind === 'ciRun') {
     if (conversation.ciRun === null) {
       throw new Error('A ciRun conversation has no ciRun.');
@@ -185,8 +182,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
         </>
       );
   } else if (missing) {
-    const { primaryAction, secondaryAction } = messageFor(missing);
-    body = <MissingContent ref={missingRef} placement="pane" headingLevel="h3" title={missing.title} description={missing.description} icon={missing.icon} primaryAction={primaryAction} secondaryAction={secondaryAction} />;
+    body = <MissingContent ref={missingRef} placement="pane" headingLevel="h3" title={missing.title} description={missing.description} icon={missing.icon} action={messageFor(missing).action} />;
   } else if (loading) {
     body = (
       <div role="status">

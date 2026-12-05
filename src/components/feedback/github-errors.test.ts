@@ -13,38 +13,44 @@ const NOT_FOUND: ConversationError = { kind: 'notFound' };
 const FORBIDDEN: ConversationError = { kind: 'forbidden' };
 const RATE_LIMITED: ConversationError = { kind: 'rateLimited', resumeAt: RESUME_AT };
 const RESTRICTED: ConversationError = { kind: 'restricted', org: 'acme' };
+const SERVER_ERROR: ConversationError = { kind: 'serverError' };
 const OTHER: ConversationError = { kind: 'other', message: 'GitHub returned an error.' };
 
-function actions(error: ConversationError, context: Partial<ErrorContext> = {}): ActionId[] | null {
-  return describeGithubError(error, SUBJECT, { ...CONTEXT, ...context })?.actions ?? null;
+/** `undefined` when the catalog shows no message at all, and `null` when the message has no action. */
+function action(error: ConversationError, context: Partial<ErrorContext> = {}): ActionId | null | undefined {
+  return describeGithubError(error, SUBJECT, { ...CONTEXT, ...context })?.action;
 }
 
 describe('describeGithubError', () => {
-  it.each<[string, ConversationError, Partial<ErrorContext>, ActionId[] | null]>([
-    ['offline, no content', OFFLINE, {}, []],
-    ['offline, saved copy', OFFLINE, { savedCopy: true }, null],
-    ['rateLimited, retry scheduled', RATE_LIMITED, { autoRetryAt: RETRY_AT }, []],
-    ['rateLimited, retries used up', RATE_LIMITED, {}, ['openOnGithub']],
-    ['rateLimited, saved copy, retries used up', RATE_LIMITED, { savedCopy: true }, ['openOnGithub']],
-    ['other', OTHER, {}, ['retry', 'openOnGithub']],
-    ['other, saved copy', OTHER, { savedCopy: true }, ['retry', 'openOnGithub']],
-    ['forbidden', FORBIDDEN, {}, ['openOnGithub']],
-    ['forbidden, saved copy', FORBIDDEN, { savedCopy: true }, ['openOnGithub']],
-    ['notFound', NOT_FOUND, {}, ['openOnGithub']],
-    ['notFound, saved copy', NOT_FOUND, { savedCopy: true }, ['openOnGithub']],
-    ['restricted, token panel available', RESTRICTED, {}, ['useToken']],
-    ['restricted, no token panel', RESTRICTED, { canUseToken: false }, ['openOnGithub']],
-    ['gone', { kind: 'gone' }, {}, null],
-    ['gone, saved copy', { kind: 'gone' }, { savedCopy: true }, null],
-    ['sessionEnded', { kind: 'sessionEnded' }, {}, null],
-    ['sessionEnded, saved copy', { kind: 'sessionEnded' }, { savedCopy: true }, null],
-  ])('should give the actions for %s', (_name, error, context, expected) => {
-    expect(actions(error, context)).toEqual(expected);
+  it.each<[string, ConversationError, Partial<ErrorContext>, ActionId | null | undefined]>([
+    ['offline, no content', OFFLINE, {}, null],
+    ['offline, saved copy', OFFLINE, { savedCopy: true }, undefined],
+    ['rateLimited, retry scheduled', RATE_LIMITED, { autoRetryAt: RETRY_AT }, null],
+    ['rateLimited, retries used up', RATE_LIMITED, {}, 'openOnGithub'],
+    ['rateLimited, saved copy, retries used up', RATE_LIMITED, { savedCopy: true }, 'openOnGithub'],
+    ['serverError, retry scheduled', SERVER_ERROR, { autoRetryAt: RETRY_AT }, null],
+    ['serverError, saved copy, retry scheduled', SERVER_ERROR, { savedCopy: true, autoRetryAt: RETRY_AT }, null],
+    ['serverError, retries used up', SERVER_ERROR, {}, 'openOnGithub'],
+    ['serverError, saved copy, retries used up', SERVER_ERROR, { savedCopy: true }, 'openOnGithub'],
+    ['other', OTHER, {}, 'retry'],
+    ['other, saved copy', OTHER, { savedCopy: true }, 'retry'],
+    ['forbidden', FORBIDDEN, {}, 'openOnGithub'],
+    ['forbidden, saved copy', FORBIDDEN, { savedCopy: true }, 'openOnGithub'],
+    ['notFound', NOT_FOUND, {}, 'openOnGithub'],
+    ['notFound, saved copy', NOT_FOUND, { savedCopy: true }, 'openOnGithub'],
+    ['restricted, token panel available', RESTRICTED, {}, 'useToken'],
+    ['restricted, no token panel', RESTRICTED, { canUseToken: false }, 'openOnGithub'],
+    ['gone', { kind: 'gone' }, {}, undefined],
+    ['gone, saved copy', { kind: 'gone' }, { savedCopy: true }, undefined],
+    ['sessionEnded', { kind: 'sessionEnded' }, {}, undefined],
+    ['sessionEnded, saved copy', { kind: 'sessionEnded' }, { savedCopy: true }, undefined],
+  ])('should give the action for %s', (_name, error, context, expected) => {
+    expect(action(error, context)).toBe(expected);
   });
 
-  it('should never offer Try again while rate limited', () => {
+  it.each([RATE_LIMITED, SERVER_ERROR])('should never offer Try again for $kind, which the app retries by itself', (error) => {
     for (const autoRetryAt of [null, RETRY_AT]) {
-      expect(actions(RATE_LIMITED, { autoRetryAt })).not.toContain('retry');
+      expect(action(error, { autoRetryAt })).not.toBe('retry');
     }
   });
 
@@ -64,6 +70,7 @@ describe('describeDeleteBranchFailure', () => {
     ['githubDenied', { kind: 'githubDenied', message: 'Cannot delete a protected branch.' }, ['viewPullRequest']],
     ['offline', request(OFFLINE), ['viewPullRequest', 'deleteAgain']],
     ['rateLimited', request(RATE_LIMITED), ['viewPullRequest', 'deleteAgain']],
+    ['serverError', request(SERVER_ERROR), ['viewPullRequest', 'deleteAgain']],
     ['other', request(OTHER), ['viewPullRequest', 'deleteAgain']],
     ['gone', request({ kind: 'gone' }), null],
     ['sessionEnded', request({ kind: 'sessionEnded' }), null],

@@ -183,7 +183,7 @@ export function CiRunView({ ciRun }: CiRunViewProps) {
       placement="pane"
       title={`${ciRun.workflowName}: ${runSummary(ciRun.outcome)}`}
       description="Details for this notification aren't available."
-      primaryAction={{ label: 'Open on GitHub', external: true, onClick: () => openExternal(ciRun.runsUrl) }}
+      action={{ label: 'Open on GitHub', external: true, onClick: () => openExternal(ciRun.runsUrl) }}
     />
   );
 }

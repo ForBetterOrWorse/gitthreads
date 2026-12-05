@@ -7,7 +7,7 @@ import type { SyncStatus } from '../ipc/bindings/SyncStatus';
 import { useSessionStore } from '../store/session-store';
 import { useSyncStore } from '../store/sync-store';
 import { installTauriMocks } from '../test/tauri-mocks';
-import { AUTO_RETRY_FLOOR_MS, MAX_AUTO_RETRIES, useGithubFetch } from './use-github-fetch';
+import { MAX_AUTO_RETRIES, RATE_LIMIT_RETRY_FLOOR_MS, SERVER_ERROR_RETRY_FLOOR_MS, useGithubFetch } from './use-github-fetch';
 
 const NOW = '2026-11-23T15:00:00Z';
 const idle: SyncStatus = { state: 'idle', lastUpdatedAt: null };
@@ -91,20 +91,23 @@ describe('useGithubFetch', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
-  it('should wait at least the floor, doubled per retry, and give up after the last automatic retry', async () => {
-    const fetcher = vi.fn<() => Promise<string>>().mockImplementation(() => Promise.reject(rateLimited(new Date(Date.now()).toISOString())));
+  it.each<[string, () => ConversationError, number]>([
+    ['rateLimited', () => rateLimited(new Date(Date.now()).toISOString()), RATE_LIMIT_RETRY_FLOOR_MS],
+    ['serverError', () => ({ kind: 'serverError' }), SERVER_ERROR_RETRY_FLOOR_MS],
+  ])('should wait at least the floor after %s, doubled per retry, and give up after the last automatic retry', async (kind, failure, floor) => {
+    const fetcher = vi.fn<() => Promise<string>>().mockImplementation(() => Promise.reject(failure()));
     const { result } = renderHook(() => useGithubFetch('t1', fetcher));
     await waitFor(() => expect(result.current.autoRetryAt).not.toBeNull());
 
     for (let retries = 0; retries < MAX_AUTO_RETRIES; retries += 1) {
-      const wait = AUTO_RETRY_FLOOR_MS * 2 ** retries;
+      const wait = floor * 2 ** retries;
       await act(() => vi.advanceTimersByTimeAsync(wait - 1_000));
       expect(fetcher).toHaveBeenCalledTimes(retries + 1);
       await act(() => vi.advanceTimersByTimeAsync(2_000));
       expect(fetcher).toHaveBeenCalledTimes(retries + 2);
     }
 
-    await waitFor(() => expect(result.current.error?.kind).toBe('rateLimited'));
+    await waitFor(() => expect(result.current.error?.kind).toBe(kind));
     expect(result.current.autoRetryAt).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(60 * 60_000));
     expect(fetcher).toHaveBeenCalledTimes(MAX_AUTO_RETRIES + 1);
