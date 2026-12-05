@@ -62,8 +62,8 @@ describe('describeDeleteBranchFailure', () => {
   it.each<[string, DeleteBranchFailure, string[] | null]>([
     ['refused', { kind: 'refused', reason: 'The pull request is not merged.' }, ['viewPullRequest']],
     ['githubDenied', { kind: 'githubDenied', message: 'Cannot delete a protected branch.' }, ['viewPullRequest']],
-    ['offline', request(OFFLINE), ['viewPullRequest']],
-    ['rateLimited', request(RATE_LIMITED), ['viewPullRequest']],
+    ['offline', request(OFFLINE), ['viewPullRequest', 'deleteAgain']],
+    ['rateLimited', request(RATE_LIMITED), ['viewPullRequest', 'deleteAgain']],
     ['other', request(OTHER), ['viewPullRequest', 'deleteAgain']],
     ['gone', request({ kind: 'gone' }), null],
     ['sessionEnded', request({ kind: 'sessionEnded' }), null],

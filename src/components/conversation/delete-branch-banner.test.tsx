@@ -1,7 +1,10 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { DeleteBranchError } from '../../ipc/bindings/DeleteBranchError';
+import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
+import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { LiveRegion } from '../live-region/live-region';
@@ -12,6 +15,10 @@ const merged = makeConversation({
   state: 'merged',
   branch: { name: 'fix/flaky-test', refId: 'REF_1', repoNameWithOwner: 'acme/frontend' },
 });
+
+function failureOf(failure: DeleteBranchFailure): DeleteBranchError {
+  return { failure, pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
+}
 
 function renderBanner(overrides: { conversation?: typeof merged | null; unavailableReason?: string | null } = {}) {
   const { conversation = merged, unavailableReason = null } = overrides;
@@ -26,6 +33,7 @@ function renderBanner(overrides: { conversation?: typeof merged | null; unavaila
 describe('DeleteBranchBanner', () => {
   beforeEach(() => {
     useViewStore.setState({ linkFailure: null });
+    useSyncStore.setState({ syncStatus: null });
   });
 
   it('should render nothing when the conversation has no branch', () => {
@@ -68,7 +76,7 @@ describe('DeleteBranchBanner', () => {
     const region = screen.getByRole('region', { name: "Couldn't delete the branch." });
     expect(region).toHaveFocus();
     expect(region).toHaveAccessibleDescription(reason);
-    expect(screen.getAllByRole('button', { name: 'Delete branch' })[0]).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: 'View pull request on GitHub' })[0]);
     expect(openLink).toHaveBeenCalledExactlyOnceWith({ url: failure.pullRequestUrl });
   });
@@ -85,17 +93,78 @@ describe('DeleteBranchBanner', () => {
     await vi.waitFor(() => expect(useViewStore.getState().linkFailure).toEqual({ address: failure.pullRequestUrl }));
   });
 
-  it('should fall back to a generic reason and the conversation link for an unexpected failure', async () => {
+  it('should offer Delete branch again after an unknown failure, and delete on the second try', async () => {
     const user = userEvent.setup();
-    const openLink = vi.fn();
-    installTauriMocks({ delete_branch: () => Promise.reject('boom'), open_link: openLink });
+    const command = vi
+      .fn()
+      .mockRejectedValueOnce(failureOf({ kind: 'request', error: { kind: 'other', message: 'GitHub is having trouble.' } }))
+      .mockResolvedValueOnce(undefined);
+    installTauriMocks({ delete_branch: command });
+    renderBanner();
+    await user.click(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]);
+
+    await user.click((await screen.findAllByRole('button', { name: 'Delete branch' }))[0]);
+
+    expect(await screen.findByText(/was deleted/)).toBeInTheDocument();
+    expect(command).toHaveBeenCalledTimes(2);
+  });
+
+  it('should show no failure box when the session ended', async () => {
+    const user = userEvent.setup();
+    const command = vi.fn().mockRejectedValue(failureOf({ kind: 'request', error: { kind: 'sessionEnded' } }));
+    installTauriMocks({ delete_branch: command });
     renderBanner();
 
     await user.click(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]);
-    await user.click((await screen.findAllByRole('button', { name: 'View pull request on GitHub' }))[0]);
 
-    expect(screen.getByText('Something went wrong. Try again later.')).toBeInTheDocument();
-    expect(openLink).toHaveBeenCalledExactlyOnceWith({ url: 'https://github.com/acme/frontend/pull/42' });
+    await vi.waitFor(() => expect(command).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole('region', { name: "Couldn't delete the branch." })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]).toBeInTheDocument();
+  });
+
+  describe('when a retry cannot help yet', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function failWith(error: ConversationError) {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: new Date('2026-06-01T12:00:00Z') });
+      installTauriMocks({ delete_branch: () => Promise.reject(failureOf({ kind: 'request', error })) });
+      renderBanner();
+      fireEvent.click(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByRole('region', { name: "Couldn't delete the branch." })).toBeInTheDocument();
+    }
+
+    it('should offer Delete branch after a rate limit only once the reset time passes', async () => {
+      await failWith({ kind: 'rateLimited', resumeAt: '2026-06-01T12:02:00Z' });
+      expect(screen.queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(119_000);
+      });
+      expect(screen.queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(screen.getByRole('button', { name: 'Delete branch' })).toBeInTheDocument();
+    });
+
+    it('should offer Delete branch after being offline only once the app is back online', async () => {
+      useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+      await failWith({ kind: 'offline' });
+      expect(screen.queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
+
+      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null } }));
+
+      expect(screen.getByRole('button', { name: 'Delete branch' })).toBeInTheDocument();
+    });
   });
 
   it('should block activation and show the reason while unavailable', async () => {

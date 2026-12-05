@@ -1,10 +1,12 @@
 import { AlertIcon, GitMergeIcon } from '@primer/octicons-react';
 import { BranchName, Button, Tooltip } from '@primer/react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { DeleteBranchError } from '../../ipc/bindings/DeleteBranchError';
-import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
 import { deleteBranch, isDeleteBranchError, openLink } from '../../ipc/commands';
+import { useInboxStore } from '../../store/inbox-store';
+import { useSyncStore } from '../../store/sync-store';
+import { describeDeleteBranchFailure, type DeleteBranchEntry } from '../feedback/github-errors';
 import { showOpenFailure } from './open-on-github';
 import { PanelPrompt } from './panel-prompt';
 
@@ -15,30 +17,25 @@ type DeleteBranchBannerProps = {
   unavailableReason: string | null;
 };
 
-function failureText(failure: DeleteBranchFailure): string {
-  switch (failure.kind) {
-    case 'refused':
-      return failure.reason;
-    case 'githubDenied':
-      return failure.message;
-    case 'request':
-      switch (failure.error.kind) {
-        case 'offline':
-          return "You're offline.";
-        case 'rateLimited':
-          return 'GitHub rate limit reached';
-        case 'sessionEnded':
-          return 'GitHub rejected the token';
-        case 'other':
-          return failure.error.message;
-        default:
-          return 'GitHub returned an error';
-      }
-  }
-}
-
 type Phase = { refId: string; step: 'deleting' | 'deleted' };
-type Failure = { refId: string; error: DeleteBranchError };
+type Failure = { refId: string; error: DeleteBranchError; entry: DeleteBranchEntry };
+
+/** After an offline or rate-limit failure, a retry can't help until the app is back online or GitHub's limit has reset. */
+function useRetryBlocked(error: DeleteBranchError | null): boolean {
+  const stillOffline = useSyncStore((state) => state.syncStatus?.state === 'offline');
+  const [, rerender] = useReducer((count: number) => count + 1, 0);
+  const failure = error?.failure;
+  const kind = failure?.kind === 'request' ? failure.error.kind : null;
+  const resumeAt = failure?.kind === 'request' && failure.error.kind === 'rateLimited' ? Date.parse(failure.error.resumeAt) : null;
+  useEffect(() => {
+    if (resumeAt === null || resumeAt <= Date.now()) {
+      return;
+    }
+    const timer = setTimeout(rerender, resumeAt - Date.now());
+    return () => clearTimeout(timer);
+  }, [resumeAt]);
+  return (kind === 'offline' && stillOffline) || (resumeAt !== null && Date.now() < resumeAt);
+}
 
 export function DeleteBranchBanner({ threadId, conversation, unavailableReason }: DeleteBranchBannerProps) {
   const branch = conversation?.branch ?? null;
@@ -48,14 +45,15 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
   const reasonId = useId();
   const shownRefId = branch?.refId ?? null;
   const step = phase?.refId === shownRefId ? phase.step : null;
-  const error = failure?.refId === shownRefId ? failure.error : null;
+  const shownFailure = failure?.refId === shownRefId ? failure : null;
+  const retryBlocked = useRetryBlocked(shownFailure?.error ?? null);
 
   // The result replaces the Delete branch button, which held focus, so focus moves to it and a screen reader reads it.
   useEffect(() => {
-    if (step === 'deleted' || error) {
+    if (step === 'deleted' || shownFailure) {
       resultRef.current?.focus();
     }
-  }, [step, error]);
+  }, [step, shownFailure]);
 
   if (!branch) {
     return null;
@@ -74,9 +72,22 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
         setPhase({ refId, step: 'deleted' });
       },
       (reason: unknown) => {
-        const fallback: DeleteBranchError = { failure: { kind: 'refused', reason: 'Something went wrong. Try again later.' }, pullRequestUrl: conversation?.htmlUrl ?? '' };
-        setFailure({ refId, error: isDeleteBranchError(reason) ? reason : fallback });
+        if (!isDeleteBranchError(reason)) {
+          throw reason;
+        }
         setPhase(null);
+        const entry = describeDeleteBranchFailure(reason.failure);
+        if (entry === null) {
+          // A session that ended is answered by the sign-in screen. A thread that is gone is answered by reloading the inbox, which drops its pane.
+          if (reason.failure.kind === 'request' && reason.failure.error.kind === 'gone') {
+            useInboxStore
+              .getState()
+              .load()
+              .catch(() => undefined);
+          }
+          return;
+        }
+        setFailure({ refId, error: reason, entry });
       }
     );
   }
@@ -108,20 +119,22 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
       />
     );
   }
-  if (error) {
+  if (shownFailure) {
+    const { error, entry } = shownFailure;
+    const canDeleteAgain = entry.actions.includes('deleteAgain') && !retryBlocked;
     return (
       <PanelPrompt
         tile={{ icon: <AlertIcon size={24} />, tone: 'critical' }}
-        title="Couldn't delete the branch."
-        description={failureText(error.failure)}
+        title={entry.title}
+        description={entry.description}
         descriptionId={reasonId}
         actions={
           <>
             <Button onClick={() => viewPullRequest(error.pullRequestUrl)}>View pull request on GitHub</Button>
-            <Button onClick={remove}>Delete branch</Button>
+            {canDeleteAgain && <Button onClick={remove}>Delete branch</Button>}
           </>
         }
-        focus={{ ref: resultRef, label: "Couldn't delete the branch." }}
+        focus={{ ref: resultRef, label: entry.title }}
       />
     );
   }
