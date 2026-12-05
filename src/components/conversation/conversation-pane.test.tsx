@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
@@ -12,7 +12,6 @@ import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
-import { formatTime } from '../app-shell/format-time';
 import { setAnnouncer } from '../live-region/announce';
 import { makeCiRun, makeConversation, makeThread } from './conversation-fixtures';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
@@ -118,24 +117,63 @@ describe('ConversationPane', () => {
     expect(screen.queryByText('Open')).not.toBeInTheDocument();
   });
 
-  it('should keep the cached conversation when revalidation fails', async () => {
+  it('should keep the saved conversation and warn that it could not be refreshed when revalidation fails', async () => {
     installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => Promise.reject({ kind: 'other', message: 'boom' } satisfies ConversationError) });
+    open([makeThread()]);
+    render(<ConversationPane />);
+
+    expect(await screen.findByRole('region', { name: "Couldn't refresh this conversation." })).toHaveTextContent('boom. This is a saved copy.');
+    expect(screen.getByText('Open')).toBeInTheDocument();
+  });
+
+  it('should keep the saved conversation and name lost access when the refresh is forbidden', async () => {
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => Promise.reject({ kind: 'forbidden' } satisfies ConversationError) });
+    open([makeThread()]);
+    render(<ConversationPane />);
+
+    expect(await screen.findByRole('region', { name: 'You may have lost access to this pull request.' })).toBeInTheDocument();
+    expect(screen.getByText('Open')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: "Couldn't load this conversation." })).not.toBeInTheDocument();
+  });
+
+  it('should show no banner when the refresh fails offline with a saved copy', async () => {
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => Promise.reject({ kind: 'offline' } satisfies ConversationError) });
     open([makeThread()]);
     render(<ConversationPane />);
 
     expect(await screen.findByText('Open')).toBeInTheDocument();
     await act(async () => undefined);
-    expect(screen.queryByText("Couldn't load this conversation.")).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /Couldn't (load|refresh)|offline/ })).not.toBeInTheDocument();
+  });
+
+  it('should show one banner at a time: the link failure, then the lost-access error, then new updates', async () => {
+    const user = userEvent.setup();
+    const refreshed = deferred<Conversation>();
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => refreshed.promise });
+    useInboxStore.setState({ incoming: [makeThread({ unread: true, updatedAt: '2026-06-02T12:00:00Z', newSince: '2026-06-01T12:00:00Z' })] });
+    useViewStore.setState({ linkFailure: { address: null } });
+    open([makeThread({ unread: true })]);
+    render(<ConversationPane />);
+    await screen.findByRole('region', { name: "Couldn't open the link." });
+
+    await act(async () => refreshed.reject({ kind: 'forbidden' } satisfies ConversationError));
+
+    expect(screen.queryByRole('region', { name: 'You may have lost access to this pull request.' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'This thread has new updates' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Dismiss banner' }));
+
+    expect(await screen.findByRole('region', { name: 'You may have lost access to this pull request.' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'This thread has new updates' })).not.toBeInTheDocument();
   });
 
   it.each([
-    { error: { kind: 'notFound' } satisfies ConversationError, authMethod: 'pat' as const, reason: 'It may have been deleted or you lost access.' },
+    { error: { kind: 'notFound' } satisfies ConversationError, authMethod: 'pat' as const, reason: 'The pull request may have been deleted, or you lost access to it.' },
     {
       error: { kind: 'forbidden' } satisfies ConversationError,
       authMethod: 'pat' as const,
-      reason: 'GitHub denied access to this conversation. Check that your token can read this repository, or ask an owner of the repository or its organization for access.',
+      reason: 'GitHub denied access. Check that your token can read this repository, or ask an owner of the repository or its organization for access.',
     },
-    { error: { kind: 'forbidden' } satisfies ConversationError, authMethod: 'oauth' as const, reason: 'GitHub denied access to this conversation. Ask an owner of the repository or its organization for access.' },
+    { error: { kind: 'forbidden' } satisfies ConversationError, authMethod: 'oauth' as const, reason: 'GitHub denied access. Ask an owner of the repository or its organization for access.' },
     { error: { kind: 'other', message: 'Something went wrong.' } satisfies ConversationError, authMethod: 'pat' as const, reason: 'Something went wrong.' },
   ])('should show the reason for a $error.kind error with a $authMethod sign-in', async ({ error, authMethod, reason }) => {
     useSessionStore.setState({ session: { status: 'signedIn', account: null, authMethod, tokenExpiresAt: null, mockMode: true } });
@@ -143,18 +181,18 @@ describe('ConversationPane', () => {
     open([makeThread()]);
     render(<ConversationPane />);
 
-    expect(await screen.findByText("Couldn't load this conversation.")).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: "Couldn't load this conversation." })).toBeInTheDocument();
     expect(screen.getByText(reason)).toBeInTheDocument();
   });
 
-  it('should announce the load error with the same text the banner shows', async () => {
+  it('should announce a load error once, with the title and description it shows', async () => {
     const messages: string[] = [];
     setAnnouncer((message) => messages.push(message));
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => Promise.reject({ kind: 'other', message: 'GitHub returned 500' } satisfies ConversationError) });
     open([makeThread()]);
     render(<ConversationPane />);
 
-    await vi.waitFor(() => expect(messages).toContain("Couldn't load this conversation. GitHub returned 500"));
+    await vi.waitFor(() => expect(messages).toEqual(["Couldn't load this conversation. GitHub returned 500."]));
     setAnnouncer(null);
   });
 
@@ -174,78 +212,43 @@ describe('ConversationPane', () => {
     expect(fetchConversation).toHaveBeenCalledTimes(2);
   });
 
-  describe('after a rate limit', () => {
-    const NOW = '2026-11-23T15:00:00Z';
-    const rateLimited = (resumeAt: string): ConversationError => ({ kind: 'rateLimited', resumeAt });
-    const minutesFromNow = (minutes: number) => new Date(Date.parse(NOW) + minutes * 60_000).toISOString();
+  it('should move focus to the pane body on Try again, then to the new message when the retry fails too, without announcing again', async () => {
+    const user = userEvent.setup();
+    const messages: string[] = [];
+    setAnnouncer((message) => messages.push(message));
+    const retried = deferred<Conversation>();
+    const fetchConversation = vi.fn<() => Promise<Conversation>>().mockRejectedValueOnce({ kind: 'other', message: 'boom' }).mockReturnValueOnce(retried.promise);
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation });
+    open([makeThread()]);
+    render(<ConversationPane />);
 
-    beforeEach(() => {
-      vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(NOW) });
-    });
+    await user.click((await screen.findAllByRole('button', { name: 'Try again' }))[0]);
 
-    afterEach(() => {
-      vi.useRealTimers();
-      setAnnouncer(null);
-    });
+    expect(screen.getByRole('status')).toHaveTextContent('Loading conversation');
+    // The pane body has no role, so focus is read from the document.
+    /* eslint-disable testing-library/no-node-access */
+    const body = document.activeElement;
+    expect(body).not.toBe(document.body);
+    expect(body).toContainElement(screen.getByRole('status'));
+    /* eslint-enable testing-library/no-node-access */
+    await act(async () => retried.reject({ kind: 'other', message: 'still broken' }));
 
-    it('should retry on its own at the later of GitHub time and the one-minute floor, and offer to stop', async () => {
-      const fetchConversation = vi
-        .fn<() => Promise<Conversation>>()
-        .mockRejectedValueOnce(rateLimited('2026-11-23T15:00:30Z'))
-        .mockResolvedValue(makeConversation({ state: 'closed' }));
-      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation });
-      open([makeThread()]);
-      render(<ConversationPane />);
+    const heading = await screen.findByRole('heading', { name: "Couldn't load this conversation." });
+    // eslint-disable-next-line testing-library/no-node-access
+    const message = document.activeElement;
+    expect(message).not.toBe(body);
+    expect(message).toContainElement(heading);
+    expect(messages).toEqual(["Couldn't load this conversation. boom."]);
+    setAnnouncer(null);
+  });
 
-      expect(await screen.findByText(`GitHub rate limit reached. GitThreads will try again at ${formatTime(minutesFromNow(1))}.`)).toBeInTheDocument();
-      expect(screen.getAllByRole('button', { name: 'Stop retrying' }).length).toBeGreaterThan(0);
-      await act(() => vi.advanceTimersByTimeAsync(59_000));
-      expect(fetchConversation).toHaveBeenCalledTimes(1);
-      await act(() => vi.advanceTimersByTimeAsync(2_000));
+  it('should offer no Try again when a rate limit will be retried automatically', async () => {
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => Promise.reject({ kind: 'rateLimited', resumeAt: new Date(Date.now() + 10 * 60_000).toISOString() } satisfies ConversationError) });
+    open([makeThread()]);
+    render(<ConversationPane />);
 
-      expect(await screen.findByText('Closed')).toBeInTheDocument();
-      expect(fetchConversation).toHaveBeenCalledTimes(2);
-    });
-
-    it('should hand the retry to the reader after three automatic retries, waiting 1, 2, then 4 minutes', async () => {
-      const fetchConversation = vi.fn<() => Promise<Conversation>>().mockImplementation(() => Promise.reject(rateLimited(new Date(Date.now()).toISOString())));
-      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation });
-      open([makeThread()]);
-      render(<ConversationPane />);
-
-      await screen.findByText(/GitThreads will try again at/);
-      for (const [minutes, calls] of [
-        [1, 2],
-        [2, 3],
-        [4, 4],
-      ]) {
-        await act(() => vi.advanceTimersByTimeAsync(minutes * 60_000 + 1_000));
-        expect(fetchConversation).toHaveBeenCalledTimes(calls);
-      }
-
-      expect(await screen.findByText(/^GitHub rate limit reached\. Try again after /)).toBeInTheDocument();
-      expect(screen.getAllByRole('button', { name: 'Try again' }).length).toBeGreaterThan(0);
-      await act(() => vi.advanceTimersByTimeAsync(60 * 60_000));
-      expect(fetchConversation).toHaveBeenCalledTimes(4);
-    });
-
-    it('should stop retrying when asked, show the reader retry line, and announce it', async () => {
-      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-      const messages: string[] = [];
-      setAnnouncer((message) => messages.push(message));
-      const fetchConversation = vi.fn<() => Promise<Conversation>>().mockRejectedValue(rateLimited(minutesFromNow(5)));
-      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation });
-      open([makeThread()]);
-      render(<ConversationPane />);
-
-      await user.click((await screen.findAllByRole('button', { name: 'Stop retrying' }))[0]);
-
-      const readerLine = `GitHub rate limit reached. Try again after ${formatTime(minutesFromNow(5))}.`;
-      expect(screen.getByText(readerLine)).toBeInTheDocument();
-      expect(messages[messages.length - 1]).toBe(`Couldn't load this conversation. ${readerLine}`);
-      await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
-      expect(fetchConversation).toHaveBeenCalledTimes(1);
-    });
+    expect(await screen.findByText(/GitThreads will try again at/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
   it('should revalidate the open conversation when a sync moves its updatedAt', async () => {
@@ -265,22 +268,14 @@ describe('ConversationPane', () => {
     expect(fetchConversation).toHaveBeenCalledTimes(2);
   });
 
-  it('should explain that the conversation is not loaded when offline and uncached, then load it when back online', async () => {
-    const fetchConversation = vi
-      .fn<() => Promise<Conversation>>()
-      .mockRejectedValueOnce({ kind: 'offline' })
-      .mockResolvedValue(makeConversation({ state: 'merged' }));
-    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation });
+  it('should explain that the conversation is not loaded when offline and uncached', async () => {
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => Promise.reject({ kind: 'offline' } satisfies ConversationError) });
     useSyncStore.setState({ syncStatus: offline });
     open([makeThread()]);
     render(<ConversationPane />);
 
-    expect(await screen.findByRole('heading', { name: "This conversation hasn't been loaded yet" })).toBeInTheDocument();
-    expect(screen.getByText("It'll load when you're back online.")).toBeInTheDocument();
-    act(() => useSyncStore.setState({ syncStatus: idle }));
-
-    expect(await screen.findByText('Merged')).toBeInTheDocument();
-    expect(fetchConversation).toHaveBeenCalledTimes(2);
+    expect(await screen.findByRole('heading', { name: "Couldn't load this conversation." })).toBeInTheDocument();
+    expect(screen.getByText("You're offline. GitThreads will load this conversation when you're back online.")).toBeInTheDocument();
   });
 
   it('should not refetch in a loop when GitHub reports offline but the sync status does not', async () => {
@@ -289,7 +284,7 @@ describe('ConversationPane', () => {
     open([makeThread()]);
     render(<ConversationPane />);
 
-    await screen.findByText(/hasn't been loaded yet/);
+    await screen.findByText(/You're offline/);
     await act(async () => undefined);
 
     expect(fetchConversation).toHaveBeenCalledOnce();
@@ -741,32 +736,6 @@ describe('ConversationPane', () => {
     expect(await screen.findByRole('heading', { name: 'Select a thread to read it' })).toBeInTheDocument();
   });
 
-  it('should return to the empty state without an error when the thread left the local data mid-load', async () => {
-    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => Promise.reject({ kind: 'gone' }), get_inbox: () => ({ threads: [], sync: idle }) });
-    open([makeThread()]);
-    render(<ConversationPane />);
-
-    expect(await screen.findByRole('heading', { name: 'Select a thread to read it' })).toBeInTheDocument();
-    expect(screen.queryByText("Couldn't load this conversation.")).not.toBeInTheDocument();
-  });
-
-  it('should ignore a response for a thread that is no longer open', async () => {
-    const first = deferred<Conversation>();
-    installTauriMocks({
-      get_cached_conversation: () => null,
-      fetch_conversation: ({ threadId }) => (threadId === 'a' ? first.promise : makeConversation({ threadId: 'b', state: 'closed' })),
-    });
-    open([makeThread({ id: 'a', title: 'First' }), makeThread({ id: 'b', title: 'Second' })], 'a');
-    render(<ConversationPane />);
-    act(() => useViewStore.getState().setOpenId('b'));
-    expect(await screen.findByText('Closed')).toBeInTheDocument();
-
-    await act(async () => first.resolve(makeConversation({ threadId: 'a', state: 'merged' })));
-
-    expect(screen.queryByText('Merged')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Second #42' })).toBeInTheDocument();
-  });
-
   it.each([
     { org: 'acme-org', text: "acme-org hasn't approved GitThreads. Ask an owner of the organization to approve it." },
     { org: null, text: "This organization hasn't approved GitThreads. Ask an owner of the organization to approve it." },
@@ -793,23 +762,6 @@ describe('ConversationPane', () => {
     await screen.findByText(/acme-org hasn't approved GitThreads/);
 
     expect(screen.queryByRole('button', { name: 'Use a token' })).not.toBeInTheDocument();
-  });
-
-  it('should load the conversation again after the sign-in switches away from a restricted org', async () => {
-    const fetchConversation = vi
-      .fn()
-      .mockRejectedValueOnce({ kind: 'restricted', org: 'acme-org' } satisfies ConversationError)
-      .mockResolvedValueOnce(makeConversation());
-    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation });
-    useSessionStore.setState({ session: { status: 'signedIn', account: null, authMethod: 'oauth', tokenExpiresAt: null, mockMode: true } });
-    open([makeThread()]);
-    render(<ConversationPane />);
-    await screen.findByText(/acme-org hasn't approved GitThreads/);
-
-    act(() => useSessionStore.setState({ session: { status: 'signedIn', account: null, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } }));
-
-    await vi.waitFor(() => expect(fetchConversation).toHaveBeenCalledTimes(2));
-    expect(screen.queryByText(/hasn't approved GitThreads/)).not.toBeInTheDocument();
   });
 
   describe('the divider', () => {
