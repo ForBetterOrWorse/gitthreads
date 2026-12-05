@@ -165,7 +165,7 @@ function describesPullRequest(error: FetchError): boolean {
 
 /** Fetches the pull request's current checks every time it mounts and keeps none of them. */
 export function PrChecks({ threadId, checksUrl, changedSince = null, onPullRequestError }: PrChecksProps) {
-  const { data, error, loading, autoRetryAt, retry, retriedByReader } = useGithubFetch(threadId, fetchPrChecks);
+  const { data, error, loading, autoRetryAt, retry, retriedByReader } = useGithubFetch(threadId, fetchPrChecks, { fetchName: 'prChecks' });
   const sectionRef = useRef<HTMLElement>(null);
   const messageRef = useRef<HTMLElement>(null);
 

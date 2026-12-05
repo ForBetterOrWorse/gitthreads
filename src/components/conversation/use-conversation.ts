@@ -26,7 +26,7 @@ export type UseConversationResult = {
  */
 export function useConversation(threadId: string | null, updatedAt: string | null): UseConversationResult {
   const [saved, setSaved] = useState<{ threadId: string; conversation: Conversation } | null>(null);
-  const fetched = useGithubFetch(threadId, fetchConversation, { revision: updatedAt });
+  const fetched = useGithubFetch(threadId, fetchConversation, { fetchName: 'conversation', revision: updatedAt });
 
   useEffect(() => {
     if (threadId === null) {

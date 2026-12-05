@@ -187,6 +187,7 @@ describe('PrChecks', () => {
 
     it('should offer Try again once the automatic retries after a server error run out', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
       try {
         let calls = 0;
         installTauriMocks({
@@ -204,6 +205,7 @@ describe('PrChecks', () => {
         for (let retry = 0; retry < MAX_AUTO_RETRIES; retry += 1) {
           await act(() => vi.advanceTimersByTimeAsync(2 * 60_000));
         }
+        await act(() => vi.advanceTimersByTimeAsync(2 * 60_000));
         const [tryAgain] = await within(section).findAllByRole('button', { name: 'Try again' });
         const automaticCalls = calls;
         await userEvent.click(tryAgain);
@@ -212,6 +214,7 @@ describe('PrChecks', () => {
         await waitFor(() => expect(calls).toBe(automaticCalls + 1));
       } finally {
         vi.useRealTimers();
+        vi.restoreAllMocks();
       }
     });
 
