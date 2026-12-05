@@ -78,15 +78,16 @@ function rateLimitReason(resumeAt: string, autoRetryAt: string | null): string {
   return autoRetryAt === null ? `GitHub's rate limit was reached. It resets at ${formatTime(resumeAt)}.` : `GitHub's rate limit was reached. GitThreads will try again at ${formatTime(autoRetryAt)}.`;
 }
 
-function serverErrorReason(autoRetryAt: string | null): string {
-  return autoRetryAt === null ? 'GitHub had a problem.' : 'GitHub had a problem. GitThreads will try again in a moment.';
+function serverErrorReason(savedCopy: boolean, autoRetryAt: string | null): string {
+  const problem = savedCopy ? 'GitHub had a problem, so this may be out of date.' : 'GitHub had a problem.';
+  return autoRetryAt === null ? problem : `${problem} GitThreads will try again in a moment.`;
 }
 
 function sentence(text: string): string {
   return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
-const SAVED_COPY_NOTE = 'This is a saved copy.';
+const SAVED_COPY_NOTE = 'This may be out of date.';
 
 /** `null` when the pane shows nothing: the sign-in screen answers a session that ended, the inbox reload answers a thread that left the data, and the connection banner already says the app is offline. */
 export function describeGithubError(error: ConversationError, subject: ErrorSubject, context: ErrorContext): ErrorEntry | null {
@@ -110,7 +111,8 @@ export function describeGithubError(error: ConversationError, subject: ErrorSubj
     case 'rateLimited':
       return { title: loadTitle, description: rateLimitReason(error.resumeAt, context.autoRetryAt), variant, icon: AlertIcon, action: context.autoRetryAt === null ? 'openOnGithub' : null };
     case 'serverError':
-      return { title: loadTitle, description: withNote(serverErrorReason(context.autoRetryAt)), variant, icon: AlertIcon, action: context.autoRetryAt === null ? 'openOnGithub' : null };
+      // A server error often passes within minutes, so once the app stops retrying, the reader can try again later.
+      return { title: loadTitle, description: serverErrorReason(savedCopy, context.autoRetryAt), variant, icon: AlertIcon, action: context.autoRetryAt === null ? 'retry' : null };
     case 'other':
       // What is left can pass once the reader fixes it, such as a locked credential store, so the reader retries it.
       return { title: loadTitle, description: withNote(sentence(error.message)), variant, icon: AlertIcon, action: 'retry' };

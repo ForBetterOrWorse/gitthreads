@@ -8,7 +8,7 @@ import { useSyncStore } from '../store/sync-store';
 /** `gone` never reaches the UI as an error, because the hook reloads the inbox instead. `sessionEnded` never does either, because the app shows the sign-in screen. */
 export type FetchError = Exclude<ConversationError, { kind: 'gone' | 'sessionEnded' }>;
 
-/** Automatic retries per key, after a rate limit or a server error. After the last one, the message offers Open on GitHub. */
+/** Automatic retries per key, after a rate limit or a server error. After the last one, the message offers Open on GitHub for a rate limit and Try again for a server error. */
 export const MAX_AUTO_RETRIES = 3;
 /** A retry after a rate limit waits for GitHub's time and at least this long, doubled per retry (1, 2, then 4 minutes), so a missing or early time from GitHub never causes fast repeats. */
 export const RATE_LIMIT_RETRY_FLOOR_MS = 60_000;

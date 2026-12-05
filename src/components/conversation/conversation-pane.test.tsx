@@ -122,7 +122,7 @@ describe('ConversationPane', () => {
     open([makeThread()]);
     render(<ConversationPane />);
 
-    expect(await screen.findByRole('region', { name: "Couldn't refresh this conversation." })).toHaveTextContent('boom. This is a saved copy.');
+    expect(await screen.findByRole('region', { name: "Couldn't refresh this conversation." })).toHaveTextContent('boom. This may be out of date.');
     expect(screen.getByText('Open')).toBeInTheDocument();
   });
 
@@ -155,7 +155,7 @@ describe('ConversationPane', () => {
     render(<ConversationPane />);
 
     const banner = await screen.findByRole('region', { name: 'You may have lost access to this pull request.' });
-    expect(banner.textContent?.includes('This is a saved copy.')).toBe(note);
+    expect(banner.textContent?.includes('This may be out of date.')).toBe(note);
   });
 
   it('should show no banner when the refresh fails offline with a saved copy', async () => {

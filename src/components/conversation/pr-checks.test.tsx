@@ -185,13 +185,13 @@ describe('PrChecks', () => {
       expect(onPullRequestError).toHaveBeenLastCalledWith(null);
     });
 
-    it('should open the checks page on GitHub once the automatic retries after a server error run out', async () => {
+    it('should offer Try again once the automatic retries after a server error run out', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
-        const openLink = vi.fn();
+        let calls = 0;
         installTauriMocks({
-          open_link: openLink,
           fetch_pr_checks: () => {
+            calls += 1;
             throw { kind: 'serverError' };
           },
         });
@@ -204,10 +204,12 @@ describe('PrChecks', () => {
         for (let retry = 0; retry < MAX_AUTO_RETRIES; retry += 1) {
           await act(() => vi.advanceTimersByTimeAsync(2 * 60_000));
         }
-        const [openOnGithub] = await within(section).findAllByRole('button', { name: 'Open on GitHub' });
-        await userEvent.click(openOnGithub);
+        const [tryAgain] = await within(section).findAllByRole('button', { name: 'Try again' });
+        const automaticCalls = calls;
+        await userEvent.click(tryAgain);
 
-        expect(openLink).toHaveBeenCalledWith({ url: CHECKS_URL });
+        expect(automaticCalls).toBe(MAX_AUTO_RETRIES + 1);
+        await waitFor(() => expect(calls).toBe(automaticCalls + 1));
       } finally {
         vi.useRealTimers();
       }

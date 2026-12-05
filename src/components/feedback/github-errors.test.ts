@@ -30,8 +30,8 @@ describe('describeGithubError', () => {
     ['rateLimited, saved copy, retries used up', RATE_LIMITED, { contentShown: true, savedCopy: true }, 'openOnGithub'],
     ['serverError, retry scheduled', SERVER_ERROR, { autoRetryAt: RETRY_AT }, null],
     ['serverError, saved copy, retry scheduled', SERVER_ERROR, { contentShown: true, savedCopy: true, autoRetryAt: RETRY_AT }, null],
-    ['serverError, retries used up', SERVER_ERROR, {}, 'openOnGithub'],
-    ['serverError, saved copy, retries used up', SERVER_ERROR, { contentShown: true, savedCopy: true }, 'openOnGithub'],
+    ['serverError, retries used up', SERVER_ERROR, {}, 'retry'],
+    ['serverError, saved copy, retries used up', SERVER_ERROR, { contentShown: true, savedCopy: true }, 'retry'],
     ['other', OTHER, {}, 'retry'],
     ['other, saved copy', OTHER, { contentShown: true, savedCopy: true }, 'retry'],
     ['forbidden', FORBIDDEN, {}, 'openOnGithub'],
@@ -48,16 +48,25 @@ describe('describeGithubError', () => {
     expect(action(error, context)).toBe(expected);
   });
 
-  it.each([RATE_LIMITED, SERVER_ERROR])('should never offer Try again for $kind, which the app retries by itself', (error) => {
+  it('should never offer Try again for a rate limit, which fails until GitHub resets it', () => {
     for (const autoRetryAt of [null, RETRY_AT]) {
-      expect(action(error, { autoRetryAt })).not.toBe('retry');
+      expect(action(RATE_LIMITED, { autoRetryAt })).not.toBe('retry');
     }
+  });
+
+  it.each<[string, Partial<ErrorContext>, string]>([
+    ['nothing shown, retry scheduled', { autoRetryAt: RETRY_AT }, 'GitHub had a problem. GitThreads will try again in a moment.'],
+    ['nothing shown, retries used up', {}, 'GitHub had a problem.'],
+    ['a saved copy shown, retry scheduled', { contentShown: true, savedCopy: true, autoRetryAt: RETRY_AT }, 'GitHub had a problem, so this may be out of date. GitThreads will try again in a moment.'],
+    ['a saved copy shown, retries used up', { contentShown: true, savedCopy: true }, 'GitHub had a problem, so this may be out of date.'],
+  ])('should word a server error with %s', (_name, context, description) => {
+    expect(describeGithubError(SERVER_ERROR, SUBJECT, { ...CONTEXT, ...context })?.description).toBe(description);
   });
 
   it.each<[string, Partial<ErrorContext>, string, string]>([
     ['nothing shown', {}, "Couldn't load this conversation.", "acme hasn't approved GitThreads. Ask an owner of the organization to approve it."],
     ['a confirmed copy shown', { contentShown: true }, "acme hasn't approved GitThreads.", 'Ask an owner of the organization to approve it.'],
-    ['a saved copy shown', { contentShown: true, savedCopy: true }, "acme hasn't approved GitThreads.", 'Ask an owner of the organization to approve it. This is a saved copy.'],
+    ['a saved copy shown', { contentShown: true, savedCopy: true }, "acme hasn't approved GitThreads.", 'Ask an owner of the organization to approve it. This may be out of date.'],
   ])('should word a restricted error with %s', (_name, context, title, description) => {
     expect(describeGithubError(RESTRICTED, SUBJECT, { ...CONTEXT, ...context })).toMatchObject({ title, description });
   });

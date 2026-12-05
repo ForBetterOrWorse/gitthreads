@@ -100,7 +100,7 @@ The section rests on four decisions (`docs/adr/2026-12-05-pr-checks.md`):
 
 When the checks can't load, the cause decides what shows (the general rules are in "When GitHub can't be reached"):
 
-- A server error shows a message in the section's place, and the app fetches again on its own a few times before offering Open on GitHub.
+- A server error shows a message in the section's place, and the app fetches again on its own a few times before offering Try again.
 - A rate limit shows a message in the section's place and fetches again on its own at the reset.
 - Offline, the section waits and fetches again when the app reconnects.
 - Lost access to the repository, an organization that hasn't approved the app, or a deleted pull request describes the whole pull request, not its checks. The section disappears, and the conversation pane shows the error above the saved conversation. The checks request is the first to learn this, because a current saved copy sends no request on open.
@@ -124,12 +124,12 @@ Known gaps:
 
 ## When GitHub can't be reached
 
-The conversation pane, the PR checks section, and Delete branch each ask GitHub for something, and each can fail. They follow the same rules, so the same failure reads the same way in all three (`docs/adr/2026-12-05-thread-error-states.md`, `docs/adr/2026-12-05-server-error-retries.md`):
+The conversation pane, the PR checks section, and Delete branch each ask GitHub for something, and each can fail. They follow the same rules, so the same failure reads the same way in all three (`docs/adr/2026-12-05-thread-error-states.md`, `docs/adr/2026-12-05-server-error-retries.md`, `docs/adr/2026-12-05-server-error-try-again.md`):
 
 - **Content stays when a refresh fails.** A saved conversation keeps showing, and one warning above it says the copy may be out of date. Without that warning a stale copy looks current. The exception is offline, which the app's connection banner already says. With nothing to show, the error takes the place of the content.
 - **One way forward at a time.** A message offers one action at most, and never a green one, because a way out of an error is not the action the view exists for. The header's Open on GitHub is always there as well.
 - **A lasting error names who can fix it.** Lost access, a deleted item, and an organization that hasn't approved the app offer Open on GitHub, and the reason says whose action fixes it (a repository owner, an organization owner, the user's own token). A retry can't succeed, so none is offered.
-- **What can pass on its own, the app retries.** After a rate limit the app fetches again once GitHub accepts requests. After a server error on GitHub's side it fetches again within seconds. Either way it tries a few times per opened thread and shows no button meanwhile, since pressing one would only fail. When the retries are used up, Open on GitHub is the way forward. Any other failure offers Try again, because the cause may be one the user can fix, such as a locked credential store.
+- **What can pass on its own, the app retries.** After a rate limit the app fetches again once GitHub accepts requests. After a server error on GitHub's side it fetches again within seconds. Either way it tries a few times per opened thread and shows no button meanwhile, since pressing one would only fail. When the retries are used up, a rate limit offers Open on GitHub, because a retry fails until GitHub's reset. A server error offers Try again, because it often passes within minutes, and without the button the reader has no way to retry short of reopening the thread. Any other failure offers Try again, because the cause may be one the user can fix, such as a locked credential store.
 - **A rejected token goes to sign-in.** When GitHub rejects the token and the refresh fails, or the user is signed out, the app replaces the window with the sign-in screen. The pane shows no error, because it would only flash before the switch.
 - **Delete branch is offered again only when waiting can fix the failure.** After a server error the button works at once. After offline or a rate limit it stays in the box but disabled, and the message beside it says when it will work: once the app is online or GitHub's limit has reset. Delete branch never retries by itself, so the user needs the button to come back to. A refusal such as branch protection offers only a link to the pull request.
 - **A user's own action keeps its result beside it.** Delete branch, sign-in, settings, and the list's failed actions show their failures next to the control the user pressed, not in the pane.
