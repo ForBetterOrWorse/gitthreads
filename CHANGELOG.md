@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.2.0...v0.3.0) (2026-12-05)
+
+
+### Features
+
+* show check status in PR threads ([#7](https://github.com/ForBetterOrWorse/gitthreads/issues/7)) ([cf8b286](https://github.com/ForBetterOrWorse/gitthreads/commit/cf8b286cda683ae1acf891fb8eadac57324a3c0e))
+* shows workflow details ([#5](https://github.com/ForBetterOrWorse/gitthreads/issues/5)) ([acc4817](https://github.com/ForBetterOrWorse/gitthreads/commit/acc481740e9cfcfbad0429768a8a40071eb65eac))
+
+
+### Bug Fixes
+
+* keep done threads as hidden rows ([#6](https://github.com/ForBetterOrWorse/gitthreads/issues/6)) ([fb5c7fd](https://github.com/ForBetterOrWorse/gitthreads/commit/fb5c7fd20610eeb4db5cf8c9e6a82d56c1fe4910))
+* load long pull requests and discussions in smaller pages ([04ea8f3](https://github.com/ForBetterOrWorse/gitthreads/commit/04ea8f397056b85143d1b95bd093f217f284b33f))
+
 ## [0.2.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.1.0...v0.2.0) (2026-12-04)
 
 
