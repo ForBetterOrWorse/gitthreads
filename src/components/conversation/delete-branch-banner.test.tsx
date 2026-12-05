@@ -175,6 +175,72 @@ describe('DeleteBranchBanner', () => {
     });
   });
 
+  describe('after server errors', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: new Date('2026-06-01T12:00:00Z') });
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+
+    async function press(name: string | RegExp) {
+      fireEvent.click(screen.getAllByRole('button', { name })[0]);
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+
+    function failureRegion() {
+      return screen.getByRole('region', { name: "Couldn't delete the branch." });
+    }
+
+    it('should keep Delete branch disabled until 15 seconds after a server error', async () => {
+      const command = vi.fn(() => Promise.reject(failureOf({ kind: 'request', error: { kind: 'serverError' } })));
+      installTauriMocks({ delete_branch: command });
+      renderBanner();
+      await press('Delete branch fix/flaky-test');
+      const button = within(failureRegion()).getByRole('button', { name: 'Delete branch' });
+
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).toHaveAccessibleDescription(/You can delete the branch at /);
+      fireEvent.click(button);
+      expect(command).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        vi.advanceTimersByTime(14_000);
+      });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(button).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    it('should leave only View pull request on GitHub after the third failure', async () => {
+      const command = vi.fn(() => Promise.reject(failureOf({ kind: 'request', error: { kind: 'serverError' } })));
+      installTauriMocks({ delete_branch: command });
+      renderBanner();
+      await press('Delete branch fix/flaky-test');
+      act(() => {
+        vi.advanceTimersByTime(15_000);
+      });
+      await press('Delete branch');
+      act(() => {
+        vi.advanceTimersByTime(30_000);
+      });
+      expect(within(failureRegion()).getByRole('button', { name: 'Delete branch' })).not.toHaveAttribute('aria-disabled', 'true');
+      await press('Delete branch');
+
+      expect(command).toHaveBeenCalledTimes(3);
+      expect(within(failureRegion()).queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
+      expect(within(failureRegion()).getByRole('button', { name: 'View pull request on GitHub' })).toBeInTheDocument();
+    });
+  });
+
   it('should block activation and show the reason while unavailable', async () => {
     const user = userEvent.setup();
     const command = vi.fn();

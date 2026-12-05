@@ -176,7 +176,7 @@ export function describeGithubError(error: ConversationError, subject: ErrorSubj
   }
 }
 
-/** The result box offers these: its own link to the pull request, and a second delete. After an offline or rate-limit failure the box keeps the second delete disabled until the app is online again or the limit has reset, and the description says when it will work. */
+/** The result box offers these: its own link to the pull request, and a second delete. The box keeps the second delete disabled until the wait passes (back online, the rate limit's reset, or the server error's pause), and the description says when it will work. Once the budget is used up the second delete is gone. */
 export type DeleteBranchActionId = 'viewPullRequest' | 'deleteAgain';
 
 export type DeleteBranchEntry = {
@@ -185,36 +185,47 @@ export type DeleteBranchEntry = {
   actions: DeleteBranchActionId[];
 };
 
+/** Where the failed press leaves the Delete branch budget: when the next press may work (epoch milliseconds, or `null` for now), and whether the presses are used up. */
+export type DeleteBranchWait = { nextTryAt: number | null; usedUp: boolean };
+
 const DELETE_BRANCH_TITLE = "Couldn't delete the branch.";
 
 /**
  * `null` when the box shows nothing: the sign-in screen answers a session that ended, and a thread that left the local data
  * takes the pane with it when the inbox reloads, so its pull request link would only be the fallback URL.
  */
-export function describeDeleteBranchFailure(failure: DeleteBranchFailure): DeleteBranchEntry | null {
+export function describeDeleteBranchFailure(failure: DeleteBranchFailure, wait: DeleteBranchWait): DeleteBranchEntry | null {
   switch (failure.kind) {
     case 'refused':
       return { title: DELETE_BRANCH_TITLE, description: failure.reason, actions: ['viewPullRequest'] };
     case 'githubDenied':
       return { title: DELETE_BRANCH_TITLE, description: failure.message, actions: ['viewPullRequest'] };
     case 'request':
-      return describeRequestFailure(failure.error);
+      return describeRequestFailure(failure.error, wait);
   }
 }
 
-function describeRequestFailure(error: ConversationError): DeleteBranchEntry | null {
+function describeRequestFailure(error: ConversationError, wait: DeleteBranchWait): DeleteBranchEntry | null {
+  const actions: DeleteBranchActionId[] = wait.usedUp ? ['viewPullRequest'] : ['viewPullRequest', 'deleteAgain'];
   switch (error.kind) {
     case 'gone':
     case 'sessionEnded':
       return null;
     case 'offline':
-      return { title: DELETE_BRANCH_TITLE, description: "Couldn't reach GitHub. You can delete the branch once you're back online.", actions: ['viewPullRequest', 'deleteAgain'] };
+      return { title: DELETE_BRANCH_TITLE, description: wait.usedUp ? "Couldn't reach GitHub." : "Couldn't reach GitHub. You can delete the branch once you're back online.", actions };
     case 'rateLimited':
-      return { title: DELETE_BRANCH_TITLE, description: `GitHub's rate limit was reached. You can delete the branch after ${formatTime(error.resumeAt)}.`, actions: ['viewPullRequest', 'deleteAgain'] };
-    case 'serverError':
-      return { title: DELETE_BRANCH_TITLE, description: 'GitHub had a problem.', actions: ['viewPullRequest', 'deleteAgain'] };
+      return {
+        title: DELETE_BRANCH_TITLE,
+        description: wait.usedUp ? RATE_LIMIT_PROBLEM : `${RATE_LIMIT_PROBLEM} You can delete the branch after ${formatTime(error.resumeAt)}.`,
+        actions,
+      };
+    case 'serverError': {
+      const problem = 'GitHub had a problem.';
+      const description = wait.usedUp || wait.nextTryAt === null ? problem : `${problem} You can delete the branch at ${formatTime(new Date(wait.nextTryAt).toISOString())}.`;
+      return { title: DELETE_BRANCH_TITLE, description, actions };
+    }
     case 'other':
-      return { title: DELETE_BRANCH_TITLE, description: sentence(error.message), actions: ['viewPullRequest', 'deleteAgain'] };
+      return { title: DELETE_BRANCH_TITLE, description: sentence(error.message), actions };
     case 'notFound':
     case 'forbidden':
     case 'restricted':

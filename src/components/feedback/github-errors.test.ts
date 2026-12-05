@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
+import { formatTime } from '../app-shell/format-time';
 import { describeDeleteBranchFailure, describeGithubError, type ActionId, type ErrorContext } from './github-errors';
 
 const RESUME_AT = '2026-12-05T15:00:00Z';
@@ -89,6 +90,8 @@ describe('describeGithubError', () => {
 
 describe('describeDeleteBranchFailure', () => {
   const request = (error: ConversationError): DeleteBranchFailure => ({ kind: 'request', error });
+  const READY = { nextTryAt: null, usedUp: false };
+  const USED_UP = { nextTryAt: null, usedUp: true };
 
   it.each<[string, DeleteBranchFailure, string[] | null]>([
     ['refused', { kind: 'refused', reason: 'The pull request is not merged.' }, ['viewPullRequest']],
@@ -100,11 +103,28 @@ describe('describeDeleteBranchFailure', () => {
     ['gone', request({ kind: 'gone' }), null],
     ['sessionEnded', request({ kind: 'sessionEnded' }), null],
   ])('should give the actions for %s', (_name, failure, expected) => {
-    expect(describeDeleteBranchFailure(failure)?.actions ?? null).toEqual(expected);
+    expect(describeDeleteBranchFailure(failure, READY)?.actions ?? null).toEqual(expected);
+  });
+
+  it.each<[string, ConversationError]>([
+    ['offline', OFFLINE],
+    ['rateLimited', RATE_LIMITED],
+    ['serverError', SERVER_ERROR],
+    ['other', OTHER],
+  ])('should drop Delete branch once the presses are used up after %s', (_name, error) => {
+    expect(describeDeleteBranchFailure(request(error), USED_UP)?.actions).toEqual(['viewPullRequest']);
+  });
+
+  it('should say when a server error wait ends, and stop promising a time once used up', () => {
+    const nextTryAt = Date.parse('2026-06-01T12:00:15Z');
+    const time = formatTime('2026-06-01T12:00:15Z');
+
+    expect(describeDeleteBranchFailure(request(SERVER_ERROR), { nextTryAt, usedUp: false })?.description).toBe(`GitHub had a problem. You can delete the branch at ${time}.`);
+    expect(describeDeleteBranchFailure(request(SERVER_ERROR), { nextTryAt: null, usedUp: true })?.description).toBe('GitHub had a problem.');
   });
 
   it('should show a refusal and GitHub denial as written', () => {
-    expect(describeDeleteBranchFailure({ kind: 'refused', reason: 'Reason text.' })?.description).toBe('Reason text.');
-    expect(describeDeleteBranchFailure({ kind: 'githubDenied', message: 'Denied text.' })?.description).toBe('Denied text.');
+    expect(describeDeleteBranchFailure({ kind: 'refused', reason: 'Reason text.' }, READY)?.description).toBe('Reason text.');
+    expect(describeDeleteBranchFailure({ kind: 'githubDenied', message: 'Denied text.' }, READY)?.description).toBe('Denied text.');
   });
 });
