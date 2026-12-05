@@ -1,0 +1,152 @@
+name: GitHub API watch
+
+# Checks GitHub's published REST and GraphQL descriptions for changes that touch the app, using
+# `.github/api-watch.json` and the `API_VERSION` constant. When one is found, opens one pull request
+# that reports on both APIs and advances the recorded markers. `docs/api-notes.md`, section
+# "API change watch", explains how to handle it.
+on:
+  schedule:
+    - cron: '0 6 1 * *'
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time, so two runs never race to open the pull request.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  # Runs repository code, so it gets read-only scopes and hands its result on as an artifact.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read # find an open watch pull request
+    outputs:
+      open-pr: ${{ steps.watch.outputs.code == '2' && steps.find.outputs.open == 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - name: Find an open watch pull request
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          count="$(gh pr list --head bot/api-watch --state open --json number --jq length)"
+          if [[ "$count" == 0 ]]; then open=false; else open=true; fi
+          echo "open=$open" >> "$GITHUB_OUTPUT"
+      # While a watch pull request is open, check without writing: that pull request is the reminder,
+      # and the maintainer's commits on its branch stay untouched.
+      - name: Check both APIs
+        id: watch
+        env:
+          OPEN: ${{ steps.find.outputs.open }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/api-watch"
+          code=0
+          if [[ "$OPEN" == true ]]; then
+            node scripts/api-watch.mjs || code=$?
+          else
+            node scripts/api-watch.mjs --write --report "$RUNNER_TEMP/api-watch/report.md" || code=$?
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - name: Fail on an unreadable source
+        if: steps.watch.outputs.code != '0' && steps.watch.outputs.code != '2'
+        env:
+          CODE: ${{ steps.watch.outputs.code }}
+        run: |
+          echo "::error::The watch could not read a source (exit $CODE). The report above names the file and the fix."
+          exit 1
+      - name: Save the changes
+        if: steps.watch.outputs.code == '2' && steps.find.outputs.open == 'false'
+        run: git diff > "$RUNNER_TEMP/api-watch/changes.patch"
+      - if: steps.watch.outputs.code == '2' && steps.find.outputs.open == 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-watch
+          path: ${{ runner.temp }}/api-watch/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Holds a write token, so it runs no repository code: the checkout only gives the patch a tree to
+  # apply to. It accepts only changes to the two marker files.
+  open-pr:
+    needs: check
+    if: needs.check.outputs.open-pr == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-bot
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: api-watch
+          path: ${{ runner.temp }}/api-watch
+      - name: Check and apply the changes
+        run: |
+          patch="$RUNNER_TEMP/api-watch/changes.patch"
+          [[ -s "$RUNNER_TEMP/api-watch/report.md" ]] || { echo "The report is missing."; exit 1; }
+
+          files="$(git apply --numstat "$patch" | cut -f3 | sort)"
+          for file in $files; do
+            case "$file" in
+              .github/api-watch.json | src-tauri/src/github/mod.rs) ;;
+              *) echo "The patch changes an unexpected file: $file"; exit 1 ;;
+            esac
+          done
+
+          # In mod.rs, every changed line must be the API_VERSION constant.
+          bad="$(awk '
+            /^diff --git / { in_mod = ($3 == "a/src-tauri/src/github/mod.rs") ; next }
+            in_mod && /^(\+\+\+|---) / { next }
+            in_mod && /^[-+]/ && !/^[-+]pub const API_VERSION: &str = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]";$/ { print }
+          ' "$patch")"
+          if [[ -n "$bad" ]]; then
+            echo "The patch changes a line in mod.rs other than API_VERSION:"
+            printf '%s\n' "$bad"
+            exit 1
+          fi
+
+          git apply --include='.github/api-watch.json' --include='src-tauri/src/github/mod.rs' "$patch"
+      - name: Commit the changes
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c bot/api-watch
+          git commit -am 'chore: record GitHub API watch changes'
+      # Minted after the patch is checked, so the token exists only for the push and the pull request.
+      - id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      # Overwrites a branch left from an earlier watch pull request. This job runs only while no watch
+      # pull request is open, so no maintainer commits are lost.
+      - name: Push the branch
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh auth setup-git
+          git push --force origin bot/api-watch
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh pr create --base main --head bot/api-watch \
+            --title 'GitHub API watch: changes to review' \
+            --body-file "$RUNNER_TEMP/api-watch/report.md"
