@@ -1,4 +1,5 @@
 import { getResponse } from 'msw';
+import { ERROR_CASE_CI_BRANCH, ERROR_CASES_REPO } from '../data/generate-inbox';
 import { createMockState, type MockState, type Scenario } from '../mock-state';
 import { createRestHandlers } from './rest';
 
@@ -423,6 +424,29 @@ describe('GET /repos/:owner/:repo/actions/runs', () => {
     const { call } = setup();
 
     expect((await call('/repos/nobody/nothing/actions/runs')).status).toBe(404);
+  });
+});
+
+describe('error-case threads', () => {
+  it('should answer 404 for the release of "Conversation: release not found"', async () => {
+    const { state, call } = setup();
+    const thread = state.accounts.mainuser.inbox.threads.find(({ notification }) => notification.subject.title === 'Conversation: release not found');
+
+    const response = await call(new URL(thread?.notification.subject.url ?? '').pathname);
+
+    expect(response.status).toBe(404);
+  });
+
+  it('should answer 404 for the runs of the CI run case branch, and list runs for any other branch of that repository', async () => {
+    const { call } = setup();
+    const runs = (branch: string) => call(`/repos/${ERROR_CASES_REPO}/actions/runs?branch=${encodeURIComponent(branch)}&status=completed&per_page=100`);
+
+    const failing = await runs(ERROR_CASE_CI_BRANCH);
+    const other = await runs('main');
+
+    expect(failing.status).toBe(404);
+    expect(other.status).toBe(200);
+    expect(await other.json()).toEqual({ total_count: 0, workflow_runs: [] });
   });
 });
 

@@ -11,7 +11,7 @@ import { type FetchError, useGithubFetch } from '../../hooks/use-github-fetch';
 import { fetchPrChecks, openLink } from '../../ipc/commands';
 import { type ActionId, describeGithubError } from '../feedback/github-errors';
 import type { MessageAction } from '../feedback/message';
-import { MissingContent } from '../feedback/missing-content';
+import { MessageBanner } from '../feedback/message-banner';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { CheckItem } from './check-item';
 import { NewDivider } from './conversation-timeline';
@@ -167,7 +167,7 @@ function describesPullRequest(error: FetchError): boolean {
 export function PrChecks({ threadId, checksUrl, changedSince = null, onPullRequestError }: PrChecksProps) {
   const { data, error, loading, autoRetryAt, retry, retriedByReader } = useGithubFetch(threadId, fetchPrChecks);
   const sectionRef = useRef<HTMLElement>(null);
-  const missingRef = useRef<HTMLDivElement>(null);
+  const messageRef = useRef<HTMLElement>(null);
 
   const pullRequestError = error !== null && describesPullRequest(error) ? error : null;
   const sectionError = pullRequestError === null ? error : null;
@@ -180,7 +180,7 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
     return () => onPullRequestError(null);
   }, [pullRequestError, onPullRequestError]);
 
-  const entry = sectionError === null ? null : describeGithubError(sectionError, { target: 'prChecks', itemType: 'PullRequest' }, { authMethod: null, savedCopy: false, autoRetryAt, canUseToken: false });
+  const entry = sectionError === null ? null : describeGithubError(sectionError, { target: 'prChecks', itemType: 'PullRequest' }, { authMethod: null, contentShown: false, savedCopy: false, autoRetryAt, canUseToken: false });
   if (sectionError !== null && entry === null) {
     throw new Error(`The catalog has no entry for a ${sectionError.kind} PR checks error.`);
   }
@@ -190,7 +190,7 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
 
   useEffect(() => {
     if (entry !== null && retriedByReader) {
-      missingRef.current?.focus();
+      messageRef.current?.focus();
     }
   }, [entry, retriedByReader]);
 
@@ -218,7 +218,7 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
 
   let content;
   if (entry !== null) {
-    content = <MissingContent ref={missingRef} placement="section" headingLevel="h3" title={entry.title} description={entry.description} icon={entry.icon} action={entry.action === null ? undefined : toAction(entry.action)} />;
+    content = <MessageBanner ref={messageRef} placement="section" message={{ title: entry.title, description: entry.description, variant: entry.variant, icon: entry.icon, action: entry.action === null ? undefined : toAction(entry.action) }} />;
   } else if (loading || data === null) {
     content = (
       <div role="status">

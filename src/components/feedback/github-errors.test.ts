@@ -6,7 +6,7 @@ import { describeDeleteBranchFailure, describeGithubError, type ActionId, type E
 const RESUME_AT = '2026-12-05T15:00:00Z';
 const RETRY_AT = '2026-12-05T15:05:00Z';
 const SUBJECT = { target: 'conversation', itemType: 'Issue' } as const;
-const CONTEXT: ErrorContext = { authMethod: 'oauth', savedCopy: false, autoRetryAt: null, canUseToken: true };
+const CONTEXT: ErrorContext = { authMethod: 'oauth', contentShown: false, savedCopy: false, autoRetryAt: null, canUseToken: true };
 
 const OFFLINE: ConversationError = { kind: 'offline' };
 const NOT_FOUND: ConversationError = { kind: 'notFound' };
@@ -24,26 +24,26 @@ function action(error: ConversationError, context: Partial<ErrorContext> = {}): 
 describe('describeGithubError', () => {
   it.each<[string, ConversationError, Partial<ErrorContext>, ActionId | null | undefined]>([
     ['offline, no content', OFFLINE, {}, null],
-    ['offline, saved copy', OFFLINE, { savedCopy: true }, undefined],
+    ['offline, saved copy', OFFLINE, { contentShown: true, savedCopy: true }, undefined],
     ['rateLimited, retry scheduled', RATE_LIMITED, { autoRetryAt: RETRY_AT }, null],
     ['rateLimited, retries used up', RATE_LIMITED, {}, 'openOnGithub'],
-    ['rateLimited, saved copy, retries used up', RATE_LIMITED, { savedCopy: true }, 'openOnGithub'],
+    ['rateLimited, saved copy, retries used up', RATE_LIMITED, { contentShown: true, savedCopy: true }, 'openOnGithub'],
     ['serverError, retry scheduled', SERVER_ERROR, { autoRetryAt: RETRY_AT }, null],
-    ['serverError, saved copy, retry scheduled', SERVER_ERROR, { savedCopy: true, autoRetryAt: RETRY_AT }, null],
+    ['serverError, saved copy, retry scheduled', SERVER_ERROR, { contentShown: true, savedCopy: true, autoRetryAt: RETRY_AT }, null],
     ['serverError, retries used up', SERVER_ERROR, {}, 'openOnGithub'],
-    ['serverError, saved copy, retries used up', SERVER_ERROR, { savedCopy: true }, 'openOnGithub'],
+    ['serverError, saved copy, retries used up', SERVER_ERROR, { contentShown: true, savedCopy: true }, 'openOnGithub'],
     ['other', OTHER, {}, 'retry'],
-    ['other, saved copy', OTHER, { savedCopy: true }, 'retry'],
+    ['other, saved copy', OTHER, { contentShown: true, savedCopy: true }, 'retry'],
     ['forbidden', FORBIDDEN, {}, 'openOnGithub'],
-    ['forbidden, saved copy', FORBIDDEN, { savedCopy: true }, 'openOnGithub'],
+    ['forbidden, saved copy', FORBIDDEN, { contentShown: true, savedCopy: true }, 'openOnGithub'],
     ['notFound', NOT_FOUND, {}, 'openOnGithub'],
-    ['notFound, saved copy', NOT_FOUND, { savedCopy: true }, 'openOnGithub'],
+    ['notFound, saved copy', NOT_FOUND, { contentShown: true, savedCopy: true }, 'openOnGithub'],
     ['restricted, token panel available', RESTRICTED, {}, 'useToken'],
     ['restricted, no token panel', RESTRICTED, { canUseToken: false }, 'openOnGithub'],
     ['gone', { kind: 'gone' }, {}, undefined],
-    ['gone, saved copy', { kind: 'gone' }, { savedCopy: true }, undefined],
+    ['gone, saved copy', { kind: 'gone' }, { contentShown: true, savedCopy: true }, undefined],
     ['sessionEnded', { kind: 'sessionEnded' }, {}, undefined],
-    ['sessionEnded, saved copy', { kind: 'sessionEnded' }, { savedCopy: true }, undefined],
+    ['sessionEnded, saved copy', { kind: 'sessionEnded' }, { contentShown: true, savedCopy: true }, undefined],
   ])('should give the action for %s', (_name, error, context, expected) => {
     expect(action(error, context)).toBe(expected);
   });
@@ -52,6 +52,14 @@ describe('describeGithubError', () => {
     for (const autoRetryAt of [null, RETRY_AT]) {
       expect(action(error, { autoRetryAt })).not.toBe('retry');
     }
+  });
+
+  it.each<[string, Partial<ErrorContext>, string, string]>([
+    ['nothing shown', {}, "Couldn't load this conversation.", "acme hasn't approved GitThreads. Ask an owner of the organization to approve it."],
+    ['a confirmed copy shown', { contentShown: true }, "acme hasn't approved GitThreads.", 'Ask an owner of the organization to approve it.'],
+    ['a saved copy shown', { contentShown: true, savedCopy: true }, "acme hasn't approved GitThreads.", 'Ask an owner of the organization to approve it. This is a saved copy.'],
+  ])('should word a restricted error with %s', (_name, context, title, description) => {
+    expect(describeGithubError(RESTRICTED, SUBJECT, { ...CONTEXT, ...context })).toMatchObject({ title, description });
   });
 
   it('should name the token step only for a token sign-in', () => {

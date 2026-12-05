@@ -204,7 +204,8 @@ describe('PrChecks', () => {
         for (let retry = 0; retry < MAX_AUTO_RETRIES; retry += 1) {
           await act(() => vi.advanceTimersByTimeAsync(2 * 60_000));
         }
-        await userEvent.click(await within(section).findByRole('button', { name: 'Open on GitHub' }));
+        const [openOnGithub] = await within(section).findAllByRole('button', { name: 'Open on GitHub' });
+        await userEvent.click(openOnGithub);
 
         expect(openLink).toHaveBeenCalledWith({ url: CHECKS_URL });
       } finally {
@@ -237,9 +238,9 @@ describe('PrChecks', () => {
       await act(async () => rejectRetry({ kind: 'other', message: 'boom again' }));
       await within(section).findByText('boom again.');
       expect(section).not.toHaveFocus();
-      const message = screen.getByRole('group', { name: "Couldn't load PR checks." });
+      const message = screen.getByRole('region', { name: "Couldn't load PR checks." });
       expect(message).toHaveFocus();
-      expect(message).toHaveAccessibleDescription('boom again.');
+      expect(message).toHaveTextContent('boom again.');
     });
 
     it('should announce a failure on first load once, and not announce a failed retry', async () => {

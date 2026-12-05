@@ -1,4 +1,4 @@
-import { ERROR_CASES_REPO, generateInbox, subjectTypes, type GenerateInboxOptions, type MockPullRequestConversation, type MockInbox, type MockThread } from './generate-inbox';
+import { ERROR_CASE_CI_BRANCH, ERROR_CASES_REPO, generateInbox, subjectTypes, type GenerateInboxOptions, type MockPullRequestConversation, type MockInbox, type MockThread } from './generate-inbox';
 
 const classifyReasons = ['assign', 'review_requested', 'author', 'mention', 'team_mention', 'approval_requested', 'security_alert'];
 
@@ -32,7 +32,7 @@ describe('generateInbox', () => {
   describe('error cases', () => {
     const THREAD_COUNT = 200;
     const withCases = inboxFor({ seed: 1, threadCount: THREAD_COUNT, errorCases: true });
-    const errorThreads = withCases.threads.filter((thread) => thread.failure !== undefined);
+    const errorThreads = withCases.threads.filter((thread) => thread.failure !== undefined || thread.branchChange !== undefined);
 
     it('should leave every generated thread, repository, and workflow run as the inbox without them', () => {
       const without = inboxFor({ seed: 1, threadCount: THREAD_COUNT });
@@ -46,7 +46,8 @@ describe('generateInbox', () => {
     it('should put every case in one public repository, read and older than every generated thread', () => {
       const oldestGenerated = withCases.threads.slice(0, THREAD_COUNT).reduce((oldest, { notification }) => Math.min(oldest, Date.parse(notification.updated_at)), Infinity);
 
-      expect(errorThreads).toHaveLength(13);
+      expect(errorThreads).toHaveLength(27);
+      expect(new Set(withCases.threads.map(({ notification }) => notification.id)).size).toBe(withCases.threads.length);
       for (const { notification } of errorThreads) {
         expect(notification.repository).toMatchObject({ full_name: ERROR_CASES_REPO, private: false });
         expect(notification.unread).toBe(false);
@@ -54,10 +55,19 @@ describe('generateInbox', () => {
       }
     });
 
-    it('should make each Delete branch case a merged pull request by the user with a deletable head branch', () => {
-      const deleteCases = errorThreads.filter((thread) => thread.failure?.operation === 'deleteRef');
+    it('should give the CI run case a title in GitHub CI format that names its branch, so the app asks for its runs', () => {
+      const ci = errorThreads.find(({ notification }) => notification.subject.type === 'CheckSuite');
 
-      expect(deleteCases).toHaveLength(3);
+      const parsed = /^(.+) workflow run(?:, Attempt #\d+)? (?:succeeded|failed at startup|failed|cancelled|skipped) for (\S+) branch$/.exec(ci?.notification.subject.title ?? '');
+
+      expect(parsed?.[1]).toBe('Conversation: CI run not found');
+      expect(parsed?.[2]).toBe(ERROR_CASE_CI_BRANCH);
+    });
+
+    it('should make each Delete branch case a merged pull request by the user with a deletable head branch', () => {
+      const deleteCases = errorThreads.filter(({ notification }) => notification.subject.title.startsWith('Delete branch:'));
+
+      expect(deleteCases).toHaveLength(7);
       for (const { conversation, notification } of deleteCases) {
         if (conversation.kind !== 'pullRequest') {
           throw new Error(`${notification.subject.title} is not a pull request`);

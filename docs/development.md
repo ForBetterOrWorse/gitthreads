@@ -326,24 +326,31 @@ Set one with `pnpm mock:tick scenario <name>` or `POST /__mock/scenario {"name":
 
 ### Error cases
 
-`mainuser`'s inbox also holds a public repository, `mock-org/error-cases`, for checking how the app shows each GitHub error. Each thread in it always fails one request in one way, and its title names the case, such as "PR checks: access denied". Open the thread to see the case. There is nothing to switch on, and a restart or `pnpm mock:tick reset` keeps the threads.
+`mainuser`'s inbox also holds a public repository, `mock-org/error-cases`, for checking each error the app can show for one thread. Each thread in it fails one request in one way, and its title names the case, such as "PR checks: access denied". Open the thread to see the case. There is nothing to switch on, and a restart or `pnpm mock:tick reset` keeps the threads.
 
-- **One thread, not every request.** Only the thread's own request fails. The inbox sync and the activity check succeed for these threads, so the app shows no sync banner. The `server-error`, `rate-limited`, and `auth-revoked` scenarios fail every GraphQL request instead, the sync included, and win over an error case while set.
-- **Out of the way.** The threads are read and older than every generated thread, so they sit at the bottom of the inbox and add nothing to unread counts. Find them in the sidebar under `mock-org` > `error-cases`. Ticks never add a thread to this repository.
+- **One thread, not every request.** Only the thread's own request fails. The inbox sync and the activity check succeed for these threads, so the app shows no sync banner. The sync's own CI run lookup also gets the CI run case's `404`, which it treats as a thread with no pull request. The `server-error`, `rate-limited`, and `auth-revoked` scenarios fail every request instead, the sync included, and win over an error case while set.
+- **Out of the way.** The threads are read and older than every generated thread, so they sit at the bottom of the inbox and add nothing to unread counts. Find them in the sidebar under `mock-org` > `error-cases`. Ticks never add a thread to this repository. A "Refresh" case moves to the top of the inbox once it has been opened, and the mock keeps it read.
+- **Refresh over a saved copy.** A "Refresh" case loads the first time it is opened, and the mock then gives it new activity (a later `updated_at`). Press sync, or wait for the next sync: the sync sees the change, the open pane asks again, and that request fails, so the pane shows its warning banner over the saved copy. Every request after that sync fails too. After a mock server restart or `pnpm mock:tick reset`, the next request loads again.
 - **Delete branch.** The Delete branch cases are merged pull requests by `mainuser` whose head branch still exists. A failure never deletes the branch, so each case can be tried again.
+- **A pull request that changes.** "Delete branch: new commits after merge" and "Delete branch: became the default branch" load unchanged at first. Later answers show a new commit on the branch, or the branch as the repository's default, so the app's check right before deleting refuses. Wait two seconds after the pull request loads before pressing Delete branch: answers in the first two seconds still show it unchanged, because a dev build sends its first request twice. The mock never deletes these branches. If the delete request reaches it, it refuses with its own message.
 - **Org restriction.** The "org hasn't approved" cases answer with GitHub's OAuth App restriction message for `mock-org`. The app shows that case only with an OAuth sign-in, and reads it as access denied with a token. To see it, choose "Sign in with GitHub" and approve with `pnpm mock:tick device-flow approve mainuser`.
-- **Not covered.** A failed refresh over a saved copy needs a thread that loaded once and then fails. Use scenarios for it: open a thread, set `server-error`, run `pnpm mock:tick mention`, and reopen the thread.
 
-The titles are "Conversation: _case_" (issues whose conversation query fails), "PR checks: _case_" (open pull requests whose conversation loads and whose checks query fails), and "Delete branch: _case_" (merged pull requests whose `deleteRef` mutation fails).
+The cases, by title:
 
-| Case                | Conversation | PR checks | Delete branch | GraphQL response                                                                         |
-| ------------------- | ------------ | --------- | ------------- | ---------------------------------------------------------------------------------------- |
-| server error        | Yes          | Yes       | Yes           | `500`                                                                                    |
-| rate limit          | Yes          | Yes       | Yes           | `200` with a `RATE_LIMITED` error and no reset header, so the app waits its 60 s default |
-| access denied       | Yes          | Yes       | No            | `200` with a `FORBIDDEN` error                                                           |
-| not found           | Yes          | Yes       | No            | `200` with a `NOT_FOUND` error                                                           |
-| org hasn't approved | Yes          | Yes       | No            | `200` with a `FORBIDDEN` error that carries GitHub's OAuth App restriction message       |
-| branch protection   | No           | No        | Yes           | `200` with an untyped error and a branch protection message (the mock's own wording)     |
+- **Conversation** (the conversation request fails every time): "Conversation: server error", "Conversation: rate limit", "Conversation: access denied", "Conversation: not found", and "Conversation: org hasn't approved" are issues. "Conversation: pull request not found", "Conversation: discussion not found", "Conversation: commit not found", and "Conversation: release not found" cover the other item types. The CI run case is titled "Conversation: CI run not found workflow run failed for error-case-ci branch", because the app asks for a CI run's details only when the title is in GitHub's format.
+- **Refresh** (issues that load once, then fail after the next sync): "Refresh: server error", "Refresh: rate limit", "Refresh: access denied", "Refresh: not found", and "Refresh: org hasn't approved".
+- **PR checks** (open pull requests whose conversation loads and whose checks query fails): "PR checks: server error", "PR checks: rate limit", "PR checks: access denied", "PR checks: not found", and "PR checks: org hasn't approved".
+- **Delete branch** (merged pull requests): "Delete branch: server error", "Delete branch: rate limit", "Delete branch: access denied", "Delete branch: branch protection", and "Delete branch: branch already deleted" fail the `deleteRef` mutation. "Delete branch: new commits after merge" and "Delete branch: became the default branch" change before the delete.
+
+| Case                | Response                                                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| server error        | `500`                                                                                                                                            |
+| rate limit          | `200` with a `RATE_LIMITED` error and no reset header, so the app waits its 60 s default                                                         |
+| access denied       | `200` with a `FORBIDDEN` error                                                                                                                   |
+| not found           | `200` with a `NOT_FOUND` error. The release and the CI run cases use REST, so they get a `404` for the release or for the branch's workflow runs |
+| org hasn't approved | `200` with a `FORBIDDEN` error that carries GitHub's OAuth App restriction message                                                               |
+| branch protection   | `200` with an untyped error and a branch protection message (the mock's own wording)                                                             |
+| branch deleted      | `200` with a `NOT_FOUND` error for the `deleteRef` mutation                                                                                      |
 
 ### Ticks
 

@@ -22,7 +22,7 @@ The facts that shape the decision:
 ## Decision
 
 1. **A server error is its own kind.** `ConversationError::ServerError` (`serverError`) covers the failures `is_transient()` marks, and `other` keeps the rest.
-2. **The app retries a server error by itself, then offers Open on GitHub.** `useGithubFetch` fetches again after 15, 30, then 60 seconds. While a retry is scheduled the message says GitThreads will try again and offers no button. After the last retry it says trying again didn't help and offers Open on GitHub. Rate limits and server errors share one budget of `MAX_AUTO_RETRIES` per opened thread.
+2. **The app retries a server error by itself, then offers Open on GitHub.** `useGithubFetch` fetches again after 15, 30, then 60 seconds. While a retry is scheduled the message says GitThreads will try again and offers no button. After the last retry it drops the retry note and offers Open on GitHub. Rate limits and server errors share one budget of `MAX_AUTO_RETRIES` per opened thread.
 3. **One action per message at most.** `Message` and the error catalog carry one action, not a primary and a secondary. `other` offers Try again, since the reader may have fixed its cause, such as by unlocking the credential store. Open on GitHub stays in the header.
 4. **No green button in missing content.** `MissingContent` draws its action as a default `Button`, not `Blankslate.PrimaryAction`. Green marks the one action a view exists for, such as signing in or submitting a token. A way out of an error or an empty state is never that action.
 5. **Delete branch does not retry by itself.** A server error there keeps Delete branch in the box, ready at once, because the user started the action and it changes data.

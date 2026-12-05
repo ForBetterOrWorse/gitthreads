@@ -6,7 +6,7 @@ import { issuePost, pullRequestPost } from './data/posts';
 import { createRandom } from './data/random';
 import { expireAccessTokens } from './handlers/oauth';
 import { type AccountName, accountNames, defaultTickAccounts, isAccountName } from './accounts';
-import { type AccountData, accountDeviceOutcomes, deviceOutcomes, isDeviceOutcome, isScenario, type MockState } from './mock-state';
+import { type AccountData, accountDeviceOutcomes, deviceOutcomes, isDeviceOutcome, isScenario, type MockState, nextUpdateTime } from './mock-state';
 
 export const tickKinds = ['new', 'new-pr', 'mention', 'team-mention', 'comment-without-mention', 'approval'] as const;
 
@@ -19,7 +19,6 @@ export function isTickKind(value: unknown): value is TickKind {
 type Repository = MockInbox['repos'][number];
 type CommentThread = MockThread & { conversation: { kind: 'issue' | 'pullRequest' | 'discussion' } };
 
-const SECOND_MS = 1000;
 const FIRST_TICK_ID = 3_000_000_000;
 const TICK_AUTHOR: MockAuthor = { login: 'mock-tick', avatarUrl: mockAvatarUrl('mock-tick') };
 const PLAIN_COMMENT = 'Thanks, I pushed an update that addresses the feedback.';
@@ -44,12 +43,6 @@ function isCommentThread(thread: MockThread): thread is CommentThread {
 
 function oldestFirst(a: MockThread, b: MockThread): number {
   return a.notification.updated_at.localeCompare(b.notification.updated_at) || a.notification.id.localeCompare(b.notification.id);
-}
-
-function nextTickTime(data: AccountData): string {
-  const latestUpdate = data.inbox.threads.reduce((latest, thread) => Math.max(latest, Date.parse(thread.notification.updated_at)), 0);
-  const ms = Math.max(Date.now(), data.lastModified.getTime(), latestUpdate) + SECOND_MS;
-  return `${new Date(ms).toISOString().slice(0, 19)}Z`;
 }
 
 function nextThreadId(data: AccountData): string {
@@ -229,7 +222,7 @@ function commentWithoutMentionTick(data: AccountData, updatedAt: string): MockTh
 
 export function applyTick(state: MockState, account: AccountName, kind: TickKind): { threadId: string } {
   const data = state.accounts[account];
-  const updatedAt = nextTickTime(data);
+  const updatedAt = nextUpdateTime(data);
   let thread: MockThread;
   switch (kind) {
     case 'new':

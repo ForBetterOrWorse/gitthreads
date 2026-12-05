@@ -146,6 +146,18 @@ describe('ConversationPane', () => {
     expect(screen.queryByRole('region', { name: 'PR checks' })).not.toBeInTheDocument();
   });
 
+  it.each([
+    { name: 'GitHub confirmed the conversation', fetchConversation: () => makeConversation(), note: false },
+    { name: 'the refresh is still waiting', fetchConversation: () => new Promise<Conversation>(() => undefined), note: true },
+  ])('should call the conversation a saved copy beside a checks access error only when it is one: $name', async ({ fetchConversation, note }) => {
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: fetchConversation, fetch_pr_checks: () => Promise.reject({ kind: 'forbidden' } satisfies ConversationError) });
+    open([makeThread()]);
+    render(<ConversationPane />);
+
+    const banner = await screen.findByRole('region', { name: 'You may have lost access to this pull request.' });
+    expect(banner.textContent?.includes('This is a saved copy.')).toBe(note);
+  });
+
   it('should show no banner when the refresh fails offline with a saved copy', async () => {
     installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => Promise.reject({ kind: 'offline' } satisfies ConversationError) });
     open([makeThread()]);

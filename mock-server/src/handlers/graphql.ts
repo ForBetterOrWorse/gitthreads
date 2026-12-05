@@ -1,8 +1,8 @@
 import { HttpResponse } from 'msw';
 import { graphql, type GraphQLHandler, type GraphQLVariables } from 'msw/graphql';
-import type { MockConversation, MockDiscussionConversation, MockFailureKind, MockFailureOperation, MockInbox, MockIssueConversation, MockPullRequestConversation, MockThread } from '../data/generate-inbox';
+import type { MockBranchChange, MockConversation, MockDiscussionConversation, MockFailureKind, MockFailureOperation, MockInbox, MockIssueConversation, MockPullRequestConversation, MockThread } from '../data/generate-inbox';
 import type { AccountName } from '../accounts';
-import type { MockState } from '../mock-state';
+import { type MockState, nextUpdateTime } from '../mock-state';
 import { authenticate } from './accepted-token';
 import { type ActivityRef, commitShape, discussionActivityShape, discussionSearchNode, discussionShape, discussionStateShape, issueActivityShape, issueShape, issueStateShape, pullRequestChecksShape, pullRequestShape } from './graphql-shapes';
 
@@ -57,6 +57,34 @@ function failureResponse(kind: MockFailureKind, path: string[], repo: string, ex
   }
 }
 
+/**
+ * A dev build of the app runs React in StrictMode, which sends the pane's first conversation request twice at once. Answers this
+ * soon after a case's first answer count as that first answer, so both copies show the pull request before its branch changes.
+ */
+export const FIRST_ANSWER_GRACE_MS = 2000;
+
+/** The answer to `DeleteRef` on a branch change case. The app's re-check should refuse before it gets here, and the branch stays either way. */
+const KEPT_BRANCH_MESSAGE = 'The mock keeps this branch: the app should have refused to delete it after its re-check.';
+
+/** A different tip than the merge's head commit. */
+const NEW_COMMIT_OID = 'f'.repeat(40);
+
+/** Changes a pull request the way GitHub would after a push to its branch, or after the branch became the default. */
+function changeBranch(pullRequest: MockPullRequestConversation, change: MockBranchChange): void {
+  const { headRef } = pullRequest;
+  if (!headRef) {
+    throw new Error(`A branch change case has no head branch: #${pullRequest.number}`);
+  }
+  switch (change) {
+    case 'newCommits':
+      headRef.target = { oid: NEW_COMMIT_OID };
+      break;
+    case 'defaultBranch':
+      pullRequest.headRepository = { ...pullRequest.headRepository, defaultBranchRef: { name: headRef.name } };
+      break;
+  }
+}
+
 /** The first private repository of the inbox, which the forbidden-repo scenario locks. */
 export function findForbiddenRepo(inbox: MockInbox): string | null {
   return inbox.repos.find((repo) => repo.private)?.full_name ?? null;
@@ -77,6 +105,10 @@ function findThread(inbox: MockInbox, variables: GraphQLVariables, kind: MockCon
       return conversation.kind === kind && 'number' in conversation && conversation.number === variables.number;
     }) ?? null
   );
+}
+
+function findCommitThread(inbox: MockInbox, variables: GraphQLVariables): MockThread | null {
+  return threadsOf(inbox, repoName(variables)).find((thread) => thread.conversation.kind === 'commit' && thread.conversation.oid === variables.oid) ?? null;
 }
 
 function findConversation<K extends MockConversation['kind']>(inbox: MockInbox, variables: GraphQLVariables, kind: K): Extract<MockConversation, { kind: K }> | null {
@@ -156,6 +188,7 @@ const repositoryOperations: Operation[] = [
     path: ['repository', 'discussion'],
     repoOf: (_inbox, variables) => repoName(variables),
     resolve: (inbox, variables) => lookup(inbox, variables, 'discussion', 'discussion', 'a Discussion', (discussion) => discussionShape(discussion, variables.after as string | null | undefined)),
+    failable: { operation: 'conversation', threadOf: (inbox, variables) => findThread(inbox, variables, 'discussion') },
   },
   {
     name: 'CommitConversation',
@@ -167,12 +200,13 @@ const repositoryOperations: Operation[] = [
       if (missing) {
         return missing;
       }
-      const commit = threadsOf(inbox, repoName(variables)).find((thread) => thread.conversation.kind === 'commit' && thread.conversation.oid === variables.oid)?.conversation;
+      const commit = findCommitThread(inbox, variables)?.conversation;
       if (commit?.kind !== 'commit') {
         return notFound(['repository', 'object'], `Could not resolve to an object with the oid of ${String(variables.oid)}.`);
       }
       return { value: commitShape(commit) };
     },
+    failable: { operation: 'conversation', threadOf: findCommitThread },
   },
 ];
 
@@ -335,15 +369,53 @@ export function createGraphqlHandlers(state: MockState, { sleep = defaultSleep }
     });
   }
 
+  /**
+   * How an error case answers a request for its own operation: with a failure response, or null to answer normally. A refresh
+   * case answers its first request normally and moves its `updated_at` forward; once a notifications listing has shown that,
+   * it fails. A branch change case changes its pull request once its first answer is past the grace period.
+   */
+  function errorCaseAnswer(account: AccountName, operation: Operation & { failable: NonNullable<Operation['failable']> }, thread: MockThread, repo: string, extra: Record<string, unknown>): Response | null {
+    const data = state.accounts[account];
+    const id = thread.notification.id;
+    const first = data.firstAnswers.get(id);
+    const { failure, branchChange } = thread;
+    const kind = operation.failable.operation;
+
+    if (branchChange !== undefined && kind === 'deleteRef') {
+      return HttpResponse.json({ data: { ...wrap(operation.path, null), ...extra }, errors: [{ path: operation.path, message: KEPT_BRANCH_MESSAGE }] });
+    }
+    if (branchChange !== undefined && kind === 'conversation' && thread.conversation.kind === 'pullRequest') {
+      if (!first) {
+        data.firstAnswers.set(id, { at: state.now().getTime(), listed: false });
+      } else if (state.now().getTime() - first.at >= FIRST_ANSWER_GRACE_MS) {
+        changeBranch(thread.conversation, branchChange);
+      }
+      return null;
+    }
+    if (failure === undefined || failure.operation !== kind) {
+      return null;
+    }
+    if (failure.timing === 'afterRefresh' && !first?.listed) {
+      if (!first) {
+        data.firstAnswers.set(id, { at: state.now().getTime(), listed: false });
+        thread.notification = { ...thread.notification, updated_at: nextUpdateTime(data) };
+        state.touch(account);
+      }
+      return null;
+    }
+    return failureResponse(failure.kind, operation.path, repo, extra);
+  }
+
   function handle(operation: Operation) {
     return register(operation.name, operation.kind, (account, _query, variables, extra) => {
       const { inbox } = state.accounts[account];
       const repo = operation.repoOf(inbox, variables);
       const forbidden = state.scenario === 'forbidden-repo' && repo !== null && repo === findForbiddenRepo(inbox);
       const { failable } = operation;
-      const failure = forbidden || !failable ? undefined : failable.threadOf(inbox, variables)?.failure;
-      if (failure !== undefined && failure.operation === failable?.operation && repo !== null) {
-        return failureResponse(failure.kind, operation.path, repo, extra);
+      const thread = forbidden || !failable ? null : failable.threadOf(inbox, variables);
+      const failed = thread !== null && failable && repo !== null ? errorCaseAnswer(account, { ...operation, failable }, thread, repo, extra) : null;
+      if (failed) {
+        return failed;
       }
       const outcome: Outcome = forbidden ? { error: { type: 'FORBIDDEN', path: operation.path, message: `Resource not accessible by personal access token for ${repo}` } } : operation.resolve(inbox, variables, () => state.touch(account));
 

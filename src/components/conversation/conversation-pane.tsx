@@ -64,12 +64,13 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
 
   // With nothing to show, the error replaces the conversation. With a conversation, it is a warning banner above it.
   // The reader's Try again moves focus to the body so it is not lost with the button, and a failed retry moves it to the new message.
-  const entry = thread !== null && error !== null ? describeGithubError(error, { target: 'conversation', itemType: thread.subjectType }, { authMethod, savedCopy, autoRetryAt, canUseToken: onUseToken !== undefined }) : null;
+  const entry =
+    thread !== null && error !== null ? describeGithubError(error, { target: 'conversation', itemType: thread.subjectType }, { authMethod, contentShown: conversation !== null, savedCopy, autoRetryAt, canUseToken: onUseToken !== undefined }) : null;
   const missing = conversation === null ? entry : null;
   // An error that appears beside the conversation: the refresh's, or the one PR checks found about the pull request. Both describe the same item, so the refresh's replaces the other.
   const prChecksEntry =
     thread !== null && prChecksError?.threadId === thread.id
-      ? describeGithubError(prChecksError.error, { target: 'pullRequest', itemType: thread.subjectType }, { authMethod, savedCopy: true, autoRetryAt: null, canUseToken: onUseToken !== undefined })
+      ? describeGithubError(prChecksError.error, { target: 'pullRequest', itemType: thread.subjectType }, { authMethod, contentShown: true, savedCopy, autoRetryAt: null, canUseToken: onUseToken !== undefined })
       : null;
   const paneError = conversation === null ? null : (entry ?? prChecksEntry);
   // A link failure comes first because the reader just clicked, and it can be dismissed. The pane banners that wait show once it clears.
@@ -127,7 +128,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       <div className={styles.pane}>
         <LinkFailureBanner />
         <div className={styles.empty}>
-          <MissingContent placement="pane" title={`Select ${noun === 'item' ? 'an item' : 'a thread'} to read it`} />
+          <MissingContent title={`Select ${noun === 'item' ? 'an item' : 'a thread'} to read it`} />
         </div>
       </div>
     );
@@ -162,7 +163,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
 
   let body;
   if (conversation?.kind === 'none') {
-    body = <MissingContent placement="pane" headingLevel="h3" title="Details for this notification aren't available" action={{ label: 'Open on GitHub', external: true, onClick: () => openItemOnGithub(itemKey(thread.id, attention?.category)) }} />;
+    body = <MissingContent headingLevel="h3" title="Details for this notification aren't available" action={{ label: 'Open on GitHub', external: true, onClick: () => openItemOnGithub(itemKey(thread.id, attention?.category)) }} />;
   } else if (conversation?.kind === 'ciRun') {
     if (conversation.ciRun === null) {
       throw new Error('A ciRun conversation has no ciRun.');
@@ -175,14 +176,15 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
         <ConversationTimeline key={item?.key} conversation={conversation} collapse={{ events: attention.events, expanded: expansion.expanded, onExpand: expansion.expand }} />
       ) : (
         <>
-          <ConversationTimeline key={thread.id} conversation={conversation} newSince={newSince} endBreak={conversation.kind === 'pullRequest'} />
+          {/* The break separates the timeline from PR checks, which show nothing while they report an error about the whole pull request. */}
+          <ConversationTimeline key={thread.id} conversation={conversation} newSince={newSince} endBreak={conversation.kind === 'pullRequest' && prChecksEntry === null} />
           {conversation.kind === 'pullRequest' && (
             <PrChecks key={`checks:${thread.id}`} threadId={thread.id} checksUrl={`${conversation.htmlUrl}/checks`} changedSince={firstNewItemId(conversation.items, newSince) === null ? newSince : null} onPullRequestError={reportPullRequestError} />
           )}
         </>
       );
   } else if (missing) {
-    body = <MissingContent ref={missingRef} placement="pane" headingLevel="h3" title={missing.title} description={missing.description} icon={missing.icon} action={messageFor(missing).action} />;
+    body = <MissingContent ref={missingRef} headingLevel="h3" title={missing.title} description={missing.description} icon={missing.icon} action={messageFor(missing).action} />;
   } else if (loading) {
     body = (
       <div role="status">
@@ -197,7 +199,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   return (
     <div className={styles.pane}>
       <LinkFailureBanner />
-      <MessageBanner message={shownPaneError === null ? null : messageFor(shownPaneError)} />
+      <MessageBanner placement="pane" message={shownPaneError === null ? null : messageFor(shownPaneError)} />
       <NewUpdatesBanner threadId={thread.id} shown={shownNewUpdates} />
       <ConversationHeader thread={thread} attention={item?.attention} conversation={conversation} unavailableReason={unavailableReason} />
       <div ref={bodyRef} tabIndex={-1} className={styles.body}>

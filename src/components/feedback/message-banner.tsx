@@ -7,19 +7,21 @@ import type { Message } from './message';
 type MessageBannerProps = {
   /** `null` while nothing should show. */
   message: Message | null;
+  /** `pane` is flush at the top edge of one pane and about that pane's content. `section` is a bordered box in place of one section's content, about that section only. */
+  placement: 'pane' | 'section';
   /** The banner takes focus programmatically, so a caller can move focus to it. */
   ref?: Ref<HTMLElement>;
 };
 
-/** A message as a pane banner: flush, at the top edge of one pane, about that pane's content. */
-export function MessageBanner({ message, ref }: MessageBannerProps) {
+/** A message as a banner whose box shows its scope: one pane, or one section within it. */
+export function MessageBanner({ message, placement, ref }: MessageBannerProps) {
   return (
     <BannerSlot>
       {message === null ? null : (
         <Banner
           ref={ref}
           tabIndex={-1}
-          flush
+          flush={placement === 'pane'}
           title={message.title}
           variant={message.variant}
           primaryAction={

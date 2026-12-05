@@ -1,8 +1,11 @@
-.pane {
+.root {
   display: flex;
   flex-direction: column;
   justify-content: center;
   min-block-size: 100%;
+  box-sizing: border-box;
+  /* The icon and text read as centered a little low, so the bottom padding lifts them. */
+  padding-block-end: var(--base-size-32);
 }
 
 .visual {

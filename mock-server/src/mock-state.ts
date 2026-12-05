@@ -43,12 +43,22 @@ export interface OAuthTokens {
   issued: number;
 }
 
+/** The first answer to an error case that changes after it: a refresh case, or a pull request whose branch changes. */
+export interface FirstAnswer {
+  /** When the first answer went out (ms since epoch, from `MockState.now`). */
+  at: number;
+  /** For a refresh case: a notifications listing has shown the thread's moved `updated_at` since, so its requests fail. */
+  listed: boolean;
+}
+
 /** One account's data. Its version changes only when that account's inbox does. */
 export interface AccountData {
   inbox: MockInbox;
   /** Bumped by every mutation; REST handlers derive the ETag from it. */
   version: number;
   lastModified: Date;
+  /** The error cases answered once, by thread id. Kept apart from the inbox, which stays as generated; `reset()` clears it. */
+  firstAnswers: Map<string, FirstAnswer>;
 }
 
 export interface MockStateOptions extends Omit<GenerateInboxOptions, 'login' | 'userId' | 'errorCases'> {
@@ -77,6 +87,15 @@ export interface MockState {
   reset(): void;
 }
 
+const SECOND_MS = 1000;
+
+/** A time later than every thread of the account and its last change, so the app's next sync reads a thread updated to it as new activity. */
+export function nextUpdateTime(data: AccountData): string {
+  const latestUpdate = data.inbox.threads.reduce((latest, thread) => Math.max(latest, Date.parse(thread.notification.updated_at)), 0);
+  const ms = Math.max(Date.now(), data.lastModified.getTime(), latestUpdate) + SECOND_MS;
+  return `${new Date(ms).toISOString().slice(0, 19)}Z`;
+}
+
 export function isScenario(value: unknown): value is Scenario {
   return typeof value === 'string' && (scenarios as readonly string[]).includes(value);
 }
@@ -90,7 +109,7 @@ export function createMockState({ pollInterval = 60, now = () => new Date(), ...
         const { login, userId, seedOffset, startsEmpty, errorCases } = accountProfiles[name];
         const threadCount = startsEmpty ? 0 : inboxOptions.threadCount;
         const inbox = generateInbox({ ...inboxOptions, seed: (inboxOptions.seed ?? 1) + seedOffset, threadCount, login, userId, errorCases });
-        return [name, { inbox, version: 0, lastModified: now() }];
+        return [name, { inbox, version: 0, lastModified: now(), firstAnswers: new Map() }];
       })
     ) as Record<AccountName, AccountData>;
   const state: MockState = {
@@ -116,6 +135,7 @@ export function createMockState({ pollInterval = 60, now = () => new Date(), ...
     reset() {
       for (const [name, data] of Object.entries(buildAccounts()) as [AccountName, AccountData][]) {
         state.accounts[name].inbox = data.inbox;
+        state.accounts[name].firstAnswers.clear();
       }
       state.scenario = 'none';
       state.deviceOutcome = DEFAULT_DEVICE_OUTCOME;

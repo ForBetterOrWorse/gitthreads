@@ -179,12 +179,5 @@ export function CiRunView({ ciRun }: CiRunViewProps) {
     return <FoundRun ciRun={ciRun} details={result} />;
   }
   // No workflow run, or more than one, matches the notification. Either way the reader sees the same thing: the summary the found view would lead with, and no jobs.
-  return (
-    <MissingContent
-      placement="pane"
-      title={`${ciRun.workflowName}: ${runSummary(ciRun.outcome)}`}
-      description="Details for this notification aren't available."
-      action={{ label: 'Open on GitHub', external: true, onClick: () => openExternal(ciRun.runsUrl) }}
-    />
-  );
+  return <MissingContent title={`${ciRun.workflowName}: ${runSummary(ciRun.outcome)}`} description="Details for this notification aren't available." action={{ label: 'Open on GitHub', external: true, onClick: () => openExternal(ciRun.runsUrl) }} />;
 }

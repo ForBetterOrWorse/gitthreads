@@ -20,7 +20,9 @@ export type ErrorSubject = {
 
 export type ErrorContext = {
   authMethod: AuthMethod | null;
-  /** A saved copy is shown, so the message is a warning banner above it rather than a stand-in for the content. */
+  /** The content is on screen, so the message is a warning banner above it rather than a stand-in for the content. */
+  contentShown: boolean;
+  /** The content on screen is a saved copy GitHub hasn't confirmed, so the message says it may be out of date. */
   savedCopy: boolean;
   /** When GitThreads will try again by itself, or null when it will not. */
   autoRetryAt: string | null;
@@ -60,9 +62,11 @@ function itemNoun(itemType: SubjectType): string {
   }
 }
 
-export function restrictedReason(org: string | null): string {
-  return `${org ?? 'This organization'} hasn't approved GitThreads. Ask an owner of the organization to approve it.`;
+function restrictedTitle(org: string | null): string {
+  return `${org ?? 'This organization'} hasn't approved GitThreads.`;
 }
+
+const RESTRICTED_STEP = 'Ask an owner of the organization to approve it.';
 
 /** A token's scopes are checked only at sign-in and a classic token's scopes can be edited on GitHub later, so a token user hears both causes. */
 function forbiddenReason(authMethod: AuthMethod | null): string {
@@ -75,7 +79,7 @@ function rateLimitReason(resumeAt: string, autoRetryAt: string | null): string {
 }
 
 function serverErrorReason(autoRetryAt: string | null): string {
-  return autoRetryAt === null ? "GitHub had a problem on its side, and trying again didn't help." : 'GitHub had a problem on its side. GitThreads will try again in a moment.';
+  return autoRetryAt === null ? 'GitHub had a problem.' : 'GitHub had a problem. GitThreads will try again in a moment.';
 }
 
 function sentence(text: string): string {
@@ -86,10 +90,11 @@ const SAVED_COPY_NOTE = 'This is a saved copy.';
 
 /** `null` when the pane shows nothing: the sign-in screen answers a session that ended, the inbox reload answers a thread that left the data, and the connection banner already says the app is offline. */
 export function describeGithubError(error: ConversationError, subject: ErrorSubject, context: ErrorContext): ErrorEntry | null {
-  const { savedCopy } = context;
+  const { contentShown, savedCopy } = context;
   const phrase = TARGET_PHRASES[subject.target];
   const noun = itemNoun(subject.itemType);
-  const loadTitle = savedCopy ? `Couldn't refresh ${phrase}.` : `Couldn't load ${phrase}.`;
+  const loadTitle = contentShown ? `Couldn't refresh ${phrase}.` : `Couldn't load ${phrase}.`;
+  const variant = contentShown ? 'warning' : 'critical';
   const withNote = (text: string) => (savedCopy ? `${text} ${SAVED_COPY_NOTE}` : text);
 
   switch (error.kind) {
@@ -97,36 +102,43 @@ export function describeGithubError(error: ConversationError, subject: ErrorSubj
     case 'sessionEnded':
       return null;
     case 'offline':
-      if (savedCopy) {
+      if (contentShown) {
         return null;
       }
       // Nothing failed, and the connection banner already says the app is offline, so the title says what is missing.
       return { title: NOT_LOADED_TITLES[subject.target], description: "It will load when you're back online.", variant: 'info', icon: AlertIcon, action: null };
     case 'rateLimited':
-      return { title: loadTitle, description: rateLimitReason(error.resumeAt, context.autoRetryAt), variant: savedCopy ? 'warning' : 'critical', icon: AlertIcon, action: context.autoRetryAt === null ? 'openOnGithub' : null };
+      return { title: loadTitle, description: rateLimitReason(error.resumeAt, context.autoRetryAt), variant, icon: AlertIcon, action: context.autoRetryAt === null ? 'openOnGithub' : null };
     case 'serverError':
-      return { title: loadTitle, description: withNote(serverErrorReason(context.autoRetryAt)), variant: savedCopy ? 'warning' : 'critical', icon: AlertIcon, action: context.autoRetryAt === null ? 'openOnGithub' : null };
+      return { title: loadTitle, description: withNote(serverErrorReason(context.autoRetryAt)), variant, icon: AlertIcon, action: context.autoRetryAt === null ? 'openOnGithub' : null };
     case 'other':
       // What is left can pass once the reader fixes it, such as a locked credential store, so the reader retries it.
-      return { title: loadTitle, description: withNote(sentence(error.message)), variant: savedCopy ? 'warning' : 'critical', icon: AlertIcon, action: 'retry' };
+      return { title: loadTitle, description: withNote(sentence(error.message)), variant, icon: AlertIcon, action: 'retry' };
+    // A lasting error is about the item, not the request, so with the content on screen the title names what happened to it.
     case 'forbidden':
       return {
-        title: savedCopy ? `You may have lost access to this ${noun}.` : loadTitle,
+        title: contentShown ? `You may have lost access to this ${noun}.` : loadTitle,
         description: withNote(forbiddenReason(context.authMethod)),
-        variant: savedCopy ? 'warning' : 'critical',
+        variant,
         icon: AlertIcon,
         action: 'openOnGithub',
       };
     case 'notFound':
       return {
-        title: savedCopy ? `This ${noun} may have been deleted.` : loadTitle,
-        description: withNote(savedCopy ? 'You may also have lost access to it.' : `The ${noun} may have been deleted, or you lost access to it.`),
-        variant: savedCopy ? 'warning' : 'critical',
+        title: contentShown ? `This ${noun} may have been deleted.` : loadTitle,
+        description: withNote(contentShown ? 'You may also have lost access to it.' : `The ${noun} may have been deleted, or you lost access to it.`),
+        variant,
         icon: AlertIcon,
         action: 'openOnGithub',
       };
     case 'restricted':
-      return { title: loadTitle, description: withNote(restrictedReason(error.org)), variant: 'warning', icon: AlertIcon, action: context.canUseToken ? 'useToken' : 'openOnGithub' };
+      return {
+        title: contentShown ? restrictedTitle(error.org) : loadTitle,
+        description: withNote(contentShown ? RESTRICTED_STEP : `${restrictedTitle(error.org)} ${RESTRICTED_STEP}`),
+        variant: 'warning',
+        icon: AlertIcon,
+        action: context.canUseToken ? 'useToken' : 'openOnGithub',
+      };
   }
 }
 
@@ -166,7 +178,7 @@ function describeRequestFailure(error: ConversationError): DeleteBranchEntry | n
     case 'rateLimited':
       return { title: DELETE_BRANCH_TITLE, description: `GitHub's rate limit was reached. You can delete the branch after ${formatTime(error.resumeAt)}.`, actions: ['viewPullRequest', 'deleteAgain'] };
     case 'serverError':
-      return { title: DELETE_BRANCH_TITLE, description: 'GitHub had a problem on its side.', actions: ['viewPullRequest', 'deleteAgain'] };
+      return { title: DELETE_BRANCH_TITLE, description: 'GitHub had a problem.', actions: ['viewPullRequest', 'deleteAgain'] };
     case 'other':
       return { title: DELETE_BRANCH_TITLE, description: sentence(error.message), actions: ['viewPullRequest', 'deleteAgain'] };
     case 'notFound':
