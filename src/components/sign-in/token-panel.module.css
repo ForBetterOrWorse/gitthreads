@@ -93,3 +93,13 @@
   border-end-end-radius: var(--borderRadius-medium);
   background-color: var(--bgColor-muted);
 }
+
+/* A one-line status (validation text height plus the field's gap) stays reserved until a status shows. */
+.reserveStatus {
+  padding-block-end: calc(var(--base-size-4) + var(--text-body-lineHeight-small, 1.5) * var(--text-body-size-small, 0.75rem));
+}
+
+/* The mock-mode hint is a hint, not a value, so it reads smaller than a pasted token. */
+.token input::placeholder {
+  font-size: var(--text-body-size-small);
+}

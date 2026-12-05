@@ -1,5 +1,5 @@
 import { EyeClosedIcon, EyeIcon, TriangleRightIcon } from '@primer/octicons-react';
-import { Banner, Button, Details, FormControl, Stack, TextInput } from '@primer/react';
+import { Button, Details, FormControl, Stack, TextInput, VisuallyHidden } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { SignInError } from '../../ipc/bindings/SignInError';
@@ -28,6 +28,10 @@ type TokenPanelProps = {
   error: SignInError | null;
   busy: boolean;
   submitLabel?: string;
+  /** Shown under the field, where a refusal shows, once the token is accepted, until the field changes. Without it, the parent shows the outcome. */
+  successText?: string;
+  /** In mock mode, two fixture tokens for the same account, shown as the field's placeholder so a replacement can switch between them. */
+  mockTokens?: readonly [string, string];
   /** On the expired sign-in screen, another account's token shows a Sign out button with its refusal. */
   offerSignOut?: boolean;
 };
@@ -42,6 +46,8 @@ function errorText(error: SignInError, offerSignOut: boolean): string {
       return "Couldn't sign in with this token. Check that you copied all of it and that it hasn't expired.";
     case 'notClassic':
       return "Use a classic token instead. Fine-grained tokens can't read notifications.";
+    case 'sameToken':
+      return "This is the token you're already signed in with. Paste a new token.";
     case 'missingScopes':
       return `${MISSING_LEAD} ${error.missing.join(', ')}. ${MISSING_FIX}`;
     case 'extraScopes':
@@ -58,7 +64,7 @@ function errorText(error: SignInError, offerSignOut: boolean): string {
 
 /** A refusal of the token itself belongs to the field. Any other failure belongs to the button. */
 function isTokenError(error: SignInError): boolean {
-  return error.kind === 'invalid' || error.kind === 'notClassic' || error.kind === 'missingScopes' || error.kind === 'extraScopes';
+  return error.kind === 'invalid' || error.kind === 'notClassic' || error.kind === 'sameToken' || error.kind === 'missingScopes' || error.kind === 'extraScopes';
 }
 
 /** Scopes in code style, comma-separated, with `lastSeparator` before the last one. */
@@ -90,13 +96,31 @@ function errorContent(error: SignInError): ReactNode {
   }
 }
 
-export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', offerSignOut = false }: TokenPanelProps) {
+function Disclosure({ summary, children }: { summary: string; children: ReactNode }) {
+  return (
+    <Details className={styles.disclosure}>
+      <Details.Summary className={styles.summary}>
+        <TriangleRightIcon className={styles.caret} />
+        {summary}
+      </Details.Summary>
+      <Stack padding="spacious" gap="condensed" className={styles.well}>
+        {children}
+      </Stack>
+    </Details>
+  );
+}
+
+export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', successText, mockTokens, offerSignOut = false }: TokenPanelProps) {
   const [token, setToken] = useState('');
+  // A new object per success, so a second replacement is announced again.
+  const [success, setSuccess] = useState<{ text: string } | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
   const stepsId = useId();
+  const scopeStepsId = useId();
   const moreStepsId = useId();
   const errorId = useId();
+  const mockHintId = useId();
   const tokenRef = useRef<HTMLInputElement>(null);
   const tokenError = error && isTokenError(error) ? error : null;
   const submitError = error && !isTokenError(error) ? error : null;
@@ -110,15 +134,20 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', off
 
   // Any other failure shows above the button, where focus is not, so it is announced.
   useAnnounceOnShow(submitError ? errorText(submitError, offerSignOut) : null, { key: submitError });
+  useAnnounceOnShow(success?.text ?? null, { key: success });
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (busy || token === '') {
       return;
     }
+    setSuccess(null);
     try {
       await onSubmit(token);
       setToken('');
+      if (successText) {
+        setSuccess({ text: successText });
+      }
     } catch {
       // The parent shows the refusal through the `error` prop.
     }
@@ -128,21 +157,10 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', off
     openLink(NEW_TOKEN_URL).catch(() => setOpenFailed(true));
   }
 
-  const describedBy = tokenError ? `${stepsId} ${moreStepsId} ${errorId}` : `${stepsId} ${moreStepsId}`;
+  const describedBy = [stepsId, scopeStepsId, moreStepsId, mockTokens ? mockHintId : null, tokenError ? errorId : null].filter(Boolean).join(' ');
 
   return (
     <Stack as="form" gap="normal" onSubmit={handleSubmit} noValidate>
-      <Banner title="Why a personal access token?" variant="info">
-        <Banner.Description>
-          <Stack gap="condensed">
-            <p className={styles.paragraph}>As of November 2026, GitHub&apos;s notifications API accepts only classic personal access tokens, so fine-grained and GitHub App tokens don&apos;t work.</p>
-            <p className={styles.paragraph}>
-              After you paste your token here, GitThreads stores it in your operating system&apos;s credential storage. Only the part of the app that talks to GitHub can read it, and it sends the token only to GitHub. The app&apos;s UI never reads,
-              receives, or shows the token again.
-            </p>
-          </Stack>
-        </Banner.Description>
-      </Banner>
       <Stack gap="normal">
         <ol id={stepsId} className={styles.steps}>
           <li>
@@ -156,6 +174,15 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', off
             )}
             .<BannerSlot className={styles.fallback}>{openFailed ? <OpenLinkFallback address={NEW_TOKEN_URL} /> : null}</BannerSlot>
           </li>
+        </ol>
+        <Disclosure summary="Why a personal access token?">
+          <p className={styles.paragraph}>GitHub&apos;s notifications API accepts only classic personal access tokens, so fine-grained and GitHub App tokens don&apos;t work.</p>
+          <p className={styles.paragraph}>
+            After you paste your token here, GitThreads stores it in your operating system&apos;s credential storage. Only the part of the app that talks to GitHub can read it, and it sends the token only to GitHub. The app&apos;s UI never reads,
+            receives, or shows the token again.
+          </p>
+        </Disclosure>
+        <ol id={scopeStepsId} className={styles.steps} start={2}>
           <li>
             Keep only these three scopes selected:
             <ul className={styles.scopes}>
@@ -171,40 +198,47 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', off
             </ul>
           </li>
         </ol>
-        <Details className={styles.disclosure}>
-          <Details.Summary className={styles.summary}>
-            <TriangleRightIcon className={styles.caret} />
-            Illustration of the required scopes
-          </Details.Summary>
-          <Stack padding="spacious" gap="none" className={styles.well}>
-            <ScopeIllustration />
-          </Stack>
-        </Details>
+        <Disclosure summary="Illustration of the required scopes">
+          <ScopeIllustration />
+        </Disclosure>
         <ol id={moreStepsId} className={styles.steps} start={3}>
           <li>Choose an expiration.</li>
           <li>{SSO_NOTE}</li>
           <li>Paste the token below.</li>
         </ol>
       </Stack>
-      <FormControl>
+      {/* Room for a one-line status stays reserved under the field, so the button does not move when it shows. */}
+      <FormControl className={tokenError || success ? undefined : styles.reserveStatus}>
         <FormControl.Label>Personal access token</FormControl.Label>
         <TextInput
           ref={tokenRef}
           block
           monospace
+          className={styles.token}
           type={revealed ? 'text' : 'password'}
           autoComplete="off"
           spellCheck={false}
           value={token}
+          placeholder={mockTokens ? `Use ${mockTokens[0]} or ${mockTokens[1]}` : undefined}
           readOnly={busy}
           aria-describedby={describedBy}
-          onChange={(event) => setToken(event.target.value)}
+          onChange={(event) => {
+            setToken(event.target.value);
+            setSuccess(null);
+          }}
           trailingAction={<TextInput.Action icon={revealed ? EyeClosedIcon : EyeIcon} aria-label={revealed ? 'Hide token' : 'Show token'} onClick={() => setRevealed((value) => !value)} />}
         />
+        {mockTokens ? (
+          <VisuallyHidden id={mockHintId}>
+            Mock mode: switch between {mockTokens[0]} and {mockTokens[1]}.
+          </VisuallyHidden>
+        ) : null}
         {tokenError ? (
           <FormControl.Validation variant="error" id={errorId}>
             {errorContent(tokenError)}
           </FormControl.Validation>
+        ) : success ? (
+          <FormControl.Validation variant="success">{success.text}</FormControl.Validation>
         ) : null}
       </FormControl>
       <BannerSlot>

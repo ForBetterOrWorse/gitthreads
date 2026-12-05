@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension};
 use secrecy::SecretString;
 
 use super::credentials::{Credential, CredentialError, CredentialStore};
-use super::token::{TokenInfo, validate_token};
+use super::token::{TokenInfo, trimmed, validate_token};
 use crate::config::Config;
 use crate::db::{self, account, action_queue};
 use crate::dto::{
@@ -279,12 +279,25 @@ fn signed_in_session(info: TokenInfo, credential: &Credential, mock_mode: bool) 
     }
 }
 
+/// Checks a token for Replace token, which must change the saved credential. The saved token is
+/// refused before GitHub is asked. The expired sign-in screen does not come through here, so it
+/// can still sign in again with the same token once GitHub accepts it.
 pub async fn check_token(
     ctx: &SessionContext<'_>,
     token: &SecretString,
 ) -> Result<TokenCheck, SignInError> {
+    let stored_id = ctx.stored_account_id();
+    if let Some(account_id) = stored_id {
+        let saved = ctx
+            .credentials
+            .get(account_id)
+            .map_err(|error| storage_failure(error.into()))?;
+        if saved.is_some_and(|saved| saved.has_access_token(&trimmed(token))) {
+            return Err(SignInError::SameToken);
+        }
+    }
     let info = validate_token(ctx.github, ctx.config, token).await?;
-    let same_account = ctx.stored_account_id() == Some(info.account.id);
+    let same_account = stored_id == Some(info.account.id);
     Ok(TokenCheck {
         account: info.account,
         same_account,
@@ -1652,6 +1665,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_refuse_the_saved_token_when_checking_a_replacement() {
+        let server = two_account_server().await;
+        let fixture = Fixture::new(&server);
+        sign_in(&fixture.ctx(), "ghp_mock").await.unwrap();
+        for token in ["ghp_mock", "  ghp_mock\n"] {
+            assert_eq!(
+                check_token(&fixture.ctx(), &SecretString::from(token)).await,
+                Err(SignInError::SameToken)
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn should_report_whether_a_checked_token_belongs_to_the_stored_account() {
         let server = two_account_server().await;
         let fixture = Fixture::new(&server);
@@ -1660,8 +1686,9 @@ mod tests {
             .unwrap();
         assert!(!before.same_account);
         sign_in(&fixture.ctx(), "ghp_mock").await.unwrap();
+        mount_user(&server, "ghp_mock_new", 42, "mockuser").await;
         assert!(
-            check_token(&fixture.ctx(), &SecretString::from("ghp_mock"))
+            check_token(&fixture.ctx(), &SecretString::from("ghp_mock_new"))
                 .await
                 .unwrap()
                 .same_account

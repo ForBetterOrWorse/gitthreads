@@ -427,6 +427,8 @@ Send any of these as `Authorization: Bearer <token>`. Every token names its acco
 
 Other `ghp_*` and `github_pat_*` values that end in an account behave like `ghp_<account>` and `github_pat_<account>`, and other `gho_*` values like `gho_<account>`. So the full set is, for example, `ghp_mainuser`, `ghp_otheruser`, `ghp_no_expiry_mainuser`, and `ghp_no_expiry_otheruser`.
 
+To test Replace token, sign in with one token and replace it with another for the same account. Replace token refuses the saved token, so `ghp_mainuser` cannot replace itself. In mock mode the form names two tokens for the signed-in account under the field, such as `ghp_mainuser` and `ghp_2_mainuser`, to switch between. To see the refusal for another account, use `ghp_otheruser`.
+
 ### Conditional requests
 
 `GET /notifications` returns a strong `ETag` (a quoted hash of the account's inbox version and the request path and query). A request whose `If-None-Match` matches gets `304` with an empty body. `If-Modified-Since` is ignored and always gets `200`, as on GitHub. Any mutation (a tick, `PATCH`, `DELETE`, `DeleteRef`) changes the `ETag` of the account it touched and leaves the other accounts' `ETag`s alone. A scenario change or a reset changes them all.

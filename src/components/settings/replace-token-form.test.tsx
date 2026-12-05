@@ -37,18 +37,31 @@ describe('ReplaceTokenForm', () => {
     return signIn;
   }
 
-  it('should replace the token for the same account, clear the field and dismissal, and announce', async () => {
+  it('should replace the token for the same account, clear the field and dismissal, and show the result', async () => {
     const user = userEvent.setup();
     localStorage.setItem(NO_EXPIRY_DISMISSED_KEY, '1');
     const signIn = install({ account, sameAccount: true });
-    render(<Harness />);
+    // Without the live region, the only copy of the message is the one on screen.
+    render(<ReplaceTokenForm />);
 
     await openAndSubmit(user);
 
     await waitFor(() => expect(screen.getByLabelText('Personal access token')).toHaveValue(''));
     expect(signIn).toHaveBeenCalledWith({ token: 'ghp_mock' });
     expect(localStorage.getItem(NO_EXPIRY_DISMISSED_KEY)).toBeNull();
-    expect(await screen.findByText('Token replaced')).toBeInTheDocument();
+    expect(screen.getByText('Token replaced.')).toBeInTheDocument();
+  });
+
+  it.each([
+    [true, true],
+    [false, false],
+  ])('should show the mock tokens to switch between only in mock mode (mock mode: %s)', (mockMode, shown) => {
+    useSessionStore.setState({ session: { ...signedIn, mockMode } });
+    installTauriMocks({});
+    render(<ReplaceTokenForm />);
+
+    expect(screen.getByLabelText('Personal access token').hasAttribute('placeholder')).toBe(shown);
+    expect(screen.queryByPlaceholderText('Use ghp_octocat or ghp_2_octocat') !== null).toBe(shown);
   });
 
   it('should show the refusal and not sign in when the token is for a different account', async () => {
@@ -81,6 +94,7 @@ describe('ReplaceTokenForm', () => {
 
   it.each([
     ['validate_token', { kind: 'invalid' }, "Couldn't sign in with this token. Check that you copied all of it and that it hasn't expired."],
+    ['validate_token', { kind: 'sameToken' }, "This is the token you're already signed in with. Paste a new token."],
     ['sign_in', { kind: 'notClassic' }, "Use a classic token instead. Fine-grained tokens can't read notifications."],
   ])('should show the refusal from %s and keep the token in the form', async (command, refusal, message) => {
     const user = userEvent.setup();

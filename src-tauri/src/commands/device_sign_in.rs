@@ -28,7 +28,9 @@ fn failure_for(error: SignInError) -> DeviceSignInFailure {
         SignInError::MissingScopes { .. } | SignInError::ExtraScopes { .. } => {
             DeviceSignInFailure::ScopeMismatch
         }
-        SignInError::Invalid | SignInError::NotClassic => DeviceSignInFailure::Other,
+        SignInError::Invalid | SignInError::NotClassic | SignInError::SameToken => {
+            DeviceSignInFailure::Other
+        }
     }
 }
 

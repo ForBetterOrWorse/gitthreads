@@ -76,6 +76,7 @@ function call<K extends CommandName>(name: K, ...args: CommandTable[K]['args'] e
 const SIGN_IN_ERROR_KIND_RECORD: Record<SignInError['kind'], true> = {
   invalid: true,
   notClassic: true,
+  sameToken: true,
   missingScopes: true,
   extraScopes: true,
   network: true,
