@@ -48,6 +48,14 @@ const USER_PATH: &str = "/user";
 const POLL_INTERVAL_HEADER: &str = "x-poll-interval";
 const MIN_POLL_INTERVAL_SECS: u64 = 60;
 const OFFLINE_RETRY: Duration = Duration::from_secs(30);
+/// The waits after consecutive failures that are neither offline, rate limited, nor a refused
+/// token. The last step repeats until a tick succeeds, and no step is shorter than the poll wait.
+const OTHER_FAILURE_WAITS: [Duration; 4] = [
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(240),
+    Duration::from_secs(300),
+];
 const MAX_PAGES: usize = 200;
 const WALK_INTERVAL_SECS: i64 = 3600;
 const COMMAND_BUFFER: usize = 8;
@@ -198,12 +206,13 @@ fn walk_due(walk_started_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool 
 }
 
 /// The next unit: `work` (a poll after success, the failed unit on a retry), turned into a walk
-/// when one is due. Launch retries as itself, and a failed walk waits for the next due time.
+/// when one is due. Launch retries as itself until its walk has started. After that, a failed
+/// launch and a failed reconcile both wait for the next due time and poll until then.
 fn scheduled_work(work: Work, walk_started_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Work {
     match work {
-        Work::Launch => Work::Launch,
+        Work::Launch if walk_started_at.is_none() => Work::Launch,
         _ if walk_due(walk_started_at, now) => Work::Reconcile,
-        Work::Reconcile => Work::Poll,
+        Work::Launch | Work::Reconcile => Work::Poll,
         other => other,
     }
 }
@@ -354,6 +363,8 @@ struct Syncer {
     refresh_requested: bool,
     /// When the unit of work in progress, or the last one, began.
     tick_started: Instant,
+    /// Consecutive ticks that failed for another reason; picks the next wait.
+    other_failures: usize,
 }
 
 impl Syncer {
@@ -378,6 +389,7 @@ impl Syncer {
             baseline: None,
             refresh_requested: false,
             tick_started: Instant::now(),
+            other_failures: 0,
         }
     }
 
@@ -573,8 +585,25 @@ impl Syncer {
                 self.poll(token).await?;
             }
         }
-        self.check_activity(token).await?;
-        self.link_ci_threads(token).await
+        let checked = self.check_activity(token).await;
+        self.tolerate_other(checked, "activity checks")?;
+        let linked = self.link_ci_threads(token).await;
+        self.tolerate_other(linked, "CI links")
+    }
+
+    /// A later stage that fails for another reason leaves its work queued for the next tick. The
+    /// tick that already walked or polled still succeeds, so a failing stage cannot rerun the walk.
+    fn tolerate_other(&self, result: Result<(), Failure>, stage: &str) -> Result<(), Failure> {
+        match result {
+            Err(Failure::Other) => {
+                #[cfg(debug_assertions)]
+                eprintln!("gitthreads: {stage} failed, retrying next tick");
+                #[cfg(not(debug_assertions))]
+                let _ = stage;
+                Ok(())
+            }
+            other => other,
+        }
     }
 
     /// Drains the activity-check queue until the poll interval after the tick's start is over.
@@ -910,8 +939,12 @@ impl Syncer {
     }
 
     /// Reports the result of one unit of work and picks the next wait. Rows written before a failure
-    /// are still announced.
+    /// are still announced. A failure for another reason waits 1, 2, 4, then 5 minutes, and any
+    /// success starts the steps over.
     async fn settle(&mut self, result: Result<(), Failure>) -> Next {
+        if result.is_ok() {
+            self.other_failures = 0;
+        }
         match result {
             Ok(()) => {
                 self.resume_at = None;
@@ -946,14 +979,16 @@ impl Syncer {
                 self.flush_changes();
                 self.resume_at = None;
                 self.set_status(SyncState::Idle);
-                Next::Retry(self.poll_wait())
+                let step = self.other_failures.min(OTHER_FAILURE_WAITS.len() - 1);
+                self.other_failures += 1;
+                Next::Retry(OTHER_FAILURE_WAITS[step].max(self.poll_wait()))
             }
         }
     }
 }
 
 /// The launch sequence, then one unit of work per wake-up. A failed unit is retried after its
-/// backoff; `RefreshNow` turns the next poll into a reconcile when one is due (`refresh_work`) and
+/// backoff, as a poll or a due walk once a walk has started (`scheduled_work`); `RefreshNow` turns the next poll into a reconcile when one is due (`refresh_work`) and
 /// into a refresh check otherwise, and both commands wake the loop early unless a rate limit is
 /// in force.
 pub async fn run(
@@ -1936,10 +1971,16 @@ mod tests {
                 Work::Poll,
             ),
             (
-                "launch is retried as launch",
+                "poll after a launch whose walk has started",
                 Work::Launch,
                 at("2026-11-23T10:01:00Z"),
+                Work::Poll,
+            ),
+            (
+                "a walk when a launch's walk is due again",
                 Work::Launch,
+                at("2026-11-23T11:00:00Z"),
+                Work::Reconcile,
             ),
         ];
         for (name, current, now, expected) in cases {
@@ -1949,6 +1990,153 @@ mod tests {
                 "case {name}"
             );
         }
+    }
+
+    #[test]
+    fn should_retry_launch_as_launch_until_its_walk_starts() {
+        assert_eq!(
+            scheduled_work(Work::Launch, None, at("2026-11-23T10:01:00Z")),
+            Work::Launch
+        );
+    }
+
+    fn ci_notification(id: &str, updated_at: &str) -> Value {
+        let mut value = notification(id, updated_at);
+        value["reason"] = json!("ci_activity");
+        value["subject"] = json!({
+            "title": "Notification test workflow run failed for feat/login-form branch",
+            "url": null, "latest_comment_url": null, "type": "CheckSuite"
+        });
+        value
+    }
+
+    #[tokio::test]
+    async fn should_walk_once_and_poll_afterwards_when_ci_linking_keeps_failing() {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs"))
+            .respond_with(ResponseTemplate::new(500).set_body_json(json!({"message": "boom"})))
+            .mount(&server)
+            .await;
+        let ci_page = Value::Array(vec![ci_notification("ci", "2026-11-16T06:00:00Z")]);
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .and(header("if-none-match", "\"e1\""))
+            .respond_with(ResponseTemplate::new(304).insert_header("etag", "\"e1\""))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(ci_page)
+                    .insert_header("etag", "\"e1\""),
+            )
+            .mount(&server)
+            .await;
+        let mut harness = Harness::new(&server.uri());
+        let (_commands, _task) = harness.spawn();
+
+        // The launch walk's page 1 and its recheck, then one conditional poll per retry.
+        for ticks in 1..=4 {
+            harness.assert_poll_wait(60).await;
+            assert_eq!(
+                notification_requests(&server).await.len(),
+                if ticks == 1 { 2 } else { 1 + ticks },
+                "after tick {ticks}"
+            );
+            harness.wake();
+        }
+
+        assert_eq!(requests_to(&server, "/user").await, 1);
+        assert_eq!(requests_to(&server, "/repos/o/r/actions/runs").await, 4);
+        let last = harness.recorder.statuses().last().cloned().unwrap();
+        assert_eq!(last.state, SyncState::Idle);
+        assert!(last.last_updated_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn should_wake_the_action_queue_when_only_ci_linking_fails() {
+        let server = start_server().await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness.seed_values(vec![ci_notification("ci", "2026-11-16T06:00:00Z")]);
+        let mut syncer = harness.syncer();
+
+        let result = syncer.run_work(Work::Poll).await;
+
+        assert_eq!(result, Ok(()));
+        assert!(matches!(syncer.settle(result).await, Next::Continue(_)));
+        assert!(woke(&harness.shared.action_wake).await);
+        assert_eq!(requests_to(&server, "/repos/o/r/actions/runs").await, 1);
+    }
+
+    #[tokio::test]
+    async fn should_not_rerun_launch_after_a_deep_listing_page_fails_and_back_off_between_retries()
+    {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .and(query_param("page", "2"))
+            .respond_with(ResponseTemplate::new(500).set_body_json(json!({"message": "boom"})))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .and(query_param_is_missing("page"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(&[("a", "2026-11-16T06:00:00Z")]))
+                    .insert_header("etag", "\"walk\"")
+                    .insert_header("link", next_page_link(2)),
+            )
+            .mount(&server)
+            .await;
+        let mut harness = Harness::new(&server.uri());
+        let (_commands, _task) = harness.spawn();
+
+        for minutes in [1, 2, 4, 5, 5] {
+            assert_eq!(
+                harness.next_sleep().await,
+                Duration::from_secs(minutes * 60)
+            );
+            harness.wake();
+        }
+
+        assert_eq!(requests_to(&server, "/user").await, 1);
+    }
+
+    #[tokio::test]
+    async fn should_start_the_failure_waits_over_after_a_success() {
+        let server = start_server().await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        let mut syncer = harness.syncer();
+        let mut waits = Vec::new();
+        for result in [
+            Err(Failure::Other),
+            Err(Failure::Other),
+            Ok(()),
+            Err(Failure::Other),
+        ] {
+            match syncer.settle(result).await {
+                Next::Retry(wait) => waits.push(wait.as_secs()),
+                Next::Continue(_) => {}
+                Next::Stop => panic!("the loop stopped"),
+            }
+        }
+        assert_eq!(waits, [60, 120, 60]);
     }
 
     #[tokio::test]
