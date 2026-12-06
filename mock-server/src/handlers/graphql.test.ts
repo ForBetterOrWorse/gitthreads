@@ -23,7 +23,7 @@ interface GraphqlBody {
   // Responses are asserted by path, so the payload stays loosely typed.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   data?: Record<string, any> | null;
-  errors?: { type: string; path?: string[]; message: string }[];
+  errors?: { type: string; path?: (string | number)[]; message: string }[];
   message?: string;
 }
 
@@ -328,6 +328,21 @@ describe('PullRequestHead', () => {
   });
 });
 
+describe('PullRequestConversation with an unreadable cross-reference', () => {
+  it('should return a null timeline node with a FORBIDDEN error scoped to its source, between intact rows', async () => {
+    const state = createState();
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest', (pr) => pr.title === 'Conversation: cross-reference from a private repository');
+
+    const { status, body } = await run(state, 'PullRequestConversation', { owner, name, number: conversation.number });
+
+    expect(status).toBe(200);
+    expect(body.data?.repository.pullRequest.title).toBe(conversation.title);
+    expect(body.data?.repository.pullRequest.timelineItems.nodes).toMatchObject([{ id: 'IC_error_case_first' }, null, { id: 'IC_error_case_second' }]);
+    expect(body.errors).toHaveLength(1);
+    expect(body.errors?.[0]).toMatchObject({ type: 'FORBIDDEN', path: ['repository', 'pullRequest', 'timelineItems', 'nodes', 1, 'source'] });
+  });
+});
+
 describe('PullRequestConversation headRef', () => {
   it('should return a null headRef while keeping headRefName and headRefOid for a deleted branch', async () => {
     const state = createState();
@@ -619,7 +634,7 @@ describe('ActivityBatch discussion', () => {
   });
 });
 
-/** Every object in a response that has a `__typename` or sits under `nodes`, at any depth. */
+/** Every object in a response that has a `__typename` or sits under `nodes`, at any depth. A null node is left out. */
 function nodesOf(value: unknown): Record<string, unknown>[] {
   if (Array.isArray(value)) {
     return value.flatMap(nodesOf);
@@ -628,7 +643,7 @@ function nodesOf(value: unknown): Record<string, unknown>[] {
     return [];
   }
   const record = value as Record<string, unknown>;
-  const nested = Object.entries(record).flatMap(([key, child]) => (key === 'nodes' ? (child as unknown[]).flatMap((node) => [node as Record<string, unknown>, ...nodesOf(node)]) : nodesOf(child)));
+  const nested = Object.entries(record).flatMap(([key, child]) => (key === 'nodes' ? (child as unknown[]).filter((node) => node !== null).flatMap((node) => [node as Record<string, unknown>, ...nodesOf(node)]) : nodesOf(child)));
   return nested;
 }
 
@@ -694,7 +709,8 @@ describe('conversation events', () => {
     const { number } = thread.conversation as { number: number };
     const { body } = await run(state, operation, { owner, name, number });
     const field = operation === 'IssueConversation' ? 'issue' : 'pullRequest';
-    return body.data?.repository[field].timelineItems.nodes as Record<string, unknown>[];
+    // An unreadable node comes back null, and the app drops it.
+    return (body.data?.repository[field].timelineItems.nodes as (Record<string, unknown> | null)[]).filter((node) => node !== null);
   }
 
   /** The GraphQL `__typename` of each mock conversation-only type. A type added to `MockConversationOnlyItem` fails to compile until it has an entry, so the test below checks every such type, including one left out of the generator's conversation-only filter. */

@@ -81,6 +81,8 @@ These lists hold every non-Done pull request and issue the user opened, in any s
 
 The conversation pane mirrors GitHub's timeline: comments, reviews and their diffs, commits, and the state and metadata events GitHub shows, worded and grouped as GitHub does, including comments a maintainer hid (`docs/adr/2026-12-03-conversation-timeline-items.md`, `docs/adr/2026-12-03-every-timeline-type.md`). The types the app leaves out are in `docs/api-notes.md`.
 
+A row the user's token cannot read, such as a cross-reference from a repository the user has no access to, is hidden, as on GitHub, and the rest of the conversation loads. Known gap: the saved conversation keeps that row hidden until the thread next updates, even after the user gains access (`docs/adr/2026-12-07-hide-unreadable-rows.md`).
+
 ### Pull request checks
 
 A pull request conversation ends with the PR checks section: the current result of every check on the pull request's head commit (GitHub Actions jobs, third-party apps, and commit statuses), grouped the way GitHub's pull request page groups them. It answers "can this merge, and if not, what failed?" without leaving the app.

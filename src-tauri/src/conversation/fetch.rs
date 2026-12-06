@@ -402,7 +402,7 @@ async fn fetch_page<D: DeserializeOwned>(
     after: Option<&str>,
 ) -> Result<D, RequestError> {
     let send = || {
-        request.client.graphql(
+        request.client.graphql_conversation(
             request.operation,
             request.query,
             json!({
@@ -642,7 +642,7 @@ async fn fetch_commit(
     let meta = thread_meta(thread_id, thread, None)?;
     let data: CommitData = env
         .github
-        .graphql(
+        .graphql_conversation(
             "CommitConversation",
             COMMIT_CONVERSATION,
             json!({"owner": thread.repo_owner, "name": thread.repo_name, "oid": oid}),
@@ -1472,6 +1472,115 @@ mod tests {
             .collect();
         assert_eq!(ids, ["post", "IC_1", "IC_2", "IC_3", "IC_4"]);
         assert_eq!(request_count(&server).await, 3);
+    }
+
+    fn with_errors(mut body: Value, errors: Value) -> Value {
+        body["errors"] = errors;
+        body
+    }
+
+    fn scoped_forbidden(index: usize) -> Value {
+        json!([{
+            "type": "FORBIDDEN",
+            "path": ["repository", "issue", "timelineItems", "nodes", index, "source"],
+            "message": "Resource protected by organization SAML enforcement.",
+        }])
+    }
+
+    fn item_ids(conversation: &Conversation) -> Vec<&str> {
+        conversation
+            .items
+            .iter()
+            .map(ConversationItem::id)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn should_load_a_conversation_without_the_row_a_scoped_forbidden_error_hid() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            with_errors(
+                issue_page(vec![comment("IC_1"), Value::Null, comment("IC_2")], None),
+                scoped_forbidden(1),
+            ),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(item_ids(&conversation), ["post", "IC_1", "IC_2"]);
+    }
+
+    #[tokio::test]
+    async fn should_keep_earlier_pages_when_a_later_page_has_a_scoped_error() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            issue_page(vec![comment("IC_1")], Some("c1")),
+        )
+        .await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            json!("c1"),
+            with_errors(
+                issue_page(vec![Value::Null, comment("IC_2")], None),
+                scoped_forbidden(0),
+            ),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(item_ids(&conversation), ["post", "IC_1", "IC_2"]);
+    }
+
+    #[tokio::test]
+    async fn should_still_fail_when_an_error_is_not_a_scoped_forbidden_or_not_found() {
+        let nodes = || vec![comment("IC_1"), Value::Null];
+        let cases = [
+            (
+                "untyped error with a path",
+                issue_page(nodes(), None),
+                json!([{"message": "boom",
+                    "path": ["repository", "issue", "timelineItems", "nodes", 1, "source"]}]),
+                ConversationError::ServerError,
+            ),
+            (
+                "typed error with no path",
+                issue_page(nodes(), None),
+                json!([{"type": "FORBIDDEN", "message": "No access"}]),
+                ConversationError::Forbidden,
+            ),
+            (
+                "null subject node",
+                json!({"data": {"repository": {"issue": null}}}),
+                scoped_forbidden(1),
+                ConversationError::Forbidden,
+            ),
+        ];
+        for (name, page, errors, expected) in cases {
+            let server = MockServer::start().await;
+            mount_page(
+                &server,
+                "IssueConversation",
+                Value::Null,
+                with_errors(page, errors),
+            )
+            .await;
+            let (_dir, db) = db_with_thread("Issue", UPDATED);
+
+            let error = run(&server, &db).await.unwrap_err();
+
+            assert_eq!(error, expected, "{name}");
+        }
     }
 
     async fn mount_failures(

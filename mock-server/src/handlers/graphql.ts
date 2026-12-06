@@ -29,7 +29,8 @@ export interface GraphqlHandlerOptions {
 
 interface GraphqlError {
   type: string;
-  path: string[];
+  /** List indices are numbers. */
+  path: (string | number)[];
   message: string;
 }
 
@@ -81,6 +82,17 @@ const KEPT_BRANCH_MESSAGE = 'The mock keeps this branch: the app should have ref
 
 /** A different tip than the merge's head commit. */
 const NEW_COMMIT_OID = 'f'.repeat(40);
+
+/** Where the unreadable cross-reference sits in the first timeline page of `unreadableReference` pull requests. */
+const UNREADABLE_REFERENCE_INDEX = 1;
+
+/** The answer for a pull request with an unreadable cross-reference: its timeline gets a null node at that place, and an error scoped to the node's `source` comes with the data. */
+function withUnreadableReference(path: string[], pullRequest: ReturnType<typeof pullRequestShape>): { value: unknown; error: GraphqlError } {
+  const nodes: unknown[] = [...pullRequest.timelineItems.nodes];
+  nodes.splice(UNREADABLE_REFERENCE_INDEX, 0, null);
+  const error = { type: 'FORBIDDEN', path: [...path, 'timelineItems', 'nodes', UNREADABLE_REFERENCE_INDEX, 'source'], message: 'Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.' };
+  return { value: { ...pullRequest, timelineItems: { ...pullRequest.timelineItems, nodes } }, error };
+}
 
 /** Changes a pull request the way GitHub would after a push to its branch, or after the branch became the default. */
 function changeBranch(pullRequest: MockPullRequestConversation, change: MockBranchChange): void {
@@ -268,7 +280,7 @@ const deleteRef: Operation = {
   failable: { operation: 'deleteRef', threadOf: (inbox, variables) => findPullRequestByRef(inbox, variables.refId)?.thread ?? null },
 };
 
-function wrap(path: string[], value: unknown): Record<string, unknown> {
+function wrap(path: (string | number)[], value: unknown): Record<string, unknown> {
   return path.reduceRight<unknown>((inner, key) => ({ [key]: inner }), value) as Record<string, unknown>;
 }
 
@@ -443,6 +455,10 @@ export function createGraphqlHandlers(state: MockState, { sleep = defaultSleep }
       if ('error' in outcome) {
         const { error } = outcome;
         return HttpResponse.json({ data: { ...wrap(error.path, null), ...extra }, errors: [error] });
+      }
+      if (thread?.unreadableReference && operation.name === 'PullRequestConversation') {
+        const hidden = withUnreadableReference(operation.path, outcome.value as ReturnType<typeof pullRequestShape>);
+        return HttpResponse.json({ data: { ...wrap(operation.path, hidden.value), ...extra }, errors: [hidden.error] });
       }
       return HttpResponse.json({ data: { ...wrap(operation.path, outcome.value), ...extra } });
     });
