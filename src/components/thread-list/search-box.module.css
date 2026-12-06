@@ -2,6 +2,11 @@
   border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
 }
 
+.field {
+  flex: 1;
+  min-inline-size: 0;
+}
+
 .scope {
   display: grid;
   grid-template-rows: 0fr;

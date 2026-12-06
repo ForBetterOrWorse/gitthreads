@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ListNoun } from '../../inbox/select-items';
-import type { NavKey, StateFilter } from '../../store/view-store';
+import { NO_FILTERS, type ListFilters, type NavKey } from '../../store/view-store';
 import { setAnnouncer } from '../live-region/announce';
 import { ANNOUNCE_DELAY_MS, resultsMessage, useAnnounceResults } from './use-announce-results';
 
@@ -25,11 +25,10 @@ type Props = {
   nav: NavKey;
   query: string;
   scope: 'view' | 'all';
-  unreadOnly: boolean;
-  stateFilter: StateFilter;
+  filters: ListFilters;
 };
 
-const initial: Props = { count: 5, noun: 'thread', nav: { kind: 'bookmarked' }, query: '', scope: 'view', unreadOnly: false, stateFilter: 'all' };
+const initial: Props = { count: 5, noun: 'thread', nav: { kind: 'bookmarked' }, query: '', scope: 'view', filters: NO_FILTERS };
 
 describe('useAnnounceResults', () => {
   let messages: string[];
@@ -69,8 +68,8 @@ describe('useAnnounceResults', () => {
   });
 
   it.each([
-    ['the Unread filter', { unreadOnly: true }],
-    ['the state filter', { stateFilter: 'merged' }],
+    ['the read state filter', { filters: { ...NO_FILTERS, readStates: ['unread'] } }],
+    ['the type and status filters', { filters: { types: ['pull-request'], statuses: ['merged'], readStates: [] } }],
   ] as const)('should announce the count when %s changes', (_, change) => {
     const { rerender } = setup();
 
@@ -94,7 +93,7 @@ describe('useAnnounceResults', () => {
   it.each([
     ['a sync or triage action changes the count', { count: 4 }],
     ['the scope changes with no search', { scope: 'all' }],
-    ['another list opens', { nav: { kind: 'inbox' }, unreadOnly: true, count: 9 }],
+    ['another list opens', { nav: { kind: 'inbox' }, filters: { ...NO_FILTERS, readStates: ['unread'] }, count: 9 }],
     ['the list is still loading', { count: null, query: 'fix' }],
   ] as const)('should announce nothing when %s', (_, change) => {
     const { rerender } = setup();

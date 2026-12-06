@@ -1,7 +1,7 @@
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Thread } from '../ipc/bindings/Thread';
 import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
-import type { NavKey, StateFilter } from '../store/view-store';
+import type { ListFilters, NavKey, ReadFilter, StatusFilter, TypeFilter } from '../store/view-store';
 import { ATTENTION_ORDER } from './build-nav-tree';
 import { homeOf } from './home-of';
 
@@ -11,7 +11,7 @@ import { homeOf } from './home-of';
  */
 export type ListItem = { key: string; thread: Thread; attention: ThreadAttention | null };
 
-type SelectOptions = { nav: NavKey; unreadOnly: boolean; stateFilter: StateFilter; query: string; scope: 'view' | 'all' };
+type SelectOptions = { nav: NavKey; filters: ListFilters; query: string; scope: 'view' | 'all' };
 
 export function itemKey(threadId: string, category: AttentionCategory | null | undefined): string {
   return category ? `${threadId}:${category}` : threadId;
@@ -48,20 +48,53 @@ function parseTerms(query: string): string[] {
   return query.toLowerCase().split(/\s+/).filter(Boolean);
 }
 
-/** A thread not checked yet (`NULL` state) is Open, and a closed issue without a completed reason is Closed. */
-function stateOf(thread: Thread): StateFilter {
-  switch (thread.subjectState) {
-    case null:
-    case 'open':
-      return 'open';
-    case 'merged':
-      return 'merged';
-    case 'closed':
-      return thread.subjectType === 'Issue' && thread.closeReason === 'completed' ? 'completed' : 'closed';
+function typeOf(thread: Thread): TypeFilter {
+  switch (thread.subjectType) {
+    case 'PullRequest':
+      return 'pull-request';
+    case 'Issue':
+      return 'issue';
+    default:
+      return 'other';
   }
 }
 
-function matchesThreadNav(thread: Thread, nav: Exclude<NavKey, { kind: 'attention' }>, stateFilter: StateFilter): boolean {
+/**
+ * Only pull requests and issues have a status. One not checked yet (`NULL` state) is Open,
+ * and a closed issue without a completed reason is Closed.
+ */
+function statusOf(thread: Thread): StatusFilter | null {
+  const type = typeOf(thread);
+  if (type === 'other') {
+    return null;
+  }
+  switch (thread.subjectState) {
+    case null:
+    case 'open':
+      return thread.isDraft ? 'draft' : 'open';
+    case 'merged':
+      return 'merged';
+    case 'closed':
+      return type === 'issue' && thread.closeReason === 'completed' ? 'completed' : 'closed';
+  }
+}
+
+function matchesFilters(thread: Thread, { types, statuses }: ListFilters): boolean {
+  if (types.length > 0 && !types.includes(typeOf(thread))) {
+    return false;
+  }
+  if (statuses.length === 0) {
+    return true;
+  }
+  const status = statusOf(thread);
+  return status !== null && statuses.includes(status);
+}
+
+function matchesReadState(unread: boolean, readStates: readonly ReadFilter[]): boolean {
+  return readStates.length === 0 || readStates.includes(unread ? 'unread' : 'read');
+}
+
+function matchesThreadNav(thread: Thread, nav: Exclude<NavKey, { kind: 'attention' }>): boolean {
   switch (nav.kind) {
     case 'inbox':
       return !thread.isDone && homeOf(thread) !== 'attention';
@@ -70,7 +103,7 @@ function matchesThreadNav(thread: Thread, nav: Exclude<NavKey, { kind: 'attentio
     case 'repo':
       return !thread.isDone && thread.repoFullName === nav.repo && homeOf(thread) === 'repo';
     case 'authored':
-      return !thread.isDone && homeOf(thread) === (nav.subject === 'pr' ? 'your-prs' : 'your-issues') && (stateFilter === 'all' || stateOf(thread) === stateFilter);
+      return !thread.isDone && homeOf(thread) === (nav.subject === 'pr' ? 'your-prs' : 'your-issues');
   }
 }
 
@@ -92,14 +125,14 @@ function byNewest(a: string, b: string): number {
 
 type AttentionListItem = ListItem & { attention: ThreadAttention };
 
-function attentionItems(threads: Thread[], category: AttentionCategory | undefined, unreadOnly: boolean, terms: string[]): AttentionListItem[] {
+function attentionItems(threads: Thread[], category: AttentionCategory | undefined, filters: ListFilters, terms: string[]): AttentionListItem[] {
   const items: AttentionListItem[] = [];
   for (const thread of threads) {
-    if (thread.isDone || !matchesQuery(thread, terms)) {
+    if (thread.isDone || !matchesFilters(thread, filters) || !matchesQuery(thread, terms)) {
       continue;
     }
     for (const attention of thread.attention) {
-      if ((category === undefined || attention.category === category) && (!unreadOnly || attention.unread)) {
+      if ((category === undefined || attention.category === category) && matchesReadState(attention.unread, filters.readStates)) {
         items.push({ key: itemKey(thread.id, attention.category), thread, attention });
       }
     }
@@ -107,8 +140,8 @@ function attentionItems(threads: Thread[], category: AttentionCategory | undefin
   return items;
 }
 
-function threadItems(threads: Thread[], matches: (thread: Thread) => boolean, unreadOnly: boolean, terms: string[]): ListItem[] {
-  return threads.filter((thread) => matches(thread) && (!unreadOnly || thread.unread) && matchesQuery(thread, terms)).map((thread) => ({ key: thread.id, thread, attention: null }));
+function threadItems(threads: Thread[], matches: (thread: Thread) => boolean, filters: ListFilters, terms: string[]): ListItem[] {
+  return threads.filter((thread) => matches(thread) && matchesReadState(thread.unread, filters.readStates) && matchesFilters(thread, filters) && matchesQuery(thread, terms)).map((thread) => ({ key: thread.id, thread, attention: null }));
 }
 
 /** An attention item is as new as its latest event, a thread item as its thread's last update. */
@@ -120,19 +153,20 @@ export function itemTime(item: ListItem): string {
  * Attention views give one item per uncleared attention item, and the other views one item per thread whose home is that list.
  * Inbox gives both: every Need attention item plus the thread items of Your PRs, Your issues, and every repository, so a thread
  * with a mention shows twice. Every list is newest first. Searching all repositories gives every non-Done thread once.
+ * The filters apply to every view. An attention item filters by its thread's type and status, and by its own read state.
  */
 export function selectItems(threads: Thread[], options: SelectOptions): ListItem[] {
-  const { nav, unreadOnly, stateFilter, query, scope } = options;
+  const { nav, filters, query, scope } = options;
   const terms = parseTerms(query);
   let items: ListItem[];
   if (scope === 'all' && terms.length > 0) {
-    items = threadItems(threads, (thread) => !thread.isDone, unreadOnly, terms);
+    items = threadItems(threads, (thread) => !thread.isDone, filters, terms);
   } else if (nav.kind === 'attention') {
-    items = attentionItems(threads, nav.category, unreadOnly, terms);
+    items = attentionItems(threads, nav.category, filters, terms);
   } else {
-    items = threadItems(threads, (thread) => matchesThreadNav(thread, nav, stateFilter), unreadOnly, terms);
+    items = threadItems(threads, (thread) => matchesThreadNav(thread, nav), filters, terms);
     if (nav.kind === 'inbox') {
-      items.push(...attentionItems(threads, undefined, unreadOnly, terms));
+      items.push(...attentionItems(threads, undefined, filters, terms));
     }
   }
   return items.sort((a, b) => byNewest(itemTime(a), itemTime(b)));

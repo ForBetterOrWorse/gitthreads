@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { ListNoun } from '../../inbox/select-items';
-import type { NavKey, StateFilter } from '../../store/view-store';
+import type { ListFilters, NavKey } from '../../store/view-store';
 import { announce } from '../live-region/announce';
 
 /** Long enough that typing a word announces once, after the last keystroke. */
@@ -24,8 +24,7 @@ type Filters = {
   nav: NavKey;
   query: string;
   scope: 'view' | 'all';
-  unreadOnly: boolean;
-  stateFilter: StateFilter;
+  filters: ListFilters;
 };
 
 /**
@@ -33,12 +32,12 @@ type Filters = {
  * A sync or a triage action that changes the count says nothing, and neither does opening another list.
  * Pass `null` for `count` while the list is still loading.
  */
-export function useAnnounceResults(count: number | null, noun: ListNoun, { nav, query, scope, unreadOnly, stateFilter }: Filters): void {
+export function useAnnounceResults(count: number | null, noun: ListNoun, { nav, query, scope, filters }: Filters): void {
   const latest = useRef({ count, noun, query, scope });
   latest.current = { count, noun, query, scope };
   const trimmed = query.trim();
   // The scope changes the results only while there is a query.
-  const filterKey = JSON.stringify([trimmed, trimmed === '' ? null : scope, unreadOnly, stateFilter]);
+  const filterKey = JSON.stringify([trimmed, trimmed === '' ? null : scope, filters]);
   const navKey = JSON.stringify(nav);
   const previous = useRef({ navKey, filterKey });
 

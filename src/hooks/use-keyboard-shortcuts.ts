@@ -5,6 +5,7 @@ import { loadHeldItems } from '../inbox/load-held-items';
 import { currentItems, runTriageAction } from '../inbox/run-triage-action';
 import type { ListItem } from '../inbox/select-items';
 import { openItemsOnGithub } from '../components/conversation/open-on-github';
+import { FILTER_BUTTON_ID } from '../components/thread-list/filter-menu';
 import { useInboxStore, type TriageKind } from '../store/inbox-store';
 import { usePreferencesStore } from '../store/preferences-store';
 import { useSyncStore } from '../store/sync-store';
@@ -35,6 +36,18 @@ function paneForEvent(event: KeyboardEvent): Pane | null {
   }
   const target = event.target instanceof Element ? event.target : null;
   return target?.closest(OWN_KEYS_SELECTOR) == null ? (PANE_KEYS[event.key] ?? null) : null;
+}
+
+/** Names a key the way the global key table does: Shift+S for the filter menu, whatever Caps Lock does to the letter, and the plain key otherwise. */
+function globalKeyName(event: KeyboardEvent): string {
+  return event.shiftKey && event.key.toLowerCase() === 's' ? 'Shift+S' : event.key;
+}
+
+/** Focuses or clicks the element the selector finds. Returns false when it is absent, such as while no list is shown. */
+function clickOrFocus(selector: string, action: 'click' | 'focus'): boolean {
+  const element = document.querySelector<HTMLElement>(selector);
+  element?.[action]();
+  return element !== null;
 }
 
 const TRIAGE_KEYS: ReadonlySet<string> = new Set(['e', 'r', 'b', 'm']);
@@ -104,13 +117,23 @@ function handleEscape(): boolean {
 }
 
 /**
- * Escape, the pane keys, and the single-key triage, search, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
+ * Escape, the pane keys, and the single-key triage, search, filter, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
  *
- * The pane keys, `/`, and `?` work from anywhere, so they are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
- * Escape and the letter keys run in the bubble phase and skip keys a component already handled, so the tree keeps its letter type-ahead.
+ * The pane keys and the single keys that work from anywhere (`/`, Shift+S, `?`) are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
+ * Escape and the keys that act on list items run in the bubble phase and skip keys a component already handled, so the tree keeps its letter type-ahead.
  */
 export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOptions) {
   useEffect(() => {
+    // Each returns whether it acted. A key whose target is absent, such as the search field while no list is shown, passes through.
+    const globalKeys: Record<string, () => boolean> = {
+      '/': () => clickOrFocus(SEARCH_FIELD_SELECTOR, 'focus'),
+      'Shift+S': () => clickOrFocus(`#${FILTER_BUTTON_ID}`, 'click'),
+      '?': () => {
+        onShowShortcuts(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+        return true;
+      },
+    };
+
     function handleGlobalKey(event: KeyboardEvent) {
       if (!usePreferencesStore.getState().singleKeyShortcuts) {
         return;
@@ -118,17 +141,7 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
       const pane = paneForEvent(event);
       if (pane !== null) {
         focusPane(pane);
-      } else if (!isShortcutEvent(event)) {
-        return;
-      } else if (event.key === '/') {
-        const field = document.querySelector<HTMLElement>(SEARCH_FIELD_SELECTOR);
-        if (!field) {
-          return;
-        }
-        field.focus();
-      } else if (event.key === '?') {
-        onShowShortcuts(document.activeElement instanceof HTMLElement ? document.activeElement : null);
-      } else {
+      } else if (!isShortcutEvent(event) || !globalKeys[globalKeyName(event)]?.()) {
         return;
       }
       event.preventDefault();

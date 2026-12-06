@@ -9,7 +9,7 @@ import type { Thread } from '../ipc/bindings/Thread';
 import { useInboxStore, type TriageKind, type TriageOptions } from '../store/inbox-store';
 import { useSyncStore } from '../store/sync-store';
 import { usePreferencesStore } from '../store/preferences-store';
-import { useViewStore } from '../store/view-store';
+import { NO_FILTERS, useViewStore } from '../store/view-store';
 import { installTauriMocks } from '../test/tauri-mocks';
 import { useKeyboardShortcuts } from './use-keyboard-shortcuts';
 
@@ -85,7 +85,7 @@ describe('useKeyboardShortcuts', () => {
     });
     useSyncStore.setState({ syncStatus: null });
     usePreferencesStore.setState({ singleKeyShortcuts: true });
-    useViewStore.setState({ screen: 'inbox', nav: { kind: 'repo', repo: 'acme/frontend' }, unreadOnly: false, stateFilter: 'open', query: '', scope: 'view', selection: new Set(), focusedId: null, openId: null, failure: null });
+    useViewStore.setState({ screen: 'inbox', nav: { kind: 'repo', repo: 'acme/frontend' }, filters: NO_FILTERS, query: '', scope: 'view', selection: new Set(), focusedId: null, openId: null, failure: null });
   });
 
   afterEach(() => setAnnouncer(null));
@@ -315,6 +315,31 @@ describe('useKeyboardShortcuts', () => {
     expect(onShowShortcuts).toHaveBeenCalledWith(screen.getByRole('row', { name: /Alpha/ }));
   });
 
+  it('should toggle a filter with its number right after Shift+S opens the menu', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard('{Shift>}s{/Shift}');
+    await screen.findByRole('group', { name: 'Status' });
+    await user.keyboard('4');
+
+    expect(useViewStore.getState().filters.statuses).toEqual(['open']);
+    expect(screen.getByRole('menuitemcheckbox', { name: /^Open/ })).toHaveFocus();
+  });
+
+  it('should open the filter menu with Shift+S but not with a plain s', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard('s');
+    expect(screen.queryByRole('group', { name: 'Status' })).not.toBeInTheDocument();
+
+    await user.keyboard('{Shift>}s{/Shift}');
+    expect(await screen.findByRole('group', { name: 'Status' })).toBeInTheDocument();
+  });
+
   it('should ignore every shortcut while focus is in the search field', async () => {
     const user = userEvent.setup();
     render(<Harness />);
@@ -381,6 +406,15 @@ describe('useKeyboardShortcuts', () => {
       await user.keyboard('/');
 
       expect(screen.getByRole('textbox', { name: 'Search titles and numbers' })).toHaveFocus();
+    });
+
+    it('should open the filter menu with Shift+S', async () => {
+      const user = userEvent.setup();
+      renderWithTree();
+
+      await user.keyboard('{Shift>}s{/Shift}');
+
+      expect(await screen.findByRole('group', { name: 'Status' })).toBeInTheDocument();
     });
 
     it('should open the shortcuts dialog with ?', async () => {

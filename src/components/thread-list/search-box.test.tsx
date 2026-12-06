@@ -16,18 +16,18 @@ describe('SearchBox', () => {
 
   it('should show the slash key hint only while single-key shortcuts are on', () => {
     usePreferencesStore.setState({ singleKeyShortcuts: false });
-    const { unmount } = render(<SearchBox onExit={vi.fn()} />);
+    const { unmount } = render(<SearchBox onExit={vi.fn()} trailing={null} />);
     expect(screen.queryByText('/')).not.toBeInTheDocument();
     unmount();
 
     usePreferencesStore.setState({ singleKeyShortcuts: true });
-    render(<SearchBox onExit={vi.fn()} />);
+    render(<SearchBox onExit={vi.fn()} trailing={null} />);
     expect(screen.getByText('/')).toBeInTheDocument();
   });
 
   it('should show the scope control while the field has focus or text and hide it otherwise', async () => {
     const user = userEvent.setup();
-    render(<SearchBox onExit={vi.fn()} />);
+    render(<SearchBox onExit={vi.fn()} trailing={null} />);
     const input = screen.getByRole('textbox', { name: 'Search titles and numbers' });
     expect(isHidden()).toBe(true);
 
@@ -46,7 +46,7 @@ describe('SearchBox', () => {
 
   it('should keep the scope control visible while focus moves from the field into it', async () => {
     const user = userEvent.setup();
-    render(<SearchBox onExit={vi.fn()} />);
+    render(<SearchBox onExit={vi.fn()} trailing={null} />);
 
     await user.click(screen.getByRole('textbox', { name: 'Search titles and numbers' }));
     await user.tab();
@@ -55,9 +55,30 @@ describe('SearchBox', () => {
     expect(isHidden()).toBe(false);
   });
 
+  it('should show the scope control only for focus in the field, not in the controls after it', async () => {
+    const user = userEvent.setup();
+    render(<SearchBox onExit={vi.fn()} trailing={<button type="button">After</button>} />);
+
+    await user.click(screen.getByRole('textbox', { name: 'Search titles and numbers' }));
+    await user.click(screen.getByRole('button', { name: 'After' }));
+    expect(isHidden()).toBe(true);
+  });
+
+  it('should keep the scope control reachable by Tab past the controls after the field while there is a query', async () => {
+    const user = userEvent.setup();
+    render(<SearchBox onExit={vi.fn()} trailing={<button type="button">After</button>} />);
+
+    await user.type(screen.getByRole('textbox', { name: 'Search titles and numbers' }), 'fix');
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'After' })).toHaveFocus();
+    await user.tab();
+
+    expect(screen.getByRole('button', { name: 'This group' })).toHaveFocus();
+  });
+
   it('should keep the scope control visible when text remains after focus leaves', async () => {
     const user = userEvent.setup();
-    render(<SearchBox onExit={vi.fn()} />);
+    render(<SearchBox onExit={vi.fn()} trailing={null} />);
 
     await user.type(screen.getByRole('textbox', { name: 'Search titles and numbers' }), 'fix');
     await user.click(document.body);
@@ -67,7 +88,7 @@ describe('SearchBox', () => {
 
   it('should bind the scope control to the view store', async () => {
     const user = userEvent.setup();
-    render(<SearchBox onExit={vi.fn()} />);
+    render(<SearchBox onExit={vi.fn()} trailing={null} />);
 
     await user.click(screen.getByRole('textbox', { name: 'Search titles and numbers' }));
     await user.click(screen.getByRole('button', { name: 'All repositories' }));
@@ -80,7 +101,7 @@ describe('SearchBox', () => {
   it('should keep the query and call onExit on Escape, whether or not the query is empty', async () => {
     const user = userEvent.setup();
     const onExit = vi.fn();
-    render(<SearchBox onExit={onExit} />);
+    render(<SearchBox onExit={onExit} trailing={null} />);
     const input = screen.getByRole('textbox', { name: 'Search titles and numbers' });
 
     await user.type(input, 'fix');

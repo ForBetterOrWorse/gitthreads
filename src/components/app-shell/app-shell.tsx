@@ -102,7 +102,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
 
   const threadsAndConversation = (
     <Group className={styles.group} orientation="horizontal" defaultLayout={contentLayout.defaultLayout} onLayoutChanged={contentLayout.onLayoutChanged}>
-      <Panel id="list" defaultSize="45%" minSize="16rem" maxSize="65%">
+      <Panel id="list" defaultSize="45%" minSize="26rem" maxSize="65%">
         <section id="thread-list" tabIndex={-1} aria-label="Thread list" className={styles.region}>
           <ThreadList />
         </section>
@@ -129,7 +129,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
           </div>
         </Panel>
         <Separator className={styles.separator} />
-        <Panel id="content" minSize="36rem">
+        <Panel id="content" minSize="46.25rem">
           <main className={styles.main}>{threadsAndConversation}</main>
         </Panel>
       </Group>

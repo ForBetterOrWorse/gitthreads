@@ -18,13 +18,12 @@ describe('view store', () => {
     expect(state.query).toBe('fix');
   });
 
-  it('should reset the state filter to All when the nav changes', () => {
-    useViewStore.getState().setStateFilter('merged');
-    expect(useViewStore.getState().stateFilter).toBe('merged');
+  it('should clear the type and status filters but keep the read state filter when the nav changes', () => {
+    useViewStore.getState().setFilters({ types: ['pull-request'], statuses: ['merged'], readStates: ['unread'] });
 
     useViewStore.getState().setNav({ kind: 'authored', subject: 'issue' });
 
-    expect(useViewStore.getState().stateFilter).toBe('all');
+    expect(useViewStore.getState().filters).toEqual({ types: [], statuses: [], readStates: ['unread'] });
   });
 
   it('should show Settings on the section last shown when none is given', () => {
