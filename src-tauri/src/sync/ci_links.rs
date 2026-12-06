@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 use secrecy::SecretString;
 use tokio::time::Instant;
 
-use super::activity_check::{CheckError, CheckRun, is_thread_scoped, with_db};
+use super::activity_check::{CheckError, CheckRun, with_db};
 use crate::conversation::ci_run::{
     PrLink, RawPull, RawRunsResponse, head_search_path, pr_for_branch, pr_from_head_search,
     runs_request_path,
@@ -52,11 +52,23 @@ async fn find_pr(
     })
 }
 
+/// Errors tied to one thread's branch: not found, forbidden, an unreadable body, or a client error
+/// GitHub answers for that branch alone (such as 410, 422, or 451). 401, 403, and 404 never reach
+/// `Http`: they map to `Unauthorized`, `Forbidden`, and `NotFound`. A server error ends the run and
+/// the thread is retried on the next tick.
+fn is_branch_scoped(error: &RequestError) -> bool {
+    match error {
+        RequestError::NotFound | RequestError::Forbidden(_) => true,
+        RequestError::Http { status, .. } => *status == 200 || (400..500).contains(status),
+        _ => false,
+    }
+}
+
 /// Looks up the pull request of up to `LINK_LIMIT` CI threads whose `updated_at` was not looked up
 /// yet, one thread at a time. The run ends early when the app is stopping or `deadline` has passed
 /// (not checked before the first request). `Offline`, `RateLimited`, and `Unauthorized` end the
 /// run and leave the thread queued; a failure tied to one thread (not found, forbidden, an
-/// unreadable body) marks it looked up with no link. `changed` is set when a thread's link changed.
+/// unreadable body, a 4xx for its branch) marks it looked up with no link. `changed` is set when a thread's link changed.
 pub async fn run_links(
     client: &GitHubClient,
     token: &SecretString,
@@ -96,7 +108,7 @@ async fn link_threads(
         }
         let found = match find_pr(client, token, &login, thread).await {
             Ok(found) => found,
-            Err(error) if is_thread_scoped(&error) => None,
+            Err(error) if is_branch_scoped(&error) => None,
             Err(error) => return Err(CheckError::Request(error)),
         };
         *changed |= with_db(db, stopped, |conn| {
@@ -304,6 +316,40 @@ mod tests {
             column(&db, "1", "ci_pr_checked_for").as_deref(),
             Some(UPDATED_AT)
         );
+    }
+
+    #[tokio::test]
+    async fn should_mark_only_the_thread_whose_branch_gets_a_client_error_and_go_on() {
+        for status in [410, 422, 451] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/repos/o/r/actions/runs"))
+                .and(query_param("branch", "bad-branch"))
+                .respond_with(ResponseTemplate::new(status))
+                .mount(&server)
+                .await;
+            mount_runs(&server, runs_of(run_json(same_repo_pr(42), "o/r"))).await;
+            let bad_title = "Notification test workflow run failed for bad-branch branch";
+            let (_dir, db) = db_with(&[
+                ("bad", bad_title, "2026-11-16T07:00:00Z"),
+                ("good", &title(), UPDATED_AT),
+            ]);
+
+            let result = run(&server, &db).await;
+
+            assert!(result.error.is_none(), "{status}");
+            assert_eq!(column(&db, "bad", "ci_pr_number"), None, "{status}");
+            assert_eq!(
+                column(&db, "bad", "ci_pr_checked_for").as_deref(),
+                Some("2026-11-16T07:00:00Z"),
+                "{status}"
+            );
+            assert_eq!(
+                column(&db, "good", "ci_pr_number").as_deref(),
+                Some("42"),
+                "{status}"
+            );
+        }
     }
 
     #[tokio::test]
