@@ -19,8 +19,11 @@ export function installTauriMocks(overrides: Partial<CommandTableImpl>): void {
   mockWindows('main');
   mockIPC(
     (command, args) => {
-      if (command === 'plugin:window|is_focused') {
+      if (command === 'plugin:window|is_focused' || command === 'plugin:window|is_minimized') {
         return false;
+      }
+      if (command === 'plugin:window|is_visible') {
+        return true;
       }
       const handler = Object.prototype.hasOwnProperty.call(table, command) ? (table[command as CommandName] as ((args: unknown) => unknown) | undefined) : undefined;
       if (!handler) {

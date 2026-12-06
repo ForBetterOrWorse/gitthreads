@@ -6,6 +6,7 @@ import { useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useWindowFocusStore } from '../../store/window-focus-store';
+import { useWindowVisibilityStore } from '../../store/window-visibility-store';
 import { ConversationPane } from '../conversation/conversation-pane';
 import { NavTree } from '../nav-tree/nav-tree';
 import { ThreadList } from '../thread-list/thread-list';
@@ -68,6 +69,13 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
 
   useEffect(() => {
     const unlisten = useWindowFocusStore.getState().subscribe();
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
+
+  useEffect(() => {
+    const unlisten = useWindowVisibilityStore.getState().subscribe();
     return () => {
       void unlisten.then((stop) => stop());
     };

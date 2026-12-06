@@ -440,6 +440,15 @@ impl RateLimitHold {
     }
 }
 
+/// The app hid the main window (`visible: false`, a close to the tray) or showed it again. A
+/// minimize or restore by the user is not reported here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct WindowVisibility {
+    pub visible: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]

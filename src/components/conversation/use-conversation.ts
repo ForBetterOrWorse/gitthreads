@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import { type FetchError, useGithubFetch } from '../../hooks/use-github-fetch';
 import { fetchConversation, getCachedConversation } from '../../ipc/commands';
+import { useWindowVisibilityStore } from '../../store/window-visibility-store';
 
 export type UseConversationResult = {
   conversation: Conversation | null;
@@ -24,11 +25,17 @@ export type UseConversationResult = {
 /**
  * Loads a thread's conversation: the saved copy first, then the fetched one, which GitHub's answer replaces. The fetch
  * rules (stale answers, reconnecting, rate limits) live in `useGithubFetch`. It fetches again when a sync moves the
- * thread's `updatedAt` while the thread is open.
+ * thread's `updatedAt` while the thread is open, except while the window is hidden: then it holds the revision it last
+ * fetched, and one fetch applies the newest when the window shows again. A thread's first fetch is never held.
  */
 export function useConversation(threadId: string | null, updatedAt: string | null): UseConversationResult {
   const [saved, setSaved] = useState<{ threadId: string; conversation: Conversation } | null>(null);
-  const fetched = useGithubFetch(threadId, fetchConversation, { fetchName: 'conversation', revision: updatedAt });
+  const hidden = useWindowVisibilityStore((state) => state.hidden);
+  const applied = useRef({ threadId, revision: updatedAt });
+  if (applied.current.threadId !== threadId || !hidden) {
+    applied.current = { threadId, revision: updatedAt };
+  }
+  const fetched = useGithubFetch(threadId, fetchConversation, { fetchName: 'conversation', revision: applied.current.revision });
 
   useEffect(() => {
     if (threadId === null) {
