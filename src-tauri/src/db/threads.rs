@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, types::Type};
+use rusqlite::{
+    Connection, OptionalExtension, Row, Transaction, params, params_from_iter, types::Type,
+};
 
 use crate::classify::attention::needs_events;
 use crate::conversation::ci_run::{CiMatch, CiTitle, parse_title};
@@ -459,6 +461,16 @@ pub fn set_subject_number(conn: &Connection, id: &str, number: i64) -> rusqlite:
 /// attention items (as `mark_done_local` leaves it). A queued read lists the thread and every item
 /// read. A queued subscription change sets `unsubscribed`.
 pub fn list_for_ui(conn: &Connection) -> rusqlite::Result<Vec<Thread>> {
+    list_threads(conn, None)
+}
+
+/// The rows of `list_for_ui` for `ids`, in the same order. An id that does not list, or does not
+/// exist, is left out.
+pub fn list_for_ui_ids(conn: &Connection, ids: &[String]) -> rusqlite::Result<Vec<Thread>> {
+    list_threads(conn, Some(ids))
+}
+
+fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<Vec<Thread>> {
     // Two disjoint branches rather than one `OR`, so each can use its own index: bookmarked rows
     // (any done state) use `thread_bookmarked_updated`, and the rest use `thread_done_updated`
     // without reading Done rows. The sort is by column position because the select list has no
@@ -473,20 +485,32 @@ pub fn list_for_ui(conn: &Connection) -> rusqlite::Result<Vec<Thread>> {
                 t.repo_owner_avatar_url, t.subject_state, t.close_reason, t.is_draft,
                 COALESCE(q.want_ignored, t.unsubscribed),
                 q.want_read IS NOT NULL, q.want_done IS NOT NULL";
+    // The ids go in as one JSON array, so a bulk action of any size uses one parameter.
+    let ids_json = ids.map(attention_events::ids_json);
+    // The filtered scan starts from the ids and looks each up by primary key, because the planner
+    // would otherwise walk every not-Done row through `thread_done_updated`.
+    let source = if ids.is_some() {
+        "(SELECT DISTINCT value AS id FROM json_each(?1)) j CROSS JOIN thread t ON t.id = j.id"
+    } else {
+        "thread t"
+    };
     let mut stmt = conn.prepare(&format!(
         "SELECT {columns}
-         FROM thread t
+         FROM {source}
          LEFT JOIN action_queue q ON q.thread_id = t.id
          WHERE t.bookmarked = 1
          UNION ALL
          SELECT {columns}
-         FROM thread t
+         FROM {source}
          LEFT JOIN action_queue q ON q.thread_id = t.id
          WHERE t.bookmarked = 0 AND t.is_done = 0 AND q.want_done IS NULL
          ORDER BY 13 DESC, 1"
     ))?;
-    let mut attention = attention_events::for_ui(conn)?;
-    stmt.query_map([], |row| {
+    let mut attention = match ids {
+        Some(ids) => attention_events::for_ui_ids(conn, ids)?,
+        None => attention_events::for_ui(conn)?,
+    };
+    stmt.query_map(params_from_iter(ids_json.iter()), |row| {
         let repo_full_name: String = row.get(1)?;
         let repo_owner: String = row.get(2)?;
         let org_login = if repo_owner.is_empty() {
@@ -1898,5 +1922,74 @@ mod tests {
         set_local_unread(&conn, &ids(&["1"]), true).unwrap();
         assert_eq!(unread_events(&conn), 0);
         assert_eq!(uncleared(&conn), 1);
+    }
+
+    #[test]
+    fn should_list_ids_like_the_full_list_filtered_to_them() {
+        use crate::db::action_queue::{
+            self, Wanted,
+            tests::{seed, t},
+        };
+        let (_dir, conn) = temp_db();
+        for id in [
+            "plain",
+            "done",
+            "bm_done",
+            "q_read",
+            "q_done",
+            "bm_q_done",
+            "other",
+        ] {
+            seed(&conn, id, true, false);
+            store_events(
+                &conn,
+                id,
+                &[
+                    event("c1", AttentionCategory::Assign, "2026-11-16T06:00:00Z"),
+                    event("m1", AttentionCategory::Mention, "2026-11-16T06:01:00Z"),
+                ],
+            );
+        }
+        conn.execute(
+            "UPDATE thread SET is_done = 1 WHERE id IN ('done', 'bm_done')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE thread SET bookmarked = 1 WHERE id IN ('bm_done', 'bm_q_done')",
+            [],
+        )
+        .unwrap();
+        action_queue::set_wanted(&conn, "q_read", Wanted::Read, t(0)).unwrap();
+        action_queue::set_wanted(&conn, "q_done", Wanted::Done, t(0)).unwrap();
+        action_queue::set_wanted(&conn, "bm_q_done", Wanted::Done, t(0)).unwrap();
+
+        let wanted = ids(&[
+            "plain",
+            "done",
+            "bm_done",
+            "q_read",
+            "q_done",
+            "bm_q_done",
+            "missing",
+        ]);
+        let expected: Vec<Thread> = list_for_ui(&conn)
+            .unwrap()
+            .into_iter()
+            .filter(|thread| wanted.contains(&thread.id))
+            .collect();
+        let listed = list_for_ui_ids(&conn, &wanted).unwrap();
+
+        assert_eq!(listed, expected);
+        let listed_ids: Vec<&str> = listed.iter().map(|thread| thread.id.as_str()).collect();
+        assert_eq!(listed_ids.len(), 4);
+        for id in ["plain", "bm_done", "q_read", "bm_q_done"] {
+            assert!(listed_ids.contains(&id), "{id} should list");
+        }
+        let by_id = |id: &str| listed.iter().find(|thread| thread.id == id).unwrap();
+        assert_eq!(by_id("plain").attention.len(), 2);
+        assert!(by_id("q_read").attention.iter().all(|item| !item.unread));
+        assert!(by_id("bm_q_done").attention.is_empty());
+        assert!(list_for_ui_ids(&conn, &[]).unwrap().is_empty());
     }
 }
