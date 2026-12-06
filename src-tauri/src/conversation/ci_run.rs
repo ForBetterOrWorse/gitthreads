@@ -256,6 +256,53 @@ pub fn match_runs<'a>(
     }
 }
 
+/// The fields of a matched run that the conversation pane shows. `html_url` is on github.com.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchedRun {
+    pub id: i64,
+    pub run_number: i64,
+    pub html_url: String,
+    pub head_sha: String,
+    pub commit_headline: String,
+    pub started_at: Option<String>,
+}
+
+/// The run a notification was about, read from one page of runs. The sync's link step stores it
+/// and the conversation pane reads it back, so both see the same match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CiMatch {
+    One(MatchedRun),
+    None,
+    Many,
+}
+
+/// Runs `match_runs` and keeps the fields of the one run that fits. A run link off github.com is
+/// refused.
+pub fn resolve_match(
+    title: &CiTitle,
+    viewer_login: &str,
+    notified_at: DateTime<Utc>,
+    runs: &[RawRun],
+) -> Result<CiMatch, AppError> {
+    Ok(match match_runs(title, viewer_login, notified_at, runs) {
+        RunMatch::One(run) => CiMatch::One(MatchedRun {
+            id: run.id,
+            run_number: run.run_number,
+            html_url: require_github(run.html_url.clone())?,
+            head_sha: run.head_sha.clone(),
+            commit_headline: run
+                .head_commit
+                .as_ref()
+                .and_then(|commit| commit.message.lines().next())
+                .unwrap_or_default()
+                .to_owned(),
+            started_at: run.run_started_at.clone(),
+        }),
+        RunMatch::None => CiMatch::None,
+        RunMatch::Many => CiMatch::Many,
+    })
+}
+
 const CI_RUNS_PER_PAGE: &str = "30";
 
 /// The request for the completed runs on `branch`. The conversation pane and the pull request

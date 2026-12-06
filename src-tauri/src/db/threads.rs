@@ -4,7 +4,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, types::Type};
 
 use crate::classify::attention::needs_events;
-use crate::conversation::ci_run::{CiTitle, parse_title};
+use crate::conversation::ci_run::{CiMatch, CiTitle, parse_title};
 use crate::db::attention_events;
 use crate::dto::{
     AttentionCategory, CloseReason, OwnerType, ParseEnumError, SubjectState, SubjectType, Thread,
@@ -347,12 +347,14 @@ pub fn ci_link_queue(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Ci
     Ok(queue)
 }
 
-/// Stores the pull request a CI thread links to (`None` for no link) and the `updated_at` it was
-/// looked up at. Returns whether the link changed.
+/// Stores the pull request a CI thread links to (`None` for no link), the run its notification
+/// was about (`None` when the match was not read), and the `updated_at` both were looked up at.
+/// Returns whether the link changed.
 pub fn store_ci_link(
     conn: &Connection,
     id: &str,
     pr_number: Option<i64>,
+    ci_match: Option<&CiMatch>,
     checked_for: &str,
 ) -> rusqlite::Result<bool> {
     let before: Option<Option<i64>> = conn
@@ -362,9 +364,29 @@ pub fn store_ci_link(
             |row| row.get(0),
         )
         .optional()?;
+    let (kind, run) = match ci_match {
+        Some(CiMatch::One(run)) => (Some("one"), Some(run)),
+        Some(CiMatch::None) => (Some("none"), None),
+        Some(CiMatch::Many) => (Some("many"), None),
+        None => (None, None),
+    };
     conn.execute(
-        "UPDATE thread SET ci_pr_number = ?2, ci_pr_checked_for = ?3 WHERE id = ?1",
-        params![id, pr_number, checked_for],
+        "UPDATE thread SET ci_pr_number = ?2, ci_pr_checked_for = ?3, ci_run_match = ?4,
+            ci_run_id = ?5, ci_run_number = ?6, ci_run_html_url = ?7, ci_run_head_sha = ?8,
+            ci_run_commit_headline = ?9, ci_run_started_at = ?10
+         WHERE id = ?1",
+        params![
+            id,
+            pr_number,
+            checked_for,
+            kind,
+            run.map(|run| run.id),
+            run.map(|run| run.run_number),
+            run.map(|run| run.html_url.as_str()),
+            run.map(|run| run.head_sha.as_str()),
+            run.map(|run| run.commit_headline.as_str()),
+            run.and_then(|run| run.started_at.as_deref()),
+        ],
     )?;
     Ok(before.is_some_and(|before| before != pr_number))
 }

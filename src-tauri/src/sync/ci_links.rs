@@ -1,12 +1,13 @@
 use std::sync::atomic::AtomicBool;
 
+use chrono::{DateTime, Utc};
 use secrecy::SecretString;
 use tokio::time::Instant;
 
 use super::activity_check::{CheckError, CheckRun, with_db};
 use crate::conversation::ci_run::{
-    PrLink, RawPull, RawRunsResponse, head_search_path, pr_for_branch, pr_from_head_search,
-    runs_request_path,
+    CiMatch, PrLink, RawPull, RawRunsResponse, head_search_path, pr_for_branch,
+    pr_from_head_search, resolve_match, runs_request_path,
 };
 use crate::db::account;
 use crate::db::threads::{self, CiLinkThread};
@@ -18,15 +19,34 @@ use crate::state::ClosableDb;
 /// ticks.
 pub const LINK_LIMIT: usize = 10;
 
-/// The open pull request the thread's branch belongs to, if exactly one does.
+/// What the runs request found for a thread: the open pull request its branch belongs to, if
+/// exactly one does, and the run its notification was about. The match is `None` when the
+/// `updated_at` or the matched run's link is unreadable, so opening the thread reads the runs
+/// itself.
+struct Found {
+    pr_number: Option<i64>,
+    ci_match: Option<CiMatch>,
+}
+
 async fn find_pr(
     client: &GitHubClient,
     token: &SecretString,
     viewer_login: &str,
     thread: &CiLinkThread,
-) -> Result<Option<i64>, RequestError> {
+) -> Result<Found, RequestError> {
     let runs_path = runs_request_path(&thread.repo_owner, &thread.repo_name, &thread.title.branch);
     let runs: RawRunsResponse = client.rest_get(&runs_path, token, None).await?.json()?;
+    let ci_match = DateTime::parse_from_rfc3339(&thread.updated_at)
+        .ok()
+        .and_then(|at| {
+            resolve_match(
+                &thread.title,
+                viewer_login,
+                at.with_timezone(&Utc),
+                &runs.workflow_runs,
+            )
+            .ok()
+        });
     let link = pr_for_branch(
         &thread.title,
         viewer_login,
@@ -46,9 +66,13 @@ async fn find_pr(
         }
         other => other,
     };
-    Ok(match link {
+    let pr_number = match link {
         PrLink::One(number) => Some(number),
         PrLink::None | PrLink::Many | PrLink::Fork { .. } => None,
+    };
+    Ok(Found {
+        pr_number,
+        ci_match,
     })
 }
 
@@ -108,11 +132,20 @@ async fn link_threads(
         }
         let found = match find_pr(client, token, &login, thread).await {
             Ok(found) => found,
-            Err(error) if is_branch_scoped(&error) => None,
+            Err(error) if is_branch_scoped(&error) => Found {
+                pr_number: None,
+                ci_match: None,
+            },
             Err(error) => return Err(CheckError::Request(error)),
         };
         *changed |= with_db(db, stopped, |conn| {
-            threads::store_ci_link(conn, &thread.id, found, &thread.updated_at)
+            threads::store_ci_link(
+                conn,
+                &thread.id,
+                found.pr_number,
+                found.ci_match.as_ref(),
+                &thread.updated_at,
+            )
         })?;
     }
     Ok(())
@@ -243,6 +276,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_store_the_run_match_it_computed_for_the_updated_at() {
+        let other_actor = {
+            let mut run = run_json(json!([]), "o/r");
+            run["triggering_actor"] = json!({"login": "someone"});
+            run
+        };
+        let mut second = run_json(json!([]), "o/r");
+        second["id"] = json!(2);
+        let cases: [(Vec<Value>, &str); 3] = [
+            (vec![run_json(same_repo_pr(42), "o/r")], "one"),
+            (vec![other_actor], "none"),
+            (vec![run_json(json!([]), "o/r"), second], "many"),
+        ];
+        for (runs, kind) in cases {
+            let server = MockServer::start().await;
+            mount_runs(
+                &server,
+                ResponseTemplate::new(200).set_body_json(json!({"workflow_runs": runs})),
+            )
+            .await;
+            let (_dir, db) = db_with(&[("1", &title(), UPDATED_AT)]);
+
+            run(&server, &db).await;
+
+            assert_eq!(
+                column(&db, "1", "ci_run_match").as_deref(),
+                Some(kind),
+                "{kind}"
+            );
+            let expected = |value: &str| (kind == "one").then(|| value.to_owned());
+            assert_eq!(column(&db, "1", "ci_run_id"), expected("1"), "{kind}");
+            assert_eq!(column(&db, "1", "ci_run_number"), expected("1"), "{kind}");
+            assert_eq!(
+                column(&db, "1", "ci_run_html_url"),
+                expected("https://github.com/o/r/actions/runs/1"),
+                "{kind}"
+            );
+            assert_eq!(
+                column(&db, "1", "ci_run_head_sha"),
+                expected("abc"),
+                "{kind}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_store_no_match_when_the_matched_run_links_off_github() {
+        let server = MockServer::start().await;
+        let mut foreign = run_json(same_repo_pr(42), "o/r");
+        foreign["html_url"] = json!("https://evil.example/o/r/actions/runs/1");
+        mount_runs(&server, runs_of(foreign)).await;
+        let (_dir, db) = db_with(&[("1", &title(), UPDATED_AT)]);
+
+        run(&server, &db).await;
+
+        assert_eq!(column(&db, "1", "ci_pr_number").as_deref(), Some("42"));
+        assert_eq!(column(&db, "1", "ci_run_match"), None);
+    }
+
+    #[tokio::test]
     async fn should_link_a_fork_pull_request_through_the_head_search() {
         let server = MockServer::start().await;
         mount_runs(&server, runs_of(run_json(json!([]), "forker/r"))).await;
@@ -312,6 +405,7 @@ mod tests {
 
         assert!(result.error.is_none());
         assert_eq!(column(&db, "1", "ci_pr_number"), None);
+        assert_eq!(column(&db, "1", "ci_run_match"), None);
         assert_eq!(
             column(&db, "1", "ci_pr_checked_for").as_deref(),
             Some(UPDATED_AT)

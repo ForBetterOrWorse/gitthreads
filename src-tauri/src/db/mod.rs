@@ -10,13 +10,14 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
-pub const SCHEMA_VERSION: i32 = 4;
+pub const SCHEMA_VERSION: i32 = 5;
 
 const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0001_initial.sql"),
     include_str!("migrations/0002_conversation_format.sql"),
     include_str!("migrations/0003_done_listing_etag.sql"),
     include_str!("migrations/0004_ci_pr_link.sql"),
+    include_str!("migrations/0005_ci_run_match.sql"),
 ];
 
 /// Why opening the app's database failed.
@@ -376,6 +377,38 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM thread", [], |row| row.get(0))
             .unwrap();
         assert_eq!(threads, 2);
+    }
+
+    #[test]
+    fn should_look_up_linked_ci_threads_again_after_migrating_to_the_run_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v4.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..4] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                    repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at,
+                    ci_pr_number, ci_pr_checked_for)
+                 VALUES ('t1', 'o/r', 'o', 'r', 0, 'https://g/o/r', 'CheckSuite', 'CI', 'ci_activity',
+                    1, '2026-11-01T00:00:00Z', 7, '2026-11-01T00:00:00Z');",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 4).unwrap();
+        }
+
+        let conn = open(&path).unwrap();
+
+        let (pr, checked_for, matched): (Option<i64>, Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT ci_pr_number, ci_pr_checked_for, ci_run_match FROM thread WHERE id = 't1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((pr, checked_for, matched), (Some(7), None, None));
     }
 
     fn version_1_connection() -> Connection {

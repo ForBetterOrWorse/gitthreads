@@ -98,4 +98,4 @@ CREATE TABLE thread (
     first_new_fragment TEXT,
     -- The attention anchor the last full activity check used, so a link opens at the first new comment only for the divider that anchor produced.
     first_new_anchor TEXT
-, ci_pr_number INTEGER, ci_pr_checked_for TEXT);
+, ci_pr_number INTEGER, ci_pr_checked_for TEXT, ci_run_match TEXT, ci_run_id INTEGER, ci_run_number INTEGER, ci_run_html_url TEXT, ci_run_head_sha TEXT, ci_run_commit_headline TEXT, ci_run_started_at TEXT);

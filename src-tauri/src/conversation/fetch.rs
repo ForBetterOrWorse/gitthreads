@@ -18,7 +18,7 @@ use serde_json::json;
 use tokio::sync::OnceCell;
 
 use super::ci_run::{
-    CiTitle, RawJobsResponse, RawRunsResponse, RunMatch, ci_job, match_runs, parse_title,
+    CiMatch, CiTitle, RawJobsResponse, RawRunsResponse, ci_job, parse_title, resolve_match,
     runs_request_path,
 };
 use super::normalize::{
@@ -43,7 +43,7 @@ use crate::github::graphql::{
     find_discussion_number,
 };
 use crate::github::limits::RequestError;
-use crate::links::{require_github, runs_url, subject_id, thread_html_url};
+use crate::links::{runs_url, subject_id, thread_html_url};
 use crate::state::{ClosableDb, lock_db};
 use crate::sync::poller::Sleeper;
 
@@ -685,21 +685,25 @@ async fn fetch_ci_run(
     let notified_at = chrono::DateTime::parse_from_rfc3339(&thread.updated_at)
         .map_err(|_| other(REASON_GENERIC))?
         .with_timezone(&chrono::Utc);
-    let runs_path = runs_request_path(&thread.repo_owner, &thread.repo_name, &title.branch);
-    let runs: RawRunsResponse = env
-        .github
-        .rest_get(&runs_path, token, None)
-        .await
-        .map_err(map_error)?
-        .json()
-        .map_err(map_error)?;
     let fallback_url = runs_url(&thread.repo_html_url, &title.branch, title.outcome)
         .map_err(|_| other(REASON_GENERIC))?;
-    let (html_url, result) = match match_runs(title, viewer_login, notified_at, &runs.workflow_runs)
-    {
-        RunMatch::One(run) => {
-            let run_url =
-                require_github(run.html_url.clone()).map_err(|_| other(REASON_GENERIC))?;
+    let ci_match = match &thread.ci_match {
+        Some(stored) => stored.clone(),
+        None => {
+            let runs_path = runs_request_path(&thread.repo_owner, &thread.repo_name, &title.branch);
+            let runs: RawRunsResponse = env
+                .github
+                .rest_get(&runs_path, token, None)
+                .await
+                .map_err(map_error)?
+                .json()
+                .map_err(map_error)?;
+            resolve_match(title, viewer_login, notified_at, &runs.workflow_runs)
+                .map_err(|_| other(REASON_GENERIC))?
+        }
+    };
+    let (html_url, result) = match ci_match {
+        CiMatch::One(run) => {
             let jobs_path = format!(
                 "/repos/{}/{}/actions/runs/{}/attempts/{}/jobs?per_page={CI_JOBS_PER_PAGE}",
                 thread.repo_owner, thread.repo_name, run.id, title.attempt
@@ -715,27 +719,22 @@ async fn fetch_ci_run(
             let jobs = jobs
                 .jobs
                 .into_iter()
-                .map(|job| ci_job(job, &run_url))
+                .map(|job| ci_job(job, &run.html_url))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| other(REASON_GENERIC))?;
             let details = CiRunDetails {
                 run_number: run.run_number,
-                html_url: run_url.clone(),
-                head_sha: run.head_sha.clone(),
-                commit_headline: run
-                    .head_commit
-                    .as_ref()
-                    .and_then(|commit| commit.message.lines().next())
-                    .unwrap_or_default()
-                    .to_owned(),
-                started_at: run.run_started_at.clone(),
+                html_url: run.html_url.clone(),
+                head_sha: run.head_sha,
+                commit_headline: run.commit_headline,
+                started_at: run.started_at,
                 jobs,
                 total_jobs,
             };
-            (run_url, CiRunResult::Found(details))
+            (run.html_url, CiRunResult::Found(details))
         }
-        RunMatch::None => (fallback_url.clone(), CiRunResult::NoMatch),
-        RunMatch::Many => (fallback_url.clone(), CiRunResult::Ambiguous),
+        CiMatch::None => (fallback_url.clone(), CiRunResult::NoMatch),
+        CiMatch::Many => (fallback_url.clone(), CiRunResult::Ambiguous),
     };
     Ok(Conversation {
         thread_id: thread_id.to_owned(),
@@ -887,6 +886,7 @@ mod tests {
     use crate::auth::refresh::test_support::{
         ACCOUNT_ID, auth, auth_at, oauth_expiring_in, rotated_pair_reply, session_status,
     };
+    use crate::conversation::ci_run::MatchedRun;
     use crate::db::test_support::temp_db;
     use crate::dto::{Account, CiConclusion, CiRunOutcome, ConversationItem, SessionStatus};
     use crate::github::test_support::mock_client;
@@ -1961,6 +1961,90 @@ mod tests {
         let (_dir, db) = ci_thread(CI_TITLE);
         assert_eq!(run(&server, &db).await.unwrap_err(), other(REASON_GENERIC));
         assert_eq!(cached(&db, "t1").unwrap(), None);
+    }
+
+    /// Stores what the link step stores for a CI thread looked up at `checked_for`.
+    fn store_link(db: &ClosableDb, ci_match: Option<&CiMatch>, checked_for: &str) {
+        threads::store_ci_link(
+            lock_db(db).as_ref().unwrap(),
+            "t1",
+            None,
+            ci_match,
+            checked_for,
+        )
+        .unwrap();
+    }
+
+    fn stored_run() -> CiMatch {
+        CiMatch::One(MatchedRun {
+            id: 30000000001,
+            run_number: 142,
+            html_url: found_run_url().to_owned(),
+            head_sha: "a1b2c3d".to_owned(),
+            commit_headline: "fix: handle empty list".to_owned(),
+            started_at: Some("2026-12-04T12:59:26Z".to_owned()),
+        })
+    }
+
+    #[tokio::test]
+    async fn should_send_only_the_jobs_request_for_a_stored_one_run_match() {
+        let server = MockServer::start().await;
+        mount_ci_jobs(&server, 30000000001, jobs_body()).await;
+        let (_dir, db) = ci_thread(CI_TITLE);
+        store_link(&db, Some(&stored_run()), CI_NOTIFIED);
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(request_count(&server).await, 1);
+        // The details the unlinked path builds from the runs response.
+        let reference_server = MockServer::start().await;
+        mount_ci_runs(
+            &reference_server,
+            vec![ci_run_json(30000000001, found_run_url())],
+        )
+        .await;
+        mount_ci_jobs(&reference_server, 30000000001, jobs_body()).await;
+        let (_ref_dir, ref_db) = ci_thread(CI_TITLE);
+        let reference = run(&reference_server, &ref_db).await.unwrap();
+        assert_eq!(request_count(&reference_server).await, 2);
+        assert_eq!(conversation, reference);
+    }
+
+    #[tokio::test]
+    async fn should_send_no_request_for_a_stored_none_or_many_match() {
+        let cases = [
+            (CiMatch::None, CiRunResult::NoMatch),
+            (CiMatch::Many, CiRunResult::Ambiguous),
+        ];
+        for (stored, expected) in cases {
+            let server = MockServer::start().await;
+            let (_dir, db) = ci_thread(CI_TITLE);
+            store_link(&db, Some(&stored), CI_NOTIFIED);
+
+            let conversation = run(&server, &db).await.unwrap();
+
+            let ci = conversation.ci_run.unwrap();
+            assert_eq!(ci.result, expected);
+            assert_eq!(conversation.html_url, ci.runs_url);
+            assert_eq!(request_count(&server).await, 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn should_read_the_runs_when_the_stored_match_is_for_an_older_updated_at() {
+        let server = MockServer::start().await;
+        mount_ci_runs(&server, vec![ci_run_json(30000000001, found_run_url())]).await;
+        mount_ci_jobs(&server, 30000000001, jobs_body()).await;
+        let (_dir, db) = ci_thread(CI_TITLE);
+        store_link(&db, Some(&CiMatch::None), "2026-12-04T12:00:00Z");
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert!(matches!(
+            conversation.ci_run.unwrap().result,
+            CiRunResult::Found(_)
+        ));
+        assert_eq!(request_count(&server).await, 2);
     }
 
     fn store_payload_at_format(db: &ClosableDb, conversation: &Conversation, format: i64) {
