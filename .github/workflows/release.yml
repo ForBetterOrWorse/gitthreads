@@ -13,6 +13,8 @@ concurrency:
 permissions: {}
 
 jobs:
+  # Creates the tag and draft release when the release PR is merged. It leaves the release PR
+  # to release-pr, which waits for CI, so a broken main never rewrites the release PR.
   # Holds the release bot's key, so it runs no repository code: no checkout, only two pinned actions.
   release-please:
     runs-on: ubuntu-latest
@@ -37,16 +39,58 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+          skip-github-pull-request: true
 
-  # The pull request checks, run again on the release commit. The ruleset checked the release PR
-  # before the merge, but not the merged commit or the toolchain on the day it ships.
+  # The pull request checks, run on every push to main. They gate two things: release-pr, and
+  # on the release commit, the build. The ruleset checked the release PR before the merge,
+  # but not the merged commit or the toolchain on the day it ships.
   ci:
-    needs: release-please
-    if: needs.release-please.outputs.created == 'true'
     permissions:
       contents: read # the ceiling for the called workflow's jobs
     # actionlint rejects the `$/` self-repository syntax, so keep `./` and silence zizmor's suggestion.
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+
+  # Opens or updates the release PR, only once CI passed on this push. Updating it reruns
+  # CI on the release PR, which would fail too if main were broken.
+  # Holds the release bot's key, so it runs no repository code, like release-please.
+  release-pr:
+    needs: [release-please, ci]
+    if: needs.release-please.outputs.created != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-bot
+    permissions: {}
+    steps:
+      - id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write # release-please labels its release PR
+      # release-please reads main's current head, not this push. A commit merged while CI ran
+      # hasn't passed CI yet, so leave the release PR to that commit's own run, queued behind this one.
+      - id: head
+        name: Check that main hasn't moved
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          head="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
+          if [[ "$head" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "main moved to $head while CI ran; its own run updates the release PR."
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.head.outputs.current == 'true'
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-release: true
 
   # Runs repository code (pnpm install, the build), so it gets a read-only token.
   build:

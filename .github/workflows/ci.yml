@@ -2,13 +2,12 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
-  # release.yml runs these checks on the release commit before it builds.
+  # release.yml runs these checks on every push to main. A pass there lets it update the
+  # release PR, and on the release commit, build.
   workflow_call:
 
 # A called run takes its caller's name in github.workflow, so its group never matches the
-# caller's own group or this workflow's push run on the same commit, and cancels neither.
+# caller's own group or a pull request run, and cancels neither.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

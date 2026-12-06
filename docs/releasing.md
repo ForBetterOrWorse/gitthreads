@@ -6,15 +6,16 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 
 **1. A maintainer keeps merging to `main`.**
 
-- Each merge runs the Release workflow, but only the `release-please` job does anything.
+- Each merge runs the Release workflow. Its `ci` job runs the CI checks (`ci.yml`) on the merged commit.
 - The `build` and `publish` jobs are skipped, because they run only when a release was created.
-- No build happens at this stage. CI (`ci.yml`) runs on each PR as usual.
 
 **2. The release PR collects the changes.**
 
-- After a `feat:` or `fix:` merge, release-please opens `chore(main): release X.Y.Z` or updates it.
+- After a `feat:` or `fix:` merge, the `release-pr` job opens `chore(main): release X.Y.Z` or updates it.
 - Updating means rewriting the version, the changelog, and the version bumps in `package.json` and the Cargo files.
 - This is the step that reruns CI on the release PR.
+- `release-pr` waits for `ci`. When `main` fails its checks, the release PR stays as it was, since its own CI would fail the same way. The next merge that passes brings it up to date, with every change since.
+- `release-pr` also skips when another commit landed on `main` while `ci` ran. That commit's own run updates the release PR once its checks pass.
 
 **3. A maintainer merges the release PR to release.**
 
@@ -58,14 +59,15 @@ The release pull request bumps the app's version in `src-tauri/Cargo.toml` and `
 
 | Job              | Runs on                          | What it does                                                                                                                                                                                                                                                                                                                                                                                |
 | ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `release-please` | Ubuntu                           | Opens or updates the release pull request. When that pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Runs no repository code, because it can write to the repository                                                                                                                                                                  |
-| `ci`             | The runners of `ci.yml`          | Only after a release was created. Calls `ci.yml`, so the release commit passes the same checks as a pull request. Read-only token, no environment                                                                                                                                                                                                                                           |
+| `release-please` | Ubuntu                           | When the release pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Leaves the release pull request to `release-pr`. Runs no repository code, because it can write to the repository                                                                                                                                                     |
+| `ci`             | The runners of `ci.yml`          | On every push. Calls `ci.yml`, so each commit on `main` passes the same checks as a pull request. Read-only token, no environment                                                                                                                                                                                                                                                           |
+| `release-pr`     | Ubuntu                           | When no release was created, and only after `ci` passes and while `main` still points at the checked commit. Opens or updates the release pull request. Runs no repository code, because it can write to the repository                                                                                                                                                                     |
 | `build`          | macOS, Windows, and Ubuntu 22.04 | Only after `ci` passes. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                                                                                                                             |
 | `publish`        | Ubuntu                           | Checks that the build legs produced exactly the 9 expected files, writes `latest.json` from them, attaches all 10 files, puts an Installation section (the file to download per system and the install steps for macOS, Windows, and Linux, each in a collapsible block) in the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
 
 ## What GitHub needs
 
-The workflow needs a GitHub App, two environments, and a ruleset. Without the App, every push to `main` fails the `release-please` job.
+The workflow needs a GitHub App, two environments, and a ruleset. Without the App, every push to `main` fails the `release-please` and `release-pr` jobs.
 
 - **The GitHub App.** A pull request opened with the workflow's own `GITHUB_TOKEN` starts its checks only after a maintainer approves them, so the release pull request would wait for a click before the ruleset lets it merge (checked 2026-12-06). The App is installed on this repository only. Its webhook is off. Each run turns the App's key into a token that expires after an hour. Its repository permissions are:
   - **Contents:** Read and write.
