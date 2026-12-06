@@ -1,3 +1,4 @@
+import { platform } from '@tauri-apps/plugin-os';
 import { useEffect } from 'react';
 import { announce } from '../components/live-region/announce';
 import { loadHeldItems } from '../inbox/load-held-items';
@@ -21,6 +22,21 @@ type UseKeyboardShortcutsOptions = {
 };
 
 const PANE_KEYS: Record<string, Pane> = { '1': 'navigation', '2': 'list', '3': 'conversation' };
+
+/**
+ * Cmd+1 to Cmd+3 on macOS, Ctrl elsewhere. A modifier cannot be typed as text, so the keys also work from the search field.
+ * Only dialogs and menus, which handle their own keys, keep them.
+ */
+function paneForEvent(event: KeyboardEvent): Pane | null {
+  const isMac = platform() === 'macos';
+  const primary = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  if (!primary || event.altKey || event.shiftKey || event.isComposing || useViewStore.getState().screen !== 'inbox') {
+    return null;
+  }
+  const target = event.target instanceof Element ? event.target : null;
+  return target?.closest(OWN_KEYS_SELECTOR) == null ? (PANE_KEYS[event.key] ?? null) : null;
+}
+
 const TRIAGE_KEYS: ReadonlySet<string> = new Set(['e', 'r', 'b', 'm']);
 const OFFLINE_ACTION_MESSAGE = 'This action is unavailable offline.';
 
@@ -88,20 +104,22 @@ function handleEscape(): boolean {
 }
 
 /**
- * Escape and the single-key triage, pane, search, and help shortcuts. The letter keys, `1` to `3`, `/`, and `?` run only while the single-key preference is on. The arrow keys and `Enter` belong to the thread list.
+ * Escape, the pane keys, and the single-key triage, search, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
  *
- * `1` to `3`, `/`, and `?` work from anywhere, so they are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
+ * The pane keys, `/`, and `?` work from anywhere, so they are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
  * Escape and the letter keys run in the bubble phase and skip keys a component already handled, so the tree keeps its letter type-ahead.
  */
 export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOptions) {
   useEffect(() => {
     function handleGlobalKey(event: KeyboardEvent) {
-      if (!usePreferencesStore.getState().singleKeyShortcuts || !isShortcutEvent(event)) {
+      if (!usePreferencesStore.getState().singleKeyShortcuts) {
         return;
       }
-      const pane = PANE_KEYS[event.key];
-      if (pane) {
+      const pane = paneForEvent(event);
+      if (pane !== null) {
         focusPane(pane);
+      } else if (!isShortcutEvent(event)) {
+        return;
       } else if (event.key === '/') {
         const field = document.querySelector<HTMLElement>(SEARCH_FIELD_SELECTOR);
         if (!field) {

@@ -1,4 +1,5 @@
 import { TreeView } from '@primer/react';
+import { platform } from '@tauri-apps/plugin-os';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -327,6 +328,23 @@ describe('useKeyboardShortcuts', () => {
     expect(useViewStore.getState().query).toBe('ersmox?/');
   });
 
+  describe('the pane keys', () => {
+    it.each<[string, 'linux' | 'windows' | 'macos', string]>([
+      ['Ctrl+2 on Linux', 'linux', '{Control>}2{/Control}'],
+      ['Ctrl+2 on Windows', 'windows', '{Control>}2{/Control}'],
+      ['Cmd+2 on macOS', 'macos', '{Meta>}2{/Meta}'],
+    ])('should move focus from the search field to the list with %s', async (_, os, keys) => {
+      vi.mocked(platform).mockReturnValue(os);
+      const user = userEvent.setup();
+      render(<Harness />);
+      await user.click(screen.getByRole('textbox', { name: 'Search titles and numbers' }));
+
+      await user.keyboard(keys);
+
+      expect(screen.getByRole('row', { name: /Alpha/ })).toHaveFocus();
+    });
+  });
+
   describe("while a tree item has focus and Primer's tree type-ahead takes printable keys", () => {
     function renderWithTree() {
       render(
@@ -347,11 +365,11 @@ describe('useKeyboardShortcuts', () => {
       act(() => screen.getByRole('treeitem', { name: 'Need attention' }).focus());
     }
 
-    it('should move focus to the list with 2', async () => {
+    it('should move focus to the list with Ctrl+2', async () => {
       const user = userEvent.setup();
       renderWithTree();
 
-      await user.keyboard('2');
+      await user.keyboard('{Control>}2{/Control}');
 
       expect(screen.getByRole('row', { name: /Alpha/ })).toHaveFocus();
     });

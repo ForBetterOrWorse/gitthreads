@@ -27,16 +27,13 @@
   vertical-align: middle;
 }
 
+/* Fits the widest chord, "Command + 1", with each key in its own cap. */
 .keysColumn {
-  inline-size: 6rem;
+  inline-size: 8.5rem;
 }
 
-/*
- * KeybindingHint draws its text in --fgColor-muted and has no color prop, which reads faint on the dialog surface.
- * Redefining the token in this cell raises the hint text to the default foreground. The extra end padding sets the gap before the description.
- */
+/* The extra end padding sets the gap before the description. */
 .table td.keys {
-  --fgColor-muted: var(--fgColor-default);
   padding-inline-end: var(--base-size-16);
   white-space: nowrap;
 }

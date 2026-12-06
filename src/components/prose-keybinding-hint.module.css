@@ -1,0 +1,9 @@
+/*
+ * Primer's hint draws muted text in an unfilled box, which reads faint beside body text. It has no prop for a stronger look,
+ * so this redefines the tokens it reads, inside this wrapper only, to match a classic key cap: default text on a filled box.
+ */
+.hint {
+  --fgColor-muted: var(--fgColor-default);
+  --bgColor-transparent: var(--bgColor-muted);
+  --borderColor-default: var(--borderColor-neutral-muted);
+}

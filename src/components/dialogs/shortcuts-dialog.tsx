@@ -1,7 +1,7 @@
 import { Banner, Dialog, Heading, Stack } from '@primer/react';
-import { KeybindingHint } from '@primer/react/experimental';
 import { useId, type ReactNode, type RefObject } from 'react';
 import { usePreferencesStore } from '../../store/preferences-store';
+import { ProseKeybindingHint } from '../prose-keybinding-hint';
 import styles from './shortcuts-dialog.module.css';
 
 type Shortcut = { keys: string[]; action: ReactNode };
@@ -17,9 +17,9 @@ function either(first: string, second: string): ReactNode {
 }
 
 const NAVIGATION: Shortcut[] = [
-  { keys: ['1'], action: 'Go to navigation' },
-  { keys: ['2'], action: 'Go to thread list' },
-  { keys: ['3'], action: 'Go to conversation' },
+  { keys: ['Mod+1'], action: 'Go to navigation' },
+  { keys: ['Mod+2'], action: 'Go to thread list' },
+  { keys: ['Mod+3'], action: 'Go to conversation' },
   { keys: ['/'], action: 'Go to search' },
   { keys: ['n'], action: 'Load new notifications' },
   { keys: ['?'], action: 'Show keyboard shortcuts' },
@@ -77,7 +77,7 @@ function ShortcutTable({ labelledBy, shortcuts }: { labelledBy: string; shortcut
               {keys.map((key, index) => (
                 <span key={key} className={styles.key}>
                   {index > 0 ? <span aria-hidden="true">/</span> : null}
-                  <KeybindingHint keys={key} format="full" />
+                  <ProseKeybindingHint keys={key} />
                 </span>
               ))}
             </td>
