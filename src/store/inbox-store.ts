@@ -356,6 +356,15 @@ type InboxState = {
   subscribe: () => Promise<UnlistenFn>;
 };
 
+let latestSnapshotRequest = 0;
+
+/** Overlapping reloads (two syncs, or a sync and an import) can resolve out of order. Returns null for a snapshot that a newer request has already replaced. */
+async function fetchLatestThreads(): Promise<Thread[] | null> {
+  const request = ++latestSnapshotRequest;
+  const { threads } = await getInbox();
+  return request === latestSnapshotRequest ? threads : null;
+}
+
 export const useInboxStore = create<InboxState>()((set, get) => ({
   threads: [],
   loaded: false,
@@ -446,8 +455,8 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
   },
   load: async () => {
     try {
-      const { threads } = await getInbox();
-      set({ threads, loaded: true, incoming: null, announcedNew: new Set() });
+      const threads = await fetchLatestThreads();
+      set(threads === null ? { loaded: true } : { threads, loaded: true, incoming: null, announcedNew: new Set() });
     } catch (error) {
       set({ loaded: true });
       throw error;
@@ -455,11 +464,14 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
   },
   subscribe: async () => {
     const stopChanged = await onInboxChanged(async ({ source }) => {
-      let incoming: Thread[];
+      let incoming: Thread[] | null;
       try {
-        ({ threads: incoming } = await getInbox());
+        incoming = await fetchLatestThreads();
       } catch {
         // The next `inbox-changed` refetches; showing or announcing rows the list cannot load would mislead.
+        return;
+      }
+      if (incoming === null) {
         return;
       }
       // Holding keeps rows still under a reader. Right after sign-in the user is not reading yet, and after Refresh they asked for the change.
