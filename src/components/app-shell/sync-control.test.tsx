@@ -4,6 +4,7 @@ import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
 import { useInboxStore } from '../../store/inbox-store';
+import { useSyncStore } from '../../store/sync-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { makeThread } from '../conversation/conversation-fixtures';
 import { SyncControl } from './sync-control';
@@ -11,7 +12,8 @@ import { SyncControl } from './sync-control';
 const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' };
 
 function renderControl(syncStatus: SyncStatus | null) {
-  return render(<SyncControl syncStatus={syncStatus} refreshRef={createRef()} />);
+  useSyncStore.setState({ syncStatus });
+  return render(<SyncControl refreshRef={createRef()} />);
 }
 
 describe('SyncControl', () => {

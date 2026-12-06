@@ -44,7 +44,6 @@ const storage = layoutStorage();
 
 export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
   const session = useSessionStore((state) => state.session);
-  const syncStatus = useSyncStore((state) => state.syncStatus);
   const refreshRef = useRef<HTMLButtonElement>(null);
   const mainLayout = useDefaultLayout({ id: 'main-panels', storage });
   const contentLayout = useDefaultLayout({ id: 'content-panels', storage });
@@ -95,7 +94,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
         <InboxUpdates />
         <Stack direction="horizontal" align="center" gap="cozy" padding="condensed">
           {navFooter ? <div className={styles.account}>{navFooter}</div> : null}
-          <SyncControl syncStatus={syncStatus} refreshRef={refreshRef} />
+          <SyncControl refreshRef={refreshRef} />
         </Stack>
       </Stack>
     </section>
@@ -119,7 +118,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
 
   return (
     <div className={styles.shell}>
-      <AppBanners session={session} syncStatus={syncStatus} onReplaceToken={onReplaceToken} onNoExpiryDismissed={() => refreshRef.current?.focus()} />
+      <AppBanners session={session} onReplaceToken={onReplaceToken} onNoExpiryDismissed={() => refreshRef.current?.focus()} />
       <Group className={styles.group} orientation="horizontal" defaultLayout={mainLayout.defaultLayout} onLayoutChanged={mainLayout.onLayoutChanged}>
         <Panel id="nav" defaultSize="20%" minSize="12rem" maxSize="40%">
           <div className={styles.nav}>

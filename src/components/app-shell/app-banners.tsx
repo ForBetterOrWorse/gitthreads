@@ -1,9 +1,9 @@
 import { Banner } from '@primer/react';
 import { useEffect, useRef, useState } from 'react';
 import type { Session } from '../../ipc/bindings/Session';
-import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
 import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 import { useSessionStore } from '../../store/session-store';
+import { useSyncStore } from '../../store/sync-store';
 import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
 import { signOutErrorText } from '../sign-in/sign-out-error-text';
 import { announce } from '../live-region/announce';
@@ -20,7 +20,6 @@ const EXPIRY_WARNING_MS = 7 * 24 * 60 * 60 * 1000;
 
 type AppBannersProps = {
   session: Session;
-  syncStatus: SyncStatus | null;
   /** Without it, the Replace token button does not render. Receives the button so focus can return to it. */
   onReplaceToken?: (trigger: HTMLElement) => void;
   /** Called after the no-expiration banner is dismissed. */
@@ -49,8 +48,8 @@ type Connection = { title: string; text: string; exit?: string };
  * The banner for a lost connection or a rate limit. Both hold back every GitHub request, so the banner spans the window and the panes
  * leave the reason to it. The same text goes to screen readers when it appears.
  */
-function connectionNotice(syncStatus: SyncStatus | null, rateLimitResumeAt: string | null): Connection | null {
-  if (syncStatus?.state === 'offline') {
+function connectionNotice(offline: boolean, rateLimitResumeAt: string | null): Connection | null {
+  if (offline) {
     return { title: 'Offline', text: "You're offline. Showing the last loaded inbox. Actions are unavailable.", exit: 'Back online.' };
   }
   if (rateLimitResumeAt !== null) {
@@ -59,7 +58,12 @@ function connectionNotice(syncStatus: SyncStatus | null, rateLimitResumeAt: stri
   return null;
 }
 
-export function AppBanners({ session, syncStatus, onReplaceToken, onNoExpiryDismissed }: AppBannersProps) {
+export function AppBanners({ session, onReplaceToken, onNoExpiryDismissed }: AppBannersProps) {
+  // Primitives only, so a check that finishes with nothing new does not render the banners again.
+  const statusKnown = useSyncStore((store) => store.syncStatus !== null);
+  const offline = useSyncStore((store) => store.syncStatus?.state === 'offline');
+  const syncing = useSyncStore((store) => store.syncStatus?.state === 'syncing');
+  const hasSynced = useSyncStore((store) => (store.syncStatus?.lastUpdatedAt ?? null) !== null);
   const [dismissed, setDismissed] = useState(readDismissed);
   const [readForSession, setReadForSession] = useState(session);
 
@@ -76,20 +80,20 @@ export function AppBanners({ session, syncStatus, onReplaceToken, onNoExpiryDism
   }
 
   const rateLimitResumeAt = useShownRateLimit();
-  const connection = connectionNotice(syncStatus, rateLimitResumeAt);
+  const connection = connectionNotice(offline, rateLimitResumeAt);
   // The first status found is not announced. A new resume time updates the text without a second announcement.
-  useAnnounceOnShow(syncStatus === null ? undefined : (connection?.text ?? null), { key: connection?.title, exit: connection?.exit, skipInitial: true });
+  useAnnounceOnShow(!statusKnown ? undefined : (connection?.text ?? null), { key: connection?.title, exit: connection?.exit, skipInitial: true });
 
   // An offline or rate limited end with nothing loaded drops this banner without an announcement; the connection banner takes over.
-  const firstSync = useDelayedShow(syncStatus?.state === 'syncing' && syncStatus.lastUpdatedAt === null, FIRST_SYNC_BANNER_DELAY_MS);
-  useAnnounceOnShow(syncStatus === null ? undefined : firstSync ? FIRST_SYNC_TEXT : null, { key: 'first-sync' });
+  const firstSync = useDelayedShow(syncing && !hasSynced, FIRST_SYNC_BANNER_DELAY_MS);
+  useAnnounceOnShow(!statusKnown ? undefined : firstSync ? FIRST_SYNC_TEXT : null, { key: 'first-sync' });
   const wasFirstSync = useRef(false);
   useEffect(() => {
-    if (wasFirstSync.current && syncStatus !== null && syncStatus.lastUpdatedAt !== null) {
+    if (wasFirstSync.current && hasSynced) {
       announce('Inbox loaded');
     }
     wasFirstSync.current = firstSync;
-  }, [firstSync, syncStatus]);
+  }, [firstSync, hasSynced]);
 
   const signOutError = useSessionStore((state) => state.signOutError);
   const signOut = useSessionStore((state) => state.signOut);

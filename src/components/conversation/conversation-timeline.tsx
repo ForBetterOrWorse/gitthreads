@@ -41,7 +41,7 @@ import {
 } from '@primer/octicons-react';
 import { Avatar, Label, RelativeTime, Stack, Timeline, VisuallyHidden } from '@primer/react';
 import '@primer/css/dist/markdown.css';
-import { Fragment, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type MouseEvent, type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useSessionStore } from '../../store/session-store';
 import type { AttentionEventRef } from '../../ipc/bindings/AttentionEventRef';
 import type { CloseReason } from '../../ipc/bindings/CloseReason';
@@ -875,8 +875,9 @@ function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, revi
 }
 
 function CommentBody({ html, login, inThread = false }: { html: string; login: string | null; inThread?: boolean }) {
+  const marked = useMemo(() => markMentions(html, login), [html, login]);
   // The only raw-HTML site in the app. The HTML is sanitized in Rust (conversation/sanitize.rs) before it reaches the webview.
-  return <div className={inThread ? `markdown-body ${styles.markdown} ${styles.threadBody}` : `markdown-body ${styles.markdown}`} dangerouslySetInnerHTML={{ __html: markMentions(html, login) }} />;
+  return <div className={inThread ? `markdown-body ${styles.markdown} ${styles.threadBody}` : `markdown-body ${styles.markdown}`} dangerouslySetInnerHTML={{ __html: marked }} />;
 }
 
 /** A review's comment threads, each its own box under the review's comment box, as on github.com. */
@@ -1127,7 +1128,7 @@ type ConversationTimelineProps = {
 
 const NONE_EXPANDED = new Set<string>();
 
-export function ConversationTimeline({ conversation, newSince = null, collapse, endBreak = false }: ConversationTimelineProps) {
+export const ConversationTimeline = memo(function ConversationTimeline({ conversation, newSince = null, collapse, endBreak = false }: ConversationTimelineProps) {
   const [focusId, setFocusId] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const events = collapse?.events;
@@ -1253,4 +1254,4 @@ export function ConversationTimeline({ conversation, newSince = null, collapse, 
       </Timeline>
     </div>
   );
-}
+});
