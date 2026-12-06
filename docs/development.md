@@ -330,14 +330,15 @@ The cases, by title:
 
 `POST /__mock/tick {"kind": "<kind>", "account": "<account>"}` changes one account's inbox so its next poll sees new activity. Leave `account` out to tick `mainuser` and `otheruser`, each with its own change. A `409` stops the run, so accounts earlier in the order keep their change. Every tick sets `unread: true`, gives the thread an `updated_at` later than every other thread, and changes the `ETag`. As on GitHub, `DELETE` marks a thread done and read and keeps it in `all=true` listings, `is_done=true` lists only done threads, and `is_done=false` is ignored. A thread marked done leaves the done listing when a tick updates it.
 
-| Kind                      | Effect                                                                                                                   |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `new`                     | Opens an issue in a watched repository (reason `subscribed`), with its post as the only entry                            |
-| `new-pr`                  | Opens a pull request in a watched repository (reason `subscribed`), with its description as the only entry               |
-| `mention`                 | Adds a comment mentioning the account's login to the oldest `mention` thread, or adds a thread                           |
-| `team-mention`            | Adds a comment mentioning a team (`@mock-org/frontend` and others) to the oldest `team_mention` thread, or adds a thread |
-| `comment-without-mention` | Adds a comment with no mention to a mention thread (`409` when none exists)                                              |
-| `approval`                | Adds a workflow run thread with reason `approval_requested`                                                              |
+| Kind                      | Effect                                                                                                                      |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `new`                     | Opens an issue in a watched repository (reason `subscribed`), with its post as the only entry                               |
+| `new-pr`                  | Opens a pull request in a watched repository (reason `subscribed`), with its description as the only entry                  |
+| `mention`                 | Adds a comment mentioning the account's login to the oldest `mention` thread, or adds a thread                              |
+| `team-mention`            | Adds a comment mentioning a team (`@mock-org/frontend` and others) to the oldest `team_mention` thread, or adds a thread    |
+| `comment-without-mention` | Adds a comment with no mention to a mention thread (`409` when none exists)                                                 |
+| `comment`                 | Adds a comment with no mention to the newest issue, pull request, or discussion, the top one after a `new` or `new-pr` tick |
+| `approval`                | Adds a workflow run thread with reason `approval_requested`                                                                 |
 
 `mention` mentions the ticked account's own login (such as `@mainuser`). The response is `{ "kind": "...", "threads": { "<account>": "<threadId>" } }`, with one entry per ticked account.
 
