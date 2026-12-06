@@ -22,6 +22,7 @@ pub const PULL_REQUEST_CONVERSATION: &str = include_str!("queries/PullRequestCon
 pub const DISCUSSION_CONVERSATION: &str = include_str!("queries/DiscussionConversation.graphql");
 pub const COMMIT_CONVERSATION: &str = include_str!("queries/CommitConversation.graphql");
 pub const PULL_REQUEST_CHECKS: &str = include_str!("queries/PullRequestChecks.graphql");
+pub const PULL_REQUEST_HEAD: &str = include_str!("queries/PullRequestHead.graphql");
 pub const DELETE_REF: &str = include_str!("queries/DeleteRef.graphql");
 
 /// GitHub resets the GraphQL budget hourly, so an observation older than this no longer applies.

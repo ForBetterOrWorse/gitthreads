@@ -3,17 +3,18 @@
 //! in the cached conversation.
 
 use secrecy::SecretString;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::fetch::{self, FetchEnv, PullRequestData, auth_error, lookup, with_fresh_token};
-use super::normalize::RawPullRequest;
+use super::fetch::{self, FetchEnv, auth_error, lookup, with_fresh_token};
+use super::normalize::{RawBranchName, RawHeadRef};
 use crate::auth::refresh::AuthError;
 use crate::db::account;
 use crate::db::conversations::{self, FetchThread};
 use crate::dto::{
     Conversation, ConversationError, DeleteBranchError, DeleteBranchFailure, SubjectType,
 };
-use crate::github::graphql::{DELETE_REF, PULL_REQUEST_CONVERSATION};
+use crate::github::graphql::{DELETE_REF, PULL_REQUEST_HEAD};
 use crate::github::limits::RequestError;
 use crate::links::thread_html_url;
 use crate::state::lock_db;
@@ -70,8 +71,37 @@ fn thread_url(thread: &FetchThread) -> String {
     .unwrap_or_else(|_| FALLBACK_URL.to_owned())
 }
 
+#[derive(Debug, Deserialize)]
+struct HeadData {
+    repository: Option<HeadRepositoryField>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HeadRepositoryField {
+    #[serde(rename = "pullRequest")]
+    pull_request: Option<PullRequestHead>,
+}
+
+/// What the safety rules read from a pull request: its merge state and head branch, with none
+/// of the timeline.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PullRequestHead {
+    url: Option<String>,
+    merged: bool,
+    head_ref_oid: Option<String>,
+    head_ref: Option<RawHeadRef>,
+    head_repository: Option<HeadRepository>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HeadRepository {
+    default_branch_ref: Option<RawBranchName>,
+}
+
 /// The ref id to delete, or the reason the branch must stay.
-fn check(pull_request: &RawPullRequest) -> Result<&str, &'static str> {
+fn check(pull_request: &PullRequestHead) -> Result<&str, &'static str> {
     if !pull_request.merged {
         return Err(REASON_NOT_MERGED);
     }
@@ -154,16 +184,15 @@ async fn delete_with_token(
     mut url: String,
     token: &SecretString,
 ) -> Result<(), DeleteBranchError> {
-    let data: PullRequestData = env
+    let data: HeadData = env
         .github
         .graphql(
-            "PullRequestConversation",
-            PULL_REQUEST_CONVERSATION,
+            "PullRequestHead",
+            PULL_REQUEST_HEAD,
             json!({
                 "owner": thread.repo_owner,
                 "name": thread.repo_name,
                 "number": number,
-                "after": Value::Null,
             }),
             token,
         )
@@ -385,7 +414,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/graphql"))
             .and(body_partial_json(
-                json!({"operationName": "PullRequestConversation"}),
+                json!({"operationName": "PullRequestHead"}),
             ))
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
             .mount(server)
@@ -505,7 +534,7 @@ mod tests {
             }
         };
         assert_eq!(
-            tokens("PullRequestConversation").await,
+            tokens("PullRequestHead").await,
             vec!["Bearer gho_old", "Bearer gho_new"]
         );
         assert_eq!(

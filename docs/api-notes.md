@@ -336,6 +336,10 @@ These details are in the schema, and the app leaves them out:
 
 - Whether a review thread is resolved. A pull request conversation reads no `reviewThreads`, so an inline comment never shows a resolved mark. Reading `PullRequest.reviewThreads(first: 100) { nodes { isResolved comments(first: 1) { nodes { id } } } }` raises each pull request conversation page from 2 to 3 points. GitHub's formula adds the requests each connection needs, divides by 100, and rounds (checked 2026-12-03, [rate limits and query limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api)). The selection would also repeat on every timeline page, and a pull request with more than 100 threads would need its own paging.
 
+### Pull request head (`PullRequestHead`)
+
+Delete branch reads the pull request's merge state and head branch with `PullRequestHead`: `url`, `merged`, `headRefOid`, `headRef { id name target { oid } }`, and `headRepository { defaultBranchRef { name } }`. It selects no timeline, so it has no connection to page and stays far from the 10-second limit that `PullRequestConversation` can reach. It costs 1 point.
+
 ### Pull request checks (`PullRequestChecks`)
 
 Probed on two repositories with GitHub Actions and a third-party app (observed 2026-12-05). The query reads `statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on CheckRun {...} ... on StatusContext {...} } } }` of a pull request.
@@ -470,9 +474,9 @@ An unchanged REST section reads "No change. Version `<version>`, newest supporte
 
 ## Rate-limit cost summary
 
-| Call                                                   | Cost                                                                                                                                                     |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /user`                                            | 1 request                                                                                                                                                |
-| `GET /notifications` page                              | 1 request; `0` for a `304` from `If-None-Match` (a repeat with `If-Modified-Since` still costs 1). The `is_done=true` listing's `304` cost is unmeasured |
-| Release `GET`                                          | 1 request                                                                                                                                                |
-| Each GraphQL query above, `PullRequestChecks` included | 1 point                                                                                                                                                  |
+| Call                                                                         | Cost                                                                                                                                                     |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /user`                                                                  | 1 request                                                                                                                                                |
+| `GET /notifications` page                                                    | 1 request; `0` for a `304` from `If-None-Match` (a repeat with `If-Modified-Since` still costs 1). The `is_done=true` listing's `304` cost is unmeasured |
+| Release `GET`                                                                | 1 request                                                                                                                                                |
+| Each GraphQL query above, `PullRequestChecks` and `PullRequestHead` included | 1 point                                                                                                                                                  |

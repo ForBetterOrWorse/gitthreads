@@ -596,7 +596,7 @@ export interface MockFailure {
   timing?: 'afterRefresh';
 }
 
-/** How a merged pull request changes after its first `PullRequestConversation` answer, so the re-check before Delete branch refuses. */
+/** How a merged pull request changes after its first answer, so the re-check before Delete branch refuses. */
 export type MockBranchChange = 'newCommits' | 'defaultBranch';
 
 export interface MockThread {

@@ -11,6 +11,7 @@ const ENDPOINT = `${BASE_URL}/graphql`;
 const queries: Record<string, string> = {
   IssueConversation: 'query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { issue(number: $number) { title } } }',
   PullRequestConversation: 'query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { title } } }',
+  PullRequestHead: 'query PullRequestHead($owner: String!, $name: String!, $number: Int!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { merged } } }',
   PullRequestChecks: 'query PullRequestChecks($owner: String!, $name: String!, $number: Int!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { statusCheckRollup { state } } } }',
   DiscussionConversation: 'query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { discussion(number: $number) { title } } }',
   CommitConversation: 'query CommitConversation($owner: String!, $name: String!, $oid: GitObjectID!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { object(oid: $oid) { oid } } }',
@@ -306,6 +307,24 @@ describe('DeleteRef', () => {
 
     expect(body.data?.deleteRef).toBeNull();
     expect(body.errors?.[0]).toMatchObject({ type: 'NOT_FOUND', path: ['deleteRef'] });
+  });
+});
+
+describe('PullRequestHead', () => {
+  it('should answer with the head fields of a pull request and no timeline', async () => {
+    const state = createState();
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest', (pr) => pr.headRef !== null);
+
+    const { body } = await run(state, 'PullRequestHead', { owner, name, number: conversation.number });
+
+    expect(body.errors).toBeUndefined();
+    expect(body.data?.repository.pullRequest).toEqual({
+      url: conversation.htmlUrl,
+      merged: conversation.merged,
+      headRefOid: conversation.headRefOid,
+      headRef: { id: conversation.headRef?.id, name: conversation.headRef?.name, target: { oid: conversation.headRef?.target.oid } },
+      headRepository: { defaultBranchRef: { name: conversation.headRepository.defaultBranchRef.name } },
+    });
   });
 });
 
@@ -1068,7 +1087,7 @@ describe('error-case threads', () => {
     return { ...found, conversation: found.conversation };
   }
 
-  /** The Delete branch rules the app checks on a fresh `PullRequestConversation` answer before it deletes. */
+  /** The Delete branch rules the app checks on a fresh `PullRequestHead` answer before it deletes. */
   function deletable(pullRequest: { headRefOid: string; headRef: { name: string; target: { oid: string } } | null; headRepository: { defaultBranchRef: { name: string } } }): boolean {
     return pullRequest.headRef !== null && pullRequest.headRef.target.oid === pullRequest.headRefOid && pullRequest.headRef.name !== pullRequest.headRepository.defaultBranchRef.name;
   }
@@ -1247,7 +1266,7 @@ describe('error-case threads', () => {
       const first = await run(state, 'PullRequestConversation', variables);
       const duplicate = await run(state, 'PullRequestConversation', variables);
       clock.ms += FIRST_ANSWER_GRACE_MS;
-      const later = await run(state, 'PullRequestConversation', variables);
+      const later = await run(state, 'PullRequestHead', variables);
 
       const answers = [first, duplicate, later].map(({ body }) => body.data?.repository.pullRequest as PullRequestAnswer);
       expect(answers.map(deletable)).toEqual([true, true, false]);

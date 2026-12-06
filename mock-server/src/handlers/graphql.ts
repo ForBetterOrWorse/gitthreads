@@ -4,7 +4,20 @@ import type { MockBranchChange, MockConversation, MockDiscussionConversation, Mo
 import type { AccountName } from '../accounts';
 import { type MockState, nextUpdateTime } from '../mock-state';
 import { authenticate } from './accepted-token';
-import { type ActivityRef, commitShape, discussionActivityShape, discussionSearchNode, discussionShape, discussionStateShape, issueActivityShape, issueShape, issueStateShape, pullRequestChecksShape, pullRequestShape } from './graphql-shapes';
+import {
+  type ActivityRef,
+  commitShape,
+  discussionActivityShape,
+  discussionSearchNode,
+  discussionShape,
+  discussionStateShape,
+  issueActivityShape,
+  issueShape,
+  issueStateShape,
+  pullRequestChecksShape,
+  pullRequestHeadShape,
+  pullRequestShape,
+} from './graphql-shapes';
 
 export const SLOW_DELAY_MS = 3000;
 const INITIAL_RATE_LIMIT = 5000;
@@ -172,6 +185,14 @@ const repositoryOperations: Operation[] = [
     path: ['repository', 'pullRequest'],
     repoOf: (_inbox, variables) => repoName(variables),
     resolve: (inbox, variables) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => pullRequestShape(pullRequest, variables.after as string | null | undefined)),
+    failable: { operation: 'conversation', threadOf: (inbox, variables) => findThread(inbox, variables, 'pullRequest') },
+  },
+  {
+    name: 'PullRequestHead',
+    kind: 'query',
+    path: ['repository', 'pullRequest'],
+    repoOf: (_inbox, variables) => repoName(variables),
+    resolve: (inbox, variables) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', pullRequestHeadShape),
     failable: { operation: 'conversation', threadOf: (inbox, variables) => findThread(inbox, variables, 'pullRequest') },
   },
   {
