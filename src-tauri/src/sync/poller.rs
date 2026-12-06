@@ -137,6 +137,7 @@ pub struct SyncShared {
     pub action_wake: Arc<Notify>,
 }
 
+/// What the app asks of the loop. Commands queued together act as one request (see `run`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncCommand {
     RefreshNow,
@@ -162,7 +163,8 @@ impl SyncHandle {
         }
     }
 
-    /// A full or closed channel drops the command: a queued command already covers it, or the loop ended.
+    /// A full or closed channel drops the command: the queued commands already ask for a unit of
+    /// work, or the loop ended. Queued commands merge into one request, so the drop changes nothing.
     pub fn send(&self, command: SyncCommand) {
         let _ = self.commands.try_send(command);
     }
@@ -881,6 +883,13 @@ impl Syncer {
         Duration::from_secs(secs.max(MIN_POLL_INTERVAL_SECS))
     }
 
+    /// Whether a check request starts a unit now: only after an offline failure, since that unit
+    /// never reached GitHub. After a success the schedule already runs a unit one poll wait after
+    /// the last start, and a check must not cut short a rate limit or a failure's backoff.
+    fn check_wakes(&self) -> bool {
+        self.status.state == SyncState::Offline
+    }
+
     fn rate_limit_remaining(&self) -> Option<Duration> {
         self.resume_at.map(duration_until)
     }
@@ -991,10 +1000,48 @@ impl Syncer {
     }
 }
 
+/// What the commands received so far ask for, strongest last: a stop beats a refresh, and a
+/// refresh beats a check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Pending {
+    Check,
+    Refresh,
+    Stop,
+}
+
+impl From<Option<SyncCommand>> for Pending {
+    /// A closed channel means the app dropped the handle, so it stops the loop like `Stop`.
+    fn from(command: Option<SyncCommand>) -> Self {
+        match command {
+            Some(SyncCommand::CheckNow) => Pending::Check,
+            Some(SyncCommand::RefreshNow) => Pending::Refresh,
+            Some(SyncCommand::Stop) | None => Pending::Stop,
+        }
+    }
+}
+
+/// Takes every command waiting in the channel and merges them into one request.
+fn queued(commands: &mut mpsc::Receiver<SyncCommand>) -> Option<Pending> {
+    let mut pending = None;
+    loop {
+        let next = match commands.try_recv() {
+            Ok(command) => Pending::from(Some(command)),
+            Err(mpsc::error::TryRecvError::Empty) => return pending,
+            Err(mpsc::error::TryRecvError::Disconnected) => Pending::Stop,
+        };
+        pending = pending.max(Some(next));
+    }
+}
+
 /// The launch sequence, then one unit of work per wake-up. A failed unit is retried after its
-/// backoff, as a poll or a due walk once a walk has started (`scheduled_work`); `RefreshNow` turns the next poll into a reconcile when one is due (`refresh_work`) and
-/// into a refresh check otherwise, and both commands wake the loop early unless a rate limit is
-/// in force.
+/// backoff, as a poll or a due walk once a walk has started (`scheduled_work`).
+///
+/// Commands that arrive during a unit or a wait are merged into one request, so a burst of
+/// commands starts at most one unit. `Stop` wins over everything. `RefreshNow` starts the next
+/// unit at once and turns it into a reconcile when a walk is due (`refresh_work`) or into a
+/// refresh check otherwise. `CheckNow` starts a unit early only when the last unit failed offline
+/// and never reached GitHub; otherwise the regular schedule, or the failure's backoff, covers it.
+/// A rate limit in force holds `RefreshNow` too.
 pub async fn run(
     shared: SyncShared,
     mut commands: mpsc::Receiver<SyncCommand>,
@@ -1004,25 +1051,41 @@ pub async fn run(
     let mut syncer = Syncer::new(shared, stopped);
     let mut work = Work::Launch;
     let mut wait = Duration::ZERO;
+    let mut due = Instant::now();
     loop {
-        if !wait.is_zero() {
-            tokio::select! {
-                biased;
-                command = commands.recv() => {
-                    match command {
-                        None | Some(SyncCommand::Stop) => return,
-                        Some(SyncCommand::RefreshNow) => {
-                            work = refresh_work(work, syncer.walk_started_at, Utc::now());
-                            syncer.refresh_requested = true;
-                        }
-                        Some(_) => {}
+        loop {
+            let pending = match queued(&mut commands) {
+                Some(pending) => pending,
+                None => {
+                    if wait.is_zero() {
+                        break;
                     }
-                    if let Some(remaining) = syncer.rate_limit_remaining() {
-                        wait = remaining;
-                        continue;
+                    tokio::select! {
+                        biased;
+                        command = commands.recv() => {
+                            let first = Pending::from(command);
+                            first.max(queued(&mut commands).unwrap_or(first))
+                        }
+                        () = sleeper.sleep(wait) => break,
                     }
                 }
-                () = sleeper.sleep(wait) => {}
+            };
+            match pending {
+                Pending::Stop => return,
+                Pending::Refresh => {
+                    work = refresh_work(work, syncer.walk_started_at, Utc::now());
+                    syncer.refresh_requested = true;
+                    match syncer.rate_limit_remaining() {
+                        Some(remaining) => wait = remaining,
+                        None => break,
+                    }
+                }
+                Pending::Check => {
+                    if syncer.check_wakes() {
+                        break;
+                    }
+                    wait = due.saturating_duration_since(Instant::now());
+                }
             }
         }
         if syncer.is_stopped() {
@@ -1040,6 +1103,7 @@ pub async fn run(
         };
         work = scheduled_work(next_work, syncer.walk_started_at, Utc::now());
         wait = next_wait;
+        due = Instant::now() + next_wait;
     }
 }
 
@@ -2582,6 +2646,104 @@ mod tests {
             .await
             .expect("the loop kept running")
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn should_start_no_extra_tick_for_checks_queued_during_a_tick() {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(&[]))
+                    .insert_header("etag", "\"e1\"")
+                    .set_delay(Duration::from_millis(300)),
+            )
+            .mount(&server)
+            .await;
+        let mut harness = Harness::new(&server.uri());
+        let (commands, _task) = harness.spawn();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        for _ in 0..3 {
+            commands.send(SyncCommand::CheckNow).await.unwrap();
+        }
+
+        harness.assert_poll_wait(60).await;
+
+        assert_eq!(notification_requests(&server).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn should_not_start_a_tick_on_a_check_soon_after_a_successful_tick() {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[], "\"e1\"").await;
+        let mut harness = Harness::new(&server.uri());
+        let (commands, _task) = harness.spawn();
+        harness.assert_poll_wait(60).await;
+
+        commands.send(SyncCommand::CheckNow).await.unwrap();
+
+        harness.assert_poll_wait(60).await;
+        assert_eq!(notification_requests(&server).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn should_start_a_tick_at_once_on_a_check_after_an_offline_tick() {
+        let addr = reserve_closed_port();
+        let mut harness = Harness::new(&format!("http://{addr}"));
+        let (commands, _task) = harness.spawn();
+        assert_eq!(harness.next_sleep().await, OFFLINE_RETRY);
+
+        commands.send(SyncCommand::CheckNow).await.unwrap();
+
+        assert_eq!(harness.next_sleep().await, OFFLINE_RETRY);
+    }
+
+    #[tokio::test]
+    async fn should_stop_when_a_stop_is_queued_with_checks() {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[], "\"e1\"").await;
+        let mut harness = Harness::new(&server.uri());
+        let (commands, task) = harness.spawn();
+        harness.next_sleep().await;
+
+        commands.send(SyncCommand::CheckNow).await.unwrap();
+        commands.send(SyncCommand::Stop).await.unwrap();
+        commands.send(SyncCommand::CheckNow).await.unwrap();
+
+        tokio::time::timeout(WAIT_LIMIT, task)
+            .await
+            .expect("the loop kept running")
+            .unwrap();
+        assert_eq!(notification_requests(&server).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn should_wake_on_a_check_only_after_an_offline_tick() {
+        let harness = Harness::new("http://127.0.0.1:1");
+        for (label, state, expected) in [
+            ("after a success or another failure", SyncState::Idle, false),
+            (
+                "during a rate limit",
+                SyncState::RateLimited {
+                    resume_at: "2026-11-16T07:00:00Z".to_owned(),
+                },
+                false,
+            ),
+            ("after an offline tick", SyncState::Offline, true),
+        ] {
+            let mut syncer = harness.syncer();
+            syncer.status = syncer.build_status(state);
+            // Long past the poll wait, as during a rate limit or a failure's backoff.
+            syncer.tick_started = Instant::now()
+                .checked_sub(Duration::from_secs(600))
+                .unwrap();
+            assert_eq!(syncer.check_wakes(), expected, "{label}");
+        }
     }
 
     #[tokio::test]
