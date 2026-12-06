@@ -452,7 +452,7 @@ An unchanged REST section reads "No change. Version `<version>`, newest supporte
 `.github/workflows/api-watch.yml` runs at 06:00 UTC on the 1st of each month, and on demand from the Actions tab (`workflow_dispatch`).
 
 - A read-only job runs the script. It installs no dependencies.
-- While a pull request from the branch `bot/api-watch` is open, the job checks without writing. It fails only when a source is unreadable, because the open pull request is already the reminder. It never rewrites the branch, so a maintainer's commits on it are safe. Changes newer than the pull request are picked up on the first run after it merges.
+- While a pull request from this repository's `bot/api-watch` branch is open, the job checks without writing. A fork's pull request from a branch with the same name doesn't count, so it can't silence the watch. It fails only when a source is unreadable, because the open pull request is already the reminder. It never rewrites the branch, so a maintainer's commits on it are safe. Changes newer than the pull request are picked up on the first run after it merges.
 - With no such pull request open, a change makes the job save the changes and the report. A second job then opens the pull request. It runs no repository code, accepts only changes to `.github/api-watch.json` and the `API_VERSION` line, and needs only the permissions contents write and pull requests write.
 - That second job runs only on `main`, so a manual run from another branch cannot open the pull request.
 - The second job overwrites a leftover `bot/api-watch` branch. This is safe because it runs only while no watch pull request is open. A pull request closed without merging leaves the markers unchanged, so the next run reports the same changes again.
