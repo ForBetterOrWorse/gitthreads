@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 
-use super::activity_check::{CHECK_VERSION, CheckError, CheckFailures, run_checks};
+use super::activity_check::{CHECK_VERSION, CheckError, CheckFailures, next_batch, run_checks};
 use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish_reconcile};
 use super::ci_links::run_links;
 use crate::actions::RecentlyDone;
@@ -353,13 +353,17 @@ fn parse_page(response: &RestResponse) -> Result<Vec<Notification>, Failure> {
     Ok(response.json()?)
 }
 
-/// What a tick compares against: taken before its work starts and kept until a tick succeeds, so
-/// changes made by a failed tick still count when the next one settles.
+/// What a tick compares against: taken just before the tick's first write that can raise an alert
+/// and kept until a tick succeeds, so changes made by a failed tick still count when the next one
+/// settles. A tick that writes nothing never takes one.
 struct TickBaseline {
     threads: Vec<AlertRow>,
     events: Vec<AttentionEventKey>,
     last_success_at: Option<String>,
     first_sync_done: bool,
+    /// Set when a tick flushed changes since the baseline was taken, including a tick that failed.
+    /// Without it the next success has nothing to announce and drops the baseline unread.
+    changed: bool,
 }
 
 struct Syncer {
@@ -376,6 +380,9 @@ struct Syncer {
     refresh_requested: bool,
     /// When the unit of work in progress, or the last one, began.
     tick_started: Instant,
+    /// `last_success_at` as the unit began, before its poll stores a newer one. A baseline taken
+    /// mid-tick compares events against this time.
+    last_success_before_tick: Option<String>,
     /// Consecutive ticks that failed for another reason; picks the next wait.
     other_failures: usize,
     check_failures: CheckFailures,
@@ -400,7 +407,7 @@ impl Syncer {
         .unwrap_or_default();
         Self {
             status: SyncStatus::idle(stored.last_success_at.clone()),
-            last_success_at: stored.last_success_at,
+            last_success_at: stored.last_success_at.clone(),
             walk_started_at: None,
             poll_interval_secs: stored.poll_interval_secs,
             shared,
@@ -410,6 +417,7 @@ impl Syncer {
             baseline: None,
             refresh_requested: false,
             tick_started: Instant::now(),
+            last_success_before_tick: stored.last_success_at.clone(),
             other_failures: 0,
             check_failures: CheckFailures::default(),
             user_checked_by_sign_in: false,
@@ -468,6 +476,7 @@ impl Syncer {
         page: &[Notification],
         high_water: Option<&str>,
     ) -> Result<PageOutcome, Failure> {
+        self.capture_baseline()?;
         let recently_done = Arc::clone(&self.shared.recently_done);
         let outcome = self.with_db(|conn| {
             ctx.read_pending_done(conn, &recently_done)?;
@@ -482,6 +491,9 @@ impl Syncer {
 
     /// Hides the threads a done page names, in one transaction like `apply`.
     fn apply_done(&mut self, page: &[Notification]) -> Result<(), Failure> {
+        if !page.is_empty() {
+            self.capture_baseline()?;
+        }
         let hidden = self.with_db(|conn| {
             let tx = conn.transaction()?;
             let hidden = apply_done_page(&tx, page)?;
@@ -514,11 +526,16 @@ impl Syncer {
             .await?)
     }
 
+    /// Takes the baseline unless one is held. Every write that can change what `announce_attention`
+    /// compares calls this first: listing pages and done pages (`apply`, `apply_done`, and the
+    /// reconcile that follows its own `apply`) and the activity checks (`check_activity`). Other
+    /// writes of a tick (poll state, token expiry, team handles, requeued checks, CI links) leave
+    /// every column an alert reads as it is.
     fn capture_baseline(&mut self) -> Result<(), Failure> {
         if self.baseline.is_some() {
             return Ok(());
         }
-        let last_success_at = self.last_success_at.clone();
+        let last_success_at = self.last_success_before_tick.clone();
         self.baseline = self.with_db(|conn| {
             let Some(row) = account::get(conn)? else {
                 return Ok(None);
@@ -530,17 +547,22 @@ impl Syncer {
                 events,
                 last_success_at,
                 first_sync_done: row.first_sync_done,
+                changed: false,
             }))
         })?;
         Ok(())
     }
 
-    /// Alerts for items that became Need attention during this tick. The first sync after sign-in
-    /// raises none and marks itself done.
+    /// Alerts for items that became Need attention since the baseline. A baseline whose ticks
+    /// flushed no change is dropped without reading, since nothing could have changed an alert. The
+    /// first sync after sign-in raises none and marks itself done, changes or not.
     fn announce_attention(&mut self) {
         let Some(baseline) = self.baseline.take() else {
             return;
         };
+        if baseline.first_sync_done && !baseline.changed {
+            return;
+        }
         let alerts = self.with_db(|conn| {
             let Some(row) = account::get(conn)? else {
                 return Ok(None);
@@ -586,7 +608,8 @@ impl Syncer {
     /// more with the new token; a second `401` ends it. Page applies are upserts, so a repeat is safe.
     async fn run_work(&mut self, work: Work) -> Result<(), Failure> {
         self.tick_started = Instant::now();
-        self.capture_baseline()?;
+        self.last_success_before_tick
+            .clone_from(&self.last_success_at);
         let token = self.token().await?;
         let result = self.run_with_token(work, &token).await;
         if result != Err(Failure::Unauthorized) {
@@ -641,6 +664,9 @@ impl Syncer {
     /// Changes stored before a failure still count.
     async fn check_activity(&mut self, token: &SecretString) -> Result<(), Failure> {
         let ctx = self.context()?;
+        if !self.with_db(|conn| next_batch(conn, 1))?.is_empty() {
+            self.capture_baseline()?;
+        }
         let deadline = self.tick_started + self.poll_wait();
         let run = run_checks(
             &self.shared.github,
@@ -959,8 +985,11 @@ impl Syncer {
     fn flush_changes(&mut self) {
         let changes = std::mem::take(&mut self.changes);
         if !changes.is_empty() {
-            // The baseline is taken when the tick's work starts and kept until its alerts are raised, so
-            // it is present whenever the tick has changes to flush.
+            // A baseline is held until its alerts are raised. It is taken before the writes that
+            // matter to alerts, so it is present for every flush except one holding only CI links.
+            if let Some(baseline) = self.baseline.as_mut() {
+                baseline.changed = true;
+            }
             let first_sync = self
                 .baseline
                 .as_ref()
@@ -3630,6 +3659,79 @@ mod tests {
             last_success_at: Some("2026-11-16T05:30:00Z".to_owned()),
             ..PollState::default()
         });
+
+        tick(&mut syncer).await;
+
+        assert_eq!(harness.recorder.alert_batches().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_take_no_baseline_in_a_tick_that_writes_nothing() {
+        let server = start_server().await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        harness.mark_first_sync_done();
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            ..PollState::default()
+        });
+        let mut syncer = harness.syncer();
+
+        syncer.run_work(Work::Poll).await.unwrap();
+
+        assert!(syncer.baseline.is_none());
+    }
+
+    #[tokio::test]
+    async fn should_raise_no_alert_for_a_tick_that_recorded_no_change() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        harness
+            .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
+            .await;
+        harness.mark_first_sync_done();
+        let mut syncer = harness.syncer();
+        syncer.capture_baseline().unwrap();
+        harness.store_mention_event("t1", "IC_new", "2026-11-16T06:00:00Z");
+
+        syncer.settle(Ok(())).await;
+
+        assert!(harness.recorder.alert_batches().is_empty());
+        assert!(syncer.baseline.is_none());
+    }
+
+    #[tokio::test]
+    async fn should_alert_when_a_quiet_success_follows_a_failed_tick_that_changed_rows() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        harness
+            .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
+            .await;
+        harness.mark_first_sync_done();
+        let mut syncer = harness.syncer();
+        syncer.capture_baseline().unwrap();
+        harness.store_mention_event("t1", "IC_new", "2026-11-16T06:00:00Z");
+        syncer.changes.mark_changed();
+        syncer.settle(Err(Failure::Offline)).await;
+
+        syncer.settle(Ok(())).await;
+
+        assert_eq!(harness.recorder.alert_batches().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_alert_on_a_new_mention_after_a_failed_tick_and_a_quiet_success() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        harness
+            .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
+            .await;
+        harness.mark_first_sync_done();
+        let mut syncer = harness.syncer();
+        syncer.capture_baseline().unwrap();
+        syncer.settle(Err(Failure::Offline)).await;
+        syncer.settle(Ok(())).await;
+        assert!(syncer.baseline.is_none());
 
         tick(&mut syncer).await;
 
