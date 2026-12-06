@@ -4,18 +4,21 @@
 //! matched to a workflow run by its title and time, and only a title the app can read sends a
 //! request. Other types have nothing to read.
 
+use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::future::Future;
 use std::hash::{BuildHasher, Hasher};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use secrecy::SecretString;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
+use tokio::sync::OnceCell;
 
 use super::ci_run::{
-    CiTitle, RawJobsResponse, RawRunsResponse, RunMatch, ci_job, match_runs, parse_title,
+    CiMatch, CiTitle, RawJobsResponse, RawRunsResponse, ci_job, parse_title, resolve_match,
     runs_request_path,
 };
 use super::normalize::{
@@ -30,8 +33,8 @@ use crate::db::account;
 use crate::db::conversations::{self, FetchThread};
 use crate::db::threads;
 use crate::dto::{
-    AuthMethod, CiRun, CiRunDetails, CiRunResult, Conversation, ConversationError,
-    ConversationKind, SubjectType,
+    AuthMethod, CiRun, CiRunDetails, CiRunResult, Conversation, ConversationAnswer,
+    ConversationError, ConversationKind, SubjectType,
 };
 use crate::error::AppError;
 use crate::github::GitHubClient;
@@ -40,7 +43,7 @@ use crate::github::graphql::{
     find_discussion_number,
 };
 use crate::github::limits::RequestError;
-use crate::links::{require_github, runs_url, subject_id, thread_html_url};
+use crate::links::{runs_url, subject_id, thread_html_url};
 use crate::state::{ClosableDb, lock_db};
 use crate::sync::poller::Sleeper;
 
@@ -55,6 +58,53 @@ const RELEASE_ACCEPT: &str = "application/vnd.github.html+json";
 /// a local database failure. The Try again button sits next to it, so it names no next step.
 pub(super) const REASON_GENERIC: &str = "Something went wrong.";
 const REASON_CREDENTIAL: &str = "Couldn't read the sign-in saved on this computer. Unlock your computer's storage, or allow access if it asks.";
+
+/// One thread at one `updated_at` for one account: what a fetch answers, and what a remembered
+/// miss applies to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct FetchKey {
+    account_id: i64,
+    thread_id: String,
+    updated_at: String,
+}
+
+type SharedFetch = Arc<OnceCell<Result<Conversation, ConversationError>>>;
+
+/// What concurrent opens share, kept in memory. Tauri manages one for the app.
+#[derive(Default)]
+pub struct ConversationFetches {
+    /// Fetches running now. Callers for the same key wait on one fetch instead of starting their
+    /// own; the entry goes when the fetch ends, so a later call reads the cache.
+    in_flight: Mutex<HashMap<FetchKey, SharedFetch>>,
+    /// The `updated_at` at which a discussion's title search found nothing, per account and thread.
+    /// The same `updated_at` skips the search; a new one searches again.
+    search_misses: Mutex<HashMap<(i64, String), String>>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl ConversationFetches {
+    fn missed(&self, key: &FetchKey) -> bool {
+        locked(&self.search_misses)
+            .get(&(key.account_id, key.thread_id.clone()))
+            .is_some_and(|updated_at| *updated_at == key.updated_at)
+    }
+
+    fn remember_miss(&self, key: &FetchKey) {
+        locked(&self.search_misses).insert(
+            (key.account_id, key.thread_id.clone()),
+            key.updated_at.clone(),
+        );
+    }
+}
+
+/// The running fetch's key and the memory it reads and writes.
+struct Flight<'a> {
+    fetches: &'a ConversationFetches,
+    key: &'a FetchKey,
+}
 
 /// Everything a fetch reads or writes.
 pub struct FetchEnv<'a> {
@@ -186,28 +236,44 @@ pub(super) fn forbidden_unless_oauth(
 
 /// The stored conversation, from SQLite only. A missing row, a closed DB, a payload stored in
 /// another format than `CONVERSATION_FORMAT`, or a payload that no longer parses gives `None`, so
-/// the pane shows its loader instead of content that is about to change shape.
+/// the pane shows its loader instead of content that is about to change shape. The payload is
+/// parsed after the database lock is released.
 pub fn cached(db: &ClosableDb, thread_id: &str) -> Result<Option<Conversation>, AppError> {
-    let db = lock_db(db);
-    let Some(conn) = db.as_ref() else {
-        return Ok(None);
+    let payload = {
+        let db = lock_db(db);
+        let Some(conn) = db.as_ref() else {
+            return Ok(None);
+        };
+        if account::get(conn)?.is_none() {
+            return Ok(None);
+        }
+        conversations::get(conn, thread_id)?
+            .filter(|stored| stored.format == CONVERSATION_FORMAT)
+            .map(|stored| stored.payload_json)
     };
-    if account::get(conn)?.is_none() {
-        return Ok(None);
-    }
-    Ok(conversations::get(conn, thread_id)?
-        .filter(|stored| stored.format == CONVERSATION_FORMAT)
-        .and_then(|stored| serde_json::from_str(&stored.payload_json).ok()))
+    Ok(payload.and_then(|payload| serde_json::from_str(&payload).ok()))
 }
 
 pub(super) struct Lookup {
     pub(super) account_id: i64,
     pub(super) viewer_login: String,
     pub(super) thread: FetchThread,
-    pub(super) cached: Option<Conversation>,
 }
 
+/// The stored payload of a thread's conversation, when it was fetched for the thread's current
+/// `updated_at` and in `CONVERSATION_FORMAT`. It is not parsed.
+struct CurrentCopy(Option<String>);
+
 pub(super) fn lookup(db: &ClosableDb, thread_id: &str) -> Result<Lookup, ConversationError> {
+    read_lookup(db, thread_id, false).map(|(found, _)| found)
+}
+
+/// Copies the payload out, so the caller parses it after the database lock is released.
+fn read_lookup(
+    db: &ClosableDb,
+    thread_id: &str,
+    with_copy: bool,
+) -> Result<(Lookup, CurrentCopy), ConversationError> {
     let db = lock_db(db);
     let conn = db.as_ref().ok_or(ConversationError::Gone)?;
     let row = account::get(conn)
@@ -216,19 +282,25 @@ pub(super) fn lookup(db: &ClosableDb, thread_id: &str) -> Result<Lookup, Convers
     let thread = conversations::fetch_thread(conn, thread_id)
         .map_err(storage)?
         .ok_or(ConversationError::Gone)?;
-    let stored = conversations::get(conn, thread_id).map_err(storage)?;
-    let cached = stored
-        .filter(|stored| {
-            stored.fetched_for_updated_at == thread.updated_at
-                && stored.format == CONVERSATION_FORMAT
-        })
-        .and_then(|stored| serde_json::from_str(&stored.payload_json).ok());
-    Ok(Lookup {
-        account_id: row.account.id,
-        viewer_login: row.account.login,
-        thread,
-        cached,
-    })
+    let copy = if with_copy {
+        conversations::get(conn, thread_id)
+            .map_err(storage)?
+            .filter(|stored| {
+                stored.fetched_for_updated_at == thread.updated_at
+                    && stored.format == CONVERSATION_FORMAT
+            })
+            .map(|stored| stored.payload_json)
+    } else {
+        None
+    };
+    Ok((
+        Lookup {
+            account_id: row.account.id,
+            viewer_login: row.account.login,
+            thread,
+        },
+        CurrentCopy(copy),
+    ))
 }
 
 pub(super) fn html_url(thread: &FetchThread) -> Result<String, ConversationError> {
@@ -330,7 +402,7 @@ async fn fetch_page<D: DeserializeOwned>(
     after: Option<&str>,
 ) -> Result<D, RequestError> {
     let send = || {
-        request.client.graphql(
+        request.client.graphql_conversation(
             request.operation,
             request.query,
             json!({
@@ -491,17 +563,22 @@ async fn fetch_issue_or_pull_request(
     }
 }
 
-/// The discussion number: stored, else found by title search and stored for the next fetch.
+/// The discussion number: stored, else found by title search and stored for the next fetch. A
+/// search that finds nothing is remembered for the thread's current `updated_at`.
 async fn discussion_number(
     env: &FetchEnv<'_>,
     thread_id: &str,
     thread: &FetchThread,
     token: &SecretString,
+    flight: &Flight<'_>,
 ) -> Result<i64, ConversationError> {
     if let Some(number) = thread.subject_number {
         return Ok(number);
     }
-    let number = find_discussion_number(
+    if flight.fetches.missed(flight.key) {
+        return Err(ConversationError::NotFound);
+    }
+    let found = find_discussion_number(
         env.github,
         token,
         &thread.repo_owner,
@@ -510,8 +587,11 @@ async fn discussion_number(
         &thread.updated_at,
     )
     .await
-    .map_err(map_error)?
-    .ok_or(ConversationError::NotFound)?;
+    .map_err(map_error)?;
+    let Some(number) = found else {
+        flight.fetches.remember_miss(flight.key);
+        return Err(ConversationError::NotFound);
+    };
     // A store failure only means the next fetch searches again.
     let _ = with_db(env, |conn| {
         threads::set_subject_number(conn, thread_id, number)
@@ -524,8 +604,9 @@ async fn fetch_discussion(
     thread_id: &str,
     thread: &FetchThread,
     token: &SecretString,
+    flight: &Flight<'_>,
 ) -> Result<Conversation, ConversationError> {
-    let number = discussion_number(env, thread_id, thread, token).await?;
+    let number = discussion_number(env, thread_id, thread, token, flight).await?;
     let meta = thread_meta(thread_id, thread, Some(number))?;
     let request = Request {
         client: env.github,
@@ -561,7 +642,7 @@ async fn fetch_commit(
     let meta = thread_meta(thread_id, thread, None)?;
     let data: CommitData = env
         .github
-        .graphql(
+        .graphql_conversation(
             "CommitConversation",
             COMMIT_CONVERSATION,
             json!({"owner": thread.repo_owner, "name": thread.repo_name, "oid": oid}),
@@ -626,21 +707,25 @@ async fn fetch_ci_run(
     let notified_at = chrono::DateTime::parse_from_rfc3339(&thread.updated_at)
         .map_err(|_| other(REASON_GENERIC))?
         .with_timezone(&chrono::Utc);
-    let runs_path = runs_request_path(&thread.repo_owner, &thread.repo_name, &title.branch);
-    let runs: RawRunsResponse = env
-        .github
-        .rest_get(&runs_path, token, None)
-        .await
-        .map_err(map_error)?
-        .json()
-        .map_err(map_error)?;
     let fallback_url = runs_url(&thread.repo_html_url, &title.branch, title.outcome)
         .map_err(|_| other(REASON_GENERIC))?;
-    let (html_url, result) = match match_runs(title, viewer_login, notified_at, &runs.workflow_runs)
-    {
-        RunMatch::One(run) => {
-            let run_url =
-                require_github(run.html_url.clone()).map_err(|_| other(REASON_GENERIC))?;
+    let ci_match = match &thread.ci_match {
+        Some(stored) => stored.clone(),
+        None => {
+            let runs_path = runs_request_path(&thread.repo_owner, &thread.repo_name, &title.branch);
+            let runs: RawRunsResponse = env
+                .github
+                .rest_get(&runs_path, token, None)
+                .await
+                .map_err(map_error)?
+                .json()
+                .map_err(map_error)?;
+            resolve_match(title, viewer_login, notified_at, &runs.workflow_runs)
+                .map_err(|_| other(REASON_GENERIC))?
+        }
+    };
+    let (html_url, result) = match ci_match {
+        CiMatch::One(run) => {
             let jobs_path = format!(
                 "/repos/{}/{}/actions/runs/{}/attempts/{}/jobs?per_page={CI_JOBS_PER_PAGE}",
                 thread.repo_owner, thread.repo_name, run.id, title.attempt
@@ -656,27 +741,22 @@ async fn fetch_ci_run(
             let jobs = jobs
                 .jobs
                 .into_iter()
-                .map(|job| ci_job(job, &run_url))
+                .map(|job| ci_job(job, &run.html_url))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| other(REASON_GENERIC))?;
             let details = CiRunDetails {
                 run_number: run.run_number,
-                html_url: run_url.clone(),
-                head_sha: run.head_sha.clone(),
-                commit_headline: run
-                    .head_commit
-                    .as_ref()
-                    .and_then(|commit| commit.message.lines().next())
-                    .unwrap_or_default()
-                    .to_owned(),
-                started_at: run.run_started_at.clone(),
+                html_url: run.html_url.clone(),
+                head_sha: run.head_sha,
+                commit_headline: run.commit_headline,
+                started_at: run.started_at,
                 jobs,
                 total_jobs,
             };
-            (run_url, CiRunResult::Found(details))
+            (run.html_url, CiRunResult::Found(details))
         }
-        RunMatch::None => (fallback_url.clone(), CiRunResult::NoMatch),
-        RunMatch::Many => (fallback_url.clone(), CiRunResult::Ambiguous),
+        CiMatch::None => (fallback_url.clone(), CiRunResult::NoMatch),
+        CiMatch::Many => (fallback_url.clone(), CiRunResult::Ambiguous),
     };
     Ok(Conversation {
         thread_id: thread_id.to_owned(),
@@ -706,12 +786,13 @@ async fn fetch_with_token(
     token: &SecretString,
     viewer_login: &str,
     source: &Source,
+    flight: &Flight<'_>,
 ) -> Result<Conversation, ConversationError> {
     match source {
         Source::IssueOrPullRequest => {
             fetch_issue_or_pull_request(env, thread_id, thread, token).await
         }
-        Source::Discussion => fetch_discussion(env, thread_id, thread, token).await,
+        Source::Discussion => fetch_discussion(env, thread_id, thread, token, flight).await,
         Source::Commit => fetch_commit(env, thread_id, thread, token).await,
         Source::Release => fetch_release(env, thread_id, thread, token).await,
         Source::CiRun(title) => {
@@ -728,35 +809,88 @@ async fn fetch_from_github(
     thread_id: &str,
     thread: &FetchThread,
     source: &Source,
+    flight: &Flight<'_>,
 ) -> Result<Conversation, ConversationError> {
     with_fresh_token(env, auth_error, is_unauthorized, |token| async move {
-        fetch_with_token(env, thread_id, thread, &token, viewer_login, source)
+        fetch_with_token(env, thread_id, thread, &token, viewer_login, source, flight)
             .await
             .map_err(|error| forbidden_unless_oauth(error, env.auth, account_id))
     })
     .await
 }
 
-/// The conversation for a thread. The cache answers when it was fetched for the thread's current
-/// `updated_at`; otherwise GitHub is asked and the answer is stored.
+/// The conversation for a thread. `held_updated_at` is the `updated_at` the caller's copy was
+/// fetched for, if it has one. When the stored copy is current and equals it, the answer is
+/// `Unchanged` and the payload is never parsed. Otherwise the cache answers when it was fetched
+/// for the thread's current `updated_at`, else GitHub is asked and the answer is stored. Callers
+/// that arrive while a fetch for the same thread and `updated_at` runs wait for it and share its
+/// result.
 pub async fn fetch_conversation(
     env: &FetchEnv<'_>,
+    fetches: &ConversationFetches,
     thread_id: &str,
-) -> Result<Conversation, ConversationError> {
-    let Lookup {
-        account_id,
-        viewer_login,
-        thread,
-        cached,
-    } = lookup(env.db, thread_id)?;
-    if let Some(conversation) = cached {
-        return Ok(conversation);
+    held_updated_at: Option<&str>,
+) -> Result<ConversationAnswer, ConversationError> {
+    let (
+        Lookup {
+            account_id,
+            viewer_login,
+            thread,
+        },
+        CurrentCopy(current),
+    ) = read_lookup(env.db, thread_id, true)?;
+    if let Some(payload) = current {
+        if held_updated_at == Some(thread.updated_at.as_str()) {
+            return Ok(ConversationAnswer::Unchanged);
+        }
+        if let Ok(conversation) = serde_json::from_str(&payload) {
+            return Ok(ConversationAnswer::Full {
+                conversation: Box::new(conversation),
+            });
+        }
     }
-    let Some(source) = source(&thread) else {
-        return none_conversation(thread_id, &thread);
+    let key = FetchKey {
+        account_id,
+        thread_id: thread_id.to_owned(),
+        updated_at: thread.updated_at.clone(),
     };
-    let conversation =
-        fetch_from_github(env, account_id, &viewer_login, thread_id, &thread, &source).await?;
+    let cell = Arc::clone(locked(&fetches.in_flight).entry(key.clone()).or_default());
+    let result = cell
+        .get_or_init(|| fetch_and_store(env, fetches, &key, &viewer_login, &thread))
+        .await
+        .clone();
+    // Whoever finishes first removes the entry. A later call finds the cache or starts anew.
+    let mut in_flight = locked(&fetches.in_flight);
+    if in_flight.get(&key).is_some_and(|c| Arc::ptr_eq(c, &cell)) {
+        in_flight.remove(&key);
+    }
+    result.map(|conversation| ConversationAnswer::Full {
+        conversation: Box::new(conversation),
+    })
+}
+
+async fn fetch_and_store(
+    env: &FetchEnv<'_>,
+    fetches: &ConversationFetches,
+    key: &FetchKey,
+    viewer_login: &str,
+    thread: &FetchThread,
+) -> Result<Conversation, ConversationError> {
+    let thread_id = key.thread_id.as_str();
+    let Some(source) = source(thread) else {
+        return none_conversation(thread_id, thread);
+    };
+    let flight = Flight { fetches, key };
+    let conversation = fetch_from_github(
+        env,
+        key.account_id,
+        viewer_login,
+        thread_id,
+        thread,
+        &source,
+        &flight,
+    )
+    .await?;
     if let Ok(payload) = serde_json::to_string(&conversation) {
         let db = lock_db(env.db);
         if let Some(conn) = db.as_ref() {
@@ -789,6 +923,7 @@ mod tests {
     use crate::auth::refresh::test_support::{
         ACCOUNT_ID, auth, auth_at, oauth_expiring_in, rotated_pair_reply, session_status,
     };
+    use crate::conversation::ci_run::MatchedRun;
     use crate::db::test_support::temp_db;
     use crate::dto::{Account, CiConclusion, CiRunOutcome, ConversationItem, SessionStatus};
     use crate::github::test_support::mock_client;
@@ -818,6 +953,17 @@ mod tests {
         }
         fn delete(&self, _: i64) -> Result<(), CredentialError> {
             Ok(())
+        }
+    }
+
+    async fn fetch_conversation(
+        env: &FetchEnv<'_>,
+        fetches: &ConversationFetches,
+        thread_id: &str,
+    ) -> Result<Conversation, ConversationError> {
+        match super::fetch_conversation(env, fetches, thread_id, None).await? {
+            ConversationAnswer::Full { conversation } => Ok(*conversation),
+            ConversationAnswer::Unchanged => panic!("no held copy, so never unchanged"),
         }
     }
 
@@ -916,7 +1062,97 @@ mod tests {
             db,
             sleeper,
         };
-        fetch_conversation(&env, "t1").await
+        fetch_conversation(&env, &ConversationFetches::default(), "t1").await
+    }
+
+    async fn run_holding(
+        server: &MockServer,
+        db: &ClosableDb,
+        held_updated_at: Option<&str>,
+    ) -> ConversationAnswer {
+        let github = mock_client(&server.uri());
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth(Arc::new(FixedToken)),
+            db,
+            sleeper: &RecordingSleeper::default(),
+        };
+        super::fetch_conversation(&env, &ConversationFetches::default(), "t1", held_updated_at)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn should_answer_unchanged_only_when_the_held_copy_is_the_current_stored_one() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            issue_page(vec![comment("IC_1")], None),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        let first = run(&server, &db).await.unwrap();
+        assert_eq!(request_count(&server).await, 1);
+
+        assert_eq!(
+            run_holding(&server, &db, Some(UPDATED)).await,
+            ConversationAnswer::Unchanged
+        );
+        for held in [None, Some("2026-11-15T06:00:00Z")] {
+            assert_eq!(
+                run_holding(&server, &db, held).await,
+                ConversationAnswer::Full {
+                    conversation: Box::new(first.clone())
+                }
+            );
+        }
+        assert_eq!(request_count(&server).await, 1);
+    }
+
+    #[tokio::test]
+    async fn should_not_parse_the_stored_payload_to_answer_unchanged() {
+        let server = MockServer::start().await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        conversations::put(
+            lock_db(&db).as_ref().unwrap(),
+            "t1",
+            UPDATED,
+            CONVERSATION_FORMAT,
+            "not json",
+        )
+        .unwrap();
+
+        assert_eq!(
+            run_holding(&server, &db, Some(UPDATED)).await,
+            ConversationAnswer::Unchanged
+        );
+        assert_eq!(request_count(&server).await, 0);
+    }
+
+    #[tokio::test]
+    async fn should_fetch_when_the_held_copy_matches_only_a_stale_stored_one() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            issue_page(vec![comment("IC_1")], None),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        run(&server, &db).await.unwrap();
+        let newer = "2026-11-17T06:00:00Z";
+        set_updated_at(&db, newer);
+
+        let answer = run_holding(&server, &db, Some(UPDATED)).await;
+
+        let ConversationAnswer::Full { conversation } = answer else {
+            panic!("a stale stored copy must be fetched again");
+        };
+        assert_eq!(conversation.fetched_for_updated_at, newer);
+        assert_eq!(request_count(&server).await, 2);
     }
 
     #[tokio::test]
@@ -939,6 +1175,75 @@ mod tests {
         let second = run(&server, &db).await.unwrap();
         assert_eq!(second, first);
         assert_eq!(request_count(&server).await, 1);
+    }
+
+    #[tokio::test]
+    async fn should_share_one_fetch_between_concurrent_calls_for_a_thread() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                json!({"operationName": "IssueConversation"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(issue_page(vec![comment("IC_1")], None))
+                    .set_delay(Duration::from_millis(300)),
+            )
+            .mount(&server)
+            .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        let github = mock_client(&server.uri());
+        let auth = auth(Arc::new(FixedToken));
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth,
+            db: &db,
+            sleeper: &RecordingSleeper::default(),
+        };
+        let fetches = ConversationFetches::default();
+
+        let (first, second) = tokio::join!(
+            fetch_conversation(&env, &fetches, "t1"),
+            fetch_conversation(&env, &fetches, "t1"),
+        );
+
+        let first = first.unwrap();
+        assert_eq!(first.items.len(), 2);
+        assert_eq!(second.unwrap(), first);
+        assert_eq!(request_count(&server).await, 1);
+        assert!(locked(&fetches.in_flight).is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_remember_a_discussion_search_miss_until_updated_at_changes() {
+        let server = MockServer::start().await;
+        mount_find(&server, json!([])).await;
+        let (_dir, db) = db_with_subject("Discussion", "Roadmap", None, None, UPDATED);
+        let github = mock_client(&server.uri());
+        let auth = auth(Arc::new(FixedToken));
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth,
+            db: &db,
+            sleeper: &RecordingSleeper::default(),
+        };
+        let fetches = ConversationFetches::default();
+
+        for _ in 0..2 {
+            assert_eq!(
+                fetch_conversation(&env, &fetches, "t1").await.unwrap_err(),
+                ConversationError::NotFound
+            );
+        }
+        assert_eq!(request_count(&server).await, 1);
+
+        set_updated_at(&db, "2026-11-16T07:00:00Z");
+        assert_eq!(
+            fetch_conversation(&env, &fetches, "t1").await.unwrap_err(),
+            ConversationError::NotFound
+        );
+        assert_eq!(request_count(&server).await, 2);
     }
 
     async fn requests_to(server: &MockServer, request_path: &str) -> Vec<wiremock::Request> {
@@ -987,7 +1292,7 @@ mod tests {
             db,
             sleeper: &TokioSleeper,
         };
-        let result = fetch_conversation(&env, "t1").await;
+        let result = fetch_conversation(&env, &ConversationFetches::default(), "t1").await;
         (result, store, dir, session_status(&auth).await)
     }
 
@@ -1076,7 +1381,7 @@ mod tests {
             sleeper: &TokioSleeper,
         };
 
-        let result = fetch_conversation(&env, "t1").await;
+        let result = fetch_conversation(&env, &ConversationFetches::default(), "t1").await;
 
         assert_eq!(result.unwrap_err(), ConversationError::SessionEnded);
         assert_eq!(session_status(&auth).await, SessionStatus::TokenInvalid);
@@ -1167,6 +1472,115 @@ mod tests {
             .collect();
         assert_eq!(ids, ["post", "IC_1", "IC_2", "IC_3", "IC_4"]);
         assert_eq!(request_count(&server).await, 3);
+    }
+
+    fn with_errors(mut body: Value, errors: Value) -> Value {
+        body["errors"] = errors;
+        body
+    }
+
+    fn scoped_forbidden(index: usize) -> Value {
+        json!([{
+            "type": "FORBIDDEN",
+            "path": ["repository", "issue", "timelineItems", "nodes", index, "source"],
+            "message": "Resource protected by organization SAML enforcement.",
+        }])
+    }
+
+    fn item_ids(conversation: &Conversation) -> Vec<&str> {
+        conversation
+            .items
+            .iter()
+            .map(ConversationItem::id)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn should_load_a_conversation_without_the_row_a_scoped_forbidden_error_hid() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            with_errors(
+                issue_page(vec![comment("IC_1"), Value::Null, comment("IC_2")], None),
+                scoped_forbidden(1),
+            ),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(item_ids(&conversation), ["post", "IC_1", "IC_2"]);
+    }
+
+    #[tokio::test]
+    async fn should_keep_earlier_pages_when_a_later_page_has_a_scoped_error() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            issue_page(vec![comment("IC_1")], Some("c1")),
+        )
+        .await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            json!("c1"),
+            with_errors(
+                issue_page(vec![Value::Null, comment("IC_2")], None),
+                scoped_forbidden(0),
+            ),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(item_ids(&conversation), ["post", "IC_1", "IC_2"]);
+    }
+
+    #[tokio::test]
+    async fn should_still_fail_when_an_error_is_not_a_scoped_forbidden_or_not_found() {
+        let nodes = || vec![comment("IC_1"), Value::Null];
+        let cases = [
+            (
+                "untyped error with a path",
+                issue_page(nodes(), None),
+                json!([{"message": "boom",
+                    "path": ["repository", "issue", "timelineItems", "nodes", 1, "source"]}]),
+                ConversationError::ServerError,
+            ),
+            (
+                "typed error with no path",
+                issue_page(nodes(), None),
+                json!([{"type": "FORBIDDEN", "message": "No access"}]),
+                ConversationError::Forbidden,
+            ),
+            (
+                "null subject node",
+                json!({"data": {"repository": {"issue": null}}}),
+                scoped_forbidden(1),
+                ConversationError::Forbidden,
+            ),
+        ];
+        for (name, page, errors, expected) in cases {
+            let server = MockServer::start().await;
+            mount_page(
+                &server,
+                "IssueConversation",
+                Value::Null,
+                with_errors(page, errors),
+            )
+            .await;
+            let (_dir, db) = db_with_thread("Issue", UPDATED);
+
+            let error = run(&server, &db).await.unwrap_err();
+
+            assert_eq!(error, expected, "{name}");
+        }
     }
 
     async fn mount_failures(
@@ -1418,7 +1832,7 @@ mod tests {
             db,
             sleeper: &TokioSleeper,
         };
-        fetch_conversation(&env, "t1").await
+        fetch_conversation(&env, &ConversationFetches::default(), "t1").await
     }
 
     fn graphql_forbidden(message: &str) -> Value {
@@ -1537,7 +1951,9 @@ mod tests {
             sleeper: &TokioSleeper,
         };
         assert_eq!(
-            fetch_conversation(&env, "t1").await.unwrap_err(),
+            fetch_conversation(&env, &ConversationFetches::default(), "t1")
+                .await
+                .unwrap_err(),
             ConversationError::Offline
         );
     }
@@ -1792,6 +2208,90 @@ mod tests {
         let (_dir, db) = ci_thread(CI_TITLE);
         assert_eq!(run(&server, &db).await.unwrap_err(), other(REASON_GENERIC));
         assert_eq!(cached(&db, "t1").unwrap(), None);
+    }
+
+    /// Stores what the link step stores for a CI thread looked up at `checked_for`.
+    fn store_link(db: &ClosableDb, ci_match: Option<&CiMatch>, checked_for: &str) {
+        threads::store_ci_link(
+            lock_db(db).as_ref().unwrap(),
+            "t1",
+            None,
+            ci_match,
+            checked_for,
+        )
+        .unwrap();
+    }
+
+    fn stored_run() -> CiMatch {
+        CiMatch::One(MatchedRun {
+            id: 30000000001,
+            run_number: 142,
+            html_url: found_run_url().to_owned(),
+            head_sha: "a1b2c3d".to_owned(),
+            commit_headline: "fix: handle empty list".to_owned(),
+            started_at: Some("2026-12-04T12:59:26Z".to_owned()),
+        })
+    }
+
+    #[tokio::test]
+    async fn should_send_only_the_jobs_request_for_a_stored_one_run_match() {
+        let server = MockServer::start().await;
+        mount_ci_jobs(&server, 30000000001, jobs_body()).await;
+        let (_dir, db) = ci_thread(CI_TITLE);
+        store_link(&db, Some(&stored_run()), CI_NOTIFIED);
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(request_count(&server).await, 1);
+        // The details the unlinked path builds from the runs response.
+        let reference_server = MockServer::start().await;
+        mount_ci_runs(
+            &reference_server,
+            vec![ci_run_json(30000000001, found_run_url())],
+        )
+        .await;
+        mount_ci_jobs(&reference_server, 30000000001, jobs_body()).await;
+        let (_ref_dir, ref_db) = ci_thread(CI_TITLE);
+        let reference = run(&reference_server, &ref_db).await.unwrap();
+        assert_eq!(request_count(&reference_server).await, 2);
+        assert_eq!(conversation, reference);
+    }
+
+    #[tokio::test]
+    async fn should_send_no_request_for_a_stored_none_or_many_match() {
+        let cases = [
+            (CiMatch::None, CiRunResult::NoMatch),
+            (CiMatch::Many, CiRunResult::Ambiguous),
+        ];
+        for (stored, expected) in cases {
+            let server = MockServer::start().await;
+            let (_dir, db) = ci_thread(CI_TITLE);
+            store_link(&db, Some(&stored), CI_NOTIFIED);
+
+            let conversation = run(&server, &db).await.unwrap();
+
+            let ci = conversation.ci_run.unwrap();
+            assert_eq!(ci.result, expected);
+            assert_eq!(conversation.html_url, ci.runs_url);
+            assert_eq!(request_count(&server).await, 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn should_read_the_runs_when_the_stored_match_is_for_an_older_updated_at() {
+        let server = MockServer::start().await;
+        mount_ci_runs(&server, vec![ci_run_json(30000000001, found_run_url())]).await;
+        mount_ci_jobs(&server, 30000000001, jobs_body()).await;
+        let (_dir, db) = ci_thread(CI_TITLE);
+        store_link(&db, Some(&CiMatch::None), "2026-12-04T12:00:00Z");
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert!(matches!(
+            conversation.ci_run.unwrap().result,
+            CiRunResult::Found(_)
+        ));
+        assert_eq!(request_count(&server).await, 2);
     }
 
     fn store_payload_at_format(db: &ClosableDb, conversation: &Conversation, format: i64) {
@@ -2169,7 +2669,9 @@ mod tests {
             sleeper: &TokioSleeper,
         };
         assert_eq!(
-            fetch_conversation(&env, "t1").await.unwrap_err(),
+            fetch_conversation(&env, &ConversationFetches::default(), "t1")
+                .await
+                .unwrap_err(),
             ConversationError::Offline
         );
     }

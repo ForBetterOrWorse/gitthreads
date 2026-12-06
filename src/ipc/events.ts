@@ -7,6 +7,7 @@ import type { InboxChanged } from './bindings/InboxChanged';
 import type { RateLimitHold } from './bindings/RateLimitHold';
 import type { Session } from './bindings/Session';
 import type { SyncStatus } from './bindings/SyncStatus';
+import type { WindowVisibility } from './bindings/WindowVisibility';
 
 export type EventTable = {
   'inbox-changed': InboxChanged;
@@ -17,6 +18,7 @@ export type EventTable = {
   'session-changed': Session;
   'device-sign-in-failed': DeviceSignInFailed;
   'app-update-changed': AppUpdate;
+  'window-visibility': WindowVisibility;
 };
 
 export type EventName = keyof EventTable;
@@ -55,4 +57,8 @@ export function onDeviceSignInFailed(callback: (payload: DeviceSignInFailed) => 
 
 export function onAppUpdateChanged(callback: (payload: AppUpdate) => void): Promise<UnlistenFn> {
   return subscribe('app-update-changed', callback);
+}
+
+export function onWindowVisibility(callback: (payload: WindowVisibility) => void): Promise<UnlistenFn> {
+  return subscribe('window-visibility', callback);
 }

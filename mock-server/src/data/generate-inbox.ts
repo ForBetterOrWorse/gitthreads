@@ -596,7 +596,7 @@ export interface MockFailure {
   timing?: 'afterRefresh';
 }
 
-/** How a merged pull request changes after its first `PullRequestConversation` answer, so the re-check before Delete branch refuses. */
+/** How a merged pull request changes after its first answer, so the re-check before Delete branch refuses. */
 export type MockBranchChange = 'newCommits' | 'defaultBranch';
 
 export interface MockThread {
@@ -607,6 +607,8 @@ export interface MockThread {
   failure?: MockFailure;
   /** Set on the error-case pull requests that change between display and Delete branch. `DeleteRef` never removes their branch. */
   branchChange?: MockBranchChange;
+  /** Set on a pull request whose second timeline item is a cross-reference from a repository the token cannot read: GitHub answers with that node null and an error scoped to it, and every other row is intact. */
+  unreadableReference?: true;
 }
 
 /** The fields of GitHub's workflow run that the app reads, under GitHub's names. */
@@ -2850,6 +2852,7 @@ interface ErrorCase {
   type: ErrorCaseType;
   failure?: MockFailure;
   branchChange?: MockBranchChange;
+  unreadableReference?: true;
 }
 
 /** The workflow run branch of the CI run case. The workflow runs request names it, which is how the mock finds the case. */
@@ -2888,6 +2891,7 @@ const errorCases: readonly ErrorCase[] = [
   { number: 25, title: 'Delete branch: branch already deleted', type: 'PullRequest', failure: notFound('deleteRef') },
   { number: 26, title: 'Delete branch: new commits after merge', type: 'PullRequest', branchChange: 'newCommits' },
   { number: 27, title: 'Delete branch: became the default branch', type: 'PullRequest', branchChange: 'defaultBranch' },
+  { number: 28, title: 'Conversation: cross-reference from a private repository', type: 'PullRequest', unreadableReference: true },
 ];
 
 /** Outside the range of drawn repository ids, so it never matches a generated one. */
@@ -2902,7 +2906,10 @@ const branchChangeDescriptions: Record<MockBranchChange, string> = {
   defaultBranch: "After this pull request first loads, its branch becomes the repository's default branch, so Delete branch refuses.",
 };
 
-function errorCaseDescription({ failure, branchChange }: ErrorCase): string {
+function errorCaseDescription({ failure, branchChange, unreadableReference }: ErrorCase): string {
+  if (unreadableReference) {
+    return 'The conversation loads without one cross-reference that comes from a repository you cannot read. The comments around it stay.';
+  }
   if (branchChange) {
     return branchChangeDescriptions[branchChange];
   }
@@ -2931,9 +2938,13 @@ interface ErrorCaseContext {
   description: string;
 }
 
+function referenceComment(position: string, author: MockAuthor, createdAt: string): MockTimelineItem {
+  return { type: 'comment', id: `IC_error_case_${position}`, author, createdAt, ...paragraph(`The ${position} comment, next to the hidden cross-reference.`) };
+}
+
 /** The pull request of a case. A Delete branch case is merged, by the user, with a head branch that still exists and is not the default branch: when the app offers Delete branch. */
 function errorCasePullRequest(errorCase: ErrorCase, { repo, self, other, createdAt, description }: ErrorCaseContext): MockPullRequestConversation {
-  const { number, title, failure, branchChange } = errorCase;
+  const { number, title, failure, branchChange, unreadableReference } = errorCase;
   const merged = failure?.operation === 'deleteRef' || branchChange !== undefined;
   const headRefName = `fix/error-case-${number}`;
   const headRefOid = String(number).padStart(40, '0');
@@ -2952,7 +2963,7 @@ function errorCasePullRequest(errorCase: ErrorCase, { repo, self, other, created
     headRefOid,
     headRef: { id: `REF_kwDOerr${String(number).padStart(6, '0')}`, name: headRefName, target: { oid: headRefOid } },
     headRepository: { nameWithOwner: repo.full_name, defaultBranchRef: { name: 'main' } },
-    timeline: [],
+    timeline: unreadableReference ? [referenceComment('first', other, createdAt), referenceComment('second', other, createdAt)] : [],
     checks: {
       state: 'SUCCESS',
       contexts: [
@@ -3026,7 +3037,7 @@ function errorCaseReason({ type, failure, branchChange }: ErrorCase): string {
 function buildErrorCases(org: SimpleUser, self: MockAuthor, other: MockAuthor): { repo: Repository; threads: MockThread[] } {
   const repo = buildRepository(org, 'error-cases', ERROR_CASES_REPO_ID, false);
   const threads = errorCases.map((errorCase, index): MockThread => {
-    const { number, title, type, failure, branchChange } = errorCase;
+    const { number, title, type, failure, branchChange, unreadableReference } = errorCase;
     const id = String(ERROR_CASE_THREAD_ID_BASE + number);
     const updatedMs = ERROR_CASES_NEWEST_MS - index * MINUTE_MS;
     const updatedAt = toIso(updatedMs);
@@ -3049,6 +3060,7 @@ function buildErrorCases(org: SimpleUser, self: MockAuthor, other: MockAuthor): 
       latestCommentBody: null,
       ...(failure && { failure }),
       ...(branchChange && { branchChange }),
+      ...(unreadableReference && { unreadableReference }),
     };
   });
   return { repo, threads };

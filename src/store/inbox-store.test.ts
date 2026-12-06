@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as announcer from '../components/live-region/announce';
 import type { ActionOutcome } from '../ipc/bindings/ActionOutcome';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
+import type { Inbox } from '../ipc/bindings/Inbox';
 import type { InboxChangeSource } from '../ipc/bindings/InboxChangeSource';
 import type { Thread } from '../ipc/bindings/Thread';
 import { parseItemKey } from '../inbox/select-items';
@@ -102,6 +103,23 @@ describe('inbox store', () => {
     await useInboxStore.getState().load();
     expect(useInboxStore.getState().loaded).toBe(true);
     expect(useInboxStore.getState().threads).toHaveLength(1);
+  });
+
+  it('should keep the newer snapshot when two inbox reloads resolve in reverse order', async () => {
+    const older = deferred<Inbox>();
+    const newer = deferred<Inbox>();
+    const answers = [older.promise, newer.promise];
+    installTauriMocks({ get_inbox: () => answers.shift() ?? Promise.reject(new Error('unexpected get_inbox')) });
+    await useInboxStore.getState().subscribe();
+
+    await emitMockEvent('inbox-changed', { newThreadIds: [], source: 'refresh' });
+    await emitMockEvent('inbox-changed', { newThreadIds: [], source: 'import' });
+    newer.resolve({ threads: [makeThread('new')], sync, rateLimitHold: null });
+    await vi.waitFor(() => expect(useInboxStore.getState().threads.map((thread) => thread.id)).toEqual(['new']));
+    older.resolve({ threads: [makeThread('old')], sync, rateLimitHold: null });
+    await new Promise((settled) => setTimeout(settled, 0));
+
+    expect(useInboxStore.getState().threads.map((thread) => thread.id)).toEqual(['new']);
   });
 
   describe('holding a sync while the window is focused', () => {

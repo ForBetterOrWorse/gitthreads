@@ -296,12 +296,13 @@ Set one with `pnpm mock:tick scenario <name>` or `POST /__mock/scenario {"name":
 | `auth-revoked`   | `401` Bad credentials                                              | `401` Bad credentials                                          |
 | `action-failure` | Thread writes (`PATCH`, `DELETE`, `PUT subscription`) return `422` | Normal responses                                               |
 | `forbidden-repo` | Normal responses                                                   | `FORBIDDEN` error for operations on the first private repo     |
+| `ci-runs-error`  | `GET /repos/:owner/:repo/actions/runs` returns `500`               | Normal responses                                               |
 
 ### Error cases
 
-`mainuser`'s inbox also holds a public repository, `mock-org/error-cases`, for checking each error the app can show for one thread. Each thread in it fails one request in one way, and its title names the case, such as "PR checks: access denied". Open the thread to see the case. There is nothing to switch on, and a restart or `pnpm mock:tick reset` keeps the threads.
+`mainuser`'s inbox also holds a public repository, `mock-org/error-cases`, for checking each error the app can show for one thread. Each thread in it fails one request in one way, or answers one request the way GitHub does in a rare case, and its title names the case, such as "PR checks: access denied". Open the thread to see the case. There is nothing to switch on, and a restart or `pnpm mock:tick reset` keeps the threads.
 
-- **One thread, not every request.** Only the thread's own request fails. The inbox sync and the activity check succeed for these threads, so the app shows no sync banner. The sync's own CI run lookup also gets the CI run case's `404`, which it treats as a thread with no pull request. The `server-error`, `rate-limited`, and `auth-revoked` scenarios fail every request instead, the sync included, and win over an error case while set.
+- **One thread, not every request.** Only the thread's own request fails. The inbox sync and the activity check succeed for these threads, so the app shows no sync banner. The sync's own CI run lookup also gets the CI run case's `404`, which it treats as a thread with no pull request and no stored run match, so opening the thread sends the runs request and shows the case. The `server-error`, `rate-limited`, and `auth-revoked` scenarios fail every request instead, the sync included, and win over an error case while set.
 - **Out of the way.** The threads are read and older than every generated thread, so they sit at the bottom of the inbox and add nothing to unread counts. Find them in the sidebar under `mock-org` > `error-cases`. Ticks never add a thread to this repository. A "Refresh" case moves to the top of the inbox once it has been opened, and the mock keeps it read.
 - **Refresh over a saved copy.** A "Refresh" case loads the first time it is opened, and the mock then gives it new activity (a later `updated_at`). Press sync, or wait for the next sync: the sync sees the change, the open pane asks again, and that request fails, so the pane shows its warning banner over the saved copy. Every request after that sync fails too. After a mock server restart or `pnpm mock:tick reset`, the next request loads again.
 - **Delete branch.** The Delete branch cases are merged pull requests by `mainuser` whose head branch still exists. A failure never deletes the branch, so each case can be tried again.
@@ -313,6 +314,7 @@ The cases, by title:
 - **Conversation** (the conversation request fails every time): "Conversation: server error", "Conversation: rate limit", "Conversation: access denied", "Conversation: not found", and "Conversation: org hasn't approved" are issues. "Conversation: pull request not found", "Conversation: discussion not found", "Conversation: commit not found", and "Conversation: release not found" cover the other item types. The CI run case is titled "Conversation: CI run not found workflow run failed for error-case-ci branch", because the app asks for a CI run's details only when the title is in GitHub's format.
 - **Refresh** (issues that load once, then fail after the next sync): "Refresh: server error", "Refresh: rate limit", "Refresh: access denied", "Refresh: not found", and "Refresh: org hasn't approved".
 - **PR checks** (open pull requests whose conversation loads and whose checks query fails): "PR checks: server error", "PR checks: rate limit", "PR checks: access denied", "PR checks: not found", and "PR checks: org hasn't approved".
+- **Unreadable row**: "Conversation: cross-reference from a private repository" is a pull request that fails nothing. Its conversation answer sets one timeline node to `null` and adds a `FORBIDDEN` error scoped to that node, as GitHub does for a cross-reference the token cannot read. It loads with its two comments and no cross-reference row.
 - **Delete branch** (merged pull requests): "Delete branch: server error", "Delete branch: rate limit", "Delete branch: access denied", "Delete branch: branch protection", and "Delete branch: branch already deleted" fail the `deleteRef` mutation. "Delete branch: new commits after merge" and "Delete branch: became the default branch" change before the delete.
 
 | Case                | Response                                                                                                                                         |
@@ -329,14 +331,15 @@ The cases, by title:
 
 `POST /__mock/tick {"kind": "<kind>", "account": "<account>"}` changes one account's inbox so its next poll sees new activity. Leave `account` out to tick `mainuser` and `otheruser`, each with its own change. A `409` stops the run, so accounts earlier in the order keep their change. Every tick sets `unread: true`, gives the thread an `updated_at` later than every other thread, and changes the `ETag`. As on GitHub, `DELETE` marks a thread done and read and keeps it in `all=true` listings, `is_done=true` lists only done threads, and `is_done=false` is ignored. A thread marked done leaves the done listing when a tick updates it.
 
-| Kind                      | Effect                                                                                                                   |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `new`                     | Opens an issue in a watched repository (reason `subscribed`), with its post as the only entry                            |
-| `new-pr`                  | Opens a pull request in a watched repository (reason `subscribed`), with its description as the only entry               |
-| `mention`                 | Adds a comment mentioning the account's login to the oldest `mention` thread, or adds a thread                           |
-| `team-mention`            | Adds a comment mentioning a team (`@mock-org/frontend` and others) to the oldest `team_mention` thread, or adds a thread |
-| `comment-without-mention` | Adds a comment with no mention to a mention thread (`409` when none exists)                                              |
-| `approval`                | Adds a workflow run thread with reason `approval_requested`                                                              |
+| Kind                      | Effect                                                                                                                      |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `new`                     | Opens an issue in a watched repository (reason `subscribed`), with its post as the only entry                               |
+| `new-pr`                  | Opens a pull request in a watched repository (reason `subscribed`), with its description as the only entry                  |
+| `mention`                 | Adds a comment mentioning the account's login to the oldest `mention` thread, or adds a thread                              |
+| `team-mention`            | Adds a comment mentioning a team (`@mock-org/frontend` and others) to the oldest `team_mention` thread, or adds a thread    |
+| `comment-without-mention` | Adds a comment with no mention to a mention thread (`409` when none exists)                                                 |
+| `comment`                 | Adds a comment with no mention to the newest issue, pull request, or discussion, the top one after a `new` or `new-pr` tick |
+| `approval`                | Adds a workflow run thread with reason `approval_requested`                                                                 |
 
 `mention` mentions the ticked account's own login (such as `@mainuser`). The response is `{ "kind": "...", "threads": { "<account>": "<threadId>" } }`, with one entry per ticked account.
 
@@ -422,3 +425,17 @@ Run that from the repository root so `$PWD` expands to the absolute path. The to
 - Thread not found.
 
 Tools and result shapes: `docs/architecture.md`, "Agent access".
+
+## Measuring
+
+Measure request counts and local timings in mock mode, so a change can report numbers from before and after it.
+
+- **Inbox size.** `MOCK_THREADS=<n> pnpm dev:mock` generates `<n>` threads per account instead of 200 (see "Environment variables").
+- **Requests.** A debug build prints one line to stderr per GitHub request, from `read_response` in `src-tauri/src/github/mod.rs`: `gitthreads: request <method> <path> (<operation>) -> <status> remaining=<n> resource=<name>`. The operation appears for GraphQL only. The line never carries the token, other headers, or the body. Count requests by counting these lines.
+- **Ticks.** Each sync tick prints `gitthreads: poll <time>` (`run` in `src-tauri/src/sync/poller.rs`), so requests can be grouped per tick.
+- **StrictMode doubles one request.** `src/main.tsx` wraps the app in `StrictMode`, so a dev build mounts the conversation pane twice per open. The conversation requests share one fetch in Rust, but `PullRequestChecks` goes out twice. Halve that count, or measure in a `pnpm build:debug` app (see "Debug build against the mock server").
+- **A failing request.** The `ci-runs-error` scenario fails every CI runs lookup, and the error cases fail one thread's request (see "Scenarios" and "Error cases").
+- **Refetching an open thread.** Run `pnpm mock:tick new mainuser`, open the new top thread, then update it with `pnpm mock:tick comment mainuser`. The app sees the update within 60 seconds. `new` alone adds a different thread, so it never refetches the open one.
+- **The database.** Open the mock account's `accounts-mock/<id>/gitthreads.sqlite3` (see "Local data") with `sqlite3 -readonly`, so the measurement never writes to the app's data. Use `EXPLAIN QUERY PLAN` to check that a query uses an index.
+
+Timing code, such as `Instant::now()` around a lock or a query, stays a local patch. Revert it before staging.

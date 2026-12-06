@@ -16,7 +16,9 @@ use crate::auth::session::SessionContext;
 use crate::config::Config;
 use crate::dto::{LaunchState, Session, SyncStatus};
 use crate::github::GitHubClient;
-use crate::sync::poller::{SyncCommand, SyncHandle, SyncShared, TauriEvents, TokioSleeper};
+use crate::sync::poller::{
+    SyncCommand, SyncHandle, SyncShared, SyncStart, TauriEvents, TokioSleeper,
+};
 
 pub type ClosableDb = Mutex<Option<Connection>>;
 
@@ -67,6 +69,16 @@ impl AppState {
     /// Starts the poller and the action queue worker, stopping any running ones first, so two never
     /// run at once. A new worker sends what an earlier session of the account left queued.
     pub fn start_sync(&self, app: &AppHandle) {
+        self.start_sync_as(app, SyncStart::Launch);
+    }
+
+    /// Like `start_sync`, for a sync that follows a sign-in: the sign-in just asked GitHub for
+    /// the account and token expiry and stored them, so the first launch does not ask again.
+    pub fn start_sync_after_sign_in(&self, app: &AppHandle) {
+        self.start_sync_as(app, SyncStart::AfterSignIn);
+    }
+
+    fn start_sync_as(&self, app: &AppHandle, start: SyncStart) {
         self.stop_sync();
         let queue = ActionQueue::start(QueueShared {
             github: self.github.clone(),
@@ -92,7 +104,7 @@ impl AppState {
         if let Some(previous) = lock(&self.action_queue).replace(queue) {
             previous.stop();
         }
-        if let Some(previous) = lock(&self.sync).replace(SyncHandle::start(shared)) {
+        if let Some(previous) = lock(&self.sync).replace(SyncHandle::start(shared, start)) {
             previous.stop();
         }
     }

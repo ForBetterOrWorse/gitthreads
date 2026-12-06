@@ -143,16 +143,43 @@ pub fn clear_events(
 /// run oldest first. An item of a whole-thread category is unread when its thread is. Any other item
 /// is unread when one of its events is.
 pub fn for_ui(conn: &Connection) -> rusqlite::Result<HashMap<String, Vec<ThreadAttention>>> {
-    let mut stmt = conn.prepare(
+    grouped_for_ui(conn, None)
+}
+
+/// `for_ui` for the listed threads only.
+pub fn for_ui_ids(
+    conn: &Connection,
+    ids: &[String],
+) -> rusqlite::Result<HashMap<String, Vec<ThreadAttention>>> {
+    grouped_for_ui(conn, Some(ids))
+}
+
+/// Thread ids as the one JSON array parameter that `json_each` reads, so a bulk filter of any size
+/// needs one SQL parameter.
+pub(super) fn ids_json(ids: &[String]) -> String {
+    serde_json::to_string(ids).expect("a list of strings serializes")
+}
+
+fn grouped_for_ui(
+    conn: &Connection,
+    ids: Option<&[String]>,
+) -> rusqlite::Result<HashMap<String, Vec<ThreadAttention>>> {
+    let id_filter = if ids.is_some() {
+        " AND e.thread_id IN (SELECT value FROM json_each(?1))"
+    } else {
+        ""
+    };
+    let ids_json = ids.map(ids_json);
+    let mut stmt = conn.prepare(&format!(
         "SELECT e.thread_id, e.category, e.event_id, e.created_at, e.read,
                 t.local_unread OR t.unread_remote
          FROM attention_event e
          JOIN thread t ON t.id = e.thread_id
-         WHERE e.cleared = 0
-         ORDER BY e.thread_id, e.created_at, e.event_id",
-    )?;
+         WHERE e.cleared = 0{id_filter}
+         ORDER BY e.thread_id, e.created_at, e.event_id"
+    ))?;
     let rows = stmt
-        .query_map([], |row| {
+        .query_map(rusqlite::params_from_iter(ids_json.iter()), |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 parse_category(1, &row.get::<_, String>(1)?)?,

@@ -1,7 +1,7 @@
 import { type AccountName, accountNames, accountProfiles } from './accounts';
 import { generateInbox, type GenerateInboxOptions, type MockInbox } from './data/generate-inbox';
 
-export const scenarios = ['none', 'rate-limited', 'server-error', 'empty', 'slow', 'auth-revoked', 'action-failure', 'forbidden-repo'] as const;
+export const scenarios = ['none', 'rate-limited', 'server-error', 'empty', 'slow', 'auth-revoked', 'action-failure', 'forbidden-repo', 'ci-runs-error'] as const;
 
 export type Scenario = (typeof scenarios)[number];
 

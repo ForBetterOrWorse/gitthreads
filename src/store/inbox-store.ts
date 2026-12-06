@@ -1,6 +1,7 @@
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { create } from 'zustand';
 import { announce } from '../components/live-region/announce';
+import type { Inbox } from '../ipc/bindings/Inbox';
 import type { ActionOutcome } from '../ipc/bindings/ActionOutcome';
 import type { Thread } from '../ipc/bindings/Thread';
 import type { TriageKind } from '../ipc/bindings/TriageKind';
@@ -195,13 +196,26 @@ function insertInOrder(threads: Thread[], thread: Thread): Thread[] {
 
 function applyOutcome(threads: Thread[], outcome: ActionOutcome, source: OutcomeSource): Thread[] {
   const removed = new Set(outcome.removedThreadIds);
-  let next = threads.filter((thread) => !removed.has(thread.id));
-  for (const returned of outcome.threads) {
-    const shown = next.find((thread) => thread.id === returned.id);
-    if (shown) {
-      next = next.map((thread) => (thread === shown ? takeOwnFields(shown, returned, source) : thread));
-    } else if (source === 'restore') {
-      next = insertInOrder(next, returned);
+  const returnedById = new Map(outcome.threads.map((returned) => [returned.id, returned]));
+  const taken = new Set<string>();
+  let next: Thread[] = [];
+  for (const thread of threads) {
+    if (removed.has(thread.id)) {
+      continue;
+    }
+    const returned = returnedById.get(thread.id);
+    if (returned) {
+      taken.add(thread.id);
+      next.push(takeOwnFields(thread, returned, source));
+    } else {
+      next.push(thread);
+    }
+  }
+  if (source === 'restore') {
+    for (const returned of outcome.threads) {
+      if (!taken.has(returned.id)) {
+        next = insertInOrder(next, returned);
+      }
     }
   }
   return next;
@@ -320,6 +334,27 @@ function newItems(shown: Thread[], incoming: Thread[]): Map<string, string> {
   return found;
 }
 
+type HeldNewItems = { /** `<key>@<version>` by key, in Inbox order. */ versions: Map<string, string>; threadIds: Set<string> };
+
+const NO_HELD_NEW_ITEMS: HeldNewItems = { versions: new Map(), threadIds: new Set() };
+
+let heldCache: { threads: Thread[]; incoming: Thread[] | null; held: HeldNewItems } | null = null;
+
+/**
+ * The new items of the held snapshot and the ids of their threads. Computed once per `threads` and `incoming` pair: the pair is
+ * compared by identity, so any change to either, however it is written, recomputes it, and reads in between share the result.
+ */
+function heldNewItems(threads: Thread[], incoming: Thread[] | null): HeldNewItems {
+  if (incoming === null) {
+    return NO_HELD_NEW_ITEMS;
+  }
+  if (heldCache === null || heldCache.threads !== threads || heldCache.incoming !== incoming) {
+    const versions = newItems(threads, incoming);
+    heldCache = { threads, incoming, held: { versions, threadIds: new Set([...versions.keys()].map((key) => parseItemKey(key).threadId)) } };
+  }
+  return heldCache.held;
+}
+
 function newItemsMessage(count: number, singleKeyShortcuts: boolean): string {
   const subject = `${count} new ${count === 1 ? 'notification' : 'notifications'}`;
   return singleKeyShortcuts ? `${subject}. Press N to load them.` : `${subject}. Go to Account and inbox updates to load them.`;
@@ -352,9 +387,23 @@ type InboxState = {
    * the action owns from the returned rows, then announces. GitHub's later refusal arrives as `actions-failed`.
    */
   applyAction: (kind: TriageKind, keys: string[], options?: TriageOptions) => Promise<void>;
-  load: () => Promise<void>;
+  /** Loads the launch snapshot and returns it whole, so the caller can hand the rest (sync status, rate limit) to its store. */
+  load: () => Promise<Inbox>;
   subscribe: () => Promise<UnlistenFn>;
 };
+
+let latestSnapshotRequest = 0;
+
+/** Overlapping reloads (two syncs, or a sync and an import) can resolve out of order. `threads` is null for a snapshot that a newer request has already replaced. */
+async function fetchLatestInbox(): Promise<{ inbox: Inbox; threads: Thread[] | null }> {
+  const request = ++latestSnapshotRequest;
+  const inbox = await getInbox();
+  return { inbox, threads: request === latestSnapshotRequest ? inbox.threads : null };
+}
+
+async function fetchLatestThreads(): Promise<Thread[] | null> {
+  return (await fetchLatestInbox()).threads;
+}
 
 export const useInboxStore = create<InboxState>()((set, get) => ({
   threads: [],
@@ -363,13 +412,16 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
   announcedNew: new Set(),
   newItemKeys: () => {
     const { threads, incoming } = get();
-    return incoming === null ? [] : [...newItems(threads, incoming).keys()];
+    return [...heldNewItems(threads, incoming).versions.keys()];
   },
-  newItemCount: () => get().newItemKeys().length,
-  hasNewUpdates: (threadId) =>
-    get()
-      .newItemKeys()
-      .some((key) => parseItemKey(key).threadId === threadId),
+  newItemCount: () => {
+    const { threads, incoming } = get();
+    return heldNewItems(threads, incoming).versions.size;
+  },
+  hasNewUpdates: (threadId) => {
+    const { threads, incoming } = get();
+    return heldNewItems(threads, incoming).threadIds.has(threadId);
+  },
   showHeld: () => {
     set((state) => ({ threads: state.incoming ?? state.threads, incoming: null, announcedNew: new Set() }));
   },
@@ -446,8 +498,9 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
   },
   load: async () => {
     try {
-      const { threads } = await getInbox();
-      set({ threads, loaded: true, incoming: null, announcedNew: new Set() });
+      const { inbox, threads } = await fetchLatestInbox();
+      set(threads === null ? { loaded: true } : { threads, loaded: true, incoming: null, announcedNew: new Set() });
+      return inbox;
     } catch (error) {
       set({ loaded: true });
       throw error;
@@ -455,11 +508,14 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
   },
   subscribe: async () => {
     const stopChanged = await onInboxChanged(async ({ source }) => {
-      let incoming: Thread[];
+      let incoming: Thread[] | null;
       try {
-        ({ threads: incoming } = await getInbox());
+        incoming = await fetchLatestThreads();
       } catch {
         // The next `inbox-changed` refetches; showing or announcing rows the list cannot load would mislead.
+        return;
+      }
+      if (incoming === null) {
         return;
       }
       // Holding keeps rows still under a reader. Right after sign-in the user is not reading yet, and after Refresh they asked for the change.
@@ -468,7 +524,7 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
         return;
       }
       set({ incoming });
-      const found = [...newItems(get().threads, incoming).values()];
+      const found = [...heldNewItems(get().threads, incoming).versions.values()];
       if (found.some((version) => !get().announcedNew.has(version))) {
         set({ announcedNew: new Set(found) });
         announce(newItemsMessage(found.length, usePreferencesStore.getState().singleKeyShortcuts));

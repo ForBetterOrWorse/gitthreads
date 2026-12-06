@@ -81,6 +81,8 @@ These lists hold every non-Done pull request and issue the user opened, in any s
 
 The conversation pane mirrors GitHub's timeline: comments, reviews and their diffs, commits, and the state and metadata events GitHub shows, worded and grouped as GitHub does, including comments a maintainer hid (`docs/adr/2026-12-03-conversation-timeline-items.md`, `docs/adr/2026-12-03-every-timeline-type.md`). The types the app leaves out are in `docs/api-notes.md`.
 
+A row the user's token cannot read, such as a cross-reference from a repository the user has no access to, is hidden, as on GitHub, and the rest of the conversation loads. Known gap: the saved conversation keeps that row hidden until the thread next updates, even after the user gains access (`docs/adr/2026-12-07-hide-unreadable-rows.md`).
+
 ### Pull request checks
 
 A pull request conversation ends with the PR checks section: the current result of every check on the pull request's head commit (GitHub Actions jobs, third-party apps, and commit statuses), grouped the way GitHub's pull request page groups them. It answers "can this merge, and if not, what failed?" without leaving the app.
@@ -114,7 +116,7 @@ Known gaps:
 
 ## CI notifications
 
-A CI notification (GitHub's `CheckSuite` subject) shows the workflow run it was about in the conversation pane: the run's outcome, its jobs, and a way to open the run on GitHub. GitHub's notification carries no run id, so the app finds the run from the notification's title (workflow, outcome, branch, and the attempt number a re-run adds), the signed-in user as the run's triggering actor, and a narrow time window around the notification. It shows a run only when exactly one run fits. With none or several, the pane says the details aren't available, without a reason the reader can't act on, and links to the branch's runs on GitHub. The app never guesses, because a wrong run is worse than none, and a wide window would match an earlier failed run of the same workflow (`docs/adr/2026-12-04-ci-run-matching.md`, `docs/adr/2026-12-04-ci-title-forms.md`).
+A CI notification (GitHub's `CheckSuite` subject) shows the workflow run it was about in the conversation pane: the run's outcome, its jobs, and a way to open the run on GitHub. GitHub's notification carries no run id, so the app finds the run from the notification's title (workflow, outcome, branch, and the attempt number a re-run adds), the signed-in user as the run's triggering actor, and a narrow time window around the notification. It shows a run only when exactly one run fits. With none or several, the pane says the details aren't available, without a reason the reader can't act on, and links to the branch's runs on GitHub. The app never guesses, because a wrong run is worse than none, and a wide window would match an earlier failed run of the same workflow (`docs/adr/2026-12-04-ci-run-matching.md`, `docs/adr/2026-12-04-ci-title-forms.md`, `docs/adr/2026-12-07-stored-ci-run-match.md`).
 
 Known gaps:
 
@@ -174,6 +176,7 @@ The hold has rules that keep the screen honest:
 - Mark as read and Mark as done on a whole thread with held updates are blocked, because GitHub would apply them to activity the user hasn't seen. Actions on an event category item, and actions that don't mark anything seen, stay allowed.
 - Opening a thread with held updates doesn't mark it read until the user loads them.
 - Updates skip the hold when the user can't be disturbed by them: a sync while the window is unfocused, a Refresh click, an import, and the first sync after sign-in.
+- While the window is hidden (minimized, closed to the tray, or fully covered where the system says so), the open thread does not fetch its conversation again for each update. It fetches once, for the newest update, when the window shows again. A visible window that has lost focus, such as one on a second monitor, still refreshes at once, because the user may be reading it. Opening another thread always fetches (`docs/adr/2026-12-06-refetch-while-hidden.md`).
 
 The dock badge and desktop alerts are never held.
 
@@ -181,7 +184,7 @@ The dock badge and desktop alerts are never held.
 
 The app polls GitHub about once a minute, reading the done listing before the notifications, and once an hour walks every page of both to learn what was finished on github.com. After each poll it checks the threads that changed, newest first, within a share of GitHub's request budget. A thread updated since the user last read it gets a full timeline read. Any other gets a cheap state check, because GitHub updates a thread for every event that notifies the user (`docs/adr/2026-11-24-batched-activity-check.md`). Until its check runs, a thread has no event items and counts as Open.
 
-Refresh starts a check now and shows held changes. The first sync of a new account shows a loading banner if it takes more than a moment.
+Refresh starts a check now and shows held changes. Focusing the window or reconnecting checks early only when the last check failed because the app was offline. A sync that fails for another reason waits longer after each failure, up to 5 minutes (`docs/adr/2026-12-07-sync-timing-and-retries.md`). The first sync of a new account shows a loading banner if it takes more than a moment.
 
 ## Desktop alerts
 

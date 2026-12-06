@@ -185,6 +185,7 @@ Probed on a public repository. Each query cost `1` point (`rateLimit { cost }`).
   - `MergedEvent { mergeCommit: commit { abbreviatedOid messageHeadline url } mergeRefName }`. The query aliases `commit` so it stays apart from a pull request commit's `commit`. `commit` is nullable.
   - `isMinimized minimizedReason` on `IssueComment`, `PullRequestReview`, `PullRequestReviewComment`, `DiscussionComment` (comments and replies), and `CommitComment`. `isMinimized` is non-null. `minimizedReason` is a nullable string that the schema documents as `abuse`, `off-topic`, `outdated`, `resolved`, `duplicate`, `spam`, or `low-quality` (checked 2026-12-03). The app keeps the reason as GitHub's string, so a value GitHub adds later still shows. The activity queries do not request them. On a public discussion page signed out, GitHub's collapsed line read "This comment was marked as low quality." (checked 2026-12-03).
   - GitHub's merged row on a public pull request reads "merged commit 4c58fc2 into react:main" (checked 2026-12-03). GitHub puts the base repository's owner before the branch name, and the app shows the branch name alone.
+- **Partial errors.** Per the GraphQL spec, a field the token cannot read comes back as `null` with an error whose `path` names it, next to the rest of the data. A non-null field passes the `null` up to its nearest nullable parent. `CrossReferencedEvent.source` is non-null, so an unreadable source nulls the whole node in `timelineItems.nodes`, while the error's `path` still ends at `"source"`: `{"type": "FORBIDDEN", "path": ["repository", "pullRequest", "timelineItems", "nodes", 4, "source"], "message": "..."}`. The app keeps such data only for `FORBIDDEN` or `NOT_FOUND` errors scoped below the subject node, and fails on any other error (`docs/architecture.md`, "Conversations"; `docs/adr/2026-12-07-hide-unreadable-rows.md`). This shape is not yet observed live. Record the real response, with its date, when a maintainer sees one.
 - This sample showed no image hosts in `bodyHTML`. The CSP `img-src` list stays as designed. Record the hosts if live bodies show others.
 
 ### Timeline types: shown and excluded
@@ -336,6 +337,10 @@ These details are in the schema, and the app leaves them out:
 
 - Whether a review thread is resolved. A pull request conversation reads no `reviewThreads`, so an inline comment never shows a resolved mark. Reading `PullRequest.reviewThreads(first: 100) { nodes { isResolved comments(first: 1) { nodes { id } } } }` raises each pull request conversation page from 2 to 3 points. GitHub's formula adds the requests each connection needs, divides by 100, and rounds (checked 2026-12-03, [rate limits and query limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api)). The selection would also repeat on every timeline page, and a pull request with more than 100 threads would need its own paging.
 
+### Pull request head (`PullRequestHead`)
+
+Delete branch reads the pull request's merge state and head branch with `PullRequestHead`: `url`, `merged`, `headRefOid`, `headRef { id name target { oid } }`, and `headRepository { defaultBranchRef { name } }`. It selects no timeline, so it has no connection to page and stays far from the 10-second limit that `PullRequestConversation` can reach. It costs 1 point.
+
 ### Pull request checks (`PullRequestChecks`)
 
 Probed on two repositories with GitHub Actions and a third-party app (observed 2026-12-05). The query reads `statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on CheckRun {...} ... on StatusContext {...} } } }` of a pull request.
@@ -359,7 +364,7 @@ Probed on two repositories with GitHub Actions and a third-party app (observed 2
 
 The conversation parsers run against the mock server and `wiremock` fixtures shaped like it. No live call was made for them. Values below are fake.
 
-- `DiscussionConversation` (`repository.discussion`): `title`, `number`, `url`, `bodyHTML`, `createdAt`, `closed`, `author { login avatarUrl }`, and `comments(first: 100, after) { pageInfo nodes }`. Each comment has `id`, `bodyHTML`, `createdAt`, `author`, and `replies(first: 50) { totalCount nodes }`; replies have the same fields without `replies`. The mock omits `totalCount`, so `truncated` is never true in mock mode.
+- `DiscussionConversation` (`repository.discussion`): `title`, `number`, `url`, `bodyHTML`, `createdAt`, `closed`, `author { login avatarUrl }`, and `comments(first: 30, after) { pageInfo nodes }`. Each comment has `id`, `bodyHTML`, `createdAt`, `author`, and `replies(first: 50) { totalCount nodes }`; replies have the same fields without `replies`. The mock omits `totalCount`, so `truncated` is never true in mock mode.
 - `CommitConversation` (`repository.object(oid)` with `... on Commit`): `messageHeadline`, `messageBodyHTML`, `url`, `committedDate`, `author { user { login avatarUrl } }` (`user` is null when the author has no GitHub account), `comments(first: 100) { nodes { id bodyHTML createdAt author { login avatarUrl } } }`. The mock sends comments with `author { login }` only and no `id`. The app handles the gaps this way:
   - A missing avatar falls back to `https://github.com/{login}.png`.
   - A missing id falls back to `commit-{index}`.
@@ -470,9 +475,13 @@ An unchanged REST section reads "No change. Version `<version>`, newest supporte
 
 ## Rate-limit cost summary
 
-| Call                                                   | Cost                                                                                                                                                     |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /user`                                            | 1 request                                                                                                                                                |
-| `GET /notifications` page                              | 1 request; `0` for a `304` from `If-None-Match` (a repeat with `If-Modified-Since` still costs 1). The `is_done=true` listing's `304` cost is unmeasured |
-| Release `GET`                                          | 1 request                                                                                                                                                |
-| Each GraphQL query above, `PullRequestChecks` included | 1 point                                                                                                                                                  |
+| Call                                                                          | Cost                                                                                                                                                     |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /user`                                                                   | 1 request                                                                                                                                                |
+| `GET /notifications` page                                                     | 1 request; `0` for a `304` from `If-None-Match` (a repeat with `If-Modified-Since` still costs 1). The `is_done=true` listing's `304` cost is unmeasured |
+| `GET /user/teams?per_page=100` page                                           | 1 request, at each launch and after a server error until a fetch succeeds                                                                                |
+| `GET /repos/{owner}/{repo}/actions/runs?branch=&status=completed&per_page=30` | 1 request per CI thread link lookup, and per open of a CI thread not yet linked                                                                          |
+| `GET /repos/{owner}/{repo}/actions/runs/{id}/attempts/{n}/jobs?per_page=100`  | 1 request per open of a CI thread with one matching run                                                                                                  |
+| `GET /repos/{owner}/{repo}/pulls?head=<fork owner>:<branch>&state=open`       | 1 request per CI link lookup whose run came from a fork                                                                                                  |
+| Release `GET`                                                                 | 1 request                                                                                                                                                |
+| Each GraphQL query above, `PullRequestChecks` and `PullRequestHead` included  | 1 point                                                                                                                                                  |

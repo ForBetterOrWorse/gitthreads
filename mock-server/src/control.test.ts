@@ -157,6 +157,21 @@ describe('POST /__mock/tick', () => {
     expect(findThread(instance, threadId).latestCommentBody).toBe(body);
   });
 
+  it('should add a comment to the thread a new tick opened with comment', async () => {
+    const instance = await start();
+    const opened = await threadIdOf(await post(instance.url, '/__mock/tick', { kind: 'new', account: 'mainuser' }));
+
+    const response = await post(instance.url, '/__mock/tick', { kind: 'comment', account: 'mainuser' });
+    const threadId = await threadIdOf(response);
+
+    const after = await listAll(instance.url);
+
+    expect(threadId).toBe(opened);
+    expect(after[0].id).toBe(opened);
+    expect(after[0].unread).toBe(true);
+    expect(await latestCommentBody(instance, threadId)).toBeTruthy();
+  });
+
   it('should give each new thread a unique id', async () => {
     const { url } = await start();
 

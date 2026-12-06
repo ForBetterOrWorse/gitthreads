@@ -56,6 +56,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const hasNewUpdates = useInboxStore((state) => threadId !== null && state.hasNewUpdates(threadId));
   const loadedItems = conversation === null || conversation.kind === 'none' ? null : conversation.items;
   const expansion = useAttentionExpansion(item?.key ?? null, eventCategory === null ? null : loadedItems, eventCategory === null ? null : (attention?.events ?? null));
+  const collapse = useMemo(() => (attention !== null && eventCategory !== null ? { events: attention.events, expanded: expansion.expanded, onExpand: expansion.expand } : undefined), [attention, eventCategory, expansion.expanded, expansion.expand]);
   // An event item shows the whole thread once every hidden run is expanded, or when its events leave nothing hidden.
   const showsWholeThread = eventCategory === null || expansion.view === 'expanded' || expansion.view === 'nothing-hidden';
   const markedFor = useRef<{ key: string; wholeThread: boolean } | null>(null);
@@ -184,8 +185,8 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   } else if (conversation) {
     const newSince = dividerSince?.threadId === threadId ? dividerSince.since : null;
     body =
-      attention !== null && eventCategory !== null ? (
-        <ConversationTimeline key={item?.key} conversation={conversation} collapse={{ events: attention.events, expanded: expansion.expanded, onExpand: expansion.expand }} />
+      collapse !== undefined ? (
+        <ConversationTimeline key={item?.key} conversation={conversation} collapse={collapse} />
       ) : (
         <>
           {/* The break separates the timeline from PR checks, which show nothing while they report an error about the whole pull request. */}

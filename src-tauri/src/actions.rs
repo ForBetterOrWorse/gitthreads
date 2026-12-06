@@ -162,11 +162,7 @@ pub fn in_account<T>(
 /// The rows of `ids` as they list now, with the queue applied. An id that no longer lists (queued
 /// as done, or removed by a sync) is named in `removed_thread_ids`.
 pub fn outcome(conn: &Connection, ids: &[String]) -> rusqlite::Result<ActionOutcome> {
-    let wanted: HashSet<&String> = ids.iter().collect();
-    let threads: Vec<Thread> = threads::list_for_ui(conn)?
-        .into_iter()
-        .filter(|thread| wanted.contains(&thread.id))
-        .collect();
+    let threads = threads::list_for_ui_ids(conn, ids)?;
     let listed: HashSet<&String> = threads.iter().map(|thread| &thread.id).collect();
     let removed_thread_ids = ids
         .iter()

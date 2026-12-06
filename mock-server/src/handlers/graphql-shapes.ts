@@ -502,6 +502,10 @@ export function issueShape(issue: MockIssueConversation, after: string | null | 
   };
 }
 
+function headRefShape({ headRef }: MockPullRequestConversation) {
+  return headRef === null ? null : { id: headRef.id, name: headRef.name, target: { oid: headRef.target.oid } };
+}
+
 export function pullRequestShape(pullRequest: MockPullRequestConversation, after: string | null | undefined) {
   return {
     id: nodeId(pullRequest),
@@ -516,12 +520,23 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
     author: author(pullRequest.author),
     headRefName: pullRequest.headRefName,
     headRefOid: pullRequest.headRefOid,
-    headRef: pullRequest.headRef === null ? null : { id: pullRequest.headRef.id, name: pullRequest.headRef.name, target: { oid: pullRequest.headRef.target.oid } },
+    headRef: headRefShape(pullRequest),
     headRepository: {
       nameWithOwner: pullRequest.headRepository.nameWithOwner,
       defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name },
     },
     timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true), after, (item) => timelineNode(item, { id: nodeId(pullRequest), typename: 'PullRequest' }), PARENT_PAGE_SIZE),
+  };
+}
+
+/** What `PullRequestHead` reads from a pull request: its merge state and head branch, without the timeline. */
+export function pullRequestHeadShape(pullRequest: MockPullRequestConversation) {
+  return {
+    url: pullRequest.htmlUrl,
+    merged: pullRequest.merged,
+    headRefOid: pullRequest.headRefOid,
+    headRef: headRefShape(pullRequest),
+    headRepository: { defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name } },
   };
 }
 

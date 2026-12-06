@@ -8,7 +8,7 @@ import { expireAccessTokens } from './handlers/oauth';
 import { type AccountName, accountNames, defaultTickAccounts, isAccountName } from './accounts';
 import { type AccountData, accountDeviceOutcomes, deviceOutcomes, isDeviceOutcome, isScenario, type MockState, nextUpdateTime } from './mock-state';
 
-export const tickKinds = ['new', 'new-pr', 'mention', 'team-mention', 'comment-without-mention', 'approval'] as const;
+export const tickKinds = ['new', 'new-pr', 'mention', 'team-mention', 'comment-without-mention', 'comment', 'approval'] as const;
 
 export type TickKind = (typeof tickKinds)[number];
 
@@ -220,6 +220,20 @@ function commentWithoutMentionTick(data: AccountData, updatedAt: string): MockTh
   return target;
 }
 
+/** The newest issue, pull request, or discussion outside the error-cases repository: the top one in the app's list after a `new` or `new-pr` tick. */
+function commentOnNewestTick(data: AccountData, updatedAt: string): MockThread {
+  const target = data.inbox.threads
+    .filter((thread): thread is CommentThread => isCommentThread(thread) && thread.notification.repository.full_name !== ERROR_CASES_REPO)
+    .sort(oldestFirst)
+    .at(-1);
+  if (!target) {
+    throw new TickError('The inbox has no issue, pull request, or discussion to update', 409);
+  }
+  appendComment(data, target, PLAIN_COMMENT, updatedAt);
+  toFront(data, target);
+  return target;
+}
+
 export function applyTick(state: MockState, account: AccountName, kind: TickKind): { threadId: string } {
   const data = state.accounts[account];
   const updatedAt = nextUpdateTime(data);
@@ -239,6 +253,9 @@ export function applyTick(state: MockState, account: AccountName, kind: TickKind
       break;
     case 'comment-without-mention':
       thread = commentWithoutMentionTick(data, updatedAt);
+      break;
+    case 'comment':
+      thread = commentOnNewestTick(data, updatedAt);
       break;
     case 'approval':
       thread = addApprovalThread(data, updatedAt);

@@ -15,7 +15,6 @@ use crate::dto::{
 };
 use crate::error::AppError;
 use crate::github::GitHubClient;
-use crate::github::teams::fetch_team_handles;
 use crate::state::{ClosableDb, lock_db};
 use crate::storage::{AccountPaths, active_account, ensure_account_dir, pending_erases};
 
@@ -32,12 +31,6 @@ pub struct SessionContext<'a> {
     pub credentials: &'a dyn CredentialStore,
     pub db: &'a ClosableDb,
     pub data_dir: &'a Path,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SignInOutcome {
-    pub session: Session,
-    pub teams_stored: bool,
 }
 
 fn accounts_root(config: &Config, data_dir: &Path) -> PathBuf {
@@ -116,12 +109,6 @@ impl SessionContext<'_> {
         let conn = open_database(&paths.database())?;
         assert_database_belongs_to(&conn, account_id);
         Ok(conn)
-    }
-
-    fn save_teams(&self, teams: &[String]) -> bool {
-        let db = lock_db(self.db);
-        db.as_ref()
-            .is_some_and(|conn| account::set_teams(conn, teams).is_ok())
     }
 }
 
@@ -332,8 +319,8 @@ pub fn held_account(session: &Session) -> Option<&Account> {
     }
 }
 
-/// Saves the credential and the account in the account's own folder, then stores teams. A failed
-/// team fetch keeps the stored teams and still signs in; the poller refreshes teams later.
+/// Saves the credential and the account, with the token's expiry, in the account's own folder.
+/// Teams are not fetched: the sync launch that follows a sign-in fetches and compares them.
 /// `signed_in` is the account the session holds now (`signedIn` or `tokenInvalid`). A credential
 /// for another account is refused before anything is written. When the account's folder is still
 /// marked `erase-pending`, the erase is finished first with `finish_erase`, using `remove_store`
@@ -344,7 +331,7 @@ pub async fn complete_sign_in<F, Fut, E>(
     prepared: PreparedSignIn,
     signed_in: Option<&Account>,
     remove_store: F,
-) -> Result<SignInOutcome, SignInError>
+) -> Result<Session, SignInError>
 where
     F: FnOnce(i64) -> Fut,
     Fut: Future<Output = Result<(), E>>,
@@ -369,17 +356,9 @@ where
                 }
             })?;
     }
-    let token = credential.access_token();
     ctx.save_account(&credential, &info)
         .map_err(storage_failure)?;
-    let teams_stored = match fetch_team_handles(ctx.github, token).await {
-        Ok(teams) => ctx.save_teams(&teams),
-        Err(_) => false,
-    };
-    Ok(SignInOutcome {
-        session: signed_in_session(info, &credential, ctx.config.mock_mode),
-        teams_stored,
-    })
+    Ok(signed_in_session(info, &credential, ctx.config.mock_mode))
 }
 
 /// A failed sign-out or erase. `signed_out` says whether the credential was already deleted: when
@@ -704,7 +683,7 @@ mod tests {
         }
     }
 
-    async fn sign_in(ctx: &SessionContext<'_>, token: &str) -> Result<SignInOutcome, SignInError> {
+    async fn sign_in(ctx: &SessionContext<'_>, token: &str) -> Result<Session, SignInError> {
         sign_in_with(ctx, Credential::pat(token.trim())).await
     }
 
@@ -712,7 +691,7 @@ mod tests {
     async fn sign_in_with(
         ctx: &SessionContext<'_>,
         credential: Credential,
-    ) -> Result<SignInOutcome, SignInError> {
+    ) -> Result<Session, SignInError> {
         let prepared = prepare_sign_in(ctx, credential).await?;
         complete_sign_in(ctx, prepared, None, |_| store_removed()).await
     }
@@ -757,25 +736,10 @@ mod tests {
             .await;
     }
 
-    async fn mount_teams(server: &MockServer, response: ResponseTemplate) {
-        Mock::given(method("GET"))
-            .and(path("/user/teams"))
-            .respond_with(response)
-            .mount(server)
-            .await;
-    }
-
     async fn two_account_server() -> MockServer {
         let server = MockServer::start().await;
         mount_user(&server, "ghp_mock", 42, "mockuser").await;
         mount_user(&server, "ghp_other", 99, "otheruser").await;
-        mount_teams(
-            &server,
-            ResponseTemplate::new(200).set_body_json(json!([
-                {"slug": "web", "organization": {"login": "mock-org"}}
-            ])),
-        )
-        .await;
         server
     }
 
@@ -790,12 +754,12 @@ mod tests {
          BEGIN SELECT RAISE(ABORT, 'save failed'); END;";
 
     #[tokio::test]
-    async fn should_sign_in_and_store_the_account_credential_and_teams() {
+    async fn should_sign_in_and_store_the_account_credential_and_token_expiry() {
         let server = two_account_server().await;
         let fixture = Fixture::new(&server);
-        let outcome = sign_in(&fixture.ctx(), " ghp_mock ").await.unwrap();
+        let session = sign_in(&fixture.ctx(), " ghp_mock ").await.unwrap();
         assert_eq!(
-            outcome.session,
+            session,
             Session {
                 status: SessionStatus::SignedIn,
                 account: Some(Account {
@@ -808,7 +772,6 @@ mod tests {
                 mock_mode: true,
             }
         );
-        assert!(outcome.teams_stored);
         assert_eq!(
             fixture
                 .credentials
@@ -824,11 +787,6 @@ mod tests {
         assert_eq!(id, 42);
         let expiry: String = fixture.query("SELECT token_expires_at FROM account WHERE id = 42");
         assert_eq!(expiry, "2026-11-23T07:00:00Z");
-        let db = lock_db(&fixture.db);
-        assert_eq!(
-            account::teams(db.as_ref().unwrap()).unwrap(),
-            vec!["mock-org/web"]
-        );
     }
 
     #[tokio::test]
@@ -842,10 +800,9 @@ mod tests {
             refresh_token: Some("ghr_mock".into()),
             refresh_expires_at: Some("2027-05-20T12:00:00Z".to_owned()),
         };
-        let outcome = sign_in_with(&fixture.ctx(), credential).await.unwrap();
-        assert_eq!(outcome.session.auth_method, Some(AuthMethod::OAuth));
-        assert_eq!(outcome.session.token_expires_at, None);
-        assert!(outcome.teams_stored);
+        let session = sign_in_with(&fixture.ctx(), credential).await.unwrap();
+        assert_eq!(session.auth_method, Some(AuthMethod::OAuth));
+        assert_eq!(session.token_expires_at, None);
         let stored = fixture.credentials.get(42).unwrap().unwrap();
         assert_eq!(stored.exposed_access_token(), "gho_mock");
         assert_eq!(stored.exposed_refresh_token(), Some("ghr_mock"));
@@ -930,7 +887,7 @@ mod tests {
         fixture: &Fixture,
         held: &Session,
         token: &str,
-    ) -> Result<SignInOutcome, SignInError> {
+    ) -> Result<Session, SignInError> {
         let prepared = prepare_sign_in(&fixture.ctx(), Credential::pat(token))
             .await
             .unwrap();
@@ -943,7 +900,7 @@ mod tests {
     async fn assert_other_account_refused_and_nothing_written(held_status: SessionStatus) {
         let server = two_account_server().await;
         let fixture = Fixture::new(&server);
-        let signed_in = sign_in(&fixture.ctx(), "ghp_mock").await.unwrap().session;
+        let signed_in = sign_in(&fixture.ctx(), "ghp_mock").await.unwrap();
         fixture.insert_thread("t1");
         let held = Session {
             status: held_status,
@@ -991,16 +948,16 @@ mod tests {
         let server = two_account_server().await;
         mount_user(&server, "ghp_mock_replacement", 42, "mockuser").await;
         let fixture = Fixture::new(&server);
-        let signed_in = sign_in(&fixture.ctx(), "ghp_mock").await.unwrap().session;
+        let signed_in = sign_in(&fixture.ctx(), "ghp_mock").await.unwrap();
         fixture.insert_thread("t1");
         let held = Session {
             status: SessionStatus::TokenInvalid,
             ..signed_in
         };
-        let outcome = attempt_with_held(&fixture, &held, "ghp_mock_replacement")
+        let session = attempt_with_held(&fixture, &held, "ghp_mock_replacement")
             .await
             .unwrap();
-        assert_eq!(outcome.session.status, SessionStatus::SignedIn);
+        assert_eq!(session.status, SessionStatus::SignedIn);
         let stored = fixture.credentials.get(42).unwrap().unwrap();
         assert_eq!(stored.exposed_access_token(), "ghp_mock_replacement");
         let threads: i64 = fixture.query("SELECT COUNT(*) FROM thread");
@@ -1562,7 +1519,7 @@ mod tests {
     async fn sign_in_to_marked_folder(
         fixture: &Fixture,
         remove_store: Result<(), String>,
-    ) -> Result<SignInOutcome, SignInError> {
+    ) -> Result<Session, SignInError> {
         sign_in(&fixture.ctx(), "ghp_mock").await.unwrap();
         fixture.insert_thread("t1");
         erase_account_data(&fixture.ctx(), 42).unwrap();
@@ -1648,15 +1605,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_sign_in_without_teams_when_the_team_fetch_fails() {
+    async fn should_sign_in_with_one_user_request_and_no_team_request() {
         let server = MockServer::start().await;
         mount_user(&server, "ghp_mock", 42, "mockuser").await;
-        mount_teams(&server, ResponseTemplate::new(500)).await;
         let fixture = Fixture::new(&server);
         account::set_teams(&fixture.open_account(42), &["old-org/kept".to_owned()]).unwrap();
-        let outcome = sign_in(&fixture.ctx(), "ghp_mock").await.unwrap();
-        assert!(!outcome.teams_stored);
-        assert_eq!(outcome.session.status, SessionStatus::SignedIn);
+        let session = sign_in(&fixture.ctx(), "ghp_mock").await.unwrap();
+        assert_eq!(session.status, SessionStatus::SignedIn);
+        let paths: Vec<String> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| request.url.path().to_owned())
+            .collect();
+        assert_eq!(paths, vec!["/user"]);
         let db = lock_db(&fixture.db);
         assert_eq!(
             account::teams(db.as_ref().unwrap()).unwrap(),

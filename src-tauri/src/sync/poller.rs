@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 
-use super::activity_check::{CHECK_VERSION, CheckError, run_checks};
+use super::activity_check::{CHECK_VERSION, CheckError, CheckFailures, next_batch, run_checks};
 use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish_reconcile};
 use super::ci_links::run_links;
 use crate::actions::RecentlyDone;
@@ -48,6 +48,14 @@ const USER_PATH: &str = "/user";
 const POLL_INTERVAL_HEADER: &str = "x-poll-interval";
 const MIN_POLL_INTERVAL_SECS: u64 = 60;
 const OFFLINE_RETRY: Duration = Duration::from_secs(30);
+/// The waits after consecutive failures that are neither offline, rate limited, nor a refused
+/// token. The last step repeats until a tick succeeds, and no step is shorter than the poll wait.
+const OTHER_FAILURE_WAITS: [Duration; 4] = [
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(240),
+    Duration::from_secs(300),
+];
 const MAX_PAGES: usize = 200;
 const WALK_INTERVAL_SECS: i64 = 3600;
 const COMMAND_BUFFER: usize = 8;
@@ -129,6 +137,7 @@ pub struct SyncShared {
     pub action_wake: Arc<Notify>,
 }
 
+/// What the app asks of the loop. Commands queued together act as one request (see `run`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncCommand {
     RefreshNow,
@@ -142,11 +151,22 @@ pub struct SyncHandle {
     task: JoinHandle<()>,
 }
 
+/// What started a sync session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncStart {
+    /// App start, a restart after a backup import, or any start that did not just ask GitHub for
+    /// the account.
+    Launch,
+    /// A sign-in just fetched `/user` and stored its result, so the session's first launch skips
+    /// that request.
+    AfterSignIn,
+}
+
 impl SyncHandle {
-    pub fn start(shared: SyncShared) -> Self {
+    pub fn start(shared: SyncShared, start: SyncStart) -> Self {
         let (commands, receiver) = mpsc::channel(COMMAND_BUFFER);
         let stopped = Arc::new(AtomicBool::new(false));
-        let task = tauri::async_runtime::spawn(run(shared, receiver, Arc::clone(&stopped)));
+        let task = tauri::async_runtime::spawn(run(shared, receiver, Arc::clone(&stopped), start));
         Self {
             commands,
             stopped,
@@ -154,7 +174,8 @@ impl SyncHandle {
         }
     }
 
-    /// A full or closed channel drops the command: a queued command already covers it, or the loop ended.
+    /// A full or closed channel drops the command: the queued commands already ask for a unit of
+    /// work, or the loop ended. Queued commands merge into one request, so the drop changes nothing.
     pub fn send(&self, command: SyncCommand) {
         let _ = self.commands.try_send(command);
     }
@@ -198,12 +219,13 @@ fn walk_due(walk_started_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool 
 }
 
 /// The next unit: `work` (a poll after success, the failed unit on a retry), turned into a walk
-/// when one is due. Launch retries as itself, and a failed walk waits for the next due time.
+/// when one is due. Launch retries as itself until its walk has started. After that, a failed
+/// launch and a failed reconcile both wait for the next due time and poll until then.
 fn scheduled_work(work: Work, walk_started_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Work {
     match work {
-        Work::Launch => Work::Launch,
+        Work::Launch if walk_started_at.is_none() => Work::Launch,
         _ if walk_due(walk_started_at, now) => Work::Reconcile,
-        Work::Reconcile => Work::Poll,
+        Work::Launch | Work::Reconcile => Work::Poll,
         other => other,
     }
 }
@@ -266,13 +288,14 @@ enum Next {
 #[derive(Debug, Default)]
 struct Changes {
     new_ids: Vec<String>,
+    seen_new_ids: HashSet<String>,
     changed: bool,
 }
 
 impl Changes {
     fn record(&mut self, outcome: &PageOutcome) {
         for id in &outcome.new_ids {
-            if !self.new_ids.contains(id) {
+            if self.seen_new_ids.insert(id.clone()) {
                 self.new_ids.push(id.clone());
             }
         }
@@ -331,13 +354,17 @@ fn parse_page(response: &RestResponse) -> Result<Vec<Notification>, Failure> {
     Ok(response.json()?)
 }
 
-/// What a tick compares against: taken before its work starts and kept until a tick succeeds, so
-/// changes made by a failed tick still count when the next one settles.
+/// What a tick compares against: taken just before the tick's first write that can raise an alert
+/// and kept until a tick succeeds, so changes made by a failed tick still count when the next one
+/// settles. A tick that writes nothing never takes one.
 struct TickBaseline {
     threads: Vec<AlertRow>,
     events: Vec<AttentionEventKey>,
     last_success_at: Option<String>,
     first_sync_done: bool,
+    /// Set when a tick flushed changes since the baseline was taken, including a tick that failed.
+    /// Without it the next success has nothing to announce and drops the baseline unread.
+    changed: bool,
 }
 
 struct Syncer {
@@ -354,6 +381,19 @@ struct Syncer {
     refresh_requested: bool,
     /// When the unit of work in progress, or the last one, began.
     tick_started: Instant,
+    /// `last_success_at` as the unit began, before its poll stores a newer one. A baseline taken
+    /// mid-tick compares events against this time.
+    last_success_before_tick: Option<String>,
+    /// Consecutive ticks that failed for another reason; picks the next wait.
+    other_failures: usize,
+    check_failures: CheckFailures,
+    /// Set when a sign-in started this session; the first launch attempt takes it. A retry after
+    /// a failed first attempt asks `/user` again, so a token revoked or re-dated in the meantime
+    /// is still noticed.
+    user_checked_by_sign_in: bool,
+    /// True while the last team fetch failed for another reason, so the stored teams may be stale
+    /// or empty. Each later tick fetches them again until a fetch succeeds.
+    teams_unconfirmed: bool,
 }
 
 impl Syncer {
@@ -368,7 +408,7 @@ impl Syncer {
         .unwrap_or_default();
         Self {
             status: SyncStatus::idle(stored.last_success_at.clone()),
-            last_success_at: stored.last_success_at,
+            last_success_at: stored.last_success_at.clone(),
             walk_started_at: None,
             poll_interval_secs: stored.poll_interval_secs,
             shared,
@@ -378,6 +418,11 @@ impl Syncer {
             baseline: None,
             refresh_requested: false,
             tick_started: Instant::now(),
+            last_success_before_tick: stored.last_success_at.clone(),
+            other_failures: 0,
+            check_failures: CheckFailures::default(),
+            user_checked_by_sign_in: false,
+            teams_unconfirmed: false,
         }
     }
 
@@ -432,6 +477,7 @@ impl Syncer {
         page: &[Notification],
         high_water: Option<&str>,
     ) -> Result<PageOutcome, Failure> {
+        self.capture_baseline()?;
         let recently_done = Arc::clone(&self.shared.recently_done);
         let outcome = self.with_db(|conn| {
             ctx.read_pending_done(conn, &recently_done)?;
@@ -446,6 +492,9 @@ impl Syncer {
 
     /// Hides the threads a done page names, in one transaction like `apply`.
     fn apply_done(&mut self, page: &[Notification]) -> Result<(), Failure> {
+        if !page.is_empty() {
+            self.capture_baseline()?;
+        }
         let hidden = self.with_db(|conn| {
             let tx = conn.transaction()?;
             let hidden = apply_done_page(&tx, page)?;
@@ -478,11 +527,16 @@ impl Syncer {
             .await?)
     }
 
+    /// Takes the baseline unless one is held. Every write that can change what `announce_attention`
+    /// compares calls this first: listing pages and done pages (`apply`, `apply_done`, and the
+    /// reconcile that follows its own `apply`) and the activity checks (`check_activity`). Other
+    /// writes of a tick (poll state, token expiry, team handles, requeued checks, CI links) leave
+    /// every column an alert reads as it is.
     fn capture_baseline(&mut self) -> Result<(), Failure> {
         if self.baseline.is_some() {
             return Ok(());
         }
-        let last_success_at = self.last_success_at.clone();
+        let last_success_at = self.last_success_before_tick.clone();
         self.baseline = self.with_db(|conn| {
             let Some(row) = account::get(conn)? else {
                 return Ok(None);
@@ -494,17 +548,22 @@ impl Syncer {
                 events,
                 last_success_at,
                 first_sync_done: row.first_sync_done,
+                changed: false,
             }))
         })?;
         Ok(())
     }
 
-    /// Alerts for items that became Need attention during this tick. The first sync after sign-in
-    /// raises none and marks itself done.
+    /// Alerts for items that became Need attention since the baseline. A baseline whose ticks
+    /// flushed no change is dropped without reading, since nothing could have changed an alert. The
+    /// first sync after sign-in raises none and marks itself done, changes or not.
     fn announce_attention(&mut self) {
         let Some(baseline) = self.baseline.take() else {
             return;
         };
+        if baseline.first_sync_done && !baseline.changed {
+            return;
+        }
         let alerts = self.with_db(|conn| {
             let Some(row) = account::get(conn)? else {
                 return Ok(None);
@@ -550,7 +609,8 @@ impl Syncer {
     /// more with the new token; a second `401` ends it. Page applies are upserts, so a repeat is safe.
     async fn run_work(&mut self, work: Work) -> Result<(), Failure> {
         self.tick_started = Instant::now();
-        self.capture_baseline()?;
+        self.last_success_before_tick
+            .clone_from(&self.last_success_at);
         let token = self.token().await?;
         let result = self.run_with_token(work, &token).await;
         if result != Err(Failure::Unauthorized) {
@@ -573,21 +633,50 @@ impl Syncer {
                 self.poll(token).await?;
             }
         }
-        self.check_activity(token).await?;
-        self.link_ci_threads(token).await
+        // The launch just tried; a failed fetch waits for the next tick.
+        if self.teams_unconfirmed
+            && !matches!(work, Work::Launch)
+            && self.refresh_teams(token).await?
+        {
+            self.requeue_activity_checks()?;
+        }
+        let checked = self.check_activity(token).await;
+        self.tolerate_other(checked, "activity checks")?;
+        let linked = self.link_ci_threads(token).await;
+        self.tolerate_other(linked, "CI links")
+    }
+
+    /// A later stage that fails for another reason leaves its work queued for the next tick. The
+    /// tick that already walked or polled still succeeds, so a failing stage cannot rerun the walk.
+    fn tolerate_other(&self, result: Result<(), Failure>, stage: &str) -> Result<(), Failure> {
+        match result {
+            Err(Failure::Other) => {
+                #[cfg(debug_assertions)]
+                eprintln!("gitthreads: {stage} failed, retrying next tick");
+                #[cfg(not(debug_assertions))]
+                let _ = stage;
+                Ok(())
+            }
+            other => other,
+        }
     }
 
     /// Drains the activity-check queue until the poll interval after the tick's start is over.
     /// Changes stored before a failure still count.
     async fn check_activity(&mut self, token: &SecretString) -> Result<(), Failure> {
         let ctx = self.context()?;
+        if !self.with_db(|conn| next_batch(conn, 1))?.is_empty() {
+            self.capture_baseline()?;
+        }
+        let deadline = self.tick_started + self.poll_wait();
         let run = run_checks(
             &self.shared.github,
             token,
             &self.shared.db,
             &self.stopped,
             &ctx,
-            self.tick_started + self.poll_wait(),
+            deadline,
+            &mut self.check_failures,
         )
         .await;
         if run.changed {
@@ -623,16 +712,17 @@ impl Syncer {
         }
     }
 
-    /// Classification depends on the team handles, so every live thread is checked again.
+    /// Team handles decide how events after a thread's anchor are classified, so the live threads
+    /// that get a full check are checked again. Other threads and CI links stay.
     fn requeue_activity_checks(&self) -> Result<(), Failure> {
         self.require_account()?;
-        self.with_db(|conn| threads::requeue_all(conn))?;
+        self.with_db(|conn| threads::requeue_full_checks(conn))?;
         Ok(())
     }
 
     /// Local only, so an offline launch still runs it. When the active account's derived thread data
-    /// was built by an older `CHECK_VERSION`, every live thread is checked again and the stored
-    /// conversations are dropped.
+    /// was built by an older `CHECK_VERSION`, every live thread is checked again and its CI link is
+    /// looked up again. Stored conversations stay.
     fn rebuild_outdated_data(&self) -> Result<(), Failure> {
         self.with_db(|conn| {
             let Some(row) = account::get(conn)? else {
@@ -648,7 +738,9 @@ impl Syncer {
     async fn launch(&mut self, token: &SecretString) -> Result<(), Failure> {
         self.set_status(SyncState::Syncing);
         self.rebuild_outdated_data()?;
-        self.check_user(token).await?;
+        if !std::mem::take(&mut self.user_checked_by_sign_in) {
+            self.check_user(token).await?;
+        }
         if self.refresh_teams(token).await? {
             self.requeue_activity_checks()?;
         }
@@ -687,17 +779,24 @@ impl Syncer {
     }
 
     /// Returns whether the stored team handles changed. A failure other than auth, offline, or a rate
-    /// limit keeps the stored teams.
-    async fn refresh_teams(&self, token: &SecretString) -> Result<bool, Failure> {
+    /// limit keeps the stored teams. A server error marks them unconfirmed, so a later tick fetches
+    /// again; a refusal (such as a `403` for a token that cannot read teams) stays until the next
+    /// launch, so it does not cost a request every tick.
+    async fn refresh_teams(&mut self, token: &SecretString) -> Result<bool, Failure> {
         let fetched = match fetch_team_handles(&self.shared.github, token).await {
             Ok(fetched) => fetched,
             Err(error) => {
+                let transient = error.is_transient();
                 return match Failure::from(error) {
-                    Failure::Other => Ok(false),
+                    Failure::Other => {
+                        self.teams_unconfirmed = transient;
+                        Ok(false)
+                    }
                     failure => Err(failure),
                 };
             }
         };
+        self.teams_unconfirmed = false;
         self.with_db(|conn| {
             if account::get(conn)?.is_none() {
                 return Ok(false);
@@ -848,6 +947,13 @@ impl Syncer {
         Duration::from_secs(secs.max(MIN_POLL_INTERVAL_SECS))
     }
 
+    /// Whether a check request starts a unit now: only after an offline failure, since that unit
+    /// never reached GitHub. After a success the schedule already runs a unit one poll wait after
+    /// the last start, and a check must not cut short a rate limit or a failure's backoff.
+    fn check_wakes(&self) -> bool {
+        self.status.state == SyncState::Offline
+    }
+
     fn rate_limit_remaining(&self) -> Option<Duration> {
         self.resume_at.map(duration_until)
     }
@@ -880,8 +986,11 @@ impl Syncer {
     fn flush_changes(&mut self) {
         let changes = std::mem::take(&mut self.changes);
         if !changes.is_empty() {
-            // The baseline is taken when the tick's work starts and kept until its alerts are raised, so
-            // it is present whenever the tick has changes to flush.
+            // A baseline is held until its alerts are raised. It is taken before the writes that
+            // matter to alerts, so it is present for every flush except one holding only CI links.
+            if let Some(baseline) = self.baseline.as_mut() {
+                baseline.changed = true;
+            }
             let first_sync = self
                 .baseline
                 .as_ref()
@@ -910,8 +1019,12 @@ impl Syncer {
     }
 
     /// Reports the result of one unit of work and picks the next wait. Rows written before a failure
-    /// are still announced.
+    /// are still announced. A failure for another reason waits 1, 2, 4, then 5 minutes, and any
+    /// success starts the steps over.
     async fn settle(&mut self, result: Result<(), Failure>) -> Next {
+        if result.is_ok() {
+            self.other_failures = 0;
+        }
         match result {
             Ok(()) => {
                 self.resume_at = None;
@@ -946,44 +1059,102 @@ impl Syncer {
                 self.flush_changes();
                 self.resume_at = None;
                 self.set_status(SyncState::Idle);
-                Next::Retry(self.poll_wait())
+                let step = self.other_failures.min(OTHER_FAILURE_WAITS.len() - 1);
+                self.other_failures += 1;
+                Next::Retry(OTHER_FAILURE_WAITS[step].max(self.poll_wait()))
             }
         }
     }
 }
 
+/// What the commands received so far ask for, strongest last: a stop beats a refresh, and a
+/// refresh beats a check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Pending {
+    Check,
+    Refresh,
+    Stop,
+}
+
+impl From<Option<SyncCommand>> for Pending {
+    /// A closed channel means the app dropped the handle, so it stops the loop like `Stop`.
+    fn from(command: Option<SyncCommand>) -> Self {
+        match command {
+            Some(SyncCommand::CheckNow) => Pending::Check,
+            Some(SyncCommand::RefreshNow) => Pending::Refresh,
+            Some(SyncCommand::Stop) | None => Pending::Stop,
+        }
+    }
+}
+
+/// Takes every command waiting in the channel and merges them into one request.
+fn queued(commands: &mut mpsc::Receiver<SyncCommand>) -> Option<Pending> {
+    let mut pending = None;
+    loop {
+        let next = match commands.try_recv() {
+            Ok(command) => Pending::from(Some(command)),
+            Err(mpsc::error::TryRecvError::Empty) => return pending,
+            Err(mpsc::error::TryRecvError::Disconnected) => Pending::Stop,
+        };
+        pending = pending.max(Some(next));
+    }
+}
+
 /// The launch sequence, then one unit of work per wake-up. A failed unit is retried after its
-/// backoff; `RefreshNow` turns the next poll into a reconcile when one is due (`refresh_work`) and
-/// into a refresh check otherwise, and both commands wake the loop early unless a rate limit is
-/// in force.
+/// backoff, as a poll or a due walk once a walk has started (`scheduled_work`).
+///
+/// Commands that arrive during a unit or a wait are merged into one request, so a burst of
+/// commands starts at most one unit. `Stop` wins over everything. `RefreshNow` starts the next
+/// unit at once and turns it into a reconcile when a walk is due (`refresh_work`) or into a
+/// refresh check otherwise. `CheckNow` starts a unit early only when the last unit failed offline
+/// and never reached GitHub; otherwise the regular schedule, or the failure's backoff, covers it.
+/// A rate limit in force holds `RefreshNow` too.
 pub async fn run(
     shared: SyncShared,
     mut commands: mpsc::Receiver<SyncCommand>,
     stopped: Arc<AtomicBool>,
+    start: SyncStart,
 ) {
     let sleeper = Arc::clone(&shared.sleeper);
     let mut syncer = Syncer::new(shared, stopped);
+    syncer.user_checked_by_sign_in = start == SyncStart::AfterSignIn;
     let mut work = Work::Launch;
     let mut wait = Duration::ZERO;
+    let mut due = Instant::now();
     loop {
-        if !wait.is_zero() {
-            tokio::select! {
-                biased;
-                command = commands.recv() => {
-                    match command {
-                        None | Some(SyncCommand::Stop) => return,
-                        Some(SyncCommand::RefreshNow) => {
-                            work = refresh_work(work, syncer.walk_started_at, Utc::now());
-                            syncer.refresh_requested = true;
-                        }
-                        Some(_) => {}
+        loop {
+            let pending = match queued(&mut commands) {
+                Some(pending) => pending,
+                None => {
+                    if wait.is_zero() {
+                        break;
                     }
-                    if let Some(remaining) = syncer.rate_limit_remaining() {
-                        wait = remaining;
-                        continue;
+                    tokio::select! {
+                        biased;
+                        command = commands.recv() => {
+                            let first = Pending::from(command);
+                            first.max(queued(&mut commands).unwrap_or(first))
+                        }
+                        () = sleeper.sleep(wait) => break,
                     }
                 }
-                () = sleeper.sleep(wait) => {}
+            };
+            match pending {
+                Pending::Stop => return,
+                Pending::Refresh => {
+                    work = refresh_work(work, syncer.walk_started_at, Utc::now());
+                    syncer.refresh_requested = true;
+                    match syncer.rate_limit_remaining() {
+                        Some(remaining) => wait = remaining,
+                        None => break,
+                    }
+                }
+                Pending::Check => {
+                    if syncer.check_wakes() {
+                        break;
+                    }
+                    wait = due.saturating_duration_since(Instant::now());
+                }
             }
         }
         if syncer.is_stopped() {
@@ -1001,6 +1172,7 @@ pub async fn run(
         };
         work = scheduled_work(next_work, syncer.walk_started_at, Utc::now());
         wait = next_wait;
+        due = Instant::now() + next_wait;
     }
 }
 
@@ -1026,6 +1198,22 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const ACCOUNT_ID: i64 = 42;
+
+    #[test]
+    fn should_keep_first_seen_order_and_drop_duplicate_new_ids_across_pages() {
+        let page = |ids: &[&str]| PageOutcome {
+            new_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+            changed_ids: Vec::new(),
+            all_newer_than_high_water: false,
+            max_updated_at: None,
+        };
+        let mut changes = Changes::default();
+
+        changes.record(&page(&["b", "a", "b"]));
+        changes.record(&page(&["c", "a"]));
+
+        assert_eq!(changes.new_ids, ["b", "a", "c"]);
+    }
     const STORED_EXPIRY: &str = "2026-11-23T07:00:00Z";
     const STORED_EXPIRY_HEADER: &str = "2026-11-23 07:00:00 UTC";
     const WAIT_LIMIT: Duration = Duration::from_secs(10);
@@ -1266,11 +1454,19 @@ mod tests {
         }
 
         fn spawn(&self) -> (mpsc::Sender<SyncCommand>, tokio::task::JoinHandle<()>) {
+            self.spawn_as(SyncStart::Launch)
+        }
+
+        fn spawn_as(
+            &self,
+            start: SyncStart,
+        ) -> (mpsc::Sender<SyncCommand>, tokio::task::JoinHandle<()>) {
             let (commands, receiver) = mpsc::channel(COMMAND_BUFFER);
             let task = tokio::spawn(run(
                 self.shared.clone(),
                 receiver,
                 Arc::new(AtomicBool::new(false)),
+                start,
             ));
             (commands, task)
         }
@@ -1407,6 +1603,14 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/user/teams"))
             .respond_with(ResponseTemplate::new(200).set_body_json(teams))
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_teams_failing(server: &MockServer, status: u16) {
+        Mock::given(method("GET"))
+            .and(path("/user/teams"))
+            .respond_with(ResponseTemplate::new(status))
             .mount(server)
             .await;
     }
@@ -1936,10 +2140,16 @@ mod tests {
                 Work::Poll,
             ),
             (
-                "launch is retried as launch",
+                "poll after a launch whose walk has started",
                 Work::Launch,
                 at("2026-11-23T10:01:00Z"),
+                Work::Poll,
+            ),
+            (
+                "a walk when a launch's walk is due again",
                 Work::Launch,
+                at("2026-11-23T11:00:00Z"),
+                Work::Reconcile,
             ),
         ];
         for (name, current, now, expected) in cases {
@@ -1949,6 +2159,153 @@ mod tests {
                 "case {name}"
             );
         }
+    }
+
+    #[test]
+    fn should_retry_launch_as_launch_until_its_walk_starts() {
+        assert_eq!(
+            scheduled_work(Work::Launch, None, at("2026-11-23T10:01:00Z")),
+            Work::Launch
+        );
+    }
+
+    fn ci_notification(id: &str, updated_at: &str) -> Value {
+        let mut value = notification(id, updated_at);
+        value["reason"] = json!("ci_activity");
+        value["subject"] = json!({
+            "title": "Notification test workflow run failed for feat/login-form branch",
+            "url": null, "latest_comment_url": null, "type": "CheckSuite"
+        });
+        value
+    }
+
+    #[tokio::test]
+    async fn should_walk_once_and_poll_afterwards_when_ci_linking_keeps_failing() {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs"))
+            .respond_with(ResponseTemplate::new(500).set_body_json(json!({"message": "boom"})))
+            .mount(&server)
+            .await;
+        let ci_page = Value::Array(vec![ci_notification("ci", "2026-11-16T06:00:00Z")]);
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .and(header("if-none-match", "\"e1\""))
+            .respond_with(ResponseTemplate::new(304).insert_header("etag", "\"e1\""))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(ci_page)
+                    .insert_header("etag", "\"e1\""),
+            )
+            .mount(&server)
+            .await;
+        let mut harness = Harness::new(&server.uri());
+        let (_commands, _task) = harness.spawn();
+
+        // The launch walk's page 1 and its recheck, then one conditional poll per retry.
+        for ticks in 1..=4 {
+            harness.assert_poll_wait(60).await;
+            assert_eq!(
+                notification_requests(&server).await.len(),
+                if ticks == 1 { 2 } else { 1 + ticks },
+                "after tick {ticks}"
+            );
+            harness.wake();
+        }
+
+        assert_eq!(requests_to(&server, "/user").await, 1);
+        assert_eq!(requests_to(&server, "/repos/o/r/actions/runs").await, 4);
+        let last = harness.recorder.statuses().last().cloned().unwrap();
+        assert_eq!(last.state, SyncState::Idle);
+        assert!(last.last_updated_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn should_wake_the_action_queue_when_only_ci_linking_fails() {
+        let server = start_server().await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness.seed_values(vec![ci_notification("ci", "2026-11-16T06:00:00Z")]);
+        let mut syncer = harness.syncer();
+
+        let result = syncer.run_work(Work::Poll).await;
+
+        assert_eq!(result, Ok(()));
+        assert!(matches!(syncer.settle(result).await, Next::Continue(_)));
+        assert!(woke(&harness.shared.action_wake).await);
+        assert_eq!(requests_to(&server, "/repos/o/r/actions/runs").await, 1);
+    }
+
+    #[tokio::test]
+    async fn should_not_rerun_launch_after_a_deep_listing_page_fails_and_back_off_between_retries()
+    {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .and(query_param("page", "2"))
+            .respond_with(ResponseTemplate::new(500).set_body_json(json!({"message": "boom"})))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .and(query_param_is_missing("page"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(&[("a", "2026-11-16T06:00:00Z")]))
+                    .insert_header("etag", "\"walk\"")
+                    .insert_header("link", next_page_link(2)),
+            )
+            .mount(&server)
+            .await;
+        let mut harness = Harness::new(&server.uri());
+        let (_commands, _task) = harness.spawn();
+
+        for minutes in [1, 2, 4, 5, 5] {
+            assert_eq!(
+                harness.next_sleep().await,
+                Duration::from_secs(minutes * 60)
+            );
+            harness.wake();
+        }
+
+        assert_eq!(requests_to(&server, "/user").await, 1);
+    }
+
+    #[tokio::test]
+    async fn should_start_the_failure_waits_over_after_a_success() {
+        let server = start_server().await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        let mut syncer = harness.syncer();
+        let mut waits = Vec::new();
+        for result in [
+            Err(Failure::Other),
+            Err(Failure::Other),
+            Ok(()),
+            Err(Failure::Other),
+        ] {
+            match syncer.settle(result).await {
+                Next::Retry(wait) => waits.push(wait.as_secs()),
+                Next::Continue(_) => {}
+                Next::Stop => panic!("the loop stopped"),
+            }
+        }
+        assert_eq!(waits, [60, 120, 60]);
     }
 
     #[tokio::test]
@@ -2000,6 +2357,167 @@ mod tests {
             states[states.len() - 2..],
             [SyncState::Syncing, SyncState::Idle]
         );
+    }
+
+    #[tokio::test]
+    async fn should_skip_the_user_request_in_the_first_launch_after_a_sign_in() {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let mut harness = Harness::new(&server.uri());
+        let (_commands, _task) = harness.spawn_as(SyncStart::AfterSignIn);
+        harness.next_sleep().await;
+
+        assert_eq!(requests_to(&server, "/user").await, 0);
+        assert_eq!(requests_to(&server, "/user/teams").await, 1);
+        assert_eq!(harness.thread_count("1"), 1);
+    }
+
+    #[tokio::test]
+    async fn should_send_the_user_request_in_a_launch_that_no_sign_in_started() {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let mut harness = Harness::new(&server.uri());
+        let (_commands, _task) = harness.spawn_as(SyncStart::Launch);
+        harness.next_sleep().await;
+
+        assert_eq!(requests_to(&server, "/user").await, 1);
+        assert_eq!(requests_to(&server, "/user/teams").await, 1);
+    }
+
+    #[tokio::test]
+    async fn should_ask_for_the_user_again_when_the_launch_after_a_sign_in_is_retried() {
+        let server = start_server().await;
+        mount_user(&server, STORED_EXPIRY_HEADER).await;
+        Mock::given(method("GET"))
+            .and(path("/user/teams"))
+            .respond_with(ResponseTemplate::new(401))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        mount_teams(&server, json!([])).await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        let token = SecretString::from("ghp_mock");
+        let mut syncer = harness.syncer();
+        syncer.user_checked_by_sign_in = true;
+
+        assert_eq!(syncer.launch(&token).await, Err(Failure::Unauthorized));
+        assert_eq!(requests_to(&server, "/user").await, 0);
+        assert_eq!(syncer.launch(&token).await, Ok(()));
+        assert_eq!(requests_to(&server, "/user").await, 1);
+    }
+
+    /// A team fetch that answers 500 once, then lists `mock-org/frontend`; a seeded team-mention
+    /// thread whose check is current, so only a requeue checks it again.
+    async fn harness_with_flaky_teams(server: &MockServer) -> Harness {
+        mount_issue_check(server, 1, "ping @mock-org/frontend", "2026-11-16T06:00:00Z").await;
+        mount_user(server, STORED_EXPIRY_HEADER).await;
+        Mock::given(method("GET"))
+            .and(path("/user/teams"))
+            .respond_with(ResponseTemplate::new(500))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(server)
+            .await;
+        mount_teams(
+            server,
+            json!([{"slug": "frontend", "organization": {"login": "mock-org"}}]),
+        )
+        .await;
+        let page = json!([mention_notification(
+            "t1",
+            "2026-11-16T06:00:00Z",
+            "team_mention",
+            1
+        )]);
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page))
+            .mount(server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness.seed_values(vec![mention_notification(
+            "t1",
+            "2026-11-16T06:00:00Z",
+            "team_mention",
+            1,
+        )]);
+        {
+            let db = lock_db(&harness.shared.db);
+            db.as_ref()
+                .unwrap()
+                .execute("UPDATE thread SET checked_for = updated_at", [])
+                .unwrap();
+        }
+        harness
+    }
+
+    #[tokio::test]
+    async fn should_fetch_teams_again_on_the_next_tick_and_requeue_when_the_set_changed() {
+        let server = start_server().await;
+        let harness = harness_with_flaky_teams(&server).await;
+        let never_ends: Arc<dyn Sleeper> = Arc::new(NeverEnds);
+        harness.shared.recently_done.hold("t1", &never_ends);
+        let mut syncer = harness.syncer();
+
+        syncer.run_work(Work::Launch).await.unwrap();
+        assert_eq!(requests_to(&server, "/user/teams").await, 1);
+        assert_eq!(harness.attention_of("t1"), None);
+
+        syncer.run_work(Work::Poll).await.unwrap();
+        assert_eq!(requests_to(&server, "/user/teams").await, 2);
+        assert_eq!(harness.attention_of("t1").as_deref(), Some("team-mention"));
+    }
+
+    #[tokio::test]
+    async fn should_stop_fetching_teams_on_ticks_once_a_fetch_succeeded() {
+        let server = start_server().await;
+        let harness = harness_with_flaky_teams(&server).await;
+        let mut syncer = harness.syncer();
+
+        syncer.run_work(Work::Launch).await.unwrap();
+        syncer.run_work(Work::Poll).await.unwrap();
+        syncer.run_work(Work::Poll).await.unwrap();
+        syncer.run_work(Work::Reconcile).await.unwrap();
+
+        assert_eq!(requests_to(&server, "/user/teams").await, 2);
+    }
+
+    #[tokio::test]
+    async fn should_ask_for_teams_once_per_tick_without_failing_the_tick_while_the_fetch_keeps_failing()
+     {
+        let server = start_server().await;
+        mount_user(&server, STORED_EXPIRY_HEADER).await;
+        mount_teams_failing(&server, 500).await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        let mut syncer = harness.syncer();
+
+        syncer.run_work(Work::Launch).await.unwrap();
+        syncer.run_work(Work::Poll).await.unwrap();
+        syncer.run_work(Work::Poll).await.unwrap();
+
+        assert_eq!(requests_to(&server, "/user/teams").await, 3);
+    }
+
+    #[tokio::test]
+    async fn should_not_ask_for_teams_again_on_later_ticks_after_github_refuses_them() {
+        let server = start_server().await;
+        mount_user(&server, STORED_EXPIRY_HEADER).await;
+        mount_teams_failing(&server, 403).await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        let mut syncer = harness.syncer();
+
+        syncer.run_work(Work::Launch).await.unwrap();
+        syncer.run_work(Work::Poll).await.unwrap();
+        syncer.run_work(Work::Poll).await.unwrap();
+
+        assert_eq!(requests_to(&server, "/user/teams").await, 1);
     }
 
     #[tokio::test]
@@ -2333,7 +2851,7 @@ mod tests {
         )
         .await;
         let harness = Harness::new(&server.uri());
-        let syncer = harness.syncer();
+        let mut syncer = harness.syncer();
 
         assert!(
             syncer
@@ -2390,6 +2908,104 @@ mod tests {
             .await
             .expect("the loop kept running")
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn should_start_no_extra_tick_for_checks_queued_during_a_tick() {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(&[]))
+                    .insert_header("etag", "\"e1\"")
+                    .set_delay(Duration::from_millis(300)),
+            )
+            .mount(&server)
+            .await;
+        let mut harness = Harness::new(&server.uri());
+        let (commands, _task) = harness.spawn();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        for _ in 0..3 {
+            commands.send(SyncCommand::CheckNow).await.unwrap();
+        }
+
+        harness.assert_poll_wait(60).await;
+
+        assert_eq!(notification_requests(&server).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn should_not_start_a_tick_on_a_check_soon_after_a_successful_tick() {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[], "\"e1\"").await;
+        let mut harness = Harness::new(&server.uri());
+        let (commands, _task) = harness.spawn();
+        harness.assert_poll_wait(60).await;
+
+        commands.send(SyncCommand::CheckNow).await.unwrap();
+
+        harness.assert_poll_wait(60).await;
+        assert_eq!(notification_requests(&server).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn should_start_a_tick_at_once_on_a_check_after_an_offline_tick() {
+        let addr = reserve_closed_port();
+        let mut harness = Harness::new(&format!("http://{addr}"));
+        let (commands, _task) = harness.spawn();
+        assert_eq!(harness.next_sleep().await, OFFLINE_RETRY);
+
+        commands.send(SyncCommand::CheckNow).await.unwrap();
+
+        assert_eq!(harness.next_sleep().await, OFFLINE_RETRY);
+    }
+
+    #[tokio::test]
+    async fn should_stop_when_a_stop_is_queued_with_checks() {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[], "\"e1\"").await;
+        let mut harness = Harness::new(&server.uri());
+        let (commands, task) = harness.spawn();
+        harness.next_sleep().await;
+
+        commands.send(SyncCommand::CheckNow).await.unwrap();
+        commands.send(SyncCommand::Stop).await.unwrap();
+        commands.send(SyncCommand::CheckNow).await.unwrap();
+
+        tokio::time::timeout(WAIT_LIMIT, task)
+            .await
+            .expect("the loop kept running")
+            .unwrap();
+        assert_eq!(notification_requests(&server).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn should_wake_on_a_check_only_after_an_offline_tick() {
+        let harness = Harness::new("http://127.0.0.1:1");
+        for (label, state, expected) in [
+            ("after a success or another failure", SyncState::Idle, false),
+            (
+                "during a rate limit",
+                SyncState::RateLimited {
+                    resume_at: "2026-11-16T07:00:00Z".to_owned(),
+                },
+                false,
+            ),
+            ("after an offline tick", SyncState::Offline, true),
+        ] {
+            let mut syncer = harness.syncer();
+            syncer.status = syncer.build_status(state);
+            // Long past the poll wait, as during a rate limit or a failure's backoff.
+            syncer.tick_started = Instant::now()
+                .checked_sub(Duration::from_secs(600))
+                .unwrap();
+            assert_eq!(syncer.check_wakes(), expected, "{label}");
+        }
     }
 
     #[tokio::test]
@@ -2601,7 +3217,7 @@ mod tests {
             harness.query::<i64>("SELECT COUNT(*) FROM thread WHERE checked_for IS NULL"),
             2
         );
-        assert_eq!(harness.query::<i64>("SELECT COUNT(*) FROM conversation"), 0);
+        assert_eq!(harness.query::<i64>("SELECT COUNT(*) FROM conversation"), 2);
         assert_eq!(
             harness.query::<i64>("SELECT check_version FROM account"),
             i64::from(CHECK_VERSION)
@@ -3060,6 +3676,79 @@ mod tests {
             last_success_at: Some("2026-11-16T05:30:00Z".to_owned()),
             ..PollState::default()
         });
+
+        tick(&mut syncer).await;
+
+        assert_eq!(harness.recorder.alert_batches().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_take_no_baseline_in_a_tick_that_writes_nothing() {
+        let server = start_server().await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        harness.mark_first_sync_done();
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            ..PollState::default()
+        });
+        let mut syncer = harness.syncer();
+
+        syncer.run_work(Work::Poll).await.unwrap();
+
+        assert!(syncer.baseline.is_none());
+    }
+
+    #[tokio::test]
+    async fn should_raise_no_alert_for_a_tick_that_recorded_no_change() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        harness
+            .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
+            .await;
+        harness.mark_first_sync_done();
+        let mut syncer = harness.syncer();
+        syncer.capture_baseline().unwrap();
+        harness.store_mention_event("t1", "IC_new", "2026-11-16T06:00:00Z");
+
+        syncer.settle(Ok(())).await;
+
+        assert!(harness.recorder.alert_batches().is_empty());
+        assert!(syncer.baseline.is_none());
+    }
+
+    #[tokio::test]
+    async fn should_alert_when_a_quiet_success_follows_a_failed_tick_that_changed_rows() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        harness
+            .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
+            .await;
+        harness.mark_first_sync_done();
+        let mut syncer = harness.syncer();
+        syncer.capture_baseline().unwrap();
+        harness.store_mention_event("t1", "IC_new", "2026-11-16T06:00:00Z");
+        syncer.changes.mark_changed();
+        syncer.settle(Err(Failure::Offline)).await;
+
+        syncer.settle(Ok(())).await;
+
+        assert_eq!(harness.recorder.alert_batches().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_alert_on_a_new_mention_after_a_failed_tick_and_a_quiet_success() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        harness
+            .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
+            .await;
+        harness.mark_first_sync_done();
+        let mut syncer = harness.syncer();
+        syncer.capture_baseline().unwrap();
+        syncer.settle(Err(Failure::Offline)).await;
+        syncer.settle(Ok(())).await;
+        assert!(syncer.baseline.is_none());
 
         tick(&mut syncer).await;
 

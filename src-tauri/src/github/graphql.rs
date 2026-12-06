@@ -22,6 +22,7 @@ pub const PULL_REQUEST_CONVERSATION: &str = include_str!("queries/PullRequestCon
 pub const DISCUSSION_CONVERSATION: &str = include_str!("queries/DiscussionConversation.graphql");
 pub const COMMIT_CONVERSATION: &str = include_str!("queries/CommitConversation.graphql");
 pub const PULL_REQUEST_CHECKS: &str = include_str!("queries/PullRequestChecks.graphql");
+pub const PULL_REQUEST_HEAD: &str = include_str!("queries/PullRequestHead.graphql");
 pub const DELETE_REF: &str = include_str!("queries/DeleteRef.graphql");
 
 /// GitHub resets the GraphQL budget hourly, so an observation older than this no longer applies.
@@ -101,6 +102,30 @@ fn map_errors(errors: Vec<GraphQlError>) -> RequestError {
         return RequestError::NotFound;
     }
     RequestError::GraphQl(errors.into_iter().map(|error| error.message).collect())
+}
+
+const SUBJECT_FIELDS: [&str; 4] = ["issue", "pullRequest", "discussion", "object"];
+
+/// Whether every error is a `FORBIDDEN` or `NOT_FOUND` on a field below a subject node that
+/// the response still holds.
+fn errors_are_below_subject(response: &GraphQlResponse) -> bool {
+    let Some(data) = response.data.as_ref() else {
+        return false;
+    };
+    response.errors.iter().all(|error| {
+        let typed = matches!(error.kind.as_deref(), Some("FORBIDDEN" | "NOT_FOUND"));
+        let subject = error.path.as_deref().and_then(|path| match path {
+            [repository, subject, _, ..] if repository.as_str() == Some("repository") => {
+                subject.as_str().filter(|key| SUBJECT_FIELDS.contains(key))
+            }
+            _ => None,
+        });
+        typed
+            && subject.is_some_and(|key| {
+                data.pointer(&format!("/repository/{key}"))
+                    .is_some_and(Value::is_object)
+            })
+    })
 }
 
 /// Whether a batched thread is an issue or pull request, or a discussion.
@@ -369,6 +394,29 @@ impl GitHubClient {
             .send_graphql(operation, query, variables, token)
             .await?;
         if !response.errors.is_empty() {
+            return Err(map_errors(response.errors));
+        }
+        let data = response.data.ok_or_else(unexpected_body)?;
+        serde_json::from_value(data).map_err(|_| unexpected_body())
+    }
+
+    /// Like `graphql`, for a conversation query. GitHub answers with partial data and an error
+    /// scoped to one unreadable node, such as a cross-reference from a repository the token cannot
+    /// read. That data is kept when every error is `FORBIDDEN` or `NOT_FOUND` and its path goes
+    /// below an existing subject node (`repository.issue`, `.pullRequest`, `.discussion`,
+    /// `.object`). An untyped error stays fatal, because the result is saved and a temporary error
+    /// would leave a lasting hole.
+    pub async fn graphql_conversation<T: DeserializeOwned>(
+        &self,
+        operation: &'static str,
+        query: &'static str,
+        variables: Value,
+        token: &SecretString,
+    ) -> Result<T, RequestError> {
+        let response = self
+            .send_graphql(operation, query, variables, token)
+            .await?;
+        if !response.errors.is_empty() && !errors_are_below_subject(&response) {
             return Err(map_errors(response.errors));
         }
         let data = response.data.ok_or_else(unexpected_body)?;

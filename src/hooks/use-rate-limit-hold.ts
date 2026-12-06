@@ -26,10 +26,12 @@ export function useRateLimitHold(): string | null {
 export function useShownRateLimit(): string | null {
   const hold = useRateLimitHold();
   const waiters = useSyncStore((state) => state.rateLimitWaiters);
-  const syncStatus = useSyncStore((state) => state.syncStatus);
-  if (syncStatus?.state === 'offline') {
+  // Only the state and the pause time, so a check that finishes with nothing new does not render the readers again.
+  const offline = useSyncStore((state) => state.syncStatus?.state === 'offline');
+  const pausedUntil = useSyncStore((state) => (state.syncStatus?.state === 'rateLimited' ? state.syncStatus.resumeAt : null));
+  if (offline) {
     return null;
   }
-  const times = [hold, ...waiters.values(), syncStatus?.state === 'rateLimited' ? syncStatus.resumeAt : null].filter((time) => time !== null);
+  const times = [hold, ...waiters.values(), pausedUntil].filter((time) => time !== null);
   return times.length === 0 ? null : times.reduce((latest, time) => (Date.parse(time) > Date.parse(latest) ? time : latest));
 }

@@ -1,5 +1,6 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::conversation::ci_run::{CiMatch, MatchedRun};
 use crate::dto::SubjectType;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,12 +39,49 @@ pub struct FetchThread {
     pub subject_number: Option<i64>,
     pub subject_html_url: Option<String>,
     pub updated_at: String,
+    /// The run the sync's link step matched for this `updated_at`. `None` when it has not looked
+    /// at this `updated_at` yet or could not read the runs.
+    pub ci_match: Option<CiMatch>,
+}
+
+/// Reads the stored CI run match, which counts only when the link step stored it for the thread's
+/// current `updated_at`. `one` with a missing run field or an unknown kind is a broken row and
+/// fails the read.
+fn stored_ci_match(row: &rusqlite::Row, first: usize) -> rusqlite::Result<Option<CiMatch>> {
+    let updated_at: String = row.get(first)?;
+    let checked_for: Option<String> = row.get(first + 1)?;
+    let kind: Option<String> = row.get(first + 2)?;
+    if checked_for.as_deref() != Some(updated_at.as_str()) {
+        return Ok(None);
+    }
+    Ok(match kind.as_deref() {
+        None => None,
+        Some("none") => Some(CiMatch::None),
+        Some("many") => Some(CiMatch::Many),
+        Some("one") => Some(CiMatch::One(MatchedRun {
+            id: row.get(first + 3)?,
+            run_number: row.get(first + 4)?,
+            html_url: row.get(first + 5)?,
+            head_sha: row.get(first + 6)?,
+            commit_headline: row.get(first + 7)?,
+            started_at: row.get(first + 8)?,
+        })),
+        Some(other) => {
+            return Err(rusqlite::Error::FromSqlConversionFailure(
+                first + 2,
+                rusqlite::types::Type::Text,
+                format!("unknown ci_run_match {other:?}").into(),
+            ));
+        }
+    })
 }
 
 pub fn fetch_thread(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option<FetchThread>> {
     conn.query_row(
         "SELECT repo_owner, repo_name, repo_html_url, subject_type, subject_title, subject_url,
-                subject_number, updated_at, subject_html_url
+                subject_number, updated_at, subject_html_url, updated_at, ci_pr_checked_for,
+                ci_run_match, ci_run_id, ci_run_number, ci_run_html_url, ci_run_head_sha,
+                ci_run_commit_headline, ci_run_started_at
          FROM thread WHERE id = ?1",
         params![thread_id],
         |row| {
@@ -57,6 +95,7 @@ pub fn fetch_thread(conn: &Connection, thread_id: &str) -> rusqlite::Result<Opti
                 subject_number: row.get(6)?,
                 updated_at: row.get(7)?,
                 subject_html_url: row.get(8)?,
+                ci_match: stored_ci_match(row, 9)?,
             })
         },
     )

@@ -1,0 +1,25 @@
+query PullRequestHead($owner: String!, $name: String!, $number: Int!) {
+  rateLimit {
+    cost
+    remaining
+  }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      url
+      merged
+      headRefOid
+      headRef {
+        id
+        name
+        target {
+          oid
+        }
+      }
+      headRepository {
+        defaultBranchRef {
+          name
+        }
+      }
+    }
+  }
+}

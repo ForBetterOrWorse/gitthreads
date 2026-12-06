@@ -1,9 +1,12 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, types::Type};
+use rusqlite::{
+    Connection, OptionalExtension, Row, Transaction, params, params_from_iter, types::Type,
+};
 
-use crate::conversation::ci_run::{CiTitle, parse_title};
+use crate::classify::attention::needs_events;
+use crate::conversation::ci_run::{CiMatch, CiTitle, parse_title};
 use crate::db::attention_events;
 use crate::dto::{
     AttentionCategory, CloseReason, OwnerType, ParseEnumError, SubjectState, SubjectType, Thread,
@@ -136,6 +139,9 @@ pub fn upsert_from_notification(
     // Every SET expression reads the row as it was before this statement. Newer activity that GitHub
     // reports as read clears both unread flags and the saved divider anchor. Newer unread activity
     // keeps a thread marked unread in the app, and its anchor, so the events since that anchor stay.
+    // The WHERE guard skips the write when nothing would change, so the hourly relist of unchanged
+    // threads does not churn the database. Newer activity always changes `updated_at`; otherwise the
+    // columns the CASE expressions guard keep their values, so only the plain columns are compared.
     let newer = is_newer(&n.updated_at, &existing.updated_at);
     let number = subject_number.or(existing.subject_number);
     tx.execute(
@@ -149,7 +155,15 @@ pub fn upsert_from_notification(
             repo_owner_avatar_url = ?16,
             owner_type = ?17, is_author = is_author OR ?18,
             unsubscribed = CASE WHEN ?15 THEN 0 ELSE unsubscribed END
-         WHERE id = ?1",
+         WHERE id = ?1 AND (
+            ?15
+            OR repo_full_name IS NOT ?2 OR repo_owner IS NOT ?3 OR repo_name IS NOT ?4
+            OR repo_private IS NOT ?5 OR repo_html_url IS NOT ?6 OR subject_type IS NOT ?7
+            OR subject_title IS NOT ?8 OR subject_url IS NOT ?9 OR subject_number IS NOT ?10
+            OR reason IS NOT ?11 OR unread_remote IS NOT ?12 OR updated_at IS NOT ?13
+            OR last_read_at IS NOT ?14 OR repo_owner_avatar_url IS NOT ?16 OR owner_type IS NOT ?17
+            OR (NOT is_author AND ?18)
+         )",
         params![
             n.id,
             n.repository.full_name,
@@ -346,12 +360,14 @@ pub fn ci_link_queue(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Ci
     Ok(queue)
 }
 
-/// Stores the pull request a CI thread links to (`None` for no link) and the `updated_at` it was
-/// looked up at. Returns whether the link changed.
+/// Stores the pull request a CI thread links to (`None` for no link), the run its notification
+/// was about (`None` when the match was not read), and the `updated_at` both were looked up at.
+/// Returns whether the link changed.
 pub fn store_ci_link(
     conn: &Connection,
     id: &str,
     pr_number: Option<i64>,
+    ci_match: Option<&CiMatch>,
     checked_for: &str,
 ) -> rusqlite::Result<bool> {
     let before: Option<Option<i64>> = conn
@@ -361,9 +377,29 @@ pub fn store_ci_link(
             |row| row.get(0),
         )
         .optional()?;
+    let (kind, run) = match ci_match {
+        Some(CiMatch::One(run)) => (Some("one"), Some(run)),
+        Some(CiMatch::None) => (Some("none"), None),
+        Some(CiMatch::Many) => (Some("many"), None),
+        None => (None, None),
+    };
     conn.execute(
-        "UPDATE thread SET ci_pr_number = ?2, ci_pr_checked_for = ?3 WHERE id = ?1",
-        params![id, pr_number, checked_for],
+        "UPDATE thread SET ci_pr_number = ?2, ci_pr_checked_for = ?3, ci_run_match = ?4,
+            ci_run_id = ?5, ci_run_number = ?6, ci_run_html_url = ?7, ci_run_head_sha = ?8,
+            ci_run_commit_headline = ?9, ci_run_started_at = ?10
+         WHERE id = ?1",
+        params![
+            id,
+            pr_number,
+            checked_for,
+            kind,
+            run.map(|run| run.id),
+            run.map(|run| run.run_number),
+            run.map(|run| run.html_url.as_str()),
+            run.map(|run| run.head_sha.as_str()),
+            run.map(|run| run.commit_headline.as_str()),
+            run.and_then(|run| run.started_at.as_deref()),
+        ],
     )?;
     Ok(before.is_some_and(|before| before != pr_number))
 }
@@ -374,6 +410,42 @@ pub fn requeue_all(conn: &Connection) -> rusqlite::Result<usize> {
         "UPDATE thread SET checked_for = NULL, ci_pr_checked_for = NULL WHERE is_done = 0",
         [],
     )
+}
+
+/// Puts the live threads that get a full activity check back in the activity-check queue: those
+/// never read, or updated after their anchor (`needs_events`). Team handles only change how events
+/// after the anchor are classified, so every other thread keeps its result. CI links never depend
+/// on teams and stay.
+pub fn requeue_full_checks(conn: &Connection) -> rusqlite::Result<usize> {
+    let tx = conn.unchecked_transaction()?;
+    let ids: Vec<String> = {
+        let mut stmt = tx.prepare(
+            "SELECT id, updated_at, COALESCE(unread_since, last_read_at) FROM thread WHERE is_done = 0",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        let mut ids = Vec::new();
+        for row in rows {
+            let (id, updated_at, anchor) = row?;
+            if needs_events(&updated_at, anchor.as_deref()) {
+                ids.push(id);
+            }
+        }
+        ids
+    };
+    {
+        let mut requeue = tx.prepare("UPDATE thread SET checked_for = NULL WHERE id = ?1")?;
+        for id in &ids {
+            requeue.execute(params![id])?;
+        }
+    }
+    tx.commit()?;
+    Ok(ids.len())
 }
 
 pub fn set_subject_number(conn: &Connection, id: &str, number: i64) -> rusqlite::Result<()> {
@@ -389,8 +461,22 @@ pub fn set_subject_number(conn: &Connection, id: &str, number: i64) -> rusqlite:
 /// attention items (as `mark_done_local` leaves it). A queued read lists the thread and every item
 /// read. A queued subscription change sets `unsubscribed`.
 pub fn list_for_ui(conn: &Connection) -> rusqlite::Result<Vec<Thread>> {
-    let mut stmt = conn.prepare(
-        "SELECT t.id, t.repo_full_name, t.repo_owner, t.repo_name, t.repo_private, t.subject_type,
+    list_threads(conn, None)
+}
+
+/// The rows of `list_for_ui` for `ids`, in the same order. An id that does not list, or does not
+/// exist, is left out.
+pub fn list_for_ui_ids(conn: &Connection, ids: &[String]) -> rusqlite::Result<Vec<Thread>> {
+    list_threads(conn, Some(ids))
+}
+
+fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<Vec<Thread>> {
+    // Two disjoint branches rather than one `OR`, so each can use its own index: bookmarked rows
+    // (any done state) use `thread_bookmarked_updated`, and the rest use `thread_done_updated`
+    // without reading Done rows. The sort is by column position because the select list has no
+    // names to sort by in a compound query: 13 is `updated_at`, 1 is `id`.
+    let columns =
+        "t.id, t.repo_full_name, t.repo_owner, t.repo_name, t.repo_private, t.subject_type,
                 t.subject_title, t.subject_number, t.reason, t.owner_type, t.is_author,
                 (t.local_unread OR t.unread_remote) AND q.want_read IS NULL,
                 t.updated_at, t.bookmarked, t.is_done OR q.want_done IS NOT NULL,
@@ -398,14 +484,33 @@ pub fn list_for_ui(conn: &Connection) -> rusqlite::Result<Vec<Thread>> {
                     THEN COALESCE(t.unread_since, t.last_read_at) END,
                 t.repo_owner_avatar_url, t.subject_state, t.close_reason, t.is_draft,
                 COALESCE(q.want_ignored, t.unsubscribed),
-                q.want_read IS NOT NULL, q.want_done IS NOT NULL
-         FROM thread t
+                q.want_read IS NOT NULL, q.want_done IS NOT NULL";
+    // The ids go in as one JSON array, so a bulk action of any size uses one parameter.
+    let ids_json = ids.map(attention_events::ids_json);
+    // The filtered scan starts from the ids and looks each up by primary key, because the planner
+    // would otherwise walk every not-Done row through `thread_done_updated`.
+    let source = if ids.is_some() {
+        "(SELECT DISTINCT value AS id FROM json_each(?1)) j CROSS JOIN thread t ON t.id = j.id"
+    } else {
+        "thread t"
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {columns}
+         FROM {source}
          LEFT JOIN action_queue q ON q.thread_id = t.id
-         WHERE ((t.is_done = 0 AND q.want_done IS NULL) OR t.bookmarked = 1)
-         ORDER BY t.updated_at DESC, t.id",
-    )?;
-    let mut attention = attention_events::for_ui(conn)?;
-    stmt.query_map([], |row| {
+         WHERE t.bookmarked = 1
+         UNION ALL
+         SELECT {columns}
+         FROM {source}
+         LEFT JOIN action_queue q ON q.thread_id = t.id
+         WHERE t.bookmarked = 0 AND t.is_done = 0 AND q.want_done IS NULL
+         ORDER BY 13 DESC, 1"
+    ))?;
+    let mut attention = match ids {
+        Some(ids) => attention_events::for_ui_ids(conn, ids)?,
+        None => attention_events::for_ui(conn)?,
+    };
+    stmt.query_map(params_from_iter(ids_json.iter()), |row| {
         let repo_full_name: String = row.get(1)?;
         let repo_owner: String = row.get(2)?;
         let org_login = if repo_owner.is_empty() {
@@ -1401,6 +1506,131 @@ mod tests {
     }
 
     #[test]
+    fn should_not_write_a_relisted_thread_that_has_not_changed() {
+        let (_dir, mut conn) = temp_db();
+        let n = notification("1", "2026-11-16T06:00:00Z", true);
+        let first = upsert(&mut conn, &n, Some(42));
+        assert!(first.is_new);
+        let writes_before = conn.total_changes();
+        let outcome = upsert(&mut conn, &n, Some(42));
+        assert_eq!(conn.total_changes(), writes_before);
+        assert_eq!(
+            outcome,
+            UpsertOutcome {
+                is_new: false,
+                updated_at_changed: false,
+                was_done: false
+            }
+        );
+    }
+
+    #[test]
+    fn should_still_write_each_listed_field_that_changes_alone() {
+        type Change = fn(&mut Notification);
+        // Each case changes one field, keeps `updated_at`, and names the column and the text GitHub's
+        // new value must read back as.
+        let cases: [(&str, Change, &str, &str); 12] = [
+            (
+                "title",
+                |n| n.subject.title = "Renamed".into(),
+                "subject_title",
+                "Renamed",
+            ),
+            (
+                "reason",
+                |n| n.reason = "mention".into(),
+                "reason",
+                "mention",
+            ),
+            (
+                "unread",
+                |n| n.unread = false,
+                "CAST(unread_remote AS TEXT)",
+                "0",
+            ),
+            (
+                "repo owner",
+                |n| n.repository.owner.login = "new-org".into(),
+                "repo_owner",
+                "new-org",
+            ),
+            (
+                "repo name",
+                |n| n.repository.name = "new-repo".into(),
+                "repo_name",
+                "new-repo",
+            ),
+            (
+                "repo full name",
+                |n| n.repository.full_name = "octo-org/new-repo".into(),
+                "repo_full_name",
+                "octo-org/new-repo",
+            ),
+            (
+                "repo private",
+                |n| n.repository.private = false,
+                "CAST(repo_private AS TEXT)",
+                "0",
+            ),
+            (
+                "repo html url",
+                |n| n.repository.html_url = "https://github.com/octo-org/new-repo".into(),
+                "repo_html_url",
+                "https://github.com/octo-org/new-repo",
+            ),
+            (
+                "avatar url",
+                |n| {
+                    n.repository.owner.avatar_url =
+                        "https://avatars.githubusercontent.com/u/2?v=4".into()
+                },
+                "repo_owner_avatar_url",
+                "https://avatars.githubusercontent.com/u/2?v=4",
+            ),
+            (
+                "owner type",
+                |n| n.repository.owner.kind = "User".into(),
+                "owner_type",
+                "User",
+            ),
+            (
+                "author reason",
+                |n| n.reason = "author".into(),
+                "CAST(is_author AS TEXT)",
+                "1",
+            ),
+            (
+                "last read at",
+                |n| n.last_read_at = Some("2026-11-16T05:00:00Z".into()),
+                "last_read_at",
+                "2026-11-16T05:00:00Z",
+            ),
+        ];
+        for (name, change, sql_column, expected) in cases {
+            let (_dir, mut conn) = temp_db();
+            upsert(
+                &mut conn,
+                &notification("1", "2026-11-16T06:00:00Z", true),
+                Some(42),
+            );
+            let mut changed = notification("1", "2026-11-16T06:00:00Z", true);
+            change(&mut changed);
+            upsert(&mut conn, &changed, Some(42));
+            assert_eq!(
+                column::<String>(&conn, "1", sql_column),
+                expected,
+                "{name} was not written"
+            );
+        }
+
+        let (_dir, mut conn) = temp_db();
+        let n = notification("1", "2026-11-16T06:00:00Z", true);
+        upsert(&mut conn, &n, Some(42));
+        upsert(&mut conn, &n, Some(7));
+        assert_eq!(column::<i64>(&conn, "1", "subject_number"), 7);
+    }
+
+    #[test]
     fn should_clear_the_bookmark_time_when_unbookmarking() {
         let (_dir, mut conn) = temp_db();
         upsert(
@@ -1561,6 +1791,59 @@ mod tests {
     }
 
     #[test]
+    fn should_requeue_only_threads_that_get_a_full_check_after_a_team_change() {
+        let (_dir, mut conn) = temp_db();
+        let checked = "2026-11-16T06:00:00Z";
+        // (id, updated_at, last_read_at, requeued)
+        let cases = [
+            ("unread", checked, None, true),
+            (
+                "updated_after_read",
+                "2026-11-16T06:00:00Z",
+                Some("2026-11-10T00:00:00Z"),
+                true,
+            ),
+            (
+                "read",
+                "2026-11-10T00:00:00Z",
+                Some("2026-11-16T06:00:00Z"),
+                false,
+            ),
+            // Same instant, different spelling: not after the anchor.
+            (
+                "same_instant",
+                "2026-11-16T06:00:00Z",
+                Some("2026-11-16T07:00:00+01:00"),
+                false,
+            ),
+        ];
+        for (id, updated_at, last_read_at, _) in cases {
+            upsert(&mut conn, &notification(id, updated_at, true), None);
+            conn.execute(
+                "UPDATE thread SET last_read_at = ?2, checked_for = ?3, ci_pr_checked_for = ?3
+                 WHERE id = ?1",
+                params![id, last_read_at, checked],
+            )
+            .unwrap();
+        }
+
+        assert_eq!(requeue_full_checks(&conn).unwrap(), 2);
+
+        for (id, .., requeued) in cases {
+            assert_eq!(
+                column::<Option<String>>(&conn, id, "checked_for").is_none(),
+                requeued,
+                "{id}"
+            );
+            assert_eq!(
+                column::<Option<String>>(&conn, id, "ci_pr_checked_for").as_deref(),
+                Some(checked),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
     fn should_clear_every_event_of_done_threads_bookmarked_or_not() {
         let (_dir, mut conn) = temp_db();
         for id in ["1", "2"] {
@@ -1639,5 +1922,74 @@ mod tests {
         set_local_unread(&conn, &ids(&["1"]), true).unwrap();
         assert_eq!(unread_events(&conn), 0);
         assert_eq!(uncleared(&conn), 1);
+    }
+
+    #[test]
+    fn should_list_ids_like_the_full_list_filtered_to_them() {
+        use crate::db::action_queue::{
+            self, Wanted,
+            tests::{seed, t},
+        };
+        let (_dir, conn) = temp_db();
+        for id in [
+            "plain",
+            "done",
+            "bm_done",
+            "q_read",
+            "q_done",
+            "bm_q_done",
+            "other",
+        ] {
+            seed(&conn, id, true, false);
+            store_events(
+                &conn,
+                id,
+                &[
+                    event("c1", AttentionCategory::Assign, "2026-11-16T06:00:00Z"),
+                    event("m1", AttentionCategory::Mention, "2026-11-16T06:01:00Z"),
+                ],
+            );
+        }
+        conn.execute(
+            "UPDATE thread SET is_done = 1 WHERE id IN ('done', 'bm_done')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE thread SET bookmarked = 1 WHERE id IN ('bm_done', 'bm_q_done')",
+            [],
+        )
+        .unwrap();
+        action_queue::set_wanted(&conn, "q_read", Wanted::Read, t(0)).unwrap();
+        action_queue::set_wanted(&conn, "q_done", Wanted::Done, t(0)).unwrap();
+        action_queue::set_wanted(&conn, "bm_q_done", Wanted::Done, t(0)).unwrap();
+
+        let wanted = ids(&[
+            "plain",
+            "done",
+            "bm_done",
+            "q_read",
+            "q_done",
+            "bm_q_done",
+            "missing",
+        ]);
+        let expected: Vec<Thread> = list_for_ui(&conn)
+            .unwrap()
+            .into_iter()
+            .filter(|thread| wanted.contains(&thread.id))
+            .collect();
+        let listed = list_for_ui_ids(&conn, &wanted).unwrap();
+
+        assert_eq!(listed, expected);
+        let listed_ids: Vec<&str> = listed.iter().map(|thread| thread.id.as_str()).collect();
+        assert_eq!(listed_ids.len(), 4);
+        for id in ["plain", "bm_done", "q_read", "bm_q_done"] {
+            assert!(listed_ids.contains(&id), "{id} should list");
+        }
+        let by_id = |id: &str| listed.iter().find(|thread| thread.id == id).unwrap();
+        assert_eq!(by_id("plain").attention.len(), 2);
+        assert!(by_id("q_read").attention.iter().all(|item| !item.unread));
+        assert!(by_id("bm_q_done").attention.is_empty());
+        assert!(list_for_ui_ids(&conn, &[]).unwrap().is_empty());
     }
 }

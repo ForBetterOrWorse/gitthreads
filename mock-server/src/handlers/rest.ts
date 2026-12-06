@@ -345,6 +345,9 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
         if (!inbox.repos.some((repo) => repo.full_name === fullName)) {
           return notFound();
         }
+        if (state.scenario === 'ci-runs-error') {
+          return HttpResponse.json({ message: 'Server Error' }, { status: 500 });
+        }
         const url = new URL(request.url);
         const branch = url.searchParams.get('branch');
         // A CI notification names its branch in the title, and the app asks for that branch's runs.

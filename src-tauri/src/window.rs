@@ -11,18 +11,20 @@ use std::time::{Duration, Instant};
 use tauri::webview::WebviewBuilder;
 use tauri::window::WindowBuilder;
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, RunEvent, Webview, WebviewUrl, Window, WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, Webview, WebviewUrl, Window,
+    WindowEvent,
 };
 use tokio::sync::oneshot;
 
 use crate::auth::session::{held_account, remove_dir_if_present};
-use crate::dto::Session;
+use crate::dto::{Session, WindowVisibility};
 use crate::state::AppState;
 use crate::storage::{create_private_dir, webview_data_dir, webview_store_id};
 use crate::sync::poller::SyncCommand;
 
 const MAIN_WINDOW: &str = "main";
 const CONTENT_LABEL_PREFIX: &str = "content-";
+const WINDOW_VISIBILITY_EVENT: &str = "window-visibility";
 const FOCUS_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 
 static LAST_FOCUS_CHECK: Mutex<Option<Instant>> = Mutex::new(None);
@@ -438,7 +440,7 @@ fn hide_after_full_screen_exit(app: &AppHandle) -> tauri::Result<()> {
     let block = block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
         if closing(&handle).full_screen_exited() {
             let window = main_window(&handle).expect("the main window lives as long as the app");
-            let _ = window.hide();
+            hide(&window);
         }
     });
     // SAFETY: `ns_window` is the main window's NSWindow, which lives as long as the app, and the
@@ -622,10 +624,21 @@ pub fn first_screen_rendered(webview: &Webview) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Hides the window and tells the page, which gets no native event for a hide by the app.
+fn hide(window: &Window) {
+    let _ = window.hide();
+    let _ = window
+        .app_handle()
+        .emit(WINDOW_VISIBILITY_EVENT, WindowVisibility { visible: false });
+}
+
 fn show(window: &Window) {
     closing(window.app_handle()).shown();
     let _ = window.unminimize();
     let _ = window.show();
+    let _ = window
+        .app_handle()
+        .emit(WINDOW_VISIBILITY_EVENT, WindowVisibility { visible: true });
     let _ = window.set_focus();
 }
 
@@ -649,9 +662,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                     .expect("the main window answers while it handles its own event");
             let action = closing(window.app_handle()).close_requested(full_screen);
             match action {
-                CloseAction::Hide => {
-                    let _ = window.hide();
-                }
+                CloseAction::Hide => hide(window),
                 CloseAction::ExitFullScreen => {
                     let _ = window.set_fullscreen(false);
                 }

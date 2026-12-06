@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rusqlite::{Connection, params};
@@ -16,7 +17,8 @@ use crate::state::{ClosableDb, lock_db};
 
 /// Version of what an activity check writes. Bump it in any change that alters what a check
 /// writes (classification, anchors, fragments, state fields): at the next launch the active
-/// account's live threads are checked again and its stored conversations are dropped.
+/// account's live threads are checked again and their CI links are looked up again. Stored
+/// conversations stay, because no check writes into one.
 pub const CHECK_VERSION: u32 = 1;
 /// Threads one round of a run takes from the queue.
 pub const ROUND_LIMIT: usize = 100;
@@ -53,9 +55,7 @@ impl ThreadRef {
     /// GitHub updated it after its anchor. Any other thread has no event after its anchor, so a
     /// state check reads all there is to keep.
     fn needs_events(&self) -> bool {
-        self.anchor
-            .as_deref()
-            .is_none_or(|anchor| classify::attention::is_after(&self.updated_at, anchor))
+        classify::attention::needs_events(&self.updated_at, self.anchor.as_deref())
     }
 }
 
@@ -119,6 +119,58 @@ pub(super) fn is_thread_scoped(error: &RequestError) -> bool {
     }
 }
 
+/// A request that failed as a whole on GitHub's side: a server error, or an untyped GraphQL error,
+/// which is how GitHub reports a query that timed out. The failure says nothing about any one
+/// thread, so the request is sent again in smaller pieces.
+fn splits_request(error: &RequestError) -> bool {
+    match error {
+        RequestError::Http { status, .. } => *status >= 500,
+        RequestError::GraphQl(_) => true,
+        _ => false,
+    }
+}
+
+/// The size of the pieces a failed request of `len` threads is sent in again: 100 goes to 10, 10 to
+/// 5, and 5 to 1. A failing run sends at most four requests before a single thread fails and the
+/// run ends.
+fn split_size(len: usize) -> usize {
+    if len > QUERY_CHUNK {
+        QUERY_CHUNK
+    } else if len > 5 {
+        len.div_ceil(2)
+    } else {
+        1
+    }
+}
+
+/// Failures of a thread's request on its own after which the thread is marked checked, like a
+/// failure tied to the thread.
+const MAX_SINGLE_FAILURES: u32 = 3;
+
+/// Failures of single-thread requests, by thread and the `updated_at` it was checked at. The
+/// poller keeps one per sync session, so a restart or an account switch tries the thread again.
+#[derive(Debug, Default)]
+pub struct CheckFailures(BTreeMap<(String, String), u32>);
+
+impl CheckFailures {
+    /// Counts one more failure of the thread's own request and returns the total.
+    fn record(&mut self, thread: &ThreadRef) -> u32 {
+        let key = (thread.id.clone(), thread.updated_at.clone());
+        let total = self.0.get(&key).copied().unwrap_or(0) + 1;
+        if total >= MAX_SINGLE_FAILURES {
+            self.0.remove(&key);
+        } else {
+            self.0.insert(key, total);
+        }
+        total
+    }
+
+    fn forget(&mut self, thread: &ThreadRef) {
+        self.0
+            .remove(&(thread.id.clone(), thread.updated_at.clone()));
+    }
+}
+
 pub(super) fn with_db<T>(
     db: &ClosableDb,
     stopped: &AtomicBool,
@@ -170,16 +222,16 @@ async fn resolve_number(
 }
 
 /// Stores the attention events the facts hold after the thread's attention anchor, and the thread's
-/// fields, in one transaction so a read or unread action cannot move the anchor in between. A
-/// stored event keeps its `read` and `cleared`, and stays when it leaves the check's window.
+/// fields. The caller runs it inside a transaction so a read or unread action cannot move the anchor
+/// in between. A stored event keeps its `read` and `cleared`, and stays when it leaves the check's
+/// window.
 fn store_facts(
-    conn: &mut Connection,
+    conn: &Connection,
     ctx: &SyncContext,
     thread: &ThreadRef,
     facts: &ActivityFacts,
 ) -> rusqlite::Result<bool> {
-    let tx = conn.transaction()?;
-    let anchor = match threads::attention_anchor(&tx, &thread.id) {
+    let anchor = match threads::attention_anchor(conn, &thread.id) {
         Ok(anchor) => anchor,
         // Marked Done and deleted while the request was in flight.
         Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(false),
@@ -197,7 +249,7 @@ fn store_facts(
             })
         })
         .collect();
-    let inserted = attention_events::insert_new(&tx, &thread.id, &events)?;
+    let inserted = attention_events::insert_new(conn, &thread.id, &events)?;
     let activity = CheckedActivity {
         state: CheckedState {
             is_author: facts.is_author,
@@ -213,15 +265,14 @@ fn store_facts(
         ),
         first_new_anchor: anchor,
     };
-    let fields_changed = threads::store_activity(&tx, &thread.id, &activity, &thread.updated_at)?;
-    tx.commit()?;
+    let fields_changed = threads::store_activity(conn, &thread.id, &activity, &thread.updated_at)?;
     Ok(inserted > 0 || fields_changed)
 }
 
 /// Stores the authorship and state a state check found, and leaves the thread's attention events and
 /// latest comment as they are.
 fn store_state(
-    conn: &mut Connection,
+    conn: &Connection,
     thread: &ThreadRef,
     facts: &StateFacts,
 ) -> rusqlite::Result<bool> {
@@ -291,6 +342,7 @@ struct Drain<'a> {
     db: &'a ClosableDb,
     stopped: &'a AtomicBool,
     ctx: &'a SyncContext,
+    failures: &'a mut CheckFailures,
     deadline: Instant,
     sent_any: bool,
     /// `graphql_remaining()` after the run's first response.
@@ -386,20 +438,57 @@ impl Drain<'_> {
                 if self.must_end()? {
                     return Ok(None);
                 }
-                self.check_chunk(check, chunk).await?;
+                if !self.check_chunk(check, chunk).await? {
+                    return Ok(None);
+                }
                 checked += chunk.len();
             }
         }
         Ok(Some(checked))
     }
 
-    /// Sends one request for `chunk` and stores each thread's result.
+    /// Sends one request for `chunk` and stores each thread's result. A request that fails as a
+    /// whole on GitHub's side is sent again in smaller pieces. `Ok(false)` when the run ends here:
+    /// one thread alone still fails, or a stop condition holds between pieces.
     async fn check_chunk(
         &mut self,
         check: Check,
         chunk: &[(ThreadRef, i64)],
-    ) -> Result<(), CheckError> {
-        let items: Vec<ActivityItem<'_>> = chunk
+    ) -> Result<bool, CheckError> {
+        let mut pending = vec![chunk];
+        let mut first = true;
+        while let Some(piece) = pending.pop() {
+            if !first && self.must_end()? {
+                return Ok(false);
+            }
+            first = false;
+            match self.send(check, piece).await {
+                Ok(outcomes) => self.store_outcomes(piece, outcomes)?,
+                Err(error) if splits_request(&error) => {
+                    if piece.len() > 1 {
+                        pending.extend(piece.chunks(split_size(piece.len())).rev());
+                    } else if self.failures.record(&piece[0].0) >= MAX_SINGLE_FAILURES {
+                        mark_checked(self.db, self.stopped, &piece[0].0)?;
+                    } else {
+                        return Ok(false);
+                    }
+                }
+                Err(error) if is_thread_scoped(&error) => {
+                    let outcomes = piece.iter().map(|_| Err(error.clone())).collect();
+                    self.store_outcomes(piece, outcomes)?;
+                }
+                Err(error) => return Err(CheckError::Request(error)),
+            }
+        }
+        Ok(true)
+    }
+
+    async fn send(
+        &mut self,
+        check: Check,
+        piece: &[(ThreadRef, i64)],
+    ) -> Result<Vec<Result<Found, RequestError>>, RequestError> {
+        let items: Vec<ActivityItem<'_>> = piece
             .iter()
             .map(|(thread, number)| activity_item(thread, *number))
             .collect();
@@ -426,29 +515,40 @@ impl Drain<'_> {
                 }),
         };
         self.record_request();
-        let outcomes = match sent {
-            Ok(outcomes) => outcomes,
-            Err(error) if is_thread_scoped(&error) => {
-                chunk.iter().map(|_| Err(error.clone())).collect()
+        sent
+    }
+
+    fn store_outcomes(
+        &mut self,
+        piece: &[(ThreadRef, i64)],
+        outcomes: Vec<Result<Found, RequestError>>,
+    ) -> Result<(), CheckError> {
+        let (db, stopped, ctx) = (self.db, self.stopped, self.ctx);
+        let failures = &mut self.failures;
+        let changed = with_db(db, stopped, |conn| {
+            let tx = conn.transaction()?;
+            let mut changed = false;
+            for ((thread, _), outcome) in piece.iter().zip(outcomes) {
+                changed |= match outcome {
+                    Ok(Found::Full(facts)) => {
+                        failures.forget(thread);
+                        store_facts(&tx, ctx, thread, &facts)?
+                    }
+                    Ok(Found::State(facts)) => {
+                        failures.forget(thread);
+                        store_state(&tx, thread, &facts)?
+                    }
+                    Err(error) => {
+                        debug_assert!(is_thread_scoped(&error), "{error:?}");
+                        threads::mark_checked(&tx, &thread.id, &thread.updated_at)?;
+                        false
+                    }
+                };
             }
-            Err(error) => return Err(CheckError::Request(error)),
-        };
-        for ((thread, _), outcome) in chunk.iter().zip(outcomes) {
-            let (db, stopped, ctx) = (self.db, self.stopped, self.ctx);
-            let changed = match outcome {
-                Ok(Found::Full(facts)) => {
-                    with_db(db, stopped, |conn| store_facts(conn, ctx, thread, &facts))
-                }
-                Ok(Found::State(facts)) => {
-                    with_db(db, stopped, |conn| store_state(conn, thread, &facts))
-                }
-                Err(error) => {
-                    debug_assert!(is_thread_scoped(&error), "{error:?}");
-                    mark_checked(db, stopped, thread)
-                }
-            }?;
-            self.changed |= changed;
-        }
+            tx.commit()?;
+            Ok(changed)
+        })?;
+        self.changed |= changed;
         Ok(())
     }
 }
@@ -459,8 +559,10 @@ impl Drain<'_> {
 /// empty, the app is stopping, the GraphQL budget falls below `MIN_BUDGET`, the run has spent
 /// `RUN_POINT_CEILING` points, or `deadline` has passed. The deadline is not checked before the
 /// run's first request. `Offline`, `RateLimited`, and `Unauthorized` end the run; a failure tied to
-/// one thread, or to one request as a whole, marks those threads checked and moves on. Changes
-/// stored before an error still count.
+/// one thread marks it checked and moves on. A request that fails as a whole on GitHub's side (a
+/// server error or an untyped GraphQL error) is sent again in smaller pieces; when a single thread
+/// still fails, the run ends without marking it, and the thread is marked checked once its own
+/// request has failed `MAX_SINGLE_FAILURES` times. Changes stored before an error still count.
 pub async fn run_checks(
     client: &GitHubClient,
     token: &SecretString,
@@ -468,6 +570,7 @@ pub async fn run_checks(
     stopped: &AtomicBool,
     ctx: &SyncContext,
     deadline: Instant,
+    failures: &mut CheckFailures,
 ) -> CheckRun {
     let mut drain = Drain {
         client,
@@ -475,6 +578,7 @@ pub async fn run_checks(
         db,
         stopped,
         ctx,
+        failures,
         deadline,
         sent_any: false,
         first_remaining: None,
@@ -750,6 +854,7 @@ mod tests {
             &AtomicBool::new(false),
             &ctx(&["mock-org/frontend".to_owned()]),
             far_future(),
+            &mut CheckFailures::default(),
         )
         .await;
         (run, db)
@@ -1235,6 +1340,7 @@ mod tests {
             &AtomicBool::new(false),
             &ctx(&["mock-org/frontend".to_owned()]),
             far_future(),
+            &mut CheckFailures::default(),
         )
         .await
     }
@@ -1570,6 +1676,7 @@ mod tests {
             &AtomicBool::new(false),
             &ctx(&[]),
             far_future(),
+            &mut CheckFailures::default(),
         )
         .await;
         run_checks(
@@ -1579,6 +1686,7 @@ mod tests {
             &AtomicBool::new(false),
             &ctx(&[]),
             far_future(),
+            &mut CheckFailures::default(),
         )
         .await;
 
@@ -1607,6 +1715,7 @@ mod tests {
             &AtomicBool::new(false),
             &ctx(&[]),
             far_future(),
+            &mut CheckFailures::default(),
         )
         .await;
         assert_eq!(client.graphql_remaining(), Some(150));
@@ -1617,6 +1726,7 @@ mod tests {
             &AtomicBool::new(false),
             &ctx(&[]),
             far_future(),
+            &mut CheckFailures::default(),
         )
         .await;
 
@@ -1641,10 +1751,6 @@ mod tests {
             ResponseTemplate::new(200).set_body_json(json!({"data": {"t0": null}})),
             ResponseTemplate::new(200).set_body_json(json!({
                 "data": {"t0": {"issueOrPullRequest": {"__typename": "Issue"}}}
-            })),
-            ResponseTemplate::new(200).set_body_json(json!({
-                "data": null,
-                "errors": [{"message": "Something went wrong"}]
             })),
         ] {
             let server = MockServer::start().await;
@@ -1671,6 +1777,7 @@ mod tests {
                 &AtomicBool::new(false),
                 &ctx(&[]),
                 far_future(),
+                &mut CheckFailures::default(),
             )
             .await;
 
@@ -1712,6 +1819,7 @@ mod tests {
             &AtomicBool::new(false),
             &ctx(&[]),
             far_future(),
+            &mut CheckFailures::default(),
         )
         .await;
 
@@ -1741,6 +1849,7 @@ mod tests {
             &AtomicBool::new(false),
             &ctx(&[]),
             far_future(),
+            &mut CheckFailures::default(),
         )
         .await;
 
@@ -1788,6 +1897,7 @@ mod tests {
                 &AtomicBool::new(false),
                 &ctx(&[]),
                 far_future(),
+                &mut CheckFailures::default(),
             )
             .await;
 
@@ -1812,47 +1922,138 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_mark_a_failed_chunk_checked_and_go_on_to_the_next_chunk() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+    async fn should_split_a_failed_batch_and_store_the_facts_of_all_its_threads() {
+        let untyped = || {
+            ResponseTemplate::new(200).set_body_json(json!({
                 "data": null,
                 "errors": [{"message": "Something went wrong"}]
-            })))
-            .up_to_n_times(1)
-            .with_priority(1)
-            .mount(&server)
-            .await;
-        batch_mock(|_| open_issue_answer(), 4000)
-            .mount(&server)
-            .await;
-        let (_dir, conn) = temp_db();
-        insert_issues(&conn, QUERY_CHUNK as i64 + 1);
-        let db = shared_db(conn);
+            }))
+        };
+        for failure in [
+            ResponseTemplate::new(502),
+            ResponseTemplate::new(504),
+            untyped(),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .respond_with(failure)
+                .up_to_n_times(1)
+                .with_priority(1)
+                .mount(&server)
+                .await;
+            batch_mock(|_| open_issue_answer(), 4000)
+                .mount(&server)
+                .await;
+            let (_dir, conn) = temp_db();
+            insert_issues(&conn, QUERY_CHUNK as i64);
+            let db = shared_db(conn);
 
-        let run = run_checks(
-            &mock_client(&server.uri()),
-            &SecretString::from(TOKEN),
-            &db,
-            &AtomicBool::new(false),
-            &ctx(&[]),
-            far_future(),
-        )
-        .await;
+            let run = run_checks(
+                &mock_client(&server.uri()),
+                &SecretString::from(TOKEN),
+                &db,
+                &AtomicBool::new(false),
+                &ctx(&[]),
+                far_future(),
+                &mut CheckFailures::default(),
+            )
+            .await;
 
-        assert!(run.error.is_none());
-        assert_eq!(activity_requests(&server).await.len(), 2);
-        for number in 2..=11 {
-            let id = format!("t{number:02}");
-            assert_eq!(
-                column(&db, &id, "checked_for"),
-                Some(format!("2026-11-16T06:{number:02}:00Z")),
-                "{id}"
-            );
-            assert_eq!(attention(&db, &id), None, "{id}");
+            assert!(run.error.is_none());
+            assert!(run.changed);
+            let sizes: Vec<usize> = activity_requests(&server)
+                .await
+                .iter()
+                .map(Vec::len)
+                .collect();
+            assert_eq!(sizes, [10, 5, 5]);
+            for number in 1..=10 {
+                let id = format!("t{number:02}");
+                assert_eq!(attention(&db, &id).as_deref(), Some("mention"), "{id}");
+                assert_eq!(
+                    column(&db, &id, "checked_for"),
+                    Some(format!("2026-11-16T06:{number:02}:00Z")),
+                    "{id}"
+                );
+            }
         }
-        assert_eq!(attention(&db, "t01").as_deref(), Some("mention"));
+    }
+
+    #[tokio::test]
+    async fn should_end_the_run_after_three_requests_when_every_request_fails() {
+        for failure in [
+            ResponseTemplate::new(502),
+            ResponseTemplate::new(200).set_body_json(json!({
+                "data": null,
+                "errors": [{"message": "Something went wrong"}]
+            })),
+        ] {
+            let server = MockServer::start().await;
+            mount_operation(&server, "ActivityBatch", failure).await;
+            let (_dir, conn) = temp_db();
+            insert_issues(&conn, 25);
+            let db = shared_db(conn);
+
+            let run = run_checks(
+                &mock_client(&server.uri()),
+                &SecretString::from(TOKEN),
+                &db,
+                &AtomicBool::new(false),
+                &ctx(&[]),
+                far_future(),
+                &mut CheckFailures::default(),
+            )
+            .await;
+
+            assert!(run.error.is_none());
+            let sizes: Vec<usize> = activity_requests(&server)
+                .await
+                .iter()
+                .map(Vec::len)
+                .collect();
+            assert_eq!(sizes, [10, 5, 1]);
+            for number in 1..=25 {
+                let id = format!("t{number:02}");
+                assert_eq!(column(&db, &id, "checked_for"), None, "{id}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn should_mark_a_thread_checked_after_its_own_request_fails_three_times() {
+        let server = MockServer::start().await;
+        mount_operation(&server, "ActivityBatch", ResponseTemplate::new(502)).await;
+        let (_dir, conn) = temp_db();
+        insert(&conn, &Row::issue("1", "2026-11-16T06:00:00Z"));
+        let db = shared_db(conn);
+        let client = mock_client(&server.uri());
+        let mut failures = CheckFailures::default();
+
+        for attempt in 1..=3 {
+            assert_eq!(
+                column(&db, "1", "checked_for"),
+                None,
+                "before run {attempt}"
+            );
+            let run = run_checks(
+                &client,
+                &SecretString::from(TOKEN),
+                &db,
+                &AtomicBool::new(false),
+                &ctx(&[]),
+                far_future(),
+                &mut failures,
+            )
+            .await;
+            assert!(run.error.is_none(), "run {attempt}");
+        }
+
+        assert_eq!(
+            column(&db, "1", "checked_for").as_deref(),
+            Some("2026-11-16T06:00:00Z")
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
     }
 
     #[tokio::test]
@@ -1883,6 +2084,7 @@ mod tests {
             &AtomicBool::new(false),
             &ctx(&[]),
             far_future(),
+            &mut CheckFailures::default(),
         )
         .await;
 
@@ -2033,6 +2235,7 @@ mod tests {
             &AtomicBool::new(false),
             &ctx(&[]),
             far_future(),
+            &mut CheckFailures::default(),
         )
         .await
     }
@@ -2305,7 +2508,7 @@ mod tests {
 
     #[test]
     fn should_store_nothing_and_report_no_change_when_the_thread_is_deleted_mid_flight() {
-        let (_dir, mut conn) = temp_db();
+        let (_dir, conn) = temp_db();
         let facts = StateFacts {
             is_author: true,
             state: Some(SubjectState::Merged),
@@ -2313,8 +2516,7 @@ mod tests {
             is_draft: false,
         };
 
-        let changed =
-            store_state(&mut conn, &thread_ref(SubjectType::Issue, Some(7)), &facts).unwrap();
+        let changed = store_state(&conn, &thread_ref(SubjectType::Issue, Some(7)), &facts).unwrap();
 
         assert!(!changed);
         let rows: i64 = conn
@@ -2467,6 +2669,7 @@ mod tests {
             &AtomicBool::new(false),
             &ctx(&[]),
             Instant::now(),
+            &mut CheckFailures::default(),
         )
         .await;
 
@@ -2497,6 +2700,7 @@ mod tests {
             &stopped,
             &ctx(&[]),
             far_future(),
+            &mut CheckFailures::default(),
         )
         .await;
 

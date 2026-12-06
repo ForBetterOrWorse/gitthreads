@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { AttentionEventRef } from '../../ipc/bindings/AttentionEventRef';
 import type { ConversationItem } from '../../ipc/bindings/ConversationItem';
 import { collapseToEvents, hiddenRunIds } from './collapse-to-events';
@@ -33,6 +33,7 @@ export function useAttentionExpansion(itemKey: string | null, items: Conversatio
     setState({ itemKey, expanded: NONE });
   }
   const expanded = state.itemKey === itemKey ? state.expanded : NONE;
+  const expand = useCallback((firstId: string) => setState((current) => ({ itemKey, expanded: new Set(current.itemKey === itemKey ? current.expanded : NONE).add(firstId) })), [itemKey]);
   const runIds = useMemo(() => (items === null || events === null ? null : hiddenRunIds(collapseToEvents(items, events))), [items, events]);
 
   let view: AttentionView;
@@ -47,7 +48,7 @@ export function useAttentionExpansion(itemKey: string | null, items: Conversatio
   return {
     view,
     expanded,
-    expand: (firstId) => setState((current) => ({ itemKey, expanded: new Set(current.itemKey === itemKey ? current.expanded : NONE).add(firstId) })),
+    expand,
     expandAll: () => setState({ itemKey, expanded: new Set(runIds) }),
     collapseAll: () => setState({ itemKey, expanded: NONE }),
   };

@@ -53,7 +53,8 @@ describe('AppBanners', () => {
     { name: 'offline with an expiring token', session: { ...session, tokenExpiresAt: inDays(3) }, sync: sync('offline'), shown: [OFFLINE, EXPIRING] },
   ])('should show only the matching banners for $name', ({ session: current, sync: status, hold, shown }) => {
     useSyncStore.setState({ rateLimitResumeAt: hold ?? null });
-    render(<AppBanners session={current} syncStatus={status} onNoExpiryDismissed={() => {}} />);
+    useSyncStore.setState({ syncStatus: status });
+    render(<AppBanners session={current} onNoExpiryDismissed={() => {}} />);
 
     const visible = [OFFLINE, RATE_LIMITED, EXPIRING, EXPIRED, NO_EXPIRY].filter((text) => screen.queryByText(text) !== null);
 
@@ -80,7 +81,8 @@ describe('AppBanners', () => {
     });
 
     it('should show the banner and announce its text during the first sync', () => {
-      render(<AppBanners {...props} syncStatus={syncing(null)} />);
+      useSyncStore.setState({ syncStatus: syncing(null) });
+      render(<AppBanners {...props} />);
       showAfterDelay();
 
       expect(screen.getByText(FIRST_SYNC)).toBeInTheDocument();
@@ -88,19 +90,21 @@ describe('AppBanners', () => {
     });
 
     it('should announce Inbox loaded when the first sync ends', () => {
-      const { rerender } = render(<AppBanners {...props} syncStatus={syncing(null)} />);
+      useSyncStore.setState({ syncStatus: syncing(null) });
+      render(<AppBanners {...props} />);
       showAfterDelay();
       announcer.mockClear();
 
-      rerender(<AppBanners {...props} syncStatus={{ state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' }} />);
+      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' } }));
 
       expect(announcer).toHaveBeenCalledExactlyOnceWith('Inbox loaded');
     });
 
     it('should show no banner and announce nothing when the first sync ends within a second', () => {
-      const { rerender } = render(<AppBanners {...props} syncStatus={syncing(null)} />);
+      useSyncStore.setState({ syncStatus: syncing(null) });
+      render(<AppBanners {...props} />);
       act(() => vi.advanceTimersByTime(500));
-      rerender(<AppBanners {...props} syncStatus={{ state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' }} />);
+      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' } }));
       showAfterDelay();
 
       expect(screen.queryByText(FIRST_SYNC)).not.toBeInTheDocument();
@@ -108,27 +112,30 @@ describe('AppBanners', () => {
     });
 
     it('should show no banner and announce nothing during a regular sync', () => {
-      const { rerender } = render(<AppBanners {...props} syncStatus={sync('idle')} />);
+      useSyncStore.setState({ syncStatus: sync('idle') });
+      render(<AppBanners {...props} />);
       announcer.mockClear();
-      rerender(<AppBanners {...props} syncStatus={syncing('2026-06-01T12:00:00Z')} />);
-      rerender(<AppBanners {...props} syncStatus={{ state: 'idle', lastUpdatedAt: '2026-06-01T12:01:00Z' }} />);
+      act(() => useSyncStore.setState({ syncStatus: syncing('2026-06-01T12:00:00Z') }));
+      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:01:00Z' } }));
 
       expect(screen.queryByText(FIRST_SYNC)).not.toBeInTheDocument();
       expect(announcer).not.toHaveBeenCalled();
     });
 
     it('should announce nothing when the app launches after a sync completed', () => {
-      render(<AppBanners {...props} syncStatus={{ state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' }} />);
+      useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' } });
+      render(<AppBanners {...props} />);
 
       expect(announcer).not.toHaveBeenCalled();
     });
 
     it('should leave the offline banner to announce when the first sync ends offline', () => {
-      const { rerender } = render(<AppBanners {...props} syncStatus={syncing(null)} />);
+      useSyncStore.setState({ syncStatus: syncing(null) });
+      render(<AppBanners {...props} />);
       showAfterDelay();
       announcer.mockClear();
 
-      rerender(<AppBanners {...props} syncStatus={sync('offline')} />);
+      act(() => useSyncStore.setState({ syncStatus: sync('offline') }));
 
       expect(announcer).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(OFFLINE));
     });
@@ -136,13 +143,15 @@ describe('AppBanners', () => {
 
   it('should show the formatted resume time in the rate limited banner', () => {
     useSyncStore.setState({ rateLimitResumeAt: '2026-06-01T15:30:00Z' });
-    render(<AppBanners session={session} syncStatus={sync('idle')} onNoExpiryDismissed={() => {}} />);
+    useSyncStore.setState({ syncStatus: sync('idle') });
+    render(<AppBanners session={session} onNoExpiryDismissed={() => {}} />);
 
     expect(screen.getByText(`GitHub's rate limit was reached. GitThreads will try again at ${formatTime('2026-06-01T15:30:00Z')}.`)).toBeInTheDocument();
   });
 
   it('should list the offline or rate limited banner before the token banner', () => {
-    render(<AppBanners session={{ ...session, tokenExpiresAt: inDays(3) }} syncStatus={sync('offline')} onNoExpiryDismissed={() => {}} />);
+    useSyncStore.setState({ syncStatus: sync('offline') });
+    render(<AppBanners session={{ ...session, tokenExpiresAt: inDays(3) }} onNoExpiryDismissed={() => {}} />);
 
     const offline = screen.getByText(OFFLINE);
     const expiring = screen.getByText(EXPIRING);
@@ -152,10 +161,11 @@ describe('AppBanners', () => {
 
   it('should only offer Replace token when a handler is given', () => {
     const expiring = { ...session, tokenExpiresAt: inDays(3) };
-    const { rerender } = render(<AppBanners session={expiring} syncStatus={sync('idle')} onNoExpiryDismissed={() => {}} />);
+    useSyncStore.setState({ syncStatus: sync('idle') });
+    const { rerender } = render(<AppBanners session={expiring} onNoExpiryDismissed={() => {}} />);
     expect(screen.queryAllByRole('button', { name: 'Replace token' })).toHaveLength(0);
 
-    rerender(<AppBanners session={expiring} syncStatus={sync('idle')} onReplaceToken={() => {}} onNoExpiryDismissed={() => {}} />);
+    rerender(<AppBanners session={expiring} onReplaceToken={() => {}} onNoExpiryDismissed={() => {}} />);
 
     expect(screen.getAllByRole('button', { name: 'Replace token' })[0]).toBeInTheDocument();
   });
@@ -164,11 +174,13 @@ describe('AppBanners', () => {
     const user = userEvent.setup();
     const onDismissed = vi.fn();
     const noExpiry = { ...session, tokenExpiresAt: null };
-    const view = render(<AppBanners session={noExpiry} syncStatus={sync('idle')} onNoExpiryDismissed={onDismissed} />);
+    useSyncStore.setState({ syncStatus: sync('idle') });
+    const view = render(<AppBanners session={noExpiry} onNoExpiryDismissed={onDismissed} />);
 
     await user.click(screen.getByRole('button', { name: 'Dismiss banner' }));
     view.unmount();
-    render(<AppBanners session={noExpiry} syncStatus={sync('idle')} onNoExpiryDismissed={onDismissed} />);
+    useSyncStore.setState({ syncStatus: sync('idle') });
+    render(<AppBanners session={noExpiry} onNoExpiryDismissed={onDismissed} />);
 
     expect(onDismissed).toHaveBeenCalledOnce();
     expect(screen.queryByText(NO_EXPIRY)).not.toBeInTheDocument();
@@ -177,11 +189,12 @@ describe('AppBanners', () => {
   it('should show the no-expiration banner again after the token is replaced', async () => {
     const user = userEvent.setup();
     const noExpiry = { ...session, tokenExpiresAt: null };
-    const { rerender } = render(<AppBanners session={noExpiry} syncStatus={sync('idle')} onNoExpiryDismissed={() => {}} />);
+    useSyncStore.setState({ syncStatus: sync('idle') });
+    const { rerender } = render(<AppBanners session={noExpiry} onNoExpiryDismissed={() => {}} />);
     await user.click(screen.getByRole('button', { name: 'Dismiss banner' }));
 
     localStorage.removeItem(NO_EXPIRY_DISMISSED_KEY);
-    rerender(<AppBanners session={{ ...noExpiry }} syncStatus={sync('idle')} onNoExpiryDismissed={() => {}} />);
+    rerender(<AppBanners session={{ ...noExpiry }} onNoExpiryDismissed={() => {}} />);
 
     expect(screen.getByText(NO_EXPIRY)).toBeInTheDocument();
   });
@@ -191,7 +204,8 @@ describe('AppBanners', () => {
       throw new Error('blocked');
     });
 
-    render(<AppBanners session={{ ...session, tokenExpiresAt: null }} syncStatus={sync('idle')} onNoExpiryDismissed={() => {}} />);
+    useSyncStore.setState({ syncStatus: sync('idle') });
+    render(<AppBanners session={{ ...session, tokenExpiresAt: null }} onNoExpiryDismissed={() => {}} />);
 
     expect(screen.getByText(NO_EXPIRY)).toBeInTheDocument();
   });
@@ -205,7 +219,8 @@ describe('AppBanners', () => {
     const signOut = vi.fn();
     installTauriMocks({ sign_out: signOut });
     useSessionStore.setState({ signOutError: { kind } });
-    render(<AppBanners session={session} syncStatus={sync('idle')} onNoExpiryDismissed={() => {}} />);
+    useSyncStore.setState({ syncStatus: sync('idle') });
+    render(<AppBanners session={session} onNoExpiryDismissed={() => {}} />);
 
     expect(screen.getByText(text)).toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: 'Try again' })[0]);

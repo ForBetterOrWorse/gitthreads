@@ -499,7 +499,7 @@ mod tests {
         let (_b, mut target) = temp_db();
         add_account(&target, 2, "other");
         add_thread(&target, "o1", "2026-01-02T00:00:00Z");
-        let before = build(&target, PREFS).unwrap();
+        let before = build(&target, PREFS).unwrap().accounts;
         let changes_before = target.total_changes();
 
         let result = merge_into(&mut target, &backup);
@@ -511,7 +511,7 @@ mod tests {
             })
         );
         assert_eq!(target.total_changes(), changes_before);
-        assert_eq!(build(&target, PREFS).unwrap(), before);
+        assert_eq!(build(&target, PREFS).unwrap().accounts, before);
         assert_eq!(count(&target, "account"), 1);
         assert_eq!(count(&target, "thread"), 1);
         assert_eq!(count(&target, "attention_event"), 0);

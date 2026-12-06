@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import { type FetchError, useGithubFetch } from '../../hooks/use-github-fetch';
 import { fetchConversation, getCachedConversation } from '../../ipc/commands';
+import { useWindowVisibilityStore } from '../../store/window-visibility-store';
 
 export type UseConversationResult = {
   conversation: Conversation | null;
@@ -22,13 +23,36 @@ export type UseConversationResult = {
 };
 
 /**
- * Loads a thread's conversation: the saved copy first, then the fetched one, which GitHub's answer replaces. The fetch
+ * Loads a thread's conversation: the saved copy first, then the fetched one, which GitHub's answer replaces. Each fetch
+ * names the copy the reader holds, so a stored copy that is current is not sent again. The fetch
  * rules (stale answers, reconnecting, rate limits) live in `useGithubFetch`. It fetches again when a sync moves the
- * thread's `updatedAt` while the thread is open.
+ * thread's `updatedAt` while the thread is open, except while the window is hidden: then it holds the revision it last
+ * fetched, and one fetch applies the newest when the window shows again. A thread's first fetch is never held.
  */
 export function useConversation(threadId: string | null, updatedAt: string | null): UseConversationResult {
   const [saved, setSaved] = useState<{ threadId: string; conversation: Conversation } | null>(null);
-  const fetched = useGithubFetch(threadId, fetchConversation, { fetchName: 'conversation', revision: updatedAt });
+  const hidden = useWindowVisibilityStore((state) => state.hidden);
+  const applied = useRef({ threadId, revision: updatedAt });
+  if (applied.current.threadId !== threadId || !hidden) {
+    applied.current = { threadId, revision: updatedAt };
+  }
+  const held = useRef<Conversation | null>(null);
+  const fetched = useGithubFetch(
+    threadId,
+    async (id) => {
+      // `held` is the copy shown for the thread being fetched, so it is never another thread's. The answer resolves to the copy this call offered, even if a newer one shows by then.
+      const offered = held.current;
+      const answer = await fetchConversation(id, offered?.fetchedForUpdatedAt ?? null);
+      if (answer.kind === 'full') {
+        return answer.conversation;
+      }
+      if (offered === null) {
+        throw new Error('The app answered "unchanged" to a fetch that held no copy.');
+      }
+      return offered;
+    },
+    { fetchName: 'conversation', revision: applied.current.revision }
+  );
 
   useEffect(() => {
     if (threadId === null) {
@@ -49,6 +73,7 @@ export function useConversation(threadId: string | null, updatedAt: string | nul
 
   const savedOwn = saved !== null && saved.threadId === threadId ? saved.conversation : null;
   const conversation = fetched.data ?? savedOwn;
+  held.current = conversation;
   const { error } = fetched;
 
   return {

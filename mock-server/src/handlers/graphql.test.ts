@@ -11,6 +11,7 @@ const ENDPOINT = `${BASE_URL}/graphql`;
 const queries: Record<string, string> = {
   IssueConversation: 'query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { issue(number: $number) { title } } }',
   PullRequestConversation: 'query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { title } } }',
+  PullRequestHead: 'query PullRequestHead($owner: String!, $name: String!, $number: Int!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { merged } } }',
   PullRequestChecks: 'query PullRequestChecks($owner: String!, $name: String!, $number: Int!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { statusCheckRollup { state } } } }',
   DiscussionConversation: 'query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { discussion(number: $number) { title } } }',
   CommitConversation: 'query CommitConversation($owner: String!, $name: String!, $oid: GitObjectID!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { object(oid: $oid) { oid } } }',
@@ -22,7 +23,7 @@ interface GraphqlBody {
   // Responses are asserted by path, so the payload stays loosely typed.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   data?: Record<string, any> | null;
-  errors?: { type: string; path?: string[]; message: string }[];
+  errors?: { type: string; path?: (string | number)[]; message: string }[];
   message?: string;
 }
 
@@ -306,6 +307,39 @@ describe('DeleteRef', () => {
 
     expect(body.data?.deleteRef).toBeNull();
     expect(body.errors?.[0]).toMatchObject({ type: 'NOT_FOUND', path: ['deleteRef'] });
+  });
+});
+
+describe('PullRequestHead', () => {
+  it('should answer with the head fields of a pull request and no timeline', async () => {
+    const state = createState();
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest', (pr) => pr.headRef !== null);
+
+    const { body } = await run(state, 'PullRequestHead', { owner, name, number: conversation.number });
+
+    expect(body.errors).toBeUndefined();
+    expect(body.data?.repository.pullRequest).toEqual({
+      url: conversation.htmlUrl,
+      merged: conversation.merged,
+      headRefOid: conversation.headRefOid,
+      headRef: { id: conversation.headRef?.id, name: conversation.headRef?.name, target: { oid: conversation.headRef?.target.oid } },
+      headRepository: { defaultBranchRef: { name: conversation.headRepository.defaultBranchRef.name } },
+    });
+  });
+});
+
+describe('PullRequestConversation with an unreadable cross-reference', () => {
+  it('should return a null timeline node with a FORBIDDEN error scoped to its source, between intact rows', async () => {
+    const state = createState();
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest', (pr) => pr.title === 'Conversation: cross-reference from a private repository');
+
+    const { status, body } = await run(state, 'PullRequestConversation', { owner, name, number: conversation.number });
+
+    expect(status).toBe(200);
+    expect(body.data?.repository.pullRequest.title).toBe(conversation.title);
+    expect(body.data?.repository.pullRequest.timelineItems.nodes).toMatchObject([{ id: 'IC_error_case_first' }, null, { id: 'IC_error_case_second' }]);
+    expect(body.errors).toHaveLength(1);
+    expect(body.errors?.[0]).toMatchObject({ type: 'FORBIDDEN', path: ['repository', 'pullRequest', 'timelineItems', 'nodes', 1, 'source'] });
   });
 });
 
@@ -600,7 +634,7 @@ describe('ActivityBatch discussion', () => {
   });
 });
 
-/** Every object in a response that has a `__typename` or sits under `nodes`, at any depth. */
+/** Every object in a response that has a `__typename` or sits under `nodes`, at any depth. A null node is left out. */
 function nodesOf(value: unknown): Record<string, unknown>[] {
   if (Array.isArray(value)) {
     return value.flatMap(nodesOf);
@@ -609,7 +643,7 @@ function nodesOf(value: unknown): Record<string, unknown>[] {
     return [];
   }
   const record = value as Record<string, unknown>;
-  const nested = Object.entries(record).flatMap(([key, child]) => (key === 'nodes' ? (child as unknown[]).flatMap((node) => [node as Record<string, unknown>, ...nodesOf(node)]) : nodesOf(child)));
+  const nested = Object.entries(record).flatMap(([key, child]) => (key === 'nodes' ? (child as unknown[]).filter((node) => node !== null).flatMap((node) => [node as Record<string, unknown>, ...nodesOf(node)]) : nodesOf(child)));
   return nested;
 }
 
@@ -675,7 +709,8 @@ describe('conversation events', () => {
     const { number } = thread.conversation as { number: number };
     const { body } = await run(state, operation, { owner, name, number });
     const field = operation === 'IssueConversation' ? 'issue' : 'pullRequest';
-    return body.data?.repository[field].timelineItems.nodes as Record<string, unknown>[];
+    // An unreadable node comes back null, and the app drops it.
+    return (body.data?.repository[field].timelineItems.nodes as (Record<string, unknown> | null)[]).filter((node) => node !== null);
   }
 
   /** The GraphQL `__typename` of each mock conversation-only type. A type added to `MockConversationOnlyItem` fails to compile until it has an entry, so the test below checks every such type, including one left out of the generator's conversation-only filter. */
@@ -1068,7 +1103,7 @@ describe('error-case threads', () => {
     return { ...found, conversation: found.conversation };
   }
 
-  /** The Delete branch rules the app checks on a fresh `PullRequestConversation` answer before it deletes. */
+  /** The Delete branch rules the app checks on a fresh `PullRequestHead` answer before it deletes. */
   function deletable(pullRequest: { headRefOid: string; headRef: { name: string; target: { oid: string } } | null; headRepository: { defaultBranchRef: { name: string } } }): boolean {
     return pullRequest.headRef !== null && pullRequest.headRef.target.oid === pullRequest.headRefOid && pullRequest.headRef.name !== pullRequest.headRepository.defaultBranchRef.name;
   }
@@ -1247,7 +1282,7 @@ describe('error-case threads', () => {
       const first = await run(state, 'PullRequestConversation', variables);
       const duplicate = await run(state, 'PullRequestConversation', variables);
       clock.ms += FIRST_ANSWER_GRACE_MS;
-      const later = await run(state, 'PullRequestConversation', variables);
+      const later = await run(state, 'PullRequestHead', variables);
 
       const answers = [first, duplicate, later].map(({ body }) => body.data?.repository.pullRequest as PullRequestAnswer);
       expect(answers.map(deletable)).toEqual([true, true, false]);
