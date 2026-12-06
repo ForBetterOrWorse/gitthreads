@@ -17,7 +17,8 @@ use crate::state::{ClosableDb, lock_db};
 
 /// Version of what an activity check writes. Bump it in any change that alters what a check
 /// writes (classification, anchors, fragments, state fields): at the next launch the active
-/// account's live threads are checked again and its stored conversations are dropped.
+/// account's live threads are checked again and their CI links are looked up again. Stored
+/// conversations stay, because no check writes into one.
 pub const CHECK_VERSION: u32 = 1;
 /// Threads one round of a run takes from the queue.
 pub const ROUND_LIMIT: usize = 100;
@@ -54,9 +55,7 @@ impl ThreadRef {
     /// GitHub updated it after its anchor. Any other thread has no event after its anchor, so a
     /// state check reads all there is to keep.
     fn needs_events(&self) -> bool {
-        self.anchor
-            .as_deref()
-            .is_none_or(|anchor| classify::attention::is_after(&self.updated_at, anchor))
+        classify::attention::needs_events(&self.updated_at, self.anchor.as_deref())
     }
 }
 

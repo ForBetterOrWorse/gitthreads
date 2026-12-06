@@ -658,16 +658,17 @@ impl Syncer {
         }
     }
 
-    /// Classification depends on the team handles, so every live thread is checked again.
+    /// Team handles decide how events after a thread's anchor are classified, so the live threads
+    /// that get a full check are checked again. Other threads and CI links stay.
     fn requeue_activity_checks(&self) -> Result<(), Failure> {
         self.require_account()?;
-        self.with_db(|conn| threads::requeue_all(conn))?;
+        self.with_db(|conn| threads::requeue_full_checks(conn))?;
         Ok(())
     }
 
     /// Local only, so an offline launch still runs it. When the active account's derived thread data
-    /// was built by an older `CHECK_VERSION`, every live thread is checked again and the stored
-    /// conversations are dropped.
+    /// was built by an older `CHECK_VERSION`, every live thread is checked again and its CI link is
+    /// looked up again. Stored conversations stay.
     fn rebuild_outdated_data(&self) -> Result<(), Failure> {
         self.with_db(|conn| {
             let Some(row) = account::get(conn)? else {
@@ -2955,7 +2956,7 @@ mod tests {
             harness.query::<i64>("SELECT COUNT(*) FROM thread WHERE checked_for IS NULL"),
             2
         );
-        assert_eq!(harness.query::<i64>("SELECT COUNT(*) FROM conversation"), 0);
+        assert_eq!(harness.query::<i64>("SELECT COUNT(*) FROM conversation"), 2);
         assert_eq!(
             harness.query::<i64>("SELECT check_version FROM account"),
             i64::from(CHECK_VERSION)

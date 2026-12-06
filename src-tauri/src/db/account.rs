@@ -53,12 +53,12 @@ pub fn set_first_sync_done(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 /// Rebuilds the account's derived thread data: puts every live thread back in the activity-check
-/// queue, drops the stored conversations, and records `check_version`. One transaction, so a
-/// failure leaves the old version in place and the next launch retries. User-owned columns stay.
+/// queue and the CI link queue, and records `check_version`. Stored conversations stay, because no
+/// check writes into one. One transaction, so a failure leaves the old version in place and the
+/// next launch retries. User-owned columns stay.
 pub fn reset_derived_data(conn: &Connection, check_version: u32) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
     super::threads::requeue_all(&tx)?;
-    tx.execute("DELETE FROM conversation", [])?;
     tx.execute(
         "UPDATE account SET check_version = ?1",
         params![check_version],
@@ -247,7 +247,7 @@ mod tests {
 
         let (owned_after, unchecked, conversations, version) = snapshot(&conn);
         assert_eq!(owned_after, owned_before);
-        assert_eq!((unchecked, conversations, version), (2, 0, 3));
+        assert_eq!((unchecked, conversations, version), (2, 2, 3));
         assert_eq!(get(&conn).unwrap().unwrap().check_version, 3);
     }
 

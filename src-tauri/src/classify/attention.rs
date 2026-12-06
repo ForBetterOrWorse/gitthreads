@@ -142,6 +142,12 @@ pub(crate) fn is_after(candidate: &str, anchor: &str) -> bool {
     }
 }
 
+/// Whether a thread can have events after its anchor: it was never read (`None`), or GitHub
+/// updated it after the anchor. Only such a thread gets a full activity check.
+pub(crate) fn needs_events(updated_at: &str, anchor: Option<&str>) -> bool {
+    anchor.is_none_or(|anchor| is_after(updated_at, anchor))
+}
+
 /// Keeps the events created after `anchor`. A `None` anchor (never read) keeps every event.
 pub fn keep_after<'a>(events: &'a [ActivityEvent], anchor: Option<&str>) -> Vec<&'a ActivityEvent> {
     events

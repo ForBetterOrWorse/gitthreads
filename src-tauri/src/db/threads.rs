@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, types::Type};
 
+use crate::classify::attention::needs_events;
 use crate::conversation::ci_run::{CiTitle, parse_title};
 use crate::db::attention_events;
 use crate::dto::{
@@ -374,6 +375,42 @@ pub fn requeue_all(conn: &Connection) -> rusqlite::Result<usize> {
         "UPDATE thread SET checked_for = NULL, ci_pr_checked_for = NULL WHERE is_done = 0",
         [],
     )
+}
+
+/// Puts the live threads that get a full activity check back in the activity-check queue: those
+/// never read, or updated after their anchor (`needs_events`). Team handles only change how events
+/// after the anchor are classified, so every other thread keeps its result. CI links never depend
+/// on teams and stay.
+pub fn requeue_full_checks(conn: &Connection) -> rusqlite::Result<usize> {
+    let tx = conn.unchecked_transaction()?;
+    let ids: Vec<String> = {
+        let mut stmt = tx.prepare(
+            "SELECT id, updated_at, COALESCE(unread_since, last_read_at) FROM thread WHERE is_done = 0",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        let mut ids = Vec::new();
+        for row in rows {
+            let (id, updated_at, anchor) = row?;
+            if needs_events(&updated_at, anchor.as_deref()) {
+                ids.push(id);
+            }
+        }
+        ids
+    };
+    {
+        let mut requeue = tx.prepare("UPDATE thread SET checked_for = NULL WHERE id = ?1")?;
+        for id in &ids {
+            requeue.execute(params![id])?;
+        }
+    }
+    tx.commit()?;
+    Ok(ids.len())
 }
 
 pub fn set_subject_number(conn: &Connection, id: &str, number: i64) -> rusqlite::Result<()> {
@@ -1558,6 +1595,59 @@ mod tests {
             None
         );
         assert!(column::<Option<String>>(&conn, "2", "ci_pr_checked_for").is_some());
+    }
+
+    #[test]
+    fn should_requeue_only_threads_that_get_a_full_check_after_a_team_change() {
+        let (_dir, mut conn) = temp_db();
+        let checked = "2026-11-16T06:00:00Z";
+        // (id, updated_at, last_read_at, requeued)
+        let cases = [
+            ("unread", checked, None, true),
+            (
+                "updated_after_read",
+                "2026-11-16T06:00:00Z",
+                Some("2026-11-10T00:00:00Z"),
+                true,
+            ),
+            (
+                "read",
+                "2026-11-10T00:00:00Z",
+                Some("2026-11-16T06:00:00Z"),
+                false,
+            ),
+            // Same instant, different spelling: not after the anchor.
+            (
+                "same_instant",
+                "2026-11-16T06:00:00Z",
+                Some("2026-11-16T07:00:00+01:00"),
+                false,
+            ),
+        ];
+        for (id, updated_at, last_read_at, _) in cases {
+            upsert(&mut conn, &notification(id, updated_at, true), None);
+            conn.execute(
+                "UPDATE thread SET last_read_at = ?2, checked_for = ?3, ci_pr_checked_for = ?3
+                 WHERE id = ?1",
+                params![id, last_read_at, checked],
+            )
+            .unwrap();
+        }
+
+        assert_eq!(requeue_full_checks(&conn).unwrap(), 2);
+
+        for (id, .., requeued) in cases {
+            assert_eq!(
+                column::<Option<String>>(&conn, id, "checked_for").is_none(),
+                requeued,
+                "{id}"
+            );
+            assert_eq!(
+                column::<Option<String>>(&conn, id, "ci_pr_checked_for").as_deref(),
+                Some(checked),
+                "{id}"
+            );
+        }
     }
 
     #[test]
