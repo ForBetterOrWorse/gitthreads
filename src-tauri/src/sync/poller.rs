@@ -288,13 +288,14 @@ enum Next {
 #[derive(Debug, Default)]
 struct Changes {
     new_ids: Vec<String>,
+    seen_new_ids: HashSet<String>,
     changed: bool,
 }
 
 impl Changes {
     fn record(&mut self, outcome: &PageOutcome) {
         for id in &outcome.new_ids {
-            if !self.new_ids.contains(id) {
+            if self.seen_new_ids.insert(id.clone()) {
                 self.new_ids.push(id.clone());
             }
         }
@@ -1197,6 +1198,22 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const ACCOUNT_ID: i64 = 42;
+
+    #[test]
+    fn should_keep_first_seen_order_and_drop_duplicate_new_ids_across_pages() {
+        let page = |ids: &[&str]| PageOutcome {
+            new_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+            changed_ids: Vec::new(),
+            all_newer_than_high_water: false,
+            max_updated_at: None,
+        };
+        let mut changes = Changes::default();
+
+        changes.record(&page(&["b", "a", "b"]));
+        changes.record(&page(&["c", "a"]));
+
+        assert_eq!(changes.new_ids, ["b", "a", "c"]);
+    }
     const STORED_EXPIRY: &str = "2026-11-23T07:00:00Z";
     const STORED_EXPIRY_HEADER: &str = "2026-11-23 07:00:00 UTC";
     const WAIT_LIMIT: Duration = Duration::from_secs(10);

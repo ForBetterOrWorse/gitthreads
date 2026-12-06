@@ -222,16 +222,16 @@ async fn resolve_number(
 }
 
 /// Stores the attention events the facts hold after the thread's attention anchor, and the thread's
-/// fields, in one transaction so a read or unread action cannot move the anchor in between. A
-/// stored event keeps its `read` and `cleared`, and stays when it leaves the check's window.
+/// fields. The caller runs it inside a transaction so a read or unread action cannot move the anchor
+/// in between. A stored event keeps its `read` and `cleared`, and stays when it leaves the check's
+/// window.
 fn store_facts(
-    conn: &mut Connection,
+    conn: &Connection,
     ctx: &SyncContext,
     thread: &ThreadRef,
     facts: &ActivityFacts,
 ) -> rusqlite::Result<bool> {
-    let tx = conn.transaction()?;
-    let anchor = match threads::attention_anchor(&tx, &thread.id) {
+    let anchor = match threads::attention_anchor(conn, &thread.id) {
         Ok(anchor) => anchor,
         // Marked Done and deleted while the request was in flight.
         Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(false),
@@ -249,7 +249,7 @@ fn store_facts(
             })
         })
         .collect();
-    let inserted = attention_events::insert_new(&tx, &thread.id, &events)?;
+    let inserted = attention_events::insert_new(conn, &thread.id, &events)?;
     let activity = CheckedActivity {
         state: CheckedState {
             is_author: facts.is_author,
@@ -265,15 +265,14 @@ fn store_facts(
         ),
         first_new_anchor: anchor,
     };
-    let fields_changed = threads::store_activity(&tx, &thread.id, &activity, &thread.updated_at)?;
-    tx.commit()?;
+    let fields_changed = threads::store_activity(conn, &thread.id, &activity, &thread.updated_at)?;
     Ok(inserted > 0 || fields_changed)
 }
 
 /// Stores the authorship and state a state check found, and leaves the thread's attention events and
 /// latest comment as they are.
 fn store_state(
-    conn: &mut Connection,
+    conn: &Connection,
     thread: &ThreadRef,
     facts: &StateFacts,
 ) -> rusqlite::Result<bool> {
@@ -524,24 +523,32 @@ impl Drain<'_> {
         piece: &[(ThreadRef, i64)],
         outcomes: Vec<Result<Found, RequestError>>,
     ) -> Result<(), CheckError> {
-        for ((thread, _), outcome) in piece.iter().zip(outcomes) {
-            let (db, stopped, ctx) = (self.db, self.stopped, self.ctx);
-            let changed = match outcome {
-                Ok(Found::Full(facts)) => {
-                    self.failures.forget(thread);
-                    with_db(db, stopped, |conn| store_facts(conn, ctx, thread, &facts))
-                }
-                Ok(Found::State(facts)) => {
-                    self.failures.forget(thread);
-                    with_db(db, stopped, |conn| store_state(conn, thread, &facts))
-                }
-                Err(error) => {
-                    debug_assert!(is_thread_scoped(&error), "{error:?}");
-                    mark_checked(db, stopped, thread)
-                }
-            }?;
-            self.changed |= changed;
-        }
+        let (db, stopped, ctx) = (self.db, self.stopped, self.ctx);
+        let failures = &mut self.failures;
+        let changed = with_db(db, stopped, |conn| {
+            let tx = conn.transaction()?;
+            let mut changed = false;
+            for ((thread, _), outcome) in piece.iter().zip(outcomes) {
+                changed |= match outcome {
+                    Ok(Found::Full(facts)) => {
+                        failures.forget(thread);
+                        store_facts(&tx, ctx, thread, &facts)?
+                    }
+                    Ok(Found::State(facts)) => {
+                        failures.forget(thread);
+                        store_state(&tx, thread, &facts)?
+                    }
+                    Err(error) => {
+                        debug_assert!(is_thread_scoped(&error), "{error:?}");
+                        threads::mark_checked(&tx, &thread.id, &thread.updated_at)?;
+                        false
+                    }
+                };
+            }
+            tx.commit()?;
+            Ok(changed)
+        })?;
+        self.changed |= changed;
         Ok(())
     }
 }
@@ -2501,7 +2508,7 @@ mod tests {
 
     #[test]
     fn should_store_nothing_and_report_no_change_when_the_thread_is_deleted_mid_flight() {
-        let (_dir, mut conn) = temp_db();
+        let (_dir, conn) = temp_db();
         let facts = StateFacts {
             is_author: true,
             state: Some(SubjectState::Merged),
@@ -2509,8 +2516,7 @@ mod tests {
             is_draft: false,
         };
 
-        let changed =
-            store_state(&mut conn, &thread_ref(SubjectType::Issue, Some(7)), &facts).unwrap();
+        let changed = store_state(&conn, &thread_ref(SubjectType::Issue, Some(7)), &facts).unwrap();
 
         assert!(!changed);
         let rows: i64 = conn
