@@ -752,14 +752,17 @@ impl Syncer {
     }
 
     /// Returns whether the stored team handles changed. A failure other than auth, offline, or a rate
-    /// limit keeps the stored teams and marks them unconfirmed, so a later tick fetches again.
+    /// limit keeps the stored teams. A server error marks them unconfirmed, so a later tick fetches
+    /// again; a refusal (such as a `403` for a token that cannot read teams) stays until the next
+    /// launch, so it does not cost a request every tick.
     async fn refresh_teams(&mut self, token: &SecretString) -> Result<bool, Failure> {
         let fetched = match fetch_team_handles(&self.shared.github, token).await {
             Ok(fetched) => fetched,
             Err(error) => {
+                let transient = error.is_transient();
                 return match Failure::from(error) {
                     Failure::Other => {
-                        self.teams_unconfirmed = true;
+                        self.teams_unconfirmed = transient;
                         Ok(false)
                     }
                     failure => Err(failure),
@@ -1558,10 +1561,10 @@ mod tests {
             .await;
     }
 
-    async fn mount_teams_failing(server: &MockServer) {
+    async fn mount_teams_failing(server: &MockServer, status: u16) {
         Mock::given(method("GET"))
             .and(path("/user/teams"))
-            .respond_with(ResponseTemplate::new(500))
+            .respond_with(ResponseTemplate::new(status))
             .mount(server)
             .await;
     }
@@ -2443,7 +2446,7 @@ mod tests {
      {
         let server = start_server().await;
         mount_user(&server, STORED_EXPIRY_HEADER).await;
-        mount_teams_failing(&server).await;
+        mount_teams_failing(&server, 500).await;
         mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
         let harness = Harness::new(&server.uri());
         let mut syncer = harness.syncer();
@@ -2453,6 +2456,22 @@ mod tests {
         syncer.run_work(Work::Poll).await.unwrap();
 
         assert_eq!(requests_to(&server, "/user/teams").await, 3);
+    }
+
+    #[tokio::test]
+    async fn should_not_ask_for_teams_again_on_later_ticks_after_github_refuses_them() {
+        let server = start_server().await;
+        mount_user(&server, STORED_EXPIRY_HEADER).await;
+        mount_teams_failing(&server, 403).await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        let mut syncer = harness.syncer();
+
+        syncer.run_work(Work::Launch).await.unwrap();
+        syncer.run_work(Work::Poll).await.unwrap();
+        syncer.run_work(Work::Poll).await.unwrap();
+
+        assert_eq!(requests_to(&server, "/user/teams").await, 1);
     }
 
     #[tokio::test]
