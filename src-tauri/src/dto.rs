@@ -1282,6 +1282,16 @@ pub struct Conversation {
     pub fetched_for_updated_at: String,
 }
 
+/// What `fetch_conversation` answers. `Unchanged` says the copy the webview holds is the current
+/// one, so the conversation is not sent again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum ConversationAnswer {
+    Unchanged,
+    Full { conversation: Box<Conversation> },
+}
+
 /// A job's outcome in GitHub's Actions API: the values of `conclusion` in GitHub's job schema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

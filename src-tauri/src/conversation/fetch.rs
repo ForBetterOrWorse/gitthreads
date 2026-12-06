@@ -33,8 +33,8 @@ use crate::db::account;
 use crate::db::conversations::{self, FetchThread};
 use crate::db::threads;
 use crate::dto::{
-    AuthMethod, CiRun, CiRunDetails, CiRunResult, Conversation, ConversationError,
-    ConversationKind, SubjectType,
+    AuthMethod, CiRun, CiRunDetails, CiRunResult, Conversation, ConversationAnswer,
+    ConversationError, ConversationKind, SubjectType,
 };
 use crate::error::AppError;
 use crate::github::GitHubClient;
@@ -236,28 +236,44 @@ pub(super) fn forbidden_unless_oauth(
 
 /// The stored conversation, from SQLite only. A missing row, a closed DB, a payload stored in
 /// another format than `CONVERSATION_FORMAT`, or a payload that no longer parses gives `None`, so
-/// the pane shows its loader instead of content that is about to change shape.
+/// the pane shows its loader instead of content that is about to change shape. The payload is
+/// parsed after the database lock is released.
 pub fn cached(db: &ClosableDb, thread_id: &str) -> Result<Option<Conversation>, AppError> {
-    let db = lock_db(db);
-    let Some(conn) = db.as_ref() else {
-        return Ok(None);
+    let payload = {
+        let db = lock_db(db);
+        let Some(conn) = db.as_ref() else {
+            return Ok(None);
+        };
+        if account::get(conn)?.is_none() {
+            return Ok(None);
+        }
+        conversations::get(conn, thread_id)?
+            .filter(|stored| stored.format == CONVERSATION_FORMAT)
+            .map(|stored| stored.payload_json)
     };
-    if account::get(conn)?.is_none() {
-        return Ok(None);
-    }
-    Ok(conversations::get(conn, thread_id)?
-        .filter(|stored| stored.format == CONVERSATION_FORMAT)
-        .and_then(|stored| serde_json::from_str(&stored.payload_json).ok()))
+    Ok(payload.and_then(|payload| serde_json::from_str(&payload).ok()))
 }
 
 pub(super) struct Lookup {
     pub(super) account_id: i64,
     pub(super) viewer_login: String,
     pub(super) thread: FetchThread,
-    pub(super) cached: Option<Conversation>,
 }
 
+/// The stored payload of a thread's conversation, when it was fetched for the thread's current
+/// `updated_at` and in `CONVERSATION_FORMAT`. It is not parsed.
+struct CurrentCopy(Option<String>);
+
 pub(super) fn lookup(db: &ClosableDb, thread_id: &str) -> Result<Lookup, ConversationError> {
+    read_lookup(db, thread_id, false).map(|(found, _)| found)
+}
+
+/// Copies the payload out, so the caller parses it after the database lock is released.
+fn read_lookup(
+    db: &ClosableDb,
+    thread_id: &str,
+    with_copy: bool,
+) -> Result<(Lookup, CurrentCopy), ConversationError> {
     let db = lock_db(db);
     let conn = db.as_ref().ok_or(ConversationError::Gone)?;
     let row = account::get(conn)
@@ -266,19 +282,25 @@ pub(super) fn lookup(db: &ClosableDb, thread_id: &str) -> Result<Lookup, Convers
     let thread = conversations::fetch_thread(conn, thread_id)
         .map_err(storage)?
         .ok_or(ConversationError::Gone)?;
-    let stored = conversations::get(conn, thread_id).map_err(storage)?;
-    let cached = stored
-        .filter(|stored| {
-            stored.fetched_for_updated_at == thread.updated_at
-                && stored.format == CONVERSATION_FORMAT
-        })
-        .and_then(|stored| serde_json::from_str(&stored.payload_json).ok());
-    Ok(Lookup {
-        account_id: row.account.id,
-        viewer_login: row.account.login,
-        thread,
-        cached,
-    })
+    let copy = if with_copy {
+        conversations::get(conn, thread_id)
+            .map_err(storage)?
+            .filter(|stored| {
+                stored.fetched_for_updated_at == thread.updated_at
+                    && stored.format == CONVERSATION_FORMAT
+            })
+            .map(|stored| stored.payload_json)
+    } else {
+        None
+    };
+    Ok((
+        Lookup {
+            account_id: row.account.id,
+            viewer_login: row.account.login,
+            thread,
+        },
+        CurrentCopy(copy),
+    ))
 }
 
 pub(super) fn html_url(thread: &FetchThread) -> Result<String, ConversationError> {
@@ -797,22 +819,35 @@ async fn fetch_from_github(
     .await
 }
 
-/// The conversation for a thread. The cache answers when it was fetched for the thread's current
-/// `updated_at`; otherwise GitHub is asked and the answer is stored. Callers that arrive while a
-/// fetch for the same thread and `updated_at` runs wait for it and share its result.
+/// The conversation for a thread. `held_updated_at` is the `updated_at` the caller's copy was
+/// fetched for, if it has one. When the stored copy is current and equals it, the answer is
+/// `Unchanged` and the payload is never parsed. Otherwise the cache answers when it was fetched
+/// for the thread's current `updated_at`, else GitHub is asked and the answer is stored. Callers
+/// that arrive while a fetch for the same thread and `updated_at` runs wait for it and share its
+/// result.
 pub async fn fetch_conversation(
     env: &FetchEnv<'_>,
     fetches: &ConversationFetches,
     thread_id: &str,
-) -> Result<Conversation, ConversationError> {
-    let Lookup {
-        account_id,
-        viewer_login,
-        thread,
-        cached,
-    } = lookup(env.db, thread_id)?;
-    if let Some(conversation) = cached {
-        return Ok(conversation);
+    held_updated_at: Option<&str>,
+) -> Result<ConversationAnswer, ConversationError> {
+    let (
+        Lookup {
+            account_id,
+            viewer_login,
+            thread,
+        },
+        CurrentCopy(current),
+    ) = read_lookup(env.db, thread_id, true)?;
+    if let Some(payload) = current {
+        if held_updated_at == Some(thread.updated_at.as_str()) {
+            return Ok(ConversationAnswer::Unchanged);
+        }
+        if let Ok(conversation) = serde_json::from_str(&payload) {
+            return Ok(ConversationAnswer::Full {
+                conversation: Box::new(conversation),
+            });
+        }
     }
     let key = FetchKey {
         account_id,
@@ -829,7 +864,9 @@ pub async fn fetch_conversation(
     if in_flight.get(&key).is_some_and(|c| Arc::ptr_eq(c, &cell)) {
         in_flight.remove(&key);
     }
-    result
+    result.map(|conversation| ConversationAnswer::Full {
+        conversation: Box::new(conversation),
+    })
 }
 
 async fn fetch_and_store(
@@ -916,6 +953,17 @@ mod tests {
         }
         fn delete(&self, _: i64) -> Result<(), CredentialError> {
             Ok(())
+        }
+    }
+
+    async fn fetch_conversation(
+        env: &FetchEnv<'_>,
+        fetches: &ConversationFetches,
+        thread_id: &str,
+    ) -> Result<Conversation, ConversationError> {
+        match super::fetch_conversation(env, fetches, thread_id, None).await? {
+            ConversationAnswer::Full { conversation } => Ok(*conversation),
+            ConversationAnswer::Unchanged => panic!("no held copy, so never unchanged"),
         }
     }
 
@@ -1015,6 +1063,96 @@ mod tests {
             sleeper,
         };
         fetch_conversation(&env, &ConversationFetches::default(), "t1").await
+    }
+
+    async fn run_holding(
+        server: &MockServer,
+        db: &ClosableDb,
+        held_updated_at: Option<&str>,
+    ) -> ConversationAnswer {
+        let github = mock_client(&server.uri());
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth(Arc::new(FixedToken)),
+            db,
+            sleeper: &RecordingSleeper::default(),
+        };
+        super::fetch_conversation(&env, &ConversationFetches::default(), "t1", held_updated_at)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn should_answer_unchanged_only_when_the_held_copy_is_the_current_stored_one() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            issue_page(vec![comment("IC_1")], None),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        let first = run(&server, &db).await.unwrap();
+        assert_eq!(request_count(&server).await, 1);
+
+        assert_eq!(
+            run_holding(&server, &db, Some(UPDATED)).await,
+            ConversationAnswer::Unchanged
+        );
+        for held in [None, Some("2026-11-15T06:00:00Z")] {
+            assert_eq!(
+                run_holding(&server, &db, held).await,
+                ConversationAnswer::Full {
+                    conversation: Box::new(first.clone())
+                }
+            );
+        }
+        assert_eq!(request_count(&server).await, 1);
+    }
+
+    #[tokio::test]
+    async fn should_not_parse_the_stored_payload_to_answer_unchanged() {
+        let server = MockServer::start().await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        conversations::put(
+            lock_db(&db).as_ref().unwrap(),
+            "t1",
+            UPDATED,
+            CONVERSATION_FORMAT,
+            "not json",
+        )
+        .unwrap();
+
+        assert_eq!(
+            run_holding(&server, &db, Some(UPDATED)).await,
+            ConversationAnswer::Unchanged
+        );
+        assert_eq!(request_count(&server).await, 0);
+    }
+
+    #[tokio::test]
+    async fn should_fetch_when_the_held_copy_matches_only_a_stale_stored_one() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            issue_page(vec![comment("IC_1")], None),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        run(&server, &db).await.unwrap();
+        let newer = "2026-11-17T06:00:00Z";
+        set_updated_at(&db, newer);
+
+        let answer = run_holding(&server, &db, Some(UPDATED)).await;
+
+        let ConversationAnswer::Full { conversation } = answer else {
+            panic!("a stale stored copy must be fetched again");
+        };
+        assert_eq!(conversation.fetched_for_updated_at, newer);
+        assert_eq!(request_count(&server).await, 2);
     }
 
     #[tokio::test]

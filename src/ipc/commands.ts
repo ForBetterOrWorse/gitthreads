@@ -7,6 +7,7 @@ import type { AttentionCategory } from './bindings/AttentionCategory';
 import type { BackupError } from './bindings/BackupError';
 import type { BackupPreferences } from './bindings/BackupPreferences';
 import type { Conversation } from './bindings/Conversation';
+import type { ConversationAnswer } from './bindings/ConversationAnswer';
 import type { ConversationError } from './bindings/ConversationError';
 import type { DeleteBranchError } from './bindings/DeleteBranchError';
 import type { DeleteBranchFailure } from './bindings/DeleteBranchFailure';
@@ -48,7 +49,7 @@ export type CommandTable = {
   queued_action_count: { args: undefined; result: number };
   send_queued_actions: { args: { timeoutMs: number }; result: SendQueuedResult };
   get_cached_conversation: { args: { threadId: string }; result: Conversation | null };
-  fetch_conversation: { args: { threadId: string }; result: Conversation };
+  fetch_conversation: { args: { threadId: string; heldUpdatedAt: string | null }; result: ConversationAnswer };
   fetch_pr_checks: { args: { threadId: string }; result: PullRequestChecks };
   delete_branch: { args: { threadId: string }; result: void };
   open_link: { args: { url: string }; result: void };
@@ -295,9 +296,13 @@ export function getCachedConversation(threadId: string): Promise<Conversation | 
   return call('get_cached_conversation', { threadId });
 }
 
-/** Asks GitHub only when the cache is older than the thread. Rejects with a `ConversationError`. */
-export function fetchConversation(threadId: string): Promise<Conversation> {
-  return call('fetch_conversation', { threadId });
+/**
+ * Asks GitHub only when the cache is older than the thread. `heldUpdatedAt` is the `fetchedForUpdatedAt` of the copy the
+ * caller holds, or `null` when it holds none. The answer is `unchanged` only when that copy is the current one.
+ * Rejects with a `ConversationError`.
+ */
+export function fetchConversation(threadId: string, heldUpdatedAt: string | null): Promise<ConversationAnswer> {
+  return call('fetch_conversation', { threadId, heldUpdatedAt });
 }
 
 /** Asks GitHub on every call and stores nothing. Rejects with a `ConversationError`. */

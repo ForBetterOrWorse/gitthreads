@@ -2,7 +2,9 @@ use tauri::{AppHandle, Manager};
 
 use crate::conversation::fetch::{self, ConversationFetches, FetchEnv};
 use crate::conversation::{checks, delete_branch};
-use crate::dto::{Conversation, ConversationError, DeleteBranchError, PullRequestChecks};
+use crate::dto::{
+    Conversation, ConversationAnswer, ConversationError, DeleteBranchError, PullRequestChecks,
+};
 use crate::error::AppError;
 use crate::state::AppState;
 use crate::sync::poller::TokioSleeper;
@@ -17,11 +19,13 @@ pub async fn get_cached_conversation(
 }
 
 /// The conversation, from GitHub only when the cache is older than the thread's `updated_at`.
+/// `held_updated_at` is the `fetchedForUpdatedAt` of the copy the webview shows, if any.
 #[tauri::command]
 pub async fn fetch_conversation(
     app: AppHandle,
     thread_id: String,
-) -> Result<Conversation, ConversationError> {
+    held_updated_at: Option<String>,
+) -> Result<ConversationAnswer, ConversationError> {
     let state = app.state::<AppState>();
     let env = FetchEnv {
         github: &state.github,
@@ -29,7 +33,13 @@ pub async fn fetch_conversation(
         db: &state.db,
         sleeper: &TokioSleeper,
     };
-    fetch::fetch_conversation(&env, &app.state::<ConversationFetches>(), &thread_id).await
+    fetch::fetch_conversation(
+        &env,
+        &app.state::<ConversationFetches>(),
+        &thread_id,
+        held_updated_at.as_deref(),
+    )
+    .await
 }
 
 /// A pull request's current checks, always from GitHub and never stored.
