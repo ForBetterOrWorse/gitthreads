@@ -196,13 +196,26 @@ function insertInOrder(threads: Thread[], thread: Thread): Thread[] {
 
 function applyOutcome(threads: Thread[], outcome: ActionOutcome, source: OutcomeSource): Thread[] {
   const removed = new Set(outcome.removedThreadIds);
-  let next = threads.filter((thread) => !removed.has(thread.id));
-  for (const returned of outcome.threads) {
-    const shown = next.find((thread) => thread.id === returned.id);
-    if (shown) {
-      next = next.map((thread) => (thread === shown ? takeOwnFields(shown, returned, source) : thread));
-    } else if (source === 'restore') {
-      next = insertInOrder(next, returned);
+  const returnedById = new Map(outcome.threads.map((returned) => [returned.id, returned]));
+  const taken = new Set<string>();
+  let next: Thread[] = [];
+  for (const thread of threads) {
+    if (removed.has(thread.id)) {
+      continue;
+    }
+    const returned = returnedById.get(thread.id);
+    if (returned) {
+      taken.add(thread.id);
+      next.push(takeOwnFields(thread, returned, source));
+    } else {
+      next.push(thread);
+    }
+  }
+  if (source === 'restore') {
+    for (const returned of outcome.threads) {
+      if (!taken.has(returned.id)) {
+        next = insertInOrder(next, returned);
+      }
     }
   }
   return next;
@@ -321,6 +334,27 @@ function newItems(shown: Thread[], incoming: Thread[]): Map<string, string> {
   return found;
 }
 
+type HeldNewItems = { /** `<key>@<version>` by key, in Inbox order. */ versions: Map<string, string>; threadIds: Set<string> };
+
+const NO_HELD_NEW_ITEMS: HeldNewItems = { versions: new Map(), threadIds: new Set() };
+
+let heldCache: { threads: Thread[]; incoming: Thread[] | null; held: HeldNewItems } | null = null;
+
+/**
+ * The new items of the held snapshot and the ids of their threads. Computed once per `threads` and `incoming` pair: the pair is
+ * compared by identity, so any change to either, however it is written, recomputes it, and reads in between share the result.
+ */
+function heldNewItems(threads: Thread[], incoming: Thread[] | null): HeldNewItems {
+  if (incoming === null) {
+    return NO_HELD_NEW_ITEMS;
+  }
+  if (heldCache === null || heldCache.threads !== threads || heldCache.incoming !== incoming) {
+    const versions = newItems(threads, incoming);
+    heldCache = { threads, incoming, held: { versions, threadIds: new Set([...versions.keys()].map((key) => parseItemKey(key).threadId)) } };
+  }
+  return heldCache.held;
+}
+
 function newItemsMessage(count: number, singleKeyShortcuts: boolean): string {
   const subject = `${count} new ${count === 1 ? 'notification' : 'notifications'}`;
   return singleKeyShortcuts ? `${subject}. Press N to load them.` : `${subject}. Go to Account and inbox updates to load them.`;
@@ -378,13 +412,16 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
   announcedNew: new Set(),
   newItemKeys: () => {
     const { threads, incoming } = get();
-    return incoming === null ? [] : [...newItems(threads, incoming).keys()];
+    return [...heldNewItems(threads, incoming).versions.keys()];
   },
-  newItemCount: () => get().newItemKeys().length,
-  hasNewUpdates: (threadId) =>
-    get()
-      .newItemKeys()
-      .some((key) => parseItemKey(key).threadId === threadId),
+  newItemCount: () => {
+    const { threads, incoming } = get();
+    return heldNewItems(threads, incoming).versions.size;
+  },
+  hasNewUpdates: (threadId) => {
+    const { threads, incoming } = get();
+    return heldNewItems(threads, incoming).threadIds.has(threadId);
+  },
   showHeld: () => {
     set((state) => ({ threads: state.incoming ?? state.threads, incoming: null, announcedNew: new Set() }));
   },
@@ -487,7 +524,7 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
         return;
       }
       set({ incoming });
-      const found = [...newItems(get().threads, incoming).values()];
+      const found = [...heldNewItems(get().threads, incoming).versions.values()];
       if (found.some((version) => !get().announcedNew.has(version))) {
         set({ announcedNew: new Set(found) });
         announce(newItemsMessage(found.length, usePreferencesStore.getState().singleKeyShortcuts));
