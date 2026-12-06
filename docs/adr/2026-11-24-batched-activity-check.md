@@ -1,6 +1,7 @@
 ---
 date: 2026-11-24
 status: accepted
+amended-by: [2026-12-07-split-failed-batches.md, 2026-12-07-narrow-requeues.md]
 ---
 
 # ADR: Batched activity check

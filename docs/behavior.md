@@ -116,7 +116,7 @@ Known gaps:
 
 ## CI notifications
 
-A CI notification (GitHub's `CheckSuite` subject) shows the workflow run it was about in the conversation pane: the run's outcome, its jobs, and a way to open the run on GitHub. GitHub's notification carries no run id, so the app finds the run from the notification's title (workflow, outcome, branch, and the attempt number a re-run adds), the signed-in user as the run's triggering actor, and a narrow time window around the notification. It shows a run only when exactly one run fits. With none or several, the pane says the details aren't available, without a reason the reader can't act on, and links to the branch's runs on GitHub. The app never guesses, because a wrong run is worse than none, and a wide window would match an earlier failed run of the same workflow (`docs/adr/2026-12-04-ci-run-matching.md`, `docs/adr/2026-12-04-ci-title-forms.md`).
+A CI notification (GitHub's `CheckSuite` subject) shows the workflow run it was about in the conversation pane: the run's outcome, its jobs, and a way to open the run on GitHub. GitHub's notification carries no run id, so the app finds the run from the notification's title (workflow, outcome, branch, and the attempt number a re-run adds), the signed-in user as the run's triggering actor, and a narrow time window around the notification. It shows a run only when exactly one run fits. With none or several, the pane says the details aren't available, without a reason the reader can't act on, and links to the branch's runs on GitHub. The app never guesses, because a wrong run is worse than none, and a wide window would match an earlier failed run of the same workflow (`docs/adr/2026-12-04-ci-run-matching.md`, `docs/adr/2026-12-04-ci-title-forms.md`, `docs/adr/2026-12-07-stored-ci-run-match.md`).
 
 Known gaps:
 
@@ -184,7 +184,7 @@ The dock badge and desktop alerts are never held.
 
 The app polls GitHub about once a minute, reading the done listing before the notifications, and once an hour walks every page of both to learn what was finished on github.com. After each poll it checks the threads that changed, newest first, within a share of GitHub's request budget. A thread updated since the user last read it gets a full timeline read. Any other gets a cheap state check, because GitHub updates a thread for every event that notifies the user (`docs/adr/2026-11-24-batched-activity-check.md`). Until its check runs, a thread has no event items and counts as Open.
 
-Refresh starts a check now and shows held changes. The first sync of a new account shows a loading banner if it takes more than a moment.
+Refresh starts a check now and shows held changes. Focusing the window or reconnecting checks early only when the last check failed because the app was offline. A sync that fails for another reason waits longer after each failure, up to 5 minutes (`docs/adr/2026-12-07-sync-timing-and-retries.md`). The first sync of a new account shows a loading banner if it takes more than a moment.
 
 ## Desktop alerts
 

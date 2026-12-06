@@ -5,6 +5,7 @@ amends:
   - 2026-12-03-conversation-timeline-items.md
 amended-by:
   - 2026-12-04-ci-title-forms.md
+  - 2026-12-07-stored-ci-run-match.md
 ---
 
 # ADR: CI run matching

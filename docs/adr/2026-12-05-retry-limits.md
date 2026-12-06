@@ -2,7 +2,7 @@
 date: 2026-12-05
 status: accepted
 amends: [2026-12-05-thread-error-states.md, 2026-12-05-server-error-retries.md, 2026-12-04-long-thread-paging.md]
-amended-by: [2026-12-05-error-banner-scope.md]
+amended-by: [2026-12-05-error-banner-scope.md, 2026-12-07-sync-timing-and-retries.md]
 ---
 
 # ADR: Retry limits
