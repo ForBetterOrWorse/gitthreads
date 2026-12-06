@@ -1,7 +1,7 @@
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { create } from 'zustand';
+import type { Inbox } from '../ipc/bindings/Inbox';
 import type { SyncStatus } from '../ipc/bindings/SyncStatus';
-import { getInbox } from '../ipc/commands';
 import { onRateLimitHold, onSyncStatus } from '../ipc/events';
 
 type SyncStoreState = {
@@ -11,8 +11,8 @@ type SyncStoreState = {
   /** Reads waiting to retry after a rate limit, by fetch name and key, with the time each retries at. A read stays here while its retry runs, so the app banner stays up until it is answered. */
   rateLimitWaiters: ReadonlyMap<string, string>;
   setRateLimitWaiter: (id: string, resumeAt: string | null) => void;
-  /** Reads the initial status and rate limit. An event that arrived first wins. */
-  load: () => Promise<void>;
+  /** Takes the status and rate limit of the launch snapshot. An event that arrived first wins. */
+  applySnapshot: (snapshot: Pick<Inbox, 'sync' | 'rateLimitHold'>) => void;
   subscribe: () => Promise<UnlistenFn>;
 };
 
@@ -33,8 +33,7 @@ export const useSyncStore = create<SyncStoreState>()((set) => ({
       }
       return { rateLimitWaiters };
     }),
-  load: async () => {
-    const { sync, rateLimitHold } = await getInbox();
+  applySnapshot: ({ sync, rateLimitHold }) => {
     set((state) => ({
       syncStatus: state.syncStatus ?? sync,
       rateLimitResumeAt: state.rateLimitResumeAt ?? rateLimitHold?.resumeAt ?? null,

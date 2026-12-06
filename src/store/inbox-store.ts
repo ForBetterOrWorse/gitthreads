@@ -1,6 +1,7 @@
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { create } from 'zustand';
 import { announce } from '../components/live-region/announce';
+import type { Inbox } from '../ipc/bindings/Inbox';
 import type { ActionOutcome } from '../ipc/bindings/ActionOutcome';
 import type { Thread } from '../ipc/bindings/Thread';
 import type { TriageKind } from '../ipc/bindings/TriageKind';
@@ -352,17 +353,22 @@ type InboxState = {
    * the action owns from the returned rows, then announces. GitHub's later refusal arrives as `actions-failed`.
    */
   applyAction: (kind: TriageKind, keys: string[], options?: TriageOptions) => Promise<void>;
-  load: () => Promise<void>;
+  /** Loads the launch snapshot and returns it whole, so the caller can hand the rest (sync status, rate limit) to its store. */
+  load: () => Promise<Inbox>;
   subscribe: () => Promise<UnlistenFn>;
 };
 
 let latestSnapshotRequest = 0;
 
-/** Overlapping reloads (two syncs, or a sync and an import) can resolve out of order. Returns null for a snapshot that a newer request has already replaced. */
-async function fetchLatestThreads(): Promise<Thread[] | null> {
+/** Overlapping reloads (two syncs, or a sync and an import) can resolve out of order. `threads` is null for a snapshot that a newer request has already replaced. */
+async function fetchLatestInbox(): Promise<{ inbox: Inbox; threads: Thread[] | null }> {
   const request = ++latestSnapshotRequest;
-  const { threads } = await getInbox();
-  return request === latestSnapshotRequest ? threads : null;
+  const inbox = await getInbox();
+  return { inbox, threads: request === latestSnapshotRequest ? inbox.threads : null };
+}
+
+async function fetchLatestThreads(): Promise<Thread[] | null> {
+  return (await fetchLatestInbox()).threads;
 }
 
 export const useInboxStore = create<InboxState>()((set, get) => ({
@@ -455,8 +461,9 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
   },
   load: async () => {
     try {
-      const threads = await fetchLatestThreads();
+      const { inbox, threads } = await fetchLatestInbox();
       set(threads === null ? { loaded: true } : { threads, loaded: true, incoming: null, announcedNew: new Set() });
+      return inbox;
     } catch (error) {
       set({ loaded: true });
       throw error;

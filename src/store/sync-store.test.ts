@@ -11,12 +11,12 @@ describe('sync store', () => {
     useSyncStore.setState({ syncStatus: null });
   });
 
-  it('should keep a status event that arrives before the initial load finishes', async () => {
-    installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle, rateLimitHold: null }) });
+  it('should keep a status event that arrives before the launch snapshot is applied', async () => {
+    installTauriMocks({});
     await useSyncStore.getState().subscribe();
     await emitMockEvent('sync-status', offline);
 
-    await useSyncStore.getState().load();
+    useSyncStore.getState().applySnapshot({ sync: idle, rateLimitHold: null });
 
     expect(useSyncStore.getState().syncStatus).toEqual(offline);
   });

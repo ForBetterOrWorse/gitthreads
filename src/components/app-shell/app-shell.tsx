@@ -50,20 +50,16 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
   const contentLayout = useDefaultLayout({ id: 'content-panels', storage });
 
   useEffect(() => {
-    const { load, subscribe } = useSyncStore.getState();
-    const unlisten = subscribe();
-    void load().catch(() => undefined);
+    const unlistenSync = useSyncStore.getState().subscribe();
+    const unlistenInbox = useInboxStore.getState().subscribe();
+    void useInboxStore
+      .getState()
+      .load()
+      .then((snapshot) => useSyncStore.getState().applySnapshot(snapshot))
+      .catch(() => undefined);
     return () => {
-      void unlisten.then((stop) => stop());
-    };
-  }, []);
-
-  useEffect(() => {
-    const { load, subscribe } = useInboxStore.getState();
-    const unlisten = subscribe();
-    void load().catch(() => undefined);
-    return () => {
-      void unlisten.then((stop) => stop());
+      void unlistenSync.then((stop) => stop());
+      void unlistenInbox.then((stop) => stop());
     };
   }, []);
 
