@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 
-use super::activity_check::{CHECK_VERSION, CheckError, run_checks};
+use super::activity_check::{CHECK_VERSION, CheckError, CheckFailures, run_checks};
 use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish_reconcile};
 use super::ci_links::run_links;
 use crate::actions::RecentlyDone;
@@ -365,6 +365,7 @@ struct Syncer {
     tick_started: Instant,
     /// Consecutive ticks that failed for another reason; picks the next wait.
     other_failures: usize,
+    check_failures: CheckFailures,
 }
 
 impl Syncer {
@@ -390,6 +391,7 @@ impl Syncer {
             refresh_requested: false,
             tick_started: Instant::now(),
             other_failures: 0,
+            check_failures: CheckFailures::default(),
         }
     }
 
@@ -610,13 +612,15 @@ impl Syncer {
     /// Changes stored before a failure still count.
     async fn check_activity(&mut self, token: &SecretString) -> Result<(), Failure> {
         let ctx = self.context()?;
+        let deadline = self.tick_started + self.poll_wait();
         let run = run_checks(
             &self.shared.github,
             token,
             &self.shared.db,
             &self.stopped,
             &ctx,
-            self.tick_started + self.poll_wait(),
+            deadline,
+            &mut self.check_failures,
         )
         .await;
         if run.changed {
