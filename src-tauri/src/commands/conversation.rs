@@ -1,6 +1,6 @@
 use tauri::{AppHandle, Manager};
 
-use crate::conversation::fetch::{self, FetchEnv};
+use crate::conversation::fetch::{self, ConversationFetches, FetchEnv};
 use crate::conversation::{checks, delete_branch};
 use crate::dto::{Conversation, ConversationError, DeleteBranchError, PullRequestChecks};
 use crate::error::AppError;
@@ -29,7 +29,7 @@ pub async fn fetch_conversation(
         db: &state.db,
         sleeper: &TokioSleeper,
     };
-    fetch::fetch_conversation(&env, &thread_id).await
+    fetch::fetch_conversation(&env, &app.state::<ConversationFetches>(), &thread_id).await
 }
 
 /// A pull request's current checks, always from GitHub and never stored.

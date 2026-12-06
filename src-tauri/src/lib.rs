@@ -168,6 +168,7 @@ pub fn run() {
     let builder = builder.plugin(window::navigation_guard_plugin());
     builder
         .manage(window::MainWindowState::default())
+        .manage(conversation::fetch::ConversationFetches::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())

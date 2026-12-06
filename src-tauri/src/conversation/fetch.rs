@@ -4,15 +4,18 @@
 //! matched to a workflow run by its title and time, and only a title the app can read sends a
 //! request. Other types have nothing to read.
 
+use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::future::Future;
 use std::hash::{BuildHasher, Hasher};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use secrecy::SecretString;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
+use tokio::sync::OnceCell;
 
 use super::ci_run::{
     CiTitle, RawJobsResponse, RawRunsResponse, RunMatch, ci_job, match_runs, parse_title,
@@ -55,6 +58,53 @@ const RELEASE_ACCEPT: &str = "application/vnd.github.html+json";
 /// a local database failure. The Try again button sits next to it, so it names no next step.
 pub(super) const REASON_GENERIC: &str = "Something went wrong.";
 const REASON_CREDENTIAL: &str = "Couldn't read the sign-in saved on this computer. Unlock your computer's storage, or allow access if it asks.";
+
+/// One thread at one `updated_at` for one account: what a fetch answers, and what a remembered
+/// miss applies to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct FetchKey {
+    account_id: i64,
+    thread_id: String,
+    updated_at: String,
+}
+
+type SharedFetch = Arc<OnceCell<Result<Conversation, ConversationError>>>;
+
+/// What concurrent opens share, kept in memory. Tauri manages one for the app.
+#[derive(Default)]
+pub struct ConversationFetches {
+    /// Fetches running now. Callers for the same key wait on one fetch instead of starting their
+    /// own; the entry goes when the fetch ends, so a later call reads the cache.
+    in_flight: Mutex<HashMap<FetchKey, SharedFetch>>,
+    /// The `updated_at` at which a discussion's title search found nothing, per account and thread.
+    /// The same `updated_at` skips the search; a new one searches again.
+    search_misses: Mutex<HashMap<(i64, String), String>>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl ConversationFetches {
+    fn missed(&self, key: &FetchKey) -> bool {
+        locked(&self.search_misses)
+            .get(&(key.account_id, key.thread_id.clone()))
+            .is_some_and(|updated_at| *updated_at == key.updated_at)
+    }
+
+    fn remember_miss(&self, key: &FetchKey) {
+        locked(&self.search_misses).insert(
+            (key.account_id, key.thread_id.clone()),
+            key.updated_at.clone(),
+        );
+    }
+}
+
+/// The running fetch's key and the memory it reads and writes.
+struct Flight<'a> {
+    fetches: &'a ConversationFetches,
+    key: &'a FetchKey,
+}
 
 /// Everything a fetch reads or writes.
 pub struct FetchEnv<'a> {
@@ -491,17 +541,22 @@ async fn fetch_issue_or_pull_request(
     }
 }
 
-/// The discussion number: stored, else found by title search and stored for the next fetch.
+/// The discussion number: stored, else found by title search and stored for the next fetch. A
+/// search that finds nothing is remembered for the thread's current `updated_at`.
 async fn discussion_number(
     env: &FetchEnv<'_>,
     thread_id: &str,
     thread: &FetchThread,
     token: &SecretString,
+    flight: &Flight<'_>,
 ) -> Result<i64, ConversationError> {
     if let Some(number) = thread.subject_number {
         return Ok(number);
     }
-    let number = find_discussion_number(
+    if flight.fetches.missed(flight.key) {
+        return Err(ConversationError::NotFound);
+    }
+    let found = find_discussion_number(
         env.github,
         token,
         &thread.repo_owner,
@@ -510,8 +565,11 @@ async fn discussion_number(
         &thread.updated_at,
     )
     .await
-    .map_err(map_error)?
-    .ok_or(ConversationError::NotFound)?;
+    .map_err(map_error)?;
+    let Some(number) = found else {
+        flight.fetches.remember_miss(flight.key);
+        return Err(ConversationError::NotFound);
+    };
     // A store failure only means the next fetch searches again.
     let _ = with_db(env, |conn| {
         threads::set_subject_number(conn, thread_id, number)
@@ -524,8 +582,9 @@ async fn fetch_discussion(
     thread_id: &str,
     thread: &FetchThread,
     token: &SecretString,
+    flight: &Flight<'_>,
 ) -> Result<Conversation, ConversationError> {
-    let number = discussion_number(env, thread_id, thread, token).await?;
+    let number = discussion_number(env, thread_id, thread, token, flight).await?;
     let meta = thread_meta(thread_id, thread, Some(number))?;
     let request = Request {
         client: env.github,
@@ -706,12 +765,13 @@ async fn fetch_with_token(
     token: &SecretString,
     viewer_login: &str,
     source: &Source,
+    flight: &Flight<'_>,
 ) -> Result<Conversation, ConversationError> {
     match source {
         Source::IssueOrPullRequest => {
             fetch_issue_or_pull_request(env, thread_id, thread, token).await
         }
-        Source::Discussion => fetch_discussion(env, thread_id, thread, token).await,
+        Source::Discussion => fetch_discussion(env, thread_id, thread, token, flight).await,
         Source::Commit => fetch_commit(env, thread_id, thread, token).await,
         Source::Release => fetch_release(env, thread_id, thread, token).await,
         Source::CiRun(title) => {
@@ -728,9 +788,10 @@ async fn fetch_from_github(
     thread_id: &str,
     thread: &FetchThread,
     source: &Source,
+    flight: &Flight<'_>,
 ) -> Result<Conversation, ConversationError> {
     with_fresh_token(env, auth_error, is_unauthorized, |token| async move {
-        fetch_with_token(env, thread_id, thread, &token, viewer_login, source)
+        fetch_with_token(env, thread_id, thread, &token, viewer_login, source, flight)
             .await
             .map_err(|error| forbidden_unless_oauth(error, env.auth, account_id))
     })
@@ -738,9 +799,11 @@ async fn fetch_from_github(
 }
 
 /// The conversation for a thread. The cache answers when it was fetched for the thread's current
-/// `updated_at`; otherwise GitHub is asked and the answer is stored.
+/// `updated_at`; otherwise GitHub is asked and the answer is stored. Callers that arrive while a
+/// fetch for the same thread and `updated_at` runs wait for it and share its result.
 pub async fn fetch_conversation(
     env: &FetchEnv<'_>,
+    fetches: &ConversationFetches,
     thread_id: &str,
 ) -> Result<Conversation, ConversationError> {
     let Lookup {
@@ -752,11 +815,46 @@ pub async fn fetch_conversation(
     if let Some(conversation) = cached {
         return Ok(conversation);
     }
-    let Some(source) = source(&thread) else {
-        return none_conversation(thread_id, &thread);
+    let key = FetchKey {
+        account_id,
+        thread_id: thread_id.to_owned(),
+        updated_at: thread.updated_at.clone(),
     };
-    let conversation =
-        fetch_from_github(env, account_id, &viewer_login, thread_id, &thread, &source).await?;
+    let cell = Arc::clone(locked(&fetches.in_flight).entry(key.clone()).or_default());
+    let result = cell
+        .get_or_init(|| fetch_and_store(env, fetches, &key, &viewer_login, &thread))
+        .await
+        .clone();
+    // Whoever finishes first removes the entry. A later call finds the cache or starts anew.
+    let mut in_flight = locked(&fetches.in_flight);
+    if in_flight.get(&key).is_some_and(|c| Arc::ptr_eq(c, &cell)) {
+        in_flight.remove(&key);
+    }
+    result
+}
+
+async fn fetch_and_store(
+    env: &FetchEnv<'_>,
+    fetches: &ConversationFetches,
+    key: &FetchKey,
+    viewer_login: &str,
+    thread: &FetchThread,
+) -> Result<Conversation, ConversationError> {
+    let thread_id = key.thread_id.as_str();
+    let Some(source) = source(thread) else {
+        return none_conversation(thread_id, thread);
+    };
+    let flight = Flight { fetches, key };
+    let conversation = fetch_from_github(
+        env,
+        key.account_id,
+        viewer_login,
+        thread_id,
+        thread,
+        &source,
+        &flight,
+    )
+    .await?;
     if let Ok(payload) = serde_json::to_string(&conversation) {
         let db = lock_db(env.db);
         if let Some(conn) = db.as_ref() {
@@ -916,7 +1014,7 @@ mod tests {
             db,
             sleeper,
         };
-        fetch_conversation(&env, "t1").await
+        fetch_conversation(&env, &ConversationFetches::default(), "t1").await
     }
 
     #[tokio::test]
@@ -939,6 +1037,75 @@ mod tests {
         let second = run(&server, &db).await.unwrap();
         assert_eq!(second, first);
         assert_eq!(request_count(&server).await, 1);
+    }
+
+    #[tokio::test]
+    async fn should_share_one_fetch_between_concurrent_calls_for_a_thread() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                json!({"operationName": "IssueConversation"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(issue_page(vec![comment("IC_1")], None))
+                    .set_delay(Duration::from_millis(300)),
+            )
+            .mount(&server)
+            .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        let github = mock_client(&server.uri());
+        let auth = auth(Arc::new(FixedToken));
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth,
+            db: &db,
+            sleeper: &RecordingSleeper::default(),
+        };
+        let fetches = ConversationFetches::default();
+
+        let (first, second) = tokio::join!(
+            fetch_conversation(&env, &fetches, "t1"),
+            fetch_conversation(&env, &fetches, "t1"),
+        );
+
+        let first = first.unwrap();
+        assert_eq!(first.items.len(), 2);
+        assert_eq!(second.unwrap(), first);
+        assert_eq!(request_count(&server).await, 1);
+        assert!(locked(&fetches.in_flight).is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_remember_a_discussion_search_miss_until_updated_at_changes() {
+        let server = MockServer::start().await;
+        mount_find(&server, json!([])).await;
+        let (_dir, db) = db_with_subject("Discussion", "Roadmap", None, None, UPDATED);
+        let github = mock_client(&server.uri());
+        let auth = auth(Arc::new(FixedToken));
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth,
+            db: &db,
+            sleeper: &RecordingSleeper::default(),
+        };
+        let fetches = ConversationFetches::default();
+
+        for _ in 0..2 {
+            assert_eq!(
+                fetch_conversation(&env, &fetches, "t1").await.unwrap_err(),
+                ConversationError::NotFound
+            );
+        }
+        assert_eq!(request_count(&server).await, 1);
+
+        set_updated_at(&db, "2026-11-16T07:00:00Z");
+        assert_eq!(
+            fetch_conversation(&env, &fetches, "t1").await.unwrap_err(),
+            ConversationError::NotFound
+        );
+        assert_eq!(request_count(&server).await, 2);
     }
 
     async fn requests_to(server: &MockServer, request_path: &str) -> Vec<wiremock::Request> {
@@ -987,7 +1154,7 @@ mod tests {
             db,
             sleeper: &TokioSleeper,
         };
-        let result = fetch_conversation(&env, "t1").await;
+        let result = fetch_conversation(&env, &ConversationFetches::default(), "t1").await;
         (result, store, dir, session_status(&auth).await)
     }
 
@@ -1076,7 +1243,7 @@ mod tests {
             sleeper: &TokioSleeper,
         };
 
-        let result = fetch_conversation(&env, "t1").await;
+        let result = fetch_conversation(&env, &ConversationFetches::default(), "t1").await;
 
         assert_eq!(result.unwrap_err(), ConversationError::SessionEnded);
         assert_eq!(session_status(&auth).await, SessionStatus::TokenInvalid);
@@ -1418,7 +1585,7 @@ mod tests {
             db,
             sleeper: &TokioSleeper,
         };
-        fetch_conversation(&env, "t1").await
+        fetch_conversation(&env, &ConversationFetches::default(), "t1").await
     }
 
     fn graphql_forbidden(message: &str) -> Value {
@@ -1537,7 +1704,9 @@ mod tests {
             sleeper: &TokioSleeper,
         };
         assert_eq!(
-            fetch_conversation(&env, "t1").await.unwrap_err(),
+            fetch_conversation(&env, &ConversationFetches::default(), "t1")
+                .await
+                .unwrap_err(),
             ConversationError::Offline
         );
     }
@@ -2169,7 +2338,9 @@ mod tests {
             sleeper: &TokioSleeper,
         };
         assert_eq!(
-            fetch_conversation(&env, "t1").await.unwrap_err(),
+            fetch_conversation(&env, &ConversationFetches::default(), "t1")
+                .await
+                .unwrap_err(),
             ConversationError::Offline
         );
     }
