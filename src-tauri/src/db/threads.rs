@@ -137,6 +137,9 @@ pub fn upsert_from_notification(
     // Every SET expression reads the row as it was before this statement. Newer activity that GitHub
     // reports as read clears both unread flags and the saved divider anchor. Newer unread activity
     // keeps a thread marked unread in the app, and its anchor, so the events since that anchor stay.
+    // The WHERE guard skips the write when nothing would change, so the hourly relist of unchanged
+    // threads does not churn the database. Newer activity always changes `updated_at`; otherwise the
+    // columns the CASE expressions guard keep their values, so only the plain columns are compared.
     let newer = is_newer(&n.updated_at, &existing.updated_at);
     let number = subject_number.or(existing.subject_number);
     tx.execute(
@@ -150,7 +153,15 @@ pub fn upsert_from_notification(
             repo_owner_avatar_url = ?16,
             owner_type = ?17, is_author = is_author OR ?18,
             unsubscribed = CASE WHEN ?15 THEN 0 ELSE unsubscribed END
-         WHERE id = ?1",
+         WHERE id = ?1 AND (
+            ?15
+            OR repo_full_name IS NOT ?2 OR repo_owner IS NOT ?3 OR repo_name IS NOT ?4
+            OR repo_private IS NOT ?5 OR repo_html_url IS NOT ?6 OR subject_type IS NOT ?7
+            OR subject_title IS NOT ?8 OR subject_url IS NOT ?9 OR subject_number IS NOT ?10
+            OR reason IS NOT ?11 OR unread_remote IS NOT ?12 OR updated_at IS NOT ?13
+            OR last_read_at IS NOT ?14 OR repo_owner_avatar_url IS NOT ?16 OR owner_type IS NOT ?17
+            OR (NOT is_author AND ?18)
+         )",
         params![
             n.id,
             n.repository.full_name,
@@ -1468,6 +1479,131 @@ mod tests {
         assert!(column::<bool>(&conn, "1", "is_author"));
         assert_eq!(column::<String>(&conn, "1", "subject_state"), "merged");
         assert_eq!(column::<String>(&conn, "1", "close_reason"), "completed");
+    }
+
+    #[test]
+    fn should_not_write_a_relisted_thread_that_has_not_changed() {
+        let (_dir, mut conn) = temp_db();
+        let n = notification("1", "2026-11-16T06:00:00Z", true);
+        let first = upsert(&mut conn, &n, Some(42));
+        assert!(first.is_new);
+        let writes_before = conn.total_changes();
+        let outcome = upsert(&mut conn, &n, Some(42));
+        assert_eq!(conn.total_changes(), writes_before);
+        assert_eq!(
+            outcome,
+            UpsertOutcome {
+                is_new: false,
+                updated_at_changed: false,
+                was_done: false
+            }
+        );
+    }
+
+    #[test]
+    fn should_still_write_each_listed_field_that_changes_alone() {
+        type Change = fn(&mut Notification);
+        // Each case changes one field, keeps `updated_at`, and names the column and the text GitHub's
+        // new value must read back as.
+        let cases: [(&str, Change, &str, &str); 12] = [
+            (
+                "title",
+                |n| n.subject.title = "Renamed".into(),
+                "subject_title",
+                "Renamed",
+            ),
+            (
+                "reason",
+                |n| n.reason = "mention".into(),
+                "reason",
+                "mention",
+            ),
+            (
+                "unread",
+                |n| n.unread = false,
+                "CAST(unread_remote AS TEXT)",
+                "0",
+            ),
+            (
+                "repo owner",
+                |n| n.repository.owner.login = "new-org".into(),
+                "repo_owner",
+                "new-org",
+            ),
+            (
+                "repo name",
+                |n| n.repository.name = "new-repo".into(),
+                "repo_name",
+                "new-repo",
+            ),
+            (
+                "repo full name",
+                |n| n.repository.full_name = "octo-org/new-repo".into(),
+                "repo_full_name",
+                "octo-org/new-repo",
+            ),
+            (
+                "repo private",
+                |n| n.repository.private = false,
+                "CAST(repo_private AS TEXT)",
+                "0",
+            ),
+            (
+                "repo html url",
+                |n| n.repository.html_url = "https://github.com/octo-org/new-repo".into(),
+                "repo_html_url",
+                "https://github.com/octo-org/new-repo",
+            ),
+            (
+                "avatar url",
+                |n| {
+                    n.repository.owner.avatar_url =
+                        "https://avatars.githubusercontent.com/u/2?v=4".into()
+                },
+                "repo_owner_avatar_url",
+                "https://avatars.githubusercontent.com/u/2?v=4",
+            ),
+            (
+                "owner type",
+                |n| n.repository.owner.kind = "User".into(),
+                "owner_type",
+                "User",
+            ),
+            (
+                "author reason",
+                |n| n.reason = "author".into(),
+                "CAST(is_author AS TEXT)",
+                "1",
+            ),
+            (
+                "last read at",
+                |n| n.last_read_at = Some("2026-11-16T05:00:00Z".into()),
+                "last_read_at",
+                "2026-11-16T05:00:00Z",
+            ),
+        ];
+        for (name, change, sql_column, expected) in cases {
+            let (_dir, mut conn) = temp_db();
+            upsert(
+                &mut conn,
+                &notification("1", "2026-11-16T06:00:00Z", true),
+                Some(42),
+            );
+            let mut changed = notification("1", "2026-11-16T06:00:00Z", true);
+            change(&mut changed);
+            upsert(&mut conn, &changed, Some(42));
+            assert_eq!(
+                column::<String>(&conn, "1", sql_column),
+                expected,
+                "{name} was not written"
+            );
+        }
+
+        let (_dir, mut conn) = temp_db();
+        let n = notification("1", "2026-11-16T06:00:00Z", true);
+        upsert(&mut conn, &n, Some(42));
+        upsert(&mut conn, &n, Some(7));
+        assert_eq!(column::<i64>(&conn, "1", "subject_number"), 7);
     }
 
     #[test]
