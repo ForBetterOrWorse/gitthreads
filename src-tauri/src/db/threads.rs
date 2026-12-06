@@ -448,8 +448,12 @@ pub fn set_subject_number(conn: &Connection, id: &str, number: i64) -> rusqlite:
 /// attention items (as `mark_done_local` leaves it). A queued read lists the thread and every item
 /// read. A queued subscription change sets `unsubscribed`.
 pub fn list_for_ui(conn: &Connection) -> rusqlite::Result<Vec<Thread>> {
-    let mut stmt = conn.prepare(
-        "SELECT t.id, t.repo_full_name, t.repo_owner, t.repo_name, t.repo_private, t.subject_type,
+    // Two disjoint branches rather than one `OR`, so each can use its own index: bookmarked rows
+    // (any done state) use `thread_bookmarked_updated`, and the rest use `thread_done_updated`
+    // without reading Done rows. The sort is by column position because the select list has no
+    // names to sort by in a compound query: 13 is `updated_at`, 1 is `id`.
+    let columns =
+        "t.id, t.repo_full_name, t.repo_owner, t.repo_name, t.repo_private, t.subject_type,
                 t.subject_title, t.subject_number, t.reason, t.owner_type, t.is_author,
                 (t.local_unread OR t.unread_remote) AND q.want_read IS NULL,
                 t.updated_at, t.bookmarked, t.is_done OR q.want_done IS NOT NULL,
@@ -457,12 +461,19 @@ pub fn list_for_ui(conn: &Connection) -> rusqlite::Result<Vec<Thread>> {
                     THEN COALESCE(t.unread_since, t.last_read_at) END,
                 t.repo_owner_avatar_url, t.subject_state, t.close_reason, t.is_draft,
                 COALESCE(q.want_ignored, t.unsubscribed),
-                q.want_read IS NOT NULL, q.want_done IS NOT NULL
+                q.want_read IS NOT NULL, q.want_done IS NOT NULL";
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {columns}
          FROM thread t
          LEFT JOIN action_queue q ON q.thread_id = t.id
-         WHERE ((t.is_done = 0 AND q.want_done IS NULL) OR t.bookmarked = 1)
-         ORDER BY t.updated_at DESC, t.id",
-    )?;
+         WHERE t.bookmarked = 1
+         UNION ALL
+         SELECT {columns}
+         FROM thread t
+         LEFT JOIN action_queue q ON q.thread_id = t.id
+         WHERE t.bookmarked = 0 AND t.is_done = 0 AND q.want_done IS NULL
+         ORDER BY 13 DESC, 1"
+    ))?;
     let mut attention = attention_events::for_ui(conn)?;
     stmt.query_map([], |row| {
         let repo_full_name: String = row.get(1)?;

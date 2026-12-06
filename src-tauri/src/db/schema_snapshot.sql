@@ -1,3 +1,7 @@
+CREATE INDEX attention_event_uncleared ON attention_event (thread_id, created_at, event_id) WHERE cleared = 0;
+
+CREATE INDEX thread_bookmarked_updated ON thread (updated_at DESC) WHERE bookmarked = 1;
+
 CREATE INDEX thread_done_updated ON thread (is_done, updated_at DESC);
 
 CREATE TABLE account (
