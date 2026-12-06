@@ -190,7 +190,7 @@ function CommitLine({
   return (
     <span className={styles.commitLine}>
       {author !== null ? (
-        <Avatar src={author.avatarUrl} size={20} alt={author.login} />
+        <Avatar loading="lazy" src={author.avatarUrl} size={20} alt={author.login} />
       ) : (
         <span role="img" aria-label={authorName ?? 'Unknown author'} title={authorName ?? undefined} className={styles.defaultAvatar}>
           <MarkGithubIcon size={14} />
@@ -843,7 +843,7 @@ function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, revi
           header={
             <Stack direction="horizontal" wrap="wrap" align="center" gap="condensed" paddingBlock="condensed" paddingInline="normal" className={styles.boxHeader}>
               {/* The avatar beside the box takes over from 768px. This one is decorative: the login follows it. */}
-              {headerAvatar && <Avatar className={styles.headerAvatar} src={author.avatarUrl} size={24} alt="" />}
+              {headerAvatar && <Avatar loading="lazy" className={styles.headerAvatar} src={author.avatarUrl} size={24} alt="" />}
               <span className={styles.identity}>{author.login}</span>
               {reviewCommentHeader ? <span>left a comment</span> : <RelativeTime date={new Date(entry.createdAt)} />}
               {state && (
@@ -957,13 +957,13 @@ function ThreadComment({ entry, focusId = null, isFirstNew = false }: { entry: C
     <li {...(focusId === null && !isFirstNew ? {} : focusProps(entry.id, focusId))} className={styles.threadComment}>
       {isFirstNew && <NewDivider />}
       <div className={styles.threadItem}>
-        <Avatar className={styles.threadAvatar} src={author.avatarUrl} size={24} alt="" />
+        <Avatar loading="lazy" className={styles.threadAvatar} src={author.avatarUrl} size={24} alt="" />
         <MinimizedComment
           minimized={entry.minimized}
           inThread
           header={
             <div className={styles.threadHeader}>
-              <Avatar className={styles.threadHeaderAvatar} src={author.avatarUrl} size={24} alt="" />
+              <Avatar loading="lazy" className={styles.threadHeaderAvatar} src={author.avatarUrl} size={24} alt="" />
               <span className={styles.identity}>{author.login}</span> <RelativeTime date={new Date(entry.createdAt)} />
             </div>
           }
@@ -980,7 +980,7 @@ function ReviewActivity({ entry, childSegments, htmlUrl, firstNewId, expansion, 
   return (
     <Timeline.Item {...focusProps(entry.id, focusId)} className={styles.reviewItem}>
       <Timeline.Avatar className={styles.reviewAvatar}>
-        <Avatar src={author.avatarUrl} size={40} alt={author.login} />
+        <Avatar loading="lazy" src={author.avatarUrl} size={40} alt={author.login} />
       </Timeline.Avatar>
       <Timeline.Badge variant={activity.variant}>{activity.icon}</Timeline.Badge>
       <Timeline.Body className={styles.reviewBody}>
@@ -1229,7 +1229,7 @@ export function ConversationTimeline({ conversation, newSince = null, collapse, 
                 ) : (
                   <Timeline.Item {...focusProps(item.id, focusId)} className={styles.avatarItem}>
                     <Timeline.Badge className={styles.avatarBadge}>
-                      <Avatar src={(item.author ?? GHOST).avatarUrl} size={40} alt={(item.author ?? GHOST).login} />
+                      <Avatar loading="lazy" src={(item.author ?? GHOST).avatarUrl} size={40} alt={(item.author ?? GHOST).login} />
                     </Timeline.Badge>
                     <Timeline.Body className={styles.avatarBody}>
                       <div className={styles.avatarPointer}>

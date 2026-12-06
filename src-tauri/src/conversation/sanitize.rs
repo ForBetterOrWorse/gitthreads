@@ -15,6 +15,8 @@ static POLICY: LazyLock<Builder<'static>> = LazyLock::new(|| {
         // `type` is allowed only through the value rule below, so only "checkbox" passes.
         .add_tag_attribute_values("input", "type", ["checkbox"])
         .add_generic_attributes(["class"])
+        // A long thread can hold many images; the webview loads each one only when it scrolls near.
+        .set_tag_attribute_value("img", "loading", "lazy")
         .url_schemes(["http", "https", "mailto"].into_iter().collect())
         .url_relative(UrlRelative::Deny)
         .link_rel(Some("noopener noreferrer"))
@@ -108,6 +110,11 @@ mod tests {
                 "<img src=\"https://camo.githubusercontent.com/a.png\" alt=\"a\">",
                 &["src=\"https://camo.githubusercontent.com/a.png\""],
                 &[],
+            ),
+            (
+                "<img src=\"https://camo.githubusercontent.com/a.png\" alt=\"a\"><img src=\"https://camo.githubusercontent.com/b.png\" loading=\"eager\">",
+                &["alt=\"a\" loading=\"lazy\"", "b.png\" loading=\"lazy\""],
+                &["eager"],
             ),
             (
                 "<a href=\"https://github.com/o/r\">r</a><a href=\"mailto:a@b.c\">m</a><a href=\"http://e.com\">h</a>",
