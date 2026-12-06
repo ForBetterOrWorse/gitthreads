@@ -54,7 +54,7 @@ describe('pane shortcuts', () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  it('should focus the current tree item with 1 even after another item had focus', async () => {
+  it('should focus the current tree item with Ctrl+1 even after another item had focus', async () => {
     const user = userEvent.setup();
     render(<Panes />);
     act(() => screen.getByRole('treeitem', { name: 'Current' }).focus());
@@ -62,68 +62,68 @@ describe('pane shortcuts', () => {
     expect(screen.getByRole('treeitem', { name: 'First' })).toHaveAttribute('tabindex', '0');
     act(() => screen.getByRole('region', { name: 'Conversation' }).focus());
 
-    await user.keyboard('1');
+    await user.keyboard('{Control>}1{/Control}');
 
     expect(screen.getByRole('treeitem', { name: 'Current' })).toHaveFocus();
   });
 
-  it('should focus the current item of a later tree with 1', async () => {
+  it('should focus the current item of a later tree with Ctrl+1', async () => {
     const user = userEvent.setup();
     render(<SplitNav currentInSecond />);
 
-    await user.keyboard('1');
+    await user.keyboard('{Control>}1{/Control}');
 
     expect(screen.getByRole('treeitem', { name: 'C' })).toHaveFocus();
   });
 
-  it('should focus the first tree entry with 1 when no item is current', async () => {
+  it('should focus the first tree entry with Ctrl+1 when no item is current', async () => {
     const user = userEvent.setup();
     render(<SplitNav currentInSecond={false} />);
 
-    await user.keyboard('1');
+    await user.keyboard('{Control>}1{/Control}');
 
     expect(screen.getByRole('treeitem', { name: 'A' })).toHaveFocus();
   });
 
-  it('should focus the current row with 2 and the list itself when it has none', async () => {
+  it('should focus the current row with Ctrl+2 and the list itself when it has none', async () => {
     const user = userEvent.setup();
     const { unmount } = render(<Panes />);
 
-    await user.keyboard('2');
+    await user.keyboard('{Control>}2{/Control}');
     expect(screen.getByRole('row', { name: 'Beta' })).toHaveFocus();
     unmount();
 
     render(<Panes />);
     screen.getAllByRole('row').forEach((row) => row.remove());
-    await user.keyboard('2');
+    await user.keyboard('{Control>}2{/Control}');
     expect(screen.getByRole('region', { name: 'Thread list' })).toHaveFocus();
   });
 
-  it('should focus the conversation with 3', async () => {
+  it('should focus the conversation with Ctrl+3', async () => {
     const user = userEvent.setup();
     render(<Panes />);
 
-    await user.keyboard('3');
+    await user.keyboard('{Control>}3{/Control}');
 
     expect(screen.getByRole('region', { name: 'Conversation' })).toHaveFocus();
   });
 
-  it.each(['1', '2', '3'])('should ask for a visible focus ring when %s moves focus', async (key) => {
+  it.each(['1', '2', '3'])('should ask for a visible focus ring when Ctrl+%s moves focus', async (key) => {
     const user = userEvent.setup();
     const focus = vi.spyOn(HTMLElement.prototype, 'focus');
     render(<Panes />);
 
-    await user.keyboard(key);
+    await user.keyboard(`{Control>}${key}{/Control}`);
 
     expect(focus).toHaveBeenCalledWith(expect.objectContaining({ focusVisible: true }));
   });
 
-  it('should do nothing when single-key shortcuts are off', async () => {
+  it('should do nothing when keyboard shortcuts are off', async () => {
     const user = userEvent.setup();
     usePreferencesStore.setState({ singleKeyShortcuts: false });
     render(<Panes />);
 
-    await user.keyboard('123');
+    await user.keyboard('{Control>}1{/Control}{Control>}2{/Control}{Control>}3{/Control}');
 
     expect(document.body).toHaveFocus();
   });

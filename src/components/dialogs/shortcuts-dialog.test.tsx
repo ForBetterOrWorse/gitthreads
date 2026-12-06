@@ -45,15 +45,15 @@ describe('ShortcutsDialog', () => {
     const rows = within(screen.getByRole('table', { name: 'Thread actions' }))
       .getAllByRole('row')
       .slice(1);
-    // Each key cell holds the hidden spoken key, then the visible key.
+    // Each key cell holds the hidden spoken key, then the visible key. A chord puts a visible "+" between its keys.
     expect(rows.map((row) => row.textContent?.trim())).toEqual([
       'eEMark as done',
       'rRMark as read',
-      'shiftShift + rRMark as unread',
+      'shiftShift +  rRMark as unread',
       'bBBookmark',
-      'shiftShift + bBRemove bookmark',
+      'shiftShift +  bBRemove bookmark',
       'mMUnsubscribe',
-      'shiftShift + mMSubscribe',
+      'shiftShift +  mMSubscribe',
       'oOOpen on GitHub',
       'xXSelect /or deselect the focused thread',
     ]);
