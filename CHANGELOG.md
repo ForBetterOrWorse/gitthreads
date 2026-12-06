@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.2.0...v0.3.0) (2026-12-06)
+
+
+### Features
+
+* improve and standardize error handling ([#8](https://github.com/ForBetterOrWorse/gitthreads/issues/8)) ([42e5fda](https://github.com/ForBetterOrWorse/gitthreads/commit/42e5fda1d644387ee845a93691bc4a4ce01c0cec))
+* show check status in PR threads ([#7](https://github.com/ForBetterOrWorse/gitthreads/issues/7)) ([cf8b286](https://github.com/ForBetterOrWorse/gitthreads/commit/cf8b286cda683ae1acf891fb8eadac57324a3c0e))
+* shows workflow details ([#5](https://github.com/ForBetterOrWorse/gitthreads/issues/5)) ([acc4817](https://github.com/ForBetterOrWorse/gitthreads/commit/acc481740e9cfcfbad0429768a8a40071eb65eac))
+
+
+### Bug Fixes
+
+* keep done threads as hidden rows ([#6](https://github.com/ForBetterOrWorse/gitthreads/issues/6)) ([fb5c7fd](https://github.com/ForBetterOrWorse/gitthreads/commit/fb5c7fd20610eeb4db5cf8c9e6a82d56c1fe4910))
+* load long pull requests and discussions in smaller pages ([04ea8f3](https://github.com/ForBetterOrWorse/gitthreads/commit/04ea8f397056b85143d1b95bd093f217f284b33f))
+* optimize API calls ([#11](https://github.com/ForBetterOrWorse/gitthreads/issues/11)) ([04e1784](https://github.com/ForBetterOrWorse/gitthreads/commit/04e17848c3b90aff0928ad31c5a48e38de0d4523))
+* register a rate limit wait before the pane paints its error ([459c3eb](https://github.com/ForBetterOrWorse/gitthreads/commit/459c3ebab73eac0deb0f8d36f3c46090a4f5d2e0))
+* show token replacement status and prevent self-replacement ([#9](https://github.com/ForBetterOrWorse/gitthreads/issues/9)) ([ff1923d](https://github.com/ForBetterOrWorse/gitthreads/commit/ff1923d97c4d8fc70758a957881bb635a1b6e2e6))
+
 ## [0.2.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.1.0...v0.2.0) (2026-12-04)
 
 
