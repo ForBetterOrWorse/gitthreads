@@ -174,6 +174,7 @@ The hold has rules that keep the screen honest:
 - Mark as read and Mark as done on a whole thread with held updates are blocked, because GitHub would apply them to activity the user hasn't seen. Actions on an event category item, and actions that don't mark anything seen, stay allowed.
 - Opening a thread with held updates doesn't mark it read until the user loads them.
 - Updates skip the hold when the user can't be disturbed by them: a sync while the window is unfocused, a Refresh click, an import, and the first sync after sign-in.
+- While the window is hidden (minimized, closed to the tray, or fully covered where the system says so), the open thread does not fetch its conversation again for each update. It fetches once, for the newest update, when the window shows again. A visible window that has lost focus, such as one on a second monitor, still refreshes at once, because the user may be reading it. Opening another thread always fetches (`docs/adr/2026-12-06-refetch-while-hidden.md`).
 
 The dock badge and desktop alerts are never held.
 
