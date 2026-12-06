@@ -79,7 +79,7 @@ pub async fn commit_sign_in(
             webview_store_id(state.config.mock_mode, Some(account_id)),
         )
     };
-    let outcome = match session::complete_sign_in(
+    let session = match session::complete_sign_in(
         &state.session_context(),
         prepared,
         signed_in.as_ref(),
@@ -87,7 +87,7 @@ pub async fn commit_sign_in(
     )
     .await
     {
-        Ok(outcome) => outcome,
+        Ok(session) => session,
         Err(error) => {
             drop(credential_lock);
             drop(current);
@@ -97,12 +97,12 @@ pub async fn commit_sign_in(
             return Err(error);
         }
     };
-    *current = outcome.session.clone();
+    *current = session.clone();
     drop(credential_lock);
     drop(current);
-    announce_session(app, &outcome.session).await;
-    state.start_sync(app);
-    Ok(outcome.session)
+    announce_session(app, &session).await;
+    state.start_sync_after_sign_in(app);
+    Ok(session)
 }
 
 #[tauri::command]

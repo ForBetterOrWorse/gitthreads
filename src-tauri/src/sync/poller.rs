@@ -151,11 +151,22 @@ pub struct SyncHandle {
     task: JoinHandle<()>,
 }
 
+/// What started a sync session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncStart {
+    /// App start, a restart after a backup import, or any start that did not just ask GitHub for
+    /// the account.
+    Launch,
+    /// A sign-in just fetched `/user` and stored its result, so the session's first launch skips
+    /// that request.
+    AfterSignIn,
+}
+
 impl SyncHandle {
-    pub fn start(shared: SyncShared) -> Self {
+    pub fn start(shared: SyncShared, start: SyncStart) -> Self {
         let (commands, receiver) = mpsc::channel(COMMAND_BUFFER);
         let stopped = Arc::new(AtomicBool::new(false));
-        let task = tauri::async_runtime::spawn(run(shared, receiver, Arc::clone(&stopped)));
+        let task = tauri::async_runtime::spawn(run(shared, receiver, Arc::clone(&stopped), start));
         Self {
             commands,
             stopped,
@@ -368,6 +379,13 @@ struct Syncer {
     /// Consecutive ticks that failed for another reason; picks the next wait.
     other_failures: usize,
     check_failures: CheckFailures,
+    /// Set when a sign-in started this session; the first launch attempt takes it. A retry after
+    /// a failed first attempt asks `/user` again, so a token revoked or re-dated in the meantime
+    /// is still noticed.
+    user_checked_by_sign_in: bool,
+    /// True while the last team fetch failed for another reason, so the stored teams may be stale
+    /// or empty. Each later tick fetches them again until a fetch succeeds.
+    teams_unconfirmed: bool,
 }
 
 impl Syncer {
@@ -394,6 +412,8 @@ impl Syncer {
             tick_started: Instant::now(),
             other_failures: 0,
             check_failures: CheckFailures::default(),
+            user_checked_by_sign_in: false,
+            teams_unconfirmed: false,
         }
     }
 
@@ -589,6 +609,13 @@ impl Syncer {
                 self.poll(token).await?;
             }
         }
+        // The launch just tried; a failed fetch waits for the next tick.
+        if self.teams_unconfirmed
+            && !matches!(work, Work::Launch)
+            && self.refresh_teams(token).await?
+        {
+            self.requeue_activity_checks()?;
+        }
         let checked = self.check_activity(token).await;
         self.tolerate_other(checked, "activity checks")?;
         let linked = self.link_ci_threads(token).await;
@@ -684,7 +711,9 @@ impl Syncer {
     async fn launch(&mut self, token: &SecretString) -> Result<(), Failure> {
         self.set_status(SyncState::Syncing);
         self.rebuild_outdated_data()?;
-        self.check_user(token).await?;
+        if !std::mem::take(&mut self.user_checked_by_sign_in) {
+            self.check_user(token).await?;
+        }
         if self.refresh_teams(token).await? {
             self.requeue_activity_checks()?;
         }
@@ -723,17 +752,21 @@ impl Syncer {
     }
 
     /// Returns whether the stored team handles changed. A failure other than auth, offline, or a rate
-    /// limit keeps the stored teams.
-    async fn refresh_teams(&self, token: &SecretString) -> Result<bool, Failure> {
+    /// limit keeps the stored teams and marks them unconfirmed, so a later tick fetches again.
+    async fn refresh_teams(&mut self, token: &SecretString) -> Result<bool, Failure> {
         let fetched = match fetch_team_handles(&self.shared.github, token).await {
             Ok(fetched) => fetched,
             Err(error) => {
                 return match Failure::from(error) {
-                    Failure::Other => Ok(false),
+                    Failure::Other => {
+                        self.teams_unconfirmed = true;
+                        Ok(false)
+                    }
                     failure => Err(failure),
                 };
             }
         };
+        self.teams_unconfirmed = false;
         self.with_db(|conn| {
             if account::get(conn)?.is_none() {
                 return Ok(false);
@@ -1047,9 +1080,11 @@ pub async fn run(
     shared: SyncShared,
     mut commands: mpsc::Receiver<SyncCommand>,
     stopped: Arc<AtomicBool>,
+    start: SyncStart,
 ) {
     let sleeper = Arc::clone(&shared.sleeper);
     let mut syncer = Syncer::new(shared, stopped);
+    syncer.user_checked_by_sign_in = start == SyncStart::AfterSignIn;
     let mut work = Work::Launch;
     let mut wait = Duration::ZERO;
     let mut due = Instant::now();
@@ -1370,11 +1405,19 @@ mod tests {
         }
 
         fn spawn(&self) -> (mpsc::Sender<SyncCommand>, tokio::task::JoinHandle<()>) {
+            self.spawn_as(SyncStart::Launch)
+        }
+
+        fn spawn_as(
+            &self,
+            start: SyncStart,
+        ) -> (mpsc::Sender<SyncCommand>, tokio::task::JoinHandle<()>) {
             let (commands, receiver) = mpsc::channel(COMMAND_BUFFER);
             let task = tokio::spawn(run(
                 self.shared.clone(),
                 receiver,
                 Arc::new(AtomicBool::new(false)),
+                start,
             ));
             (commands, task)
         }
@@ -1511,6 +1554,14 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/user/teams"))
             .respond_with(ResponseTemplate::new(200).set_body_json(teams))
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_teams_failing(server: &MockServer) {
+        Mock::given(method("GET"))
+            .and(path("/user/teams"))
+            .respond_with(ResponseTemplate::new(500))
             .mount(server)
             .await;
     }
@@ -2260,6 +2311,151 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_skip_the_user_request_in_the_first_launch_after_a_sign_in() {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let mut harness = Harness::new(&server.uri());
+        let (_commands, _task) = harness.spawn_as(SyncStart::AfterSignIn);
+        harness.next_sleep().await;
+
+        assert_eq!(requests_to(&server, "/user").await, 0);
+        assert_eq!(requests_to(&server, "/user/teams").await, 1);
+        assert_eq!(harness.thread_count("1"), 1);
+    }
+
+    #[tokio::test]
+    async fn should_send_the_user_request_in_a_launch_that_no_sign_in_started() {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let mut harness = Harness::new(&server.uri());
+        let (_commands, _task) = harness.spawn_as(SyncStart::Launch);
+        harness.next_sleep().await;
+
+        assert_eq!(requests_to(&server, "/user").await, 1);
+        assert_eq!(requests_to(&server, "/user/teams").await, 1);
+    }
+
+    #[tokio::test]
+    async fn should_ask_for_the_user_again_when_the_launch_after_a_sign_in_is_retried() {
+        let server = start_server().await;
+        mount_user(&server, STORED_EXPIRY_HEADER).await;
+        Mock::given(method("GET"))
+            .and(path("/user/teams"))
+            .respond_with(ResponseTemplate::new(401))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        mount_teams(&server, json!([])).await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        let token = SecretString::from("ghp_mock");
+        let mut syncer = harness.syncer();
+        syncer.user_checked_by_sign_in = true;
+
+        assert_eq!(syncer.launch(&token).await, Err(Failure::Unauthorized));
+        assert_eq!(requests_to(&server, "/user").await, 0);
+        assert_eq!(syncer.launch(&token).await, Ok(()));
+        assert_eq!(requests_to(&server, "/user").await, 1);
+    }
+
+    /// A team fetch that answers 500 once, then lists `mock-org/frontend`; a seeded team-mention
+    /// thread whose check is current, so only a requeue checks it again.
+    async fn harness_with_flaky_teams(server: &MockServer) -> Harness {
+        mount_issue_check(server, 1, "ping @mock-org/frontend", "2026-11-16T06:00:00Z").await;
+        mount_user(server, STORED_EXPIRY_HEADER).await;
+        Mock::given(method("GET"))
+            .and(path("/user/teams"))
+            .respond_with(ResponseTemplate::new(500))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(server)
+            .await;
+        mount_teams(
+            server,
+            json!([{"slug": "frontend", "organization": {"login": "mock-org"}}]),
+        )
+        .await;
+        let page = json!([mention_notification(
+            "t1",
+            "2026-11-16T06:00:00Z",
+            "team_mention",
+            1
+        )]);
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page))
+            .mount(server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness.seed_values(vec![mention_notification(
+            "t1",
+            "2026-11-16T06:00:00Z",
+            "team_mention",
+            1,
+        )]);
+        {
+            let db = lock_db(&harness.shared.db);
+            db.as_ref()
+                .unwrap()
+                .execute("UPDATE thread SET checked_for = updated_at", [])
+                .unwrap();
+        }
+        harness
+    }
+
+    #[tokio::test]
+    async fn should_fetch_teams_again_on_the_next_tick_and_requeue_when_the_set_changed() {
+        let server = start_server().await;
+        let harness = harness_with_flaky_teams(&server).await;
+        let never_ends: Arc<dyn Sleeper> = Arc::new(NeverEnds);
+        harness.shared.recently_done.hold("t1", &never_ends);
+        let mut syncer = harness.syncer();
+
+        syncer.run_work(Work::Launch).await.unwrap();
+        assert_eq!(requests_to(&server, "/user/teams").await, 1);
+        assert_eq!(harness.attention_of("t1"), None);
+
+        syncer.run_work(Work::Poll).await.unwrap();
+        assert_eq!(requests_to(&server, "/user/teams").await, 2);
+        assert_eq!(harness.attention_of("t1").as_deref(), Some("team-mention"));
+    }
+
+    #[tokio::test]
+    async fn should_stop_fetching_teams_on_ticks_once_a_fetch_succeeded() {
+        let server = start_server().await;
+        let harness = harness_with_flaky_teams(&server).await;
+        let mut syncer = harness.syncer();
+
+        syncer.run_work(Work::Launch).await.unwrap();
+        syncer.run_work(Work::Poll).await.unwrap();
+        syncer.run_work(Work::Poll).await.unwrap();
+        syncer.run_work(Work::Reconcile).await.unwrap();
+
+        assert_eq!(requests_to(&server, "/user/teams").await, 2);
+    }
+
+    #[tokio::test]
+    async fn should_ask_for_teams_once_per_tick_without_failing_the_tick_while_the_fetch_keeps_failing()
+     {
+        let server = start_server().await;
+        mount_user(&server, STORED_EXPIRY_HEADER).await;
+        mount_teams_failing(&server).await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        let mut syncer = harness.syncer();
+
+        syncer.run_work(Work::Launch).await.unwrap();
+        syncer.run_work(Work::Poll).await.unwrap();
+        syncer.run_work(Work::Poll).await.unwrap();
+
+        assert_eq!(requests_to(&server, "/user/teams").await, 3);
+    }
+
+    #[tokio::test]
     async fn should_keep_a_thread_that_moves_to_page_one_during_a_reconcile_walk() {
         let server = start_server().await;
         Mock::given(method("GET"))
@@ -2590,7 +2786,7 @@ mod tests {
         )
         .await;
         let harness = Harness::new(&server.uri());
-        let syncer = harness.syncer();
+        let mut syncer = harness.syncer();
 
         assert!(
             syncer
