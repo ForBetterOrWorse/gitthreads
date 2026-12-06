@@ -2,7 +2,6 @@
 date: 2026-12-07
 status: accepted
 amends: [2026-12-05-retry-limits.md]
-related: [2026-12-06-refetch-while-hidden.md]
 ---
 
 # ADR: Sync timing and retries
@@ -14,6 +13,8 @@ The sync loop took one queued command per wake-up and started a tick at once. Ev
 A failed tick also retried as itself, and a launch always stayed a launch. A launch whose walk had succeeded but whose CI links or activity checks then failed walked every notification page again each minute. That was 26 requests per retry in mock mode, about 1,560 requests an hour. This was a bug.
 
 `2026-12-05-retry-limits.md` (decision 9) says every computed wait gets jitter. That ADR is about retries of a thread fetch in the pane. The sync loop computes its own waits, so the question of jitter applies there too.
+
+Window focus also drives the open thread's refetch after the window was hidden (`2026-12-06-refetch-while-hidden.md`). That is the conversation pane's rule, and this decision leaves it alone.
 
 ## Decision
 

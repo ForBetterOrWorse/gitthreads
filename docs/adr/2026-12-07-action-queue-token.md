@@ -1,7 +1,6 @@
 ---
 date: 2026-12-07
 status: accepted
-related: [2026-12-03-token-containment-guards.md]
 ---
 
 # ADR: Action queue token lifetime

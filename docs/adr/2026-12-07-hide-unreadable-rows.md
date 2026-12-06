@@ -1,7 +1,6 @@
 ---
 date: 2026-12-07
 status: accepted
-related: [2026-12-03-conversation-timeline-items.md, 2026-12-05-thread-error-states.md]
 ---
 
 # ADR: Hide unreadable conversation rows
@@ -10,7 +9,7 @@ related: [2026-12-03-conversation-timeline-items.md, 2026-12-05-thread-error-sta
 
 A conversation can hold a row the reader's token cannot read. An example is a cross-reference from a repository in an organization that requires SSO the token has not been authorized for, or an organization that restricts OAuth apps. GitHub's GraphQL API answers with the rest of the data, sets that timeline node to `null`, and adds an error typed `FORBIDDEN` whose `path` points into the node, such as `["repository", "pullRequest", "timelineItems", "nodes", 4, "source"]`. `CrossReferencedEvent.source` is non-null in the schema, so GitHub nulls the whole node rather than the field.
 
-The GraphQL client failed any response with errors. One unreadable row therefore showed the whole thread as no access, or as blocked by an organization when the message named an OAuth restriction. The normalizer already drops null timeline nodes, so the data GitHub sent was enough to show everything else.
+The GraphQL client failed any response with errors. One unreadable row therefore showed the whole thread as no access, or as blocked by an organization when the message named an OAuth restriction (the error states of `2026-12-05-thread-error-states.md`). The normalizer already drops null timeline nodes, so the data GitHub sent was enough to show everything else.
 
 The exact shape GitHub returns comes from the GraphQL spec and has not been seen on a real thread.
 
@@ -24,7 +23,7 @@ The exact shape GitHub returns comes from the GraphQL spec and has not been seen
 ## Alternatives considered
 
 - **Fail the whole conversation.** One unreadable row hides every readable one and shows an access error the reader cannot fix for the thread itself.
-- **A placeholder row**, such as "Referenced from a repository you can't access". It tells the reader only that something hidden exists. It costs UI copy, a glossary entry, a new item kind, and a `CONVERSATION_FORMAT` bump that refetches every opened thread.
+- **A placeholder row**, such as "Referenced from a repository you can't access". It tells the reader only that something hidden exists. It costs UI copy, a glossary entry, a new item kind beside those in `2026-12-03-conversation-timeline-items.md`, and a `CONVERSATION_FORMAT` bump that refetches every opened thread.
 - **Accept untyped path-scoped errors too.** They are often temporary, such as a timeout on one node, and the saved copy would keep the hole.
 
 ## Consequences

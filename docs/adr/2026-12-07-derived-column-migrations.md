@@ -1,7 +1,6 @@
 ---
 date: 2026-12-07
 status: accepted
-related: [2026-12-07-stored-ci-run-match.md, 2026-12-07-narrow-requeues.md]
 ---
 
 # ADR: Derived-column migrations
@@ -20,7 +19,7 @@ The schema rule in `AGENTS.md` states this. This ADR records why.
 
 ## Alternatives considered
 
-- **Bump `CHECK_VERSION`.** It forces a full recheck of every live thread after the upgrade: one `ActivityBatch` request per 10 full-check threads and one `StateBatch` request per 100 state-check threads. That cost buys nothing for threads whose checks did not change.
+- **Bump `CHECK_VERSION`.** A bump requeues checks and CI links (`2026-12-07-narrow-requeues.md`). It forces a full recheck of every live thread after the upgrade: one `ActivityBatch` request per 10 full-check threads and one `StateBatch` request per 100 state-check threads. That cost buys nothing for threads whose checks did not change.
 - **Leave the old threads without a match.** Opening each one would still read the runs itself until the thread updates, so the saving would arrive slowly and unevenly.
 
 ## Consequences
