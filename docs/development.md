@@ -424,3 +424,17 @@ Run that from the repository root so `$PWD` expands to the absolute path. The to
 - Thread not found.
 
 Tools and result shapes: `docs/architecture.md`, "Agent access".
+
+## Measuring
+
+Measure request counts and local timings in mock mode, so a change can report numbers from before and after it.
+
+- **Inbox size.** `MOCK_THREADS=<n> pnpm dev:mock` generates `<n>` threads per account instead of 200 (see "Environment variables").
+- **Requests.** A debug build prints one line to stderr per GitHub request, from `read_response` in `src-tauri/src/github/mod.rs`: `gitthreads: request <method> <path> (<operation>) -> <status> remaining=<n> resource=<name>`. The operation appears for GraphQL only. The line never carries the token, other headers, or the body. Count requests by counting these lines.
+- **Ticks.** Each sync tick prints `gitthreads: poll <time>` (`run` in `src-tauri/src/sync/poller.rs`), so requests can be grouped per tick.
+- **StrictMode doubles one request.** `src/main.tsx` wraps the app in `StrictMode`, so a dev build mounts the conversation pane twice per open. The conversation requests share one fetch in Rust, but `PullRequestChecks` goes out twice. Halve that count, or measure in a `pnpm build:debug` app (see "Debug build against the mock server").
+- **A failing request.** The `ci-runs-error` scenario fails every CI runs lookup, and the error cases fail one thread's request (see "Scenarios" and "Error cases").
+- **Refetching an open thread.** Run `pnpm mock:tick new mainuser`, open the new top thread, then update it with `pnpm mock:tick comment mainuser`. The app sees the update within 60 seconds. `new` alone adds a different thread, so it never refetches the open one.
+- **The database.** Open the mock account's `accounts-mock/<id>/gitthreads.sqlite3` (see "Local data") with `sqlite3 -readonly`, so the measurement never writes to the app's data. Use `EXPLAIN QUERY PLAN` to check that a query uses an index.
+
+Timing code, such as `Instant::now()` around a lock or a query, stays a local patch. Revert it before staging.
