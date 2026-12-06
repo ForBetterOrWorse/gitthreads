@@ -363,7 +363,7 @@ Probed on two repositories with GitHub Actions and a third-party app (observed 2
 
 The conversation parsers run against the mock server and `wiremock` fixtures shaped like it. No live call was made for them. Values below are fake.
 
-- `DiscussionConversation` (`repository.discussion`): `title`, `number`, `url`, `bodyHTML`, `createdAt`, `closed`, `author { login avatarUrl }`, and `comments(first: 100, after) { pageInfo nodes }`. Each comment has `id`, `bodyHTML`, `createdAt`, `author`, and `replies(first: 50) { totalCount nodes }`; replies have the same fields without `replies`. The mock omits `totalCount`, so `truncated` is never true in mock mode.
+- `DiscussionConversation` (`repository.discussion`): `title`, `number`, `url`, `bodyHTML`, `createdAt`, `closed`, `author { login avatarUrl }`, and `comments(first: 30, after) { pageInfo nodes }`. Each comment has `id`, `bodyHTML`, `createdAt`, `author`, and `replies(first: 50) { totalCount nodes }`; replies have the same fields without `replies`. The mock omits `totalCount`, so `truncated` is never true in mock mode.
 - `CommitConversation` (`repository.object(oid)` with `... on Commit`): `messageHeadline`, `messageBodyHTML`, `url`, `committedDate`, `author { user { login avatarUrl } }` (`user` is null when the author has no GitHub account), `comments(first: 100) { nodes { id bodyHTML createdAt author { login avatarUrl } } }`. The mock sends comments with `author { login }` only and no `id`. The app handles the gaps this way:
   - A missing avatar falls back to `https://github.com/{login}.png`.
   - A missing id falls back to `commit-{index}`.
@@ -474,9 +474,13 @@ An unchanged REST section reads "No change. Version `<version>`, newest supporte
 
 ## Rate-limit cost summary
 
-| Call                                                                         | Cost                                                                                                                                                     |
-| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /user`                                                                  | 1 request                                                                                                                                                |
-| `GET /notifications` page                                                    | 1 request; `0` for a `304` from `If-None-Match` (a repeat with `If-Modified-Since` still costs 1). The `is_done=true` listing's `304` cost is unmeasured |
-| Release `GET`                                                                | 1 request                                                                                                                                                |
-| Each GraphQL query above, `PullRequestChecks` and `PullRequestHead` included | 1 point                                                                                                                                                  |
+| Call                                                                          | Cost                                                                                                                                                     |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /user`                                                                   | 1 request                                                                                                                                                |
+| `GET /notifications` page                                                     | 1 request; `0` for a `304` from `If-None-Match` (a repeat with `If-Modified-Since` still costs 1). The `is_done=true` listing's `304` cost is unmeasured |
+| `GET /user/teams?per_page=100` page                                           | 1 request, at each launch and after a server error until a fetch succeeds                                                                                |
+| `GET /repos/{owner}/{repo}/actions/runs?branch=&status=completed&per_page=30` | 1 request per CI thread link lookup, and per open of a CI thread not yet linked                                                                          |
+| `GET /repos/{owner}/{repo}/actions/runs/{id}/attempts/{n}/jobs?per_page=100`  | 1 request per open of a CI thread with one matching run                                                                                                  |
+| `GET /repos/{owner}/{repo}/pulls?head=<fork owner>:<branch>&state=open`       | 1 request per CI link lookup whose run came from a fork                                                                                                  |
+| Release `GET`                                                                 | 1 request                                                                                                                                                |
+| Each GraphQL query above, `PullRequestChecks` and `PullRequestHead` included  | 1 point                                                                                                                                                  |
