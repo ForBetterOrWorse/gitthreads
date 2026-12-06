@@ -1,4 +1,4 @@
-import { Stack } from '@primer/react';
+import { Button, Stack } from '@primer/react';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { Blankslate, SkeletonText } from '@primer/react/experimental';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from 'react';
@@ -10,11 +10,12 @@ import { sectionStarts } from '../../inbox/date-sections';
 import { listNoun, selectItems, showsRepoName, type ListNoun } from '../../inbox/select-items';
 import { applyPending, useInboxStore, type TriageKind } from '../../store/inbox-store';
 import { useSyncStore } from '../../store/sync-store';
-import { useViewStore, type NavKey } from '../../store/view-store';
+import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
 import { announce } from '../live-region/announce';
 import styles from './thread-list.module.css';
 import type { BulkActionKind } from './bulk-action-bar';
 import { FailureBanner } from './failure-banner';
+import { FilterMenu } from './filter-menu';
 import { SearchBox } from './search-box';
 import { HEADER_HEIGHT, SectionHeader } from './section-header';
 import { ThreadListToolbar } from './thread-list-toolbar';
@@ -51,12 +52,29 @@ function emptyHeading(nav: NavKey, noun: ListNoun): string {
   return `No ${noun}s in ${viewName(nav)}`;
 }
 
+type EmptyListProps = { heading: string; action?: { label: string; onClick: () => void } };
+
+/** A way out of an empty list is never the action the view exists for, so it is a plain button, not `Blankslate.PrimaryAction`. */
+function EmptyList({ heading, action }: EmptyListProps) {
+  return (
+    <Stack justify="center" gap="none" className={styles.empty}>
+      <Blankslate size="small">
+        <Blankslate.Heading>{heading}</Blankslate.Heading>
+        {action ? (
+          <Button size="small" onClick={action.onClick} className={styles.action}>
+            {action.label}
+          </Button>
+        ) : null}
+      </Blankslate>
+    </Stack>
+  );
+}
+
 export function ThreadList() {
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
   const nav = useViewStore((state) => state.nav);
-  const unreadOnly = useViewStore((state) => state.unreadOnly);
-  const stateFilter = useViewStore((state) => state.stateFilter);
+  const filters = useViewStore((state) => state.filters);
   const query = useViewStore((state) => state.query);
   const scope = useViewStore((state) => state.scope);
   const focusedId = useViewStore((state) => state.focusedId);
@@ -66,7 +84,7 @@ export function ThreadList() {
   const firstSync = useSyncStore((state) => state.syncStatus?.state === 'syncing' && state.syncStatus.lastUpdatedAt === null);
 
   const visible = useMemo(() => applyPending(threads, pending), [threads, pending]);
-  const items = useMemo(() => selectItems(visible, { nav, unreadOnly, stateFilter, query, scope }), [visible, nav, unreadOnly, stateFilter, query, scope]);
+  const items = useMemo(() => selectItems(visible, { nav, filters, query, scope }), [visible, nav, filters, query, scope]);
   const ids = useMemo(() => items.map((item) => item.key), [items]);
   const today = useStartOfToday();
   const headers = useMemo(() => sectionStarts(items, new Date(today)), [items, today]);
@@ -85,7 +103,7 @@ export function ThreadList() {
   const focusedIndex = focusedId === null ? -1 : ids.indexOf(focusedId);
   const showRepoName = showsRepoName(nav, scope, query);
   const showCategory = nav.kind === 'inbox' || (nav.kind === 'attention' && nav.category === undefined);
-  const { exiting, entering, sliding } = useRowMotion(items, rowOffsets, JSON.stringify([nav, unreadOnly, stateFilter, query, scope]));
+  const { exiting, entering, sliding } = useRowMotion(items, rowOffsets, JSON.stringify([nav, filters, query, scope]));
 
   const scrollerRef = useRef<HTMLDivElement>(null);
   const rowElements = useRef(new Map<string, HTMLElement>());
@@ -176,7 +194,7 @@ export function ThreadList() {
     virtualizer.scrollToOffset(0);
     // A different view starts at the top.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nav, unreadOnly, stateFilter]);
+  }, [nav, filters]);
 
   useEffect(() => {
     if (focusAfterRender.current && focusedId !== null) {
@@ -277,7 +295,7 @@ export function ThreadList() {
   const allSelected = ids.length > 0 && ids.every((id) => selection.has(id));
   const showSkeleton = firstSync && threads.length === 0;
   const count = showSkeleton ? null : items.length;
-  useAnnounceResults(count, noun, { nav, query, scope, unreadOnly, stateFilter });
+  useAnnounceResults(count, noun, { nav, query, scope, filters });
 
   function renderBody() {
     if (showSkeleton) {
@@ -289,35 +307,26 @@ export function ThreadList() {
         </div>
       );
     }
-    if (items.length === 0 && query.trim() !== '') {
-      return (
-        <Stack justify="center" gap="none" className={styles.empty}>
-          <Blankslate size="small">
-            <Blankslate.Heading>{scope === 'view' ? `No ${noun}s match "${query.trim()}" in this list` : `No ${noun}s match "${query.trim()}" in all repositories`}</Blankslate.Heading>
-            {scope === 'view' ? <Blankslate.PrimaryAction onClick={() => useViewStore.getState().setScope('all')}>Search all repositories</Blankslate.PrimaryAction> : null}
-          </Blankslate>
-        </Stack>
-      );
-    }
     if (items.length === 0) {
-      const hasUnreadFilterHidden = unreadOnly && selectItems(visible, { nav, unreadOnly: false, stateFilter, query, scope }).length > 0;
-      if (hasUnreadFilterHidden) {
-        return (
-          <Stack justify="center" gap="none" className={styles.empty}>
-            <Blankslate size="small">
-              <Blankslate.Heading>No unread {noun}s</Blankslate.Heading>
-              <Blankslate.PrimaryAction onClick={() => useViewStore.getState().setUnreadOnly(false)}>Show all</Blankslate.PrimaryAction>
-            </Blankslate>
-          </Stack>
+      const view = useViewStore.getState();
+      const narrowsByKind = filters.types.length > 0 || filters.statuses.length > 0;
+      if (narrowsByKind && selectItems(visible, { nav, filters: NO_FILTERS, query, scope }).length > 0) {
+        // The read state stays, as when the user opens another list, so clearing a type keeps an Unread reader in Unread.
+        return <EmptyList heading={`No ${noun}s match the filters`} action={{ label: 'Clear filters', onClick: () => view.setFilters({ ...NO_FILTERS, readStates: filters.readStates }) }} />;
+      }
+      if (query.trim() !== '') {
+        return scope === 'view' ? (
+          <EmptyList heading={`No ${noun}s match "${query.trim()}" in this list`} action={{ label: 'Search all repositories', onClick: () => view.setScope('all') }} />
+        ) : (
+          <EmptyList heading={`No ${noun}s match "${query.trim()}" in all repositories`} />
         );
       }
-      return (
-        <Stack justify="center" gap="none" className={styles.empty}>
-          <Blankslate size="small">
-            <Blankslate.Heading>{emptyHeading(nav, noun)}</Blankslate.Heading>
-          </Blankslate>
-        </Stack>
-      );
+      // Read and Unread together show every entry, so only one of them alone can empty the list.
+      const allReadStates = { ...filters, readStates: [] };
+      if (filters.readStates.length === 1 && selectItems(visible, { nav, filters: allReadStates, query, scope }).length > 0) {
+        return <EmptyList heading={`No ${filters.readStates[0]} ${noun}s`} action={{ label: 'Show all', onClick: () => view.setFilters(allReadStates) }} />;
+      }
+      return <EmptyList heading={emptyHeading(nav, noun)} />;
     }
     const windowStart = virtualizer.scrollOffset ?? 0;
     const windowEnd = windowStart + (virtualizer.scrollRect?.height ?? 0);
@@ -386,22 +395,8 @@ export function ThreadList() {
   return (
     <div className={styles.list}>
       <FailureBanner onDismiss={focusList} />
-      <SearchBox onExit={focusList} />
-      <ThreadListToolbar
-        unreadOnly={unreadOnly}
-        onUnreadOnlyChange={(value) => useViewStore.getState().setUnreadOnly(value)}
-        authoredSubject={nav.kind === 'authored' ? nav.subject : null}
-        stateFilter={stateFilter}
-        onStateFilterChange={(value) => useViewStore.getState().setStateFilter(value)}
-        count={count}
-        selectedCount={countInView(selection)}
-        allSelected={allSelected}
-        onToggleAll={handleToggleAll}
-        onBulkAction={handleBulkAction}
-        onBulkOpen={handleBulkOpen}
-        unavailableReason={unavailableReason}
-        noun={noun}
-      />
+      <SearchBox onExit={focusList} trailing={<FilterMenu authoredSubject={nav.kind === 'authored' ? nav.subject : null} filters={filters} onFiltersChange={(value) => useViewStore.getState().setFilters(value)} />} />
+      <ThreadListToolbar count={count} selectedCount={countInView(selection)} allSelected={allSelected} onToggleAll={handleToggleAll} onBulkAction={handleBulkAction} onBulkOpen={handleBulkOpen} unavailableReason={unavailableReason} noun={noun} />
       <div ref={scrollerRef} className={styles.scroller} data-testid="thread-list-scroller">
         {renderBody()}
       </div>

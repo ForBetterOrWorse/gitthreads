@@ -9,7 +9,7 @@ import { parseItemKey, selectItems, type ListItem } from './select-items';
 export function currentItems(): ListItem[] {
   const { threads, pending } = useInboxStore.getState();
   const view = useViewStore.getState();
-  return selectItems(applyPending(threads, pending), { nav: view.nav, unreadOnly: view.unreadOnly, stateFilter: view.stateFilter, query: view.query, scope: view.scope });
+  return selectItems(applyPending(threads, pending), { nav: view.nav, filters: view.filters, query: view.query, scope: view.scope });
 }
 
 /**

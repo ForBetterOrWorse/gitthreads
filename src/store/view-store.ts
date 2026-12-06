@@ -3,7 +3,19 @@ import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 
 export type NavKey = { kind: 'inbox' } | { kind: 'attention'; category?: AttentionCategory } | { kind: 'bookmarked' } | { kind: 'authored'; subject: 'pr' | 'issue' } | { kind: 'repo'; repo: string };
 
-export type StateFilter = 'all' | 'open' | 'merged' | 'completed' | 'closed';
+/** `other` is every subject that is not a pull request or an issue, such as a discussion, a release, or a CI run. */
+export type TypeFilter = 'pull-request' | 'issue' | 'other';
+
+/** Each pull request or issue has exactly one status, so a draft is not Open. */
+export type StatusFilter = 'open' | 'draft' | 'merged' | 'completed' | 'closed';
+
+/** An attention item is read or unread on its own, so it filters by its own read state, not its thread's. */
+export type ReadFilter = 'read' | 'unread';
+
+/** An empty array leaves that part unfiltered. Choices within a part combine with OR, and the parts combine with AND. */
+export type ListFilters = { types: readonly TypeFilter[]; statuses: readonly StatusFilter[]; readStates: readonly ReadFilter[] };
+
+export const NO_FILTERS: ListFilters = { types: [], statuses: [], readStates: [] };
 
 /**
  * `blocked` is true when the app does not allow the action right now ("Can't …"), and absent when an attempt failed ("Couldn't …").
@@ -23,8 +35,7 @@ type ViewState = {
   screen: 'inbox' | 'settings';
   settingsSection: SettingsSection;
   nav: NavKey;
-  unreadOnly: boolean;
-  stateFilter: StateFilter;
+  filters: ListFilters;
   query: string;
   scope: 'view' | 'all';
   /** `selection`, `focusedId`, and `openId` hold list item keys (see `ListItem`). */
@@ -40,10 +51,12 @@ type ViewState = {
   /** Shows the Settings page. Without a section it keeps the one last shown. */
   openSettings: (section?: SettingsSection) => void;
   closeSettings: () => void;
-  /** Resets `scope` to `'view'` and `stateFilter` to `'all'`, and clears `selection`. The query stays. */
+  /**
+   * Resets `scope` to `'view'`, clears `selection`, and clears the type and status filters, which could hide a whole list: a type picked in Inbox would empty Your issues, where the Type group is hidden.
+   * The query and the read state filter stay, since reading only unread threads is a mode the user keeps across lists, as in an email app.
+   */
   setNav: (nav: NavKey) => void;
-  setUnreadOnly: (unreadOnly: boolean) => void;
-  setStateFilter: (stateFilter: StateFilter) => void;
+  setFilters: (filters: ListFilters) => void;
   setQuery: (query: string) => void;
   setScope: (scope: 'view' | 'all') => void;
   setSelection: (selection: Set<string>) => void;
@@ -59,8 +72,7 @@ export const useViewStore = create<ViewState>()((set) => ({
   screen: 'inbox',
   settingsSection: 'general',
   nav: { kind: 'inbox' },
-  unreadOnly: false,
-  stateFilter: 'all',
+  filters: NO_FILTERS,
   query: '',
   scope: 'view',
   selection: new Set(),
@@ -72,9 +84,8 @@ export const useViewStore = create<ViewState>()((set) => ({
   dividerSince: null,
   openSettings: (section) => set((state) => ({ screen: 'settings', settingsSection: section ?? state.settingsSection })),
   closeSettings: () => set({ screen: 'inbox' }),
-  setNav: (nav) => set({ nav, scope: 'view', stateFilter: 'all', selection: new Set() }),
-  setUnreadOnly: (unreadOnly) => set({ unreadOnly }),
-  setStateFilter: (stateFilter) => set({ stateFilter }),
+  setNav: (nav) => set((state) => ({ nav, scope: 'view', filters: { ...NO_FILTERS, readStates: state.filters.readStates }, selection: new Set() })),
+  setFilters: (filters) => set({ filters }),
   setQuery: (query) => set({ query }),
   setScope: (scope) => set({ scope }),
   setSelection: (selection) => set({ selection }),

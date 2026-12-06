@@ -1,7 +1,7 @@
 import { focusWithRing } from '../hooks/focus-pane';
 import type { AlertClicked } from '../ipc/bindings/AlertClicked';
 import { useInboxStore } from '../store/inbox-store';
-import { useViewStore, type NavKey } from '../store/view-store';
+import { NO_FILTERS, useViewStore, type NavKey } from '../store/view-store';
 import { homeNav } from './home-of';
 import { findRow } from './load-held-items';
 import { itemKey, selectItems } from './select-items';
@@ -24,7 +24,7 @@ export function handleAlertClick({ target }: AlertClicked) {
   }
   const nav: NavKey = target.category === null ? homeNav(thread) : { kind: 'attention', category: target.category };
   const key = itemKey(thread.id, target.category);
-  const listed = selectItems(threads, { nav, unreadOnly: false, stateFilter: 'all', query: '', scope: 'view' }).some((item) => item.key === key);
+  const listed = selectItems(threads, { nav, filters: NO_FILTERS, query: '', scope: 'view' }).some((item) => item.key === key);
   if (!listed) {
     view.setNav({ kind: 'inbox' });
     return;

@@ -10,7 +10,7 @@ import { clearAttention, getInbox, markDone, markRead, markUnread, setAttentionR
 import { isWholeThread } from '../inbox/home-of';
 import { parseItemKey, selectItems, type ListItem } from '../inbox/select-items';
 import { usePreferencesStore } from './preferences-store';
-import { useViewStore } from './view-store';
+import { NO_FILTERS, useViewStore } from './view-store';
 import { useWindowFocusStore } from './window-focus-store';
 import { onActionsFailed, onInboxChanged } from '../ipc/events';
 
@@ -297,7 +297,7 @@ function threadTitle(titles: Map<string, string>, id: string): string {
 }
 
 function inboxItems(threads: Thread[]): ListItem[] {
-  return selectItems(threads, { nav: { kind: 'inbox' }, unreadOnly: false, stateFilter: 'all', query: '', scope: 'view' });
+  return selectItems(threads, { nav: { kind: 'inbox' }, filters: NO_FILTERS, query: '', scope: 'view' });
 }
 
 /** A value that changes when the item's activity does: an attention item's event ids, a thread item's `updatedAt`. */

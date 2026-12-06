@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Thread } from '../ipc/bindings/Thread';
 import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
-import type { NavKey } from '../store/view-store';
+import { NO_FILTERS, type NavKey, type ReadFilter, type StatusFilter } from '../store/view-store';
 import { buildNavTree } from './build-nav-tree';
 import { itemKey, listNoun, parseItemKey, resolveItem, selectItems, showsRepoName } from './select-items';
 
@@ -41,7 +41,7 @@ function item(category: AttentionCategory, overrides: Partial<ThreadAttention> =
 }
 
 function select(threads: Thread[], options: Partial<Parameters<typeof selectItems>[1]> = {}): string[] {
-  return selectItems(threads, { nav: { kind: 'inbox' }, unreadOnly: false, stateFilter: 'open', query: '', scope: 'view', ...options }).map((entry) => entry.key);
+  return selectItems(threads, { nav: { kind: 'inbox' }, filters: NO_FILTERS, query: '', scope: 'view', ...options }).map((entry) => entry.key);
 }
 
 describe('selectItems', () => {
@@ -66,7 +66,7 @@ describe('selectItems', () => {
       const readThreadUnreadItem = makeThread({ unread: false, attention: [item('mention')] });
       const read = makeThread({ unread: false });
 
-      expect(select([readThreadUnreadItem, read], { unreadOnly: true })).toEqual([`${readThreadUnreadItem.id}:mention`]);
+      expect(select([readThreadUnreadItem, read], { filters: { ...NO_FILTERS, readStates: ['unread'] } })).toEqual([`${readThreadUnreadItem.id}:mention`]);
     });
 
     it('should have as many unread rows as the Inbox count', () => {
@@ -80,7 +80,7 @@ describe('selectItems', () => {
         makeThread({ isDone: true, bookmarked: true }),
       ];
 
-      expect(select(threads, { unreadOnly: true })).toHaveLength(buildNavTree(threads, 'me').inboxUnread);
+      expect(select(threads, { filters: { ...NO_FILTERS, readStates: ['unread'] } })).toHaveLength(buildNavTree(threads, 'me').inboxUnread);
     });
   });
 
@@ -97,7 +97,7 @@ describe('selectItems', () => {
       const both = makeThread({ attention: [item('mention'), item('review-requested')] });
       const team = makeThread({ attention: [item('team-mention')] });
 
-      const items = selectItems([both, team], { nav: { kind: 'attention', category: 'review-requested' }, unreadOnly: false, stateFilter: 'open', query: '', scope: 'view' });
+      const items = selectItems([both, team], { nav: { kind: 'attention', category: 'review-requested' }, filters: NO_FILTERS, query: '', scope: 'view' });
 
       expect(items.map((entry) => [entry.key, entry.attention?.category])).toEqual([[`${both.id}:review-requested`, 'review-requested']]);
     });
@@ -119,7 +119,7 @@ describe('selectItems', () => {
       const readItem = makeThread({ unread: true, attention: [item('mention', { unread: false })] });
       const unreadItem = makeThread({ unread: false, attention: [item('mention', { unread: true })] });
 
-      expect(select([readItem, unreadItem], { nav: { kind: 'attention' }, unreadOnly: true })).toEqual([`${unreadItem.id}:mention`]);
+      expect(select([readItem, unreadItem], { nav: { kind: 'attention' }, filters: { ...NO_FILTERS, readStates: ['unread'] } })).toEqual([`${unreadItem.id}:mention`]);
     });
   });
 
@@ -170,22 +170,24 @@ describe('selectItems', () => {
       const unchecked = pr({ subjectState: null });
       const merged = pr({ subjectState: 'merged' });
 
-      expect(select([unchecked, merged], { nav: { kind: 'authored', subject: 'pr' }, stateFilter: 'open' })).toEqual([unchecked.id]);
+      expect(select([unchecked, merged], { nav: { kind: 'authored', subject: 'pr' }, filters: { types: [], statuses: ['open'], readStates: [] } })).toEqual([unchecked.id]);
     });
 
-    it.each<['pr' | 'issue', 'all' | 'open' | 'merged' | 'completed' | 'closed', string[]]>([
-      ['pr', 'all', ['open', 'merged', 'closed']],
-      ['pr', 'open', ['open']],
-      ['pr', 'merged', ['merged']],
-      ['pr', 'closed', ['closed']],
-      ['issue', 'all', ['open', 'completed', 'notPlanned', 'duplicate', 'noReason']],
-      ['issue', 'open', ['open']],
-      ['issue', 'completed', ['completed']],
-      ['issue', 'closed', ['notPlanned', 'duplicate', 'noReason']],
-    ])('should filter %s threads by %s', (subject, stateFilter, expected) => {
+    it.each<['pr' | 'issue', StatusFilter[], string[]]>([
+      ['pr', [], ['open', 'draft', 'merged', 'closed']],
+      ['pr', ['open'], ['open']],
+      ['pr', ['draft'], ['draft']],
+      ['pr', ['merged'], ['merged']],
+      ['pr', ['closed'], ['closed']],
+      ['pr', ['open', 'draft'], ['open', 'draft']],
+      ['issue', [], ['open', 'completed', 'notPlanned', 'duplicate', 'noReason']],
+      ['issue', ['open'], ['open']],
+      ['issue', ['completed'], ['completed']],
+      ['issue', ['closed'], ['notPlanned', 'duplicate', 'noReason']],
+    ])('should filter %s threads by the statuses %j', (subject, statuses, expected) => {
       const byName: Record<string, Thread> =
         subject === 'pr'
-          ? { open: pr(), merged: pr({ subjectState: 'merged' }), closed: pr({ subjectState: 'closed' }) }
+          ? { open: pr(), draft: pr({ isDraft: true }), merged: pr({ subjectState: 'merged' }), closed: pr({ subjectState: 'closed' }) }
           : {
               open: issue(),
               completed: issue({ subjectState: 'closed', closeReason: 'completed' }),
@@ -194,17 +196,63 @@ describe('selectItems', () => {
               noReason: issue({ subjectState: 'closed', closeReason: null }),
             };
 
-      const keys = select(Object.values(byName), { nav: { kind: 'authored', subject }, stateFilter });
+      const keys = select(Object.values(byName), { nav: { kind: 'authored', subject }, filters: { types: [], statuses, readStates: [] } });
 
       expect([...keys].sort()).toEqual(expected.map((name) => byName[name].id).sort());
     });
   });
 
-  it('should keep only unread threads when unreadOnly is set', () => {
-    const unread = makeThread();
-    const read = makeThread({ unread: false });
+  describe('type and status filters', () => {
+    const openPr = () => makeThread({ subjectType: 'PullRequest', subjectState: 'open' });
+    const draftPr = () => makeThread({ subjectType: 'PullRequest', subjectState: 'open', isDraft: true });
+    const openIssue = () => makeThread({ subjectType: 'Issue', subjectState: 'open' });
+    const discussion = () => makeThread({ subjectType: 'Discussion' });
 
-    expect(select([unread, read], { nav: { kind: 'repo', repo: 'acme/web' }, unreadOnly: true })).toEqual([unread.id]);
+    it.each<[string, Parameters<typeof selectItems>[1]['filters'], string[]]>([
+      ['no filter', { types: [], statuses: [], readStates: [] }, ['pr', 'draft', 'issue', 'discussion', 'release']],
+      ['one type', { types: ['pull-request'], statuses: [], readStates: [] }, ['pr', 'draft']],
+      ['two types', { types: ['issue', 'other'], statuses: [], readStates: [] }, ['issue', 'discussion', 'release']],
+      ['a status, which leaves out subjects without one', { types: [], statuses: ['open'], readStates: [] }, ['pr', 'issue']],
+      ['a type and a status together', { types: ['pull-request'], statuses: ['draft'], readStates: [] }, ['draft']],
+      ['a status no subject of the type can have', { types: ['other'], statuses: ['open'], readStates: [] }, []],
+    ])('should narrow a repository to %s', (_, filters, expected) => {
+      const byName: Record<string, Thread> = { pr: openPr(), draft: draftPr(), issue: openIssue(), discussion: discussion(), release: makeThread({ subjectType: 'Release' }) };
+
+      const keys = select(Object.values(byName), { nav: { kind: 'repo', repo: 'acme/web' }, filters });
+
+      expect([...keys].sort()).toEqual(expected.map((name) => byName[name].id).sort());
+    });
+
+    it('should filter Inbox attention items by their thread', () => {
+      const mentionedPr = makeThread({ subjectType: 'PullRequest', subjectState: 'open', attention: [item('mention')] });
+      const mentionedIssue = makeThread({ subjectType: 'Issue', subjectState: 'open', attention: [item('mention')] });
+
+      expect(select([mentionedPr, mentionedIssue], { filters: { types: ['pull-request'], statuses: [], readStates: [] } }).sort()).toEqual([mentionedPr.id, `${mentionedPr.id}:mention`].sort());
+      expect(select([mentionedPr, mentionedIssue], { nav: { kind: 'attention' }, filters: { types: ['issue'], statuses: [], readStates: [] } })).toEqual([`${mentionedIssue.id}:mention`]);
+    });
+
+    it('should filter a search of all repositories', () => {
+      const pr = makeThread({ subjectType: 'PullRequest', title: 'Fix login', repoFullName: 'acme/api' });
+      const anIssue = makeThread({ subjectType: 'Issue', title: 'Fix login', repoFullName: 'acme/docs' });
+
+      expect(select([pr, anIssue], { query: 'login', scope: 'all', filters: { types: ['issue'], statuses: [], readStates: [] } })).toEqual([anIssue.id]);
+    });
+  });
+
+  it.each<[ReadFilter[], string[]]>([
+    [[], ['unread', 'read']],
+    [['unread'], ['unread']],
+    [['read'], ['read']],
+    [
+      ['read', 'unread'],
+      ['unread', 'read'],
+    ],
+  ])('should narrow a repository to the read states %j', (readStates, expected) => {
+    const byName: Record<string, Thread> = { unread: makeThread(), read: makeThread({ unread: false }) };
+
+    const keys = select(Object.values(byName), { nav: { kind: 'repo', repo: 'acme/web' }, filters: { ...NO_FILTERS, readStates } });
+
+    expect([...keys].sort()).toEqual(expected.map((name) => byName[name].id).sort());
   });
 
   it('should match every query term against the title ignoring case', () => {
@@ -268,7 +316,7 @@ describe('selectItems', () => {
     const durations: number[] = [];
     for (let run = 0; run < 100; run += 1) {
       const start = performance.now();
-      selectItems(threads, { nav: { kind: 'repo', repo: 'acme/web' }, unreadOnly: true, stateFilter: 'open', query: 'login FLOW', scope: 'view' });
+      selectItems(threads, { nav: { kind: 'repo', repo: 'acme/web' }, filters: { ...NO_FILTERS, readStates: ['unread'] }, query: 'login FLOW', scope: 'view' });
       durations.push(performance.now() - start);
     }
     durations.sort((a, b) => a - b);

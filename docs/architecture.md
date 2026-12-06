@@ -377,7 +377,7 @@ The sidebar is built on Primer's `TreeView` (`docs/adr/2026-11-28-sidebar-tree-n
 
 ### Keyboard and focus
 
-`src/hooks/use-keyboard-shortcuts.ts` installs two `document` listeners. The capture-phase one owns the pane keys (Cmd or Ctrl with `1` to `3`, which also work from the search field), `/`, and `?`, because Primer's `TreeView` type-ahead stops every printable key on a focused tree item. The bubble-phase one owns `Escape` and the letter keys, and skips default-prevented events, so tree type-ahead keeps working. Single-key shortcuts are off by default. Focus the app moves goes through `focusWithRing` (`src/hooks/focus-pane.ts`), because WebKit draws no focus ring for script focus after a mouse click (`docs/platform-notes.md`, "Keyboard").
+`src/hooks/use-keyboard-shortcuts.ts` installs two `document` listeners. The capture-phase one owns the pane keys (Cmd or Ctrl with `1` to `3`, which also work from the search field) and the single keys that work from anywhere (`/`, Shift+S, `?`), because Primer's `TreeView` type-ahead stops every printable key on a focused tree item. While the Filter menu is open, `FilterMenu` handles its number keys in the capture phase, because Primer's menu type-ahead stops every letter and digit. The bubble-phase one owns `Escape` and the letter keys, and skips default-prevented events, so tree type-ahead keeps working. Single-key shortcuts are off by default. Focus the app moves goes through `focusWithRing` (`src/hooks/focus-pane.ts`), because WebKit draws no focus ring for script focus after a mouse click (`docs/platform-notes.md`, "Keyboard").
 
 ### Screen reader announcements
 

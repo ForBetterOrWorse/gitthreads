@@ -21,6 +21,7 @@ const NAVIGATION: Shortcut[] = [
   { keys: ['Mod+2'], action: 'Go to thread list' },
   { keys: ['Mod+3'], action: 'Go to conversation' },
   { keys: ['/'], action: 'Go to search' },
+  { keys: ['Shift+S'], action: 'Open the filter menu' },
   { keys: ['n'], action: 'Load new notifications' },
   { keys: ['?'], action: 'Show keyboard shortcuts' },
 ];
