@@ -12,16 +12,18 @@ pub enum AttentionCategory {
     Mention,
     TeamMention,
     ReviewRequested,
+    TeamReviewRequested,
     Assign,
     ApprovalRequested,
     SecurityAlert,
 }
 
 impl AttentionCategory {
-    pub const ALL: [AttentionCategory; 6] = [
+    pub const ALL: [AttentionCategory; 7] = [
         AttentionCategory::Mention,
         AttentionCategory::TeamMention,
         AttentionCategory::ReviewRequested,
+        AttentionCategory::TeamReviewRequested,
         AttentionCategory::Assign,
         AttentionCategory::ApprovalRequested,
         AttentionCategory::SecurityAlert,
@@ -32,6 +34,7 @@ impl AttentionCategory {
             AttentionCategory::Mention => "mention",
             AttentionCategory::TeamMention => "team-mention",
             AttentionCategory::ReviewRequested => "review-requested",
+            AttentionCategory::TeamReviewRequested => "team-review-requested",
             AttentionCategory::Assign => "assign",
             AttentionCategory::ApprovalRequested => "approval-requested",
             AttentionCategory::SecurityAlert => "security-alert",

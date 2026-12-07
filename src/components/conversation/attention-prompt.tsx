@@ -10,6 +10,7 @@ const TITLES: Record<EventCategory, string> = {
   mention: 'Showing comments that mention you',
   'team-mention': 'Showing comments that mention your team',
   'review-requested': 'Showing review requests for you',
+  'team-review-requested': 'Showing review requests for your team',
   assign: 'Showing assignments to you',
 };
 

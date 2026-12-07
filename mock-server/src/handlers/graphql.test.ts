@@ -486,9 +486,9 @@ describe('ActivityBatch issueOrPullRequest', () => {
     const all = await Promise.all(requested.map(reviewersOf));
 
     expect(all).toContainEqual([{ __typename: 'User', login: 'mainuser' }]);
-    expect(all).toContainEqual([{ __typename: 'Team', slug: 'frontend' }]);
+    expect(all).toContainEqual([{ __typename: 'Team', combinedSlug: 'mock-org/frontend' }]);
     expect(all).toContainEqual([
-      { __typename: 'Team', slug: 'frontend' },
+      { __typename: 'Team', combinedSlug: 'mock-org/frontend' },
       { __typename: 'User', login: 'mainuser' },
     ]);
     expect(all.every((reviewers) => reviewers.length > 0)).toBe(true);

@@ -19,7 +19,7 @@ use crate::state::{ClosableDb, lock_db};
 /// writes (classification, anchors, fragments, state fields): at the next launch the active
 /// account's live threads are checked again and their CI links are looked up again. Stored
 /// conversations stay, because no check writes into one.
-pub const CHECK_VERSION: u32 = 1;
+pub const CHECK_VERSION: u32 = 2;
 /// Threads one round of a run takes from the queue.
 pub const ROUND_LIMIT: usize = 100;
 pub const MIN_BUDGET: i64 = 200;
@@ -964,7 +964,7 @@ mod tests {
                         "comments": {"nodes": [{"id": "PRRC_1", "body": "inline @mockuser", "createdAt": "2026-11-03T00:00:01Z"}]}
                     },
                     review_request("RRE_1", json!({"__typename": "User", "login": "mockuser"}), "2026-11-04T00:00:00Z"),
-                    review_request("RRE_2", json!({"__typename": "Team", "slug": "frontend"}), "2026-11-04T00:00:00Z"),
+                    review_request("RRE_2", json!({"__typename": "Team", "combinedSlug": "mock-org/frontend"}), "2026-11-04T00:00:00Z"),
                     review_request("RRE_3", json!({"__typename": "Bot"}), "2026-11-04T00:00:00Z"),
                     review_request("RRE_4", Value::Null, "2026-11-04T00:00:00Z"),
                     {"__typename": "AssignedEvent", "id": "AE_1", "createdAt": "2026-11-05T00:00:00Z", "assignee": {"__typename": "User", "login": "someone"}}
@@ -1005,21 +1005,25 @@ mod tests {
                     ActivityEvent::ReviewRequested {
                         id: "RRE_1".to_owned(),
                         user_login: Some("mockuser".to_owned()),
+                        team: None,
                         created_at: at("2026-11-04T00:00:00Z")
                     },
                     ActivityEvent::ReviewRequested {
                         id: "RRE_2".to_owned(),
                         user_login: None,
+                        team: Some("mock-org/frontend".to_owned()),
                         created_at: at("2026-11-04T00:00:00Z")
                     },
                     ActivityEvent::ReviewRequested {
                         id: "RRE_3".to_owned(),
                         user_login: None,
+                        team: None,
                         created_at: at("2026-11-04T00:00:00Z")
                     },
                     ActivityEvent::ReviewRequested {
                         id: "RRE_4".to_owned(),
                         user_login: None,
+                        team: None,
                         created_at: at("2026-11-04T00:00:00Z")
                     },
                     ActivityEvent::Assigned {
@@ -1433,13 +1437,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_store_a_review_request_only_when_it_names_the_user() {
+    async fn should_store_a_review_request_by_whether_it_names_the_user_or_their_team() {
         let me = json!({"__typename": "User", "login": "MockUser"});
-        let team = json!({"__typename": "Team", "slug": "frontend"});
+        let team = json!({"__typename": "Team", "combinedSlug": "mock-org/frontend"});
+        let other_team = json!({"__typename": "Team", "combinedSlug": "mock-org/backend"});
         for (reviewers, expected) in [
-            (vec![team.clone()], vec![]),
+            (vec![other_team], vec![]),
+            (
+                vec![team.clone()],
+                vec![pair("RRE_0", "team-review-requested")],
+            ),
             (vec![me.clone()], vec![pair("RRE_0", "review-requested")]),
-            (vec![team, me], vec![pair("RRE_1", "review-requested")]),
+            (
+                vec![team, me],
+                vec![
+                    pair("RRE_0", "team-review-requested"),
+                    pair("RRE_1", "review-requested"),
+                ],
+            ),
         ] {
             let nodes: Vec<Value> = reviewers
                 .into_iter()

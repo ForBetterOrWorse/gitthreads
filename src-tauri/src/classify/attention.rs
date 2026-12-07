@@ -15,6 +15,8 @@ pub struct Mentions {
     login: String,
     me: Option<Regex>,
     teams: Option<Regex>,
+    /// The team handles, lowercased.
+    team_handles: Vec<String>,
 }
 
 impl Mentions {
@@ -31,6 +33,10 @@ impl Mentions {
             login: login.to_owned(),
             me,
             teams,
+            team_handles: team_handles
+                .iter()
+                .map(|handle| handle.to_lowercase())
+                .collect(),
         }
     }
 
@@ -40,6 +46,11 @@ impl Mentions {
 
     fn mentions_team(&self, body: &str) -> bool {
         self.teams.as_ref().is_some_and(|re| re.is_match(body))
+    }
+
+    fn is_my_team(&self, handle: &str) -> bool {
+        let handle = handle.to_lowercase();
+        self.team_handles.contains(&handle)
     }
 
     fn is_me(&self, login: Option<&str>) -> bool {
@@ -71,10 +82,12 @@ pub enum ActivityEvent {
         url: Option<String>,
         created_at: String,
     },
-    /// `user_login` is `None` when a team, bot, or other non-user reviewer was requested.
+    /// `user_login` is set when a user was requested and `team` (as `org/slug`) when a team was; both
+    /// are `None` for a bot or other reviewer.
     ReviewRequested {
         id: String,
         user_login: Option<String>,
+        team: Option<String>,
         created_at: String,
     },
     /// `user_login` is `None` when the assignee is not a user.
@@ -186,8 +199,9 @@ pub fn first_new_fragment(
 }
 
 /// The category of one event. A comment that mentions the login is `Mention`, else one that mentions a
-/// team handle is `TeamMention`. A review request or an assignment naming the user is
-/// `ReviewRequested` or `Assign`; one naming only a team, a bot, or someone else gives `None`.
+/// team handle is `TeamMention`. A review request naming the user is `ReviewRequested`; one naming one
+/// of the user's teams is `TeamReviewRequested`. An assignment naming the user is `Assign`. Any other
+/// review request or assignment (another team, a bot, someone else) gives `None`.
 pub fn categorize(event: &ActivityEvent, mentions: &Mentions) -> Option<AttentionCategory> {
     match event {
         ActivityEvent::Comment { body, .. } => {
@@ -200,9 +214,20 @@ pub fn categorize(event: &ActivityEvent, mentions: &Mentions) -> Option<Attentio
             }
         }
         ActivityEvent::Review { .. } => None,
-        ActivityEvent::ReviewRequested { user_login, .. } => mentions
-            .is_me(user_login.as_deref())
-            .then_some(AttentionCategory::ReviewRequested),
+        ActivityEvent::ReviewRequested {
+            user_login, team, ..
+        } => {
+            if mentions.is_me(user_login.as_deref()) {
+                Some(AttentionCategory::ReviewRequested)
+            } else if team
+                .as_deref()
+                .is_some_and(|team| mentions.is_my_team(team))
+            {
+                Some(AttentionCategory::TeamReviewRequested)
+            } else {
+                None
+            }
+        }
         ActivityEvent::Assigned { user_login, .. } => mentions
             .is_me(user_login.as_deref())
             .then_some(AttentionCategory::Assign),
@@ -273,6 +298,16 @@ mod tests {
         ActivityEvent::ReviewRequested {
             id: "rr".to_owned(),
             user_login: user_login.map(str::to_owned),
+            team: None,
+            created_at: AT.to_owned(),
+        }
+    }
+
+    fn team_review_requested(team: Option<&str>) -> ActivityEvent {
+        ActivityEvent::ReviewRequested {
+            id: "rr".to_owned(),
+            user_login: None,
+            team: team.map(str::to_owned),
             created_at: AT.to_owned(),
         }
     }
@@ -374,6 +409,30 @@ mod tests {
     }
 
     #[test]
+    fn should_give_team_review_requested_only_for_one_of_the_users_teams() {
+        let cases = [
+            (
+                Some("mock-org/frontend"),
+                Some(AttentionCategory::TeamReviewRequested),
+            ),
+            (
+                Some("Mock-Org/Platform"),
+                Some(AttentionCategory::TeamReviewRequested),
+            ),
+            (Some("mock-org/backend"), None),
+            (Some("other-org/frontend"), None),
+            (None, None),
+        ];
+        for (team, expected) in cases {
+            assert_eq!(
+                category_of(&team_review_requested(team)),
+                expected,
+                "{team:?}"
+            );
+        }
+    }
+
+    #[test]
     fn should_give_assign_only_when_the_user_is_assigned() {
         assert_eq!(
             category_of(&assigned(Some("mockuser"))),
@@ -451,6 +510,7 @@ mod tests {
             ActivityEvent::ReviewRequested {
                 id: "rr".to_owned(),
                 user_login: Some("mockuser".to_owned()),
+                team: None,
                 created_at: "2026-11-16T06:10:00Z".to_owned(),
             },
             ActivityEvent::Assigned {

@@ -61,7 +61,7 @@ describe('buildNavTree', () => {
       'me'
     );
 
-    expect(tree.attention).toEqual({ unread: 4, categories: { mention: 2, 'team-mention': 0, 'review-requested': 1, assign: 0, 'approval-requested': 1, 'security-alert': 0 } });
+    expect(tree.attention).toEqual({ unread: 4, categories: { mention: 2, 'team-mention': 0, 'review-requested': 1, 'team-review-requested': 0, assign: 0, 'approval-requested': 1, 'security-alert': 0 } });
   });
 
   it('should leave Done threads out of every count except Bookmarked', () => {

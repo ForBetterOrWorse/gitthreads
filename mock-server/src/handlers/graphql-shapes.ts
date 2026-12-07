@@ -142,9 +142,9 @@ function closerNode(closer: MockCloser) {
   return closer.kind === 'commit' ? { __typename: 'Commit', abbreviatedOid: closer.abbreviatedOid, messageHeadline: closer.headline, url: closer.htmlUrl, repository: { nameWithOwner: closer.nameWithOwner } } : linkedNode(closer.linked);
 }
 
-/** The requested reviewer as `IssueActivityFields` reads it: a user's login, or a team's slug (a mock team is `org/slug`). */
+/** The requested reviewer as `IssueActivityFields` reads it: a user's login, or a team's `combinedSlug` (`org/slug`). */
 function activityReviewerNode(reviewer: MockReviewRequest['reviewer']) {
-  return reviewer.kind === 'user' ? { __typename: 'User', login: reviewer.login } : { __typename: 'Team', slug: reviewer.slug.split('/').at(-1) };
+  return reviewer.kind === 'user' ? { __typename: 'User', login: reviewer.login } : { __typename: 'Team', combinedSlug: reviewer.slug };
 }
 
 /** The requested reviewer as `PullRequestConversation` reads it: a user's login, or a team's `combinedSlug` (`org/slug`). */

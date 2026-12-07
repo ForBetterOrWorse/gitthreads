@@ -18,15 +18,15 @@ describe('ThreadRow', () => {
     const thread = makeThread({ id: 't1' });
     setupRow({ key: 't1:review-requested', thread, attention }, { showCategory: true });
 
-    expect(screen.getByText('Review requests')).toBeInTheDocument();
-    expect(screen.getByRole('row').getAttribute('aria-label')).toContain('Review requests');
+    expect(screen.getByText('Requested your review')).toBeInTheDocument();
+    expect(screen.getByRole('row').getAttribute('aria-label')).toContain('Requested your review');
   });
 
   it('should leave out the category label in a category view', () => {
     const thread = makeThread({ id: 't1' });
     setupRow({ key: 't1:review-requested', thread, attention });
 
-    expect(screen.queryByText('Review requests')).not.toBeInTheDocument();
+    expect(screen.queryByText('Requested your review')).not.toBeInTheDocument();
   });
 
   it('should take the unread state of an attention item, not of its thread', () => {

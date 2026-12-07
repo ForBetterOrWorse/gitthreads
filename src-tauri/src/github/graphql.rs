@@ -585,6 +585,9 @@ impl BodyNode {
 #[derive(Debug, Deserialize)]
 struct Actor {
     login: Option<String>,
+    /// A `Team` carries `combinedSlug` (`org/slug`); a user does not.
+    #[serde(rename = "combinedSlug")]
+    combined_slug: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -607,11 +610,18 @@ impl TimelineNode {
     /// then each of its comments.
     fn into_events(self) -> Vec<ActivityEvent> {
         match self.typename.as_str() {
-            "ReviewRequestedEvent" => vec![ActivityEvent::ReviewRequested {
-                id: self.id,
-                user_login: self.requested_reviewer.and_then(|actor| actor.login),
-                created_at: self.created_at,
-            }],
+            "ReviewRequestedEvent" => {
+                let (user_login, team) = match self.requested_reviewer {
+                    Some(actor) => (actor.login, actor.combined_slug),
+                    None => (None, None),
+                };
+                vec![ActivityEvent::ReviewRequested {
+                    id: self.id,
+                    user_login,
+                    team,
+                    created_at: self.created_at,
+                }]
+            }
             "AssignedEvent" => vec![ActivityEvent::Assigned {
                 id: self.id,
                 user_login: self.assignee.and_then(|actor| actor.login),
@@ -1100,7 +1110,7 @@ mod tests {
             "...onPullRequest{viewerDidAuthorstateisDraftbodycreatedAttimelineItems(last:25,itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,REVIEW_REQUESTED_EVENT,ASSIGNED_EVENT]){pageInfo{hasPreviousPage}",
             "...onIssueComment{idbodycreatedAturl}",
             "...onPullRequestReview{idbodycreatedAturlcomments(last:10){nodes{idbodycreatedAturl}}}",
-            "...onReviewRequestedEvent{idcreatedAtrequestedReviewer{__typename...onUser{login}...onTeam{slug}}}",
+            "...onReviewRequestedEvent{idcreatedAtrequestedReviewer{__typename...onUser{login}...onTeam{combinedSlug}}}",
             "...onAssignedEvent{idcreatedAtassignee{__typename...onUser{login}}}",
         ] {
             assert!(issue.contains(needle), "{needle}");
@@ -1237,7 +1247,7 @@ mod tests {
             {"__typename": "ReviewRequestedEvent", "id": "RRE_1", "createdAt": "2026-11-04T00:00:00Z",
                 "requestedReviewer": {"__typename": "User", "login": "me"}},
             {"__typename": "ReviewRequestedEvent", "id": "RRE_2", "createdAt": "2026-11-04T00:00:00Z",
-                "requestedReviewer": {"__typename": "Team", "slug": "web"}},
+                "requestedReviewer": {"__typename": "Team", "combinedSlug": "o/web"}},
             {"__typename": "ReviewRequestedEvent", "id": "RRE_3", "createdAt": "2026-11-04T00:00:00Z",
                 "requestedReviewer": {"__typename": "Bot"}},
             {"__typename": "ReviewRequestedEvent", "id": "RRE_4", "createdAt": "2026-11-04T00:00:00Z",
@@ -1272,6 +1282,12 @@ mod tests {
             ]
         );
         assert_eq!(urls_of(facts), expected_urls);
+        assert!(facts.events.contains(&ActivityEvent::ReviewRequested {
+            id: "RRE_2".to_owned(),
+            user_login: None,
+            team: Some("o/web".to_owned()),
+            created_at: "2026-11-04T00:00:00Z".to_owned(),
+        }));
         assert!(facts.events.contains(&ActivityEvent::Review {
             id: "PRR_1".to_owned(),
             url: Some("https://github.com/o/r/pull/1#pullrequestreview-2".to_owned()),

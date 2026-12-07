@@ -4,4 +4,4 @@
  * One Need attention category. Variants are in nav display order. The ids follow GitHub's
  * notification reasons and inbox filters.
  */
-export type AttentionCategory = "mention" | "team-mention" | "review-requested" | "assign" | "approval-requested" | "security-alert";
+export type AttentionCategory = "mention" | "team-mention" | "review-requested" | "team-review-requested" | "assign" | "approval-requested" | "security-alert";

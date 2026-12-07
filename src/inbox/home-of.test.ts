@@ -47,6 +47,9 @@ describe('homeNav', () => {
 
 describe('isWholeThread', () => {
   it('should be true for approval requests and security alerts only', () => {
-    expect(['mention', 'team-mention', 'review-requested', 'assign', 'approval-requested', 'security-alert'].filter((category) => isWholeThread(category as AttentionCategory))).toEqual(['approval-requested', 'security-alert']);
+    expect(['mention', 'team-mention', 'review-requested', 'team-review-requested', 'assign', 'approval-requested', 'security-alert'].filter((category) => isWholeThread(category as AttentionCategory))).toEqual([
+      'approval-requested',
+      'security-alert',
+    ]);
   });
 });

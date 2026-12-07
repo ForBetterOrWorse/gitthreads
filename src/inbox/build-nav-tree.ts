@@ -15,12 +15,13 @@ export type NavTree = {
   groups: { viewer: OwnerNode[]; organizations: OwnerNode[]; people: OwnerNode[] };
 };
 
-export const ATTENTION_ORDER: AttentionCategory[] = ['mention', 'team-mention', 'review-requested', 'assign', 'approval-requested', 'security-alert'];
+export const ATTENTION_ORDER: AttentionCategory[] = ['mention', 'team-mention', 'review-requested', 'team-review-requested', 'assign', 'approval-requested', 'security-alert'];
 
 export const ATTENTION_LABELS: Record<AttentionCategory, string> = {
   mention: 'Mentioned you',
   'team-mention': 'Mentioned your team',
-  'review-requested': 'Review requests',
+  'review-requested': 'Requested your review',
+  'team-review-requested': "Requested your team's review",
   assign: 'Assigned',
   'approval-requested': 'Approval requests',
   'security-alert': 'Security alerts',
@@ -39,7 +40,7 @@ function byName(a: RepoNode, b: RepoNode): number {
  * which hold only the threads whose home is their repo. `thread.unread` is Rust's combination of local and remote state.
  */
 export function buildNavTree(threads: Thread[], accountLogin: string | undefined): NavTree {
-  const categories: Record<AttentionCategory, number> = { mention: 0, 'team-mention': 0, 'review-requested': 0, assign: 0, 'approval-requested': 0, 'security-alert': 0 };
+  const categories: Record<AttentionCategory, number> = { mention: 0, 'team-mention': 0, 'review-requested': 0, 'team-review-requested': 0, assign: 0, 'approval-requested': 0, 'security-alert': 0 };
   let attentionUnread = 0;
   let bookmarkedUnread = 0;
   const authored = { prs: 0, issues: 0 };
