@@ -26,8 +26,8 @@ Turning a row off changes only the sidebar. Lists, Inbox, counts, the dock badge
 | --- | --- | --- | --- | --- | --- |
 | 1.1 Team review requests category | 1. Category | 1 | none | none | Not started |
 | 1.2 Category docs | 1. Category | 1 | 1.1 | none | Not started |
-| 2.1 Sidebar rows preference | 2. Sidebar | 2 | PR 1 | 2.2 | Not started |
-| 2.2 Shared rule settings component | 2. Sidebar | 2 | PR 1 | 2.1 | Not started |
+| 2.1 Sidebar rows preference | 2. Sidebar | 2 | PR 1 merged | 2.2 | Not started |
+| 2.2 Shared rule settings component | 2. Sidebar | 2 | PR 1 merged | 2.1 | Not started |
 | 2.3 Sidebar settings pages | 2. Sidebar | 2 | 2.1, 2.2 | none | Not started |
 | 2.4 Sidebar leaves out rows that are off | 2. Sidebar | 2 | 2.1 | none | Not started |
 | 2.5 Sidebar settings docs | 2. Sidebar | 2 | 2.3, 2.4 | none | Not started |
@@ -39,11 +39,11 @@ Turning a row off changes only the sidebar. Lists, Inbox, counts, the dock badge
 | PR | Branch | Base | Phases |
 | --- | --- | --- | --- |
 | 1 | `feat/team-review-requests` | `main` | 1. Category |
-| 2 | `feat/sidebar-settings` | `feat/team-review-requests` | 2. Sidebar |
+| 2 | `feat/sidebar-settings` | `main`, after PR 1 merges | 2. Sidebar |
 
-PR 2 is stacked on PR 1 because the sidebar settings need the Team review requests category: its row is the one that starts Off (2.1, 2.3), and both phases edit `src/inbox/build-nav-tree.ts`. PR 1 stands alone: the category works with every sidebar row On. Each PR carries the docs for its own change, so either reads correctly when merged.
+The two PRs are not stacked. PR 2 needs the Team review requests category, because its row is the one that starts Off (2.1, 2.3), and both phases edit `src/inbox/build-nav-tree.ts`. So phase 2 starts only after PR 1 merges, with `feat/sidebar-settings` rebased onto `main`. PR 1 stands alone: the category works with every sidebar row On. Each PR carries the docs for its own change, so either reads correctly when merged.
 
-`feat/sidebar-settings` exists already and holds only this doc's commit. Creating the stack puts it on top of `feat/team-review-requests`.
+`feat/sidebar-settings` holds this doc's commits. This doc stays out of `feat/team-review-requests`.
 
 ## Decisions and rationale
 
