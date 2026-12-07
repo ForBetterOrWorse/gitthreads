@@ -124,7 +124,7 @@ mod tests {
         set(&conn, AlertScope::Group, YOUR_PRS, true).unwrap();
         set(&conn, AlertScope::Group, NEED_ATTENTION, false).unwrap();
         let rules = list(&conn).unwrap();
-        assert_eq!(rules.len(), 13);
+        assert_eq!(rules.len(), 14);
         assert_eq!(
             enabled_of(&rules, AlertScope::Category, "assign"),
             Some(false)
@@ -142,9 +142,9 @@ mod tests {
         set(&conn, AlertScope::Repo, "acme/web", true).unwrap();
         set(&conn, AlertScope::Owner, "acme", false).unwrap();
         let rules = list(&conn).unwrap();
-        assert_eq!(&rules[..13], defaults().as_slice());
+        assert_eq!(&rules[..14], defaults().as_slice());
         assert_eq!(
-            rules[13..],
+            rules[14..],
             [
                 rule(AlertScope::Owner, "acme", false),
                 rule(AlertScope::Repo, "acme/web", true),

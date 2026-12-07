@@ -22,6 +22,7 @@ const ATTENTION_ICONS: Record<AttentionCategory, ReactNode> = {
   mention: <MentionIcon />,
   'team-mention': <PeopleIcon />,
   'review-requested': <EyeIcon />,
+  'team-review-requested': <PeopleIcon />,
   assign: <PersonIcon />,
   'approval-requested': <CodeReviewIcon />,
   'security-alert': <ShieldIcon />,

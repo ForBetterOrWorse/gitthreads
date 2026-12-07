@@ -36,7 +36,7 @@ function thread(overrides: Partial<Thread>): Thread {
   };
 }
 
-const CATEGORY_KEYS = ['mention', 'team-mention', 'review-requested', 'assign', 'approval-requested', 'security-alert'];
+const CATEGORY_KEYS = ['mention', 'team-mention', 'review-requested', 'team-review-requested', 'assign', 'approval-requested', 'security-alert'];
 
 const STORED_RULES: AlertRule[] = [
   { scope: 'group', key: 'need-attention', enabled: true },
@@ -77,7 +77,7 @@ describe('AlertSettings', () => {
   it.each([
     {
       page: 'priority' as const,
-      names: ['Bookmarked', 'Need attention', 'Mentioned you', 'Mentioned your team', 'Review requests', 'Assigned', 'Approval requests', 'Security alerts', 'Your PRs', 'Your issues'],
+      names: ['Bookmarked', 'Need attention', 'Mentioned you', 'Mentioned your team', 'Requested your review', "Requested your team's review", 'Assigned', 'Approval requests', 'Security alerts', 'Your PRs', 'Your issues'],
     },
     { page: 'viewer' as const, names: ['All your repositories'] },
     { page: 'organizations' as const, names: ['All organizations', 'acme'] },
@@ -192,7 +192,7 @@ describe('AlertSettings', () => {
     const user = userEvent.setup();
     render(<AlertSettings page="priority" />);
 
-    for (const name of ['Mentioned you', 'Mentioned your team', 'Review requests', 'Assigned', 'Approval requests']) {
+    for (const name of ['Mentioned you', 'Mentioned your team', 'Requested your review', "Requested your team's review", 'Assigned', 'Approval requests']) {
       await user.click(await screen.findByRole('button', { name }));
       await waitFor(() => expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false'));
     }
@@ -201,7 +201,7 @@ describe('AlertSettings', () => {
     await user.click(screen.getByRole('button', { name: 'Need attention' }));
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Security alerts' })).toHaveAttribute('aria-pressed', 'true'));
-    expect(saved.slice(7)).toEqual([{ scope: 'group', key: 'need-attention', enabled: true }, ...CATEGORY_KEYS.map((key) => ({ scope: 'category', key, enabled: true }))]);
+    expect(saved.slice(8)).toEqual([{ scope: 'group', key: 'need-attention', enabled: true }, ...CATEGORY_KEYS.map((key) => ({ scope: 'category', key, enabled: true }))]);
   });
 
   it.each([

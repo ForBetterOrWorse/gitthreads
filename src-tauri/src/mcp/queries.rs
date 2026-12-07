@@ -610,7 +610,8 @@ mod tests {
                 "mention",
                 "review-requested",
                 "security-alert",
-                "team-mention"
+                "team-mention",
+                "team-review-requested"
             ]
         );
         assert_eq!(summary.bookmarked_count, 2);

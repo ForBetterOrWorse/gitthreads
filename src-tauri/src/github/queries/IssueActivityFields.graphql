@@ -72,7 +72,7 @@ fragment IssueActivityFields on IssueOrPullRequest {
               login
             }
             ... on Team {
-              slug
+              combinedSlug
             }
           }
         }

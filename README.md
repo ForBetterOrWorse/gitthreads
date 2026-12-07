@@ -52,7 +52,7 @@
     </td>
     <td width="50%" valign="top">
       <h3>Customizable desktop alerts</h3>
-      Turn alerts on or off for each group, such as Mentioned you or Review requests.
+      Turn alerts on or off for each group, such as Mentioned you or Requested your review.
     </td>
   </tr>
   <tr>

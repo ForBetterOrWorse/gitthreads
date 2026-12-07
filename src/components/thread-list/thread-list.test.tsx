@@ -759,7 +759,7 @@ describe('ThreadList', () => {
 
       const rows = screen.getAllByRole('row');
       expect(rows).toHaveLength(2);
-      expect(rows[0].getAttribute('aria-label')).toContain('Review requests');
+      expect(rows[0].getAttribute('aria-label')).toContain('Requested your review');
       expect(rows[1].getAttribute('aria-label')).toContain('Mentioned you');
     });
 
@@ -782,7 +782,7 @@ describe('ThreadList', () => {
 
       expect(clear).toHaveBeenCalledWith({ threadId: 'both', category: 'mention', eventIds: ['e'] });
       await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(1));
-      expect(screen.getByRole('row').getAttribute('aria-label')).toContain('Review requests');
+      expect(screen.getByRole('row').getAttribute('aria-label')).toContain('Requested your review');
       expect(useInboxStore.getState().visibleThreads()[0].isDone).toBe(false);
     });
   });

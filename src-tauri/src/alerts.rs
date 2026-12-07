@@ -47,7 +47,8 @@ pub fn category_label(category: AttentionCategory) -> &'static str {
     match category {
         AttentionCategory::Mention => "Mentioned you",
         AttentionCategory::TeamMention => "Mentioned your team",
-        AttentionCategory::ReviewRequested => "Review requested",
+        AttentionCategory::ReviewRequested => "Requested your review",
+        AttentionCategory::TeamReviewRequested => "Requested your team's review",
         AttentionCategory::Assign => "Assigned to you",
         AttentionCategory::ApprovalRequested => "Approval requested",
         AttentionCategory::SecurityAlert => "Security alert",
@@ -1145,7 +1146,7 @@ mod tests {
             planned[1],
             PlannedAlert {
                 title: "Title 2".to_owned(),
-                body: Some("Review requested".to_owned()),
+                body: Some("Requested your review".to_owned()),
                 extra: vec![
                     ("threadId", json!("2")),
                     ("category", json!("review-requested")),
