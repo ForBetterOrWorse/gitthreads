@@ -1,5 +1,6 @@
 ---
 date: 2026-12-07
+updated: 2026-12-08
 project: gitthreads
 ---
 
@@ -9,8 +10,8 @@ project: gitthreads
 
 Two changes, shipped as two stacked pull requests (see "Pull requests"):
 
-1. **A new Need attention category, Team review requests.** It holds review requests that name one of the user's teams and not the user. Review requests keeps holding only requests that name the user.
-2. **Sidebar settings.** A "Sidebar" heading in Settings copies the Desktop alerts pages (Priority, Your repositories, Organizations, People) and their rows (groups, categories, owners, repos). Each row has an On/Off switch that decides whether the row appears in the sidebar. Every row is On by default except Team review requests.
+1. **A new Need attention category, Requested your team's review.** It holds review requests that name one of the user's teams and not the user. Review requests, relabeled Requested your review, keeps holding only requests that name the user.
+2. **Sidebar settings.** A "Sidebar" heading in Settings copies the Desktop alerts pages (Priority, Your repositories, Organizations, People) and their rows (groups, categories, owners, repos). Each row has an On/Off switch that decides whether the row appears in the sidebar. Every row is On by default except Requested your team's review.
 
 Turning a row off changes only the sidebar. Lists, Inbox, counts, the dock badge, and desktop alerts are unchanged; alerts keep their own switches.
 
@@ -24,8 +25,8 @@ Turning a row off changes only the sidebar. Lists, Inbox, counts, the dock badge
 
 | Task | Phase | PR | Depends on | Parallel with | Status |
 | --- | --- | --- | --- | --- | --- |
-| 1.1 Team review requests category | 1. Category | 1 | none | none | Not started |
-| 1.2 Category docs | 1. Category | 1 | 1.1 | none | Not started |
+| 1.1 Team review requests category | 1. Category | 1 | none | none | Done (8ae8bde) |
+| 1.2 Category docs | 1. Category | 1 | 1.1 | none | Done (1190391) |
 | 2.1 Sidebar rows preference | 2. Sidebar | 2 | PR 1 merged | 2.2 | Not started |
 | 2.2 Shared rule settings component | 2. Sidebar | 2 | PR 1 merged | 2.1 | Not started |
 | 2.3 Sidebar settings pages | 2. Sidebar | 2 | 2.1, 2.2 | none | Not started |
@@ -41,13 +42,14 @@ Turning a row off changes only the sidebar. Lists, Inbox, counts, the dock badge
 | 1 | `feat/team-review-requests` | `main` | 1. Category |
 | 2 | `feat/sidebar-settings` | `main`, after PR 1 merges | 2. Sidebar |
 
-The two PRs are not stacked. PR 2 needs the Team review requests category, because its row is the one that starts Off (2.1, 2.3), and both phases edit `src/inbox/build-nav-tree.ts`. So phase 2 starts only after PR 1 merges, with `feat/sidebar-settings` rebased onto `main`. PR 1 stands alone: the category works with every sidebar row On. Each PR carries the docs for its own change, so either reads correctly when merged.
+The two PRs are not stacked. PR 2 needs the Requested your team's review category, because its row is the one that starts Off (2.1, 2.3), and both phases edit `src/inbox/build-nav-tree.ts`. So phase 2 starts only after PR 1 merges, with `feat/sidebar-settings` rebased onto `main`. PR 1 stands alone: the category works with every sidebar row On. Each PR carries the docs for its own change, so either reads correctly when merged.
 
 `feat/sidebar-settings` holds this doc's commits. This doc stays out of `feat/team-review-requests`.
 
 ## Decisions and rationale
 
 - **Team review requests become their own category, not part of Review requests.** GitHub usually adds team requests from code owner rules, so in a large org they arrive on most pull requests and rarely ask the user for anything. Mixing them into Review requests would bury the requests that do. A separate category matches how Mentioned your team sits next to Mentioned you.
+- **The labels mirror the mention pair.** The two review request rows are "Requested your review" and "Requested your team's review", like "Mentioned you" and "Mentioned your team". Sidebar rows and alert titles use the same text. Shorter labels were weighed ("Review for you", "Requested you") and rejected: the first breaks the pattern, the second drops the word that says what is requested.
 - **Its sidebar row is Off by default.** Most users would find it noisy. Users who review for their team turn it on.
 - **The Sidebar pages copy the Desktop alerts pages.** Same pages, same rows, and the same parent and child switching: turning a group off removes the rows under it, and turning off a group's last child turns the group off. Users already know that tree, and the code that builds and edits it can be shared.
 - **The row switches are a per-account preference in the webview, not a database table.** Only the sidebar reads them, so Rust has no need for them. The webview keeps one data store per account (`docs/adr/2026-12-02-webview-data-folders.md`), so each account keeps its own choices. Backups already carry the webview preferences (theme, keyboard shortcuts), and the row switches join them.
@@ -75,13 +77,13 @@ The two PRs are not stacked. PR 2 needs the Team review requests category, becau
 
 | Concept | UI label | Code |
 | --- | --- | --- |
-| Team review requests | "Team review requests" (alert title "Team review requested", like `category_label` in `src-tauri/src/alerts.rs`) | `AttentionCategory::TeamReviewRequested`, id `team-review-requested` |
+| Team review requests | "Requested your team's review", for sidebar row and alert title alike (`ATTENTION_LABELS` in `src/inbox/build-nav-tree.ts`, `category_label` in `src-tauri/src/alerts.rs`). Personal review requests are "Requested your review" | `AttentionCategory::TeamReviewRequested`, id `team-review-requested` |
 | Sidebar settings | Heading "Sidebar" over the pages Priority, Your repositories, Organizations, People | `SettingsSection` values `sidebar-${AlertPage}`, `SidebarSettings` |
 | Sidebar row switch | An On/Off switch per row | `sidebarRows` in `src/store/preferences-store.ts`: `ruleId` → on or off, for rows that differ from the default |
 
-## Phase 1: Category
+## Phase 1: Category - ✅ COMPLETE
 
-### Task 1.1: Team review requests category
+### Task 1.1: Team review requests category - ✅ COMPLETE
 
 **Goal.** A review request that names one of the user's teams, and not the user, becomes a Team review requests item.
 
@@ -102,7 +104,7 @@ The two PRs are not stacked. PR 2 needs the Team review requests category, becau
 
 **Done when.** `cargo test`, `pnpm test`, and `pnpm typecheck` pass, and in mock mode the fixture pull request shows a Team review requests item in Need attention.
 
-### Task 1.2: Category docs
+### Task 1.2: Category docs - ✅ COMPLETE
 
 **Goal.** Reference docs describe the Team review requests category.
 
@@ -132,7 +134,7 @@ Read `.claude/rules/ui.md` and load the `ui-copy` skill before 2.2 to 2.4.
 - Add `sidebarRows` and a setter that writes several rows at once (`writesFor` can change a parent and its children together). Persist it to `localStorage` like the other preferences. Every row is On by default except `category:team-review-requested`.
 - Add `sidebarRows` to `BackupPreferences`, validate it on import, and apply it in `data-settings.tsx` after an import as theme and shortcuts are. Bump `BACKUP_VERSION`, since an older app cannot read the new field.
 
-**Tests.** `preferences-store.test.ts`: Team review requests is Off by default and every other row is On; a written row reads back after a reload. In `backup/`: a backup with sidebar rows round-trips, and an invalid one is refused.
+**Tests.** `preferences-store.test.ts`: Requested your team's review is Off by default and every other row is On; a written row reads back after a reload. In `backup/`: a backup with sidebar rows round-trips, and an invalid one is refused.
 
 **Done when.** `pnpm test` and `cargo test` pass.
 
@@ -160,10 +162,10 @@ Read `.claude/rules/ui.md` and load the `ui-copy` skill before 2.2 to 2.4.
 **Steps.**
 
 - `SidebarSettings` is `RuleSettings` reading and writing `sidebarRows`, with wording about the sidebar instead of alerts (for example, a caption saying that turning a group off removes every row below it from the sidebar).
-- The Team review requests row has a caption saying what it holds: review requests for one of the user's teams.
+- The Requested your team's review row has a caption saying what it holds: review requests for one of the user's teams.
 - Add the four pages under a "Sidebar" heading in `settings-page.tsx`, beside "Desktop alerts".
 
-**Tests.** `sidebar-settings.test.tsx`: Team review requests starts Off with nothing stored; turning a row off writes it to `sidebarRows`. The parent and child switching is covered by the shared component's existing tests.
+**Tests.** `sidebar-settings.test.tsx`: Requested your team's review starts Off with nothing stored; turning a row off writes it to `sidebarRows`. The parent and child switching is covered by the shared component's existing tests.
 
 **Done when.** `pnpm test`, `pnpm typecheck`, and lint pass, and in mock mode each switch removes and restores its sidebar row.
 
@@ -190,7 +192,7 @@ Read `.claude/rules/ui.md` and load the `ui-copy` skill before 2.2 to 2.4.
 
 **Steps.**
 
-- `behavior.md`: describe the Sidebar settings in the sidebar section, including that they change only the sidebar. In the Team review requests text from 1.2, add that its sidebar row is Off by default, and why.
+- `behavior.md`: describe the Sidebar settings in the sidebar section, including that they change only the sidebar. In the Requested your team's review text from 1.2, add that its sidebar row is Off by default, and why.
 - `glossary.md`: the Sidebar settings and the sidebar row switch from "New names".
 
 No ADR: these are feature choices, not structural ones (doc-writing rules, "Records").
@@ -208,7 +210,7 @@ Not part of this work. Recorded so the Sidebar settings are not built as a threa
 ## Potential issues
 
 - **Team requests still reach Inbox and the counts.** With its sidebar row Off, a team review request still appears in Inbox and under Need attention, and adds to the unread count and the dock badge. Leaving them out would be a Thread exclusions rule.
-- **Two items for one ask.** A pull request that requests both the user and one of their teams gives a Review requests item and a Team review requests item. They are separate requests on GitHub, so both are kept.
+- **Two items for one ask.** A pull request that requests both the user and one of their teams gives a Requested your review item and a Requested your team's review item. They are separate requests on GitHub, so both are kept.
 - **Team requests do not clear when a teammate reviews.** GitHub drops a team's request once a member reviews, but stored events are never removed, as with personal requests today. The item stays until the user clears it.
 - **Team changes.** Team handles are fetched at launch (`docs/adr/2026-12-07-team-fetch-at-launch.md`). Joining a team mid-session takes effect at the next launch.
 
