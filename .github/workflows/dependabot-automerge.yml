@@ -1,0 +1,27 @@
+# Queues minor and patch Dependabot PRs for auto-merge; major updates wait for review.
+# Auto-merge waits only for the checks a branch ruleset marks as required.
+# With no required checks, the PR merges as soon as this job runs.
+name: Dependabot auto-merge
+on: pull_request
+
+permissions: {}
+
+jobs:
+  automerge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # the squash merge that auto-merge performs
+      pull-requests: write # turn on auto-merge
+    steps:
+      - name: Read Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v3.1.0
+
+      - name: Enable auto-merge
+        if: steps.metadata.outputs.update-type == 'version-update:semver-minor' || steps.metadata.outputs.update-type == 'version-update:semver-patch'
+        run: gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ github.token }}

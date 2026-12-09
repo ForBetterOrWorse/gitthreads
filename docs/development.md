@@ -99,6 +99,15 @@ Releases are covered in `docs/releasing.md`.
 
 A monthly workflow watches GitHub's REST and GraphQL descriptions for changes that touch the app. `pnpm check:api` runs the same check locally. How it works and how to handle its pull request: `docs/api-notes.md`, "API change watch".
 
+### Actions and the lockfile
+
+After changing a `uses:` line or adding a workflow, run `gh actions-lock` (install it with `gh extension install github/gh-actions-lock`) and commit the workflow and `.github/workflows/actions.lock` together.
+
+### Dependency updates
+
+- **A Dependabot pull request can fail `pnpm install`.** `minimumReleaseAge` in `pnpm-workspace.yaml` also applies to transitive packages, which Dependabot's cooldown does not check. Re-run CI once the flagged version is 7 days old. For an urgent security fix, add that exact version (`<package>@<version>`) under `minimumReleaseAgeExclude` in the pull request.
+- **npm packages get no Dependabot security alerts.** pnpm 12 writes `pnpm-lock.yaml` as two YAML documents, which GitHub's dependency graph does not read (checked 2026-12-09). Run `pnpm audit` instead.
+
 ## Local data
 
 The app keeps its data in a folder named after the `identifier` in `src-tauri/tauri.conf.json`, inside the system's per-user data folder:
