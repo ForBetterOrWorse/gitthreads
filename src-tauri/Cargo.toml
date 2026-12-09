@@ -39,7 +39,7 @@ url = "2"
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 regex = "1"
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 keyring = "4"
 tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
 ts-rs = "12"
