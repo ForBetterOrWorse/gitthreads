@@ -1,2 +1,5 @@
 allowBuilds:
   esbuild: false
+
+# Skip versions younger than 7 days, transitive ones included. Matches Dependabot's cooldown.
+minimumReleaseAge: 10080
