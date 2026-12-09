@@ -44,3 +44,13 @@ window.ResizeObserver = ResizeObserverStub;
 
 // jsdom lacks scrollIntoView, which Primer's TreeView calls when focus moves.
 Element.prototype.scrollIntoView = () => {};
+
+// jsdom has no Popover API, so Primer's tooltips would load a polyfill. When a button's tooltip closes
+// on blur, the polyfill refocuses that button, which undoes a script's move of focus elsewhere. Real
+// webviews hide a tooltip without touching focus, so the stubs keep tests matching what users get.
+Object.defineProperties(HTMLElement.prototype, {
+  popover: { configurable: true, writable: true, value: null },
+  showPopover: { configurable: true, writable: true, value: () => {} },
+  hidePopover: { configurable: true, writable: true, value: () => {} },
+  togglePopover: { configurable: true, writable: true, value: () => false },
+});
