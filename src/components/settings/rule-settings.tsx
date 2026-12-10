@@ -1,6 +1,7 @@
+import { RepoIcon } from '@primer/octicons-react';
 import { Stack, Text, ToggleSwitch } from '@primer/react';
 import { Blankslate } from '@primer/react/experimental';
-import { useId, useMemo } from 'react';
+import { useId, useMemo, type ReactNode } from 'react';
 import { ATTENTION_LABELS, ATTENTION_ORDER, buildNavTree, type OwnerNode } from '../../inbox/build-nav-tree';
 import { ruleId } from '../../inbox/rule-id';
 import type { AlertScope } from '../../ipc/bindings/AlertScope';
@@ -8,6 +9,7 @@ import type { AttentionCategory } from '../../ipc/bindings/AttentionCategory';
 import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
 import type { AlertPage } from '../../store/view-store';
+import { ATTENTION_ICONS, OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
 import styles from './rule-settings.module.css';
 
 export type RuleNode = {
@@ -15,6 +17,8 @@ export type RuleNode = {
   key: string;
   name: string;
   caption?: string;
+  /** The icon or avatar the inbox sidebar shows for this row. */
+  icon?: ReactNode;
   children: RuleNode[];
 };
 
@@ -31,34 +35,36 @@ export type RuleWording = {
 
 type IsOn = (scope: AlertScope, key: string) => boolean;
 
-function ownerNode(owner: OwnerNode): RuleNode {
+function ownerNode(owner: OwnerNode, square: boolean): RuleNode {
   return {
     scope: 'owner',
     key: owner.login,
     name: owner.login,
-    children: owner.repos.map((repo) => ({ scope: 'repo', key: repo.fullName, name: repo.name, children: [] })),
+    icon: <OwnerLogo avatarUrl={owner.avatarUrl} square={square} />,
+    children: owner.repos.map((repo) => ({ scope: 'repo', key: repo.fullName, name: repo.name, icon: <RepoIcon />, children: [] })),
   };
 }
 
 /** A group's own switch heads its page and gates every owner below it. */
 function ownerGroup(key: OwnerGroupKey, owners: OwnerNode[], wording: RuleWording): RuleNode[] {
-  return [{ scope: 'group', key, ...wording.ownerGroups[key], children: owners.map(ownerNode) }];
+  return [{ scope: 'group', key, ...wording.ownerGroups[key], children: owners.map((owner) => ownerNode(owner, key === 'organizations')) }];
 }
 
 /** Each page lists its rules in the order the inbox sidebar shows them. */
 function buildRuleTree(groups: ReturnType<typeof buildNavTree>['groups'], wording: RuleWording): Record<AlertPage, RuleNode[]> {
   return {
     priority: [
-      { scope: 'group', key: 'bookmarked', name: 'Bookmarked', children: [] },
+      { scope: 'group', key: 'bookmarked', name: 'Bookmarked', icon: PRIORITY_ICONS.bookmarked, children: [] },
       {
         scope: 'group',
         key: 'need-attention',
         name: 'Need attention',
+        icon: PRIORITY_ICONS['need-attention'],
         caption: wording.attentionCaption,
-        children: ATTENTION_ORDER.map((category) => ({ scope: 'category', key: category, name: ATTENTION_LABELS[category], caption: wording.categoryCaptions?.[category], children: [] })),
+        children: ATTENTION_ORDER.map((category) => ({ scope: 'category', key: category, name: ATTENTION_LABELS[category], icon: ATTENTION_ICONS[category], caption: wording.categoryCaptions?.[category], children: [] })),
       },
-      { scope: 'group', key: 'your-prs', name: 'Your PRs', children: [] },
-      { scope: 'group', key: 'your-issues', name: 'Your issues', children: [] },
+      { scope: 'group', key: 'your-prs', name: 'Your PRs', icon: PRIORITY_ICONS['your-prs'], children: [] },
+      { scope: 'group', key: 'your-issues', name: 'Your issues', icon: PRIORITY_ICONS['your-issues'], children: [] },
     ],
     viewer: ownerGroup('viewer', groups.viewer, wording),
     organizations: ownerGroup('organizations', groups.organizations, wording),
@@ -113,9 +119,12 @@ function RuleRow({ node, ancestors, parentLabelIds, isOn, onChange }: RuleRowPro
     <li className={isBlock ? styles.group : undefined}>
       <Stack gap="none">
         <Stack direction="horizontal" align="center" justify="space-between" gap="spacious">
-          <Text id={labelId} size="medium" weight={isBlock ? 'semibold' : 'normal'}>
-            {node.name}
-          </Text>
+          <Stack direction="horizontal" align="center" gap="condensed">
+            {node.icon ? <span className={styles.icon}>{node.icon}</span> : null}
+            <Text id={labelId} size="medium" weight={isBlock ? 'semibold' : 'normal'}>
+              {node.name}
+            </Text>
+          </Stack>
           <ToggleSwitch aria-labelledby={labelIds.join(' ')} aria-describedby={node.caption ? captionId : undefined} size="small" checked={checked} onChange={(next) => onChange(ancestors, node, next)} />
         </Stack>
         {node.caption ? (

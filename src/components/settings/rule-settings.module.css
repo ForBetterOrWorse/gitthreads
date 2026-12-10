@@ -59,3 +59,9 @@
 .reveal[data-open='false'] {
   display: none;
 }
+
+/* Octicons and avatars take the muted color the sidebar gives its row icons. */
+.icon {
+  display: inline-flex;
+  color: var(--fgColor-muted);
+}

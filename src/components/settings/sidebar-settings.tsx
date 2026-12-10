@@ -1,4 +1,4 @@
-import { Text } from '@primer/react';
+import { Stack, Text } from '@primer/react';
 import { useCallback } from 'react';
 import { ruleId } from '../../inbox/rule-id';
 import type { AlertScope } from '../../ipc/bindings/AlertScope';
@@ -18,9 +18,14 @@ const WORDING: RuleWording = {
 
 export function SidebarIntro() {
   return (
-    <Text as="p" size="medium" className={styles.intro}>
-      Choose what shows in the sidebar. Notifications still arrive in Inbox, count as unread, and follow your Desktop alerts settings.
-    </Text>
+    <Stack gap="condensed">
+      <Text as="p" size="medium" className={styles.intro}>
+        Choose what shows in the sidebar.
+      </Text>
+      <Text as="p" size="medium" className={styles.intro}>
+        Notifications still arrive in Inbox, count as unread, and follow your Desktop alerts settings.
+      </Text>
+    </Stack>
   );
 }
 

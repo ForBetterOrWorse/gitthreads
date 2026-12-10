@@ -1,8 +1,7 @@
-import { BookmarkIcon, CodeReviewIcon, EyeIcon, FlameIcon, GitPullRequestIcon, InboxIcon, IssueOpenedIcon, MentionIcon, OrganizationIcon, PeopleIcon, PersonIcon, RepoIcon, ShieldIcon } from '@primer/octicons-react';
-import { Avatar, CounterLabel, TreeView } from '@primer/react';
+import { InboxIcon, RepoIcon } from '@primer/octicons-react';
+import { CounterLabel, TreeView } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import type { AttentionCategory } from '../../ipc/bindings/AttentionCategory';
+import { useEffect, useId, useMemo, type ReactNode } from 'react';
 import { ATTENTION_LABELS, buildNavTree, type OwnerNode } from '../../inbox/build-nav-tree';
 import { OWNER_GROUP_KEYS, sidebarShown, type SidebarShown } from '../../inbox/sidebar-rows';
 import { applyPending, useInboxStore } from '../../store/inbox-store';
@@ -10,6 +9,7 @@ import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore, type NavKey } from '../../store/view-store';
+import { ATTENTION_ICONS, OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
 import styles from './nav-tree.module.css';
 
 const SKELETON_LINES = 5;
@@ -19,25 +19,6 @@ const OWNER_GROUPS = [
   { key: 'organizations', title: 'Organizations', square: true },
   { key: 'people', title: 'People', square: false },
 ] as const;
-
-const ATTENTION_ICONS: Record<AttentionCategory, ReactNode> = {
-  mention: <MentionIcon />,
-  'team-mention': <PeopleIcon />,
-  'review-requested': <EyeIcon />,
-  'team-review-requested': <PeopleIcon />,
-  assign: <PersonIcon />,
-  'approval-requested': <CodeReviewIcon />,
-  'security-alert': <ShieldIcon />,
-};
-
-/** The owner's logo, or a generic icon while there is no URL or when the image fails to load. */
-function OwnerLogo({ avatarUrl, square }: { avatarUrl: string; square: boolean }) {
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  if (avatarUrl === '' || failedUrl === avatarUrl) {
-    return square ? <OrganizationIcon /> : <PersonIcon />;
-  }
-  return <Avatar src={avatarUrl} size={16} square={square} alt="" onError={() => setFailedUrl(avatarUrl)} />;
-}
 
 function navId(key: NavKey): string {
   switch (key.kind) {
@@ -199,9 +180,9 @@ export function NavTree() {
             Priority
           </h3>
           <TreeView aria-labelledby={priorityHeadingId}>
-            {shown.bookmarked ? <NavItem navKey={{ kind: 'bookmarked' }} label="Bookmarked" count={tree.bookmarkedUnread} countSuffix="unread" current={current} icon={<BookmarkIcon />} /> : null}
-            {shown.yourPrs ? <NavItem navKey={{ kind: 'authored', subject: 'pr' }} label="Your PRs" count={tree.authored.prs} countSuffix="unread" current={current} icon={<GitPullRequestIcon />} /> : null}
-            {shown.yourIssues ? <NavItem navKey={{ kind: 'authored', subject: 'issue' }} label="Your issues" count={tree.authored.issues} countSuffix="unread" current={current} icon={<IssueOpenedIcon />} /> : null}
+            {shown.bookmarked ? <NavItem navKey={{ kind: 'bookmarked' }} label="Bookmarked" count={tree.bookmarkedUnread} countSuffix="unread" current={current} icon={PRIORITY_ICONS['bookmarked']} /> : null}
+            {shown.yourPrs ? <NavItem navKey={{ kind: 'authored', subject: 'pr' }} label="Your PRs" count={tree.authored.prs} countSuffix="unread" current={current} icon={PRIORITY_ICONS['your-prs']} /> : null}
+            {shown.yourIssues ? <NavItem navKey={{ kind: 'authored', subject: 'issue' }} label="Your issues" count={tree.authored.issues} countSuffix="unread" current={current} icon={PRIORITY_ICONS['your-issues']} /> : null}
             {shown.needAttention ? (
               <NavItem
                 navKey={{ kind: 'attention' }}
@@ -209,7 +190,7 @@ export function NavTree() {
                 count={tree.attention.unread}
                 countSuffix="unread"
                 current={current}
-                icon={<FlameIcon />}
+                icon={PRIORITY_ICONS['need-attention']}
                 expansion={shown.categories.length > 0 ? expansionOf(expandedNavParents, ATTENTION_PARENT_ID) : undefined}
               >
                 {shown.categories.length > 0 ? (
