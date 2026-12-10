@@ -1185,7 +1185,8 @@ mod tests {
     use crate::alerts::AlertKind;
     use crate::auth::credentials::{Credential, CredentialStore, FileStore};
     use crate::db;
-    use crate::dto::{Account, AlertScope, AttentionCategory, AuthMethod};
+    use crate::db::auto_done_rules;
+    use crate::dto::{Account, AlertScope, AttentionCategory, AuthMethod, AutoDoneRule};
     use crate::github::test_support::mock_config;
     use crate::github::test_support::{AliasAnswer, BatchResponder, batch_numbers, mock_client};
     use rusqlite::{OptionalExtension, params};
@@ -3404,6 +3405,95 @@ mod tests {
         assert_eq!(harness.recorder.alert_account_ids(), vec![ACCOUNT_ID]);
         tick(&mut syncer).await;
         assert_eq!(harness.recorder.alert_batches().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_not_alert_for_a_merged_pull_request_that_auto_done_queued_as_done() {
+        const ENABLED_AT: &str = "2026-11-10T00:00:00Z";
+        const UPDATED_AT: &str = "2026-11-16T06:00:00Z";
+        for (rule_on, expected_alerts, expected_badge) in [
+            (true, Vec::new(), 0),
+            (
+                false,
+                vec![vec![AlertItem {
+                    thread_id: "t1".to_owned(),
+                    kind: AlertKind::PullRequestMerged,
+                    title: "Thread t1".to_owned(),
+                }]],
+                1,
+            ),
+        ] {
+            let server = start_server().await;
+            let harness = Harness::new(&server.uri());
+            let mut merged = json!({
+                "__typename": "PullRequest",
+                "viewerDidAuthor": true,
+                "state": "MERGED",
+                "stateReason": null,
+                "body": "opening",
+                "createdAt": "2026-11-01T00:00:00Z",
+                "headRef": null,
+                "timelineItems": {"nodes": []}
+            });
+            merged["isDraft"] = json!(false);
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .and(body_partial_json(json!({"operationName": "ActivityBatch"})))
+                .respond_with(BatchResponder {
+                    answer: move |_| {
+                        AliasAnswer::Value(json!({"issueOrPullRequest": merged.clone()}))
+                    },
+                    remaining: 4000,
+                })
+                .mount(&server)
+                .await;
+            mount_single_page_inbox(&server, &[("t1", UPDATED_AT)], "\"e1\"").await;
+            let mut pull_request = mention_notification("t1", UPDATED_AT, "author", 1);
+            pull_request["subject"]["type"] = json!("PullRequest");
+            pull_request["subject"]["url"] = json!("https://api.github.com/repos/o/r/pulls/1");
+            harness.seed_values(vec![pull_request]);
+            {
+                let db = lock_db(&harness.shared.db);
+                let conn = db.as_ref().unwrap();
+                conn.execute(
+                    "UPDATE thread SET is_author = 1, subject_state = 'open' WHERE id = 't1'",
+                    [],
+                )
+                .unwrap();
+                alert_rules::set(conn, AlertScope::Group, alert_rules::YOUR_PRS, true).unwrap();
+                if rule_on {
+                    auto_done_rules::set(
+                        conn,
+                        AutoDoneRule::YourPrMerged,
+                        true,
+                        DateTime::parse_from_rfc3339(ENABLED_AT)
+                            .unwrap()
+                            .with_timezone(&Utc),
+                    )
+                    .unwrap();
+                }
+            }
+            harness.put_poll_state(&PollState {
+                etag: Some("\"e1\"".to_owned()),
+                last_success_at: Some("2026-11-16T05:00:00Z".to_owned()),
+                ..PollState::default()
+            });
+            harness.mark_first_sync_done();
+            let mut syncer = harness.syncer();
+
+            tick(&mut syncer).await;
+
+            assert_eq!(
+                harness.recorder.alert_batches(),
+                expected_alerts,
+                "rule on: {rule_on}"
+            );
+            assert_eq!(
+                harness.recorder.badges().last(),
+                Some(&expected_badge),
+                "rule on: {rule_on}"
+            );
+        }
     }
 
     #[tokio::test]

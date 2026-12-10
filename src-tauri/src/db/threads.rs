@@ -773,15 +773,17 @@ pub struct AlertRow {
     pub owner_type: OwnerType,
 }
 
-/// Every thread that is not Done, newest first, with what the alert triggers read.
+/// Every thread that is not Done and not queued as Done, newest first, with what the alert
+/// triggers read.
 pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
     let mut stmt = conn.prepare(
-        "SELECT id, subject_title, updated_at,
-                local_unread OR unread_remote, bookmarked, is_author, subject_type, subject_state,
-                repo_full_name, repo_owner, owner_type
-         FROM thread
-         WHERE is_done = 0
-         ORDER BY updated_at DESC, id",
+        "SELECT t.id, t.subject_title, t.updated_at,
+                t.local_unread OR t.unread_remote, t.bookmarked, t.is_author, t.subject_type,
+                t.subject_state, t.repo_full_name, t.repo_owner, t.owner_type
+         FROM thread t
+         LEFT JOIN action_queue q ON q.thread_id = t.id
+         WHERE t.is_done = 0 AND q.want_done IS NULL
+         ORDER BY t.updated_at DESC, t.id",
     )?;
     stmt.query_map([], |row| {
         Ok(AlertRow {
