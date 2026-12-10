@@ -26,6 +26,14 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
         target {
           oid
         }
+        refUpdateRule {
+          allowsDeletions
+        }
+        rules(first: 100) {
+          nodes {
+            type
+          }
+        }
       }
       headRepository {
         nameWithOwner

@@ -9,8 +9,26 @@ fragment IssueStateFields on IssueOrPullRequest {
     viewerDidAuthor
     state
     isDraft
+    headRefOid
     headRef {
       id
+      name
+      target {
+        oid
+      }
+      refUpdateRule {
+        allowsDeletions
+      }
+      rules(first: 100) {
+        nodes {
+          type
+        }
+      }
+    }
+    headRepository {
+      defaultBranchRef {
+        name
+      }
     }
   }
 }

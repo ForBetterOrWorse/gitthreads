@@ -368,6 +368,8 @@ pub struct Thread {
     pub is_done: bool,
     /// Where the "New since you last read" divider belongs: items created after this time are new. Empty when the thread is read or was never read before.
     pub new_since: Option<String>,
+    /// A merged pull request whose head branch the app may offer to delete.
+    pub branch_deletable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

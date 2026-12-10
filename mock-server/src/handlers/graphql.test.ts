@@ -322,7 +322,7 @@ describe('PullRequestHead', () => {
       url: conversation.htmlUrl,
       merged: conversation.merged,
       headRefOid: conversation.headRefOid,
-      headRef: { id: conversation.headRef?.id, name: conversation.headRef?.name, target: { oid: conversation.headRef?.target.oid } },
+      headRef: { id: conversation.headRef?.id, name: conversation.headRef?.name, target: { oid: conversation.headRef?.target.oid }, refUpdateRule: null, rules: { nodes: [] } },
       headRepository: { defaultBranchRef: { name: conversation.headRepository.defaultBranchRef.name } },
     });
   });
@@ -643,7 +643,10 @@ function nodesOf(value: unknown): Record<string, unknown>[] {
     return [];
   }
   const record = value as Record<string, unknown>;
-  const nested = Object.entries(record).flatMap(([key, child]) => (key === 'nodes' ? (child as unknown[]).filter((node) => node !== null).flatMap((node) => [node as Record<string, unknown>, ...nodesOf(node)]) : nodesOf(child)));
+  // A rule node carries only its type, which the app never keys on.
+  const nested = Object.entries(record)
+    .filter(([key]) => key !== 'rules')
+    .flatMap(([key, child]) => (key === 'nodes' ? (child as unknown[]).filter((node) => node !== null).flatMap((node) => [node as Record<string, unknown>, ...nodesOf(node)]) : nodesOf(child)));
   return nested;
 }
 
@@ -1365,7 +1368,15 @@ describe('StateBatch', () => {
     expect(issueNode).toHaveProperty('stateReason');
     expect(issueNode).not.toHaveProperty('timelineItems');
     expect(body.data?.t1.discussion).toEqual({ viewerDidAuthor: expect.any(Boolean) });
-    expect(body.data?.t2.issueOrPullRequest).toEqual({ __typename: 'PullRequest', viewerDidAuthor: expect.any(Boolean), state: pullRequest.conversation.state, isDraft: expect.any(Boolean), headRef: expect.anything() });
+    expect(body.data?.t2.issueOrPullRequest).toEqual({
+      __typename: 'PullRequest',
+      viewerDidAuthor: expect.any(Boolean),
+      state: pullRequest.conversation.state,
+      isDraft: expect.any(Boolean),
+      headRefOid: pullRequest.conversation.headRefOid,
+      headRef: expect.anything(),
+      headRepository: { defaultBranchRef: { name: pullRequest.conversation.headRepository.defaultBranchRef.name } },
+    });
   });
 });
 
@@ -1381,7 +1392,35 @@ describe('BranchBatch', () => {
 
     expect(status).toBe(200);
     expect(body.errors).toBeUndefined();
-    expect(body.data?.t0.issueOrPullRequest).toEqual({ __typename: 'PullRequest', headRef: { id: first.conversation.headRef?.id } });
-    expect(body.data?.t1.issueOrPullRequest).toEqual({ __typename: 'PullRequest', headRef: null });
+    const { headRef } = first.conversation;
+    expect(body.data?.t0.issueOrPullRequest).toEqual({
+      __typename: 'PullRequest',
+      headRefOid: first.conversation.headRefOid,
+      headRef: { id: headRef?.id, name: headRef?.name, target: { oid: headRef?.target.oid }, refUpdateRule: null, rules: { nodes: [] } },
+      headRepository: { defaultBranchRef: { name: first.conversation.headRepository.defaultBranchRef.name } },
+    });
+    expect(body.data?.t1.issueOrPullRequest).toMatchObject({ __typename: 'PullRequest', headRef: null });
+  });
+
+  it('should report a protection rule on the branch of a protected pull request', async () => {
+    const state = createState();
+    const found = (title: string) => {
+      const thread = state.accounts.mainuser.inbox.threads.find(({ notification }) => notification.subject.title === title);
+      if (thread?.conversation.kind !== 'pullRequest') {
+        throw new Error(`${title} is not a pull request`);
+      }
+      return { ...split(thread.notification.repository.full_name), conversation: thread.conversation };
+    };
+    const classic = found('Delete branch: protected by a branch protection rule');
+    const ruleset = found('Delete branch: protected by a ruleset');
+
+    const { body } = await runBatch(
+      state,
+      [classic, ruleset].map(({ owner, name, conversation }) => ({ owner, name, number: conversation.number, field: 'issueOrPullRequest' as const })),
+      'BranchBatch'
+    );
+
+    expect(body.data?.t0.issueOrPullRequest).toMatchObject({ headRef: { refUpdateRule: { allowsDeletions: false }, rules: { nodes: [] } } });
+    expect(body.data?.t1.issueOrPullRequest).toMatchObject({ headRef: { refUpdateRule: null, rules: { nodes: [{ type: 'NON_FAST_FORWARD' }, { type: 'DELETION' }] } } });
   });
 });

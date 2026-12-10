@@ -14,6 +14,14 @@ query PullRequestHead($owner: String!, $name: String!, $number: Int!) {
         target {
           oid
         }
+        refUpdateRule {
+          allowsDeletions
+        }
+        rules(first: 100) {
+          nodes {
+            type
+          }
+        }
       }
       headRepository {
         defaultBranchRef {

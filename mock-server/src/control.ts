@@ -159,7 +159,7 @@ function addPullRequestThread(data: AccountData, updatedAt: string): MockThread 
       createdAt: updatedAt,
       headRefName,
       headRefOid,
-      headRef: { id: `REF_tick_${id}`, name: headRefName, target: { oid: headRefOid } },
+      headRef: { id: `REF_tick_${id}`, name: headRefName, target: { oid: headRefOid }, refUpdateRule: null, rules: [] },
       headRepository: { nameWithOwner: repo.full_name, defaultBranchRef: { name: 'main' } },
       timeline: [],
     },

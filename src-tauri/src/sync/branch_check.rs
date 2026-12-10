@@ -11,7 +11,7 @@ use super::auto_done;
 use crate::db::auto_done_rules;
 use crate::dto::AutoDoneRule;
 use crate::github::GitHubClient;
-use crate::github::graphql::{ActivityItem, ActivityKind};
+use crate::github::graphql::{ActivityItem, ActivityKind, BranchFacts};
 use crate::state::ClosableDb;
 
 /// The least time between two branch checks. GitHub sends no notification when a branch is
@@ -107,13 +107,12 @@ pub async fn run_branch_check(
                 break;
             }
         };
-        let gone: Vec<&Candidate> = chunk
+        let answered: Vec<(&Candidate, BranchFacts)> = chunk
             .iter()
             .zip(outcomes)
-            .filter(|(_, outcome)| matches!(outcome, Ok(false)))
-            .map(|(candidate, _)| candidate)
+            .filter_map(|(candidate, outcome)| Some((candidate, outcome.ok()?)))
             .collect();
-        match store_gone(db, stopped, &gone) {
+        match store_answers(db, stopped, &answered) {
             Ok(queued) => run.changed |= queued,
             Err(error) => {
                 run.error = Some(error);
@@ -124,14 +123,14 @@ pub async fn run_branch_check(
     run
 }
 
-/// Stores that the branches are gone and queues the pull requests auto-done covers. Returns
-/// whether any was queued.
-fn store_gone(
+/// Stores whether each branch may be deleted, and for a gone branch that it is gone, and queues
+/// the pull requests auto-done covers. Returns whether any was queued.
+fn store_answers(
     db: &ClosableDb,
     stopped: &AtomicBool,
-    gone: &[&Candidate],
+    answered: &[(&Candidate, BranchFacts)],
 ) -> Result<bool, CheckError> {
-    if gone.is_empty() {
+    if answered.is_empty() {
         return Ok(false);
     }
     with_db(db, stopped, |conn| {
@@ -141,11 +140,15 @@ fn store_gone(
             .map(|row| (row.rule, row.enabled_at))
             .collect();
         let mut queued = false;
-        for candidate in gone {
+        for (candidate, facts) in answered {
             tx.execute(
-                "UPDATE thread SET head_branch_exists = 0 WHERE id = ?1",
-                params![candidate.thread_id],
+                "UPDATE thread SET head_branch_exists = ?2, head_branch_deletable = ?3
+                 WHERE id = ?1",
+                params![candidate.thread_id, facts.exists, facts.deletable],
             )?;
+            if facts.exists {
+                continue;
+            }
             queued |= auto_done::apply(
                 &tx,
                 &candidate.thread_id,
@@ -166,7 +169,10 @@ mod tests {
     use super::*;
     use crate::db::auto_done_rules;
     use crate::db::test_support::temp_db;
-    use crate::github::test_support::{AliasAnswer, BatchResponder, batch_numbers, mock_client};
+    use crate::github::test_support::{
+        AliasAnswer, BatchResponder, batch_numbers, head_ref_json, mock_client,
+        protected_head_ref_json, set_head_branch,
+    };
     use crate::state::lock_db;
     use chrono::DateTime;
     use serde_json::{Value, json};
@@ -228,10 +234,12 @@ mod tests {
     }
 
     fn head_ref(exists: bool) -> AliasAnswer {
-        AliasAnswer::Value(json!({"issueOrPullRequest": {
-            "__typename": "PullRequest",
-            "headRef": exists.then(|| json!({"id": "REF_1"}))
-        }}))
+        let mut pull_request = json!({"__typename": "PullRequest"});
+        set_head_branch(&mut pull_request, head_ref_json());
+        if !exists {
+            pull_request["headRef"] = Value::Null;
+        }
+        AliasAnswer::Value(json!({"issueOrPullRequest": pull_request}))
     }
 
     async fn mount_branch_batch<F>(server: &MockServer, answer: F, remaining: i64)
@@ -373,6 +381,39 @@ mod tests {
         assert!(queued_as_done(&db, "gone"));
         assert_eq!(column(&db, "kept", "head_branch_exists"), Some(1));
         assert!(!queued_as_done(&db, "kept"));
+    }
+
+    #[tokio::test]
+    async fn should_store_whether_a_branch_that_exists_may_be_deleted() {
+        let server = MockServer::start().await;
+        mount_branch_batch(
+            &server,
+            |number| {
+                let mut pull_request = json!({"__typename": "PullRequest"});
+                let head_ref = match number {
+                    1 => head_ref_json(),
+                    2 => protected_head_ref_json(),
+                    _ => Value::Null,
+                };
+                set_head_branch(&mut pull_request, head_ref);
+                AliasAnswer::Value(json!({"issueOrPullRequest": pull_request}))
+            },
+            4000,
+        )
+        .await;
+        let (_dir, conn) = temp_db();
+        switch_on(&conn);
+        insert_pr(&conn, "open", "r", 1);
+        insert_pr(&conn, "protected", "r", 2);
+        insert_pr(&conn, "gone", "r", 3);
+        let db = Mutex::new(Some(conn));
+
+        run(&server, &db).await;
+
+        assert_eq!(column(&db, "open", "head_branch_deletable"), Some(1));
+        assert_eq!(column(&db, "protected", "head_branch_exists"), Some(1));
+        assert_eq!(column(&db, "protected", "head_branch_deletable"), Some(0));
+        assert_eq!(column(&db, "gone", "head_branch_deletable"), Some(0));
     }
 
     #[tokio::test]

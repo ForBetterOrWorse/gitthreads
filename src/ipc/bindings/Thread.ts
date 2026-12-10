@@ -37,4 +37,8 @@ unsubscribed: boolean, isDone: boolean,
 /**
  * Where the "New since you last read" divider belongs: items created after this time are new. Empty when the thread is read or was never read before.
  */
-newSince: string | null, };
+newSince: string | null, 
+/**
+ * A merged pull request whose head branch the app may offer to delete.
+ */
+branchDeletable: boolean, };

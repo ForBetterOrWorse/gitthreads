@@ -212,6 +212,8 @@ pub struct CheckedState {
     pub close_reason: Option<CloseReason>,
     /// Whether a merged pull request's head branch still exists. `None` for everything else.
     pub head_branch_exists: Option<bool>,
+    /// Whether a merged pull request's head branch may be deleted. `None` for everything else.
+    pub head_branch_deletable: Option<bool>,
 }
 
 /// What a full activity check found, already classified.
@@ -257,7 +259,8 @@ pub fn store_activity(
     conn.execute(
         "UPDATE thread SET is_author = ?2, subject_state = ?3, close_reason = ?4,
             is_draft = ?7, latest_comment_body = ?5, checked_for = ?6,
-            first_new_fragment = ?8, first_new_anchor = ?9, head_branch_exists = ?10
+            first_new_fragment = ?8, first_new_anchor = ?9, head_branch_exists = ?10,
+            head_branch_deletable = ?11
          WHERE id = ?1",
         params![
             id,
@@ -270,6 +273,7 @@ pub fn store_activity(
             activity.first_new_fragment,
             activity.first_new_anchor,
             activity.state.head_branch_exists,
+            activity.state.head_branch_deletable,
         ],
     )?;
     Ok(changed)
@@ -287,7 +291,8 @@ pub fn store_state(
     let changed = shown_fields_differ(conn, id, state)?;
     conn.execute(
         "UPDATE thread SET is_author = ?2, subject_state = ?3, close_reason = ?4,
-            is_draft = ?5, checked_for = ?6, head_branch_exists = ?7
+            is_draft = ?5, checked_for = ?6, head_branch_exists = ?7,
+            head_branch_deletable = ?8
          WHERE id = ?1",
         params![
             id,
@@ -297,6 +302,7 @@ pub fn store_state(
             state.is_draft,
             checked_for,
             state.head_branch_exists,
+            state.head_branch_deletable,
         ],
     )?;
     Ok(changed)
@@ -488,7 +494,8 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
                     THEN COALESCE(t.unread_since, t.last_read_at) END,
                 t.repo_owner_avatar_url, t.subject_state, t.close_reason, t.is_draft,
                 COALESCE(q.want_ignored, t.unsubscribed),
-                q.want_read IS NOT NULL, q.want_done IS NOT NULL";
+                q.want_read IS NOT NULL, q.want_done IS NOT NULL,
+                COALESCE(t.subject_state = 'merged' AND t.head_branch_deletable = 1, 0)";
     // The ids go in as one JSON array, so a bulk action of any size uses one parameter.
     let ids_json = ids.map(attention_events::ids_json);
     // The filtered scan starts from the ids and looks each up by primary key, because the planner
@@ -559,6 +566,7 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
             unsubscribed: row.get(20)?,
             is_done: row.get(14)?,
             new_since: row.get(15)?,
+            branch_deletable: row.get(23)?,
         })
     })?
     .collect()
@@ -1688,6 +1696,7 @@ mod tests {
                 is_draft: false,
                 close_reason: None,
                 head_branch_exists: None,
+                head_branch_deletable: None,
             },
             latest_comment_body: Some("latest".to_owned()),
             first_new_fragment: None,
@@ -1736,6 +1745,7 @@ mod tests {
             is_draft: false,
             close_reason: None,
             head_branch_exists: None,
+            head_branch_deletable: None,
         };
         let found = CheckedActivity {
             state,

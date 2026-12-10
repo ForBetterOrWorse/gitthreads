@@ -83,6 +83,7 @@ describe('AppShell', () => {
       unsubscribed: false,
       isDone: false,
       newSince: null,
+      branchDeletable: false,
     } satisfies Thread;
     installTauriMocks({ get_inbox: () => ({ threads: [thread], sync: idle, rateLimitHold: null }), check_now: () => undefined });
     render(<AppShell />);
@@ -117,6 +118,7 @@ describe('AppShell', () => {
       unsubscribed: false,
       isDone: false,
       newSince: null,
+      branchDeletable: false,
     } satisfies Thread;
     installTauriMocks({
       get_inbox: () => ({ threads: [thread], sync: idle, rateLimitHold: null }),

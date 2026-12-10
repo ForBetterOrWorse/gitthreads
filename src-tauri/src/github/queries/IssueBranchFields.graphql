@@ -1,8 +1,26 @@
 fragment IssueBranchFields on IssueOrPullRequest {
   __typename
   ... on PullRequest {
+    headRefOid
     headRef {
       id
+      name
+      target {
+        oid
+      }
+      refUpdateRule {
+        allowsDeletions
+      }
+      rules(first: 100) {
+        nodes {
+          type
+        }
+      }
+    }
+    headRepository {
+      defaultBranchRef {
+        name
+      }
     }
   }
 }

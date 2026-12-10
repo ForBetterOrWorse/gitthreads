@@ -139,6 +139,8 @@ pub struct ActivityFacts {
     pub close_reason: Option<CloseReason>,
     /// Whether a merged pull request's head branch still exists. `None` for everything else.
     pub head_branch_exists: Option<bool>,
+    /// Whether a merged pull request's head branch may be deleted. `None` for everything else.
+    pub head_branch_deletable: Option<bool>,
     pub events: Vec<ActivityEvent>,
     /// Set only when GitHub has top-level items older than the ones fetched: the `created_at` of the
     /// oldest top-level item fetched. Events before it are unknown.
