@@ -534,6 +534,13 @@ impl InboxChanged {
             source: InboxChangeSource::Import,
         }
     }
+
+    pub fn from_user_action() -> Self {
+        Self {
+            new_thread_ids: Vec::new(),
+            source: InboxChangeSource::UserAction,
+        }
+    }
 }
 
 /// What changed the stored threads outside any triage command. `FirstSync` is a sync of an account
@@ -547,6 +554,9 @@ pub enum InboxChangeSource {
     FirstSync,
     Refresh,
     Import,
+    /// The user did something outside the triage commands that changed a thread, such as
+    /// deleting a branch that made auto-done queue the pull request.
+    UserAction,
 }
 
 /// One id a triage action could not apply, with a short human reason.

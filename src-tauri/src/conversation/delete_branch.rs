@@ -2,6 +2,10 @@
 //! the cache) and the mutation runs only when every safety rule holds. Success clears `branch`
 //! in the cached conversation.
 
+use std::collections::HashMap;
+
+use chrono::Utc;
+use rusqlite::{Connection, params};
 use secrecy::SecretString;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -9,15 +13,17 @@ use serde_json::{Value, json};
 use super::fetch::{self, FetchEnv, auth_error, lookup, with_fresh_token};
 use super::normalize::{RawBranchName, RawHeadRef};
 use crate::auth::refresh::AuthError;
-use crate::db::account;
 use crate::db::conversations::{self, FetchThread};
+use crate::db::{account, auto_done_rules};
 use crate::dto::{
-    Conversation, ConversationError, DeleteBranchError, DeleteBranchFailure, SubjectType,
+    AutoDoneRule, Conversation, ConversationError, DeleteBranchError, DeleteBranchFailure,
+    SubjectType,
 };
 use crate::github::graphql::{DELETE_REF, PULL_REQUEST_HEAD};
 use crate::github::limits::RequestError;
 use crate::links::thread_html_url;
 use crate::state::lock_db;
+use crate::sync::auto_done;
 
 const GITHUB_PREFIX: &str = "https://github.com/";
 const FALLBACK_URL: &str = "https://github.com/";
@@ -147,7 +153,38 @@ fn clear_cached_branch(env: &FetchEnv<'_>, thread_id: &str) {
     }
 }
 
-pub async fn delete_branch(env: &FetchEnv<'_>, thread_id: &str) -> Result<(), DeleteBranchError> {
+/// Stores that the branch is gone and lets auto-done decide, in one transaction. Returns whether
+/// the pull request was queued as Done. A failure leaves the row for the next branch or activity
+/// check to correct, because the branch is already deleted on GitHub.
+fn store_branch_gone(env: &FetchEnv<'_>, thread_id: &str) -> bool {
+    let mut db = lock_db(env.db);
+    let Some(conn) = db.as_mut() else {
+        return false;
+    };
+    if !matches!(account::get(conn), Ok(Some(_))) {
+        return false;
+    }
+    queue_after_delete(conn, thread_id).unwrap_or(false)
+}
+
+fn queue_after_delete(conn: &mut Connection, thread_id: &str) -> rusqlite::Result<bool> {
+    let tx = conn.transaction()?;
+    tx.execute(
+        "UPDATE thread SET head_branch_exists = 0 WHERE id = ?1",
+        params![thread_id],
+    )?;
+    let enabled: HashMap<AutoDoneRule, String> = auto_done_rules::list(&tx)?
+        .into_iter()
+        .map(|row| (row.rule, row.enabled_at))
+        .collect();
+    let queued = !enabled.is_empty() && auto_done::apply(&tx, thread_id, &enabled, Utc::now())?;
+    tx.commit()?;
+    Ok(queued)
+}
+
+/// Deletes the head branch. Returns whether auto-done queued the pull request as Done because of
+/// it, so the caller can wake the action queue and refresh the list.
+pub async fn delete_branch(env: &FetchEnv<'_>, thread_id: &str) -> Result<bool, DeleteBranchError> {
     let found =
         lookup(env.db, thread_id).map_err(|failure| request_failed(failure, FALLBACK_URL))?;
     let thread = found.thread;
@@ -174,7 +211,7 @@ pub async fn delete_branch(env: &FetchEnv<'_>, thread_id: &str) -> Result<(), De
     )
     .await?;
     clear_cached_branch(env, thread_id);
-    Ok(())
+    Ok(store_branch_gone(env, thread_id))
 }
 
 async fn delete_with_token(
@@ -441,7 +478,7 @@ mod tests {
             .collect()
     }
 
-    async fn run(server: &MockServer, db: &ClosableDb) -> Result<(), DeleteBranchError> {
+    async fn run(server: &MockServer, db: &ClosableDb) -> Result<bool, DeleteBranchError> {
         let github = mock_client(&server.uri());
         let env = FetchEnv {
             github: &github,
@@ -472,6 +509,64 @@ mod tests {
         let stored = cached(&db, "t1").unwrap().unwrap();
         assert_eq!(stored.branch, None);
         assert_eq!(stored.title, "Title");
+    }
+
+    #[tokio::test]
+    async fn should_store_the_gone_branch_and_queue_the_users_merged_pull_request_only_with_the_switch_on()
+     {
+        for (switch_on, expect_queued) in [(true, true), (false, false)] {
+            let server = MockServer::start().await;
+            mount_fetch(&server, pull_request(json!({}))).await;
+            mount_delete(
+                &server,
+                json!({"data": {"deleteRef": {"clientMutationId": null}}}),
+            )
+            .await;
+            let (_dir, db) = db_with_thread("PullRequest", Some(7));
+            {
+                let guard = lock_db(&db);
+                let conn = guard.as_ref().unwrap();
+                conn.execute(
+                    "UPDATE thread SET is_author = 1, subject_state = 'merged',
+                        head_branch_exists = 1 WHERE id = 't1'",
+                    [],
+                )
+                .unwrap();
+                if switch_on {
+                    auto_done_rules::set(
+                        conn,
+                        AutoDoneRule::YourPrMerged,
+                        true,
+                        chrono::DateTime::parse_from_rfc3339("2026-11-10T00:00:00Z")
+                            .unwrap()
+                            .with_timezone(&Utc),
+                    )
+                    .unwrap();
+                }
+            }
+
+            let queued = run(&server, &db).await.unwrap();
+
+            let guard = lock_db(&db);
+            let conn = guard.as_ref().unwrap();
+            let branch_exists: Option<i64> = conn
+                .query_row(
+                    "SELECT head_branch_exists FROM thread WHERE id = 't1'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let in_queue: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM action_queue WHERE thread_id = 't1' AND want_done = 1",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(branch_exists, Some(0), "switch on: {switch_on}");
+            assert_eq!(queued, expect_queued, "switch on: {switch_on}");
+            assert_eq!(in_queue, i64::from(expect_queued), "switch on: {switch_on}");
+        }
     }
 
     #[tokio::test]
