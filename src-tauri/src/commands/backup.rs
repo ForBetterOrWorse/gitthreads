@@ -158,7 +158,7 @@ fn merge_in_transaction(
     backup: &crate::backup::format::Backup,
 ) -> Result<ImportSummary, BackupError> {
     let tx = conn.transaction().map_err(|_| BackupError::Other)?;
-    let summary = import::merge(&tx, backup)?;
+    let summary = import::merge(&tx, backup, chrono::Utc::now())?;
     tx.commit().map_err(|_| BackupError::Other)?;
     Ok(summary)
 }

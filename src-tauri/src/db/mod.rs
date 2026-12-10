@@ -2,6 +2,7 @@ pub mod account;
 pub mod action_queue;
 pub mod alert_rules;
 pub mod attention_events;
+pub mod auto_done_rules;
 pub mod conversations;
 pub mod threads;
 
@@ -10,7 +11,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
-pub const SCHEMA_VERSION: i32 = 6;
+pub const SCHEMA_VERSION: i32 = 7;
 
 const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0001_initial.sql"),
@@ -19,6 +20,7 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0004_ci_pr_link.sql"),
     include_str!("migrations/0005_ci_run_match.sql"),
     include_str!("migrations/0006_inbox_indexes.sql"),
+    include_str!("migrations/0007_auto_done.sql"),
 ];
 
 /// Why opening the app's database failed.

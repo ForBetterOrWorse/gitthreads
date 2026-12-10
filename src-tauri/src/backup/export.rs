@@ -3,10 +3,12 @@ use rusqlite::{Connection, Row, types::Type};
 
 use super::format::{
     BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupAlertRule, BackupAttentionEvent,
-    BackupPreferences, BackupThread,
+    BackupAutoDoneRule, BackupPreferences, BackupThread,
 };
-use crate::db::account;
-use crate::dto::{AlertScope, AttentionCategory, CloseReason, SubjectState, SubjectType};
+use crate::db::{account, auto_done_rules};
+use crate::dto::{
+    AlertScope, AttentionCategory, AutoDoneRule, CloseReason, SubjectState, SubjectType,
+};
 
 fn conversion_error(index: usize, message: &'static str) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(index, Type::Text, message.into())
@@ -37,6 +39,7 @@ fn read_account(
         login: account.login.clone(),
         avatar_url: account.avatar_url.clone(),
         alert_rules: read_alert_rules(conn)?,
+        auto_done_rules: read_auto_done_rules(conn)?,
         threads: read_threads(conn)?,
         attention_events: read_attention_events(conn)?,
     })
@@ -57,6 +60,20 @@ fn read_alert_rules(conn: &Connection) -> rusqlite::Result<Vec<BackupAlertRule>>
         })
     })?
     .collect()
+}
+
+fn read_auto_done_rules(conn: &Connection) -> rusqlite::Result<Vec<BackupAutoDoneRule>> {
+    let on: Vec<AutoDoneRule> = auto_done_rules::list(conn)?
+        .into_iter()
+        .map(|row| row.rule)
+        .collect();
+    Ok(AutoDoneRule::ALL
+        .into_iter()
+        .map(|rule| BackupAutoDoneRule {
+            rule,
+            enabled: on.contains(&rule),
+        })
+        .collect())
 }
 
 fn optional_enum<T>(

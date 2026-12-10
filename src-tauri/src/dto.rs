@@ -130,6 +130,66 @@ pub struct AlertRule {
     pub enabled: bool,
 }
 
+/// One Auto-done switch. When a PR or issue matching it closes or merges, the app marks it Done.
+/// Yours means a thread the user opened, and Others means any PR or issue the user did not open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneRule {
+    YourPrMerged,
+    /// Closed without merging.
+    YourPrClosed,
+    /// Any close reason.
+    YourIssueClosed,
+    OtherPrMerged,
+    /// Closed without merging.
+    OtherPrClosed,
+    /// Any close reason.
+    OtherIssueClosed,
+}
+
+impl AutoDoneRule {
+    pub const ALL: [AutoDoneRule; 6] = [
+        AutoDoneRule::YourPrMerged,
+        AutoDoneRule::YourPrClosed,
+        AutoDoneRule::YourIssueClosed,
+        AutoDoneRule::OtherPrMerged,
+        AutoDoneRule::OtherPrClosed,
+        AutoDoneRule::OtherIssueClosed,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AutoDoneRule::YourPrMerged => "your-pr-merged",
+            AutoDoneRule::YourPrClosed => "your-pr-closed",
+            AutoDoneRule::YourIssueClosed => "your-issue-closed",
+            AutoDoneRule::OtherPrMerged => "other-pr-merged",
+            AutoDoneRule::OtherPrClosed => "other-pr-closed",
+            AutoDoneRule::OtherIssueClosed => "other-issue-closed",
+        }
+    }
+}
+
+impl FromStr for AutoDoneRule {
+    type Err = ParseEnumError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        AutoDoneRule::ALL
+            .into_iter()
+            .find(|rule| rule.as_str() == value)
+            .ok_or(ParseEnumError)
+    }
+}
+
+/// Whether one Auto-done switch is On.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct AutoDoneSetting {
+    pub rule: AutoDoneRule,
+    pub enabled: bool,
+}
+
 /// Who owns a thread's repository. The database stores GitHub's `owner.type` value (`as_str`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
