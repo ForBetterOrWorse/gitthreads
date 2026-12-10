@@ -727,6 +727,14 @@ export function issueStateShape(conversation: MockIssueConversation | MockPullRe
   };
 }
 
+/** `issueOrPullRequest` for a `BranchBatch` alias: the fields of `IssueBranchFields`. Only a pull request has a head branch. */
+export function issueBranchShape(conversation: MockIssueConversation | MockPullRequestConversation) {
+  return {
+    __typename: conversation.kind === 'pullRequest' ? 'PullRequest' : 'Issue',
+    ...(conversation.kind === 'pullRequest' ? { headRef: conversation.headRef && { id: conversation.headRef.id } } : {}),
+  };
+}
+
 /** `discussion` for a `StateBatch` alias. */
 export function discussionStateShape(discussion: MockDiscussionConversation, login: string) {
   return { viewerDidAuthor: discussion.author.login === login };

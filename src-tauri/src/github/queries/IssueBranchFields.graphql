@@ -1,0 +1,8 @@
+fragment IssueBranchFields on IssueOrPullRequest {
+  __typename
+  ... on PullRequest {
+    headRef {
+      id
+    }
+  }
+}

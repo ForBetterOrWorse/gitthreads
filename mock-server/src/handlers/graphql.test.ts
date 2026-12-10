@@ -1368,3 +1368,20 @@ describe('StateBatch', () => {
     expect(body.data?.t2.issueOrPullRequest).toEqual({ __typename: 'PullRequest', viewerDidAuthor: expect.any(Boolean), state: pullRequest.conversation.state, isDraft: expect.any(Boolean), headRef: expect.anything() });
   });
 });
+
+describe('BranchBatch', () => {
+  it('should answer each pull request with its head branch, or null once it is deleted', async () => {
+    const state = createState();
+    const first = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest', (conversation) => conversation.headRef !== null);
+    const second = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest', (conversation) => conversation.headRef !== null && conversation !== first.conversation);
+    second.conversation.headRef = null;
+    const target = ({ owner, name, conversation }: typeof first) => ({ owner, name, number: conversation.number, field: 'issueOrPullRequest' as const });
+
+    const { status, body } = await runBatch(state, [target(first), target(second)], 'BranchBatch');
+
+    expect(status).toBe(200);
+    expect(body.errors).toBeUndefined();
+    expect(body.data?.t0.issueOrPullRequest).toEqual({ __typename: 'PullRequest', headRef: { id: first.conversation.headRef?.id } });
+    expect(body.data?.t1.issueOrPullRequest).toEqual({ __typename: 'PullRequest', headRef: null });
+  });
+});

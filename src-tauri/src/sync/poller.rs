@@ -17,6 +17,7 @@ use tokio::time::Instant;
 
 use super::activity_check::{CHECK_VERSION, CheckError, CheckFailures, next_batch, run_checks};
 use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish_reconcile};
+use super::branch_check::{self, run_branch_check};
 use super::ci_links::run_links;
 use crate::actions::RecentlyDone;
 use crate::alerts::{self, AlertItem, AlertRules};
@@ -387,6 +388,8 @@ struct Syncer {
     /// Consecutive ticks that failed for another reason; picks the next wait.
     other_failures: usize,
     check_failures: CheckFailures,
+    /// When the last branch check sent a request. `None` until the first one after launch.
+    last_branch_check: Option<Instant>,
     /// Set when a sign-in started this session; the first launch attempt takes it. A retry after
     /// a failed first attempt asks `/user` again, so a token revoked or re-dated in the meantime
     /// is still noticed.
@@ -421,6 +424,7 @@ impl Syncer {
             last_success_before_tick: stored.last_success_at.clone(),
             other_failures: 0,
             check_failures: CheckFailures::default(),
+            last_branch_check: None,
             user_checked_by_sign_in: false,
             teams_unconfirmed: false,
         }
@@ -529,9 +533,9 @@ impl Syncer {
 
     /// Takes the baseline unless one is held. Every write that can change what `announce_attention`
     /// compares calls this first: listing pages and done pages (`apply`, `apply_done`, and the
-    /// reconcile that follows its own `apply`) and the activity checks (`check_activity`). Other
-    /// writes of a tick (poll state, token expiry, team handles, requeued checks, CI links) leave
-    /// every column an alert reads as it is.
+    /// reconcile that follows its own `apply`), the activity checks (`check_activity`), and the
+    /// branch checks (`check_branches`). Other writes of a tick (poll state, token expiry, team
+    /// handles, requeued checks, CI links) leave every column an alert reads as it is.
     fn capture_baseline(&mut self) -> Result<(), Failure> {
         if self.baseline.is_some() {
             return Ok(());
@@ -642,6 +646,8 @@ impl Syncer {
         }
         let checked = self.check_activity(token).await;
         self.tolerate_other(checked, "activity checks")?;
+        let branches = self.check_branches(token).await;
+        self.tolerate_other(branches, "branch checks")?;
         let linked = self.link_ci_threads(token).await;
         self.tolerate_other(linked, "CI links")
     }
@@ -679,6 +685,43 @@ impl Syncer {
             &mut self.check_failures,
         )
         .await;
+        if run.changed {
+            self.changes.mark_changed();
+        }
+        match run.error {
+            None => Ok(()),
+            Some(CheckError::Request(error)) => Err(error.into()),
+            Some(CheckError::Store(_)) => Err(Failure::Other),
+            Some(CheckError::Stopped) => Err(Failure::Stopped),
+        }
+    }
+
+    /// Asks GitHub whether the head branches of merged pull requests are gone, at most once every
+    /// `CHECK_INTERVAL`. The time is kept from the moment a request goes out, so a failing GitHub
+    /// is not asked every tick.
+    async fn check_branches(&mut self, token: &SecretString) -> Result<(), Failure> {
+        if self
+            .last_branch_check
+            .is_some_and(|at| at.elapsed() < branch_check::CHECK_INTERVAL)
+        {
+            return Ok(());
+        }
+        let candidates = self.with_db(|conn| branch_check::candidates(conn))?;
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        self.capture_baseline()?;
+        let run = run_branch_check(
+            &self.shared.github,
+            token,
+            &self.shared.db,
+            &self.stopped,
+            &candidates,
+        )
+        .await;
+        if run.sent {
+            self.last_branch_check = Some(Instant::now());
+        }
         if run.changed {
             self.changes.mark_changed();
         }
@@ -3405,6 +3448,140 @@ mod tests {
         assert_eq!(harness.recorder.alert_account_ids(), vec![ACCOUNT_ID]);
         tick(&mut syncer).await;
         assert_eq!(harness.recorder.alert_batches().len(), 1);
+    }
+
+    const BRANCH_ENABLED_AT: &str = "2026-11-10T00:00:00Z";
+    const BRANCH_UPDATED_AT: &str = "2026-11-16T06:00:00Z";
+
+    /// Seeds the thread `t1` as the user's merged pull request whose head branch was last seen, with
+    /// the activity check already done, and mounts an inbox that lists it unchanged.
+    async fn arrange_merged_pull_request(server: &MockServer, harness: &Harness, rule_on: bool) {
+        mount_single_page_inbox(server, &[("t1", BRANCH_UPDATED_AT)], "\"e1\"").await;
+        let mut pull_request = mention_notification("t1", BRANCH_UPDATED_AT, "author", 1);
+        pull_request["subject"]["type"] = json!("PullRequest");
+        pull_request["subject"]["url"] = json!("https://api.github.com/repos/o/r/pulls/1");
+        harness.seed_values(vec![pull_request]);
+        {
+            let db = lock_db(&harness.shared.db);
+            let conn = db.as_ref().unwrap();
+            conn.execute(
+                "UPDATE thread SET is_author = 1, subject_state = 'merged', head_branch_exists = 1,
+                    subject_number = 1, checked_for = updated_at WHERE id = 't1'",
+                [],
+            )
+            .unwrap();
+            if rule_on {
+                auto_done_rules::set(
+                    conn,
+                    AutoDoneRule::YourPrMerged,
+                    true,
+                    DateTime::parse_from_rfc3339(BRANCH_ENABLED_AT)
+                        .unwrap()
+                        .with_timezone(&Utc),
+                )
+                .unwrap();
+            }
+        }
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            last_success_at: Some("2026-11-16T05:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+        harness.mark_first_sync_done();
+    }
+
+    async fn mount_branch_answer(server: &MockServer, head_ref: Value) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "BranchBatch"})))
+            .respond_with(BatchResponder {
+                answer: move |_| {
+                    AliasAnswer::Value(json!({"issueOrPullRequest": {
+                        "__typename": "PullRequest", "headRef": head_ref.clone()
+                    }}))
+                },
+                remaining: 4000,
+            })
+            .mount(server)
+            .await;
+    }
+
+    async fn branch_requests(server: &MockServer) -> usize {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| {
+                serde_json::from_slice::<Value>(&request.body)
+                    .is_ok_and(|body| body["operationName"] == "BranchBatch")
+            })
+            .count()
+    }
+
+    #[tokio::test]
+    async fn should_send_no_branch_request_within_fifteen_minutes_of_the_last_one() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        arrange_merged_pull_request(&server, &harness, true).await;
+        mount_branch_answer(&server, json!({"id": "REF_1"})).await;
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+        tick(&mut syncer).await;
+        assert_eq!(branch_requests(&server).await, 1);
+
+        syncer.last_branch_check = Instant::now().checked_sub(Duration::from_secs(16 * 60));
+        tick(&mut syncer).await;
+        assert_eq!(branch_requests(&server).await, 2);
+    }
+
+    #[tokio::test]
+    async fn should_wait_fifteen_minutes_after_a_branch_request_that_failed() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        arrange_merged_pull_request(&server, &harness, true).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "BranchBatch"})))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+        tick(&mut syncer).await;
+
+        assert_eq!(branch_requests(&server).await, 1);
+    }
+
+    #[tokio::test]
+    async fn should_send_no_branch_request_while_the_switch_is_off() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        arrange_merged_pull_request(&server, &harness, false).await;
+        mount_branch_answer(&server, Value::Null).await;
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+
+        assert_eq!(branch_requests(&server).await, 0);
+    }
+
+    #[tokio::test]
+    async fn should_queue_a_merged_pull_request_whose_branch_is_gone_and_wake_the_action_queue() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        arrange_merged_pull_request(&server, &harness, true).await;
+        mount_branch_answer(&server, Value::Null).await;
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+
+        let queued: i64 = harness
+            .query("SELECT COUNT(*) FROM action_queue WHERE thread_id = 't1' AND want_done = 1");
+        assert_eq!(queued, 1);
+        assert!(woke(&harness.shared.action_wake).await);
     }
 
     #[tokio::test]
