@@ -4,6 +4,8 @@ import type { AlertRule } from './bindings/AlertRule';
 import type { AlertScope } from './bindings/AlertScope';
 import type { AppUpdate } from './bindings/AppUpdate';
 import type { AttentionCategory } from './bindings/AttentionCategory';
+import type { AutoDoneRule } from './bindings/AutoDoneRule';
+import type { AutoDoneSetting } from './bindings/AutoDoneSetting';
 import type { BackupError } from './bindings/BackupError';
 import type { BackupPreferences } from './bindings/BackupPreferences';
 import type { Conversation } from './bindings/Conversation';
@@ -57,6 +59,8 @@ export type CommandTable = {
   thread_link: { args: { threadId: string; target: LinkTarget }; result: string };
   get_alert_rules: { args: undefined; result: AlertRule[] };
   set_alert_rule: { args: { scope: AlertScope; key: string; enabled: boolean }; result: void };
+  get_auto_done_rules: { args: undefined; result: AutoDoneSetting[] };
+  set_auto_done_rule: { args: { rule: AutoDoneRule; enabled: boolean }; result: void };
   export_data: { args: { preferences: BackupPreferences }; result: ExportResult };
   import_data: { args: undefined; result: ImportOutcome };
   first_screen_rendered: { args: undefined; result: void };
@@ -323,6 +327,16 @@ export function getAlertRules(): Promise<AlertRule[]> {
 /** The next sync tick uses the new rule. Rejects with the error message string. */
 export function setAlertRule(scope: AlertScope, key: string, enabled: boolean): Promise<void> {
   return call('set_alert_rule', { scope, key, enabled });
+}
+
+/** All six auto-done switches, each On or Off. Rejects with the error message string. */
+export function getAutoDoneRules(): Promise<AutoDoneSetting[]> {
+  return call('get_auto_done_rules');
+}
+
+/** Turning a switch on makes it act only on activity from now on. Rejects with the error message string. */
+export function setAutoDoneRule(rule: AutoDoneRule, enabled: boolean): Promise<void> {
+  return call('set_auto_done_rule', { rule, enabled });
 }
 
 /** Opens the save dialog from Rust and writes the active account's backup with the given preferences. Resolves `cancelled` when the dialog is dismissed. Rejects with an `ExportError`. */

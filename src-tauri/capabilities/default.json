@@ -39,6 +39,8 @@
     "allow-thread-link",
     "allow-get-alert-rules",
     "allow-set-alert-rule",
+    "allow-get-auto-done-rules",
+    "allow-set-auto-done-rule",
     "allow-export-data",
     "allow-import-data",
     "allow-first-screen-rendered",

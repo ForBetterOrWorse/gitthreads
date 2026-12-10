@@ -1,8 +1,10 @@
+use chrono::Utc;
 use tauri::{AppHandle, Manager};
 
 use crate::actions::in_account;
 use crate::db::alert_rules::{self, GROUP_KEYS};
-use crate::dto::{AlertRule, AlertScope, AttentionCategory};
+use crate::db::auto_done_rules;
+use crate::dto::{AlertRule, AlertScope, AttentionCategory, AutoDoneRule, AutoDoneSetting};
 use crate::error::AppError;
 use crate::state::{AppState, ClosableDb};
 
@@ -53,6 +55,32 @@ pub async fn set_alert_rule(
     enabled: bool,
 ) -> Result<(), AppError> {
     write_alert_rule(&app.state::<AppState>().db, scope, &key, enabled)
+}
+
+/// All six auto-done switches in `AutoDoneRule::ALL` order, each On or Off.
+#[tauri::command]
+pub async fn get_auto_done_rules(app: AppHandle) -> Result<Vec<AutoDoneSetting>, AppError> {
+    let on = in_account(&app.state::<AppState>().db, auto_done_rules::list)?;
+    Ok(AutoDoneRule::ALL
+        .into_iter()
+        .map(|rule| AutoDoneSetting {
+            rule,
+            enabled: on.iter().any(|row| row.rule == rule),
+        })
+        .collect())
+}
+
+/// Turning a switch on starts it now, so it acts only on activity from now on. Turning on a
+/// switch that is already On keeps its start time.
+#[tauri::command]
+pub async fn set_auto_done_rule(
+    app: AppHandle,
+    rule: AutoDoneRule,
+    enabled: bool,
+) -> Result<(), AppError> {
+    in_account(&app.state::<AppState>().db, |conn| {
+        auto_done_rules::set(conn, rule, enabled, Utc::now())
+    })
 }
 
 #[cfg(test)]
