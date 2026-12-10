@@ -16,8 +16,8 @@ use crate::auth::refresh::AuthError;
 use crate::db::conversations::{self, FetchThread};
 use crate::db::{account, auto_done_rules};
 use crate::dto::{
-    AutoDoneRule, Conversation, ConversationError, DeleteBranchError, DeleteBranchFailure,
-    SubjectType,
+    AutoDoneRule, Conversation, ConversationError, ConversationKind, ConversationState,
+    DeleteBranchError, DeleteBranchFailure, DeleteBranchesSummary, RefusedBranch, SubjectType,
 };
 use crate::github::graphql::{DELETE_REF, PULL_REQUEST_HEAD};
 use crate::github::limits::RequestError;
@@ -219,6 +219,109 @@ pub async fn delete_branch(env: &FetchEnv<'_>, thread_id: &str) -> Result<bool, 
     .await?;
     clear_cached_branch(env, thread_id);
     Ok(store_branch_gone(env, thread_id))
+}
+
+/// Whether the thread's conversation was fetched for its current `updated_at` and shows a merged
+/// pull request with no head branch. Such a branch needs no request. A stale, missing, or
+/// unreadable copy, or a lookup that fails, answers `false` and leaves the case to `delete_branch`.
+fn cached_branch_is_gone(env: &FetchEnv<'_>, thread_id: &str) -> bool {
+    let Ok(found) = lookup(env.db, thread_id) else {
+        return false;
+    };
+    let Ok(Some(conversation)) = fetch::cached(env.db, thread_id) else {
+        return false;
+    };
+    conversation.kind == ConversationKind::PullRequest
+        && conversation.state == Some(ConversationState::Merged)
+        && conversation.branch.is_none()
+        && conversation.fetched_for_updated_at == found.thread.updated_at
+}
+
+/// Why a request failure that does not stop the run left the branch in place.
+fn request_reason(error: ConversationError) -> String {
+    match error {
+        ConversationError::NotFound => REASON_NO_PULL_REQUEST.to_owned(),
+        ConversationError::Forbidden => "GitHub denied access.".to_owned(),
+        ConversationError::Restricted { .. } => {
+            "The organization hasn't approved the app.".to_owned()
+        }
+        ConversationError::Gone => "The pull request is no longer in the inbox.".to_owned(),
+        ConversationError::ServerError => "GitHub had a server error.".to_owned(),
+        ConversationError::Other { message } => message,
+        ConversationError::Offline
+        | ConversationError::RateLimited { .. }
+        | ConversationError::SessionEnded => {
+            unreachable!("a stopping error never becomes a refusal")
+        }
+    }
+}
+
+/// Offline, a rate limit, and a rejected token fail every request after them the same way.
+fn stops_the_run(error: &ConversationError) -> bool {
+    matches!(
+        error,
+        ConversationError::Offline
+            | ConversationError::RateLimited { .. }
+            | ConversationError::SessionEnded
+    )
+}
+
+/// Deletes the head branches of merged pull requests one at a time, each through
+/// `delete_branch`, so the fresh-fetch rules stay in one place. A thread whose current cached
+/// conversation shows no branch is counted as already gone without a request. Offline, a rate
+/// limit, or a rejected token ends the run: the id that hit it and every later id come back in
+/// `not_tried`, so a retry can pass them all again. Any other failure is recorded and the run
+/// moves on. The flag is whether any deletion made auto-done queue a pull request as Done.
+pub async fn delete_merged_branches(
+    env: &FetchEnv<'_>,
+    thread_ids: &[String],
+) -> (DeleteBranchesSummary, bool) {
+    let mut summary = DeleteBranchesSummary {
+        deleted: Vec::new(),
+        already_gone: Vec::new(),
+        refused: Vec::new(),
+        stopped: None,
+        not_tried: Vec::new(),
+    };
+    let mut queued_done = false;
+    for (index, thread_id) in thread_ids.iter().enumerate() {
+        if cached_branch_is_gone(env, thread_id) {
+            summary.already_gone.push(thread_id.clone());
+            continue;
+        }
+        let failure = match delete_branch(env, thread_id).await {
+            Ok(queued) => {
+                queued_done |= queued;
+                summary.deleted.push(thread_id.clone());
+                continue;
+            }
+            Err(error) => error.failure,
+        };
+        match failure {
+            DeleteBranchFailure::Refused { reason } if reason == REASON_BRANCH_GONE => {
+                summary.already_gone.push(thread_id.clone());
+            }
+            DeleteBranchFailure::Refused { reason: message }
+            | DeleteBranchFailure::GithubDenied { message } => {
+                summary.refused.push(RefusedBranch {
+                    thread_id: thread_id.clone(),
+                    reason: message,
+                });
+            }
+            DeleteBranchFailure::Request { error } if stops_the_run(&error) => {
+                summary.stopped = Some(error);
+                summary.not_tried = thread_ids[index..].to_vec();
+                break;
+            }
+            DeleteBranchFailure::Request { error } => {
+                summary.refused.push(RefusedBranch {
+                    thread_id: thread_id.clone(),
+                    reason: request_reason(error),
+                });
+            }
+        }
+    }
+    (summary, queued_done)
 }
 
 async fn delete_with_token(
@@ -856,5 +959,211 @@ mod tests {
             }
         );
         assert_eq!(failure.pull_request_url, "https://github.com/o/r/pull/7");
+    }
+
+    fn add_thread(db: &ClosableDb, id: &str, number: i64) {
+        let guard = lock_db(db);
+        guard
+            .as_ref()
+            .unwrap()
+            .execute(
+                "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                    repo_html_url, subject_type, subject_title, subject_number, reason,
+                    unread_remote, updated_at)
+                 VALUES (?1, 'o', 'o', 'r', 0, 'https://github.com/o/r', 'PullRequest', 'Title',
+                    ?2, 'author', 0, ?3)",
+                params![id, number, UPDATED],
+            )
+            .unwrap();
+    }
+
+    /// Answers the fresh fetch for one pull request number, with a head ref id of `REF_<number>`.
+    async fn mount_fetch_for(server: &MockServer, number: i64, overrides: Value) {
+        let mut overrides = overrides;
+        overrides["number"] = json!(number);
+        if overrides.get("headRef").is_none() {
+            overrides["headRef"] = json!({
+                "id": format!("REF_{number}"), "name": "feature", "target": {"oid": "abc123"},
+            });
+        }
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({
+                "operationName": "PullRequestHead",
+                "variables": {"number": number},
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(pull_request(overrides)))
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_delete_for(server: &MockServer, ref_id: &str, response: ResponseTemplate) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({
+                "operationName": "DeleteRef",
+                "variables": {"refId": ref_id},
+            })))
+            .respond_with(response)
+            .mount(server)
+            .await;
+    }
+
+    fn deleted_ok() -> ResponseTemplate {
+        ResponseTemplate::new(200)
+            .set_body_json(json!({"data": {"deleteRef": {"clientMutationId": null}}}))
+    }
+
+    async fn run_many(server: &MockServer, db: &ClosableDb, ids: &[&str]) -> DeleteBranchesSummary {
+        let github = mock_client(&server.uri());
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth(Arc::new(FixedToken)),
+            db,
+            sleeper: &TokioSleeper,
+        };
+        let ids: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();
+        delete_merged_branches(&env, &ids).await.0
+    }
+
+    fn ids(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[tokio::test]
+    async fn should_sort_each_pull_request_into_deleted_gone_or_refused_and_move_on() {
+        let server = MockServer::start().await;
+        let (_dir, db) = db_with_thread("PullRequest", Some(1));
+        add_thread(&db, "t2", 2);
+        add_thread(&db, "t3", 3);
+        add_thread(&db, "t4", 4);
+        mount_fetch_for(&server, 1, json!({})).await;
+        mount_delete_for(&server, "REF_1", deleted_ok()).await;
+        mount_fetch_for(&server, 2, json!({"headRef": null})).await;
+        mount_fetch_for(&server, 3, json!({})).await;
+        mount_delete_for(
+            &server,
+            "REF_3",
+            ResponseTemplate::new(200).set_body_json(json!({"data": null, "errors": [{
+                "type": "FORBIDDEN", "message": "Cannot delete a protected branch",
+            }]})),
+        )
+        .await;
+        mount_fetch_for(&server, 4, json!({})).await;
+        mount_delete_for(&server, "REF_4", deleted_ok()).await;
+
+        let summary = run_many(&server, &db, &["t1", "t2", "t3", "t4"]).await;
+
+        assert_eq!(
+            summary,
+            DeleteBranchesSummary {
+                deleted: ids(&["t1", "t4"]),
+                already_gone: ids(&["t2"]),
+                refused: vec![RefusedBranch {
+                    thread_id: "t3".to_owned(),
+                    reason: "Cannot delete a protected branch".to_owned(),
+                }],
+                stopped: None,
+                not_tried: Vec::new(),
+            }
+        );
+        assert_eq!(requests_named(&server, "DeleteRef").await.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn should_stop_on_a_rate_limit_and_leave_the_failing_and_later_ids_not_tried() {
+        let server = MockServer::start().await;
+        let (_dir, db) = db_with_thread("PullRequest", Some(1));
+        add_thread(&db, "t2", 2);
+        add_thread(&db, "t3", 3);
+        mount_fetch_for(&server, 1, json!({})).await;
+        mount_delete_for(&server, "REF_1", deleted_ok()).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({
+                "operationName": "PullRequestHead",
+                "variables": {"number": 2},
+            })))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "30"))
+            .mount(&server)
+            .await;
+        mount_fetch_for(&server, 3, json!({})).await;
+        mount_delete_for(&server, "REF_3", deleted_ok()).await;
+
+        let summary = run_many(&server, &db, &["t1", "t2", "t3"]).await;
+
+        assert_eq!(summary.deleted, ids(&["t1"]));
+        assert_eq!(summary.not_tried, ids(&["t2", "t3"]));
+        assert!(matches!(
+            summary.stopped,
+            Some(ConversationError::RateLimited { .. })
+        ));
+        assert!(summary.refused.is_empty() && summary.already_gone.is_empty());
+        assert_eq!(requests_named(&server, "DeleteRef").await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_skip_a_merged_pull_request_whose_current_cache_has_no_branch() {
+        let server = MockServer::start().await;
+        let (_dir, db) = db_with_thread("PullRequest", Some(7));
+        cache_conversation(&db);
+        clear_cached_branch(
+            &FetchEnv {
+                github: &mock_client(&server.uri()),
+                auth: &auth(Arc::new(FixedToken)),
+                db: &db,
+                sleeper: &TokioSleeper,
+            },
+            "t1",
+        );
+
+        let summary = run_many(&server, &db, &["t1"]).await;
+
+        assert_eq!(summary.already_gone, ids(&["t1"]));
+        assert!(summary.deleted.is_empty() && summary.refused.is_empty());
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_check_with_github_when_the_cache_is_stale_or_not_a_merged_pull_request() {
+        for (label, stale, state) in [
+            ("stale copy", true, ConversationState::Merged),
+            ("open pull request", false, ConversationState::Open),
+        ] {
+            let server = MockServer::start().await;
+            mount_fetch_for(&server, 7, json!({})).await;
+            mount_delete_for(&server, "REF_7", deleted_ok()).await;
+            let (_dir, db) = db_with_thread("PullRequest", Some(7));
+            cache_conversation(&db);
+            {
+                let guard = lock_db(&db);
+                let conn = guard.as_ref().unwrap();
+                let stored = conversations::get(conn, "t1").unwrap().unwrap();
+                let mut conversation: Conversation =
+                    serde_json::from_str(&stored.payload_json).unwrap();
+                conversation.branch = None;
+                conversation.state = Some(state);
+                if stale {
+                    conversation.fetched_for_updated_at = "2026-11-01T00:00:00Z".to_owned();
+                }
+                conversations::put(
+                    conn,
+                    "t1",
+                    &conversation.fetched_for_updated_at,
+                    CONVERSATION_FORMAT,
+                    &serde_json::to_string(&conversation).unwrap(),
+                )
+                .unwrap();
+            }
+
+            let summary = run_many(&server, &db, &["t1"]).await;
+
+            assert_eq!(summary.deleted, ids(&["t1"]), "{label}");
+            assert_eq!(
+                requests_named(&server, "DeleteRef").await.len(),
+                1,
+                "{label}"
+            );
+        }
     }
 }

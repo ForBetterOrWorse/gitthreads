@@ -234,6 +234,7 @@ pub fn run() {
             commands::conversation::fetch_conversation,
             commands::conversation::fetch_pr_checks,
             commands::conversation::delete_branch,
+            commands::conversation::delete_merged_branches,
             commands::links::open_link,
             commands::links::open_on_github,
             commands::links::thread_link,
