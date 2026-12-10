@@ -18,7 +18,7 @@ const WORDING: RuleWording = {
 
 export function SidebarIntro() {
   return (
-    <Text as="p" size="small" className={styles.intro}>
+    <Text as="p" size="medium" className={styles.intro}>
       Choose what shows in the sidebar. Notifications still arrive in Inbox, count as unread, and follow your Desktop alerts settings.
     </Text>
   );

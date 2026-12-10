@@ -1,9 +1,11 @@
+import { Text } from '@primer/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ruleId } from '../../inbox/rule-id';
 import type { AlertRule } from '../../ipc/bindings/AlertRule';
 import type { AlertScope } from '../../ipc/bindings/AlertScope';
 import { getAlertRules, setAlertRule } from '../../ipc/commands';
 import type { AlertPage } from '../../store/view-store';
+import styles from './alert-settings.module.css';
 import { RuleSettings, type RuleWording, type RuleWrite } from './rule-settings';
 
 const WORDING: RuleWording = {
@@ -14,6 +16,14 @@ const WORDING: RuleWording = {
     people: { name: 'All people', caption: "Turning this off stops alerts for every person's repositories below." },
   },
 };
+
+export function AlertIntro() {
+  return (
+    <Text as="p" size="medium" className={styles.intro}>
+      Choose which notifications send a desktop alert.
+    </Text>
+  );
+}
 
 export function AlertSettings({ page }: { page: AlertPage }) {
   const [rules, setRules] = useState<AlertRule[] | null>(null);

@@ -5,7 +5,7 @@ import { useSessionStore } from '../../store/session-store';
 import { useViewStore, type AlertPage, type SettingsSection } from '../../store/view-store';
 import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
 import { AboutHeading, AboutSettings } from './about-settings';
-import { AlertSettings } from './alert-settings';
+import { AlertIntro, AlertSettings } from './alert-settings';
 import { DataSettings } from './data-settings';
 import { GeneralSettings } from './general-settings';
 import { ReplaceTokenForm } from './replace-token-form';
@@ -128,16 +128,18 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
           {sections.map(({ id, label, rulePage }) => (
             <FadePanel key={id} active={section === id} unmountWhenHidden>
               <Stack gap="spacious" className={styles.section}>
-                {id === 'about' ? (
-                  <AboutHeading />
-                ) : (
-                  <Stack gap="condensed">
-                    <Heading as="h2" variant="medium">
-                      {rulePage ? `${rulePage.kind === 'alerts' ? 'Desktop alerts' : 'Sidebar'}: ${label}` : label}
-                    </Heading>
-                    {rulePage?.kind === 'sidebar' ? <SidebarIntro /> : null}
-                  </Stack>
-                )}
+                <Stack gap="normal">
+                  <div className={styles.title}>
+                    {id === 'about' ? (
+                      <AboutHeading />
+                    ) : (
+                      <Heading as="h2" variant="medium">
+                        {rulePage ? `${rulePage.kind === 'alerts' ? 'Desktop alerts' : 'Sidebar'}: ${label}` : label}
+                      </Heading>
+                    )}
+                  </div>
+                  {rulePage?.kind === 'sidebar' ? <SidebarIntro /> : rulePage?.kind === 'alerts' ? <AlertIntro /> : null}
+                </Stack>
                 {rulePage?.kind === 'alerts' ? (
                   <AlertSettings page={rulePage.page} />
                 ) : rulePage?.kind === 'sidebar' ? (
