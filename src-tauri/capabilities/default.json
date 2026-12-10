@@ -34,6 +34,7 @@
     "allow-fetch-conversation",
     "allow-fetch-pr-checks",
     "allow-delete-branch",
+    "allow-delete-merged-branches",
     "allow-open-link",
     "allow-open-on-github",
     "allow-thread-link",

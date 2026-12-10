@@ -1639,6 +1639,34 @@ pub enum DeleteBranchFailure {
     Request { error: ConversationError },
 }
 
+/// What a bulk branch deletion did, by thread id. Every id passed in appears in exactly one list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct DeleteBranchesSummary {
+    /// Branches this run deleted.
+    pub deleted: Vec<String>,
+    /// Branches that were already gone, so nothing was deleted.
+    pub already_gone: Vec<String>,
+    /// Branches that stay, each with why. The run moved on after each.
+    pub refused: Vec<RefusedBranch>,
+    /// The error that ended the run early, which every further request would hit too. `None` when
+    /// the run went through every id.
+    pub stopped: Option<ConversationError>,
+    /// Ids with no outcome because the run stopped, including the one that hit the error.
+    pub not_tried: Vec<String>,
+}
+
+/// A branch a bulk deletion left in place. `reason` is a short sentence: the rule that kept the
+/// branch, GitHub's own message, or a fixed phrase for the request failure.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct RefusedBranch {
+    pub thread_id: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParseEnumError;
 

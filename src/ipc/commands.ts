@@ -13,6 +13,7 @@ import type { ConversationAnswer } from './bindings/ConversationAnswer';
 import type { ConversationError } from './bindings/ConversationError';
 import type { DeleteBranchError } from './bindings/DeleteBranchError';
 import type { DeleteBranchFailure } from './bindings/DeleteBranchFailure';
+import type { DeleteBranchesSummary } from './bindings/DeleteBranchesSummary';
 import type { DeviceCode } from './bindings/DeviceCode';
 import type { DeviceSignInFailure } from './bindings/DeviceSignInFailure';
 import type { ExportError } from './bindings/ExportError';
@@ -54,6 +55,7 @@ export type CommandTable = {
   fetch_conversation: { args: { threadId: string; heldUpdatedAt: string | null }; result: ConversationAnswer };
   fetch_pr_checks: { args: { threadId: string }; result: PullRequestChecks };
   delete_branch: { args: { threadId: string }; result: void };
+  delete_merged_branches: { args: { threadIds: string[] }; result: DeleteBranchesSummary };
   open_link: { args: { url: string }; result: void };
   open_on_github: { args: { threadId: string; target: LinkTarget }; result: void };
   thread_link: { args: { threadId: string; target: LinkTarget }; result: string };
@@ -317,6 +319,11 @@ export function fetchPrChecks(threadId: string): Promise<PullRequestChecks> {
 /** Deletes a merged pull request's head branch after Rust re-checks it. Rejects with a `DeleteBranchError`. */
 export function deleteBranch(threadId: string): Promise<void> {
   return call('delete_branch', { threadId });
+}
+
+/** Deletes the head branches of many merged pull requests, one at a time, each re-checked by Rust. Never rejects for one pull request: every id lands in the summary, and an error that would fail every further request (offline, a rate limit, a rejected token) ends the run with `stopped` set and the rest in `notTried`. */
+export function deleteMergedBranches(threadIds: string[]): Promise<DeleteBranchesSummary> {
+  return call('delete_merged_branches', { threadIds });
 }
 
 /** Every group and category rule with its default applied, then every stored owner and repo rule. An owner or repo with no rule is On. Rejects with the error message string. */

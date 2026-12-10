@@ -24,6 +24,7 @@ const APP_COMMANDS: &[&str] = &[
     "fetch_conversation",
     "fetch_pr_checks",
     "delete_branch",
+    "delete_merged_branches",
     "open_link",
     "open_on_github",
     "thread_link",
