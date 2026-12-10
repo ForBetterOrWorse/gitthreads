@@ -19,6 +19,7 @@ import { FilterMenu } from './filter-menu';
 import { SearchBox } from './search-box';
 import { HEADER_HEIGHT, SectionHeader } from './section-header';
 import { ThreadListToolbar } from './thread-list-toolbar';
+import { deletableYourPrs, useDeleteMergedBranches } from './use-delete-merged-branches';
 import { ROW_HEIGHT, ThreadRow } from './thread-row';
 import { useAnnounceResults } from './use-announce-results';
 import { useRowMotion } from './use-row-motion';
@@ -100,6 +101,8 @@ export function ThreadList() {
     return offsets;
   }, [items, headers]);
   const noun = listNoun(nav, scope, query);
+  const inYourPrs = nav.kind === 'authored' && nav.subject === 'pr';
+  const mergedBranches = useDeleteMergedBranches(inYourPrs ? deletableYourPrs(visible) : [], inYourPrs);
   const focusedIndex = focusedId === null ? -1 : ids.indexOf(focusedId);
   const showRepoName = showsRepoName(nav, scope, query);
   const showCategory = nav.kind === 'inbox' || (nav.kind === 'attention' && nav.category === undefined);
@@ -396,7 +399,17 @@ export function ThreadList() {
     <div className={styles.list}>
       <FailureBanner onDismiss={focusList} />
       <SearchBox onExit={focusList} trailing={<FilterMenu authoredSubject={nav.kind === 'authored' ? nav.subject : null} filters={filters} onFiltersChange={(value) => useViewStore.getState().setFilters(value)} />} />
-      <ThreadListToolbar count={count} selectedCount={countInView(selection)} allSelected={allSelected} onToggleAll={handleToggleAll} onBulkAction={handleBulkAction} onBulkOpen={handleBulkOpen} unavailableReason={unavailableReason} noun={noun} />
+      <ThreadListToolbar
+        count={count}
+        selectedCount={countInView(selection)}
+        allSelected={allSelected}
+        onToggleAll={handleToggleAll}
+        onBulkAction={handleBulkAction}
+        onBulkOpen={handleBulkOpen}
+        unavailableReason={unavailableReason}
+        noun={noun}
+        mergedBranches={mergedBranches}
+      />
       <div ref={scrollerRef} className={styles.scroller} data-testid="thread-list-scroller">
         {renderBody()}
       </div>
