@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.3.0...v0.4.0) (2026-12-10)
+
+
+### Features
+
+* add the Requested your team's review category ([#16](https://github.com/ForBetterOrWorse/gitthreads/issues/16)) ([0b6b449](https://github.com/ForBetterOrWorse/gitthreads/commit/0b6b449b504fdde0eb5497ce3b3fa19eed87200e))
+* allow toggling the visibility of inbox sidebar items ([#24](https://github.com/ForBetterOrWorse/gitthreads/issues/24)) ([acf68a2](https://github.com/ForBetterOrWorse/gitthreads/commit/acf68a2f2881b1f0b1dad645a85b3d80be42ae0c))
+* filter lists by type, status, and read state ([#13](https://github.com/ForBetterOrWorse/gitthreads/issues/13)) ([c733b34](https://github.com/ForBetterOrWorse/gitthreads/commit/c733b34504b8f7ebc9e15dd04feb223a378071d2))
+* move the pane keys to Cmd or Ctrl with 1 to 3 ([#12](https://github.com/ForBetterOrWorse/gitthreads/issues/12)) ([feabd82](https://github.com/ForBetterOrWorse/gitthreads/commit/feabd822bfd15e345ce23fa35250e2c1d2162519))
+
 ## [0.3.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.2.0...v0.3.0) (2026-12-06)
 
 

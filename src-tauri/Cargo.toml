@@ -1,6 +1,6 @@
 [package]
 name = "gitthreads"
-version = "0.3.0"
+version = "0.4.0"
 description = "A desktop inbox for GitHub notifications"
 license = "MPL-2.0"
 authors = []
