@@ -1,5 +1,5 @@
 import { http, HttpResponse, type RequestHandler } from 'msw';
-import { ERROR_CASES_REPO, type MockAuthor, type MockComment, type MockInbox, type MockNotification, type MockThread } from './data/generate-inbox';
+import { ERROR_CASES_REPO, type MockAuthor, type MockComment, type MockInbox, type MockIssueConversation, type MockNotification, type MockThread } from './data/generate-inbox';
 import { mockAvatarUrl } from './data/avatar';
 import { paragraphHtml } from './data/markdown';
 import { issuePost, pullRequestPost } from './data/posts';
@@ -8,7 +8,7 @@ import { expireAccessTokens } from './handlers/oauth';
 import { type AccountName, accountNames, defaultTickAccounts, isAccountName } from './accounts';
 import { type AccountData, accountDeviceOutcomes, deviceOutcomes, isDeviceOutcome, isScenario, type MockState, nextUpdateTime } from './mock-state';
 
-export const tickKinds = ['new', 'new-pr', 'mention', 'team-mention', 'comment-without-mention', 'comment', 'approval'] as const;
+export const tickKinds = ['new', 'new-pr', 'mention', 'team-mention', 'comment-without-mention', 'comment', 'approval', 'close-issue'] as const;
 
 export type TickKind = (typeof tickKinds)[number];
 
@@ -234,6 +234,28 @@ function commentOnNewestTick(data: AccountData, updatedAt: string): MockThread {
   return target;
 }
 
+/** Closes the newest open issue in a watched repository that the account didn't open, as another person closing it, so the next poll sees a closed issue. */
+function closeIssueTick(data: AccountData, updatedAt: string): MockThread {
+  const { login } = data.inbox.user;
+  const target = data.inbox.threads
+    .filter((thread): thread is MockThread & { conversation: MockIssueConversation } => {
+      const { conversation, notification } = thread;
+      return conversation.kind === 'issue' && conversation.state === 'OPEN' && conversation.author.login !== login && notification.repository.full_name !== ERROR_CASES_REPO;
+    })
+    .sort(oldestFirst)
+    .at(-1);
+  if (!target) {
+    throw new TickError('The inbox has no open issue that someone else opened', 409);
+  }
+  const { conversation } = target;
+  conversation.state = 'CLOSED';
+  conversation.stateReason = 'COMPLETED';
+  conversation.timeline.push({ type: 'event', id: `EV_tick_${data.version}_${target.notification.id}`, event: 'closed', actor: TICK_AUTHOR.login, stateReason: 'COMPLETED', createdAt: updatedAt });
+  bump(target, updatedAt);
+  toFront(data, target);
+  return target;
+}
+
 export function applyTick(state: MockState, account: AccountName, kind: TickKind): { threadId: string } {
   const data = state.accounts[account];
   const updatedAt = nextUpdateTime(data);
@@ -259,6 +281,9 @@ export function applyTick(state: MockState, account: AccountName, kind: TickKind
       break;
     case 'approval':
       thread = addApprovalThread(data, updatedAt);
+      break;
+    case 'close-issue':
+      thread = closeIssueTick(data, updatedAt);
       break;
   }
   state.touch(account);

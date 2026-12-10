@@ -349,6 +349,7 @@ The cases, by title:
 | `comment-without-mention` | Adds a comment with no mention to a mention thread (`409` when none exists)                                                 |
 | `comment`                 | Adds a comment with no mention to the newest issue, pull request, or discussion, the top one after a `new` or `new-pr` tick |
 | `approval`                | Adds a workflow run thread with reason `approval_requested`                                                                 |
+| `close-issue`             | Closes the newest open issue another person opened, with a `closed` event (`409` when none exists)                          |
 
 `mention` mentions the ticked account's own login (such as `@mainuser`). The response is `{ "kind": "...", "threads": { "<account>": "<threadId>" } }`, with one entry per ticked account.
 

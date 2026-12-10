@@ -236,6 +236,35 @@ describe('POST /__mock/tick', () => {
     expect(state.accounts.emptyuser.inbox.threads).toHaveLength(1);
   });
 
+  it('should close the newest open issue someone else opened with a closed event', async () => {
+    const instance = await start();
+    const { threads, user } = instance.state.accounts.mainuser.inbox;
+    const expected = threads
+      .filter(({ conversation, notification }) => conversation.kind === 'issue' && conversation.state === 'OPEN' && conversation.author.login !== user.login && notification.repository.full_name !== 'mock-org/error-cases')
+      .sort((a, b) => a.notification.updated_at.localeCompare(b.notification.updated_at))
+      .at(-1);
+    const before = await listAll(instance.url);
+    const newest = before.reduce((max, thread) => (thread.updated_at > max ? thread.updated_at : max), '');
+
+    const response = await post(instance.url, '/__mock/tick', { kind: 'close-issue', account: 'mainuser' });
+    const threadId = await threadIdOf(response);
+    const { conversation, notification } = findThread(instance, threadId);
+
+    expect(expected).toBeDefined();
+    expect(threadId).toBe(expected?.notification.id);
+    expect(conversation.kind === 'issue' && conversation.state).toBe('CLOSED');
+    expect(conversation.kind === 'issue' && conversation.timeline.at(-1)).toMatchObject({ type: 'event', event: 'closed' });
+    expect(notification.updated_at > newest).toBe(true);
+  });
+
+  it('should answer 409 for a close-issue tick when no open issue qualifies', async () => {
+    const instance = await start();
+
+    const response = await post(instance.url, '/__mock/tick', { kind: 'close-issue', account: 'emptyuser' });
+
+    expect(response.status).toBe(409);
+  });
+
   it.each([{ kind: 'bogus' }, { kind: 'new', account: 'nobody' }, {}, null])('should answer 400 for the body %j', async (body) => {
     const { url } = await start();
 
