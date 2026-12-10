@@ -257,7 +257,8 @@ describe('App', () => {
     await user.click(await screen.findByRole('button', { name: 'octocat' }));
     await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
     await user.click(await screen.findByRole('button', { name: 'Desktop alerts' }));
-    await user.click(screen.getByRole('button', { name: 'Priority' }));
+    // The Sidebar item lists a Priority page too, and Desktop alerts comes second.
+    await user.click(screen.getAllByRole('button', { name: 'Priority' })[1]);
     expect(await screen.findByRole('heading', { level: 2, name: 'Desktop alerts: Priority' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Back to inbox' }));

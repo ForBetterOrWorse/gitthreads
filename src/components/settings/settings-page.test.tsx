@@ -7,6 +7,11 @@ import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { SettingsPage } from './settings-page';
 
+/** The Sidebar and Desktop alerts items list pages with the same names, and Desktop alerts comes second. */
+function alertPage(name: string) {
+  return screen.getAllByRole('button', { name })[1];
+}
+
 describe('SettingsPage', () => {
   beforeEach(() => {
     useViewStore.setState({ screen: 'settings', settingsSection: 'general' });
@@ -79,7 +84,7 @@ describe('SettingsPage', () => {
     render(<SettingsPage />);
 
     expect(screen.getByRole('button', { name: 'Desktop alerts' })).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('button', { name: 'People' })).toHaveAttribute('aria-current', 'page');
+    expect(alertPage('People')).toHaveAttribute('aria-current', 'page');
   });
 
   it('should show only the chosen Desktop alerts page', async () => {
@@ -90,7 +95,7 @@ describe('SettingsPage', () => {
     expect(desktopAlerts).toHaveAttribute('aria-expanded', 'false');
     await user.click(desktopAlerts);
     expect(desktopAlerts).toHaveAttribute('aria-expanded', 'true');
-    await user.click(screen.getByRole('button', { name: 'Priority' }));
+    await user.click(alertPage('Priority'));
 
     expect(useViewStore.getState().settingsSection).toBe('alerts-priority');
     expect(await screen.findByRole('heading', { level: 2, name: 'Desktop alerts: Priority' })).toBeInTheDocument();
