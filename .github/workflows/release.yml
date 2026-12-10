@@ -143,8 +143,9 @@ jobs:
         with:
           node-version-file: package.json
           package-manager-cache: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@v1
         with:
+          toolchain: stable
           targets: ${{ matrix.rust-target }}
       - run: pnpm install --frozen-lockfile
       # createUpdaterArtifacts lives here, not in tauri.conf.json, so local builds need no signing key.
