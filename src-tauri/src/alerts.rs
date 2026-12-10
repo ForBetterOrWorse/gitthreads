@@ -68,7 +68,7 @@ fn kind_label(kind: &AlertKind) -> &str {
     }
 }
 
-fn is_strictly_newer(candidate: &str, baseline: &str) -> bool {
+pub(crate) fn is_strictly_newer(candidate: &str, baseline: &str) -> bool {
     match (
         DateTime::parse_from_rfc3339(candidate),
         DateTime::parse_from_rfc3339(baseline),

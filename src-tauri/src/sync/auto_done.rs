@@ -1,0 +1,211 @@
+use std::collections::HashMap;
+
+use crate::alerts::is_strictly_newer;
+use crate::dto::{AutoDoneRule, SubjectState, SubjectType};
+
+/// What the sync knows about one thread when deciding whether to mark it Done.
+pub struct AutoDoneFacts {
+    pub subject_type: SubjectType,
+    pub subject_state: Option<SubjectState>,
+    pub is_draft: bool,
+    pub is_author: bool,
+    /// `None` until the head branch has been checked.
+    pub head_branch_exists: Option<bool>,
+    /// RFC 3339 time of the thread's latest activity, as GitHub reports it.
+    pub updated_at: String,
+    /// True only for a personal "Mentioned you" mention that is not cleared.
+    pub has_uncleared_mention: bool,
+    pub already_done_or_queued: bool,
+}
+
+/// The switch that covers a thread, or `None` when no switch applies to it.
+pub fn matching_rule(
+    subject_type: SubjectType,
+    subject_state: Option<SubjectState>,
+    is_author: bool,
+) -> Option<AutoDoneRule> {
+    use AutoDoneRule::*;
+    match (subject_type, subject_state, is_author) {
+        (SubjectType::PullRequest, Some(SubjectState::Merged), true) => Some(YourPrMerged),
+        (SubjectType::PullRequest, Some(SubjectState::Closed), true) => Some(YourPrClosed),
+        (SubjectType::Issue, Some(SubjectState::Closed), true) => Some(YourIssueClosed),
+        (SubjectType::PullRequest, Some(SubjectState::Merged), false) => Some(OtherPrMerged),
+        (SubjectType::PullRequest, Some(SubjectState::Closed), false) => Some(OtherPrClosed),
+        (SubjectType::Issue, Some(SubjectState::Closed), false) => Some(OtherIssueClosed),
+        _ => None,
+    }
+}
+
+/// Whether a thread should be marked Done now. `enabled` maps each On switch to
+/// the time it was turned on.
+pub fn should_mark_done(facts: &AutoDoneFacts, enabled: &HashMap<AutoDoneRule, String>) -> bool {
+    let Some(rule) = matching_rule(facts.subject_type, facts.subject_state, facts.is_author) else {
+        return false;
+    };
+    let Some(enabled_at) = enabled.get(&rule) else {
+        return false;
+    };
+    // A draft is unfinished work, even when it was closed.
+    if facts.is_draft {
+        return false;
+    }
+    // A merged PR whose branch still exists is unfinished cleanup, so it stays
+    // in Your PRs until the branch is gone. An unchecked branch counts as there.
+    if rule == AutoDoneRule::YourPrMerged && facts.head_branch_exists != Some(false) {
+        return false;
+    }
+    // Switches act only on activity after they were turned on, so turning one on
+    // does not sweep up old threads. An unreadable time never matches.
+    is_strictly_newer(&facts.updated_at, enabled_at)
+        && !facts.has_uncleared_mention
+        && !facts.already_done_or_queued
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use AutoDoneRule::*;
+
+    const ENABLED_AT: &str = "2026-01-01T00:00:00Z";
+    const AFTER: &str = "2026-01-02T00:00:00Z";
+    const BEFORE: &str = "2025-12-31T00:00:00Z";
+
+    fn facts(
+        subject_type: SubjectType,
+        subject_state: SubjectState,
+        is_author: bool,
+    ) -> AutoDoneFacts {
+        AutoDoneFacts {
+            subject_type,
+            subject_state: Some(subject_state),
+            is_draft: false,
+            is_author,
+            head_branch_exists: Some(false),
+            updated_at: AFTER.to_string(),
+            has_uncleared_mention: false,
+            already_done_or_queued: false,
+        }
+    }
+
+    fn on(rule: AutoDoneRule) -> HashMap<AutoDoneRule, String> {
+        HashMap::from([(rule, ENABLED_AT.to_string())])
+    }
+
+    #[test]
+    fn should_mark_done_only_when_every_condition_holds() {
+        use SubjectState::{Closed, Merged, Open};
+        use SubjectType::{Discussion, Issue, PullRequest};
+
+        let mut cases: Vec<(&str, AutoDoneFacts, AutoDoneRule, bool)> = vec![
+            (
+                "your PR merged",
+                facts(PullRequest, Merged, true),
+                YourPrMerged,
+                true,
+            ),
+            (
+                "your PR closed",
+                facts(PullRequest, Closed, true),
+                YourPrClosed,
+                true,
+            ),
+            (
+                "your issue closed",
+                facts(Issue, Closed, true),
+                YourIssueClosed,
+                true,
+            ),
+            (
+                "other PR merged",
+                facts(PullRequest, Merged, false),
+                OtherPrMerged,
+                true,
+            ),
+            (
+                "other PR closed",
+                facts(PullRequest, Closed, false),
+                OtherPrClosed,
+                true,
+            ),
+            (
+                "other issue closed",
+                facts(Issue, Closed, false),
+                OtherIssueClosed,
+                true,
+            ),
+            (
+                "wrong rule on",
+                facts(PullRequest, Closed, true),
+                OtherPrClosed,
+                false,
+            ),
+            (
+                "open PR",
+                facts(PullRequest, Open, true),
+                YourPrClosed,
+                false,
+            ),
+            (
+                "discussion",
+                facts(Discussion, Closed, true),
+                YourPrClosed,
+                false,
+            ),
+        ];
+
+        let mut no_state = facts(PullRequest, Closed, true);
+        no_state.subject_state = None;
+        cases.push(("no state", no_state, YourPrClosed, false));
+
+        let mut draft = facts(PullRequest, Closed, true);
+        draft.is_draft = true;
+        cases.push(("draft", draft, YourPrClosed, false));
+
+        let mut branch_there = facts(PullRequest, Merged, true);
+        branch_there.head_branch_exists = Some(true);
+        cases.push((
+            "yours merged, branch there",
+            branch_there,
+            YourPrMerged,
+            false,
+        ));
+
+        let mut branch_unchecked = facts(PullRequest, Merged, true);
+        branch_unchecked.head_branch_exists = None;
+        cases.push((
+            "yours merged, branch unchecked",
+            branch_unchecked,
+            YourPrMerged,
+            false,
+        ));
+
+        let mut other_branch_there = facts(PullRequest, Merged, false);
+        other_branch_there.head_branch_exists = Some(true);
+        cases.push((
+            "other merged, branch there",
+            other_branch_there,
+            OtherPrMerged,
+            true,
+        ));
+
+        let mut same_time = facts(PullRequest, Closed, true);
+        same_time.updated_at = ENABLED_AT.to_string();
+        cases.push(("updated at enable time", same_time, YourPrClosed, false));
+
+        let mut older = facts(PullRequest, Closed, true);
+        older.updated_at = BEFORE.to_string();
+        cases.push(("updated before enable time", older, YourPrClosed, false));
+
+        let mut mention = facts(PullRequest, Closed, true);
+        mention.has_uncleared_mention = true;
+        cases.push(("personal mention", mention, YourPrClosed, false));
+
+        let mut queued = facts(PullRequest, Closed, true);
+        queued.already_done_or_queued = true;
+        cases.push(("already done or queued", queued, YourPrClosed, false));
+
+        for (name, facts, rule, expected) in cases {
+            assert_eq!(should_mark_done(&facts, &on(rule)), expected, "{name}");
+        }
+    }
+}
