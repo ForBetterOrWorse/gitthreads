@@ -185,6 +185,7 @@ mod tests {
                     subject_state: None,
                     is_draft: false,
                     close_reason: None,
+                    head_branch_exists: None,
                 },
                 latest_comment_body: None,
                 first_new_fragment: Some("issuecomment-987".to_owned()),

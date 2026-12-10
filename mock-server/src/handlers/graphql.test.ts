@@ -1365,6 +1365,6 @@ describe('StateBatch', () => {
     expect(issueNode).toHaveProperty('stateReason');
     expect(issueNode).not.toHaveProperty('timelineItems');
     expect(body.data?.t1.discussion).toEqual({ viewerDidAuthor: expect.any(Boolean) });
-    expect(body.data?.t2.issueOrPullRequest).toEqual({ __typename: 'PullRequest', viewerDidAuthor: expect.any(Boolean), state: pullRequest.conversation.state, isDraft: expect.any(Boolean) });
+    expect(body.data?.t2.issueOrPullRequest).toEqual({ __typename: 'PullRequest', viewerDidAuthor: expect.any(Boolean), state: pullRequest.conversation.state, isDraft: expect.any(Boolean), headRef: expect.anything() });
   });
 });

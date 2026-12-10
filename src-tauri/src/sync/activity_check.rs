@@ -1,15 +1,18 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use chrono::Utc;
 use rusqlite::{Connection, params};
 use secrecy::SecretString;
 use tokio::time::Instant;
 
 use super::apply::SyncContext;
+use super::auto_done;
 use crate::classify::{self, ActivityFacts};
 use crate::db::attention_events::{self, NewAttentionEvent};
+use crate::db::auto_done_rules;
 use crate::db::threads::{self, CheckedActivity, CheckedState};
-use crate::dto::SubjectType;
+use crate::dto::{AutoDoneRule, SubjectType};
 use crate::github::GitHubClient;
 use crate::github::graphql::{ActivityItem, ActivityKind, StateFacts, find_discussion_number};
 use crate::github::limits::RequestError;
@@ -230,11 +233,11 @@ fn store_facts(
     ctx: &SyncContext,
     thread: &ThreadRef,
     facts: &ActivityFacts,
-) -> rusqlite::Result<bool> {
+) -> rusqlite::Result<Stored> {
     let anchor = match threads::attention_anchor(conn, &thread.id) {
         Ok(anchor) => anchor,
         // Marked Done and deleted while the request was in flight.
-        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(false),
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(Stored::Gone),
         Err(error) => return Err(error),
     };
     let events: Vec<NewAttentionEvent> = classify::keep_after(&facts.events, anchor.as_deref())
@@ -256,6 +259,7 @@ fn store_facts(
             subject_state: facts.state,
             is_draft: facts.is_draft,
             close_reason: facts.close_reason,
+            head_branch_exists: facts.head_branch_exists,
         },
         latest_comment_body: facts.latest_comment_body.clone(),
         first_new_fragment: classify::first_new_fragment(
@@ -266,7 +270,17 @@ fn store_facts(
         first_new_anchor: anchor,
     };
     let fields_changed = threads::store_activity(conn, &thread.id, &activity, &thread.updated_at)?;
-    Ok(inserted > 0 || fields_changed)
+    Ok(Stored::Found {
+        changed: inserted > 0 || fields_changed,
+    })
+}
+
+/// What `store_facts` did with a thread.
+enum Stored {
+    /// The thread's row is gone.
+    Gone,
+    /// The thread was stored. `changed` says whether anything the inbox shows changed.
+    Found { changed: bool },
 }
 
 /// Stores the authorship and state a state check found, and leaves the thread's attention events and
@@ -281,6 +295,7 @@ fn store_state(
         subject_state: facts.state,
         is_draft: facts.is_draft,
         close_reason: facts.close_reason,
+        head_branch_exists: facts.head_branch_exists,
     };
     match threads::store_state(conn, &thread.id, &state, &thread.updated_at) {
         // Marked Done and deleted while the request was in flight.
@@ -527,12 +542,25 @@ impl Drain<'_> {
         let failures = &mut self.failures;
         let changed = with_db(db, stopped, |conn| {
             let tx = conn.transaction()?;
+            let enabled: HashMap<AutoDoneRule, String> = auto_done_rules::list(&tx)?
+                .into_iter()
+                .map(|rule| (rule.rule, rule.enabled_at))
+                .collect();
             let mut changed = false;
             for ((thread, _), outcome) in piece.iter().zip(outcomes) {
                 changed |= match outcome {
                     Ok(Found::Full(facts)) => {
                         failures.forget(thread);
-                        store_facts(&tx, ctx, thread, &facts)?
+                        match store_facts(&tx, ctx, thread, &facts)? {
+                            Stored::Gone => false,
+                            Stored::Found { changed } => {
+                                // Runs after the events are stored, so a mention found by this
+                                // check keeps the thread in the inbox.
+                                let queued = !enabled.is_empty()
+                                    && auto_done::apply(&tx, &thread.id, &enabled, Utc::now())?;
+                                changed || queued
+                            }
+                        }
                     }
                     Ok(Found::State(facts)) => {
                         failures.forget(thread);
@@ -598,9 +626,11 @@ mod tests {
 
     use super::*;
     use crate::classify::ActivityEvent;
+    use crate::db::action_queue::{self, Wanted};
     use crate::db::test_support::temp_db;
     use crate::dto::{CloseReason, SubjectState};
     use crate::github::test_support::{AliasAnswer, BatchResponder, batch_numbers, mock_client};
+    use chrono::{DateTime, Utc};
     use serde_json::{Value, json};
     use wiremock::matchers::{body_partial_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -707,7 +737,7 @@ mod tests {
         state_reason: Value,
         nodes: Value,
     ) -> Value {
-        json!({
+        let mut subject = json!({
             "__typename": typename,
             "viewerDidAuthor": author,
             "state": state,
@@ -715,7 +745,11 @@ mod tests {
             "body": "opening",
             "createdAt": OPENED_AT,
             "timelineItems": {"nodes": nodes}
-        })
+        });
+        if typename == "PullRequest" {
+            subject["headRef"] = json!({"id": "REF_1"});
+        }
+        subject
     }
 
     fn issue_response(subject: Value, remaining: i64) -> ResponseTemplate {
@@ -842,10 +876,21 @@ mod tests {
         operation: &str,
         response: ResponseTemplate,
     ) -> (CheckRun, ClosableDb) {
+        run_one_prepared(row, operation, response, |_| {}).await
+    }
+
+    /// Like `run_one`, after `prepare` changed the database that holds the inserted row.
+    async fn run_one_prepared(
+        row: &Row<'_>,
+        operation: &str,
+        response: ResponseTemplate,
+        prepare: impl FnOnce(&Connection),
+    ) -> (CheckRun, ClosableDb) {
         let server = MockServer::start().await;
         mount_operation(&server, operation, response).await;
         let (_dir, conn) = temp_db();
         insert(&conn, row);
+        prepare(&conn);
         let db = shared_db(conn);
         let run = run_checks(
             &mock_client(&server.uri()),
@@ -983,6 +1028,7 @@ mod tests {
                 state: Some(SubjectState::Merged),
                 is_draft: false,
                 close_reason: None,
+                head_branch_exists: Some(true),
                 events: vec![
                     opening("opening"),
                     ActivityEvent::Comment {
@@ -1347,6 +1393,174 @@ mod tests {
             &mut CheckFailures::default(),
         )
         .await
+    }
+
+    /// Whether the thread has an action queue entry that wants it Done.
+    fn queued_done(db: &ClosableDb, id: &str) -> bool {
+        lock_db(db)
+            .as_ref()
+            .unwrap()
+            .query_row(
+                "SELECT COALESCE(MAX(want_done), 0) FROM action_queue WHERE thread_id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn should_queue_a_closed_or_merged_thread_as_done_only_when_every_condition_holds() {
+        const ENABLED_AT: &str = "2026-11-10T00:00:00Z";
+        const UPDATED_AT: &str = "2026-11-16T06:00:00Z";
+        let enabled_at = DateTime::parse_from_rfc3339(ENABLED_AT)
+            .unwrap()
+            .with_timezone(&Utc);
+        let closed_issue = |nodes: Value| {
+            issue_response(subject("Issue", true, "CLOSED", Value::Null, nodes), 4000)
+        };
+        let merged_pr = |head_ref: Value| {
+            let mut pr = subject("PullRequest", true, "MERGED", Value::Null, json!([]));
+            pr["headRef"] = head_ref;
+            issue_response(pr, 4000)
+        };
+        let close_only = json!([{"__typename": "ClosedEvent", "id": "CE_1", "createdAt": "2026-11-15T00:00:00Z"}]);
+        let issue_row = Row::issue("1", UPDATED_AT);
+        let pr_row = Row {
+            subject_type: "PullRequest",
+            ..Row::issue("1", UPDATED_AT)
+        };
+        let before_enabled = Row::issue("1", "2026-11-09T00:00:00Z");
+        let revived = Row {
+            last_read_at: Some("2026-11-12T00:00:00Z"),
+            ..Row::issue("1", UPDATED_AT)
+        };
+
+        // (name, row, rule that is on, response, queued, stored head_branch_exists)
+        let cases = vec![
+            (
+                "closed issue with only a close event",
+                &issue_row,
+                AutoDoneRule::YourIssueClosed,
+                closed_issue(close_only.clone()),
+                true,
+                None,
+            ),
+            (
+                "closed issue with a comment that mentions the user",
+                &issue_row,
+                AutoDoneRule::YourIssueClosed,
+                closed_issue(json!([comment("ping @mockuser", "2026-11-15T00:00:00Z")])),
+                false,
+                None,
+            ),
+            (
+                "closed issue with a comment that mentions the team",
+                &issue_row,
+                AutoDoneRule::YourIssueClosed,
+                closed_issue(json!([comment(
+                    "cc @mock-org/frontend",
+                    "2026-11-15T00:00:00Z"
+                )])),
+                true,
+                None,
+            ),
+            (
+                "rule turned on after the last activity",
+                &before_enabled,
+                AutoDoneRule::YourIssueClosed,
+                closed_issue(close_only.clone()),
+                false,
+                None,
+            ),
+            (
+                "revived by a later comment and still closed",
+                &revived,
+                AutoDoneRule::YourIssueClosed,
+                closed_issue(json!([comment("thanks", "2026-11-15T00:00:00Z")])),
+                true,
+                None,
+            ),
+            (
+                "reopened issue",
+                &issue_row,
+                AutoDoneRule::YourIssueClosed,
+                issue_response(subject("Issue", true, "OPEN", Value::Null, json!([])), 4000),
+                false,
+                None,
+            ),
+            (
+                "closed issue whose switch is off",
+                &issue_row,
+                AutoDoneRule::OtherIssueClosed,
+                closed_issue(close_only),
+                false,
+                None,
+            ),
+            (
+                "merged pull request with its branch still there",
+                &pr_row,
+                AutoDoneRule::YourPrMerged,
+                merged_pr(json!({"id": "REF_1"})),
+                false,
+                Some("1"),
+            ),
+            (
+                "merged pull request with its branch gone",
+                &pr_row,
+                AutoDoneRule::YourPrMerged,
+                merged_pr(Value::Null),
+                true,
+                Some("0"),
+            ),
+        ];
+
+        for (name, row, rule, response, queued, head_branch_exists) in cases {
+            let (run, db) = run_one_prepared(row, "ActivityBatch", response, |conn| {
+                auto_done_rules::set(conn, rule, true, enabled_at).unwrap();
+            })
+            .await;
+
+            assert_eq!(queued_done(&db, "1"), queued, "{name}");
+            if queued {
+                assert!(run.changed, "{name}");
+            }
+            assert_eq!(
+                column(&db, "1", "CAST(head_branch_exists AS TEXT)").as_deref(),
+                head_branch_exists,
+                "{name}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_not_queue_a_thread_that_is_already_queued_as_done() {
+        let row = Row::issue("1", "2026-11-16T06:00:00Z");
+        let enabled_at = Utc::now() - chrono::Duration::days(365);
+        let (_run, db) = run_one_prepared(
+            &row,
+            "ActivityBatch",
+            issue_response(
+                subject("Issue", true, "CLOSED", Value::Null, json!([])),
+                4000,
+            ),
+            |conn| {
+                auto_done_rules::set(conn, AutoDoneRule::YourIssueClosed, true, enabled_at)
+                    .unwrap();
+                let queued_at = Utc::now() - chrono::Duration::hours(1);
+                action_queue::set_wanted(conn, "1", Wanted::Done, queued_at).unwrap();
+            },
+        )
+        .await;
+
+        let due_at: String = lock_db(&db)
+            .as_ref()
+            .unwrap()
+            .query_row("SELECT due_at FROM action_queue", [], |r| r.get(0))
+            .unwrap();
+        assert!(
+            DateTime::parse_from_rfc3339(&due_at).unwrap() < Utc::now(),
+            "the entry was queued again: {due_at}"
+        );
     }
 
     #[tokio::test]
@@ -2529,6 +2743,7 @@ mod tests {
             state: Some(SubjectState::Merged),
             close_reason: None,
             is_draft: false,
+            head_branch_exists: None,
         };
 
         let changed = store_state(&conn, &thread_ref(SubjectType::Issue, Some(7)), &facts).unwrap();

@@ -1,7 +1,12 @@
 use std::collections::HashMap;
 
+use chrono::{DateTime, Utc};
+use rusqlite::types::Type;
+use rusqlite::{Connection, OptionalExtension, params};
+
 use crate::alerts::is_strictly_newer;
-use crate::dto::{AutoDoneRule, SubjectState, SubjectType};
+use crate::db::action_queue::{self, Wanted};
+use crate::dto::{AttentionCategory, AutoDoneRule, SubjectState, SubjectType};
 
 /// What the sync knows about one thread when deciding whether to mark it Done.
 pub struct AutoDoneFacts {
@@ -59,6 +64,61 @@ pub fn should_mark_done(facts: &AutoDoneFacts, enabled: &HashMap<AutoDoneRule, S
     is_strictly_newer(&facts.updated_at, enabled_at)
         && !facts.has_uncleared_mention
         && !facts.already_done_or_queued
+}
+
+/// Queues the thread as Done when `should_mark_done` says so, reading its facts from the database.
+/// Returns whether it queued the thread. A thread with no row is left alone.
+pub fn apply(
+    conn: &Connection,
+    thread_id: &str,
+    enabled: &HashMap<AutoDoneRule, String>,
+    now: DateTime<Utc>,
+) -> rusqlite::Result<bool> {
+    let facts = conn
+        .query_row(
+            "SELECT t.subject_type, t.subject_state, t.is_draft, t.is_author, t.head_branch_exists,
+                    t.updated_at,
+                    EXISTS (SELECT 1 FROM attention_event e
+                            WHERE e.thread_id = t.id AND e.category = ?2 AND NOT e.cleared),
+                    t.is_done OR EXISTS (SELECT 1 FROM action_queue q
+                                         WHERE q.thread_id = t.id AND q.want_done = 1)
+             FROM thread t WHERE t.id = ?1",
+            params![thread_id, AttentionCategory::Mention.as_str()],
+            |row| {
+                let subject_type: String = row.get(0)?;
+                let subject_state = row
+                    .get::<_, Option<String>>(1)?
+                    .map(|text| {
+                        SubjectState::from_db(&text).map_err(|_| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                1,
+                                Type::Text,
+                                "unknown enum value".into(),
+                            )
+                        })
+                    })
+                    .transpose()?;
+                Ok(AutoDoneFacts {
+                    subject_type: SubjectType::from_api(&subject_type),
+                    subject_state,
+                    is_draft: row.get(2)?,
+                    is_author: row.get(3)?,
+                    head_branch_exists: row.get(4)?,
+                    updated_at: row.get(5)?,
+                    has_uncleared_mention: row.get(6)?,
+                    already_done_or_queued: row.get(7)?,
+                })
+            },
+        )
+        .optional()?;
+    let Some(facts) = facts else {
+        return Ok(false);
+    };
+    if !should_mark_done(&facts, enabled) {
+        return Ok(false);
+    }
+    action_queue::set_wanted(conn, thread_id, Wanted::Done, now)?;
+    Ok(true)
 }
 
 #[cfg(test)]

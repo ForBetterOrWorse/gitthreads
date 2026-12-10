@@ -210,6 +210,8 @@ pub struct CheckedState {
     pub subject_state: Option<SubjectState>,
     pub is_draft: bool,
     pub close_reason: Option<CloseReason>,
+    /// Whether a merged pull request's head branch still exists. `None` for everything else.
+    pub head_branch_exists: Option<bool>,
 }
 
 /// What a full activity check found, already classified.
@@ -255,7 +257,7 @@ pub fn store_activity(
     conn.execute(
         "UPDATE thread SET is_author = ?2, subject_state = ?3, close_reason = ?4,
             is_draft = ?7, latest_comment_body = ?5, checked_for = ?6,
-            first_new_fragment = ?8, first_new_anchor = ?9
+            first_new_fragment = ?8, first_new_anchor = ?9, head_branch_exists = ?10
          WHERE id = ?1",
         params![
             id,
@@ -267,6 +269,7 @@ pub fn store_activity(
             activity.state.is_draft,
             activity.first_new_fragment,
             activity.first_new_anchor,
+            activity.state.head_branch_exists,
         ],
     )?;
     Ok(changed)
@@ -284,7 +287,7 @@ pub fn store_state(
     let changed = shown_fields_differ(conn, id, state)?;
     conn.execute(
         "UPDATE thread SET is_author = ?2, subject_state = ?3, close_reason = ?4,
-            is_draft = ?5, checked_for = ?6
+            is_draft = ?5, checked_for = ?6, head_branch_exists = ?7
          WHERE id = ?1",
         params![
             id,
@@ -293,6 +296,7 @@ pub fn store_state(
             state.close_reason.map(CloseReason::as_str),
             state.is_draft,
             checked_for,
+            state.head_branch_exists,
         ],
     )?;
     Ok(changed)
@@ -1681,6 +1685,7 @@ mod tests {
                 subject_state: Some(SubjectState::Open),
                 is_draft: false,
                 close_reason: None,
+                head_branch_exists: None,
             },
             latest_comment_body: Some("latest".to_owned()),
             first_new_fragment: None,
@@ -1728,6 +1733,7 @@ mod tests {
             subject_state: Some(SubjectState::Open),
             is_draft: false,
             close_reason: None,
+            head_branch_exists: None,
         };
         let found = CheckedActivity {
             state,

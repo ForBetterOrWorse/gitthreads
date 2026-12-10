@@ -687,7 +687,7 @@ export function issueActivityShape(conversation: MockIssueConversation | MockPul
     __typename: pullRequest ? 'PullRequest' : 'Issue',
     viewerDidAuthor: conversation.author.login === login,
     state: conversation.state,
-    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft }),
+    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, headRef: conversation.headRef && { id: conversation.headRef.id } }),
     body: conversation.body,
     createdAt: conversation.createdAt,
     timelineItems: { pageInfo: { hasPreviousPage: items.length > ACTIVITY_TIMELINE_ITEMS }, nodes },
@@ -723,7 +723,7 @@ export function issueStateShape(conversation: MockIssueConversation | MockPullRe
     __typename: conversation.kind === 'pullRequest' ? 'PullRequest' : 'Issue',
     viewerDidAuthor: conversation.author.login === login,
     state: conversation.state,
-    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft }),
+    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, headRef: conversation.headRef && { id: conversation.headRef.id } }),
   };
 }
 
