@@ -9,7 +9,10 @@ import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import { clearAttention, getInbox, markDone, markRead, markUnread, setAttentionRead, setBookmarked, subscribe, unsubscribe } from '../ipc/commands';
 import { isWholeThread } from '../inbox/home-of';
 import { parseItemKey, selectItems, type ListItem } from '../inbox/select-items';
+import { buildNavTree } from '../inbox/build-nav-tree';
+import { isNavShown } from '../inbox/sidebar-rows';
 import { usePreferencesStore } from './preferences-store';
+import { useSessionStore } from './session-store';
 import { NO_FILTERS, useViewStore } from './view-store';
 import { useWindowFocusStore } from './window-focus-store';
 import { onActionsFailed, onInboxChanged } from '../ipc/events';
@@ -541,3 +544,16 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
     };
   },
 }));
+
+// The open view moves to Inbox when its sidebar row turns Off, whether by its own switch, a parent's, or a backup import,
+// so this lives with the stores and not in the sidebar component, which is not mounted while Settings shows.
+usePreferencesStore.subscribe((state, previous) => {
+  if (state.sidebarRows === previous.sidebarRows) {
+    return;
+  }
+  const nav = useViewStore.getState().nav;
+  const tree = buildNavTree(useInboxStore.getState().visibleThreads(), useSessionStore.getState().session?.account?.login);
+  if (!isNavShown(nav, tree, state.sidebarRows)) {
+    useViewStore.getState().setNav({ kind: 'inbox' });
+  }
+});
