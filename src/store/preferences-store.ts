@@ -2,6 +2,12 @@ import { create } from 'zustand';
 
 const SINGLE_KEY_SHORTCUTS_KEY = 'gitthreads:single-key-shortcuts';
 const COLOR_MODE_KEY = 'gitthreads:color-mode';
+const SIDEBAR_ROWS_KEY = 'gitthreads:sidebar-rows';
+
+/** Sidebar rows that are Off until the user turns them On. Every other row is On by default. */
+export const SIDEBAR_ROWS_OFF_BY_DEFAULT: readonly string[] = ['category:team-review-requested'];
+
+export type SidebarRows = Record<string, boolean>;
 
 export type ColorModePreference = 'auto' | 'light' | 'dark' | 'dark_dimmed';
 
@@ -15,7 +21,50 @@ type PreferencesState = {
   colorMode: ColorModePreference;
   /** Persists to `localStorage`. An unavailable storage keeps the choice for this session only. */
   setColorMode: (colorMode: ColorModePreference) => void;
+  /** Rows whose On/Off state differs from the default, keyed by rule id (`scope:key`, lowercase). */
+  sidebarRows: SidebarRows;
+  /** Applies a batch of changes and persists once. A write equal to the default removes the entry. */
+  setSidebarRows: (writes: { id: string; on: boolean }[]) => void;
+  /** Replaces every choice, for an import. */
+  replaceSidebarRows: (rows: SidebarRows) => void;
 };
+
+export function isSidebarRowOn(rows: SidebarRows, id: string): boolean {
+  return rows[id] ?? !SIDEBAR_ROWS_OFF_BY_DEFAULT.includes(id);
+}
+
+function withoutDefaults(rows: SidebarRows): SidebarRows {
+  return Object.fromEntries(Object.entries(rows).filter(([id, on]) => on !== isSidebarRowOn({}, id)));
+}
+
+function readSidebarRows(): SidebarRows {
+  try {
+    const stored = localStorage.getItem(SIDEBAR_ROWS_KEY);
+    if (stored === null) {
+      return {};
+    }
+    const parsed: unknown = JSON.parse(stored);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return {};
+    }
+    const valid = Object.entries(parsed).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean');
+    return withoutDefaults(Object.fromEntries(valid));
+  } catch {
+    return {};
+  }
+}
+
+function writeSidebarRows(rows: SidebarRows): void {
+  try {
+    if (Object.keys(rows).length === 0) {
+      localStorage.removeItem(SIDEBAR_ROWS_KEY);
+    } else {
+      localStorage.setItem(SIDEBAR_ROWS_KEY, JSON.stringify(rows));
+    }
+  } catch {
+    // Storage is unavailable, so the choices reset on the next launch.
+  }
+}
 
 function readSingleKeyShortcuts(): boolean {
   try {
@@ -58,7 +107,7 @@ function writeColorMode(colorMode: ColorModePreference): void {
   }
 }
 
-export const usePreferencesStore = create<PreferencesState>()((set) => ({
+export const usePreferencesStore = create<PreferencesState>()((set, get) => ({
   singleKeyShortcuts: readSingleKeyShortcuts(),
   setSingleKeyShortcuts: (singleKeyShortcuts) => {
     writeSingleKeyShortcuts(singleKeyShortcuts);
@@ -68,5 +117,20 @@ export const usePreferencesStore = create<PreferencesState>()((set) => ({
   setColorMode: (colorMode) => {
     writeColorMode(colorMode);
     set({ colorMode });
+  },
+  sidebarRows: readSidebarRows(),
+  setSidebarRows: (writes) => {
+    const rows = { ...get().sidebarRows };
+    for (const { id, on } of writes) {
+      rows[id] = on;
+    }
+    const next = withoutDefaults(rows);
+    writeSidebarRows(next);
+    set({ sidebarRows: next });
+  },
+  replaceSidebarRows: (rows) => {
+    const next = withoutDefaults(rows);
+    writeSidebarRows(next);
+    set({ sidebarRows: next });
   },
 }));

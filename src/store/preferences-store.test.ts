@@ -88,4 +88,52 @@ describe('usePreferencesStore', () => {
       expect(store.getState().colorMode).toBe('auto');
     });
   });
+
+  describe('sidebarRows', () => {
+    const ROWS_KEY = 'gitthreads:sidebar-rows';
+
+    it('should turn only team review requests off when nothing is stored', async () => {
+      const store = await loadStore();
+      const { isSidebarRowOn } = await import('./preferences-store');
+
+      expect(isSidebarRowOn(store.getState().sidebarRows, 'category:team-review-requested')).toBe(false);
+      expect(isSidebarRowOn(store.getState().sidebarRows, 'group:your-prs')).toBe(true);
+    });
+
+    it('should read a batch back after a reload and drop a row written back to its default', async () => {
+      const first = await loadStore();
+      first.getState().setSidebarRows([
+        { id: 'repo:mock-org/frontend', on: false },
+        { id: 'category:team-review-requested', on: true },
+      ]);
+
+      const second = await loadStore();
+      expect(second.getState().sidebarRows).toEqual({ 'repo:mock-org/frontend': false, 'category:team-review-requested': true });
+
+      second.getState().setSidebarRows([{ id: 'repo:mock-org/frontend', on: true }]);
+      expect(JSON.parse(localStorage.getItem(ROWS_KEY) ?? '{}')).toEqual({ 'category:team-review-requested': true });
+    });
+
+    it('should normalize imported rows by dropping entries equal to the default', async () => {
+      const store = await loadStore();
+
+      store.getState().replaceSidebarRows({ 'group:your-prs': true, 'owner:mock-org': false });
+
+      expect(store.getState().sidebarRows).toEqual({ 'owner:mock-org': false });
+    });
+
+    it.each(['{not json', '[true]', '"text"', 'null'])('should use defaults for stored %s', async (stored) => {
+      localStorage.setItem(ROWS_KEY, stored);
+      const store = await loadStore();
+
+      expect(store.getState().sidebarRows).toEqual({});
+    });
+
+    it('should keep the valid entries when some stored entries are not booleans', async () => {
+      localStorage.setItem(ROWS_KEY, JSON.stringify({ 'owner:mock-org': false, 'repo:a/b': 'no' }));
+      const store = await loadStore();
+
+      expect(store.getState().sidebarRows).toEqual({ 'owner:mock-org': false });
+    });
+  });
 });

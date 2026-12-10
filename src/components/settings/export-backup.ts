@@ -12,9 +12,9 @@ const EXPORT_ERROR_TEXT: Record<ExportError['kind'], string> = {
 
 /** Saves a backup with the current preferences. Resolves `null` when the user dismisses the file dialog. */
 export async function exportBackup(): Promise<BackupResult | null> {
-  const { colorMode, singleKeyShortcuts } = usePreferencesStore.getState();
+  const { colorMode, singleKeyShortcuts, sidebarRows } = usePreferencesStore.getState();
   try {
-    const outcome = await exportData({ colorMode, singleKeyShortcuts });
+    const outcome = await exportData({ colorMode, singleKeyShortcuts, sidebarRows });
     return outcome.kind === 'saved' ? { variant: 'success', text: 'Backup saved.' } : null;
   } catch (error) {
     return { variant: 'critical', text: EXPORT_ERROR_TEXT[isExportError(error) ? error.kind : 'other'] };

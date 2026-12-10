@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use ts_rs::TS;
@@ -5,7 +7,7 @@ use ts_rs::TS;
 use crate::dto::{AlertScope, AttentionCategory, CloseReason, SubjectState, SubjectType};
 
 pub const BACKUP_FORMAT: &str = "gitthreads-backup";
-pub const BACKUP_VERSION: u32 = 1;
+pub const BACKUP_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,12 +35,15 @@ pub enum ColorMode {
 }
 
 /// The current value of every device setting, defaults included.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct BackupPreferences {
     pub color_mode: ColorMode,
     pub single_key_shortcuts: bool,
+    /// Sidebar rows whose On/Off state differs from the default, keyed by rule id (`scope:key`).
+    /// Export always writes it. A backup without it leaves the current choices alone.
+    pub sidebar_rows: Option<BTreeMap<String, bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

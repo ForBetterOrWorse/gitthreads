@@ -10,7 +10,7 @@ import { setAnnouncer } from '../live-region/announce';
 import { DataSettings } from './data-settings';
 
 const SAVED: ExportResult = { kind: 'saved' };
-const preferences = { colorMode: 'dark', singleKeyShortcuts: true } as const;
+const preferences = { colorMode: 'dark', singleKeyShortcuts: true, sidebarRows: null } as const;
 const IMPORTED: ImportOutcome = { kind: 'imported', summary: { preferences } };
 
 function fail(error: unknown): () => never {
@@ -29,7 +29,7 @@ describe('DataSettings', () => {
   beforeEach(() => {
     messages.length = 0;
     setAnnouncer((message) => messages.push(message));
-    usePreferencesStore.setState({ colorMode: 'auto', singleKeyShortcuts: false });
+    usePreferencesStore.setState({ colorMode: 'auto', singleKeyShortcuts: false, sidebarRows: {} });
     useSessionStore.setState({ session: { status: 'signedIn', account: { id: 1, login: 'octocat', avatarUrl: '' }, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
   });
 
@@ -45,7 +45,7 @@ describe('DataSettings', () => {
 
     await click('Export data');
 
-    await waitFor(() => expect(exportData).toHaveBeenCalledWith({ preferences: { colorMode: 'dark_dimmed', singleKeyShortcuts: true } }));
+    await waitFor(() => expect(exportData).toHaveBeenCalledWith({ preferences: { colorMode: 'dark_dimmed', singleKeyShortcuts: true, sidebarRows: {} } }));
   });
 
   it.each<[string, Partial<CommandTableImpl>, string, string]>([
@@ -108,6 +108,20 @@ describe('DataSettings', () => {
 
     expect(await screen.findByText('Backup imported.')).toBeInTheDocument();
     expect(usePreferencesStore.getState()).toMatchObject({ colorMode: 'dark', singleKeyShortcuts: true });
+  });
+
+  it('should replace the sidebar choices from a backup that has them and keep them when it has none', async () => {
+    usePreferencesStore.setState({ sidebarRows: { 'owner:mock-org': false } });
+    installTauriMocks({ import_data: () => ({ kind: 'imported', summary: { preferences: { ...preferences, sidebarRows: { 'repo:mock-org/frontend': false } } } }) });
+    render(<DataSettings />);
+    await click('Import data');
+    await screen.findByText('Backup imported.');
+    expect(usePreferencesStore.getState().sidebarRows).toEqual({ 'repo:mock-org/frontend': false });
+
+    installTauriMocks({ import_data: () => IMPORTED });
+    await click('Import data');
+    await waitFor(() => expect(usePreferencesStore.getState().colorMode).toBe('dark'));
+    expect(usePreferencesStore.getState().sidebarRows).toEqual({ 'repo:mock-org/frontend': false });
   });
 
   it('should open the erase dialog from the danger zone, erase nothing on Cancel, and return focus to the button', async () => {
