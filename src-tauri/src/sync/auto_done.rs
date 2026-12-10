@@ -41,9 +41,24 @@ pub fn matching_rule(
     }
 }
 
-/// Whether a thread should be marked Done now. `enabled` maps each On switch to
-/// the time it was turned on.
-pub fn should_mark_done(facts: &AutoDoneFacts, enabled: &HashMap<AutoDoneRule, String>) -> bool {
+/// What prompted an auto-done decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger {
+    /// A sync or periodic check. New activity means the thread's `updated_at` moved past the
+    /// switch's turn-on time.
+    Sync,
+    /// The user's own action in the app, such as deleting the head branch. GitHub does not
+    /// update the thread for it, so the action itself counts as new activity.
+    UserAction,
+}
+
+/// Whether a thread should be marked Done now. `enabled` maps each On switch to the time it
+/// was turned on.
+pub fn should_mark_done(
+    facts: &AutoDoneFacts,
+    enabled: &HashMap<AutoDoneRule, String>,
+    trigger: Trigger,
+) -> bool {
     let Some(rule) = matching_rule(facts.subject_type, facts.subject_state, facts.is_author) else {
         return false;
     };
@@ -61,9 +76,9 @@ pub fn should_mark_done(facts: &AutoDoneFacts, enabled: &HashMap<AutoDoneRule, S
     }
     // Switches act only on activity after they were turned on, so turning one on
     // does not sweep up old threads. An unreadable time never matches.
-    is_strictly_newer(&facts.updated_at, enabled_at)
-        && !facts.has_uncleared_mention
-        && !facts.already_done_or_queued
+    let has_new_activity =
+        trigger == Trigger::UserAction || is_strictly_newer(&facts.updated_at, enabled_at);
+    has_new_activity && !facts.has_uncleared_mention && !facts.already_done_or_queued
 }
 
 /// Queues the thread as Done when `should_mark_done` says so, reading its facts from the database.
@@ -72,6 +87,7 @@ pub fn apply(
     conn: &Connection,
     thread_id: &str,
     enabled: &HashMap<AutoDoneRule, String>,
+    trigger: Trigger,
     now: DateTime<Utc>,
 ) -> rusqlite::Result<bool> {
     let facts = conn
@@ -114,7 +130,7 @@ pub fn apply(
     let Some(facts) = facts else {
         return Ok(false);
     };
-    if !should_mark_done(&facts, enabled) {
+    if !should_mark_done(&facts, enabled, trigger) {
         return Ok(false);
     }
     action_queue::set_wanted(conn, thread_id, Wanted::Done, now)?;
@@ -265,7 +281,20 @@ mod tests {
         cases.push(("already done or queued", queued, YourPrClosed, false));
 
         for (name, facts, rule, expected) in cases {
-            assert_eq!(should_mark_done(&facts, &on(rule)), expected, "{name}");
+            let decided = should_mark_done(&facts, &on(rule), Trigger::Sync);
+            assert_eq!(decided, expected, "{name}");
         }
+    }
+
+    #[test]
+    fn should_count_a_user_action_as_new_activity() {
+        let mut older = facts(SubjectType::PullRequest, SubjectState::Merged, true);
+        older.updated_at = BEFORE.to_string();
+        let enabled = on(YourPrMerged);
+        assert!(should_mark_done(&older, &enabled, Trigger::UserAction));
+        assert!(!should_mark_done(&older, &enabled, Trigger::Sync));
+
+        older.has_uncleared_mention = true;
+        assert!(!should_mark_done(&older, &enabled, Trigger::UserAction));
     }
 }

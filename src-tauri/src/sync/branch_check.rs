@@ -146,7 +146,13 @@ fn store_gone(
                 "UPDATE thread SET head_branch_exists = 0 WHERE id = ?1",
                 params![candidate.thread_id],
             )?;
-            queued |= auto_done::apply(&tx, &candidate.thread_id, &enabled, Utc::now())?;
+            queued |= auto_done::apply(
+                &tx,
+                &candidate.thread_id,
+                &enabled,
+                auto_done::Trigger::Sync,
+                Utc::now(),
+            )?;
         }
         tx.commit()?;
         Ok(queued)

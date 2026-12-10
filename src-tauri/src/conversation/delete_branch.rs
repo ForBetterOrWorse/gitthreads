@@ -177,7 +177,14 @@ fn queue_after_delete(conn: &mut Connection, thread_id: &str) -> rusqlite::Resul
         .into_iter()
         .map(|row| (row.rule, row.enabled_at))
         .collect();
-    let queued = !enabled.is_empty() && auto_done::apply(&tx, thread_id, &enabled, Utc::now())?;
+    let queued = !enabled.is_empty()
+        && auto_done::apply(
+            &tx,
+            thread_id,
+            &enabled,
+            auto_done::Trigger::UserAction,
+            Utc::now(),
+        )?;
     tx.commit()?;
     Ok(queued)
 }
@@ -567,6 +574,52 @@ mod tests {
             assert_eq!(queued, expect_queued, "switch on: {switch_on}");
             assert_eq!(in_queue, i64::from(expect_queued), "switch on: {switch_on}");
         }
+    }
+
+    #[tokio::test]
+    async fn should_queue_a_merged_pull_request_last_updated_before_the_switch_was_turned_on() {
+        let server = MockServer::start().await;
+        mount_fetch(&server, pull_request(json!({}))).await;
+        mount_delete(
+            &server,
+            json!({"data": {"deleteRef": {"clientMutationId": null}}}),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("PullRequest", Some(7));
+        {
+            let guard = lock_db(&db);
+            let conn = guard.as_ref().unwrap();
+            conn.execute(
+                "UPDATE thread SET is_author = 1, subject_state = 'merged',
+                    head_branch_exists = 1, updated_at = '2026-11-01T00:00:00Z'
+                 WHERE id = 't1'",
+                [],
+            )
+            .unwrap();
+            auto_done_rules::set(
+                conn,
+                AutoDoneRule::YourPrMerged,
+                true,
+                chrono::DateTime::parse_from_rfc3339("2026-11-10T00:00:00Z")
+                    .unwrap()
+                    .with_timezone(&Utc),
+            )
+            .unwrap();
+        }
+
+        let queued = run(&server, &db).await.unwrap();
+
+        let guard = lock_db(&db);
+        let conn = guard.as_ref().unwrap();
+        let in_queue: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM action_queue WHERE thread_id = 't1' AND want_done = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(queued);
+        assert_eq!(in_queue, 1);
     }
 
     #[tokio::test]

@@ -557,7 +557,13 @@ impl Drain<'_> {
                                 // Runs after the events are stored, so a mention found by this
                                 // check keeps the thread in the inbox.
                                 let queued = !enabled.is_empty()
-                                    && auto_done::apply(&tx, &thread.id, &enabled, Utc::now())?;
+                                    && auto_done::apply(
+                                        &tx,
+                                        &thread.id,
+                                        &enabled,
+                                        auto_done::Trigger::Sync,
+                                        Utc::now(),
+                                    )?;
                                 changed || queued
                             }
                         }
