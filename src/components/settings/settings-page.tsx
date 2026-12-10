@@ -9,7 +9,7 @@ import { AlertSettings } from './alert-settings';
 import { DataSettings } from './data-settings';
 import { GeneralSettings } from './general-settings';
 import { ReplaceTokenForm } from './replace-token-form';
-import { SidebarSettings } from './sidebar-settings';
+import { SidebarIntro, SidebarSettings } from './sidebar-settings';
 import { UpdateBanner } from './update-banner';
 import styles from './settings-page.module.css';
 
@@ -131,9 +131,12 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
                 {id === 'about' ? (
                   <AboutHeading />
                 ) : (
-                  <Heading as="h2" variant="medium">
-                    {rulePage ? `${rulePage.kind === 'alerts' ? 'Desktop alerts' : 'Sidebar'}: ${label}` : label}
-                  </Heading>
+                  <Stack gap="condensed">
+                    <Heading as="h2" variant="medium">
+                      {rulePage ? `${rulePage.kind === 'alerts' ? 'Desktop alerts' : 'Sidebar'}: ${label}` : label}
+                    </Heading>
+                    {rulePage?.kind === 'sidebar' ? <SidebarIntro /> : null}
+                  </Stack>
                 )}
                 {rulePage?.kind === 'alerts' ? (
                   <AlertSettings page={rulePage.page} />
