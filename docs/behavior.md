@@ -39,7 +39,7 @@ Each Need attention category, where GitThreads gets it, and the rule that gives 
 | Security alerts              | `security_alert`      | The notification's `reason`.                                              | GitHub's reason is `security_alert`.                                                                                          |
 | none                         | Every other reason    | none                                                                      | No category. The thread appears only in its home list.                                                                        |
 
-A category whose source is the thread's events ignores GitHub's `reason`, so a thread whose reason is `assign` can still have a Mentioned you item. Requested your team's review is a category apart from Requested your review because GitHub usually adds them from code owner rules. In a large org they arrive on most pull requests and rarely ask anything of the user, so mixing them into Requested your review would bury the requests that name the user.
+A category whose source is the thread's events ignores GitHub's `reason`, so a thread whose reason is `assign` can still have a Mentioned you item. Requested your team's review is a category apart from Requested your review because GitHub usually adds them from code owner rules. In a large org they arrive on most pull requests and rarely ask anything of the user, so mixing them into Requested your review would bury the requests that name the user. For the same reason its sidebar row starts Off (see "Sidebar settings"). Users who review for their team turn it on.
 
 ## Lists and counts
 
@@ -67,6 +67,14 @@ Filters narrow the open list, so the user can work through one kind of thread at
 - **Counts ignore filters.** A badge counts the list, not the current view of it.
 
 Known gap: GitHub's menu can also pick bots. GitThreads doesn't store who opened a pull request or issue, so it can't filter by it.
+
+### Sidebar settings
+
+Settings, Sidebar, lets the user choose which rows the sidebar shows. Its pages and rows copy the Desktop alerts pages, with the same switching between parents and children: a row shows only while it and every row above it are On, and turning off a group's last child turns the group off. Every row starts On except Requested your team's review. Inbox has no switch and always shows.
+
+- **The switches change only the sidebar.** Inbox, Need attention, the counts, the dock badge, and desktop alerts treat a row that is Off as if it were On. Leaving threads out of the app is a different feature, and it would belong in the Rust core, because the counts and alerts come from there.
+- **Turning off the open view's row opens Inbox,** so the open list always has a row in the sidebar.
+- **The switches are a per-account preference of the webview, not a database table.** Only the sidebar reads them. The webview keeps one data store per account (`docs/adr/2026-12-02-webview-data-folders.md`), so each account keeps its own choices, and backups carry them with the theme and the keyboard shortcuts setting.
 
 ## Need attention
 
