@@ -8,6 +8,12 @@
   max-inline-size: 40rem;
 }
 
+/* GitHub's settings titles sit on a divider. */
+.title {
+  padding-block-end: var(--base-size-8);
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
 /* The empty slot has no box, so no gap shows above the title while there is no banner. */
 .banner:not(:empty) {
   margin-block-end: var(--stack-gap-spacious);

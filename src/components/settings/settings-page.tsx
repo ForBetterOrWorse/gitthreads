@@ -1,18 +1,19 @@
-import { ArrowLeftIcon, BellIcon, DatabaseIcon, GearIcon, InfoIcon, KeyIcon } from '@primer/octicons-react';
+import { ArrowLeftIcon, BellIcon, DatabaseIcon, GearIcon, InfoIcon, KeyIcon, SidebarExpandIcon } from '@primer/octicons-react';
 import { Heading, IconButton, NavList, PageLayout, Stack } from '@primer/react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore, type AlertPage, type SettingsSection } from '../../store/view-store';
 import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
 import { AboutHeading, AboutSettings } from './about-settings';
-import { AlertSettings } from './alert-settings';
+import { AlertIntro, AlertSettings } from './alert-settings';
 import { DataSettings } from './data-settings';
 import { GeneralSettings } from './general-settings';
 import { ReplaceTokenForm } from './replace-token-form';
+import { SidebarIntro, SidebarSettings } from './sidebar-settings';
 import { UpdateBanner } from './update-banner';
 import styles from './settings-page.module.css';
 
-type Section = { id: SettingsSection; label: string; alertPage?: AlertPage };
+type Section = { id: SettingsSection; label: string; rulePage?: { kind: 'alerts' | 'sidebar'; page: AlertPage } };
 
 const GENERAL: Section = { id: 'general', label: 'General' };
 const DATA: Section = { id: 'data', label: 'Data' };
@@ -21,10 +22,17 @@ const ABOUT: Section = { id: 'about', label: 'About' };
 
 /** One page per part of the inbox sidebar, so each page stays short. */
 const ALERT_SECTIONS: Section[] = [
-  { id: 'alerts-priority', label: 'Priority', alertPage: 'priority' },
-  { id: 'alerts-viewer', label: 'Your repositories', alertPage: 'viewer' },
-  { id: 'alerts-organizations', label: 'Organizations', alertPage: 'organizations' },
-  { id: 'alerts-people', label: 'People', alertPage: 'people' },
+  { id: 'alerts-priority', label: 'Priority', rulePage: { kind: 'alerts', page: 'priority' } },
+  { id: 'alerts-viewer', label: 'Your repositories', rulePage: { kind: 'alerts', page: 'viewer' } },
+  { id: 'alerts-organizations', label: 'Organizations', rulePage: { kind: 'alerts', page: 'organizations' } },
+  { id: 'alerts-people', label: 'People', rulePage: { kind: 'alerts', page: 'people' } },
+];
+
+const SIDEBAR_SECTIONS: Section[] = [
+  { id: 'sidebar-priority', label: 'Priority', rulePage: { kind: 'sidebar', page: 'priority' } },
+  { id: 'sidebar-viewer', label: 'Your repositories', rulePage: { kind: 'sidebar', page: 'viewer' } },
+  { id: 'sidebar-organizations', label: 'Organizations', rulePage: { kind: 'sidebar', page: 'organizations' } },
+  { id: 'sidebar-people', label: 'People', rulePage: { kind: 'sidebar', page: 'people' } },
 ];
 
 function SectionItem({ id, label, current, children }: { id: SettingsSection; label: string; current: SettingsSection; children?: ReactNode }) {
@@ -40,7 +48,7 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
   const section = useViewStore((state) => state.settingsSection);
   const authMethod = useSessionStore((state) => state.session?.authMethod);
   const showToken = authMethod !== 'oauth' || showTokenForOAuth;
-  const sections = [GENERAL, ...ALERT_SECTIONS, DATA, ...(showToken ? [REPLACE_TOKEN] : []), ABOUT];
+  const sections = [GENERAL, ...SIDEBAR_SECTIONS, ...ALERT_SECTIONS, DATA, ...(showToken ? [REPLACE_TOKEN] : []), ABOUT];
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   // The inbox that held focus is hidden behind the page, so focus starts at the page heading.
@@ -72,6 +80,17 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
               <GearIcon />
             </NavList.LeadingVisual>
           </SectionItem>
+          <NavList.Item>
+            <NavList.LeadingVisual>
+              <SidebarExpandIcon />
+            </NavList.LeadingVisual>
+            Sidebar
+            <NavList.SubNav>
+              {SIDEBAR_SECTIONS.map(({ id, label }) => (
+                <SectionItem key={id} id={id} label={label} current={section} />
+              ))}
+            </NavList.SubNav>
+          </NavList.Item>
           {/* Primer opens the sub-list on its own while one of its pages is current. */}
           <NavList.Item>
             <NavList.LeadingVisual>
@@ -106,17 +125,34 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
       </PageLayout.Pane>
       <PageLayout.Content as="main">
         <FadeStack>
-          {sections.map(({ id, label, alertPage }) => (
+          {sections.map(({ id, label, rulePage }) => (
             <FadePanel key={id} active={section === id} unmountWhenHidden>
               <Stack gap="spacious" className={styles.section}>
-                {id === 'about' ? (
-                  <AboutHeading />
+                <Stack gap="normal">
+                  <div className={styles.title}>
+                    {id === 'about' ? (
+                      <AboutHeading />
+                    ) : (
+                      <Heading as="h2" variant="medium">
+                        {rulePage ? `${rulePage.kind === 'alerts' ? 'Desktop alerts' : 'Sidebar'}: ${label}` : label}
+                      </Heading>
+                    )}
+                  </div>
+                  {rulePage?.kind === 'sidebar' ? <SidebarIntro /> : rulePage?.kind === 'alerts' ? <AlertIntro /> : null}
+                </Stack>
+                {rulePage?.kind === 'alerts' ? (
+                  <AlertSettings page={rulePage.page} />
+                ) : rulePage?.kind === 'sidebar' ? (
+                  <SidebarSettings page={rulePage.page} />
+                ) : id === 'replace-token' ? (
+                  <ReplaceTokenForm />
+                ) : id === 'data' ? (
+                  <DataSettings />
+                ) : id === 'about' ? (
+                  <AboutSettings />
                 ) : (
-                  <Heading as="h2" variant="medium">
-                    {alertPage ? `Desktop alerts: ${label}` : label}
-                  </Heading>
+                  <GeneralSettings />
                 )}
-                {alertPage ? <AlertSettings page={alertPage} /> : id === 'replace-token' ? <ReplaceTokenForm /> : id === 'data' ? <DataSettings /> : id === 'about' ? <AboutSettings /> : <GeneralSettings />}
               </Stack>
             </FadePanel>
           ))}

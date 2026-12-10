@@ -1,0 +1,67 @@
+.list,
+.blocks,
+.children {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The rules sit in one bordered box. Dividers stop short of the box edge, as on GitHub's settings pages. */
+.list {
+  padding-inline: var(--base-size-8);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+}
+
+.group + .group,
+.blocks > .group {
+  border-block-start: 1px solid var(--borderColor-muted);
+}
+
+.group {
+  padding: var(--stack-padding-normal) var(--base-size-8);
+}
+
+/* An owner block's padding gives the gap above it, so the group row adds none of its own. */
+.blocks {
+  margin-inline: calc(-1 * var(--base-size-8));
+  padding-block-start: var(--stack-padding-normal);
+}
+
+.blocks > .group:last-child {
+  padding-block-end: 0;
+}
+
+.caption {
+  color: var(--fgColor-muted);
+}
+
+/*
+ * Nested rows are indented under the parent's label, and their dividers start at that label, so
+ * they are shorter than the group dividers. As with groups, the last row leaves the bottom
+ * spacing to its group.
+ */
+.children {
+  margin-block-start: var(--stack-gap-normal);
+}
+
+.children > li {
+  margin-inline-start: var(--base-size-24);
+  padding-block: var(--base-size-12);
+  border-block-start: 1px solid var(--borderColor-muted);
+}
+
+.children > li:last-child {
+  padding-block-end: 0;
+}
+
+/* A parent's rows show only while it is on. */
+.reveal[data-open='false'] {
+  display: none;
+}
+
+/* Octicons and avatars take the muted color the sidebar gives its row icons. */
+.icon {
+  display: inline-flex;
+  color: var(--fgColor-muted);
+}

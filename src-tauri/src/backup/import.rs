@@ -2,7 +2,8 @@ use rusqlite::{ErrorCode, OptionalExtension, Transaction, params};
 use serde_json::{Value, error::Category};
 
 use super::format::{
-    BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupError, BackupThread, ImportSummary,
+    BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupError, BackupPreferences,
+    BackupThread, ImportSummary,
 };
 use crate::db::threads::is_newer;
 use crate::db::{account, alert_rules};
@@ -40,10 +41,23 @@ pub fn validate(bytes: &[u8], rules: &UrlRules) -> Result<Backup, BackupError> {
         None => return Err(BackupError::Damaged),
     }
     let backup: Backup = serde_json::from_value(value).map_err(|_| BackupError::Damaged)?;
+    check_sidebar_rows(&backup.preferences)?;
     for account in &backup.accounts {
         check_account(account, rules)?;
     }
     Ok(backup)
+}
+
+fn check_sidebar_rows(preferences: &BackupPreferences) -> Result<(), BackupError> {
+    let valid = |id: &String| {
+        id.split_once(':').is_some_and(|(scope, key)| {
+            matches!(scope, "group" | "category" | "owner" | "repo") && !key.is_empty()
+        })
+    };
+    match &preferences.sidebar_rows {
+        Some(rows) if !rows.keys().all(valid) => Err(BackupError::Damaged),
+        _ => Ok(()),
+    }
 }
 
 fn check_account(account: &BackupAccount, rules: &UrlRules) -> Result<(), BackupError> {
@@ -109,7 +123,7 @@ pub fn merge(tx: &Transaction, backup: &Backup) -> Result<ImportSummary, BackupE
         merge_account(tx, account).map_err(map_db)?;
     }
     Ok(ImportSummary {
-        preferences: backup.preferences,
+        preferences: backup.preferences.clone(),
     })
 }
 
@@ -217,22 +231,27 @@ fn merge_thread(tx: &Transaction, t: &BackupThread) -> rusqlite::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use rusqlite::Connection;
     use serde_json::json;
 
     use super::*;
     use crate::backup::export::build;
-    use crate::backup::format::{BackupPreferences, ColorMode};
+    use crate::backup::format::ColorMode;
     use crate::db::test_support::temp_db;
     use crate::dto::Account;
 
     const RULES: UrlRules = UrlRules {
         allow_data_svg_avatars: false,
     };
-    const PREFS: BackupPreferences = BackupPreferences {
-        color_mode: ColorMode::DarkDimmed,
-        single_key_shortcuts: false,
-    };
+    fn prefs() -> BackupPreferences {
+        BackupPreferences {
+            color_mode: ColorMode::DarkDimmed,
+            single_key_shortcuts: false,
+            sidebar_rows: None,
+        }
+    }
 
     fn add_account(conn: &Connection, id: i64, login: &str) {
         account::upsert(
@@ -308,14 +327,18 @@ mod tests {
     #[test]
     fn should_round_trip_into_an_empty_database() {
         for prefs in [
-            PREFS,
+            prefs(),
             BackupPreferences {
                 color_mode: ColorMode::Auto,
                 single_key_shortcuts: true,
+                sidebar_rows: Some(BTreeMap::from([
+                    ("category:team-review-requested".to_owned(), true),
+                    ("repo:octo/repo".to_owned(), false),
+                ])),
             },
         ] {
             let (_a, source) = populated();
-            let bytes = export_bytes(&source, prefs);
+            let bytes = export_bytes(&source, prefs.clone());
             let (_b, mut target) = temp_db();
             add_account(&target, 1, "octo");
 
@@ -323,7 +346,7 @@ mod tests {
             let summary = merge_into(&mut target, &backup).unwrap();
 
             assert_eq!(summary.preferences, prefs);
-            let exported = build(&target, prefs).unwrap();
+            let exported = build(&target, prefs.clone()).unwrap();
             let original = build(&source, prefs).unwrap();
             assert_eq!(exported.accounts, original.accounts);
             let t1 = &exported.accounts[0].threads[0];
@@ -338,7 +361,7 @@ mod tests {
     #[test]
     fn should_insert_threads_without_the_rebuilt_columns() {
         let (_a, source) = populated();
-        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
 
@@ -357,21 +380,21 @@ mod tests {
     #[test]
     fn should_change_nothing_when_merged_a_second_time() {
         let (_a, source) = populated();
-        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
 
         merge_into(&mut target, &backup).unwrap();
-        let first = build(&target, PREFS).unwrap().accounts;
+        let first = build(&target, prefs()).unwrap().accounts;
         merge_into(&mut target, &backup).unwrap();
 
-        assert_eq!(build(&target, PREFS).unwrap().accounts, first);
+        assert_eq!(build(&target, prefs()).unwrap().accounts, first);
     }
 
     #[test]
     fn should_keep_local_read_state_when_the_local_thread_is_newer() {
         let (_a, source) = populated();
-        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
         add_thread(&target, "t1", "2026-02-01T00:00:00Z");
@@ -391,7 +414,7 @@ mod tests {
     #[test]
     fn should_take_the_backup_read_state_when_the_backup_thread_is_newer() {
         let (_a, source) = populated();
-        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
         add_thread(&target, "t1", "2025-12-01T00:00:00Z");
@@ -411,7 +434,7 @@ mod tests {
     #[test]
     fn should_keep_a_mark_as_unread_made_after_the_export_when_updated_at_is_equal() {
         let (_a, mut source) = populated();
-        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         // t2 was exported read. Mark as unread leaves updated_at alone.
         source
             .execute("UPDATE thread SET local_unread = 1 WHERE id = 't2'", [])
@@ -430,7 +453,7 @@ mod tests {
     #[test]
     fn should_or_bookmarks_and_event_flags_and_keep_the_earlier_bookmark_time() {
         let (_a, source) = populated();
-        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
         add_thread(&target, "t1", "2026-01-02T00:00:00Z");
@@ -473,7 +496,7 @@ mod tests {
     #[test]
     fn should_replace_alert_rules_by_key_and_keep_local_only_keys() {
         let (_a, source) = populated();
-        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
         alert_rules::set(&target, crate::dto::AlertScope::Group, "your-prs", false).unwrap();
@@ -481,7 +504,7 @@ mod tests {
 
         merge_into(&mut target, &backup).unwrap();
 
-        let rules = build(&target, PREFS)
+        let rules = build(&target, prefs())
             .unwrap()
             .accounts
             .remove(0)
@@ -495,11 +518,11 @@ mod tests {
     #[test]
     fn should_refuse_another_accounts_backup_and_write_nothing() {
         let (_a, source) = populated();
-        let backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 2, "other");
         add_thread(&target, "o1", "2026-01-02T00:00:00Z");
-        let before = build(&target, PREFS).unwrap().accounts;
+        let before = build(&target, prefs()).unwrap().accounts;
         let changes_before = target.total_changes();
 
         let result = merge_into(&mut target, &backup);
@@ -511,7 +534,7 @@ mod tests {
             })
         );
         assert_eq!(target.total_changes(), changes_before);
-        assert_eq!(build(&target, PREFS).unwrap().accounts, before);
+        assert_eq!(build(&target, prefs()).unwrap().accounts, before);
         assert_eq!(count(&target, "account"), 1);
         assert_eq!(count(&target, "thread"), 1);
         assert_eq!(count(&target, "attention_event"), 0);
@@ -521,7 +544,7 @@ mod tests {
     #[test]
     fn should_refuse_a_backup_that_holds_the_signed_in_account_and_another() {
         let (_a, source) = populated();
-        let mut backup = validate(&export_bytes(&source, PREFS), &RULES).unwrap();
+        let mut backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let mut other = backup.accounts[0].clone();
         other.id = 2;
         other.login = "other".to_owned();
@@ -549,7 +572,7 @@ mod tests {
         let token = "ghp_fixture_secret_token";
         account::set_token_expires_at(&conn, Some("2027-01-01T00:00:00Z")).unwrap();
 
-        let text = String::from_utf8(export_bytes(&conn, PREFS)).unwrap();
+        let text = String::from_utf8(export_bytes(&conn, prefs())).unwrap();
 
         assert!(!text.contains(token));
         assert!(!text.contains("\"token"));
@@ -576,7 +599,7 @@ mod tests {
     }
 
     fn value_of(conn: &Connection) -> Value {
-        serde_json::from_slice(&export_bytes(conn, PREFS)).unwrap()
+        serde_json::from_slice(&export_bytes(conn, prefs())).unwrap()
     }
 
     fn validate_value(value: &Value) -> Result<Backup, BackupError> {
@@ -595,7 +618,7 @@ mod tests {
     #[test]
     fn should_report_damaged_for_a_truncated_backup() {
         let (_a, conn) = populated();
-        let bytes = export_bytes(&conn, PREFS);
+        let bytes = export_bytes(&conn, prefs());
         assert_eq!(
             validate(&bytes[..bytes.len() / 2], &RULES),
             Err(BackupError::Damaged)
@@ -622,6 +645,31 @@ mod tests {
             let mut value = value_of(&conn);
             edit(&mut value);
             assert_eq!(validate_value(&value), Err(BackupError::Damaged));
+        }
+    }
+
+    #[test]
+    fn should_import_a_backup_without_sidebar_rows_as_none() {
+        let (_a, conn) = populated();
+        let mut value = value_of(&conn);
+        value["version"] = json!(1);
+        value["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sidebarRows");
+
+        let backup = validate_value(&value).unwrap();
+
+        assert_eq!(backup.preferences.sidebar_rows, None);
+    }
+
+    #[test]
+    fn should_report_damaged_for_an_invalid_sidebar_row_id() {
+        let (_a, conn) = populated();
+        for id in ["bogus:x", "repo:", "no-colon", ":x"] {
+            let mut value = value_of(&conn);
+            value["preferences"]["sidebarRows"] = json!({ id: true });
+            assert_eq!(validate_value(&value), Err(BackupError::Damaged), "{id}");
         }
     }
 

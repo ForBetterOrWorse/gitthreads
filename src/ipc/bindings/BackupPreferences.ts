@@ -4,4 +4,9 @@ import type { ColorMode } from "./ColorMode";
 /**
  * The current value of every device setting, defaults included.
  */
-export type BackupPreferences = { colorMode: ColorMode, singleKeyShortcuts: boolean, };
+export type BackupPreferences = { colorMode: ColorMode, singleKeyShortcuts: boolean, 
+/**
+ * Sidebar rows whose On/Off state differs from the default, keyed by rule id (`scope:key`).
+ * Export always writes it. A backup without it leaves the current choices alone.
+ */
+sidebarRows: { [key in string]: boolean } | null, };
