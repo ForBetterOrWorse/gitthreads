@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::head_branch::HeadBranchFields;
 use super::limits::{Api, RequestError, classify, explicit_resume_at, fallback_resume_at};
 use super::{GitHubClient, body_message, read_response};
 use crate::classify::attention::is_after;
@@ -284,12 +285,21 @@ fn alias_state(kind: ActivityKind, value: Value) -> Result<StateFacts, RequestEr
             close_reason: None,
             is_draft: false,
             head_branch_exists: None,
+            head_branch_deletable: None,
         }),
     }
 }
 
-/// Whether the head branch exists, from one alias's value of a `BranchBatch` answer.
-fn alias_branch(kind: ActivityKind, value: Value) -> Result<bool, RequestError> {
+/// What a `BranchBatch` answer says about one pull request's head branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BranchFacts {
+    pub exists: bool,
+    /// Whether the app may offer to delete the branch. False when it is gone.
+    pub deletable: bool,
+}
+
+/// The head branch of one alias's value of a `BranchBatch` answer.
+fn alias_branch(kind: ActivityKind, value: Value) -> Result<BranchFacts, RequestError> {
     assert_eq!(
         kind,
         ActivityKind::IssueOrPullRequest,
@@ -298,7 +308,10 @@ fn alias_branch(kind: ActivityKind, value: Value) -> Result<bool, RequestError> 
     read_alias(value, |repository: BranchRepository| {
         repository.issue_or_pull_request
     })
-    .map(|node| node.head_ref.is_some())
+    .map(|node| BranchFacts {
+        exists: node.head.head_ref.is_some(),
+        deletable: node.head.facts().deletable(),
+    })
 }
 
 /// Splits a batch response into one result per item, converting each alias's value with `convert`.
@@ -488,7 +501,7 @@ impl GitHubClient {
         &self,
         token: &SecretString,
         items: &[ActivityItem<'_>],
-    ) -> Result<Vec<Result<bool, RequestError>>, RequestError> {
+    ) -> Result<Vec<Result<BranchFacts, RequestError>>, RequestError> {
         let (query, variables) = branch_batch_query(items);
         let response = self
             .send_graphql("BranchBatch", &query, variables, token)
@@ -507,11 +520,9 @@ pub struct StateFacts {
     pub is_draft: bool,
     /// Whether a merged pull request's head branch still exists. `None` for everything else.
     pub head_branch_exists: Option<bool>,
+    /// Whether a merged pull request's head branch may be deleted. `None` for everything else.
+    pub head_branch_deletable: Option<bool>,
 }
-
-/// A pull request's head branch. GitHub sends null once the branch is deleted.
-#[derive(Debug, Deserialize)]
-struct HeadRef {}
 
 #[derive(Debug, Deserialize)]
 struct BranchRepository {
@@ -521,9 +532,9 @@ struct BranchRepository {
 
 #[derive(Debug, Deserialize)]
 struct BranchNode {
-    /// Only a pull request has it.
-    #[serde(rename = "headRef", default)]
-    head_ref: Option<HeadRef>,
+    /// Only a pull request has any of it.
+    #[serde(flatten)]
+    head: HeadBranchFields,
 }
 
 #[derive(Debug, Deserialize)]
@@ -542,9 +553,9 @@ struct IssueState {
     is_draft: bool,
     #[serde(rename = "stateReason")]
     state_reason: Option<String>,
-    /// Only a pull request has it.
-    #[serde(rename = "headRef", default)]
-    head_ref: Option<HeadRef>,
+    /// Only a pull request has any of it.
+    #[serde(flatten)]
+    head: HeadBranchFields,
 }
 
 impl IssueState {
@@ -556,7 +567,8 @@ impl IssueState {
             state,
             close_reason,
             is_draft,
-            head_branch_exists: head_branch_exists(state, self.head_ref.is_some()),
+            head_branch_exists: head_branch_exists(state, self.head.head_ref.is_some()),
+            head_branch_deletable: head_branch_deletable(state, &self.head),
         }
     }
 }
@@ -729,9 +741,9 @@ struct IssueOrPullRequest {
     is_draft: bool,
     #[serde(rename = "stateReason")]
     state_reason: Option<String>,
-    /// Only a pull request has it.
-    #[serde(rename = "headRef", default)]
-    head_ref: Option<HeadRef>,
+    /// Only a pull request has any of it.
+    #[serde(flatten)]
+    head: HeadBranchFields,
     body: String,
     #[serde(rename = "createdAt")]
     created_at: String,
@@ -806,6 +818,7 @@ fn facts(
         is_draft,
         close_reason,
         head_branch_exists: None,
+        head_branch_deletable: None,
         latest_comment_body: newest_comment_body(&events),
         events,
         window_start,
@@ -836,6 +849,11 @@ fn head_branch_exists(state: Option<SubjectState>, has_head_ref: bool) -> Option
     (state == Some(SubjectState::Merged)).then_some(has_head_ref)
 }
 
+/// Whether the head branch may be deleted, known only for a merged pull request.
+fn head_branch_deletable(state: Option<SubjectState>, head: &HeadBranchFields) -> Option<bool> {
+    (state == Some(SubjectState::Merged)).then(|| head.facts().deletable())
+}
+
 impl IssueOrPullRequest {
     fn into_facts(self) -> ActivityFacts {
         let subject = self;
@@ -844,7 +862,8 @@ impl IssueOrPullRequest {
             subject.state_reason.as_deref(),
             subject.is_draft,
         );
-        let head_branch_exists = head_branch_exists(state, subject.head_ref.is_some());
+        let head_branch_exists = head_branch_exists(state, subject.head.head_ref.is_some());
+        let head_branch_deletable = head_branch_deletable(state, &subject.head);
         let (timeline, window_start) =
             items_with_window_start(subject.timeline_items, |node| &node.created_at);
         let later = timeline
@@ -859,6 +878,7 @@ impl IssueOrPullRequest {
         };
         ActivityFacts {
             head_branch_exists,
+            head_branch_deletable,
             ..facts(
                 subject.viewer_did_author,
                 state,
@@ -1000,7 +1020,9 @@ pub async fn find_discussion_number(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::github::test_support::mock_client;
+    use crate::github::test_support::{
+        head_ref_json, mock_client, protected_head_ref_json, set_head_branch,
+    };
     use wiremock::matchers::{body_partial_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1184,7 +1206,7 @@ mod tests {
         assert!(issue.starts_with("fragmentIssueActivityFieldsonIssueOrPullRequest{__typename"));
         for needle in [
             "...onIssue{viewerDidAuthorstatestateReasonbodycreatedAttimelineItems(last:25,itemTypes:[ISSUE_COMMENT,ASSIGNED_EVENT]){pageInfo{hasPreviousPage}",
-            "...onPullRequest{viewerDidAuthorstateisDraftheadRef{id}bodycreatedAttimelineItems(last:25,itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,REVIEW_REQUESTED_EVENT,ASSIGNED_EVENT]){pageInfo{hasPreviousPage}",
+            "...onPullRequest{viewerDidAuthorstateisDraftheadRefOidheadRef{idnametarget{oid}refUpdateRule{allowsDeletions}rules(first:100){nodes{type}}}headRepository{defaultBranchRef{name}}bodycreatedAttimelineItems(last:25,itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,REVIEW_REQUESTED_EVENT,ASSIGNED_EVENT]){pageInfo{hasPreviousPage}",
             "...onIssueComment{idbodycreatedAturl}",
             "...onPullRequestReview{idbodycreatedAturlcomments(last:10){nodes{idbodycreatedAturl}}}",
             "...onReviewRequestedEvent{idcreatedAtrequestedReviewer{__typename...onUser{login}...onTeam{combinedSlug}}}",
@@ -1614,7 +1636,7 @@ mod tests {
         ));
         assert_eq!(
             compact(ISSUE_BRANCH_FIELDS),
-            "fragmentIssueBranchFieldsonIssueOrPullRequest{__typename...onPullRequest{headRef{id}}}"
+            "fragmentIssueBranchFieldsonIssueOrPullRequest{__typename...onPullRequest{headRefOidheadRef{idnametarget{oid}refUpdateRule{allowsDeletions}rules(first:100){nodes{type}}}headRepository{defaultBranchRef{name}}}}"
         );
         assert_eq!(variables, json!({"o0": "o", "n0": "r", "k0": 7}));
     }
@@ -1623,7 +1645,7 @@ mod tests {
     fn should_keep_the_state_fragment_selections() {
         assert_eq!(
             compact(ISSUE_STATE_FIELDS),
-            "fragmentIssueStateFieldsonIssueOrPullRequest{__typename...onIssue{viewerDidAuthorstatestateReason}...onPullRequest{viewerDidAuthorstateisDraftheadRef{id}}}"
+            "fragmentIssueStateFieldsonIssueOrPullRequest{__typename...onIssue{viewerDidAuthorstatestateReason}...onPullRequest{viewerDidAuthorstateisDraftheadRefOidheadRef{idnametarget{oid}refUpdateRule{allowsDeletions}rules(first:100){nodes{type}}}headRepository{defaultBranchRef{name}}}}"
         );
         assert_eq!(
             compact(DISCUSSION_STATE_FIELDS),
@@ -1660,28 +1682,31 @@ mod tests {
             close_reason,
             is_draft,
             head_branch_exists: (state == SubjectState::Merged).then_some(false),
+            head_branch_deletable: (state == SubjectState::Merged).then_some(false),
         }
     }
 
     #[test]
     fn should_read_the_head_branch_only_for_a_merged_pull_request() {
         let cases = [
-            ("MERGED", json!({"id": "REF_1"}), Some(true)),
-            ("MERGED", Value::Null, Some(false)),
-            ("CLOSED", Value::Null, None),
-            ("OPEN", json!({"id": "REF_1"}), None),
+            ("MERGED", head_ref_json(), Some(true), Some(true)),
+            ("MERGED", protected_head_ref_json(), Some(true), Some(false)),
+            ("MERGED", Value::Null, Some(false), Some(false)),
+            ("CLOSED", Value::Null, None, None),
+            ("OPEN", head_ref_json(), None, None),
         ];
-        for (state, head_ref, expected) in cases {
-            let subject = json!({
+        for (state, head_ref, exists, deletable) in cases {
+            let mut subject = json!({
                 "viewerDidAuthor": true,
                 "state": state,
                 "isDraft": false,
-                "headRef": head_ref
             });
+            set_head_branch(&mut subject, head_ref.clone());
             let facts = serde_json::from_value::<IssueState>(subject)
                 .unwrap()
                 .into_facts();
-            assert_eq!(facts.head_branch_exists, expected, "{state} {head_ref}");
+            assert_eq!(facts.head_branch_exists, exists, "{state} {head_ref}");
+            assert_eq!(facts.head_branch_deletable, deletable, "{state} {head_ref}");
         }
         let without_field =
             json!({"viewerDidAuthor": true, "state": "MERGED", "stateReason": null});
@@ -1689,6 +1714,7 @@ mod tests {
             .unwrap()
             .into_facts();
         assert_eq!(facts.head_branch_exists, Some(false));
+        assert_eq!(facts.head_branch_deletable, Some(false));
     }
 
     #[tokio::test]
@@ -1752,7 +1778,8 @@ mod tests {
                 state: None,
                 close_reason: None,
                 is_draft: false,
-                head_branch_exists: None
+                head_branch_exists: None,
+                head_branch_deletable: None,
             })
         );
         assert!(matches!(outcomes[6], Err(RequestError::NotFound)));

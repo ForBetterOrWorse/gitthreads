@@ -459,6 +459,10 @@ export interface MockHeadRef {
   id: string;
   name: string;
   target: { oid: string };
+  /** The classic branch protection rule, or `null` when none applies. Deleting is forbidden when `allowsDeletions` is `false`. */
+  refUpdateRule: { allowsDeletions: boolean } | null;
+  /** The `RepositoryRuleType` of each rule of the active rulesets that apply to the branch. `DELETION` forbids deleting it. */
+  rules: string[];
 }
 
 export interface MockIssueConversation {
@@ -595,6 +599,9 @@ export interface MockFailure {
    */
   timing?: 'afterRefresh';
 }
+
+/** What forbids deleting a merged pull request's branch: a classic branch protection rule or a ruleset with a deletion rule. */
+export type MockBranchProtection = 'branchProtection' | 'ruleset';
 
 /** How a merged pull request changes after its first answer, so the re-check before Delete branch refuses. */
 export type MockBranchChange = 'newCommits' | 'defaultBranch';
@@ -1503,7 +1510,7 @@ function buildPullRequest(ctx: Context, plan: ThreadPlan, repo: Repository, upda
   const subjectUrl = `${apiUrl(repo)}/pulls/${number}`;
   const headRefName = `${r.pick(['feat', 'fix', 'chore', 'docs'])}/${r.pick(['auth', 'cache', 'layout', 'deps', 'lint'])}-${number}`;
   const headRefOid = hex40(r);
-  const headRef: MockHeadRef | null = outcome === 'merged-deleted' ? null : { id: nextId(ctx, 'REF'), name: headRefName, target: { oid: headRefOid } };
+  const headRef: MockHeadRef | null = outcome === 'merged-deleted' ? null : { id: nextId(ctx, 'REF'), name: headRefName, target: { oid: headRefOid }, refUpdateRule: null, rules: [] };
   let state: MockPullRequestConversation['state'] = 'OPEN';
   if (merged) {
     state = 'MERGED';
@@ -2852,6 +2859,8 @@ interface ErrorCase {
   type: ErrorCaseType;
   failure?: MockFailure;
   branchChange?: MockBranchChange;
+  /** A merged pull request whose branch a rule forbids deleting, so the app never offers to delete it. */
+  protection?: MockBranchProtection;
   unreadableReference?: true;
 }
 
@@ -2892,6 +2901,8 @@ const errorCases: readonly ErrorCase[] = [
   { number: 26, title: 'Delete branch: new commits after merge', type: 'PullRequest', branchChange: 'newCommits' },
   { number: 27, title: 'Delete branch: became the default branch', type: 'PullRequest', branchChange: 'defaultBranch' },
   { number: 28, title: 'Conversation: cross-reference from a private repository', type: 'PullRequest', unreadableReference: true },
+  { number: 29, title: 'Delete branch: protected by a branch protection rule', type: 'PullRequest', protection: 'branchProtection' },
+  { number: 30, title: 'Delete branch: protected by a ruleset', type: 'PullRequest', protection: 'ruleset' },
 ];
 
 /** Outside the range of drawn repository ids, so it never matches a generated one. */
@@ -2906,7 +2917,15 @@ const branchChangeDescriptions: Record<MockBranchChange, string> = {
   defaultBranch: "After this pull request first loads, its branch becomes the repository's default branch, so Delete branch refuses.",
 };
 
-function errorCaseDescription({ failure, branchChange, unreadableReference }: ErrorCase): string {
+const protectionDescriptions: Record<MockBranchProtection, string> = {
+  branchProtection: "A branch protection rule forbids deleting this merged pull request's branch, so the app offers no Delete branch.",
+  ruleset: "A ruleset forbids deleting this merged pull request's branch, so the app offers no Delete branch.",
+};
+
+function errorCaseDescription({ failure, branchChange, protection, unreadableReference }: ErrorCase): string {
+  if (protection) {
+    return protectionDescriptions[protection];
+  }
   if (unreadableReference) {
     return 'The conversation loads without one cross-reference that comes from a repository you cannot read. The comments around it stay.';
   }
@@ -2944,8 +2963,8 @@ function referenceComment(position: string, author: MockAuthor, createdAt: strin
 
 /** The pull request of a case. A Delete branch case is merged, by the user, with a head branch that still exists and is not the default branch: when the app offers Delete branch. */
 function errorCasePullRequest(errorCase: ErrorCase, { repo, self, other, createdAt, description }: ErrorCaseContext): MockPullRequestConversation {
-  const { number, title, failure, branchChange, unreadableReference } = errorCase;
-  const merged = failure?.operation === 'deleteRef' || branchChange !== undefined;
+  const { number, title, failure, branchChange, protection, unreadableReference } = errorCase;
+  const merged = failure?.operation === 'deleteRef' || branchChange !== undefined || protection !== undefined;
   const headRefName = `fix/error-case-${number}`;
   const headRefOid = String(number).padStart(40, '0');
   return {
@@ -2961,7 +2980,13 @@ function errorCasePullRequest(errorCase: ErrorCase, { repo, self, other, created
     createdAt,
     headRefName,
     headRefOid,
-    headRef: { id: `REF_kwDOerr${String(number).padStart(6, '0')}`, name: headRefName, target: { oid: headRefOid } },
+    headRef: {
+      id: `REF_kwDOerr${String(number).padStart(6, '0')}`,
+      name: headRefName,
+      target: { oid: headRefOid },
+      refUpdateRule: protection === 'branchProtection' ? { allowsDeletions: false } : null,
+      rules: protection === 'ruleset' ? ['NON_FAST_FORWARD', 'DELETION'] : [],
+    },
     headRepository: { nameWithOwner: repo.full_name, defaultBranchRef: { name: 'main' } },
     timeline: unreadableReference ? [referenceComment('first', other, createdAt), referenceComment('second', other, createdAt)] : [],
     checks: {
@@ -3023,11 +3048,11 @@ function errorCaseSubject(errorCase: ErrorCase, context: ErrorCaseContext): { co
   }
 }
 
-function errorCaseReason({ type, failure, branchChange }: ErrorCase): string {
+function errorCaseReason({ type, failure, branchChange, protection }: ErrorCase): string {
   if (type === 'CheckSuite') {
     return 'ci_activity';
   }
-  return failure?.operation === 'deleteRef' || branchChange !== undefined ? 'author' : 'subscribed';
+  return failure?.operation === 'deleteRef' || branchChange !== undefined || protection !== undefined ? 'author' : 'subscribed';
 }
 
 /**

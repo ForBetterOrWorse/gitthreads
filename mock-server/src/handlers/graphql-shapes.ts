@@ -503,7 +503,25 @@ export function issueShape(issue: MockIssueConversation, after: string | null | 
 }
 
 function headRefShape({ headRef }: MockPullRequestConversation) {
-  return headRef === null ? null : { id: headRef.id, name: headRef.name, target: { oid: headRef.target.oid } };
+  if (headRef === null) {
+    return null;
+  }
+  return {
+    id: headRef.id,
+    name: headRef.name,
+    target: { oid: headRef.target.oid },
+    refUpdateRule: headRef.refUpdateRule && { allowsDeletions: headRef.refUpdateRule.allowsDeletions },
+    rules: { nodes: headRef.rules.map((type) => ({ type })) },
+  };
+}
+
+/** The head branch fields the activity, state, and branch fragments read, which decide whether the branch can be deleted. */
+function headBranchShape(pullRequest: MockPullRequestConversation) {
+  return {
+    headRefOid: pullRequest.headRefOid,
+    headRef: headRefShape(pullRequest),
+    headRepository: { defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name } },
+  };
 }
 
 export function pullRequestShape(pullRequest: MockPullRequestConversation, after: string | null | undefined) {
@@ -687,7 +705,7 @@ export function issueActivityShape(conversation: MockIssueConversation | MockPul
     __typename: pullRequest ? 'PullRequest' : 'Issue',
     viewerDidAuthor: conversation.author.login === login,
     state: conversation.state,
-    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, headRef: conversation.headRef && { id: conversation.headRef.id } }),
+    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, ...headBranchShape(conversation) }),
     body: conversation.body,
     createdAt: conversation.createdAt,
     timelineItems: { pageInfo: { hasPreviousPage: items.length > ACTIVITY_TIMELINE_ITEMS }, nodes },
@@ -723,7 +741,7 @@ export function issueStateShape(conversation: MockIssueConversation | MockPullRe
     __typename: conversation.kind === 'pullRequest' ? 'PullRequest' : 'Issue',
     viewerDidAuthor: conversation.author.login === login,
     state: conversation.state,
-    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, headRef: conversation.headRef && { id: conversation.headRef.id } }),
+    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, ...headBranchShape(conversation) }),
   };
 }
 
@@ -731,7 +749,7 @@ export function issueStateShape(conversation: MockIssueConversation | MockPullRe
 export function issueBranchShape(conversation: MockIssueConversation | MockPullRequestConversation) {
   return {
     __typename: conversation.kind === 'pullRequest' ? 'PullRequest' : 'Issue',
-    ...(conversation.kind === 'pullRequest' ? { headRef: conversation.headRef && { id: conversation.headRef.id } } : {}),
+    ...(conversation.kind === 'pullRequest' ? headBranchShape(conversation) : {}),
   };
 }
 
