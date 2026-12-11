@@ -102,7 +102,7 @@ export function ThreadList() {
   }, [items, headers]);
   const noun = listNoun(nav, scope, query);
   const inYourPrs = nav.kind === 'authored' && nav.subject === 'pr';
-  const mergedBranches = useDeleteMergedBranches(inYourPrs ? deletableYourPrs(visible) : [], inYourPrs);
+  const mergedBranches = useDeleteMergedBranches(inYourPrs ? deletableYourPrs(items.map((item) => item.thread)) : [], inYourPrs);
   const focusedIndex = focusedId === null ? -1 : ids.indexOf(focusedId);
   const showRepoName = showsRepoName(nav, scope, query);
   const showCategory = nav.kind === 'inbox' || (nav.kind === 'attention' && nav.category === undefined);

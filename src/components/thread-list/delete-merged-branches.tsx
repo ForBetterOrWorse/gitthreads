@@ -3,7 +3,7 @@ import { useEffect, useId, useRef } from 'react';
 import { focusWithRing } from '../../hooks/focus-pane';
 import { ExternalButton } from '../external-button';
 import { openItemOnGithub } from '../conversation/open-on-github';
-import { CONFIRM_BODY, CONFIRM_CANCEL, CONFIRM_DELETE, DELETE_MERGED_BRANCHES_LABEL, NOT_DELETED_LABEL, OPEN_ON_GITHUB, confirmTitle, openOnGithubName } from './delete-merged-branches-copy';
+import { CONFIRM_CANCEL, CONFIRM_DELETE, CONFIRM_RESTORE, CONFIRM_SCOPE_BEFORE, CONFIRM_SCOPE_EMPHASIS, CONFIRM_TITLE, DELETE_MERGED_BRANCHES_LABEL, NOT_DELETED_LABEL, OPEN_ON_GITHUB, openOnGithubName } from './delete-merged-branches-copy';
 import styles from './delete-merged-branches.module.css';
 import type { DeleteMergedBranches } from './use-delete-merged-branches';
 
@@ -23,7 +23,7 @@ export function DeleteMergedBranchesButton({ action, reasonId }: ButtonProps) {
       {confirming ? (
         <Dialog
           role="alertdialog"
-          title={confirmTitle(confirming.length)}
+          title={CONFIRM_TITLE}
           width="large"
           onClose={closeConfirm}
           footerButtons={[
@@ -31,7 +31,17 @@ export function DeleteMergedBranchesButton({ action, reasonId }: ButtonProps) {
             { buttonType: 'danger', content: CONFIRM_DELETE, onClick: confirm },
           ]}
         >
-          {CONFIRM_BODY}
+          <Stack gap="condensed">
+            <Text as="p" size="medium" className={styles.line}>
+              {CONFIRM_SCOPE_BEFORE}
+              <strong>{CONFIRM_SCOPE_EMPHASIS}</strong>
+              {'.'}
+            </Text>
+            <Text as="p" size="medium" className={styles.line}>{`Branches to delete: ${confirming.length}`}</Text>
+            <Text as="p" size="medium" className={styles.line}>
+              {CONFIRM_RESTORE}
+            </Text>
+          </Stack>
         </Dialog>
       ) : null}
     </>
