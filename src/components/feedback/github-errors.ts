@@ -250,17 +250,17 @@ function describeRequestFailure(error: ConversationError, wait: DeleteBranchWait
 
 /**
  * Why a bulk branch deletion stopped, shown beside the Delete merged branches button, which is the retry.
- * `null` when nothing is shown: the sign-in screen answers a session that ended, and a thread that left the local data is answered by reloading the inbox.
+ * `null` for a session that ended, which the sign-in screen answers. Only offline, a rate limit, and an ended session stop a run.
  */
 export function describeDeleteMergedBranchesStop(error: ConversationError): string | null {
   switch (error.kind) {
-    case 'gone':
     case 'sessionEnded':
       return null;
     case 'offline':
       return "Couldn't reach GitHub. You can delete the branches once you're back online.";
     case 'rateLimited':
       return `${RATE_LIMIT_PROBLEM} You can delete the branches after ${formatTime(error.resumeAt)}.`;
+    case 'gone':
     case 'notFound':
     case 'forbidden':
     case 'restricted':

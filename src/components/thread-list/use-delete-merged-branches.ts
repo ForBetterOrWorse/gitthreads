@@ -66,7 +66,7 @@ export function useDeleteMergedBranches(deletable: Thread[], inView: boolean): D
   const blocked = (stopped?.kind === 'offline' && stillOffline) || beforeReset;
 
   function openConfirm() {
-    if (blocked || running || deletable.length === 0) {
+    if (blocked || running) {
       return;
     }
     setConfirming(deletable);
@@ -86,10 +86,17 @@ export function useDeleteMergedBranches(deletable: Thread[], inView: boolean): D
           return;
         }
         const titles = new Map(threads.map((thread) => [thread.id, thread.title]));
+        const titleOf = (threadId: string) => {
+          const title = titles.get(threadId);
+          if (title === undefined) {
+            throw new Error('A refused pull request is always one the run was given.');
+          }
+          return title;
+        };
         setResult({
           deleted: summary.deleted.length,
           alreadyGone: summary.alreadyGone.length,
-          notDeleted: summary.refused.map(({ threadId, reason }) => ({ threadId, title: titles.get(threadId) ?? '', reason })),
+          notDeleted: summary.refused.map(({ threadId, reason }) => ({ threadId, title: titleOf(threadId), reason })),
           stopMessage: summary.stopped === null ? null : describeDeleteMergedBranchesStop(summary.stopped),
           stopped: summary.stopped,
         });
