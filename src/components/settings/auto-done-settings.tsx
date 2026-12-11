@@ -28,9 +28,14 @@ const GROUPS: { heading: string; rows: RuleRow[] }[] = [
 
 export function AutoDoneIntro() {
   return (
-    <Text as="p" size="medium" className={styles.intro}>
-      When a pull request or issue is closed or merged, GitThreads marks it as done on GitHub. Threads that mention you stay in your inbox. Settings apply only to threads updated after you turn them on.
-    </Text>
+    <Stack gap="condensed">
+      <Text as="p" size="medium" className={styles.intro}>
+        When a pull request or issue is closed or merged, GitThreads marks it as done on GitHub. Threads that mention you stay in your inbox.
+      </Text>
+      <Text as="p" size="medium" className={styles.intro}>
+        These settings apply only to new activity after you turn them on.
+      </Text>
+    </Stack>
   );
 }
 

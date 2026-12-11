@@ -234,13 +234,15 @@ function commentOnNewestTick(data: AccountData, updatedAt: string): MockThread {
   return target;
 }
 
-/** Closes the newest open issue in a watched repository that the account didn't open, as another person closing it, so the next poll sees a closed issue. */
+/** Closes the newest open issue that someone else opened and that isn't a mention thread, as that person closing it. Auto-done keeps mention threads in the inbox, so one would show nothing. */
 function closeIssueTick(data: AccountData, updatedAt: string): MockThread {
   const { login } = data.inbox.user;
   const target = data.inbox.threads
     .filter((thread): thread is MockThread & { conversation: MockIssueConversation } => {
       const { conversation, notification } = thread;
-      return conversation.kind === 'issue' && conversation.state === 'OPEN' && conversation.author.login !== login && notification.repository.full_name !== ERROR_CASES_REPO;
+      return (
+        conversation.kind === 'issue' && conversation.state === 'OPEN' && conversation.author.login !== login && notification.repository.full_name !== ERROR_CASES_REPO && notification.reason !== 'mention' && notification.reason !== 'team_mention'
+      );
     })
     .sort(oldestFirst)
     .at(-1);

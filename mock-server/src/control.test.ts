@@ -236,11 +236,19 @@ describe('POST /__mock/tick', () => {
     expect(state.accounts.emptyuser.inbox.threads).toHaveLength(1);
   });
 
-  it('should close the newest open issue someone else opened with a closed event', async () => {
+  it('should close the newest open issue someone else opened, other than a mention thread, with a closed event', async () => {
     const instance = await start();
     const { threads, user } = instance.state.accounts.mainuser.inbox;
     const expected = threads
-      .filter(({ conversation, notification }) => conversation.kind === 'issue' && conversation.state === 'OPEN' && conversation.author.login !== user.login && notification.repository.full_name !== 'mock-org/error-cases')
+      .filter(
+        ({ conversation, notification }) =>
+          conversation.kind === 'issue' &&
+          conversation.state === 'OPEN' &&
+          conversation.author.login !== user.login &&
+          notification.repository.full_name !== 'mock-org/error-cases' &&
+          notification.reason !== 'mention' &&
+          notification.reason !== 'team_mention'
+      )
       .sort((a, b) => a.notification.updated_at.localeCompare(b.notification.updated_at))
       .at(-1);
     const before = await listAll(instance.url);
