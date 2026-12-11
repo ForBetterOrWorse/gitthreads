@@ -98,14 +98,19 @@ export function AutoDoneSettings() {
 
   async function change(rule: AutoDoneRule, enabled: boolean) {
     await setAutoDoneRule(rule, enabled);
-    setSettings((current) => (current ?? []).map((setting) => (setting.rule === rule ? { rule, enabled } : setting)));
+    setSettings((current) => {
+      if (current === null) {
+        throw new Error('The switches render only after the settings load.');
+      }
+      return current.map((setting) => (setting.rule === rule ? { rule, enabled } : setting));
+    });
   }
 
   if (!settings) {
     return null;
   }
 
-  const isOn = (rule: AutoDoneRule) => settings.find((setting) => setting.rule === rule)?.enabled ?? false;
+  const isOn = (rule: AutoDoneRule) => settings.some((setting) => setting.rule === rule && setting.enabled);
 
   return (
     <Stack gap="spacious">
