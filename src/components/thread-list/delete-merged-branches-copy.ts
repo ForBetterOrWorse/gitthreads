@@ -1,12 +1,11 @@
 export const DELETE_MERGED_BRANCHES_LABEL = 'Delete merged branches';
 
-export function confirmTitle(count: number): string {
-  return count === 1 ? 'Delete the branch of 1 merged pull request?' : `Delete the branches of ${count} merged pull requests?`;
-}
-
-export const CONFIRM_BODY = "GitThreads deletes each pull request's branch on GitHub. You can restore a deleted branch from its pull request on GitHub.";
+export const CONFIRM_TITLE = 'Delete merged branches?';
+export const CONFIRM_SCOPE_BEFORE = 'GitThreads deletes the branches of the merged pull requests in this list. Protected branches are ';
+export const CONFIRM_SCOPE_EMPHASIS = 'excluded';
+export const CONFIRM_RESTORE = 'You can restore a deleted branch from its pull request on GitHub.';
 export const CONFIRM_CANCEL = 'Cancel';
-export const CONFIRM_DELETE = 'Delete branches';
+export const CONFIRM_DELETE = DELETE_MERGED_BRANCHES_LABEL;
 
 export const NOT_DELETED_LABEL = 'Not deleted';
 export const OPEN_ON_GITHUB = 'Open on GitHub';

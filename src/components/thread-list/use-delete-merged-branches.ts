@@ -7,7 +7,7 @@ import { deleteMergedBranches } from '../../ipc/commands';
 import { useSyncStore } from '../../store/sync-store';
 import { describeDeleteMergedBranchesStop } from '../feedback/github-errors';
 
-/** Every Your PRs thread whose branch can be deleted, whatever the search and filters show. */
+/** The Your PRs threads in the list whose branch can be deleted. The list is already narrowed by the search and filters, so the action covers only what the user sees. */
 export function deletableYourPrs(threads: Thread[]): Thread[] {
   return threads.filter((thread) => !thread.isDone && thread.branchDeletable && homeOf(thread) === 'your-prs');
 }

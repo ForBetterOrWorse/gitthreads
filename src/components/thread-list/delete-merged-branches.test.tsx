@@ -65,12 +65,12 @@ describe('Delete merged branches', () => {
     useViewStore.setState({ nav: yourPrs, filters: NO_FILTERS, query: '', scope: 'view', selection: new Set(), focusedId: null, openId: null });
   });
 
-  it('should count every deletable Your PRs pull request, ignoring the search', () => {
+  it('should count only the deletable Your PRs pull requests the search shows', () => {
     installTauriMocks({});
     setThreads([pr('a'), pr('b'), pr('c', { branchDeletable: false }), pr('d', { isDone: true }), pr('e', { isAuthor: false })]);
     useViewStore.setState({ query: 'PR a' });
     render(<ThreadList />);
-    expect(screen.getByRole('button', { name: BUTTON_NAME })).toHaveTextContent('2');
+    expect(screen.getByRole('button', { name: BUTTON_NAME })).toHaveTextContent('1');
   });
 
   it.each([
@@ -89,9 +89,9 @@ describe('Delete merged branches', () => {
     setThreads([pr('a'), pr('b'), pr('c', { branchDeletable: false }), pr('x', { isAuthor: false })]);
     render(<ThreadList />);
     await userEvent.click(screen.getByRole('button', { name: BUTTON_NAME }));
-    const dialog = screen.getByRole('alertdialog', { name: 'Delete the branches of 2 merged pull requests?' });
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete merged branches?' });
     expect(run).not.toHaveBeenCalled();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete branches' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete merged branches' }));
     await waitFor(() => expect(run).toHaveBeenCalledOnce());
     expect(run.mock.calls[0][0].threadIds.slice().sort()).toEqual(['a', 'b']);
   });
@@ -113,7 +113,7 @@ describe('Delete merged branches', () => {
     setThreads([pr('a'), pr('b'), pr('c')]);
     render(<ThreadList />);
     await userEvent.click(screen.getByRole('button', { name: BUTTON_NAME }));
-    await userEvent.click(screen.getByRole('button', { name: 'Delete branches' }));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete merged branches' }));
     expect(await screen.findByText('Already deleted: 2')).toBeVisible();
     expect(screen.getByText('Not deleted: 1')).toBeVisible();
     expect(screen.queryByText(/^Deleted:/)).toBeNull();
@@ -128,7 +128,7 @@ describe('Delete merged branches', () => {
     setThreads([pr('a')]);
     render(<ThreadList />);
     await userEvent.click(screen.getByRole('button', { name: BUTTON_NAME }));
-    await userEvent.click(screen.getByRole('button', { name: 'Delete branches' }));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete merged branches' }));
     const reason = await screen.findByText(/rate limit was reached/);
     const button = screen.getByRole('button', { name: BUTTON_NAME });
     expect(button).toHaveAttribute('aria-disabled', 'true');
