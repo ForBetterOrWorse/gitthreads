@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../../ipc/bindings/Session';
 import type { TokenCheck } from '../../ipc/bindings/TokenCheck';
 import { useSessionStore } from '../../store/session-store';
+import { useSyncStore } from '../../store/sync-store';
 import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { LiveRegion } from '../live-region/live-region';
@@ -29,6 +30,7 @@ async function openAndSubmit(user: ReturnType<typeof userEvent.setup>, token = '
 describe('ReplaceTokenForm', () => {
   beforeEach(() => {
     useSessionStore.setState({ session: signedIn });
+    useSyncStore.setState({ syncStatus: null });
     localStorage.clear();
   });
 
@@ -50,6 +52,22 @@ describe('ReplaceTokenForm', () => {
     expect(signIn).toHaveBeenCalledWith({ token: 'ghp_mock' });
     expect(localStorage.getItem(NO_EXPIRY_DISMISSED_KEY)).toBeNull();
     expect(screen.getByText('Token replaced.')).toBeInTheDocument();
+  });
+
+  it('should leave Replace token unavailable offline and validate nothing', async () => {
+    const user = userEvent.setup();
+    const validate = vi.fn(() => ({ account, sameAccount: true }));
+    installTauriMocks({ validate_token: validate });
+    useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+    render(<Harness />);
+
+    await openAndSubmit(user);
+    await user.type(screen.getByLabelText('Personal access token'), '{Enter}');
+
+    const button = screen.getByRole('button', { name: 'Replace token' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveAccessibleDescription('Unavailable offline');
+    expect(validate).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -181,7 +181,7 @@ describe('AppShell', () => {
     expect(announcer).not.toHaveBeenCalled();
 
     await emitMockEvent('sync-status', { ...idle, state: 'offline' });
-    await vi.waitFor(() => expect(announcer).toHaveBeenLastCalledWith("You're offline. Showing the last loaded inbox. Actions are unavailable."));
+    await vi.waitFor(() => expect(announcer).toHaveBeenLastCalledWith("You're offline. Check your internet connection. GitThreads will update your inbox when you're back online."));
     await emitMockEvent('sync-status', idle);
     await vi.waitFor(() => expect(announcer).toHaveBeenLastCalledWith('Back online.'));
     await emitMockEvent('rate-limit-hold', { resumeAt: new Date(Date.now() + 60 * 60_000).toISOString() });

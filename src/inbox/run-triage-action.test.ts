@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeThread } from '../components/conversation/conversation-fixtures';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
-import { useInboxStore } from '../store/inbox-store';
+import { useInboxStore, type TriageKind } from '../store/inbox-store';
 import { useSyncStore } from '../store/sync-store';
 import { useViewStore } from '../store/view-store';
 import { installTauriMocks } from '../test/tauri-mocks';
@@ -17,6 +17,34 @@ describe('runTriageAction', () => {
     useInboxStore.setState(useInboxStore.getInitialState(), true);
     useViewStore.setState({ ...useViewStore.getInitialState(), nav: { kind: 'attention' } });
     installTauriMocks({ clear_attention: () => new Promise(() => undefined), mark_done: () => new Promise(() => undefined) });
+  });
+
+  describe('while GitHub is unavailable', () => {
+    const IN_AN_HOUR = new Date(Date.now() + 3_600_000).toISOString();
+    const states = {
+      offline: () => useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } }),
+      'rate limited': () => useSyncStore.setState({ syncStatus: { state: 'rateLimited', lastUpdatedAt: null, resumeAt: IN_AN_HOUR } }),
+      online: () => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null } }),
+    };
+    const gated = new Set<TriageKind>(['done', 'read', 'subscribe', 'unsubscribe']);
+    const kinds: TriageKind[] = ['done', 'read', 'unread', 'bookmark', 'unbookmark', 'subscribe', 'unsubscribe'];
+
+    beforeEach(() => {
+      useInboxStore.setState({ threads: [makeThread({ id: 'a' })], pending: new Map() });
+      vi.spyOn(useInboxStore.getState(), 'applyAction').mockResolvedValue(undefined);
+    });
+
+    afterEach(() => {
+      useSyncStore.setState({ syncStatus: null, rateLimitResumeAt: null, rateLimitWaiters: new Map() });
+    });
+
+    it.each(kinds.flatMap((kind) => (Object.keys(states) as (keyof typeof states)[]).map((state) => ({ kind, state, applied: state === 'online' || !gated.has(kind) }))))('should apply $kind while $state: $applied', ({ kind, state, applied }) => {
+      states[state]();
+
+      runTriageAction(kind, ['a']);
+
+      expect(useInboxStore.getState().applyAction).toHaveBeenCalledTimes(applied ? 1 : 0);
+    });
   });
 
   it('should close the open item and drop it from the selection when Done clears it, and keep the other item of the thread', () => {

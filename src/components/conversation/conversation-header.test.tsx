@@ -83,13 +83,15 @@ describe('ConversationHeader', () => {
     await vi.waitFor(() => expect(subscribe).toHaveBeenCalledWith({ ids: ['t1'] }));
   });
 
-  it('should make every action unavailable with the reason and run no command when offline', async () => {
+  it('should make the actions that need GitHub unavailable with the reason, and keep Mark as unread and Bookmark usable, when offline', async () => {
     const user = userEvent.setup();
     const command = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
     installTauriMocks({ mark_done: command, mark_read: command, mark_unread: command, set_bookmarked: command, unsubscribe: command });
-    render(<ConversationHeader thread={makeThread()} conversation={null} unavailableReason="Unavailable offline" />);
+    const thread = makeThread();
+    useInboxStore.setState({ threads: [thread] });
+    render(<ConversationHeader thread={thread} conversation={null} unavailableReason="Unavailable offline" />);
 
-    for (const name of ['Mark as done', 'Mark as unread', 'Bookmark', 'Unsubscribe']) {
+    for (const name of ['Mark as done', 'Unsubscribe']) {
       const button = screen.getByRole('button', { name });
       await user.click(button);
       expect(button).toHaveAttribute('aria-disabled', 'true');
@@ -97,6 +99,11 @@ describe('ConversationHeader', () => {
       expect(button).toHaveAccessibleDescription('Unavailable offline');
     }
     expect(command).not.toHaveBeenCalled();
+    for (const name of ['Mark as unread', 'Bookmark']) {
+      expect(screen.getByRole('button', { name })).not.toHaveAttribute('aria-disabled', 'true');
+    }
+    await user.click(screen.getByRole('button', { name: 'Bookmark' }));
+    await vi.waitFor(() => expect(command).toHaveBeenCalledOnce());
   });
 
   it('should offer the thread link to copy when opening on GitHub fails, even offline', async () => {

@@ -69,15 +69,17 @@ describe('BulkActionBar', () => {
     expect(onAction).not.toHaveBeenCalled();
   });
 
-  it('should ignore menu items while unavailable', async () => {
+  it('should ignore Subscribe but run Mark as unread and Bookmark from the menu while GitHub is unavailable', async () => {
     const user = userEvent.setup();
     const onAction = vi.fn();
     render(<BulkActionBar onAction={onAction} onOpen={vi.fn()} unavailableReason="Unavailable offline" />);
 
     await user.click(screen.getByRole('button', { name: 'More bulk actions' }));
     await user.click(screen.getByRole('menuitem', { name: /Subscribe/ }));
-
     expect(onAction).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('menuitem', { name: /Mark as unread/ }));
+    expect(onAction).toHaveBeenCalledExactlyOnceWith('unread');
   });
 
   it.each<[string, boolean]>([

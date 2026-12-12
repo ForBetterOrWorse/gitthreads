@@ -1,5 +1,6 @@
 import { BellIcon, BellSlashIcon, BookmarkFillIcon, BookmarkIcon, CheckIcon, DotFillIcon, ReadIcon, type Icon } from '@primer/octicons-react';
 import { IconButton, Stack } from '@primer/react';
+import { reasonFor } from '../../inbox/github-availability';
 import { itemKey } from '../../inbox/select-items';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
@@ -12,7 +13,7 @@ type RowActionsProps = {
   attention?: ThreadAttention | null;
   /** Buttons follow the row's roving tab stop. */
   tabbable: boolean;
-  /** Why every action is unavailable, or `null` while they work. */
+  /** Why GitHub is unavailable (offline or a rate limit), or `null`. Only the actions that need GitHub become unavailable. */
   unavailableReason: string | null;
   /** Receives the list item key. */
   onAction: (kind: TriageKind, key: string) => void;
@@ -46,29 +47,31 @@ export function actionsFor(thread: Thread, attention: ThreadAttention | null = n
 }
 
 export function RowActions({ thread, attention = null, tabbable, unavailableReason, onAction }: RowActionsProps) {
-  const unavailable = unavailableReason !== null;
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
 
   return (
     <Stack direction="horizontal" align="center" gap="tight">
-      {actionsFor(thread, attention).map(({ kind, label, icon }) => (
-        <IconButton
-          key={kind}
-          icon={icon}
-          aria-label={label}
-          description={unavailableReason ?? undefined}
-          keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS[kind] : undefined}
-          aria-disabled={unavailable}
-          variant="invisible"
-          size="small"
-          tabIndex={tabbable ? 0 : -1}
-          onClick={() => {
-            if (!unavailable) {
-              onAction(kind, itemKey(thread.id, attention?.category));
-            }
-          }}
-        />
-      ))}
+      {actionsFor(thread, attention).map(({ kind, label, icon }) => {
+        const reason = reasonFor(kind, unavailableReason);
+        return (
+          <IconButton
+            key={kind}
+            icon={icon}
+            aria-label={label}
+            description={reason ?? undefined}
+            keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS[kind] : undefined}
+            aria-disabled={reason !== null}
+            variant="invisible"
+            size="small"
+            tabIndex={tabbable ? 0 : -1}
+            onClick={() => {
+              if (reason === null) {
+                onAction(kind, itemKey(thread.id, attention?.category));
+              }
+            }}
+          />
+        );
+      })}
     </Stack>
   );
 }

@@ -2,6 +2,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatTime } from '../app-shell/format-time';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
@@ -437,6 +438,18 @@ describe('ConversationPane', () => {
     const done = await screen.findByRole('button', { name: 'Mark as done' });
     expect(done).toHaveAttribute('aria-disabled', 'true');
     expect(done).toHaveAccessibleDescription('Unavailable offline');
+  });
+
+  it('should name the rate limit time in the header tooltip while rate limited', async () => {
+    const resumeAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => makeConversation() });
+    useSyncStore.setState({ syncStatus: { state: 'rateLimited', lastUpdatedAt: null, resumeAt } });
+    open([makeThread()]);
+    render(<ConversationPane />);
+
+    const done = await screen.findByRole('button', { name: 'Mark as done' });
+    expect(done).toHaveAttribute('aria-disabled', 'true');
+    expect(done).toHaveAccessibleDescription(`Unavailable until ${formatTime(resumeAt)}`);
   });
 
   it.each([{ strict: false }, { strict: true }])('should mark an unread thread read exactly once per open (strict mode: $strict)', async ({ strict }) => {

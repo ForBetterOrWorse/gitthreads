@@ -1,3 +1,11 @@
 .bar {
   min-inline-size: 0;
 }
+
+/*
+ * Primer spaces an item's parts with an end margin on every part but the last. An unavailable item adds its reason after the
+ * trailing visual, so the key hint gets that margin and sits left of the other items' hints. Primer's own layout, worked around here.
+ */
+.menuItem[data-inactive] [data-component='ActionList.TrailingVisual'] {
+  margin-inline-end: 0;
+}

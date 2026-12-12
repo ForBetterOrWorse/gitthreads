@@ -20,7 +20,7 @@ type AttentionPromptProps = {
   thread: Thread;
   category: EventCategory;
   expansion: AttentionExpansion;
-  /** Why Mark thread as done is unavailable (offline), or `null` while it works. */
+  /** Why GitHub is unavailable (offline or a rate limit), or `null`. Mark thread as done needs GitHub. */
   unavailableReason: string | null;
 };
 

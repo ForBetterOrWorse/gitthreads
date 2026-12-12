@@ -972,7 +972,7 @@ describe('ThreadList', () => {
       await settled();
     });
 
-    it('should make row and bulk actions unavailable offline and run nothing', async () => {
+    it('should make row and bulk actions that need GitHub unavailable offline and run nothing', async () => {
       const user = userEvent.setup();
       const markDone = vi.fn(() => ok);
       installTauriMocks({ mark_done: markDone });

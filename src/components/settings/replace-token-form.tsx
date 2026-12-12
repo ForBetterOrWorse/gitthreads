@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import type { SignInError } from '../../ipc/bindings/SignInError';
 import { isSignInError } from '../../ipc/commands';
 import { useSessionStore } from '../../store/session-store';
@@ -13,6 +14,7 @@ export function ReplaceTokenForm() {
   const currentLogin = login ?? 'the signed-in account';
   const [error, setError] = useState<SignInError | null>(null);
   const [busy, setBusy] = useState(false);
+  const unavailableReason = useGithubUnavailableReason();
 
   async function handleSubmit(token: string) {
     setBusy(true);
@@ -35,5 +37,5 @@ export function ReplaceTokenForm() {
     clearNoExpiryDismissal();
   }
 
-  return <TokenPanel onSubmit={handleSubmit} error={error} busy={busy} submitLabel="Replace token" successText="Token replaced." mockTokens={mockMode && login ? [`ghp_${login}`, `ghp_2_${login}`] : undefined} />;
+  return <TokenPanel onSubmit={handleSubmit} error={error} busy={busy} submitLabel="Replace token" successText="Token replaced." mockTokens={mockMode && login ? [`ghp_${login}`, `ghp_2_${login}`] : undefined} unavailableReason={unavailableReason} />;
 }
