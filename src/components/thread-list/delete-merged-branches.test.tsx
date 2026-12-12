@@ -178,7 +178,7 @@ describe('Delete merged branches', () => {
     expect(within(zeta).getByRole('rowheader')).toHaveTextContent('api · PR 2');
     expect(zeta).toHaveTextContent('fix/2');
     expect(zeta).toHaveTextContent(PROTECTED);
-    expect(within(zeta).getByRole('button', { name: 'Open on GitHub: PR 2' })).toBeVisible();
+    expect(within(zeta).getByRole('button', { name: 'Open on GitHub' })).toHaveAccessibleDescription('api · PR 2');
   });
 
   describe('the button during and after a run', () => {
@@ -299,18 +299,31 @@ describe('Delete merged branches', () => {
       expect(redState).toBe(deleteButton);
     });
 
-    it('should gate a confirmation while offline, then allow it on reconnect with the dialog still open', async () => {
+    it('should gate a confirmation when the connection drops while the dialog is open, then allow it on reconnect', async () => {
       installTauriMocks({});
-      useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
       setThreads([pr('a')]);
       renderList();
       await userEvent.click(screen.getByRole('button', { name: BUTTON_NAME }));
+      act(() => useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } }));
       const banner = within(screen.getByRole('alertdialog')).getByRole('region');
       expect(banner).toHaveTextContent("Can't delete branches while you're offline. Check your connection.");
       expect(redButton()).toHaveAttribute('aria-disabled', 'true');
       expect(redButton()).toHaveAttribute('aria-describedby', banner.id);
       act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null } }));
       expect(redButton()).toHaveAttribute('aria-disabled', 'false');
+    });
+
+    it('should not open the confirmation from the toolbar button while offline', async () => {
+      installTauriMocks({});
+      useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+      setThreads([pr('a')]);
+      renderList();
+      const button = screen.getByRole('button', { name: BUTTON_NAME });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      await userEvent.click(button);
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null } }));
+      expect(screen.getByRole('button', { name: BUTTON_NAME })).toHaveAttribute('aria-disabled', 'false');
     });
 
     it('should gate on the rate limit time the app banner shows, not on the time the run stopped with', async () => {

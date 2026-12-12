@@ -2875,6 +2875,9 @@ const refresh = (kind: MockFailureKind): MockFailure => ({ operation: 'conversat
 /** How many merged pull requests with a deletable branch the error cases hold, enough to watch a bulk run's progress. */
 const DELETABLE_CASE_COUNT = 8;
 
+/** How many extra merged pull requests whose `deleteRef` is refused by branch protection, so a run's Not deleted list has several rows. */
+const PROTECTED_AT_DELETE_CASE_COUNT = 5;
+
 /** In the order of their place in the inbox, newest first, so each group sits together. Each title names the request that fails and how. */
 const errorCases: readonly ErrorCase[] = [
   { number: 1, title: 'Conversation: server error', type: 'Issue', failure: { operation: 'conversation', kind: 'serverError' } },
@@ -2911,6 +2914,12 @@ const errorCases: readonly ErrorCase[] = [
   { number: 31, title: "Delete branch: org hasn't approved", type: 'PullRequest', failure: { operation: 'deleteRef', kind: 'restricted' } },
   { number: 32, title: 'Delete branch: other HTTP error', type: 'PullRequest', failure: { operation: 'deleteRef', kind: 'httpError' } },
   ...Array.from({ length: DELETABLE_CASE_COUNT }, (_, index): ErrorCase => ({ number: 33 + index, title: `Delete branch: merged pull request ${index + 1}`, type: 'PullRequest', deletable: true })),
+  ...Array.from({ length: PROTECTED_AT_DELETE_CASE_COUNT }, (_, index): ErrorCase => ({
+    number: 33 + DELETABLE_CASE_COUNT + index,
+    title: `Delete branch: branch protection ${index + 2}`,
+    type: 'PullRequest',
+    failure: { operation: 'deleteRef', kind: 'branchProtected' },
+  })),
 ];
 
 /** Outside the range of drawn repository ids, so it never matches a generated one. */

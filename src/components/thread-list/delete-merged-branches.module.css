@@ -21,3 +21,7 @@
   font-family: var(--fontStack-monospace);
   overflow-wrap: anywhere;
 }
+
+.details table {
+  min-inline-size: max-content;
+}

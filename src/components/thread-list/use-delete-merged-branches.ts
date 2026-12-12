@@ -1,3 +1,4 @@
+import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { homeOf } from '../../inbox/home-of';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { selectProgressPercent, selectRunReopenable, useDeleteMergedBranchesStore } from '../../store/delete-merged-branches-store';
@@ -14,6 +15,8 @@ export type DeleteMergedBranches = {
   visible: boolean;
   /** How much of the run is done, from 0 to 100, while it goes. `null` otherwise. */
   progress: number | null;
+  /** Why a new run can't start now (offline or a rate limit), or `null`. A run that goes or stopped with pull requests not tried can always be reopened. */
+  unavailableReason: string | null;
   open: () => void;
 };
 
@@ -22,6 +25,7 @@ export function useDeleteMergedBranches(deletable: Thread[], inYourPrs: boolean)
   const reopenable = useDeleteMergedBranchesStore(selectRunReopenable);
   const running = useDeleteMergedBranchesStore((state) => state.running);
   const percent = useDeleteMergedBranchesStore(selectProgressPercent);
+  const githubUnavailableReason = useGithubUnavailableReason();
   const openDialog = useDeleteMergedBranchesStore((state) => state.openDialog);
-  return { count: deletable.length, visible: inYourPrs && (deletable.length > 0 || reopenable), progress: running ? percent : null, open: () => openDialog(deletable) };
+  return { count: deletable.length, visible: inYourPrs && (deletable.length > 0 || reopenable), progress: running ? percent : null, unavailableReason: running || reopenable ? null : githubUnavailableReason, open: () => openDialog(deletable) };
 }

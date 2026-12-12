@@ -110,7 +110,13 @@ describe('accounts', () => {
 
   it('should answer each account with its own inbox', async () => {
     const { state, call } = setup(10);
-    const titles = async (token: string) => ((await (await call('/notifications?all=true', { token })).json()) as { subject: { title: string } }[]).map((thread) => thread.subject.title).sort();
+    const titles = async (token: string) => {
+      const pages = await Promise.all([1, 2].map(async (page) => (await (await call(`/notifications?all=true&page=${page}`, { token })).json()) as { subject: { title: string } }[]));
+      return pages
+        .flat()
+        .map((thread) => thread.subject.title)
+        .sort();
+    };
     const expected = (account: 'mainuser' | 'otheruser') => state.accounts[account].inbox.threads.map((thread) => thread.notification.subject.title).sort();
 
     expect(await titles('ghp_mainuser')).toEqual(expected('mainuser'));

@@ -19,16 +19,14 @@ export const NOT_DELETED_LABEL = 'Not deleted';
 export const REMAINING_LABEL = 'Remaining';
 export const NOT_TRIED_LABEL = 'Not tried';
 
+export const SUMMARY_HEADING = 'Summary';
+export const DETAILS_HEADING = 'Details';
+
 export const COLUMN_PULL_REQUEST = 'Pull request';
 export const COLUMN_BRANCH = 'Branch';
 export const COLUMN_REASON = 'Reason';
 export const COLUMN_ACTIONS = 'Actions';
 export const OPEN_ON_GITHUB = 'Open on GitHub';
-
-/** Names the pull request so each Open on GitHub button in the table is distinguishable, and keeps the visible label inside the name. */
-export function openOnGithubName(title: string): string {
-  return `${OPEN_ON_GITHUB}: ${title}`;
-}
 
 /** A label with its count, such as "Deleted: 3". */
 export function countLine(label: string, count: number): string {

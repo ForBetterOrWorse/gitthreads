@@ -1,4 +1,4 @@
-import { Button, Dialog, Stack, Text, type DialogButtonProps } from '@primer/react';
+import { Button, Dialog, Heading, Stack, Text, Tooltip, type DialogButtonProps } from '@primer/react';
 import { useId } from 'react';
 import { DELETE_MERGED_BRANCHES_BUTTON_ID, runCounts, useDeleteMergedBranchesStore } from '../../store/delete-merged-branches-store';
 import { ProgressRing } from '../progress-ring/progress-ring';
@@ -16,10 +16,12 @@ import {
   countLine,
   DELETE_MERGED_BRANCHES_LABEL,
   DELETED_LABEL,
+  DETAILS_HEADING,
   NOT_DELETED_LABEL,
   NOT_TRIED_LABEL,
   progressName,
   REMAINING_LABEL,
+  SUMMARY_HEADING,
 } from './delete-merged-branches-copy';
 import styles from './delete-merged-branches.module.css';
 import { NotDeletedTables } from './not-deleted-tables';
@@ -28,7 +30,7 @@ import { useDeleteMergedBranchesDialogView } from './use-delete-merged-branches-
 
 /** Opens the dialog: the run while it goes or when it stopped with branches not tried, else the confirmation. While a run goes, a ring that fills replaces the count. */
 export function DeleteMergedBranchesButton({ action }: { action: DeleteMergedBranches }) {
-  const { count, visible, progress, open } = action;
+  const { count, visible, progress, unavailableReason, open } = action;
   if (!visible) {
     return null;
   }
@@ -39,11 +41,23 @@ export function DeleteMergedBranchesButton({ action }: { action: DeleteMergedBra
       </Button>
     );
   }
-  return (
-    <Button id={DELETE_MERGED_BRANCHES_BUTTON_ID} size="small" count={count} onClick={open}>
+  const unavailable = unavailableReason !== null;
+  const button = (
+    <Button
+      id={DELETE_MERGED_BRANCHES_BUTTON_ID}
+      size="small"
+      count={count}
+      aria-disabled={unavailable}
+      onClick={() => {
+        if (!unavailable) {
+          open();
+        }
+      }}
+    >
       {DELETE_MERGED_BRANCHES_LABEL}
     </Button>
   );
+  return unavailable ? <Tooltip text={unavailableReason}>{button}</Tooltip> : button;
 }
 
 /** The confirmation and the progress and results of a run, in one dialog. It sits at the app's top level so the run's results are there from any view. */
@@ -97,21 +111,32 @@ function OpenDialog() {
         {showsRun ? (
           <>
             <hr className={styles.divider} />
+            <Heading as="h2" variant="small">
+              {SUMMARY_HEADING}
+            </Heading>
             <Text as="p" size="medium" className={styles.line}>
               {countLine(DELETED_LABEL, counts.deleted)}
             </Text>
             {counts.refused.length > 0 ? (
-              <>
-                <Text as="p" size="medium" className={styles.line}>
-                  {countLine(NOT_DELETED_LABEL, counts.refused.length)}
-                </Text>
-                <NotDeletedTables refused={counts.refused} titles={run.titles} />
-              </>
+              <Text as="p" size="medium" className={styles.line}>
+                {countLine(NOT_DELETED_LABEL, counts.refused.length)}
+              </Text>
             ) : null}
             {counts.pending > 0 ? (
               <Text as="p" size="medium" className={styles.line}>
                 {countLine(running ? REMAINING_LABEL : NOT_TRIED_LABEL, counts.pending)}
               </Text>
+            ) : null}
+            {counts.refused.length > 0 ? (
+              <>
+                <hr className={styles.divider} />
+                <Heading as="h2" variant="small">
+                  {DETAILS_HEADING}
+                </Heading>
+                <div className={styles.details}>
+                  <NotDeletedTables refused={counts.refused} titles={run.titles} />
+                </div>
+              </>
             ) : null}
           </>
         ) : null}
