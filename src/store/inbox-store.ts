@@ -15,7 +15,7 @@ import { usePreferencesStore } from './preferences-store';
 import { useSessionStore } from './session-store';
 import { NO_FILTERS, useViewStore } from './view-store';
 import { useWindowFocusStore } from './window-focus-store';
-import { onActionsFailed, onInboxChanged } from '../ipc/events';
+import { onInboxChanged } from '../ipc/events';
 
 export type ThreadPatch = Partial<Thread>;
 
@@ -387,7 +387,7 @@ type InboxState = {
   /**
    * Takes list item keys (see `ListItem`). Shows the change at once, calls Rust, and rolls back the items that failed
    * (or every item when a call rejects), with a failure message in the view store. For the items that succeeded, applies the fields
-   * the action owns from the returned rows, then announces. GitHub's later refusal arrives as `actions-failed`.
+   * the action owns from the returned rows, then announces.
    */
   applyAction: (kind: TriageKind, keys: string[], options?: TriageOptions) => Promise<void>;
   /** Loads the launch snapshot and returns it whole, so the caller can hand the rest (sync status, rate limit) to its store. */
@@ -533,14 +533,8 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
         announce(newItemsMessage(found.length, usePreferencesStore.getState().singleKeyShortcuts));
       }
     });
-    const stopFailed = await onActionsFailed((failed) => {
-      set((state) => ({ threads: applyOutcome(state.threads, failed, 'restore'), incoming: state.incoming && applyOutcome(state.incoming, failed, 'restore') }));
-      // The failure banner announces its own text when it shows.
-      useViewStore.getState().setFailure({ message: FAILURE_MESSAGES[failed.kind]('threads') });
-    });
     return () => {
       stopChanged();
-      stopFailed();
     };
   },
 }));

@@ -32,7 +32,7 @@ describe('AppShell', () => {
     useSessionStore.setState({ session });
     useSyncStore.setState({ syncStatus: null });
     useViewStore.setState({ openId: null });
-    installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle, rateLimitHold: null }), check_now: () => undefined });
+    installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }), check_now: () => undefined });
   });
 
   afterEach(() => {
@@ -85,7 +85,7 @@ describe('AppShell', () => {
       newSince: null,
       branchDeletable: false,
     } satisfies Thread;
-    installTauriMocks({ get_inbox: () => ({ threads: [thread], sync: idle, rateLimitHold: null }), check_now: () => undefined });
+    installTauriMocks({ get_inbox: () => ({ threads: [thread], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }), check_now: () => undefined });
     render(<AppShell />);
 
     const nav = screen.getByRole('navigation', { name: 'Inbox navigation' });
@@ -121,7 +121,7 @@ describe('AppShell', () => {
       branchDeletable: false,
     } satisfies Thread;
     installTauriMocks({
-      get_inbox: () => ({ threads: [thread], sync: idle, rateLimitHold: null }),
+      get_inbox: () => ({ threads: [thread], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }),
       check_now: () => undefined,
       get_cached_conversation: () => null,
       fetch_conversation: () => ({
@@ -163,7 +163,7 @@ describe('AppShell', () => {
 
   it('should check for updates when the browser comes back online', async () => {
     const checkNow = vi.fn();
-    installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle, rateLimitHold: null }), check_now: checkNow });
+    installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }), check_now: checkNow });
     render(<AppShell />);
 
     act(() => {

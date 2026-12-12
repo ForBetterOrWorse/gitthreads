@@ -4,6 +4,22 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 /// How long after its last change an entry becomes due.
 const DELAY: Duration = Duration::seconds(1);
 
+/// The failed sends after which an entry is failing: the first send and two resends on good syncs.
+pub const FAILING_AFTER: u32 = 3;
+
+/// SQL over `action_queue q`, true when a queued Done hides the thread from the inbox. Auto-done's
+/// Done stops hiding it once it is failing, so the thread lists again until GitHub takes the Done.
+pub fn hides_as_done() -> String {
+    format!("(q.want_done IS NOT NULL AND (q.by_auto_done = 0 OR q.failures < {FAILING_AFTER}))")
+}
+
+/// Who queued an entry. Auto-done's Done is reported apart from the user's actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    User,
+    AutoDone,
+}
+
 /// One queued thread: the state the user asked for and the state GitHub had when the entry began.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueueEntry {
@@ -14,6 +30,15 @@ pub struct QueueEntry {
     pub base_unread: bool,
     pub base_ignored: bool,
     pub due_at: String,
+    pub origin: Origin,
+    /// Failed sends since the last success.
+    pub failures: u32,
+}
+
+impl QueueEntry {
+    pub fn is_failing(&self) -> bool {
+        self.failures >= FAILING_AFTER
+    }
 }
 
 /// One wanted field of a thread.
@@ -29,7 +54,9 @@ fn format_time(time: DateTime<Utc>) -> String {
 }
 
 /// Records one wanted field and moves `due_at` to `now` plus one second. The first call for a thread
-/// takes the base from the thread row; later calls keep it and change only their own field.
+/// takes the base from the thread row; later calls keep it and change only their own field. A held
+/// entry is released, since the new change is sent like any other. A user action makes the entry
+/// the user's; auto-done never takes over the user's entry.
 ///
 /// Fails with `QueryReturnedNoRows` when there is no entry and no thread row: a command only queues a
 /// thread it listed.
@@ -37,6 +64,7 @@ pub fn set_wanted(
     conn: &Connection,
     thread_id: &str,
     wanted: Wanted,
+    origin: Origin,
     now: DateTime<Utc>,
 ) -> rusqlite::Result<()> {
     let (read, done, ignored) = match wanted {
@@ -44,25 +72,29 @@ pub fn set_wanted(
         Wanted::Done => (None, Some(true), None),
         Wanted::Ignored(ignored) => (None, None, Some(ignored)),
     };
+    let by_auto_done = origin == Origin::AutoDone;
     let due_at = format_time(now + DELAY);
     let updated = conn.execute(
         "UPDATE action_queue SET
              want_read = COALESCE(?2, want_read),
              want_done = COALESCE(?3, want_done),
              want_ignored = COALESCE(?4, want_ignored),
-             due_at = ?5
+             due_at = ?5,
+             held = 0,
+             by_auto_done = by_auto_done AND ?6
          WHERE thread_id = ?1",
-        params![thread_id, read, done, ignored, due_at],
+        params![thread_id, read, done, ignored, due_at, by_auto_done],
     )?;
     if updated > 0 {
         return Ok(());
     }
     let inserted = conn.execute(
         "INSERT INTO action_queue
-             (thread_id, want_read, want_done, want_ignored, base_unread, base_ignored, due_at)
-         SELECT id, ?2, ?3, ?4, local_unread OR unread_remote, unsubscribed, ?5
+             (thread_id, want_read, want_done, want_ignored, base_unread, base_ignored, due_at,
+              by_auto_done)
+         SELECT id, ?2, ?3, ?4, local_unread OR unread_remote, unsubscribed, ?5, ?6
          FROM thread WHERE id = ?1",
-        params![thread_id, read, done, ignored, due_at],
+        params![thread_id, read, done, ignored, due_at, by_auto_done],
     )?;
     if inserted == 0 {
         return Err(rusqlite::Error::QueryReturnedNoRows);
@@ -79,6 +111,9 @@ pub fn clear_want_read(conn: &Connection, thread_id: &str) -> rusqlite::Result<(
     Ok(())
 }
 
+const ENTRY_COLUMNS: &str = "thread_id, want_read, want_done, want_ignored, base_unread, \
+     base_ignored, due_at, by_auto_done, failures";
+
 fn entry_from_row(row: &Row) -> rusqlite::Result<QueueEntry> {
     Ok(QueueEntry {
         thread_id: row.get(0)?,
@@ -88,26 +123,78 @@ fn entry_from_row(row: &Row) -> rusqlite::Result<QueueEntry> {
         base_unread: row.get(4)?,
         base_ignored: row.get(5)?,
         due_at: row.get(6)?,
+        origin: if row.get(7)? {
+            Origin::AutoDone
+        } else {
+            Origin::User
+        },
+        failures: row.get(8)?,
     })
 }
 
-/// Entries whose `due_at` is `now` or earlier, oldest due first.
+/// Entries whose `due_at` is `now` or earlier and that are not held, oldest due first.
 pub fn due_entries(conn: &Connection, now: DateTime<Utc>) -> rusqlite::Result<Vec<QueueEntry>> {
-    let mut stmt = conn.prepare(
-        "SELECT thread_id, want_read, want_done, want_ignored, base_unread, base_ignored, due_at
-         FROM action_queue WHERE due_at <= ?1
-         ORDER BY due_at, thread_id",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {ENTRY_COLUMNS}
+         FROM action_queue WHERE due_at <= ?1 AND held = 0
+         ORDER BY due_at, thread_id"
+    ))?;
     stmt.query_map(params![format_time(now)], entry_from_row)?
         .collect()
 }
 
-/// The threads queued as done, so a sync does not bring them back.
-pub fn wanted_done_ids(conn: &Connection) -> rusqlite::Result<Vec<String>> {
-    let mut stmt = conn.prepare(
-        "SELECT thread_id FROM action_queue
-         WHERE want_done = 1 ORDER BY thread_id",
+/// The failing entries, in thread order.
+pub fn failing_entries(conn: &Connection) -> rusqlite::Result<Vec<QueueEntry>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {ENTRY_COLUMNS}
+         FROM action_queue WHERE failures >= ?1
+         ORDER BY thread_id"
+    ))?;
+    stmt.query_map(params![FAILING_AFTER], entry_from_row)?
+        .collect()
+}
+
+/// Counts one failed send and holds the entry until `release_held`.
+pub fn record_failure(conn: &Connection, thread_id: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE action_queue SET failures = failures + 1, held = 1 WHERE thread_id = ?1",
+        params![thread_id],
     )?;
+    Ok(())
+}
+
+/// Clears the failures of an entry GitHub accepted a request for.
+pub fn clear_failures(conn: &Connection, thread_id: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE action_queue SET failures = 0, held = 0 WHERE thread_id = ?1",
+        params![thread_id],
+    )?;
+    Ok(())
+}
+
+/// Makes every held entry sendable again. Their `due_at` has passed, so they are due at once.
+pub fn release_held(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("UPDATE action_queue SET held = 0 WHERE held = 1", [])?;
+    Ok(())
+}
+
+/// Whether any entry is held.
+pub fn has_held(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM action_queue WHERE held = 1)",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// The threads a queued Done hides, so a sync does not bring them back. A failing auto-done Done
+/// lists its thread again, so the sync keeps that thread up to date.
+pub fn wanted_done_ids(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT q.thread_id FROM action_queue q
+         WHERE {} ORDER BY q.thread_id",
+        hides_as_done()
+    ))?;
     stmt.query_map([], |row| row.get(0))?.collect()
 }
 
@@ -129,7 +216,7 @@ pub fn queued_count(conn: &Connection) -> rusqlite::Result<u32> {
     conn.query_row("SELECT COUNT(*) FROM action_queue", [], |row| row.get(0))
 }
 
-/// Makes every entry of the account due at `now`.
+/// Makes every entry of the account due at `now`. A held entry stays held.
 pub fn make_all_due(conn: &Connection, now: DateTime<Utc>) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE action_queue SET due_at = ?1 WHERE due_at > ?1",
@@ -138,10 +225,13 @@ pub fn make_all_due(conn: &Connection, now: DateTime<Utc>) -> rusqlite::Result<(
     Ok(())
 }
 
-/// The soonest `due_at` of the account, or `None` for an empty queue.
+/// The soonest `due_at` of the entries not held, or `None` when there is none.
 pub fn earliest_due_at(conn: &Connection) -> rusqlite::Result<Option<DateTime<Utc>>> {
-    let due_at: Option<String> =
-        conn.query_row("SELECT MIN(due_at) FROM action_queue", [], |row| row.get(0))?;
+    let due_at: Option<String> = conn.query_row(
+        "SELECT MIN(due_at) FROM action_queue WHERE held = 0",
+        [],
+        |row| row.get(0),
+    )?;
     Ok(due_at.map(|due_at| {
         DateTime::parse_from_rfc3339(&due_at)
             .expect("the queue writes due_at as RFC 3339")
@@ -154,8 +244,7 @@ pub fn earliest_due_at(conn: &Connection) -> rusqlite::Result<Option<DateTime<Ut
 pub fn stored_entry(conn: &Connection, thread_id: &str) -> rusqlite::Result<QueueEntry> {
     let entry = conn
         .query_row(
-            "SELECT thread_id, want_read, want_done, want_ignored, base_unread, base_ignored, due_at
-             FROM action_queue WHERE thread_id = ?1",
+            &format!("SELECT {ENTRY_COLUMNS} FROM action_queue WHERE thread_id = ?1"),
             params![thread_id],
             entry_from_row,
         )
@@ -227,7 +316,7 @@ pub(crate) mod tests {
     fn should_take_the_base_from_the_thread_row_on_the_first_call() {
         let (_dir, conn) = temp_db();
         seed(&conn, "1", true, true);
-        set_wanted(&conn, "1", Wanted::Read, t(0)).unwrap();
+        set_wanted(&conn, "1", Wanted::Read, Origin::User, t(0)).unwrap();
         assert_eq!(
             entry(&conn, "1"),
             QueueEntry {
@@ -238,6 +327,8 @@ pub(crate) mod tests {
                 base_unread: true,
                 base_ignored: true,
                 due_at: "2027-01-15T08:00:01.000Z".into(),
+                origin: Origin::User,
+                failures: 0,
             }
         );
     }
@@ -246,19 +337,19 @@ pub(crate) mod tests {
     fn should_keep_the_base_and_other_fields_on_later_calls() {
         let (_dir, conn) = temp_db();
         seed(&conn, "1", true, false);
-        set_wanted(&conn, "1", Wanted::Read, t(0)).unwrap();
+        set_wanted(&conn, "1", Wanted::Read, Origin::User, t(0)).unwrap();
         conn.execute("UPDATE thread SET unread_remote = 0, unsubscribed = 1", [])
             .unwrap();
-        set_wanted(&conn, "1", Wanted::Ignored(true), t(5)).unwrap();
+        set_wanted(&conn, "1", Wanted::Ignored(true), Origin::User, t(5)).unwrap();
         let queued = entry(&conn, "1");
         assert_eq!(queued.want_read, Some(true));
         assert_eq!(queued.want_ignored, Some(true));
         assert!(!queued.want_done);
         assert!(queued.base_unread);
         assert!(!queued.base_ignored);
-        set_wanted(&conn, "1", Wanted::Ignored(false), t(6)).unwrap();
+        set_wanted(&conn, "1", Wanted::Ignored(false), Origin::User, t(6)).unwrap();
         assert_eq!(entry(&conn, "1").want_ignored, Some(false));
-        set_wanted(&conn, "1", Wanted::Done, t(7)).unwrap();
+        set_wanted(&conn, "1", Wanted::Done, Origin::User, t(7)).unwrap();
         let queued = entry(&conn, "1");
         assert!(queued.want_done);
         assert_eq!(queued.want_read, Some(true));
@@ -269,18 +360,33 @@ pub(crate) mod tests {
     fn should_move_due_at_to_one_second_after_each_call() {
         let (_dir, conn) = temp_db();
         seed(&conn, "1", true, false);
-        set_wanted(&conn, "1", Wanted::Read, t(0)).unwrap();
+        set_wanted(&conn, "1", Wanted::Read, Origin::User, t(0)).unwrap();
         assert!(due_entries(&conn, t(0)).unwrap().is_empty());
-        set_wanted(&conn, "1", Wanted::Done, t(10)).unwrap();
+        set_wanted(&conn, "1", Wanted::Done, Origin::User, t(10)).unwrap();
         assert!(due_entries(&conn, t(10)).unwrap().is_empty());
         assert_eq!(entry(&conn, "1").due_at, "2027-01-15T08:00:11.000Z");
+    }
+
+    #[test]
+    fn should_make_an_entry_the_users_on_a_user_action_and_never_auto_dones() {
+        let (_dir, conn) = temp_db();
+        seed(&conn, "auto", true, false);
+        seed(&conn, "user", true, false);
+        set_wanted(&conn, "auto", Wanted::Done, Origin::AutoDone, t(0)).unwrap();
+        assert_eq!(entry(&conn, "auto").origin, Origin::AutoDone);
+        set_wanted(&conn, "auto", Wanted::Read, Origin::User, t(1)).unwrap();
+        assert_eq!(entry(&conn, "auto").origin, Origin::User);
+
+        set_wanted(&conn, "user", Wanted::Read, Origin::User, t(0)).unwrap();
+        set_wanted(&conn, "user", Wanted::Done, Origin::AutoDone, t(1)).unwrap();
+        assert_eq!(entry(&conn, "user").origin, Origin::User);
     }
 
     #[test]
     fn should_fail_when_the_thread_is_missing_and_nothing_is_queued() {
         let (_dir, conn) = temp_db();
         seed(&conn, "1", true, false);
-        let result = set_wanted(&conn, "2", Wanted::Read, t(0));
+        let result = set_wanted(&conn, "2", Wanted::Read, Origin::User, t(0));
         assert!(matches!(result, Err(rusqlite::Error::QueryReturnedNoRows)));
         assert!(due_entries(&conn, t(1000)).unwrap().is_empty());
     }
@@ -289,9 +395,9 @@ pub(crate) mod tests {
     fn should_update_an_entry_whose_thread_row_is_gone() {
         let (_dir, conn) = temp_db();
         seed(&conn, "1", true, false);
-        set_wanted(&conn, "1", Wanted::Read, t(0)).unwrap();
+        set_wanted(&conn, "1", Wanted::Read, Origin::User, t(0)).unwrap();
         conn.execute("DELETE FROM thread", []).unwrap();
-        set_wanted(&conn, "1", Wanted::Done, t(1)).unwrap();
+        set_wanted(&conn, "1", Wanted::Done, Origin::User, t(1)).unwrap();
         assert!(entry(&conn, "1").want_done);
     }
 
@@ -299,8 +405,8 @@ pub(crate) mod tests {
     fn should_clear_only_the_wanted_read() {
         let (_dir, conn) = temp_db();
         seed(&conn, "1", true, false);
-        set_wanted(&conn, "1", Wanted::Read, t(0)).unwrap();
-        set_wanted(&conn, "1", Wanted::Ignored(true), t(0)).unwrap();
+        set_wanted(&conn, "1", Wanted::Read, Origin::User, t(0)).unwrap();
+        set_wanted(&conn, "1", Wanted::Ignored(true), Origin::User, t(0)).unwrap();
         clear_want_read(&conn, "1").unwrap();
         let queued = entry(&conn, "1");
         assert_eq!(queued.want_read, None);
@@ -313,9 +419,9 @@ pub(crate) mod tests {
         for id in ["a", "b", "c"] {
             seed(&conn, id, true, false);
         }
-        set_wanted(&conn, "b", Wanted::Read, t(0)).unwrap();
-        set_wanted(&conn, "a", Wanted::Read, t(2)).unwrap();
-        set_wanted(&conn, "c", Wanted::Read, t(9)).unwrap();
+        set_wanted(&conn, "b", Wanted::Read, Origin::User, t(0)).unwrap();
+        set_wanted(&conn, "a", Wanted::Read, Origin::User, t(2)).unwrap();
+        set_wanted(&conn, "c", Wanted::Read, Origin::User, t(9)).unwrap();
         let ids = |now| -> Vec<String> {
             due_entries(&conn, now)
                 .unwrap()
@@ -332,14 +438,21 @@ pub(crate) mod tests {
     #[test]
     fn should_list_the_wanted_done_ids() {
         let (_dir, conn) = temp_db();
-        for id in ["a", "b", "c"] {
+        for id in ["a", "b", "c", "d", "e"] {
             seed(&conn, id, true, false);
         }
-        set_wanted(&conn, "b", Wanted::Done, t(0)).unwrap();
-        set_wanted(&conn, "a", Wanted::Read, t(0)).unwrap();
-        set_wanted(&conn, "c", Wanted::Read, t(0)).unwrap();
-        set_wanted(&conn, "c", Wanted::Done, t(0)).unwrap();
-        assert_eq!(wanted_done_ids(&conn).unwrap(), ["b", "c"]);
+        set_wanted(&conn, "b", Wanted::Done, Origin::User, t(0)).unwrap();
+        set_wanted(&conn, "a", Wanted::Read, Origin::User, t(0)).unwrap();
+        set_wanted(&conn, "c", Wanted::Read, Origin::User, t(0)).unwrap();
+        set_wanted(&conn, "c", Wanted::Done, Origin::User, t(0)).unwrap();
+        set_wanted(&conn, "d", Wanted::Done, Origin::AutoDone, t(0)).unwrap();
+        set_wanted(&conn, "e", Wanted::Done, Origin::AutoDone, t(0)).unwrap();
+        conn.execute(
+            "UPDATE action_queue SET failures = ?1 WHERE thread_id = 'e'",
+            [FAILING_AFTER],
+        )
+        .unwrap();
+        assert_eq!(wanted_done_ids(&conn).unwrap(), ["b", "c", "d"]);
     }
 
     #[test]
@@ -347,8 +460,8 @@ pub(crate) mod tests {
         let (_dir, conn) = temp_db();
         seed(&conn, "1", true, false);
         seed(&conn, "2", true, false);
-        set_wanted(&conn, "1", Wanted::Read, t(0)).unwrap();
-        set_wanted(&conn, "2", Wanted::Read, t(0)).unwrap();
+        set_wanted(&conn, "1", Wanted::Read, Origin::User, t(0)).unwrap();
+        set_wanted(&conn, "2", Wanted::Read, Origin::User, t(0)).unwrap();
         delete(&conn, "1").unwrap();
         let left = due_entries(&conn, t(10)).unwrap();
         assert_eq!(left.len(), 1);
@@ -361,8 +474,8 @@ pub(crate) mod tests {
         seed(&conn, "1", true, false);
         seed(&conn, "2", true, false);
         assert_eq!(queued_count(&conn).unwrap(), 0);
-        set_wanted(&conn, "1", Wanted::Read, t(0)).unwrap();
-        set_wanted(&conn, "2", Wanted::Done, t(0)).unwrap();
+        set_wanted(&conn, "1", Wanted::Read, Origin::User, t(0)).unwrap();
+        set_wanted(&conn, "2", Wanted::Done, Origin::User, t(0)).unwrap();
         assert_eq!(queued_count(&conn).unwrap(), 2);
         delete_all(&conn).unwrap();
         assert_eq!(queued_count(&conn).unwrap(), 0);
@@ -375,8 +488,8 @@ pub(crate) mod tests {
             seed(&conn, id, true, false);
         }
         assert_eq!(earliest_due_at(&conn).unwrap(), None);
-        set_wanted(&conn, "a", Wanted::Read, t(0)).unwrap();
-        set_wanted(&conn, "b", Wanted::Read, t(50)).unwrap();
+        set_wanted(&conn, "a", Wanted::Read, Origin::User, t(0)).unwrap();
+        set_wanted(&conn, "b", Wanted::Read, Origin::User, t(50)).unwrap();
         make_all_due(&conn, t(10)).unwrap();
         assert_eq!(entry(&conn, "a").due_at, "2027-01-15T08:00:01.000Z");
         assert_eq!(entry(&conn, "b").due_at, "2027-01-15T08:00:10.000Z");
@@ -387,21 +500,21 @@ pub(crate) mod tests {
     fn should_rebase_a_sent_read_a_sent_done_and_a_sent_subscription() {
         let (_dir, conn) = temp_db();
         seed(&conn, "1", true, false);
-        set_wanted(&conn, "1", Wanted::Read, t(0)).unwrap();
+        set_wanted(&conn, "1", Wanted::Read, Origin::User, t(0)).unwrap();
         rebase(&conn, "1", Wanted::Read, None).unwrap();
         assert!(!stored_entry(&conn, "1").unwrap().base_unread);
 
-        set_wanted(&conn, "1", Wanted::Ignored(true), t(0)).unwrap();
+        set_wanted(&conn, "1", Wanted::Ignored(true), Origin::User, t(0)).unwrap();
         rebase(&conn, "1", Wanted::Ignored(true), Some(true)).unwrap();
         let queued = stored_entry(&conn, "1").unwrap();
         assert!(queued.base_ignored);
         assert_eq!(queued.want_ignored, None);
 
-        set_wanted(&conn, "1", Wanted::Ignored(false), t(0)).unwrap();
+        set_wanted(&conn, "1", Wanted::Ignored(false), Origin::User, t(0)).unwrap();
         rebase(&conn, "1", Wanted::Ignored(true), Some(true)).unwrap();
         assert_eq!(stored_entry(&conn, "1").unwrap().want_ignored, Some(false));
 
-        set_wanted(&conn, "1", Wanted::Done, t(0)).unwrap();
+        set_wanted(&conn, "1", Wanted::Done, Origin::User, t(0)).unwrap();
         rebase(&conn, "1", Wanted::Done, None).unwrap();
         let queued = stored_entry(&conn, "1").unwrap();
         assert!(!queued.want_done);

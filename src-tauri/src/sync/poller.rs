@@ -19,7 +19,7 @@ use super::activity_check::{CHECK_VERSION, CheckError, CheckFailures, next_batch
 use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish_reconcile};
 use super::branch_check::{self, run_branch_check};
 use super::ci_links::run_links;
-use crate::actions::RecentlyDone;
+use crate::actions::{RecentlyDone, SyncTick};
 use crate::alerts::{self, AlertItem, AlertRules};
 use crate::auth::refresh::{Auth, AuthError, fresh_access_token, refresh_after_unauthorized};
 use crate::auth::token::token_expires_at;
@@ -136,6 +136,9 @@ pub struct SyncShared {
     /// Wakes the action queue worker after each successful unit of work, so actions held while
     /// offline or after a failed request go out once GitHub answers again.
     pub action_wake: Arc<Notify>,
+    /// Sent before `action_wake` after each successful unit of work, with the time of the next
+    /// one. It releases the queued actions GitHub failed to apply, so they are sent again.
+    pub action_tick: SyncTick,
 }
 
 /// What the app asks of the loop. Commands queued together act as one request (see `run`).
@@ -1097,9 +1100,13 @@ impl Syncer {
                 let status = self.build_status(SyncState::Idle);
                 self.publish(status);
                 self.announce_attention();
-                self.shared.action_wake.notify_one();
                 // The poll interval counts from the tick's start, so a long check run shortens the wait.
-                Next::Continue(self.poll_wait().saturating_sub(self.tick_started.elapsed()))
+                let wait = self.poll_wait().saturating_sub(self.tick_started.elapsed());
+                self.shared
+                    .action_tick
+                    .good_sync(Utc::now() + chrono::Duration::from_std(wait).unwrap_or_default());
+                self.shared.action_wake.notify_one();
+                Next::Continue(wait)
             }
             Err(Failure::Offline) => {
                 self.flush_changes();
@@ -1537,6 +1544,7 @@ mod tests {
                     clock,
                 }),
                 action_wake: Arc::new(Notify::new()),
+                action_tick: SyncTick::default(),
             };
             Self {
                 _tmp: tmp,
@@ -4247,6 +4255,7 @@ mod tests {
                 db.as_ref().unwrap(),
                 "1",
                 db::action_queue::Wanted::Done,
+                db::action_queue::Origin::User,
                 Utc::now(),
             )
             .unwrap();
@@ -4388,6 +4397,27 @@ mod tests {
 
         tick(&mut syncer).await;
         assert!(woke(&harness.shared.action_wake).await);
+    }
+
+    /// A failed sync must not release the queued actions GitHub failed to apply, or it would count
+    /// as a retry.
+    #[tokio::test]
+    async fn should_tick_the_action_queue_with_the_next_sync_only_after_a_good_sync() {
+        let server = start_server().await;
+        mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+        let harness = Harness::new(&server.uri());
+        let mut syncer = harness.syncer();
+
+        syncer.settle(Err(Failure::Other)).await;
+        syncer.settle(Err(Failure::Offline)).await;
+        assert_eq!(harness.shared.action_tick.next_sync_at(), None);
+
+        let before = Utc::now();
+        tick(&mut syncer).await;
+        let next_sync_at = harness.shared.action_tick.next_sync_at().unwrap();
+        let wait = (next_sync_at - before).to_std().unwrap();
+        assert!(wait <= syncer.poll_wait() + Duration::from_secs(1));
+        assert!(wait >= syncer.poll_wait() - Duration::from_secs(5));
     }
 
     #[tokio::test]

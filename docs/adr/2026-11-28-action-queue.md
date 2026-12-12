@@ -3,6 +3,7 @@ date: 2026-11-28
 status: accepted
 amended-by:
   - 2026-12-04-done-from-done-listing.md
+  - 2026-12-12-queued-change-retries.md
 ---
 
 # ADR: Action queue

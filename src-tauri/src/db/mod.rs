@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
-pub const SCHEMA_VERSION: i32 = 8;
+pub const SCHEMA_VERSION: i32 = 9;
 
 const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0001_initial.sql"),
@@ -22,6 +22,7 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0006_inbox_indexes.sql"),
     include_str!("migrations/0007_auto_done.sql"),
     include_str!("migrations/0008_head_branch_deletable.sql"),
+    include_str!("migrations/0009_action_queue_failures.sql"),
 ];
 
 /// Why opening the app's database failed.
@@ -413,6 +414,86 @@ mod tests {
             )
             .unwrap();
         assert_eq!((pr, checked_for, matched), (Some(7), None, None));
+    }
+
+    #[test]
+    fn should_keep_queued_actions_as_the_users_with_no_failures_after_migrating() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v8.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..8] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO action_queue
+                     (thread_id, want_read, want_done, want_ignored, base_unread, base_ignored, due_at)
+                 VALUES ('t1', 1, NULL, NULL, 1, 0, '2026-11-01T00:00:01.000Z'),
+                        ('t2', NULL, 1, 1, 0, 0, '2026-11-01T00:00:02.000Z');",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 8).unwrap();
+        }
+
+        let conn = open(&path).unwrap();
+
+        type Row = (
+            String,
+            Option<bool>,
+            Option<bool>,
+            Option<bool>,
+            String,
+            i64,
+            bool,
+            bool,
+        );
+        let rows: Vec<Row> = conn
+            .prepare(
+                "SELECT thread_id, want_read, want_done, want_ignored, due_at, failures, held,
+                        by_auto_done
+                 FROM action_queue ORDER BY thread_id",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "t1".to_owned(),
+                    Some(true),
+                    None,
+                    None,
+                    "2026-11-01T00:00:01.000Z".to_owned(),
+                    0,
+                    false,
+                    false
+                ),
+                (
+                    "t2".to_owned(),
+                    None,
+                    Some(true),
+                    Some(true),
+                    "2026-11-01T00:00:02.000Z".to_owned(),
+                    0,
+                    false,
+                    false
+                ),
+            ]
+        );
     }
 
     fn version_1_connection() -> Connection {

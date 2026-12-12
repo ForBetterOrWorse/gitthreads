@@ -3,10 +3,12 @@
 //! Network actions (`mark_read`, `mark_done`, `unsubscribe`, `subscribe`) only record the wanted
 //! state in `action_queue` (`enqueue`). One worker per signed-in session (`ActionQueue`) sends the
 //! difference between wanted and GitHub's state, one request at a time, at least `REQUEST_SPACING`
-//! apart and never before an entry's `due_at`. A success runs the local write and drops the entry;
-//! a refusal drops the entry, which reverts the overlay, and is reported through `ActionEvents`.
-//! Offline, a rejected sign-in, and a rate limit keep every entry. Local actions touch only the
-//! database.
+//! apart and never before an entry's `due_at`. A success runs the local write and drops the entry.
+//! A thread GitHub no longer has drops its entry quietly. Any other failure keeps the entry and the
+//! screen's change, and holds the entry until the poller's next good sync (`SyncTick`), which sends
+//! it again. An entry that failed `FAILING_AFTER` times is failing, and the worker reports that
+//! state through `ActionEvents`. Offline, a rejected sign-in, and a rate limit keep every entry.
+//! Local actions touch only the database.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -25,17 +27,17 @@ use crate::alerts;
 use crate::auth::refresh::{
     Auth, AuthError, fresh_access_token, invalidate_rejected_token, refresh_after_unauthorized,
 };
-use crate::db::action_queue::{self, QueueEntry, Wanted};
+use crate::db::action_queue::{self, FAILING_AFTER, Origin, QueueEntry, Wanted};
 use crate::db::{account, threads};
 use crate::dto::{
-    ActionFailure, ActionOutcome, ActionsFailed, SyncState, SyncStatus, Thread, TriageKind,
+    ActionOutcome, InboxChangeSource, InboxChanged, QueueFailing, SyncState, SyncStatus, TriageKind,
 };
 use crate::error::AppError;
 use crate::github::GitHubClient;
 use crate::github::limits::RequestError;
 use crate::github::rest::RestResponse;
 use crate::state::{AppState, ClosableDb, lock_db};
-use crate::sync::poller::Sleeper;
+use crate::sync::poller::{INBOX_CHANGED_EVENT, Sleeper};
 
 pub const REQUEST_SPACING: Duration = Duration::from_secs(1);
 /// How long a thread stays in `RecentlyDone` after its `DELETE` succeeded. It outlasts the 20 s
@@ -43,13 +45,9 @@ pub const REQUEST_SPACING: Duration = Duration::from_secs(1);
 /// applies.
 pub const PENDING_DONE_GRACE: Duration = Duration::from_secs(30);
 
-pub const ACTIONS_FAILED_EVENT: &str = "actions-failed";
+pub const QUEUE_FAILING_EVENT: &str = "queue-failing";
 
-const REASON_NOT_FOUND: &str = "thread not found on GitHub";
-const REASON_FORBIDDEN: &str = "GitHub refused the request";
-const REASON_BAD_RESPONSE: &str = "GitHub sent an unexpected response";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NetworkAction {
     MarkRead,
     MarkDone,
@@ -122,13 +120,6 @@ pub fn requests_for(entry: &QueueEntry) -> Vec<NetworkAction> {
     requests
 }
 
-fn failure(thread_id: &str, reason: &str) -> ActionFailure {
-    ActionFailure {
-        thread_id: thread_id.to_owned(),
-        reason: reason.to_owned(),
-    }
-}
-
 fn dedup(ids: Vec<String>) -> Vec<String> {
     let mut seen = HashSet::new();
     ids.into_iter()
@@ -188,7 +179,7 @@ pub fn enqueue(
     in_account(db, |conn| {
         let tx = conn.unchecked_transaction()?;
         for id in &ids {
-            match action_queue::set_wanted(&tx, id, wanted, now) {
+            match action_queue::set_wanted(&tx, id, wanted, Origin::User, now) {
                 Ok(()) | Err(rusqlite::Error::QueryReturnedNoRows) => {}
                 Err(error) => return Err(error),
             }
@@ -245,30 +236,73 @@ impl Clock for SystemClock {
     }
 }
 
-/// One refused request, with the thread as it now lists (the entry dropped). `threads` is empty
-/// and `removed_thread_ids` names the thread when it no longer lists.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Refusal {
-    pub action: NetworkAction,
-    pub failures: Vec<ActionFailure>,
-    pub threads: Vec<Thread>,
-    pub removed_thread_ids: Vec<String>,
+/// The failing entries as `queue-failing` reports them. `next_sync_at` is the time of the next sync,
+/// when they are sent again.
+pub fn queue_failing(
+    conn: &Connection,
+    next_sync_at: Option<DateTime<Utc>>,
+) -> rusqlite::Result<QueueFailing> {
+    let mut actions = HashSet::new();
+    let mut auto_done = false;
+    for entry in action_queue::failing_entries(conn)? {
+        match entry.origin {
+            Origin::AutoDone => auto_done = true,
+            Origin::User => actions.extend(requests_for(&entry)),
+        }
+    }
+    let kinds: Vec<TriageKind> = [
+        NetworkAction::MarkDone,
+        NetworkAction::MarkRead,
+        NetworkAction::Unsubscribe,
+        NetworkAction::Subscribe,
+    ]
+    .into_iter()
+    .filter(|action| actions.contains(action))
+    .map(NetworkAction::kind)
+    .collect();
+    let failing = !kinds.is_empty() || auto_done;
+    Ok(QueueFailing {
+        kinds,
+        auto_done,
+        retry_at: next_sync_at
+            .filter(|_| failing)
+            .map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true)),
+    })
 }
 
-impl From<&Refusal> for ActionsFailed {
-    fn from(refusal: &Refusal) -> Self {
-        Self {
-            kind: refusal.action.kind(),
-            failures: refusal.failures.clone(),
-            threads: refusal.threads.clone(),
-            removed_thread_ids: refusal.removed_thread_ids.clone(),
-        }
+/// The poller's good syncs, as the action queue sees them. Each one releases the held entries and
+/// carries the time of the next sync. A wake from an enqueue carries none, so it releases nothing.
+#[derive(Clone)]
+pub struct SyncTick(Arc<watch::Sender<Option<DateTime<Utc>>>>);
+
+impl Default for SyncTick {
+    fn default() -> Self {
+        Self(Arc::new(watch::channel(None).0))
+    }
+}
+
+impl SyncTick {
+    /// Called after each good sync, before the poller wakes the worker.
+    pub fn good_sync(&self, next_sync_at: DateTime<Utc>) {
+        self.0.send_replace(Some(next_sync_at));
+    }
+
+    /// The next sync announced by the last good sync, or `None` before the first one.
+    pub fn next_sync_at(&self) -> Option<DateTime<Utc>> {
+        *self.0.borrow()
+    }
+
+    fn subscribe(&self) -> watch::Receiver<Option<DateTime<Utc>>> {
+        self.0.subscribe()
     }
 }
 
 /// Where the worker reports: Tauri in the app, a recorder in tests.
 pub trait ActionEvents: Send + Sync {
-    fn refused(&self, refusal: &Refusal);
+    /// The failing entries changed, or their retry time did.
+    fn failing(&self, failing: &QueueFailing);
+    /// A thread started or stopped listing because auto-done's Done became failing or went through.
+    fn inbox_changed(&self);
     fn badge(&self, unread: i64);
     /// A request could not read the sign-in saved on the computer.
     fn sign_in_unreadable(&self);
@@ -285,10 +319,15 @@ impl TauriActionEvents {
 }
 
 impl ActionEvents for TauriActionEvents {
-    fn refused(&self, refusal: &Refusal) {
-        let _ = self
-            .app
-            .emit(ACTIONS_FAILED_EVENT, ActionsFailed::from(refusal));
+    fn failing(&self, failing: &QueueFailing) {
+        let _ = self.app.emit(QUEUE_FAILING_EVENT, failing);
+    }
+
+    fn inbox_changed(&self) {
+        let _ = self.app.emit(
+            INBOX_CHANGED_EVENT,
+            InboxChanged::from_sync(&[], InboxChangeSource::Sync),
+        );
     }
 
     fn badge(&self, unread: i64) {
@@ -361,6 +400,8 @@ pub enum WorkerState {
     Running,
     /// Waits for `ActionQueue::notify`, or for the rate limit to end.
     Paused(Pause),
+    /// Only held entries are left, waiting for the next good sync.
+    Held,
 }
 
 /// The running worker of one signed-in session.
@@ -377,15 +418,23 @@ impl ActionQueue {
 
     fn spawn_with(shared: QueueShared, spawn: impl FnOnce(Worker) -> JoinHandle<()>) -> Self {
         let wake = Arc::new(Notify::new());
+        let tick = SyncTick::default();
         let stopped = Arc::new(AtomicBool::new(false));
         let (state_tx, state) = watch::channel(WorkerState::Running);
         let handle = QueueHandle {
             wake: Arc::clone(&wake),
+            tick: tick.clone(),
             state,
             db: Arc::clone(&shared.db),
             clock: Arc::clone(&shared.clock),
         };
-        let worker = Worker::new(shared, wake, Arc::clone(&stopped), state_tx);
+        let worker = Worker::new(
+            shared,
+            wake,
+            tick.subscribe(),
+            Arc::clone(&stopped),
+            state_tx,
+        );
         Self {
             handle,
             stopped,
@@ -403,6 +452,11 @@ impl ActionQueue {
         Arc::clone(&self.handle.wake)
     }
 
+    /// The tick the poller sends after a successful sync, before the wake.
+    pub fn sync_tick(&self) -> SyncTick {
+        self.handle.tick.clone()
+    }
+
     pub fn notify(&self) {
         self.handle.notify();
     }
@@ -418,6 +472,7 @@ impl ActionQueue {
 #[derive(Clone)]
 pub struct QueueHandle {
     wake: Arc<Notify>,
+    tick: SyncTick,
     state: watch::Receiver<WorkerState>,
     db: Arc<ClosableDb>,
     clock: Arc<dyn Clock>,
@@ -427,6 +482,11 @@ impl QueueHandle {
     /// Wakes the worker after an enqueue. Wakes that arrive while it is busy collapse into one.
     pub fn notify(&self) {
         self.wake.notify_one();
+    }
+
+    /// The next sync, when held entries are sent again, or `None` before the first good sync.
+    pub fn next_sync_at(&self) -> Option<DateTime<Utc>> {
+        self.tick.next_sync_at()
     }
 
     /// Makes every entry of the active account due now and wakes the worker.
@@ -444,7 +504,8 @@ impl QueueHandle {
     }
 
     /// Sends everything queued now and waits at most `timeout` for the worker to finish or stop.
-    /// Returns how many entries are left, which after a timeout includes the request in flight.
+    /// Returns how many entries are left, which includes held entries and, after a timeout, the
+    /// request in flight.
     pub async fn send_all(&self, timeout: Duration) -> Result<u32, AppError> {
         self.send_all_now()?;
         match tokio::time::timeout(timeout, self.settled()).await {
@@ -453,20 +514,25 @@ impl QueueHandle {
         }
     }
 
-    /// After `send_all_now`: resolves when the queue is empty, the worker is paused, or the worker
-    /// stopped, and returns how many entries are left. A pause other than a rate limit that was
-    /// published before the call is stale, because the wake makes the worker try again; a rate
-    /// limit holds until its resume time either way.
+    /// After `send_all_now`: resolves when the queue is empty, the worker is paused, only held
+    /// entries are left, or the worker stopped, and returns how many entries are left. A pause
+    /// other than a rate limit, or a hold, that was published before the call is stale, because
+    /// the wake makes the worker try again; a rate limit holds until its resume time either way.
     pub async fn settled(&self) -> Result<u32, AppError> {
         let mut state = self.state.clone();
-        let mut fresh = !matches!(
-            *state.borrow_and_update(),
-            WorkerState::Paused(pause) if pause != Pause::RateLimited
-        );
+        let mut fresh = match *state.borrow_and_update() {
+            WorkerState::Running => true,
+            WorkerState::Paused(pause) => pause == Pause::RateLimited,
+            WorkerState::Held => false,
+        };
         loop {
-            let paused = fresh && matches!(*state.borrow_and_update(), WorkerState::Paused(_));
+            let waiting = fresh
+                && matches!(
+                    *state.borrow_and_update(),
+                    WorkerState::Paused(_) | WorkerState::Held
+                );
             let remaining = queued_count(&self.db)?;
-            if paused || remaining == 0 {
+            if waiting || remaining == 0 {
                 return Ok(remaining);
             }
             if state.changed().await.is_err() {
@@ -525,6 +591,8 @@ enum Step {
     Wait(Duration),
     /// The queue is empty.
     Idle,
+    /// Only held entries are left.
+    Held,
     Paused(Pause),
     RateLimited(DateTime<Utc>),
     Stopped,
@@ -553,6 +621,7 @@ struct Token {
 enum Next {
     Due(QueueEntry),
     Later(DateTime<Utc>),
+    Held,
     Empty,
 }
 
@@ -560,28 +629,42 @@ struct Worker {
     shared: QueueShared,
     signed_in: bool,
     wake: Arc<Notify>,
+    tick: watch::Receiver<Option<DateTime<Utc>>>,
     stopped: Arc<AtomicBool>,
     state: watch::Sender<WorkerState>,
     token: Option<Token>,
     last_sent_at: Option<DateTime<Utc>>,
+    /// The next sync, from the last good sync's tick.
+    next_sync_at: Option<DateTime<Utc>>,
+    /// The failing state last reported, which starts as the state the database holds, as the
+    /// webview's snapshot does.
+    reported: QueueFailing,
 }
 
 impl Worker {
     fn new(
         shared: QueueShared,
         wake: Arc<Notify>,
+        tick: watch::Receiver<Option<DateTime<Utc>>>,
         stopped: Arc<AtomicBool>,
         state: watch::Sender<WorkerState>,
     ) -> Self {
         let signed_in = has_account(&shared.db).unwrap_or(false);
+        let reported = lock_db(&shared.db)
+            .as_ref()
+            .and_then(|conn| queue_failing(conn, None).ok())
+            .unwrap_or_default();
         Self {
             shared,
             signed_in,
             wake,
+            tick,
             stopped,
             state,
             token: None,
             last_sent_at: None,
+            next_sync_at: None,
+            reported,
         }
     }
 
@@ -610,6 +693,11 @@ impl Worker {
             }
             Step::Idle => {
                 self.state.send_replace(WorkerState::Running);
+                self.token = None;
+                self.wake.notified().await;
+            }
+            Step::Held => {
+                self.state.send_replace(WorkerState::Held);
                 self.token = None;
                 self.wake.notified().await;
             }
@@ -654,19 +742,29 @@ impl Worker {
         if !self.signed_in {
             return Ok(Step::Stopped);
         }
+        if self.tick.has_changed().unwrap_or(false) {
+            self.next_sync_at = *self.tick.borrow_and_update();
+            self.with_db(|conn| action_queue::release_held(conn))?;
+            self.report()?;
+        }
         let now = self.shared.clock.now();
         let next = self.with_db(|conn| {
             if let Some(entry) = action_queue::due_entries(conn, now)?.into_iter().next() {
                 return Ok(Next::Due(entry));
             }
-            Ok(match action_queue::earliest_due_at(conn)? {
-                Some(due_at) => Next::Later(due_at),
-                None => Next::Empty,
+            if let Some(due_at) = action_queue::earliest_due_at(conn)? {
+                return Ok(Next::Later(due_at));
+            }
+            Ok(if action_queue::has_held(conn)? {
+                Next::Held
+            } else {
+                Next::Empty
             })
         })?;
         let entry = match next {
             Next::Due(entry) => entry,
             Next::Later(due_at) => return Ok(Step::Wait(until(due_at, now))),
+            Next::Held => return Ok(Step::Held),
             Next::Empty => return Ok(Step::Idle),
         };
         let Some(&action) = requests_for(&entry).first() else {
@@ -701,12 +799,10 @@ impl Worker {
             Err(RequestError::RateLimited { resume_at }) => Ok(Step::RateLimited(resume_at)),
             Err(RequestError::Offline) => Ok(Step::Paused(Pause::Offline)),
             Err(RequestError::Unauthorized) => Ok(self.unauthorized().await),
-            Err(RequestError::NotFound) => self.refuse(id, REASON_NOT_FOUND),
-            Err(RequestError::Forbidden(_)) => self.refuse(id, REASON_FORBIDDEN),
-            Err(RequestError::Http { status, .. }) => {
-                self.refuse(id, &format!("GitHub returned HTTP {status}"))
-            }
-            Err(RequestError::GraphQl(_)) => self.refuse(id, "GitHub returned an error"),
+            Err(RequestError::NotFound) => self.dropped(id),
+            Err(
+                RequestError::Forbidden(_) | RequestError::Http { .. } | RequestError::GraphQl(_),
+            ) => self.failed(id),
         }
     }
 
@@ -775,7 +871,7 @@ impl Worker {
             NetworkAction::Unsubscribe | NetworkAction::Subscribe => {
                 match response_ignored(response) {
                     Some(ignored) => Some(ignored),
-                    None => return self.refuse(thread_id, REASON_BAD_RESPONSE),
+                    None => return self.failed(thread_id),
                 }
             }
             NetworkAction::MarkRead | NetworkAction::MarkDone => None,
@@ -787,10 +883,11 @@ impl Worker {
                 .hold(thread_id, &self.shared.sleeper);
         }
         let ids = [thread_id.to_owned()];
-        self.with_db(|conn| {
+        let hidden_again = self.with_db(|conn| {
+            let entry = action_queue::stored_entry(conn, thread_id)?;
             match action {
                 NetworkAction::MarkRead => {
-                    if action_queue::stored_entry(conn, thread_id)?.want_read == Some(true) {
+                    if entry.want_read == Some(true) {
                         let read_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
                         threads::mark_read_local(conn, &ids, &read_at)?;
                     }
@@ -804,30 +901,65 @@ impl Worker {
             action_queue::rebase(conn, thread_id, action.wanted(), ignored)?;
             if requests_for(&action_queue::stored_entry(conn, thread_id)?).is_empty() {
                 action_queue::delete(conn, thread_id)?;
+            } else {
+                action_queue::clear_failures(conn, thread_id)?;
             }
-            Ok(Step::Continue)
-        })
+            // Auto-done's failing Done listed the thread; done now, it leaves the list.
+            Ok(action == NetworkAction::MarkDone
+                && entry.origin == Origin::AutoDone
+                && entry.is_failing())
+        })?;
+        if hidden_again {
+            self.listing_changed()?;
+        }
+        self.report()?;
+        Ok(Step::Continue)
     }
 
-    /// Drops the entry, which reverts the overlay, and reports every request it still wanted.
-    fn refuse(&mut self, thread_id: &str, reason: &str) -> Result<Step, Halt> {
-        let (dropped, reverted, unread) = self.with_db(|conn| {
-            let entry = action_queue::stored_entry(conn, thread_id)?;
+    /// GitHub no longer has the thread, so there is nothing left to send or to report.
+    fn dropped(&mut self, thread_id: &str) -> Result<Step, Halt> {
+        let unread = self.with_db(|conn| {
             action_queue::delete(conn, thread_id)?;
-            let reverted = outcome(conn, &[thread_id.to_owned()])?;
-            let unread = threads::unread_item_count(conn)?;
-            Ok((requests_for(&entry), reverted, unread))
+            threads::unread_item_count(conn)
         })?;
-        for action in dropped {
-            self.shared.events.refused(&Refusal {
-                action,
-                failures: vec![failure(thread_id, reason)],
-                threads: reverted.threads.clone(),
-                removed_thread_ids: reverted.removed_thread_ids.clone(),
-            });
-        }
         self.shared.events.badge(unread);
+        self.report()?;
         Ok(Step::Continue)
+    }
+
+    /// Keeps the entry, so the screen keeps the change, and holds it until the next good sync.
+    fn failed(&mut self, thread_id: &str) -> Result<Step, Halt> {
+        let listed_again = self.with_db(|conn| {
+            action_queue::record_failure(conn, thread_id)?;
+            let entry = action_queue::stored_entry(conn, thread_id)?;
+            // Auto-done's Done stops hiding the thread once it is failing.
+            Ok(entry.origin == Origin::AutoDone
+                && entry.want_done
+                && entry.failures == FAILING_AFTER)
+        })?;
+        if listed_again {
+            self.listing_changed()?;
+        }
+        self.report()?;
+        Ok(Step::Continue)
+    }
+
+    fn listing_changed(&self) -> Result<(), Halt> {
+        let unread = self.with_db(|conn| threads::unread_item_count(conn))?;
+        self.shared.events.inbox_changed();
+        self.shared.events.badge(unread);
+        Ok(())
+    }
+
+    /// Reports the failing state when it or its retry time changed.
+    fn report(&mut self) -> Result<(), Halt> {
+        let next_sync_at = self.next_sync_at;
+        let failing = self.with_db(|conn| queue_failing(conn, next_sync_at))?;
+        if failing != self.reported {
+            self.shared.events.failing(&failing);
+            self.reported = failing;
+        }
+        Ok(())
     }
 }
 
@@ -921,14 +1053,19 @@ mod tests {
 
     #[derive(Default)]
     struct Recorder {
-        refusals: Mutex<Vec<Refusal>>,
+        failings: Mutex<Vec<QueueFailing>>,
+        inbox_changes: AtomicU64,
         badges: Mutex<Vec<i64>>,
         unreadable_reports: AtomicU64,
     }
 
     impl ActionEvents for Recorder {
-        fn refused(&self, refusal: &Refusal) {
-            self.refusals.lock().unwrap().push(refusal.clone());
+        fn failing(&self, failing: &QueueFailing) {
+            self.failings.lock().unwrap().push(failing.clone());
+        }
+
+        fn inbox_changed(&self) {
+            self.inbox_changes.fetch_add(1, Ordering::SeqCst);
         }
 
         fn badge(&self, unread: i64) {
@@ -983,6 +1120,8 @@ mod tests {
         recorder: Arc<Recorder>,
         shared: QueueShared,
         log: RequestLog,
+        wake: Arc<Notify>,
+        tick: SyncTick,
     }
 
     impl Harness {
@@ -1044,6 +1183,8 @@ mod tests {
                 recorder,
                 shared,
                 log: Arc::new(Mutex::new(Vec::new())),
+                wake: Arc::new(Notify::new()),
+                tick: SyncTick::default(),
             }
         }
 
@@ -1051,10 +1192,19 @@ mod tests {
             let (state, _) = watch::channel(WorkerState::Running);
             Worker::new(
                 self.shared.clone(),
-                Arc::new(Notify::new()),
+                Arc::clone(&self.wake),
+                self.tick.subscribe(),
                 Arc::new(AtomicBool::new(false)),
                 state,
             )
+        }
+
+        /// A good sync that announces the next one `after` from now.
+        fn good_sync(&self, after: Duration) -> DateTime<Utc> {
+            let next_sync_at = self.time.now() + chrono::Duration::from_std(after).unwrap();
+            self.tick.good_sync(next_sync_at);
+            self.wake.notify_one();
+            next_sync_at
         }
 
         fn queue(&self, action: NetworkAction, ids: &[&str]) -> ActionOutcome {
@@ -1095,10 +1245,48 @@ mod tests {
                 .ok()
         }
 
+        /// Every entry, held or not, in thread order.
         fn queued(&self) -> Vec<QueueEntry> {
             let db = lock_db(&self.shared.db);
-            action_queue::due_entries(db.as_ref().unwrap(), Utc::now() + chrono::Duration::days(1))
+            let conn = db.as_ref().unwrap();
+            let ids: Vec<String> = conn
+                .prepare("SELECT thread_id FROM action_queue ORDER BY thread_id")
                 .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            ids.iter()
+                .map(|id| action_queue::stored_entry(conn, id).unwrap())
+                .collect()
+        }
+
+        fn failures(&self, id: &str) -> u32 {
+            let db = lock_db(&self.shared.db);
+            action_queue::stored_entry(db.as_ref().unwrap(), id)
+                .unwrap()
+                .failures
+        }
+
+        fn queue_auto_done(&self, id: &str) {
+            let db = lock_db(&self.shared.db);
+            action_queue::set_wanted(
+                db.as_ref().unwrap(),
+                id,
+                Wanted::Done,
+                Origin::AutoDone,
+                self.time.now(),
+            )
+            .unwrap();
+        }
+
+        fn listed_ids(&self) -> Vec<String> {
+            let db = lock_db(&self.shared.db);
+            threads::list_for_ui(db.as_ref().unwrap())
+                .unwrap()
+                .into_iter()
+                .map(|thread| thread.id)
+                .collect()
         }
 
         fn grace_ids(&self) -> Vec<String> {
@@ -1133,8 +1321,12 @@ mod tests {
             threads::set_bookmarked(db.as_ref().unwrap(), &[id.to_owned()], true).unwrap();
         }
 
-        fn refusals(&self) -> Vec<Refusal> {
-            self.recorder.refusals.lock().unwrap().clone()
+        fn failings(&self) -> Vec<QueueFailing> {
+            self.recorder.failings.lock().unwrap().clone()
+        }
+
+        fn inbox_changes(&self) -> u64 {
+            self.recorder.inbox_changes.load(Ordering::SeqCst)
         }
 
         async fn request_count(&self) -> usize {
@@ -1165,18 +1357,6 @@ mod tests {
         }
     }
 
-    fn reasons(refusals: &[Refusal]) -> Vec<(NetworkAction, &str, &str)> {
-        refusals
-            .iter()
-            .flat_map(|refusal| {
-                refusal
-                    .failures
-                    .iter()
-                    .map(|f| (refusal.action, f.thread_id.as_str(), f.reason.as_str()))
-            })
-            .collect()
-    }
-
     fn entry(want_read: Option<bool>, want_done: bool, want_ignored: Option<bool>) -> QueueEntry {
         QueueEntry {
             thread_id: "t".to_owned(),
@@ -1186,6 +1366,8 @@ mod tests {
             base_unread: true,
             base_ignored: false,
             due_at: String::new(),
+            origin: Origin::User,
+            failures: 0,
         }
     }
 
@@ -1333,83 +1515,219 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_refuse_the_entry_when_the_subscription_response_lacks_ignored() {
-        let h = Harness::new(&["t1"]).await;
-        h.respond(
-            "PUT",
+    async fn should_keep_and_hold_the_entry_on_any_failure_but_not_found() {
+        let failures = [
             ResponseTemplate::new(200).set_body_json(json!({ "subscribed": true })),
-        )
-        .await;
+            ResponseTemplate::new(403).set_body_json(json!({ "message": "secret detail" })),
+            ResponseTemplate::new(422).set_body_json(json!({ "message": "secret detail" })),
+            ResponseTemplate::new(500),
+        ];
+        for response in failures {
+            let h = Harness::new(&["t1"]).await;
+            h.respond("PUT", response).await;
 
-        h.run(NetworkAction::Unsubscribe, &["t1"]).await;
+            assert_eq!(h.run(NetworkAction::Unsubscribe, &["t1"]).await, Step::Held);
 
-        assert_eq!(
-            reasons(&h.refusals()),
-            vec![(
-                NetworkAction::Unsubscribe,
-                "t1",
-                "GitHub sent an unexpected response"
-            )]
-        );
-        assert!(!h.unsubscribed("t1"));
-        assert!(h.queued().is_empty());
+            assert!(!h.unsubscribed("t1"));
+            let queued = h.queued();
+            assert_eq!(queued.len(), 1);
+            assert_eq!(queued[0].want_ignored, Some(true));
+            assert_eq!(queued[0].failures, 1);
+            assert_eq!(h.request_count().await, 1);
+        }
     }
 
     #[tokio::test]
-    async fn should_refuse_only_the_rejected_thread_and_report_its_reverted_row() {
-        let h = Harness::new(&["t1", "t2", "t3"]).await;
+    async fn should_send_a_failed_entry_again_on_the_next_good_sync_and_not_on_an_enqueue() {
+        let h = Harness::new(&["t1", "t2", "t3", "t4"]).await;
         Mock::given(method("DELETE"))
             .and(path("/notifications/threads/t2"))
-            .respond_with(
-                ResponseTemplate::new(422).set_body_json(json!({ "message": "secret detail" })),
-            )
+            .respond_with(ResponseTemplate::new(500))
+            .up_to_n_times(1)
             .mount(&h.server)
             .await;
         h.respond("DELETE", ResponseTemplate::new(204)).await;
+        let mut worker = h.worker();
 
-        h.run(NetworkAction::MarkDone, &["t1", "t2", "t3"]).await;
+        h.queue(NetworkAction::MarkDone, &["t1", "t2", "t3"]);
+        assert_eq!(drain(&mut worker).await, Step::Held);
 
-        let refusals = h.refusals();
-        assert_eq!(
-            reasons(&refusals),
-            vec![(NetworkAction::MarkDone, "t2", "GitHub returned HTTP 422")]
-        );
-        assert_eq!(
-            refusals[0]
-                .threads
-                .iter()
-                .map(|t| (t.id.as_str(), t.is_done))
-                .collect::<Vec<_>>(),
-            [("t2", false)]
-        );
-        assert!(refusals[0].removed_thread_ids.is_empty());
-        assert_eq!(*h.recorder.badges.lock().unwrap(), vec![1]);
         assert_eq!(h.row("t1"), Some((true, false, false, true)));
         assert_eq!(h.row("t2"), Some((true, false, false, false)));
         assert_eq!(h.row("t3"), Some((true, false, false, true)));
+        assert_eq!(h.failures("t2"), 1);
+        assert_eq!(h.listed_ids(), ["t4"]);
+
+        h.queue(NetworkAction::MarkDone, &["t4"]);
+        h.wake.notify_one();
+        assert_eq!(drain(&mut worker).await, Step::Held);
+        assert_eq!(h.row("t4"), Some((true, false, false, true)));
+        assert_eq!(h.requests_to("/notifications/threads/t2").await.len(), 1);
+
+        h.good_sync(Duration::from_secs(60));
+        assert_eq!(drain(&mut worker).await, Step::Idle);
+
+        assert_eq!(h.requests_to("/notifications/threads/t2").await.len(), 2);
+        assert_eq!(h.row("t2"), Some((true, false, false, true)));
         assert!(h.queued().is_empty());
-        assert_eq!(h.grace_ids(), vec!["t1", "t3"]);
+        assert!(h.failings().is_empty());
     }
 
     #[tokio::test]
-    async fn should_report_a_refused_thread_that_no_longer_lists_as_removed() {
+    async fn should_drop_the_entry_quietly_when_github_no_longer_has_the_thread() {
         let h = Harness::new(&["t1"]).await;
         h.respond("PATCH", ResponseTemplate::new(404)).await;
-        h.queue(NetworkAction::MarkRead, &["t1"]);
-        {
-            let db = lock_db(&h.shared.db);
-            threads::mark_done_local(db.as_ref().unwrap(), &["t1".to_owned()]).unwrap();
+
+        assert_eq!(h.run(NetworkAction::MarkRead, &["t1"]).await, Step::Idle);
+
+        assert!(h.queued().is_empty());
+        assert!(h.failings().is_empty());
+        assert_eq!(h.inbox_changes(), 0);
+        assert_eq!(h.request_count().await, 1);
+    }
+
+    fn failing(kinds: &[TriageKind], auto_done: bool, retry_at: DateTime<Utc>) -> QueueFailing {
+        QueueFailing {
+            kinds: kinds.to_vec(),
+            auto_done,
+            retry_at: Some(retry_at.to_rfc3339_opts(SecondsFormat::Secs, true)),
         }
+    }
 
-        drain(&mut h.worker()).await;
+    #[tokio::test]
+    async fn should_report_failing_after_two_failed_resends_with_the_next_sync_time() {
+        let h = Harness::new(&["t1"]).await;
+        Mock::given(method("PATCH"))
+            .respond_with(ResponseTemplate::new(502))
+            .up_to_n_times(4)
+            .mount(&h.server)
+            .await;
+        h.respond("PATCH", ResponseTemplate::new(205)).await;
+        let mut worker = h.worker();
+        let read = [TriageKind::Read];
 
-        let refusals = h.refusals();
+        h.queue(NetworkAction::MarkRead, &["t1"]);
+        drain(&mut worker).await;
+        h.good_sync(Duration::from_secs(60));
+        drain(&mut worker).await;
+        assert!(h.failings().is_empty());
+
+        let second = h.good_sync(Duration::from_secs(60));
+        drain(&mut worker).await;
+        assert_eq!(h.failings(), [failing(&read, false, second)]);
+
+        let third = h.good_sync(Duration::from_secs(60));
+        drain(&mut worker).await;
         assert_eq!(
-            reasons(&refusals),
-            vec![(NetworkAction::MarkRead, "t1", "thread not found on GitHub")]
+            h.failings(),
+            [failing(&read, false, second), failing(&read, false, third)]
         );
-        assert!(refusals[0].threads.is_empty());
-        assert_eq!(refusals[0].removed_thread_ids, ["t1"]);
+        assert_eq!(h.failures("t1"), 4);
+
+        let fourth = h.good_sync(Duration::from_secs(60));
+        assert_eq!(drain(&mut worker).await, Step::Idle);
+        assert_eq!(
+            h.failings(),
+            [
+                failing(&read, false, second),
+                failing(&read, false, third),
+                failing(&read, false, fourth),
+                QueueFailing::default()
+            ]
+        );
+        assert_eq!(h.request_count().await, 5);
+        assert!(h.queued().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_report_auto_done_apart_from_the_users_actions_until_the_user_acts_on_it() {
+        let h = Harness::new(&["t1", "t2"]).await;
+        h.respond("DELETE", ResponseTemplate::new(500)).await;
+        h.respond("PUT", ResponseTemplate::new(500)).await;
+        let mut worker = h.worker();
+
+        h.queue_auto_done("t1");
+        h.queue(NetworkAction::Unsubscribe, &["t2"]);
+        drain(&mut worker).await;
+        h.good_sync(Duration::from_secs(60));
+        drain(&mut worker).await;
+        let retry_at = h.good_sync(Duration::from_secs(60));
+        drain(&mut worker).await;
+        assert_eq!(
+            h.failings().last(),
+            Some(&failing(&[TriageKind::Unsubscribe], true, retry_at))
+        );
+
+        h.queue(NetworkAction::MarkDone, &["t1"]);
+        let retry_at = h.good_sync(Duration::from_secs(60));
+        drain(&mut worker).await;
+        assert_eq!(
+            h.failings().last(),
+            Some(&failing(
+                &[TriageKind::Done, TriageKind::Unsubscribe],
+                false,
+                retry_at
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn should_list_a_failing_auto_done_thread_until_its_done_goes_through_and_never_alert() {
+        let h = Harness::new(&["t1"]).await;
+        lock_db(&h.shared.db)
+            .as_ref()
+            .unwrap()
+            .execute(
+                "INSERT INTO attention_event (thread_id, event_id, category, created_at)
+                 VALUES ('t1', 'e1', 'mention', '2026-11-16T06:00:00Z')",
+                [],
+            )
+            .unwrap();
+        let alerted = || -> (Vec<String>, Vec<String>) {
+            let db = lock_db(&h.shared.db);
+            let conn = db.as_ref().unwrap();
+            let rows = threads::alert_rows(conn).unwrap();
+            let keys = crate::db::attention_events::alert_keys(conn).unwrap();
+            (
+                rows.into_iter().map(|row| row.id).collect(),
+                keys.into_iter().map(|key| key.thread_id).collect(),
+            )
+        };
+        let unread =
+            || threads::unread_item_count(lock_db(&h.shared.db).as_ref().unwrap()).unwrap();
+        assert_eq!(alerted(), (vec!["t1".to_owned()], vec!["t1".to_owned()]));
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(500))
+            .up_to_n_times(3)
+            .mount(&h.server)
+            .await;
+        h.respond("DELETE", ResponseTemplate::new(204)).await;
+        let mut worker = h.worker();
+
+        h.queue_auto_done("t1");
+        drain(&mut worker).await;
+        h.good_sync(Duration::from_secs(60));
+        drain(&mut worker).await;
+        assert!(h.listed_ids().is_empty());
+        assert_eq!(unread(), 0);
+        assert_eq!(h.inbox_changes(), 0);
+
+        h.good_sync(Duration::from_secs(60));
+        drain(&mut worker).await;
+        let listed = threads::list_for_ui(lock_db(&h.shared.db).as_ref().unwrap()).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(!listed[0].is_done);
+        assert_eq!(listed[0].attention.len(), 1);
+        assert!(unread() > 0);
+        assert_eq!(h.inbox_changes(), 1);
+        assert_eq!(alerted(), (vec![], vec![]));
+
+        h.good_sync(Duration::from_secs(60));
+        assert_eq!(drain(&mut worker).await, Step::Idle);
+        assert!(h.listed_ids().is_empty());
+        assert_eq!(unread(), 0);
+        assert_eq!(h.inbox_changes(), 2);
+        assert_eq!(h.row("t1"), Some((true, false, false, true)));
     }
 
     #[tokio::test]
@@ -1517,7 +1835,7 @@ mod tests {
             panic!("expected a rate limit, got {step:?}");
         };
         assert_eq!(h.queued().len(), 2);
-        assert!(h.refusals().is_empty());
+        assert!(h.failings().is_empty());
         let expected = round_up(until(resume_at, h.time.now()));
         assert!(expected >= Duration::from_secs(590));
         worker.settle(step).await;
@@ -1527,7 +1845,7 @@ mod tests {
         assert_eq!(drain(&mut worker).await, Step::Idle);
         assert_eq!(h.request_count().await, 3);
         assert!(h.queued().is_empty());
-        assert!(h.refusals().is_empty());
+        assert!(h.failings().is_empty());
     }
 
     #[tokio::test]
@@ -1548,7 +1866,7 @@ mod tests {
 
         assert_eq!(h.request_count().await, 2);
         assert_eq!(h.queued().len(), 1);
-        assert!(h.refusals().is_empty());
+        assert!(h.failings().is_empty());
     }
 
     #[tokio::test]
@@ -1565,7 +1883,7 @@ mod tests {
         let step = h.run(NetworkAction::MarkRead, &["t1", "t2", "t3"]).await;
 
         assert_eq!(step, Step::Paused(Pause::SignIn));
-        assert!(h.refusals().is_empty());
+        assert!(h.failings().is_empty());
         let left: Vec<String> = h.queued().into_iter().map(|e| e.thread_id).collect();
         assert_eq!(left, ["t2", "t3"]);
         assert_eq!(h.requests_to("/notifications").await.len(), 2);
@@ -1620,7 +1938,7 @@ mod tests {
             Step::Idle
         );
 
-        assert!(h.refusals().is_empty());
+        assert!(h.failings().is_empty());
         assert_eq!(h.requests_to("/login/oauth").await.len(), 1);
         let patches = h.requests_to("/notifications").await;
         assert_eq!(
@@ -1647,7 +1965,7 @@ mod tests {
         let step = h.run(NetworkAction::MarkRead, &["t1", "t2", "t3"]).await;
 
         assert_eq!(step, Step::Paused(Pause::SignIn));
-        assert!(h.refusals().is_empty());
+        assert!(h.failings().is_empty());
         assert_eq!(h.queued().len(), 3);
         assert_eq!(h.requests_to("/login/oauth").await.len(), 1);
         assert_eq!(h.requests_to("/notifications").await.len(), 2);
@@ -1688,7 +2006,7 @@ mod tests {
         let step = h.run(NetworkAction::MarkRead, &["t1"]).await;
 
         assert_eq!(step, Step::Paused(Pause::SignIn));
-        assert!(h.refusals().is_empty());
+        assert!(h.failings().is_empty());
         assert_eq!(h.queued().len(), 1);
         assert_eq!(h.requests_to("/login/oauth").await.len(), 1);
         assert!(h.requests_to("/notifications").await.is_empty());
@@ -1733,7 +2051,7 @@ mod tests {
         assert_eq!(h.request_count().await, 0);
         assert_eq!(h.queued().len(), 2);
         assert!(h.row("t1").is_some());
-        assert!(h.refusals().is_empty());
+        assert!(h.failings().is_empty());
     }
 
     #[tokio::test]
@@ -1747,7 +2065,7 @@ mod tests {
 
         assert_eq!(step, Step::Paused(Pause::Offline));
         assert_eq!(h.queued().len(), 2);
-        assert!(h.refusals().is_empty());
+        assert!(h.failings().is_empty());
     }
 
     #[tokio::test]
@@ -1814,23 +2132,6 @@ mod tests {
 
         assert!(h.grace_ids().is_empty());
         assert_eq!(h.time.grace_waits(), 0);
-    }
-
-    #[tokio::test]
-    async fn should_drop_a_refused_done_from_every_guard() {
-        let h = Harness::new(&["t1"]).await;
-        h.respond("DELETE", ResponseTemplate::new(500)).await;
-
-        h.run(NetworkAction::MarkDone, &["t1"]).await;
-
-        assert_eq!(h.refusals().len(), 1);
-        assert!(h.grace_ids().is_empty());
-        let db = lock_db(&h.shared.db);
-        assert!(
-            action_queue::wanted_done_ids(db.as_ref().unwrap())
-                .unwrap()
-                .is_empty()
-        );
     }
 
     #[tokio::test]
@@ -2203,6 +2504,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_return_with_the_held_entries_left_instead_of_waiting_out_send_all() {
+        let h = Harness::new(&["t1", "t2"]).await;
+        Mock::given(method("PATCH"))
+            .and(path("/notifications/threads/t1"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&h.server)
+            .await;
+        h.respond("PATCH", ResponseTemplate::new(205)).await;
+        let queue = spawn_queue(&h);
+        let handle = queue.handle();
+        h.queue(NetworkAction::MarkRead, &["t1", "t2"]);
+
+        let started = std::time::Instant::now();
+        let remaining = handle.send_all(Duration::from_secs(30)).await.unwrap();
+
+        assert_eq!(remaining, 1);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(h.request_count().await, 2);
+        queue.stop();
+    }
+
+    #[tokio::test]
     async fn should_return_at_the_timeout_with_the_count_left_when_the_server_is_slow() {
         let h = Harness::new(&["t1", "t2"]).await;
         h.respond(
@@ -2285,21 +2608,6 @@ mod tests {
 
         assert!(matches!(result, Err(AppError::Database(_))));
         assert!(h.queued().is_empty());
-    }
-
-    #[tokio::test]
-    async fn should_turn_a_refusal_into_an_actions_failed_payload_with_the_reverted_rows() {
-        let h = Harness::new(&["t1"]).await;
-        h.respond("DELETE", ResponseTemplate::new(422)).await;
-
-        h.run(NetworkAction::MarkDone, &["t1"]).await;
-
-        let payload = ActionsFailed::from(&h.refusals()[0]);
-        assert_eq!(payload.kind, TriageKind::Done);
-        assert_eq!(payload.failures[0].thread_id, "t1");
-        assert_eq!(payload.threads.len(), 1);
-        assert!(!payload.threads[0].is_done);
-        assert!(payload.removed_thread_ids.is_empty());
     }
 
     #[tokio::test]

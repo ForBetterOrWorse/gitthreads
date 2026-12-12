@@ -319,6 +319,7 @@ mod tests {
             &conn,
             "queued",
             crate::db::action_queue::Wanted::Done,
+            crate::db::action_queue::Origin::User,
             Utc::now(),
         )
         .unwrap();
