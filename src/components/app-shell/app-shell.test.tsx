@@ -186,7 +186,7 @@ describe('AppShell', () => {
     await vi.waitFor(() => expect(announcer).toHaveBeenLastCalledWith('Back online.'));
     await emitMockEvent('rate-limit-hold', { resumeAt: new Date(Date.now() + 60 * 60_000).toISOString() });
 
-    await vi.waitFor(() => expect(announcer).toHaveBeenLastCalledWith(expect.stringMatching(/^GitHub's rate limit was reached\. GitThreads will try again at /)));
+    await vi.waitFor(() => expect(announcer).toHaveBeenLastCalledWith(expect.stringMatching(/^GitHub's rate limit was reached\. You don't need to do anything\. GitThreads will try again at /)));
   });
 
   it('should put the sync status and refresh button in the navigation footer', () => {

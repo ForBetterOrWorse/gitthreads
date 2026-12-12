@@ -99,7 +99,7 @@ function retrying(context: ErrorContext, scheduled: (autoRetryAt: string) => str
 
 function rateLimitState(context: ErrorContext): Retrying {
   // Once the retries are used up, GitHub's reset time has passed, so the message says the app stopped rather than naming it.
-  return retrying(context, (at) => `${RATE_LIMIT_PROBLEM} GitThreads will try again at ${formatTime(at)}.`, `${RATE_LIMIT_PROBLEM} GitThreads stopped trying again.`);
+  return retrying(context, (at) => `${RATE_LIMIT_PROBLEM} You don't need to do anything. GitThreads will try again at ${formatTime(at)}.`, `${RATE_LIMIT_PROBLEM} GitThreads stopped trying again.`);
 }
 
 function serverErrorState(context: ErrorContext): Retrying {
@@ -297,7 +297,7 @@ export function describeSyncFailure(kind: SyncFailureKind, context: { retryAt: s
     if (context.retryAt === null) {
       throw new Error('A failing sync carries the time of its next try.');
     }
-    return { title: "Couldn't update your inbox", text: `Couldn't update your inbox. GitThreads will try again at ${formatTime(context.retryAt)}.`, variant: 'warning', tryAgain: false };
+    return { title: "Couldn't update your inbox", text: `Couldn't update your inbox. You don't need to do anything. GitThreads will try again at ${formatTime(context.retryAt)}.`, variant: 'warning', tryAgain: false };
   }
   return {
     title: "Couldn't read your GitHub sign-in",

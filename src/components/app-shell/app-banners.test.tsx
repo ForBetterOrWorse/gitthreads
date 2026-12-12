@@ -160,7 +160,7 @@ describe('AppBanners', () => {
       useSyncStore.getState().setSyncStatus(status('failing'));
       render(<AppBanners {...props} />);
 
-      expect(screen.getByText(`Couldn't update your inbox. GitThreads will try again at ${formatTime('2026-06-01T15:42:00Z')}.`)).toBeInTheDocument();
+      expect(screen.getByText(`Couldn't update your inbox. You don't need to do anything. GitThreads will try again at ${formatTime('2026-06-01T15:42:00Z')}.`)).toBeInTheDocument();
       expect(screen.queryByRole('button')).not.toBeInTheDocument();
     });
 
@@ -218,7 +218,7 @@ describe('AppBanners', () => {
       setStatus({ state: 'failing', retryAt: '2026-06-01T16:00:00Z', lastUpdatedAt: LAST_UPDATED });
       setAnnouncer(null);
 
-      expect(announcer).toHaveBeenCalledExactlyOnceWith(`Couldn't update your inbox. GitThreads will try again at ${formatTime('2026-06-01T15:42:00Z')}.`);
+      expect(announcer).toHaveBeenCalledExactlyOnceWith(`Couldn't update your inbox. You don't need to do anything. GitThreads will try again at ${formatTime('2026-06-01T15:42:00Z')}.`);
     });
   });
 
@@ -227,7 +227,7 @@ describe('AppBanners', () => {
     useSyncStore.setState({ syncStatus: sync('idle') });
     render(<AppBanners session={session} onNoExpiryDismissed={() => {}} />);
 
-    expect(screen.getByText(`GitHub's rate limit was reached. GitThreads will try again at ${formatTime('2026-06-01T15:30:00Z')}.`)).toBeInTheDocument();
+    expect(screen.getByText(`GitHub's rate limit was reached. You don't need to do anything. GitThreads will try again at ${formatTime('2026-06-01T15:30:00Z')}.`)).toBeInTheDocument();
   });
 
   it('should list the offline or rate limited banner before the token banner', () => {
