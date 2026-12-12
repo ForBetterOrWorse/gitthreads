@@ -49,7 +49,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // (a mention on a commit or release has no entry in the conversation), and a thread item show the whole conversation.
   const attention = item?.attention ?? null;
   const eventCategory = attention !== null && !isWholeThread(attention.category) && !attention.events.every(isNotificationEvent) ? attention.category : null;
-  const { conversation, savedCopy, error, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useConversation(threadId, thread?.updatedAt ?? null);
+  const { conversation, savedCopy, error, waitingForSignIn, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useConversation(threadId, thread?.updatedAt ?? null);
   const linkFailure = useViewStore((state) => state.linkFailure);
   const bodyRef = useRef<HTMLDivElement>(null);
   const missingRef = useRef<HTMLDivElement>(null);
@@ -69,9 +69,10 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const statedByApp = useMemo<ConversationError[]>(() => (rateLimitResumeAt === null ? [] : [{ kind: 'rateLimited', resumeAt: rateLimitResumeAt }]), [rateLimitResumeAt]);
   // With nothing to show, the error replaces the conversation. With a conversation, it is a warning banner above it.
   // The reader's Try again moves focus to the body so it is not lost with the button, and a failed retry moves it to the new message.
+  const shownError: ConversationError | null = error ?? (waitingForSignIn ? { kind: 'signInUnreadable' } : null);
   const entry =
-    thread !== null && error !== null
-      ? describeGithubError(error, { target: 'conversation', itemType: thread.subjectType }, { authMethod, contentShown: conversation !== null, savedCopy, autoRetryAt, retriesUsedUp, canUseToken: onUseToken !== undefined, statedAbove: statedByApp })
+    thread !== null && shownError !== null
+      ? describeGithubError(shownError, { target: 'conversation', itemType: thread.subjectType }, { authMethod, contentShown: conversation !== null, savedCopy, autoRetryAt, retriesUsedUp, canUseToken: onUseToken !== undefined, statedAbove: statedByApp })
       : null;
   const missing = conversation === null ? entry : null;
   // An error that appears beside the conversation: the refresh's, or the one PR checks found about the pull request. Both describe the same item, so the refresh's replaces the other.

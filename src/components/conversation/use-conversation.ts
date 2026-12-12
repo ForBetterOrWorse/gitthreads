@@ -10,6 +10,8 @@ export type UseConversationResult = {
   savedCopy: boolean;
   /** The latest failure. It can sit beside a conversation, so the reader sees that the copy may be out of date. */
   error: FetchError | null;
+  /** The load hit a saved sign-in the app can't read and waits for the next good sync. It is no error, since the app banner states the cause. */
+  waitingForSignIn: boolean;
   /** True until the saved copy or GitHub answers, or the request fails. */
   loading: boolean;
   /** When a rate-limited load will be tried again on its own, as an ISO time. `null` once the reader has to retry. */
@@ -80,7 +82,8 @@ export function useConversation(threadId: string | null, updatedAt: string | nul
     conversation,
     savedCopy: conversation !== null && (fetched.data === null || error !== null),
     error,
-    loading: threadId !== null && conversation === null && error === null,
+    waitingForSignIn: fetched.waitingForSignIn,
+    loading: threadId !== null && conversation === null && error === null && !fetched.waitingForSignIn,
     autoRetryAt: fetched.autoRetryAt,
     retriesUsedUp: fetched.retriesUsedUp,
     retry: fetched.retry,

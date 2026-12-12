@@ -118,7 +118,7 @@ const SAVED_COPY_NOTE = 'This may be out of date.';
 
 /**
  * `null` when the pane shows nothing: the sign-in screen answers a session that ended, the inbox reload answers a thread that left
- * the data, the app banner answers a saved sign-in the app can't read, and a banner above already gives the reason for content that is still on screen.
+ * the data, the app banner answers a saved sign-in the app can't read while content is on screen, and a banner above already gives the reason for content that is still on screen.
  *
  * A banner above that gives the same reason leaves missing content a muted title, since one reason said twice reads as two problems.
  * Under a banner with another reason, missing content is a warning, because a red section below a yellow banner looks like the worse problem.
@@ -164,8 +164,8 @@ function describeAlone(error: ConversationError, subject: ErrorSubject, context:
       // What is left may pass on a second try, so the reader retries it, a few times.
       return { title: loadTitle, description: withNote(sentence(error.message)), variant: contentShown ? 'warning' : 'critical', icon: AlertIcon, action: context.retriesUsedUp ? 'openOnGithub' : 'retry' };
     case 'signInUnreadable':
-      // The app banner states the cause and holds the Try again, so the pane shows nothing of its own.
-      return null;
+      // The app banner states the cause and holds the Try again. With a conversation on screen the pane adds nothing. With none, the title says what is missing and the reader sees no loading state that never ends.
+      return contentShown ? null : { title: loadTitle, description: null, variant: 'muted', icon: AlertIcon, action: null };
     // A lasting error is about the item, not the request, so with the content on screen the title names what happened to it.
     case 'forbidden':
       return {
