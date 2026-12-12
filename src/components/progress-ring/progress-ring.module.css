@@ -12,7 +12,7 @@
 
 .fill {
   fill: none;
-  stroke: var(--bgColor-success-emphasis);
+  stroke: var(--bgColor-accent-emphasis);
   stroke-width: 9.5px;
   transform: rotate(-90deg);
   transform-origin: center;
