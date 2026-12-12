@@ -16,7 +16,7 @@ Two questions decide how a failure is handled.
 
 - **Passing:** offline, a rate limit, a GitHub server error. Waiting fixes it.
 - **Lasting:** the item is gone, access is denied, or an organization hasn't approved the app. Waiting doesn't fix it, and the reason names whose action does: a repository owner, an organization owner, or the user's own token.
-- **Fixable by the user:** a saved sign-in the app can't read (macOS Keychain access denied), or an unknown failure. The user may be able to fix it now, so the app doesn't make them wait. A sign-in the app can't read has its own app banner with Try again, and the sync waits for the user instead of retrying, because every request would bring the system prompt back. Any request that hits it (a sync, a conversation, PR checks, Delete branch, the action queue) raises the banner at once. The conversation pane shows nothing of its own for it, and keeps a saved copy on screen with no warning.
+- **Fixable by the user:** a saved sign-in the app can't read (macOS Keychain access denied), or an unknown failure. The user may be able to fix it now, so the app doesn't make them wait. A sign-in the app can't read has its own app banner with Try again, and the sync waits for the user instead of retrying, because every request would bring the system prompt back. Any request that hits it (a sync, a conversation, PR checks, Delete branch, the action queue) raises the banner at once. The conversation pane keeps a saved copy on screen with no warning. With no copy, it shows a muted "Couldn't load this conversation." with no button, and loads the conversation after the next good sync.
 - **Rejected token:** the app goes to sign-in.
 
 ## Rules

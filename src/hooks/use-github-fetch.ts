@@ -23,6 +23,8 @@ type Settled<T> = {
 };
 
 export type UseGithubFetchResult<T> = {
+  /** The read hit a saved sign-in the app can't read and waits for the next good sync. It is no error, since the app banner states the cause. */
+  waitingForSignIn: boolean;
   /** The latest result for the current key. It is `null` for a different key, so another key's data never shows. A failed refetch keeps the last data for the same key. */
   data: T | null;
   error: FetchError | null;
@@ -197,7 +199,7 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
     }
   }, [authMethod, error, refetch]);
 
-  return { data, error, loading: key !== null && data === null && error === null, autoRetryAt, retriesUsedUp, retry, retriedByReader: own?.byReader ?? false };
+  return { data, error, waitingForSignIn, loading: key !== null && data === null && error === null && !waitingForSignIn, autoRetryAt, retriesUsedUp, retry, retriedByReader: own?.byReader ?? false };
 }
 
 /** Only these failures count toward the budget. The rest have their own way out, or offer Open on GitHub. */

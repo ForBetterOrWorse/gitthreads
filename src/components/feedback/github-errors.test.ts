@@ -36,7 +36,7 @@ describe('describeGithubError', () => {
     ['gone, saved copy', { kind: 'gone' }, { contentShown: true, savedCopy: true }, undefined],
     ['sessionEnded', { kind: 'sessionEnded' }, {}, undefined],
     ['sessionEnded, saved copy', { kind: 'sessionEnded' }, { contentShown: true, savedCopy: true }, undefined],
-    ['signInUnreadable', { kind: 'signInUnreadable' }, {}, undefined],
+    ['signInUnreadable', { kind: 'signInUnreadable' }, {}, null],
     ['signInUnreadable, saved copy', { kind: 'signInUnreadable' }, { contentShown: true, savedCopy: true }, undefined],
   ])('should give the action for %s', (_name, error, context, expected) => {
     expect(action(error, context)).toBe(expected);
