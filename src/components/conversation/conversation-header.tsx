@@ -6,7 +6,8 @@ import { reasonFor } from '../../inbox/github-availability';
 import { itemKey } from '../../inbox/select-items';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { OPENS_BROWSER_ICON } from '../external-button';
-import { actionsFor } from '../thread-list/row-actions';
+import { usePreferencesStore } from '../../store/preferences-store';
+import { actionsFor, SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { CiRunTitle } from './ci-run-view';
 import styles from './conversation-header.module.css';
 import { openItemOnGithub } from './open-on-github';
@@ -45,6 +46,7 @@ function stateStatus(conversation: Conversation): StateStatus | null {
 export function ConversationHeader({ thread, attention = null, conversation, unavailableReason }: ConversationHeaderProps) {
   const number = thread.number ?? conversation?.number ?? null;
   const status = conversation ? stateStatus(conversation) : null;
+  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
 
   return (
     <Stack as="header" justify="center" gap="condensed" padding="normal" className={styles.header}>
@@ -74,6 +76,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
                   icon={icon}
                   aria-label={label}
                   description={reason ?? undefined}
+                  keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS[kind] : undefined}
                   aria-disabled={reason !== null}
                   onClick={() => {
                     if (reason === null) {
@@ -83,7 +86,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
                 />
               );
             })}
-            <ActionBar.IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" onClick={() => openItemOnGithub(itemKey(thread.id, attention?.category))} />
+            <ActionBar.IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" keybindingHint={singleKeyShortcuts ? 'o' : undefined} onClick={() => openItemOnGithub(itemKey(thread.id, attention?.category))} />
           </ActionBar>
         </Stack>
       </Stack>
