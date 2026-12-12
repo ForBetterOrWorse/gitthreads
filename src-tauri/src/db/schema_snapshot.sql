@@ -27,7 +27,7 @@ CREATE TABLE action_queue (
     base_unread INTEGER NOT NULL,
     base_ignored INTEGER NOT NULL,
     due_at TEXT NOT NULL
-);
+, failures INTEGER NOT NULL DEFAULT 0, held INTEGER NOT NULL DEFAULT 0, by_auto_done INTEGER NOT NULL DEFAULT 0);
 
 CREATE TABLE alert_rule (
     scope TEXT NOT NULL,

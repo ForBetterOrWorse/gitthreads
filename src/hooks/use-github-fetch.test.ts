@@ -24,7 +24,7 @@ describe('useGithubFetch', () => {
 
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(NOW) });
-    getInbox = vi.fn<() => Inbox>(() => ({ threads: [], sync: idle, rateLimitHold: null }));
+    getInbox = vi.fn<() => Inbox>(() => ({ threads: [], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }));
     installTauriMocks({ get_inbox: getInbox });
     useSyncStore.setState({ syncStatus: null, rateLimitWaiters: new Map() });
     useSessionStore.setState({ session: null });

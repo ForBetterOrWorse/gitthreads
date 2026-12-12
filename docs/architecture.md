@@ -183,7 +183,7 @@ Commands are wrapped in `src/ipc/commands.ts`, where `CommandTable` maps each co
 | Event                   | Payload              | Sent when                                                                                                                     |
 | ----------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `inbox-changed`         | `InboxChanged`       | A sync, an import, a Delete branch that queued Done, or a Delete merged branches run changed stored data (see "Held changes") |
-| `actions-failed`        | `ActionsFailed`      | GitHub refused a queued action; carries the reverted rows                                                                     |
+| `queue-failing`         | `QueueFailing`       | Which queued changes keep failing (the user's action kinds, auto-done) and the next sync time, or that none are               |
 | `sync-status`           | `SyncStatus`         | The poller's state changed                                                                                                    |
 | `rate-limit-hold`       | `RateLimitHold`      | The rate-limit gate's latest resume time changed                                                                              |
 | `session-changed`       | `Session`            | Sign-in, sign-out, erase, a token turning invalid, a new token expiry                                                         |
@@ -277,11 +277,11 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
 - **Enqueue.** A triage command writes the wanted state to `action_queue` (one row per thread, with the GitHub state at enqueue time as the base) and returns `ActionOutcome`, the rows as they now list. It emits no `inbox-changed`; the UI applies the outcome itself.
 - **What is sent.** `requests_for` compares wanted with base, so a toggle back to the base sends nothing.
 - **Worker.** One task per session. It sends one request at a time, at least `REQUEST_SPACING` (1 s) apart, each due 1 s after the thread's last change. Time comes from an injected `Clock` and `Sleeper`. After a success it writes the local result and rebases the entry; a change made during the request stays queued.
-- **Refusals.** A `4xx` or `5xx` deletes the entry (which reverts the overlay) and emits `actions-failed` with the reverted rows. Reasons carry fixed text, never a response body.
+- **Failures.** A `404` deletes the entry quietly: GitHub no longer has the thread. Any other failure keeps the entry, adds one to `failures`, and sets `held`. Held entries are skipped until the poller's next good sync, which sends a tick (`SyncTick`, carrying the next sync time) that releases them; an enqueue wake does not. A failed sync sends no tick, so it never counts. At `FAILING_AFTER` (3) failed sends an entry is failing, and the worker emits `queue-failing`; `get_inbox` carries the same state as `Inbox.queueFailing`. The decision is `docs/adr/2026-12-12-queued-change-retries.md`.
 - **Pauses.** Offline, a sign-in problem, a rate limit, or a database failure pauses the worker with every entry kept. Nothing fails.
-- **Auto-done.** The sync queues Done with the same `set_wanted` a manual Done uses, so the worker, refusals, and sync guard below apply unchanged. A refused auto-done Done reverts the row and emits `actions-failed` like any other.
+- **Auto-done.** The sync queues Done with the same `set_wanted` a manual Done uses, marked `by_auto_done`. A user action on the row makes it the user's. While auto-done's Done is failing, `hides_as_done()` stops hiding the thread, so it lists again and the sync keeps it current; alerts still leave it out. The worker emits `inbox-changed` (source `sync`) when such a thread starts or stops listing.
 - **Sync guard.** A poll whose fetch started before a Done was sent can carry newer activity for the thread and revive it. So the poller skips ids queued as Done and ids whose Done succeeded in the last `PENDING_DONE_GRACE` (30 s, longer than the HTTP timeout), re-reading both under the database lock for each page it applies. The next done listing would hide such a thread again anyway.
-- **Sign-out.** `send_queued_actions(timeoutMs)` makes everything due and waits for the queue to empty, so `SignOutDialog` can flush before signing out.
+- **Sign-out.** `send_queued_actions(timeoutMs)` makes everything due and waits until the queue is empty, paused, or holds only failing entries, so `SignOutDialog` can flush before signing out.
 
 ## Links (`links.rs`, `commands/links.rs`)
 
@@ -373,7 +373,7 @@ The list must not move while the user reads it. So `inbox-store` keeps two snaps
 
 ### Optimistic actions
 
-`applyAction(kind, keys)` writes a `pending` patch first, so the screen changes at once, then calls the command. A success applies the returned `ActionOutcome` to both snapshots, but copies only the fields that action owns (`takeOwnFields`), so held changes stay held. A rejection clears the patch and shows the failure banner. `actions-failed` restores the reverted rows. `runTriageAction` (`src/inbox/run-triage-action.ts`) is the one entry point for row buttons, the bulk bar, and keys: it blocks Mark as done and Mark as read on a thread with new updates, does nothing offline, and keeps the selection and open item consistent.
+`applyAction(kind, keys)` writes a `pending` patch first, so the screen changes at once, then calls the command. A success applies the returned `ActionOutcome` to both snapshots, but copies only the fields that action owns (`takeOwnFields`), so held changes stay held. A rejection clears the patch and shows the failure banner. `runTriageAction` (`src/inbox/run-triage-action.ts`) is the one entry point for row buttons, the bulk bar, and keys: it blocks Mark as done and Mark as read on a thread with new updates, does nothing offline, and keeps the selection and open item consistent.
 
 ### Derivations (`src/inbox/`)
 

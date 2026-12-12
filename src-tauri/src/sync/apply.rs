@@ -673,6 +673,7 @@ mod tests {
             &conn,
             "queued",
             action_queue::Wanted::Done,
+            action_queue::Origin::User,
             chrono::Utc::now(),
         )
         .unwrap();

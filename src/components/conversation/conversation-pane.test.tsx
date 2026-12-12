@@ -651,7 +651,7 @@ describe('ConversationPane', () => {
     const messages: string[] = [];
     setAnnouncer((message) => messages.push(message));
     const markRead = vi.fn(() => ({ threads: [makeThread({ unread: false })], removedThreadIds: [] }));
-    const getInbox = vi.fn(() => ({ threads: [], sync: idle, rateLimitHold: null }));
+    const getInbox = vi.fn(() => ({ threads: [], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }));
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), mark_read: markRead, get_inbox: getInbox });
     open([makeThread({ unread: true })]);
     render(<ConversationPane />);
@@ -674,7 +674,7 @@ describe('ConversationPane', () => {
       get_cached_conversation: () => null,
       fetch_conversation: () => makeConversation(),
       mark_read: () => ({ threads: [], removedThreadIds: [] }),
-      get_inbox: () => ({ threads: [makeThread({ unread: false })], sync: idle, rateLimitHold: null }),
+      get_inbox: () => ({ threads: [makeThread({ unread: false })], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }),
     });
     open([makeThread({ unread: false })]);
     render(<ConversationPane />);

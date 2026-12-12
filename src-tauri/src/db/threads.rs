@@ -7,7 +7,7 @@ use rusqlite::{
 
 use crate::classify::attention::needs_events;
 use crate::conversation::ci_run::{CiMatch, CiTitle, parse_title};
-use crate::db::attention_events;
+use crate::db::{action_queue, attention_events};
 use crate::dto::{
     AttentionCategory, CloseReason, OwnerType, ParseEnumError, SubjectState, SubjectType, Thread,
 };
@@ -468,7 +468,8 @@ pub fn set_subject_number(conn: &Connection, id: &str, number: i64) -> rusqlite:
 
 /// Every listed thread with the action queue applied, without writing the thread row. A queued done
 /// leaves the thread out, as Done does, unless it is bookmarked, which then stays with `isDone` and no
-/// attention items (as `mark_done_local` leaves it). A queued read lists the thread and every item
+/// attention items (as `mark_done_local` leaves it). Auto-done's Done stops applying once it is
+/// failing, so the thread lists as before until GitHub takes it. A queued read lists the thread and every item
 /// read. A queued subscription change sets `unsubscribed`.
 pub fn list_for_ui(conn: &Connection) -> rusqlite::Result<Vec<Thread>> {
     list_threads(conn, None)
@@ -485,17 +486,19 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
     // (any done state) use `thread_bookmarked_updated`, and the rest use `thread_done_updated`
     // without reading Done rows. The sort is by column position because the select list has no
     // names to sort by in a compound query: 13 is `updated_at`, 1 is `id`.
-    let columns =
+    let hidden = action_queue::hides_as_done();
+    let columns = format!(
         "t.id, t.repo_full_name, t.repo_owner, t.repo_name, t.repo_private, t.subject_type,
                 t.subject_title, t.subject_number, t.reason, t.owner_type, t.is_author,
                 (t.local_unread OR t.unread_remote) AND q.want_read IS NULL,
-                t.updated_at, t.bookmarked, t.is_done OR q.want_done IS NOT NULL,
+                t.updated_at, t.bookmarked, t.is_done OR {hidden},
                 CASE WHEN (t.local_unread OR t.unread_remote) AND q.want_read IS NULL
                     THEN COALESCE(t.unread_since, t.last_read_at) END,
                 t.repo_owner_avatar_url, t.subject_state, t.close_reason, t.is_draft,
                 COALESCE(q.want_ignored, t.unsubscribed),
-                q.want_read IS NOT NULL, q.want_done IS NOT NULL,
-                COALESCE(t.subject_state = 'merged' AND t.head_branch_deletable = 1, 0)";
+                q.want_read IS NOT NULL, {hidden},
+                COALESCE(t.subject_state = 'merged' AND t.head_branch_deletable = 1, 0)"
+    );
     // The ids go in as one JSON array, so a bulk action of any size uses one parameter.
     let ids_json = ids.map(attention_events::ids_json);
     // The filtered scan starts from the ids and looks each up by primary key, because the planner
@@ -514,7 +517,7 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
          SELECT {columns}
          FROM {source}
          LEFT JOIN action_queue q ON q.thread_id = t.id
-         WHERE t.bookmarked = 0 AND t.is_done = 0 AND q.want_done IS NULL
+         WHERE t.bookmarked = 0 AND t.is_done = 0 AND NOT {hidden}
          ORDER BY 13 DESC, 1"
     ))?;
     let mut attention = match ids {
@@ -815,8 +818,8 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
 /// The unread count of the app icon: unread items, the unit the sidebar counts. An item is one row
 /// of a list: an attention item in Need attention, a thread item everywhere else. A thread unread as a whole counts once
 /// per uncleared whole-thread item, or once in its home list when it has none. An event item counts once
-/// when one of its events is unread. The action queue applies: a queued done leaves the thread out and a
-/// queued read counts none of its items.
+/// when one of its events is unread. The action queue applies: a queued done leaves the thread out (unless
+/// it is auto-done's and failing) and a queued read counts none of its items.
 pub fn unread_item_count(conn: &Connection) -> rusqlite::Result<i64> {
     let whole_thread = AttentionCategory::ALL
         .into_iter()
@@ -824,6 +827,7 @@ pub fn unread_item_count(conn: &Connection) -> rusqlite::Result<i64> {
         .map(|category| format!("'{}'", category.as_str()))
         .collect::<Vec<_>>()
         .join(", ");
+    let hidden = action_queue::hides_as_done();
     conn.query_row(
         &format!(
             "SELECT COALESCE(SUM(
@@ -842,7 +846,7 @@ pub fn unread_item_count(conn: &Connection) -> rusqlite::Result<i64> {
                      ELSE 0 END AS event_items
                  FROM thread t
                  LEFT JOIN action_queue q ON q.thread_id = t.id
-                 WHERE t.is_done = 0 AND q.want_done IS NULL
+                 WHERE t.is_done = 0 AND NOT {hidden}
              )"
         ),
         [],
@@ -1317,7 +1321,14 @@ mod tests {
     }
 
     fn queue(conn: &Connection, id: &str, wanted: crate::db::action_queue::Wanted) {
-        crate::db::action_queue::set_wanted(conn, id, wanted, Utc::now()).unwrap();
+        crate::db::action_queue::set_wanted(
+            conn,
+            id,
+            wanted,
+            crate::db::action_queue::Origin::User,
+            Utc::now(),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -1978,9 +1989,30 @@ mod tests {
             [],
         )
         .unwrap();
-        action_queue::set_wanted(&conn, "q_read", Wanted::Read, t(0)).unwrap();
-        action_queue::set_wanted(&conn, "q_done", Wanted::Done, t(0)).unwrap();
-        action_queue::set_wanted(&conn, "bm_q_done", Wanted::Done, t(0)).unwrap();
+        action_queue::set_wanted(
+            &conn,
+            "q_read",
+            Wanted::Read,
+            action_queue::Origin::User,
+            t(0),
+        )
+        .unwrap();
+        action_queue::set_wanted(
+            &conn,
+            "q_done",
+            Wanted::Done,
+            action_queue::Origin::User,
+            t(0),
+        )
+        .unwrap();
+        action_queue::set_wanted(
+            &conn,
+            "bm_q_done",
+            Wanted::Done,
+            action_queue::Origin::User,
+            t(0),
+        )
+        .unwrap();
 
         let wanted = ids(&[
             "plain",

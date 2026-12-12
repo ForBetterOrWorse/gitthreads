@@ -5,7 +5,7 @@ use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::alerts::is_strictly_newer;
-use crate::db::action_queue::{self, Wanted};
+use crate::db::action_queue::{self, Origin, Wanted};
 use crate::dto::{AttentionCategory, AutoDoneRule, SubjectState, SubjectType};
 
 /// What the sync knows about one thread when deciding whether to mark it Done.
@@ -133,7 +133,7 @@ pub fn apply(
     if !should_mark_done(&facts, enabled, trigger) {
         return Ok(false);
     }
-    action_queue::set_wanted(conn, thread_id, Wanted::Done, now)?;
+    action_queue::set_wanted(conn, thread_id, Wanted::Done, Origin::AutoDone, now)?;
     Ok(true)
 }
 

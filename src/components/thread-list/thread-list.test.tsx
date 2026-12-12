@@ -813,7 +813,7 @@ describe('ThreadList', () => {
     it('should remove the row before mark_done resolves', async () => {
       const user = userEvent.setup();
       const command = deferred<typeof ok>();
-      installTauriMocks({ mark_done: () => command.promise, get_inbox: () => ({ threads: plain(3).slice(1), sync, rateLimitHold: null }) });
+      installTauriMocks({ mark_done: () => command.promise, get_inbox: () => ({ threads: plain(3).slice(1), sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }) });
       useInboxStore.setState({ threads: plain(3) });
       render(<ThreadList />);
 
@@ -827,7 +827,7 @@ describe('ThreadList', () => {
 
     it('should neither open nor select the row when one of its actions is chosen', async () => {
       const user = userEvent.setup();
-      installTauriMocks({ set_bookmarked: () => ok, get_inbox: () => ({ threads: plain(2), sync, rateLimitHold: null }) });
+      installTauriMocks({ set_bookmarked: () => ok, get_inbox: () => ({ threads: plain(2), sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }) });
       useInboxStore.setState({ threads: plain(2) });
       render(<ThreadList />);
 
@@ -919,7 +919,7 @@ describe('ThreadList', () => {
     it('should act in bulk only on selected threads that the current filter shows', async () => {
       const user = userEvent.setup();
       const markDone = vi.fn(() => ok);
-      installTauriMocks({ mark_done: markDone, get_inbox: () => ({ threads: [], sync, rateLimitHold: null }) });
+      installTauriMocks({ mark_done: markDone, get_inbox: () => ({ threads: [], sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }) });
       const threads = plain(3).map((item, index) => ({ ...item, unread: index !== 1 }));
       useInboxStore.setState({ threads });
       useViewStore.setState({ selection: new Set(['id-0', 'id-1']), filters: { ...NO_FILTERS, readStates: ['unread'] } });
@@ -936,7 +936,7 @@ describe('ThreadList', () => {
       { name: 'the previous row when the last row is done', done: 'Thread 2', focused: /Thread 1 #1,/ },
     ])('should move focus to $name after Mark as done', async ({ done, focused }) => {
       const user = userEvent.setup();
-      installTauriMocks({ mark_done: () => ok, get_inbox: () => ({ threads: plain(3).filter((item) => item.title !== done), sync, rateLimitHold: null }) });
+      installTauriMocks({ mark_done: () => ok, get_inbox: () => ({ threads: plain(3).filter((item) => item.title !== done), sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }) });
       useInboxStore.setState({ threads: plain(3) });
       render(<ThreadList />);
 
@@ -948,7 +948,7 @@ describe('ThreadList', () => {
 
     it('should clear openId when the open thread is marked as done', async () => {
       const user = userEvent.setup();
-      installTauriMocks({ mark_done: () => ok, get_inbox: () => ({ threads: plain(3).slice(1), sync, rateLimitHold: null }) });
+      installTauriMocks({ mark_done: () => ok, get_inbox: () => ({ threads: plain(3).slice(1), sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }) });
       useInboxStore.setState({ threads: plain(3) });
       useViewStore.setState({ openId: 'id-0' });
       render(<ThreadList />);
@@ -961,7 +961,7 @@ describe('ThreadList', () => {
 
     it('should keep openId when the open thread only leaves the Unread filter', async () => {
       const user = userEvent.setup();
-      installTauriMocks({ mark_read: () => ok, get_inbox: () => ({ threads: plain(2), sync, rateLimitHold: null }) });
+      installTauriMocks({ mark_read: () => ok, get_inbox: () => ({ threads: plain(2), sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }) });
       useInboxStore.setState({ threads: plain(2) });
       useViewStore.setState({ openId: 'id-0', filters: { ...NO_FILTERS, readStates: ['unread'] } });
       render(<ThreadList />);

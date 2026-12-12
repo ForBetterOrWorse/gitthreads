@@ -100,6 +100,7 @@ impl AppState {
             events: Arc::new(TauriEvents::new(app.clone())),
             sleeper: Arc::new(TokioSleeper),
             action_wake: queue.wake(),
+            action_tick: queue.sync_tick(),
         };
         if let Some(previous) = lock(&self.action_queue).replace(queue) {
             previous.stop();

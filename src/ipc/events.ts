@@ -1,9 +1,9 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { ActionsFailed } from './bindings/ActionsFailed';
 import type { AlertClicked } from './bindings/AlertClicked';
 import type { AppUpdate } from './bindings/AppUpdate';
 import type { DeviceSignInFailed } from './bindings/DeviceSignInFailed';
 import type { InboxChanged } from './bindings/InboxChanged';
+import type { QueueFailing } from './bindings/QueueFailing';
 import type { RateLimitHold } from './bindings/RateLimitHold';
 import type { Session } from './bindings/Session';
 import type { SyncStatus } from './bindings/SyncStatus';
@@ -11,7 +11,7 @@ import type { WindowVisibility } from './bindings/WindowVisibility';
 
 export type EventTable = {
   'inbox-changed': InboxChanged;
-  'actions-failed': ActionsFailed;
+  'queue-failing': QueueFailing;
   'alert-clicked': AlertClicked;
   'sync-status': SyncStatus;
   'rate-limit-hold': RateLimitHold;
@@ -31,8 +31,8 @@ export function onInboxChanged(callback: (payload: InboxChanged) => void): Promi
   return subscribe('inbox-changed', callback);
 }
 
-export function onActionsFailed(callback: (payload: ActionsFailed) => void): Promise<UnlistenFn> {
-  return subscribe('actions-failed', callback);
+export function onQueueFailing(callback: (payload: QueueFailing) => void): Promise<UnlistenFn> {
+  return subscribe('queue-failing', callback);
 }
 
 export function onAlertClicked(callback: (payload: AlertClicked) => void): Promise<UnlistenFn> {

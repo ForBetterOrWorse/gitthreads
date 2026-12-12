@@ -634,7 +634,7 @@ mod tests {
 
     use super::*;
     use crate::classify::ActivityEvent;
-    use crate::db::action_queue::{self, Wanted};
+    use crate::db::action_queue::{self, Origin, Wanted};
     use crate::db::test_support::temp_db;
     use crate::dto::{CloseReason, SubjectState};
     use crate::github::test_support::{
@@ -1609,7 +1609,7 @@ mod tests {
                 auto_done_rules::set(conn, AutoDoneRule::YourIssueClosed, true, enabled_at)
                     .unwrap();
                 let queued_at = Utc::now() - chrono::Duration::hours(1);
-                action_queue::set_wanted(conn, "1", Wanted::Done, queued_at).unwrap();
+                action_queue::set_wanted(conn, "1", Wanted::Done, Origin::User, queued_at).unwrap();
             },
         )
         .await;
