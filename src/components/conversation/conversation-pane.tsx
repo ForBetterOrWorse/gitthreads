@@ -72,7 +72,11 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const shownError: ConversationError | null = error ?? (waitingForSignIn ? { kind: 'signInUnreadable' } : null);
   const entry =
     thread !== null && shownError !== null
-      ? describeGithubError(shownError, { target: 'conversation', itemType: thread.subjectType }, { authMethod, contentShown: conversation !== null, savedCopy, autoRetryAt, retriesUsedUp, canUseToken: onUseToken !== undefined, statedAbove: statedByApp })
+      ? describeGithubError(
+          shownError,
+          { target: 'conversation', itemType: thread.subjectType },
+          { authMethod, contentShown: conversation !== null, savedCopy, autoRetryAt, retriesUsedUp, canUseToken: onUseToken !== undefined, statedAbove: statedByApp }
+        )
       : null;
   const missing = conversation === null ? entry : null;
   // An error that appears beside the conversation: the refresh's, or the one PR checks found about the pull request. Both describe the same item, so the refresh's replaces the other.
