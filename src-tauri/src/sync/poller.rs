@@ -143,6 +143,9 @@ pub struct SyncShared {
 pub enum SyncCommand {
     RefreshNow,
     CheckNow,
+    /// A request outside the loop could not read the saved sign-in. The loop enters that state
+    /// without waiting for its next unit.
+    SignInUnreadable,
     Stop,
 }
 
@@ -246,6 +249,9 @@ enum Failure {
     Offline,
     RateLimited(DateTime<Utc>),
     Unauthorized,
+    /// The saved sign-in could not be read. Every request reads it, so a retry on a timer would
+    /// bring the system's access prompt back each time.
+    SignInUnreadable,
     Other,
     Stopped,
 }
@@ -269,7 +275,7 @@ impl From<AuthError> for Failure {
             AuthError::SignedOut => Failure::Stopped,
             AuthError::Rejected => Failure::Unauthorized,
             AuthError::Network => Failure::Offline,
-            AuthError::Storage(_) => Failure::Other,
+            AuthError::Storage(_) => Failure::SignInUnreadable,
         }
     }
 }
@@ -283,7 +289,18 @@ impl From<rusqlite::Error> for Failure {
 enum Next {
     Continue(Duration),
     Retry(Duration),
+    /// No unit runs until a Refresh.
+    WaitForCommand,
     Stop,
+}
+
+/// How long the loop waits before its next unit.
+#[derive(Debug, Clone, Copy)]
+enum Wait {
+    /// Zero starts the unit at once.
+    Until(Duration),
+    /// Only a Refresh or a stop ends it.
+    Command,
 }
 
 #[derive(Debug, Default)]
@@ -1061,9 +1078,14 @@ impl Syncer {
         self.shared.events.session_changed(&invalid);
     }
 
+    fn enter_sign_in_unreadable(&mut self) {
+        self.set_status(SyncState::SignInUnreadable);
+    }
+
     /// Reports the result of one unit of work and picks the next wait. Rows written before a failure
     /// are still announced. A failure for another reason waits 1, 2, 4, then 5 minutes, and any
-    /// success starts the steps over.
+    /// success starts the steps over. The second failure in a row reports Failing, and so does the
+    /// first when no sync has ever succeeded, because the inbox is empty then.
     async fn settle(&mut self, result: Result<(), Failure>) -> Next {
         if result.is_ok() {
             self.other_failures = 0;
@@ -1098,23 +1120,40 @@ impl Syncer {
                 Next::Stop
             }
             Err(Failure::Stopped) => Next::Stop,
+            Err(Failure::SignInUnreadable) => {
+                self.flush_changes();
+                self.resume_at = None;
+                self.enter_sign_in_unreadable();
+                Next::WaitForCommand
+            }
             Err(Failure::Other) => {
                 self.flush_changes();
                 self.resume_at = None;
-                self.set_status(SyncState::Idle);
                 let step = self.other_failures.min(OTHER_FAILURE_WAITS.len() - 1);
                 self.other_failures += 1;
-                Next::Retry(OTHER_FAILURE_WAITS[step].max(self.poll_wait()))
+                let wait = OTHER_FAILURE_WAITS[step].max(self.poll_wait());
+                if self.other_failures >= 2 || self.last_success_at.is_none() {
+                    let retry_at =
+                        Utc::now() + chrono::Duration::from_std(wait).unwrap_or_default();
+                    self.set_status(SyncState::Failing {
+                        retry_at: format_time(retry_at),
+                    });
+                } else {
+                    self.set_status(SyncState::Idle);
+                }
+                Next::Retry(wait)
             }
         }
     }
 }
 
-/// What the commands received so far ask for, strongest last: a stop beats a refresh, and a
-/// refresh beats a check.
+/// What the commands received so far ask for, strongest last: a stop beats a refresh, a refresh
+/// beats a report that the sign-in is unreadable (the unit it starts reads the sign-in again), and
+/// that report beats a check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Pending {
     Check,
+    SignInUnreadable,
     Refresh,
     Stop,
 }
@@ -1125,6 +1164,7 @@ impl From<Option<SyncCommand>> for Pending {
         match command {
             Some(SyncCommand::CheckNow) => Pending::Check,
             Some(SyncCommand::RefreshNow) => Pending::Refresh,
+            Some(SyncCommand::SignInUnreadable) => Pending::SignInUnreadable,
             Some(SyncCommand::Stop) | None => Pending::Stop,
         }
     }
@@ -1151,7 +1191,9 @@ fn queued(commands: &mut mpsc::Receiver<SyncCommand>) -> Option<Pending> {
 /// unit at once and turns it into a reconcile when a walk is due (`refresh_work`) or into a
 /// refresh check otherwise. `CheckNow` starts a unit early only when the last unit failed offline
 /// and never reached GitHub; otherwise the regular schedule, or the failure's backoff, covers it.
-/// A rate limit in force holds `RefreshNow` too.
+/// A rate limit in force holds `RefreshNow` too. After the saved sign-in could not be read, the loop
+/// waits for a `RefreshNow` and starts no unit on its own, because each unit would bring the
+/// system's access prompt back.
 pub async fn run(
     shared: SyncShared,
     mut commands: mpsc::Receiver<SyncCommand>,
@@ -1162,23 +1204,25 @@ pub async fn run(
     let mut syncer = Syncer::new(shared, stopped);
     syncer.user_checked_by_sign_in = start == SyncStart::AfterSignIn;
     let mut work = Work::Launch;
-    let mut wait = Duration::ZERO;
+    let mut wait = Wait::Until(Duration::ZERO);
     let mut due = Instant::now();
     loop {
         loop {
             let pending = match queued(&mut commands) {
                 Some(pending) => pending,
                 None => {
-                    if wait.is_zero() {
-                        break;
-                    }
+                    let timer: SleepFuture = match wait {
+                        Wait::Until(duration) if duration.is_zero() => break,
+                        Wait::Until(duration) => sleeper.sleep(duration),
+                        Wait::Command => Box::pin(std::future::pending()),
+                    };
                     tokio::select! {
                         biased;
                         command = commands.recv() => {
                             let first = Pending::from(command);
                             first.max(queued(&mut commands).unwrap_or(first))
                         }
-                        () = sleeper.sleep(wait) => break,
+                        () = timer => break,
                     }
                 }
             };
@@ -1188,15 +1232,21 @@ pub async fn run(
                     work = refresh_work(work, syncer.walk_started_at, Utc::now());
                     syncer.refresh_requested = true;
                     match syncer.rate_limit_remaining() {
-                        Some(remaining) => wait = remaining,
+                        Some(remaining) => wait = Wait::Until(remaining),
                         None => break,
                     }
+                }
+                Pending::SignInUnreadable => {
+                    syncer.enter_sign_in_unreadable();
+                    wait = Wait::Command;
                 }
                 Pending::Check => {
                     if syncer.check_wakes() {
                         break;
                     }
-                    wait = due.saturating_duration_since(Instant::now());
+                    if let Wait::Until(_) = wait {
+                        wait = Wait::Until(due.saturating_duration_since(Instant::now()));
+                    }
                 }
             }
         }
@@ -1209,13 +1259,16 @@ pub async fn run(
         let settled = syncer.settle(result).await;
         syncer.refresh_requested = false;
         let (next_work, next_wait) = match settled {
-            Next::Continue(next_wait) => (Work::Poll, next_wait),
-            Next::Retry(next_wait) => (work, next_wait),
+            Next::Continue(next_wait) => (Work::Poll, Wait::Until(next_wait)),
+            Next::Retry(next_wait) => (work, Wait::Until(next_wait)),
+            Next::WaitForCommand => (work, Wait::Command),
             Next::Stop => return,
         };
         work = scheduled_work(next_work, syncer.walk_started_at, Utc::now());
         wait = next_wait;
-        due = Instant::now() + next_wait;
+        if let Wait::Until(duration) = next_wait {
+            due = Instant::now() + duration;
+        }
     }
 }
 
@@ -1536,6 +1589,20 @@ mod tests {
 
         fn wake(&self) {
             self.release.send(()).unwrap();
+        }
+
+        /// Makes every read of the saved sign-in fail, as a locked system keychain does.
+        fn make_sign_in_unreadable(&self) {
+            let path = self.credentials.path(ACCOUNT_ID);
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+        }
+
+        fn make_sign_in_readable(&self) {
+            std::fs::remove_dir(self.credentials.path(ACCOUNT_ID)).unwrap();
+            self.credentials
+                .set(ACCOUNT_ID, &Credential::pat("ghp_mock"))
+                .unwrap();
         }
 
         fn query<T: rusqlite::types::FromSql>(&self, sql: &str) -> T {
@@ -2348,10 +2415,75 @@ mod tests {
             match syncer.settle(result).await {
                 Next::Retry(wait) => waits.push(wait.as_secs()),
                 Next::Continue(_) => {}
-                Next::Stop => panic!("the loop stopped"),
+                Next::WaitForCommand | Next::Stop => panic!("the loop stopped retrying"),
             }
         }
         assert_eq!(waits, [60, 120, 60]);
+    }
+
+    fn failing_retry_at(status: &SyncStatus) -> DateTime<Utc> {
+        match &status.state {
+            SyncState::Failing { retry_at } => retry_at.parse().unwrap(),
+            other => panic!("expected Failing, got {other:?}"),
+        }
+    }
+
+    fn after_a_good_sync(harness: &Harness) {
+        harness.put_poll_state(&PollState {
+            last_success_at: Some("2026-11-16T06:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+    }
+
+    #[tokio::test]
+    async fn should_report_failing_on_the_second_failed_sync_in_a_row_and_clear_it_on_a_good_one() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        after_a_good_sync(&harness);
+        let mut syncer = harness.syncer();
+
+        syncer.settle(Err(Failure::Other)).await;
+        assert_eq!(syncer.status.state, SyncState::Idle);
+        syncer.settle(Err(Failure::Other)).await;
+        assert!(matches!(syncer.status.state, SyncState::Failing { .. }));
+        syncer.settle(Ok(())).await;
+        assert_eq!(syncer.status.state, SyncState::Idle);
+        syncer.settle(Err(Failure::Other)).await;
+        assert_eq!(syncer.status.state, SyncState::Idle);
+    }
+
+    #[tokio::test]
+    async fn should_report_failing_at_once_when_no_sync_has_ever_succeeded() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        let mut syncer = harness.syncer();
+
+        syncer.settle(Err(Failure::Other)).await;
+
+        assert!(matches!(syncer.status.state, SyncState::Failing { .. }));
+    }
+
+    #[tokio::test]
+    async fn should_carry_the_time_of_the_next_sync_in_failing() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        after_a_good_sync(&harness);
+        let mut syncer = harness.syncer();
+
+        syncer.settle(Err(Failure::Other)).await;
+        let before = Utc::now();
+        syncer.settle(Err(Failure::Other)).await;
+
+        let wait = failing_retry_at(&syncer.status) - before;
+        assert!(
+            wait >= chrono::Duration::seconds(119) && wait <= chrono::Duration::seconds(122),
+            "the second failure waits 120 seconds, got {wait}"
+        );
+        let published = harness.recorder.statuses();
+        assert_eq!(
+            failing_retry_at(published.last().unwrap()),
+            failing_retry_at(&syncer.status)
+        );
     }
 
     #[tokio::test]
@@ -2937,6 +3069,68 @@ mod tests {
             *harness.shared.status.lock().unwrap(),
             harness.recorder.statuses()[1]
         );
+    }
+
+    async fn wait_for_state(recorder: &Recorder, state: SyncState) {
+        tokio::time::timeout(WAIT_LIMIT, async {
+            while recorder.statuses().last().map(|status| &status.state) != Some(&state) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the sync never reported {state:?}"));
+    }
+
+    #[tokio::test]
+    async fn should_wait_for_a_refresh_after_the_saved_sign_in_cannot_be_read() {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[], "\"e1\"").await;
+        let mut harness = Harness::new(&server.uri());
+        harness.make_sign_in_unreadable();
+        let (commands, _task) = harness.spawn();
+
+        wait_for_state(&harness.recorder, SyncState::SignInUnreadable).await;
+        harness.make_sign_in_readable();
+
+        let timer = tokio::time::timeout(Duration::from_millis(150), harness.sleeps.recv()).await;
+        assert!(timer.is_err(), "the loop set a retry timer");
+        commands.send(SyncCommand::CheckNow).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(requests_to(&server, "/user").await, 0);
+        assert_eq!(
+            harness.recorder.statuses().last().unwrap().state,
+            SyncState::SignInUnreadable
+        );
+
+        commands.send(SyncCommand::RefreshNow).await.unwrap();
+
+        wait_for_state(&harness.recorder, SyncState::Idle).await;
+        assert_eq!(requests_to(&server, "/user").await, 1);
+        assert!(woke(&harness.shared.action_wake).await);
+    }
+
+    #[tokio::test]
+    async fn should_enter_the_sign_in_unreadable_state_at_once_when_a_request_outside_the_sync_reports_it()
+     {
+        let server = start_server().await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[], "\"e1\"").await;
+        let mut harness = Harness::new(&server.uri());
+        let (commands, _task) = harness.spawn();
+        harness.assert_poll_wait(60).await;
+        let requests = notification_requests(&server).await.len();
+
+        commands.send(SyncCommand::SignInUnreadable).await.unwrap();
+
+        wait_for_state(&harness.recorder, SyncState::SignInUnreadable).await;
+        assert_eq!(
+            harness.shared.status.lock().unwrap().state,
+            SyncState::SignInUnreadable
+        );
+        commands.send(SyncCommand::CheckNow).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(notification_requests(&server).await.len(), requests);
     }
 
     #[tokio::test]

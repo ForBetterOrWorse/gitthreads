@@ -18,7 +18,7 @@ use reqwest::Method;
 use rusqlite::Connection;
 use secrecy::SecretString;
 use tauri::async_runtime::JoinHandle;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Notify, watch};
 
 use crate::alerts;
@@ -34,7 +34,7 @@ use crate::error::AppError;
 use crate::github::GitHubClient;
 use crate::github::limits::RequestError;
 use crate::github::rest::RestResponse;
-use crate::state::{ClosableDb, lock_db};
+use crate::state::{AppState, ClosableDb, lock_db};
 use crate::sync::poller::Sleeper;
 
 pub const REQUEST_SPACING: Duration = Duration::from_secs(1);
@@ -270,6 +270,8 @@ impl From<&Refusal> for ActionsFailed {
 pub trait ActionEvents: Send + Sync {
     fn refused(&self, refusal: &Refusal);
     fn badge(&self, unread: i64);
+    /// A request could not read the sign-in saved on the computer.
+    fn sign_in_unreadable(&self);
 }
 
 pub struct TauriActionEvents {
@@ -291,6 +293,10 @@ impl ActionEvents for TauriActionEvents {
 
     fn badge(&self, unread: i64) {
         alerts::update_badge(&self.app, unread);
+    }
+
+    fn sign_in_unreadable(&self) {
+        self.app.state::<AppState>().report_sign_in_unreadable();
     }
 }
 
@@ -507,6 +513,10 @@ fn pause_for(error: &AuthError) -> Pause {
     }
 }
 
+fn is_unreadable(error: &AuthError) -> bool {
+    matches!(error, AuthError::Storage(_))
+}
+
 /// What one step of the worker leads to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -672,9 +682,12 @@ impl Worker {
         if self.poller_offline() {
             return Ok(Step::Paused(Pause::Offline));
         }
+        if self.poller_sign_in_unreadable() {
+            return Ok(Step::Paused(Pause::SignIn));
+        }
         let token = match self.token().await {
             Ok(token) => token,
-            Err(error) => return Ok(Step::Paused(pause_for(&error))),
+            Err(error) => return Ok(self.paused_for(&error)),
         };
         let id = entry.thread_id.as_str();
         let sent = self
@@ -699,6 +712,20 @@ impl Worker {
 
     fn poller_offline(&self) -> bool {
         matches!(lock(&self.shared.status).state, SyncState::Offline)
+    }
+
+    /// Every request reads the credential store, so while the poller waits for the user to retry,
+    /// the worker sends nothing and waits for the wake a good sync sends.
+    fn poller_sign_in_unreadable(&self) -> bool {
+        matches!(lock(&self.shared.status).state, SyncState::SignInUnreadable)
+    }
+
+    /// Pauses for `error`, and tells the poller when the saved sign-in could not be read.
+    fn paused_for(&self, error: &AuthError) -> Step {
+        if is_unreadable(error) {
+            self.shared.events.sign_in_unreadable();
+        }
+        Step::Paused(pause_for(error))
     }
 
     async fn token(&mut self) -> Result<SecretString, AuthError> {
@@ -732,7 +759,7 @@ impl Worker {
                 Step::Continue
             }
             Ok(None) => Step::Paused(Pause::SignIn),
-            Err(error) => Step::Paused(pause_for(&error)),
+            Err(error) => self.paused_for(&error),
         }
     }
 
@@ -896,6 +923,7 @@ mod tests {
     struct Recorder {
         refusals: Mutex<Vec<Refusal>>,
         badges: Mutex<Vec<i64>>,
+        unreadable_reports: AtomicU64,
     }
 
     impl ActionEvents for Recorder {
@@ -905,6 +933,10 @@ mod tests {
 
         fn badge(&self, unread: i64) {
             self.badges.lock().unwrap().push(unread);
+        }
+
+        fn sign_in_unreadable(&self) {
+            self.unreadable_reports.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -1660,6 +1692,34 @@ mod tests {
         assert_eq!(h.queued().len(), 1);
         assert_eq!(h.requests_to("/login/oauth").await.len(), 1);
         assert!(h.requests_to("/notifications").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_tell_the_poller_when_the_saved_sign_in_cannot_be_read() {
+        let mut h = Harness::new(&["t1"]).await;
+        mount_refresh(&h.server).await;
+        h.shared.auth = Arc::new(auth_at(
+            &h.server.uri(),
+            Arc::new(ReadOnlyStore(expiring_oauth(60))),
+        ));
+
+        let step = h.run(NetworkAction::MarkRead, &["t1"]).await;
+
+        assert_eq!(step, Step::Paused(Pause::SignIn));
+        assert_eq!(h.recorder.unreadable_reports.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn should_send_nothing_and_not_read_the_sign_in_while_the_poller_waits_for_the_user() {
+        let h = Harness::new(&["t1"]).await;
+        h.shared.status.lock().unwrap().state = SyncState::SignInUnreadable;
+
+        let step = h.run(NetworkAction::MarkDone, &["t1"]).await;
+
+        assert_eq!(step, Step::Paused(Pause::SignIn));
+        assert_eq!(h.request_count().await, 0);
+        assert_eq!(h.recorder.unreadable_reports.load(Ordering::SeqCst), 0);
+        assert_eq!(h.queued().len(), 1);
     }
 
     #[tokio::test]

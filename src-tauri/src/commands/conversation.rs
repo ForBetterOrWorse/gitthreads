@@ -4,12 +4,23 @@ use crate::alerts;
 use crate::conversation::fetch::{self, ConversationFetches, FetchEnv};
 use crate::conversation::{checks, delete_branch};
 use crate::dto::{
-    Conversation, ConversationAnswer, ConversationError, DeleteBranchError, DeleteBranchesSummary,
-    InboxChanged, PullRequestChecks,
+    Conversation, ConversationAnswer, ConversationError, DeleteBranchError, DeleteBranchFailure,
+    DeleteBranchesSummary, InboxChanged, PullRequestChecks,
 };
 use crate::error::AppError;
 use crate::state::AppState;
 use crate::sync::poller::{INBOX_CHANGED_EVENT, TokioSleeper};
+
+/// Puts the sync into its sign-in-unreadable state when a request failed to read the saved sign-in.
+fn report_unreadable<T>(
+    state: &AppState,
+    result: Result<T, ConversationError>,
+) -> Result<T, ConversationError> {
+    if matches!(result, Err(ConversationError::SignInUnreadable)) {
+        state.report_sign_in_unreadable();
+    }
+    result
+}
 
 /// The stored conversation. Reads SQLite only.
 #[tauri::command]
@@ -35,13 +46,14 @@ pub async fn fetch_conversation(
         db: &state.db,
         sleeper: &TokioSleeper,
     };
-    fetch::fetch_conversation(
+    let result = fetch::fetch_conversation(
         &env,
         &app.state::<ConversationFetches>(),
         &thread_id,
         held_updated_at.as_deref(),
     )
-    .await
+    .await;
+    report_unreadable(&state, result)
 }
 
 /// A pull request's current checks, always from GitHub and never stored.
@@ -57,7 +69,8 @@ pub async fn fetch_pr_checks(
         db: &state.db,
         sleeper: &TokioSleeper,
     };
-    checks::fetch_pr_checks(&env, &thread_id).await
+    let result = checks::fetch_pr_checks(&env, &thread_id).await;
+    report_unreadable(&state, result)
 }
 
 /// Deletes a merged pull request's head branch after re-checking it against GitHub. When that
@@ -71,7 +84,19 @@ pub async fn delete_branch(app: AppHandle, thread_id: String) -> Result<(), Dele
         db: &state.db,
         sleeper: &TokioSleeper,
     };
-    if delete_branch::delete_branch(&env, &thread_id).await? {
+    let deleted = delete_branch::delete_branch(&env, &thread_id).await;
+    if matches!(
+        &deleted,
+        Err(DeleteBranchError {
+            failure: DeleteBranchFailure::Request {
+                error: ConversationError::SignInUnreadable,
+            },
+            ..
+        })
+    ) {
+        state.report_sign_in_unreadable();
+    }
+    if deleted? {
         state.notify_action_queue();
         alerts::refresh_badge(&app);
         let _ = app.emit(INBOX_CHANGED_EVENT, InboxChanged::from_user_action());
