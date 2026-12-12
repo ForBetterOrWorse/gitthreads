@@ -58,7 +58,6 @@ export type CommandTable = {
   delete_merged_branches: { args: { threadIds: string[] }; result: DeleteBranchesSummary };
   open_link: { args: { url: string }; result: void };
   open_on_github: { args: { threadId: string; target: LinkTarget }; result: void };
-  thread_link: { args: { threadId: string; target: LinkTarget }; result: string };
   get_alert_rules: { args: undefined; result: AlertRule[] };
   set_alert_rule: { args: { scope: AlertScope; key: string; enabled: boolean }; result: void };
   get_auto_done_rules: { args: undefined; result: AutoDoneSetting[] };
@@ -291,11 +290,6 @@ export function setBookmarked(ids: string[], bookmarked: boolean): Promise<Actio
 /** Rejects with the error message string. */
 export function openOnGithub(threadId: string, target: LinkTarget): Promise<void> {
   return call('open_on_github', { threadId, target });
-}
-
-/** The github.com address `openOnGithub` opens, for copying when the browser will not open. Rejects with the error message string. */
-export function getThreadLink(threadId: string, target: LinkTarget): Promise<string> {
-  return call('thread_link', { threadId, target });
 }
 
 /** Reads SQLite only. Resolves `null` when nothing is stored. Rejects with the error message string. */

@@ -66,7 +66,6 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 | Delete merged branches                     | User       | Button                                                                                                  | Result under the toolbar, gone when the user leaves Your PRs                       |
 | Sign-in, backup, erase data                | User       | Button                                                                                                  | Beside the control                                                                 |
 | Sign-out                                   | User       | Try again                                                                                               | App banner, because the account menu has closed and leaves no control to anchor to |
-| Open on GitHub                             | User       | None                                                                                                    | Warning at the top of the conversation pane, with the address to copy              |
 
 ## Known gaps
 
@@ -77,4 +76,3 @@ Places where the app departs from the rules above, or where no rule decides yet:
 - Sign-in names a rate limit without the reset time, and can show GitHub's raw message or a bare HTTP status.
 - The sign-out dialog's Try again is green.
 - The Auto-done and Desktop alerts switches say nothing when a save fails, and the page is blank when loading fails.
-- Open on GitHub from a list row shows its failure in the conversation pane, away from the row.

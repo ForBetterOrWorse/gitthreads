@@ -174,7 +174,7 @@ Commands are wrapped in `src/ipc/commands.ts`, where `CommandTable` maps each co
 | Inbox and sync      | `get_inbox`, `refresh_inbox`, `check_now`                                                                                                         |
 | Triage              | `mark_read`, `mark_unread`, `mark_done`, `unsubscribe`, `subscribe`, `set_bookmarked`, `set_attention_read`, `clear_attention`                    |
 | Action queue        | `queued_action_count`, `send_queued_actions`                                                                                                      |
-| Links               | `open_link`, `open_on_github`, `thread_link`                                                                                                      |
+| Links               | `open_link`, `open_on_github`                                                                                                                     |
 | Conversations       | `get_cached_conversation`, `fetch_conversation`, `fetch_pr_checks`, `delete_branch`, `delete_merged_branches`                                     |
 | Settings and backup | `get_alert_rules`, `set_alert_rule`, `get_auto_done_rules`, `set_auto_done_rule`, `export_data`, `import_data`                                    |
 | Window              | `first_screen_rendered`, `quit_app`                                                                                                               |
@@ -285,7 +285,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
 
 ## Links (`links.rs`, `commands/links.rs`)
 
-`links::thread_html_url` builds a thread's GitHub page from stored fields. `open_on_github` and `thread_link` add a URL fragment: the first new event's for a thread opened from its divider (only when it was computed for the current anchor), or the item's earliest event for an attention item (`docs/adr/2026-11-26-open-at-event-anchors.md`). `links::event_fragment` accepts only GitHub's known comment and review fragment shapes. A URL must have host `github.com`, otherwise `AppError::ForeignLink`.
+`links::thread_html_url` builds a thread's GitHub page from stored fields. `open_on_github` adds a URL fragment: the first new event's for a thread opened from its divider (only when it was computed for the current anchor), or the item's earliest event for an attention item (`docs/adr/2026-11-26-open-at-event-anchors.md`). `links::event_fragment` accepts only GitHub's known comment and review fragment shapes. A URL must have host `github.com`, otherwise `AppError::ForeignLink`.
 
 ## Conversations (`conversation/`)
 

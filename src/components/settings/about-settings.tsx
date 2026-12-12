@@ -8,7 +8,6 @@ import { useAppUpdateStore } from '../../store/app-update-store';
 import changelog from '../../../CHANGELOG.md?raw';
 import { announce } from '../live-region/announce';
 import { Link } from '../link';
-import { OpenLinkFallback } from '../sign-in/open-link-fallback';
 import styles from './about-settings.module.css';
 import { parseReleaseNotes } from './release-notes';
 
@@ -37,7 +36,6 @@ export function AboutHeading() {
 export function AboutSettings() {
   const currentVersion = useAppUpdateStore((state) => state.appUpdate?.currentVersion);
   const [copied, setCopied] = useState(false);
-  const [failedAddress, setFailedAddress] = useState<string | null>(null);
 
   useEffect(() => {
     if (!copied) {
@@ -55,8 +53,7 @@ export function AboutSettings() {
   const notes = parseReleaseNotes(changelog, currentVersion);
 
   function handleOpen(address: string) {
-    setFailedAddress(null);
-    openLink(address).catch(() => setFailedAddress(address));
+    void openLink(address);
   }
 
   function handleCopy() {
@@ -91,7 +88,6 @@ export function AboutSettings() {
             {copied ? 'Copied' : 'Copy diagnostics'}
           </Button>
         </Stack>
-        {failedAddress ? <OpenLinkFallback address={failedAddress} /> : null}
       </Stack>
       <hr className={styles.divider} />
       <Stack gap="spacious">

@@ -237,7 +237,6 @@ pub fn run() {
             commands::conversation::delete_merged_branches,
             commands::links::open_link,
             commands::links::open_on_github,
-            commands::links::thread_link,
             commands::settings::get_alert_rules,
             commands::settings::set_alert_rule,
             commands::settings::get_auto_done_rules,

@@ -11,7 +11,6 @@ import { useInboxStore } from '../../store/inbox-store';
 import { useSyncStore } from '../../store/sync-store';
 import { ExternalButton } from '../external-button';
 import { describeDeleteBranchFailure, type DeleteBranchEntry } from '../feedback/github-errors';
-import { showOpenFailure } from './open-on-github';
 import { PanelPrompt } from './panel-prompt';
 
 type DeleteBranchBannerProps = {
@@ -105,7 +104,7 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
   }
 
   function viewPullRequest(url: string) {
-    openLink(url).catch(() => showOpenFailure(url || null));
+    void openLink(url);
   }
 
   const deleteButton = (

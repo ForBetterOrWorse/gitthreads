@@ -432,7 +432,7 @@ impl Session {
     }
 }
 
-/// What `open_on_github` and `thread_link` open: a thread page placed at its first new comment, or
+/// What `open_on_github` opens: a thread page placed at its first new comment, or
 /// one attention item's page placed at that item's first event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
