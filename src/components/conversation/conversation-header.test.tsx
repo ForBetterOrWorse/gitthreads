@@ -12,7 +12,7 @@ import { ConversationHeader } from './conversation-header';
 describe('ConversationHeader', () => {
   beforeEach(() => {
     useInboxStore.setState({ threads: [], pending: new Map() });
-    useViewStore.setState({ linkFailure: null, failure: null, openId: null, selection: new Set() });
+    useViewStore.setState({ failure: null, openId: null, selection: new Set() });
     useSyncStore.setState({ syncStatus: null });
   });
 
@@ -104,16 +104,6 @@ describe('ConversationHeader', () => {
     }
     await user.click(screen.getByRole('button', { name: 'Bookmark' }));
     await vi.waitFor(() => expect(command).toHaveBeenCalledOnce());
-  });
-
-  it('should offer the thread link to copy when opening on GitHub fails, even offline', async () => {
-    const user = userEvent.setup();
-    installTauriMocks({ open_on_github: () => Promise.reject('no browser'), thread_link: () => 'https://github.com/acme/frontend/issues/7' });
-    render(<ConversationHeader thread={makeThread()} conversation={null} unavailableReason="Unavailable offline" />);
-
-    await user.click(screen.getByRole('button', { name: 'Open on GitHub' }));
-
-    await vi.waitFor(() => expect(useViewStore.getState().linkFailure).toEqual({ address: 'https://github.com/acme/frontend/issues/7' }));
   });
 
   it('should open the item on GitHub when an event item opened the panel', async () => {

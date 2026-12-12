@@ -8,7 +8,6 @@ import { BannerSlot } from '../app-shell/banner-slot';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { Link } from '../link';
 import { NEW_TOKEN_URL } from './new-token-url';
-import { OpenLinkFallback } from './open-link-fallback';
 import { OtherAccountBanner, otherAccountText } from './other-account-banner';
 import { ScopeIllustration } from './scope-illustration';
 import { storageText } from './storage-text';
@@ -117,7 +116,6 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
   // A new object per success, so a second replacement is announced again.
   const [success, setSuccess] = useState<{ text: string } | null>(null);
   const [revealed, setRevealed] = useState(false);
-  const [openFailed, setOpenFailed] = useState(false);
   const stepsId = useId();
   const scopeStepsId = useId();
   const moreStepsId = useId();
@@ -156,7 +154,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
   }
 
   function handleOpenLink() {
-    openLink(NEW_TOKEN_URL).catch(() => setOpenFailed(true));
+    void openLink(NEW_TOKEN_URL);
   }
 
   const describedBy = [stepsId, scopeStepsId, moreStepsId, mockTokens ? mockHintId : null, tokenError ? errorId : null].filter(Boolean).join(' ');
@@ -173,14 +171,10 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
         <ol id={stepsId} className={styles.steps}>
           <li>
             Go to{' '}
-            {openFailed ? (
-              <>GitHub&apos;s classic token page</>
-            ) : (
-              <Link underline as="button" type="button" onClick={handleOpenLink}>
-                GitHub&apos;s classic token page
-              </Link>
-            )}
-            .<BannerSlot className={styles.fallback}>{openFailed ? <OpenLinkFallback address={NEW_TOKEN_URL} /> : null}</BannerSlot>
+            <Link underline as="button" type="button" onClick={handleOpenLink}>
+              GitHub&apos;s classic token page
+            </Link>
+            .
           </li>
         </ol>
         <Disclosure summary="Why a personal access token?">

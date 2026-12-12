@@ -13,10 +13,6 @@
   margin-block-start: var(--base-size-8);
 }
 
-.fallback {
-  margin-block-start: var(--base-size-8);
-}
-
 .code {
   padding-inline: var(--base-size-4);
   border-radius: var(--borderRadius-medium);

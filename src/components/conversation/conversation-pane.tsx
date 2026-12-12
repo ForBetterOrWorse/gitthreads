@@ -21,7 +21,6 @@ import styles from './conversation-pane.module.css';
 import { ConversationTimeline, firstNewItemId } from './conversation-timeline';
 import { DeleteBranchBanner } from './delete-branch-banner';
 import { NewUpdatesBanner } from './new-updates-banner';
-import { LinkFailureBanner } from './link-failure-banner';
 import { openItemOnGithub } from './open-on-github';
 import { PrChecks } from './pr-checks';
 import { useAttentionExpansion } from './use-attention-expansion';
@@ -49,7 +48,6 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const attention = item?.attention ?? null;
   const eventCategory = attention !== null && !isWholeThread(attention.category) && !attention.events.every(isNotificationEvent) ? attention.category : null;
   const { conversation, savedCopy, error, waitingForSignIn, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useConversation(threadId, thread?.updatedAt ?? null);
-  const linkFailure = useViewStore((state) => state.linkFailure);
   const bodyRef = useRef<HTMLDivElement>(null);
   const missingRef = useRef<HTMLDivElement>(null);
   const hasNewUpdates = useInboxStore((state) => threadId !== null && state.hasNewUpdates(threadId));
@@ -91,14 +89,13 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
         )
       : null;
   const paneError = conversation === null ? null : (entry ?? prChecksEntry);
-  // A link failure comes first because the reader just clicked, and it can be dismissed. The pane banners that wait show once it clears.
-  const shownPaneError = linkFailure === null ? paneError : null;
-  const shownNewUpdates = linkFailure === null && shownPaneError === null && hasNewUpdates;
+  // The load error comes first. New updates show once it clears.
+  const shownNewUpdates = paneError === null && hasNewUpdates;
   // PR checks render only while the pane banner isn't about the pull request, so a pane banner above them is the refresh's.
-  const statedAboveChecks = shownPaneError !== null && error !== null ? [...statedByApp, error] : statedByApp;
+  const statedAboveChecks = paneError !== null && error !== null ? [...statedByApp, error] : statedByApp;
 
   // An error nobody asked for is announced once. After the reader's Try again, the focus move to the new message reads it instead.
-  const announced = missing !== null ? (retriedByReader ? null : missing) : shownPaneError;
+  const announced = missing !== null ? (retriedByReader ? null : missing) : paneError;
   useAnnounceOnShow(announced === null ? null : [announced.title, announced.description].filter((text) => text !== null).join(' '));
 
   useEffect(() => {
@@ -159,7 +156,6 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   if (thread === null) {
     return (
       <div className={styles.pane}>
-        <LinkFailureBanner />
         <div className={styles.empty}>
           <MissingContent title={`Select ${noun === 'item' ? 'an item' : 'a thread'} to read it`} />
         </div>
@@ -236,8 +232,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
 
   return (
     <div className={styles.pane}>
-      <LinkFailureBanner />
-      <MessageBanner placement="pane" message={shownPaneError === null ? null : messageFor(shownPaneError)} />
+      <MessageBanner placement="pane" message={paneError === null ? null : messageFor(paneError)} />
       <NewUpdatesBanner threadId={thread.id} shown={shownNewUpdates} />
       <ConversationHeader thread={thread} attention={item?.attention} conversation={conversation} unavailableReason={unavailableReason} />
       <div ref={bodyRef} tabIndex={-1} className={styles.body}>

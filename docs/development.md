@@ -230,8 +230,6 @@ Opening the `.app` from Finder, or a click on a desktop alert after the app has 
 
 `pnpm mock:tick offline` (or `o`) closes the API listener, so the app's requests get a refused connection and it shows the offline banner. `pnpm mock:tick online` (or `o` again) listens on the same port again. A `5xx` scenario does not count as offline. The control listener stays up while the API is offline.
 
-Start the app with `GITTHREADS_OPEN_LINK_FAILS=1` (for example `GITTHREADS_OPEN_LINK_FAILS=1 pnpm dev:mock`) to make every link the app opens fail, as if no browser could open it. It applies in mock mode only, so the app ignores it without `GITTHREADS_MOCK=1`. The app then shows its copy-link fallback, which is the "Couldn't open the link." banner in the conversation pane, or "Couldn't open GitHub" on the sign-in screens. Restart without the variable to open links again.
-
 ### Environment variables
 
 | Variable              | Default | Meaning                                                                             |

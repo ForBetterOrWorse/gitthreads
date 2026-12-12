@@ -57,21 +57,6 @@ describe('OutOfDateScreen', () => {
     expect(openLink).toHaveBeenCalledWith({ url: LATEST_RELEASE_URL });
   });
 
-  it('should offer the address to copy when the link will not open', async () => {
-    const user = userEvent.setup();
-    installTauriMocks({
-      open_link: () => {
-        throw new Error('no browser');
-      },
-    });
-    renderScreen();
-
-    await user.click(screen.getByRole('button', { name: 'Go to the release page' }));
-
-    expect(await screen.findByRole('region', { name: "Couldn't open GitHub" })).toHaveFocus();
-    expect(screen.getByTestId('fallback-link')).toHaveTextContent(LATEST_RELEASE_URL);
-  });
-
   it('should offer Restart to update at once when a version is already ready', () => {
     useAppUpdateStore.setState({ appUpdate: ready(true) });
     renderScreen();

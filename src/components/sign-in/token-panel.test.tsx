@@ -140,46 +140,4 @@ describe('TokenPanel', () => {
       url: 'https://github.com/settings/tokens/new?scopes=notifications,read:org,repo&description=GitThreads',
     });
   });
-
-  it('should show the link to copy and drop the first step link when the browser does not open', async () => {
-    const user = userEvent.setup();
-    installTauriMocks({
-      open_link: () => {
-        throw new Error('no browser');
-      },
-    });
-    render(
-      <>
-        <LiveRegion />
-        <TokenPanel onSubmit={noop} error={null} busy={false} />
-      </>
-    );
-
-    await user.click(screen.getByRole('button', { name: "GitHub's classic token page" }));
-
-    expect(await screen.findByText("Couldn't open GitHub")).toBeInTheDocument();
-    expect(screen.getByText('Copy this link and paste it into your browser.')).toBeInTheDocument();
-    expect(screen.getByTestId('fallback-link')).toHaveTextContent('https://github.com/settings/tokens/new?scopes=notifications,read:org,repo&description=GitThreads');
-    expect(screen.queryByRole('button', { name: "GitHub's classic token page" })).not.toBeInTheDocument();
-    expect(screen.getByText(/Go to GitHub's classic token page/)).toBeInTheDocument();
-    const fallback = screen.getByRole('region', { name: "Couldn't open GitHub" });
-    expect(fallback).toHaveFocus();
-    expect(fallback).toHaveAccessibleDescription('Copy this link and paste it into your browser.');
-  });
-
-  it('should copy the link from the fallback', async () => {
-    const user = userEvent.setup();
-    installTauriMocks({
-      open_link: () => {
-        throw new Error('no browser');
-      },
-    });
-    render(<TokenPanel onSubmit={noop} error={null} busy={false} />);
-    await user.click(screen.getByRole('button', { name: "GitHub's classic token page" }));
-
-    await user.click(await screen.findByRole('button', { name: 'Copy link' }));
-
-    expect(await navigator.clipboard.readText()).toBe('https://github.com/settings/tokens/new?scopes=notifications,read:org,repo&description=GitThreads');
-    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
-  });
 });

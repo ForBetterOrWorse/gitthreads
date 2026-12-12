@@ -6,7 +6,6 @@ import type { DeleteBranchError } from '../../ipc/bindings/DeleteBranchError';
 import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
 import { readBudget } from '../../hooks/retry-budget';
 import { useSyncStore } from '../../store/sync-store';
-import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { LiveRegion } from '../live-region/live-region';
 import { makeConversation } from './conversation-fixtures';
@@ -33,7 +32,6 @@ function renderBanner(overrides: { conversation?: typeof merged | null; unavaila
 
 describe('DeleteBranchBanner', () => {
   beforeEach(() => {
-    useViewStore.setState({ linkFailure: null });
     useSyncStore.setState({ syncStatus: null });
   });
 
@@ -80,18 +78,6 @@ describe('DeleteBranchBanner', () => {
     expect(screen.queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: 'View pull request on GitHub' })[0]);
     expect(openLink).toHaveBeenCalledExactlyOnceWith({ url: failure.pullRequestUrl });
-  });
-
-  it('should offer the pull request link to copy when it cannot open', async () => {
-    const user = userEvent.setup();
-    const failure: DeleteBranchError = { failure: { kind: 'refused', reason: 'The branch no longer exists.' }, pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
-    installTauriMocks({ delete_branch: () => Promise.reject(failure), open_link: () => Promise.reject('no browser') });
-    renderBanner();
-    await user.click(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]);
-
-    await user.click((await screen.findAllByRole('button', { name: 'View pull request on GitHub' }))[0]);
-
-    await vi.waitFor(() => expect(useViewStore.getState().linkFailure).toEqual({ address: failure.pullRequestUrl }));
   });
 
   it('should offer Delete branch again after an unknown failure, and delete on the second try', async () => {

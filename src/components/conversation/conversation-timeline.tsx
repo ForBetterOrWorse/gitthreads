@@ -68,7 +68,6 @@ import { CommitCheckMark } from './commit-check-mark';
 import { groupTimeline, type LabelSegment } from './group-timeline';
 import { markMentions } from './mark-mentions';
 import { MinimizedComment } from './minimized-comment';
-import { showOpenFailure } from './open-on-github';
 import { Link } from '../link';
 import { type DiffLine, parseDiffHunk } from './diff-hunk';
 import styles from './conversation-timeline.module.css';
@@ -1152,7 +1151,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({ convers
     focusId,
   };
 
-  // Link clicks never navigate the webview. The system browser opens them. A failure offers the link to copy in the list pane's banner.
+  // Link clicks never navigate the webview. The system browser opens them.
   function handleClick(event: MouseEvent<HTMLDivElement>) {
     const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
     const href = link?.getAttribute('href');
@@ -1160,7 +1159,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({ convers
       return;
     }
     event.preventDefault();
-    openLink(href).catch(() => showOpenFailure(href));
+    void openLink(href);
   }
 
   const firstNewId = firstNewItemId(conversation.items, newSince);

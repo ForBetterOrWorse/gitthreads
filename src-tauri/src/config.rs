@@ -41,8 +41,6 @@ pub struct Config {
     pub oauth_url: String,
     pub oauth_client_id: String,
     pub mock_mode: bool,
-    /// Mock mode only: `open_link` and `open_on_github` fail as if no browser could open.
-    pub mock_open_link_fails: bool,
     pub keychain_service: String,
     /// Directory under the app data directory that holds one folder per account.
     pub accounts_dir_name: String,
@@ -59,7 +57,6 @@ impl Config {
             oauth_url: DEFAULT_OAUTH_URL.to_owned(),
             oauth_client_id: OAUTH_CLIENT_ID.to_owned(),
             mock_mode: false,
-            mock_open_link_fails: false,
             keychain_service: KEYCHAIN_SERVICE.to_owned(),
             accounts_dir_name: ACCOUNTS_DIR_NAME.to_owned(),
             active_account_file_name: ACTIVE_ACCOUNT_FILE_NAME.to_owned(),
@@ -83,7 +80,6 @@ impl Config {
             return config;
         }
         config.mock_mode = true;
-        config.mock_open_link_fails = get("GITTHREADS_OPEN_LINK_FAILS").as_deref() == Some("1");
         config.accounts_dir_name = MOCK_ACCOUNTS_DIR_NAME.to_owned();
         config.active_account_file_name = MOCK_ACTIVE_ACCOUNT_FILE_NAME.to_owned();
         config.oauth_client_id = MOCK_OAUTH_CLIENT_ID.to_owned();
@@ -219,22 +215,6 @@ mod tests {
         assert_eq!(config.oauth_client_id, "mock-client-id");
         assert_eq!(config.accounts_dir_name, "accounts-mock");
         assert_eq!(config.active_account_file_name, "active-account-mock");
-    }
-
-    #[cfg(debug_assertions)]
-    #[test]
-    fn should_fail_opening_links_only_when_asked_in_mock_mode() {
-        assert!(!Config::from_vars(vars(&[("GITTHREADS_MOCK", "1")])).mock_open_link_fails);
-        assert!(
-            Config::from_vars(vars(&[
-                ("GITTHREADS_MOCK", "1"),
-                ("GITTHREADS_OPEN_LINK_FAILS", "1"),
-            ]))
-            .mock_open_link_fails
-        );
-        assert!(
-            !Config::from_vars(vars(&[("GITTHREADS_OPEN_LINK_FAILS", "1")])).mock_open_link_fails
-        );
     }
 
     #[cfg(debug_assertions)]

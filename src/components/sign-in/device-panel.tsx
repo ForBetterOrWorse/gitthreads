@@ -11,7 +11,6 @@ import { ExternalButton } from '../external-button';
 import { announce } from '../live-region/announce';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { Link } from '../link';
-import { OpenLinkFallback } from './open-link-fallback';
 import { OtherAccountBanner, otherAccountText } from './other-account-banner';
 import { storageText } from './storage-text';
 import styles from './device-panel.module.css';
@@ -56,7 +55,6 @@ function spokenCode(userCode: string): string {
 export function DevicePanel({ onUseToken, onWaitingChange }: DevicePanelProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const [copied, setCopied] = useState(false);
-  const [openFailed, setOpenFailed] = useState(false);
   const startRef = useRef<HTMLButtonElement>(null);
   const openRef = useRef<HTMLButtonElement>(null);
   const previousKind = useRef(phase.kind);
@@ -122,7 +120,6 @@ export function DevicePanel({ onUseToken, onWaitingChange }: DevicePanelProps) {
 
   async function handleStart() {
     flowActive.current = true;
-    setOpenFailed(false);
     setPhase({ kind: 'starting' });
     try {
       const code = await startDeviceSignIn();
@@ -160,7 +157,7 @@ export function DevicePanel({ onUseToken, onWaitingChange }: DevicePanelProps) {
   }
 
   function handleOpen(verificationUri: string) {
-    openLink(verificationUri).catch(() => setOpenFailed(true));
+    void openLink(verificationUri);
   }
 
   const tokenLink = (
@@ -180,14 +177,9 @@ export function DevicePanel({ onUseToken, onWaitingChange }: DevicePanelProps) {
           </p>
           <IconButton variant="invisible" className={copied ? styles.copied : undefined} icon={copied ? CheckIcon : CopyIcon} aria-label={copied ? 'Copied' : 'Copy code'} onClick={() => handleCopy(code.userCode)} />
         </div>
-        <BannerSlot>
-          {openFailed ? null : (
-            <ExternalButton ref={openRef} variant="primary" onClick={() => handleOpen(code.verificationUri)}>
-              Open GitHub
-            </ExternalButton>
-          )}
-        </BannerSlot>
-        <BannerSlot className={styles.banner}>{openFailed ? <OpenLinkFallback address={code.verificationUri} /> : null}</BannerSlot>
+        <ExternalButton ref={openRef} variant="primary" onClick={() => handleOpen(code.verificationUri)}>
+          Open GitHub
+        </ExternalButton>
         <Banner className={styles.banner} title="Check the address before you enter the code" variant="warning" hideTitle>
           <Banner.Description>{PHISHING_WARNING}</Banner.Description>
         </Banner>

@@ -67,7 +67,7 @@ const roadmap = { title: 'Roadmap', url: 'https://github.com/orgs/acme/projects/
 
 describe('ConversationTimeline', () => {
   beforeEach(() => {
-    useViewStore.setState({ linkFailure: null, failure: null });
+    useViewStore.setState({ failure: null });
   });
 
   it.each([
@@ -653,15 +653,6 @@ describe('ConversationTimeline', () => {
     await userEvent.click(screen.getByText('@acme/web'));
 
     expect(openLink).not.toHaveBeenCalled();
-  });
-
-  it('should offer the link to copy when it cannot open', async () => {
-    installTauriMocks({ open_link: () => Promise.reject('blocked') });
-    render(<ConversationTimeline conversation={makeConversation({ items: [entry({ bodyHtml: '<a href="https://example.com">go</a>' })] })} />);
-
-    await userEvent.click(screen.getByText('go'));
-
-    await vi.waitFor(() => expect(useViewStore.getState().linkFailure).toEqual({ address: 'https://example.com' }));
   });
 
   it('should show More on GitHub only for truncated entries and open the conversation URL', async () => {

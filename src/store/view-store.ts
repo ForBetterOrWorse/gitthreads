@@ -23,9 +23,6 @@ export const NO_FILTERS: ListFilters = { types: [], statuses: [], readStates: []
  */
 export type Failure = { message: string; blocked?: true; action?: { label: string; onAction: () => void } };
 
-/** A link the browser would not open. `address` is `null` when the link is unknown. Each failure is a new object. */
-export type LinkFailure = { address: string | null };
-
 /** The Desktop alerts pages, one per part of the inbox sidebar. */
 export type AlertPage = 'priority' | 'viewer' | 'organizations' | 'people';
 
@@ -45,7 +42,6 @@ type ViewState = {
   /** Tree item ids of the expanded sidebar parents: `attention` (Need attention) and `owner:<login>`. */
   expandedNavParents: Set<string>;
   failure: Failure | null;
-  linkFailure: LinkFailure | null;
   /** The open thread's unread anchor, captured when it opened and before marking it read. `since` is `null` when the thread had nothing new. Open on GitHub sends it so the page opens at the first new event. */
   dividerSince: { threadId: string; since: string | null } | null;
   /** Shows the Settings page. Without a section it keeps the one last shown. */
@@ -64,7 +60,6 @@ type ViewState = {
   setOpenId: (openId: string | null) => void;
   setNavParentExpanded: (id: string, expanded: boolean) => void;
   setFailure: (failure: Failure | null) => void;
-  setLinkFailure: (linkFailure: LinkFailure | null) => void;
   setDividerSince: (dividerSince: { threadId: string; since: string | null } | null) => void;
 };
 
@@ -80,7 +75,6 @@ export const useViewStore = create<ViewState>()((set) => ({
   openId: null,
   expandedNavParents: new Set(),
   failure: null,
-  linkFailure: null,
   dividerSince: null,
   openSettings: (section) => set((state) => ({ screen: 'settings', settingsSection: section ?? state.settingsSection })),
   closeSettings: () => set({ screen: 'inbox' }),
@@ -102,6 +96,5 @@ export const useViewStore = create<ViewState>()((set) => ({
       return { expandedNavParents };
     }),
   setFailure: (failure) => set({ failure }),
-  setLinkFailure: (linkFailure) => set({ linkFailure }),
   setDividerSince: (dividerSince) => set({ dividerSince }),
 }));

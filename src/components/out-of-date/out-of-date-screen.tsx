@@ -11,7 +11,6 @@ import { BannerSlot } from '../app-shell/banner-slot';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { Link } from '../link';
 import { FAILED_DESCRIPTION_MACOS, FAILED_DESCRIPTION_OTHER, FAILED_TITLE, PASSWORD_DESCRIPTION } from '../settings/update-banner';
-import { OpenLinkFallback } from '../sign-in/open-link-fallback';
 import { WelcomeScreen } from '../sign-in/welcome-screen';
 import styles from './out-of-date-screen.module.css';
 
@@ -38,7 +37,6 @@ export function OutOfDateScreen() {
   const ready = storeReady ?? downloaded;
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
-  const [openFailed, setOpenFailed] = useState(false);
 
   // The message shows above the button, where focus is not, so it is announced from the same text.
   useAnnounceOnShow(problem ? problemText(problem) : null, { key: problem });
@@ -64,7 +62,7 @@ export function OutOfDateScreen() {
   }
 
   function handleOpen() {
-    openLink(LATEST_RELEASE_URL).catch(() => setOpenFailed(true));
+    void openLink(LATEST_RELEASE_URL);
   }
 
   return (
@@ -92,7 +90,6 @@ export function OutOfDateScreen() {
             </Link>
           </>
         ) : null}
-        <BannerSlot className={styles.banner}>{openFailed ? <OpenLinkFallback address={LATEST_RELEASE_URL} /> : null}</BannerSlot>
       </Stack>
     </WelcomeScreen>
   );

@@ -2,7 +2,7 @@
 import type { AttentionCategory } from "./AttentionCategory";
 
 /**
- * What `open_on_github` and `thread_link` open: a thread page placed at its first new comment, or
+ * What `open_on_github` opens: a thread page placed at its first new comment, or
  * one attention item's page placed at that item's first event.
  */
 export type LinkTarget = { "kind": "thread", newSince: string | null, } | { "kind": "item", category: AttentionCategory, };

@@ -83,43 +83,6 @@ describe('DevicePanel', () => {
     expect(openLink).toHaveBeenCalledWith({ url: 'https://github.com/login/device' });
   });
 
-  it('should replace Open GitHub with a link to copy when the browser does not open', async () => {
-    const user = userEvent.setup();
-    setup({
-      open_link: () => {
-        throw new Error('no browser');
-      },
-    });
-    renderPanel();
-    await startFlow(user);
-
-    await user.click(screen.getByRole('button', { name: 'Open GitHub' }));
-
-    expect(await screen.findByText("Couldn't open GitHub")).toBeInTheDocument();
-    expect(screen.getByText('Copy this link and paste it into your browser.')).toBeInTheDocument();
-    expect(screen.getByTestId('fallback-link')).toHaveTextContent('https://github.com/login/device');
-    expect(screen.getByRole('region', { name: "Couldn't open GitHub" })).toHaveFocus();
-    expect(screen.getByTestId('device-code')).toHaveTextContent('WDJB-MJHT');
-  });
-
-  it('should copy the link without touching the code copy state', async () => {
-    const user = userEvent.setup();
-    setup({
-      open_link: () => {
-        throw new Error('no browser');
-      },
-    });
-    renderPanel();
-    await startFlow(user);
-    await user.click(screen.getByRole('button', { name: 'Open GitHub' }));
-
-    await user.click(await screen.findByRole('button', { name: 'Copy link' }));
-
-    expect(await navigator.clipboard.readText()).toBe('https://github.com/login/device');
-    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Copy code' })).toBeInTheDocument();
-  });
-
   it('should copy the code and announce it', async () => {
     const user = userEvent.setup();
     setup();

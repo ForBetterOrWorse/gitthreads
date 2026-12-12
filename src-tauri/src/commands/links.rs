@@ -7,18 +7,9 @@ use crate::error::AppError;
 use crate::links::{thread_html_url, validate_external_url};
 use crate::state::{AppState, ClosableDb, lock_db};
 
-/// Mock mode can switch opening off, so the fallback screens can be reviewed without breaking the browser.
-fn ensure_browser_opens(app: &AppHandle) -> Result<(), AppError> {
-    if app.state::<AppState>().config.mock_open_link_fails {
-        return Err(AppError::OpenLink);
-    }
-    Ok(())
-}
-
 #[tauri::command]
 pub async fn open_link(app: AppHandle, url: String) -> Result<(), AppError> {
     let url = validate_external_url(&url)?;
-    ensure_browser_opens(&app)?;
     app.opener()
         .open_url(url.as_str(), None::<&str>)
         .map_err(|_| AppError::OpenLink)
@@ -57,16 +48,6 @@ fn url_for_thread(
     })
 }
 
-/// The address `open_on_github` opens, so the UI can offer it for copying when the browser will not open.
-#[tauri::command]
-pub async fn thread_link(
-    app: AppHandle,
-    thread_id: String,
-    target: LinkTarget,
-) -> Result<String, AppError> {
-    url_for_thread(&app.state::<AppState>().db, &thread_id, &target)
-}
-
 #[tauri::command]
 pub async fn open_on_github(
     app: AppHandle,
@@ -74,7 +55,6 @@ pub async fn open_on_github(
     target: LinkTarget,
 ) -> Result<(), AppError> {
     let url = url_for_thread(&app.state::<AppState>().db, &thread_id, &target)?;
-    ensure_browser_opens(&app)?;
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|_| AppError::OpenLink)
