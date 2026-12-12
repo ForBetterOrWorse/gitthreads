@@ -1,102 +1,112 @@
-import { Button, Dialog, Stack, Text } from '@primer/react';
-import { useEffect, useId, useRef } from 'react';
-import { focusWithRing } from '../../hooks/focus-pane';
-import { ExternalButton } from '../external-button';
-import { openItemOnGithub } from '../conversation/open-on-github';
-import { CONFIRM_CANCEL, CONFIRM_DELETE, CONFIRM_RESTORE, CONFIRM_SCOPE_BEFORE, CONFIRM_SCOPE_EMPHASIS, CONFIRM_TITLE, DELETE_MERGED_BRANCHES_LABEL, NOT_DELETED_LABEL, OPEN_ON_GITHUB, openOnGithubName } from './delete-merged-branches-copy';
+import { Button, Dialog, Stack, Text, type DialogButtonProps } from '@primer/react';
+import { useId } from 'react';
+import { runCounts, useDeleteMergedBranchesStore } from '../../store/delete-merged-branches-store';
+import { MessageBanner } from '../feedback/message-banner';
+import {
+  BRANCHES_TO_DELETE_LABEL,
+  CLOSE,
+  CONFIRM_CANCEL,
+  CONFIRM_DELETE,
+  CONFIRM_RESTORE,
+  CONFIRM_SCOPE_BEFORE,
+  CONFIRM_SCOPE_EMPHASIS,
+  CONFIRM_TITLE,
+  countdownLabel,
+  countLine,
+  DELETE_MERGED_BRANCHES_LABEL,
+  DELETED_LABEL,
+  NOT_DELETED_LABEL,
+  NOT_TRIED_LABEL,
+  REMAINING_LABEL,
+} from './delete-merged-branches-copy';
 import styles from './delete-merged-branches.module.css';
+import { NotDeletedTables } from './not-deleted-tables';
 import type { DeleteMergedBranches } from './use-delete-merged-branches';
+import { useDeleteMergedBranchesDialogView } from './use-delete-merged-branches-dialog';
 
-type ButtonProps = { action: DeleteMergedBranches; reasonId: string };
-
-/** The reason a stopped run left behind sits in the result strip, linked here while the button waits. */
-export function DeleteMergedBranchesButton({ action, reasonId }: ButtonProps) {
-  const { count, running, blocked, result, confirming, openConfirm, closeConfirm, confirm } = action;
-  if (count === 0) {
+/** Opens the dialog: the run while it goes or when it stopped with branches not tried, else the confirmation. */
+export function DeleteMergedBranchesButton({ action }: { action: DeleteMergedBranches }) {
+  const { count, visible, open } = action;
+  if (!visible) {
     return null;
   }
   return (
-    <>
-      <Button size="small" count={count} loading={running} aria-disabled={blocked} aria-describedby={blocked && result?.stopMessage ? reasonId : undefined} onClick={openConfirm}>
-        {DELETE_MERGED_BRANCHES_LABEL}
-      </Button>
-      {confirming ? (
-        <Dialog
-          role="alertdialog"
-          title={CONFIRM_TITLE}
-          width="large"
-          onClose={closeConfirm}
-          footerButtons={[
-            { buttonType: 'default', content: CONFIRM_CANCEL, autoFocus: true, onClick: closeConfirm },
-            { buttonType: 'danger', content: CONFIRM_DELETE, onClick: confirm },
-          ]}
-        >
-          <Stack gap="condensed">
-            <Text as="p" size="medium" className={styles.line}>
-              {CONFIRM_SCOPE_BEFORE}
-              <strong>{CONFIRM_SCOPE_EMPHASIS}</strong>
-              {'.'}
-            </Text>
-            <Text as="p" size="medium" className={styles.line}>{`Branches to delete: ${confirming.length}`}</Text>
-            <Text as="p" size="medium" className={styles.line}>
-              {CONFIRM_RESTORE}
-            </Text>
-          </Stack>
-        </Dialog>
-      ) : null}
-    </>
+    <Button size="small" count={count} onClick={open}>
+      {DELETE_MERGED_BRANCHES_LABEL}
+    </Button>
   );
 }
 
-type ResultProps = { action: DeleteMergedBranches; reasonId: string };
+/** The confirmation and the progress and results of a run, in one dialog. It sits at the app's top level so the run's results are there from any view. */
+export function DeleteMergedBranchesDialog() {
+  const dialogOpen = useDeleteMergedBranchesStore((state) => state.dialogOpen);
+  return dialogOpen ? <OpenDialog /> : null;
+}
 
-/** The outcome of the last run, under the toolbar that holds the button. The status region is always rendered so a screen reader announces the result when it appears. */
-export function DeleteMergedBranchesResult({ action, reasonId }: ResultProps) {
-  const { result, count } = action;
-  const regionRef = useRef<HTMLDivElement>(null);
-  const headingId = useId();
+function OpenDialog() {
+  const { confirming, run, running, closeDialog, confirm, retryNotTried } = useDeleteMergedBranchesStore();
+  const { banner, deleteButton } = useDeleteMergedBranchesDialogView();
+  const bannerId = useId();
+  const counts = runCounts(run);
+  const showsRun = confirming === null && run !== null;
 
-  // When the run removed the last deletable branch, the button that held focus is gone, so focus moves to the result.
-  useEffect(() => {
-    if (result !== null && (document.activeElement === null || document.activeElement === document.body)) {
-      focusWithRing(regionRef.current);
-    }
-  }, [result, count]);
+  const deleteAction = confirming === null ? retryNotTried : confirm;
+  const footerButtons: DialogButtonProps[] = [{ buttonType: 'default', content: confirming === null ? CLOSE : CONFIRM_CANCEL, autoFocus: true, onClick: closeDialog }];
+  if (deleteButton !== null) {
+    const { unavailable, loading, countdownSeconds } = deleteButton;
+    footerButtons.push({
+      buttonType: 'danger',
+      content: countdownSeconds === null ? CONFIRM_DELETE : countdownLabel(countdownSeconds),
+      loading,
+      'aria-disabled': unavailable,
+      'aria-describedby': unavailable && banner !== null ? bannerId : undefined,
+      onClick: () => {
+        if (!unavailable) {
+          deleteAction();
+        }
+      },
+    });
+  }
 
-  const hasContent = result !== null && (result.deleted > 0 || result.alreadyGone > 0 || result.notDeleted.length > 0 || result.stopMessage !== null);
   return (
-    <div role="status" ref={regionRef} tabIndex={-1} className={styles.region}>
-      {result !== null && hasContent ? (
-        <Stack gap="condensed" paddingBlock="condensed" paddingInline="cozy" className={styles.result}>
-          {result.stopMessage === null ? null : (
-            <Text id={reasonId} as="p" className={styles.line}>
-              {result.stopMessage}
+    <Dialog role={confirming === null ? 'dialog' : 'alertdialog'} title={confirming === null ? DELETE_MERGED_BRANCHES_LABEL : CONFIRM_TITLE} width={counts.refused.length > 0 ? 'xlarge' : 'large'} onClose={closeDialog} footerButtons={footerButtons}>
+      <Stack gap="condensed">
+        <MessageBanner message={banner} placement="section" id={bannerId} />
+        <Text as="p" size="medium" className={styles.line}>
+          {CONFIRM_SCOPE_BEFORE}
+          <strong>{CONFIRM_SCOPE_EMPHASIS}</strong>
+          {'.'}
+        </Text>
+        <Text as="p" size="medium" className={styles.line}>
+          {CONFIRM_RESTORE}
+        </Text>
+        {confirming === null ? null : (
+          <Text as="p" size="medium" className={styles.line}>
+            {countLine(BRANCHES_TO_DELETE_LABEL, confirming.threadIds.length)}
+          </Text>
+        )}
+        {showsRun ? (
+          <>
+            <hr className={styles.divider} />
+            <Text as="p" size="medium" className={styles.line}>
+              {countLine(DELETED_LABEL, counts.deleted)}
             </Text>
-          )}
-          {result.deleted > 0 ? <Text as="p" className={styles.line}>{`Deleted: ${result.deleted}`}</Text> : null}
-          {result.alreadyGone > 0 ? <Text as="p" className={styles.line}>{`Already deleted: ${result.alreadyGone}`}</Text> : null}
-          {result.notDeleted.length > 0 ? (
-            <Stack gap="condensed">
-              <Text as="p" id={headingId} className={styles.line}>{`${NOT_DELETED_LABEL}: ${result.notDeleted.length}`}</Text>
-              <ul className={styles.list} aria-labelledby={headingId}>
-                {result.notDeleted.map(({ threadId, title, reason }) => (
-                  <li key={threadId}>
-                    <Stack direction="horizontal" align="center" justify="space-between" gap="condensed">
-                      <Stack gap="none">
-                        <Text className={styles.title}>{title}</Text>
-                        <Text className={styles.reason}>{reason}</Text>
-                      </Stack>
-                      <ExternalButton size="small" variant="invisible" aria-label={openOnGithubName(title)} onClick={() => openItemOnGithub(threadId)}>
-                        {OPEN_ON_GITHUB}
-                      </ExternalButton>
-                    </Stack>
-                  </li>
-                ))}
-              </ul>
-            </Stack>
-          ) : null}
-        </Stack>
-      ) : null}
-    </div>
+            {counts.refused.length > 0 ? (
+              <>
+                <Text as="p" size="medium" className={styles.line}>
+                  {countLine(NOT_DELETED_LABEL, counts.refused.length)}
+                </Text>
+                <NotDeletedTables refused={counts.refused} titles={run.titles} />
+              </>
+            ) : null}
+            {counts.pending > 0 ? (
+              <Text as="p" size="medium" className={styles.line}>
+                {countLine(running ? REMAINING_LABEL : NOT_TRIED_LABEL, counts.pending)}
+              </Text>
+            ) : null}
+          </>
+        ) : null}
+      </Stack>
+    </Dialog>
   );
 }

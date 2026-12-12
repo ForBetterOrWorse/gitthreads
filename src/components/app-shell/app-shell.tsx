@@ -10,6 +10,7 @@ import { useWindowFocusStore } from '../../store/window-focus-store';
 import { useWindowVisibilityStore } from '../../store/window-visibility-store';
 import { ConversationPane } from '../conversation/conversation-pane';
 import { NavTree } from '../nav-tree/nav-tree';
+import { DeleteMergedBranchesDialog } from '../thread-list/delete-merged-branches';
 import { ThreadList } from '../thread-list/thread-list';
 import { AppBanners } from './app-banners';
 import { InboxUpdates } from './inbox-updates';
@@ -139,6 +140,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
           <main className={styles.main}>{threadsAndConversation}</main>
         </Panel>
       </Group>
+      <DeleteMergedBranchesDialog />
     </div>
   );
 }

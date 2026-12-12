@@ -1,4 +1,4 @@
-import { AlertIcon } from '@primer/octicons-react';
+import { AlertIcon, CheckCircleIcon, InfoIcon } from '@primer/octicons-react';
 import type { AuthMethod } from '../../ipc/bindings/AuthMethod';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { BranchRefusal } from '../../ipc/bindings/BranchRefusal';
@@ -277,28 +277,60 @@ function describeRequestFailure(error: ConversationError, wait: DeleteBranchWait
   }
 }
 
-/**
- * Why a bulk branch deletion stopped, shown beside the Delete merged branches button, which is the retry.
- * `null` when another screen answers: the sign-in screen for a session that ended, and the app banner for a saved sign-in the app can't read.
- */
-export function describeDeleteMergedBranchesStop(error: ConversationError): string | null {
-  switch (error.kind) {
-    case 'sessionEnded':
-    case 'signInUnreadable':
-      return null;
+/** What the Delete merged branches dialog says at its top, or in the middle of a run. */
+export type DeleteMergedBranchesSituation =
+  { kind: 'offline' } | { kind: 'rateLimited'; resumeAt: string } | { kind: 'running' } | { kind: 'allDeleted'; count: number } | { kind: 'someNotDeleted'; count: number } | { kind: 'serverError' } | { kind: 'signInUnreadable' };
+
+/** The banner at the top of the Delete merged branches dialog. A rate limit's time is the one the app banner shows, so the caller passes it from the shared selector. */
+export function describeDeleteMergedBranches(situation: DeleteMergedBranchesSituation): Message {
+  const icons = { warning: AlertIcon, info: InfoIcon, success: CheckCircleIcon };
+  const line = (title: string, description: string, variant: keyof typeof icons = 'warning'): Message => ({ title, description, variant, icon: icons[variant], hideTitle: true });
+  switch (situation.kind) {
     case 'offline':
-      return "Couldn't reach GitHub. You can delete the branches once you're back online.";
+      return line('Offline', "Can't delete branches while you're offline. Check your connection.");
     case 'rateLimited':
-      return `${RATE_LIMIT_PROBLEM} You can delete the branches after ${formatTime(error.resumeAt)}.`;
+      return line('Rate limited', `Can't delete branches while GitHub's rate limit is reached. You can delete them after ${formatTime(situation.resumeAt)}.`);
+    case 'running':
+      return line('Deleting', 'Deleting merged branches…', 'info');
+    case 'allDeleted':
+      return line('Deleted', `Deleted ${situation.count} merged ${situation.count === 1 ? 'branch' : 'branches'}.`, 'success');
+    case 'someNotDeleted':
+      return line('Not all deleted', `Couldn't delete ${situation.count} merged ${situation.count === 1 ? 'branch' : 'branches'}.`);
     case 'serverError':
-      return 'GitHub had a problem. You can try again later.';
-    case 'other':
-      return sentence(error.message);
-    case 'gone':
-    case 'notFound':
-    case 'forbidden':
-    case 'restricted':
-      throw new Error(`A bulk branch deletion never stops on a ${error.kind} request failure.`);
+      return line('Stopped', "Couldn't finish deleting merged branches. GitHub is having trouble.");
+    case 'signInUnreadable':
+      return line('Sign-in unreadable', "Couldn't read your GitHub sign-in. To try again, press Delete merged branches and choose Always Allow when macOS asks.");
+  }
+}
+
+export const DELETE_MERGED_BRANCHES_STARTED = 'Deleting merged branches.';
+
+/** What a screen reader hears when a run ends, or `null` when another screen answers (the sign-in screen for a session that ended). */
+export function describeDeleteMergedBranchesEnd(end: { kind: 'allDeleted'; deleted: number } | { kind: 'someNotDeleted'; notDeleted: number } | { kind: 'stopped'; stop: ConversationError }): string | null {
+  switch (end.kind) {
+    case 'allDeleted':
+      return `Deleted ${end.deleted} merged ${end.deleted === 1 ? 'branch' : 'branches'}.`;
+    case 'someNotDeleted':
+      return `Couldn't delete ${end.notDeleted} merged ${end.notDeleted === 1 ? 'branch' : 'branches'}.`;
+    case 'stopped':
+      switch (end.stop.kind) {
+        case 'sessionEnded':
+          return null;
+        case 'offline':
+          return "Couldn't finish deleting merged branches. You're offline.";
+        case 'rateLimited':
+          return "Couldn't finish deleting merged branches. GitHub's rate limit is reached.";
+        case 'serverError':
+        case 'other':
+          return "Couldn't finish deleting merged branches. GitHub is having trouble.";
+        case 'signInUnreadable':
+          return "Couldn't read your GitHub sign-in.";
+        case 'gone':
+        case 'notFound':
+        case 'forbidden':
+        case 'restricted':
+          throw new Error(`A bulk branch deletion never stops on a ${end.stop.kind} request failure.`);
+      }
   }
 }
 

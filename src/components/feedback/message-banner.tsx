@@ -10,28 +10,32 @@ type MessageBannerProps = {
   message: Message | null;
   /** `pane` is flush at the top edge of one pane and about that pane's content. `section` is a bordered box in place of one section's content, about that section only. */
   placement: 'pane' | 'section';
+  /** Lets a control point at the banner with `aria-describedby`. */
+  id?: string;
   /** The banner takes focus programmatically, so a caller can move focus to it. */
   ref?: Ref<HTMLElement>;
 };
 
 /** A message as a banner whose box shows its scope: one pane, or one section within it. */
-export function MessageBanner({ message, placement, ref }: MessageBannerProps) {
+export function MessageBanner({ message, placement, id, ref }: MessageBannerProps) {
   if (message === null) {
     return <BannerSlot>{null}</BannerSlot>;
   }
   const { variant } = message;
-  return <BannerSlot>{variant === 'muted' ? <MutedBox message={message} ref={ref} /> : <MessageAsBanner message={message} variant={variant} placement={placement} ref={ref} />}</BannerSlot>;
+  return <BannerSlot>{variant === 'muted' ? <MutedBox message={message} id={id} ref={ref} /> : <MessageAsBanner message={message} variant={variant} placement={placement} id={id} ref={ref} />}</BannerSlot>;
 }
 
-type MessageAsBannerProps = { message: Message; variant: Exclude<Message['variant'], 'muted'>; placement: MessageBannerProps['placement']; ref?: Ref<HTMLElement> };
+type MessageAsBannerProps = { message: Message; variant: Exclude<Message['variant'], 'muted'>; placement: MessageBannerProps['placement']; id?: string; ref?: Ref<HTMLElement> };
 
-function MessageAsBanner({ message, variant, placement, ref }: MessageAsBannerProps) {
+function MessageAsBanner({ message, variant, placement, id, ref }: MessageAsBannerProps) {
   return (
     <Banner
+      id={id}
       ref={ref}
       tabIndex={-1}
       flush={placement === 'pane'}
       title={message.title}
+      hideTitle={message.hideTitle}
       variant={variant}
       primaryAction={
         message.action && (
@@ -47,12 +51,12 @@ function MessageAsBanner({ message, variant, placement, ref }: MessageAsBannerPr
 }
 
 /** A quiet bordered box: the reason is in a banner above, so this only marks what is missing. */
-function MutedBox({ message, ref }: { message: Message; ref?: Ref<HTMLElement> }) {
+function MutedBox({ message, id, ref }: { message: Message; id?: string; ref?: Ref<HTMLElement> }) {
   const Icon = message.icon;
   const titleId = useId();
   // A caller can move focus here, so the box carries the title as its name.
   return (
-    <div ref={ref as Ref<HTMLDivElement>} tabIndex={-1} role="group" aria-labelledby={titleId} className={styles.muted}>
+    <div id={id} ref={ref as Ref<HTMLDivElement>} tabIndex={-1} role="group" aria-labelledby={titleId} className={styles.muted}>
       <Stack direction="horizontal" align="center" gap="condensed" padding="normal">
         <Icon aria-hidden="true" className={styles.icon} />
         <span id={titleId} className={styles.title}>

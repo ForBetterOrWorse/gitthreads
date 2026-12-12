@@ -1,8 +1,7 @@
 import { Checkbox, Stack } from '@primer/react';
-import { useId } from 'react';
 import type { ListNoun } from '../../inbox/select-items';
 import { BulkActionBar, type BulkActionKind } from './bulk-action-bar';
-import { DeleteMergedBranchesButton, DeleteMergedBranchesResult } from './delete-merged-branches';
+import { DeleteMergedBranchesButton } from './delete-merged-branches';
 import styles from './thread-list-toolbar.module.css';
 import { countLabel } from './use-announce-results';
 import type { DeleteMergedBranches } from './use-delete-merged-branches';
@@ -26,7 +25,6 @@ type ThreadListToolbarProps = {
 
 export function ThreadListToolbar({ count, selectedCount, allSelected, onToggleAll, onBulkAction, onBulkOpen, unavailableReason, noun, mergedBranches }: ThreadListToolbarProps) {
   const hasSelection = selectedCount > 0;
-  const reasonId = useId();
   return (
     <>
       <Stack direction="horizontal" align="center" gap="condensed" paddingBlock="condensed" paddingInline="cozy" className={styles.toolbar}>
@@ -34,7 +32,7 @@ export function ThreadListToolbar({ count, selectedCount, allSelected, onToggleA
         <div className={styles.swap}>
           <Stack direction="horizontal" align="center" justify="end" gap="condensed" className={styles.layer} data-visible={!hasSelection} inert={hasSelection} data-testid="view-controls">
             <span className={styles.total}>{count === null ? null : countLabel(count, noun)}</span>
-            <DeleteMergedBranchesButton action={mergedBranches} reasonId={reasonId} />
+            <DeleteMergedBranchesButton action={mergedBranches} />
           </Stack>
           <Stack direction="horizontal" align="center" gap="condensed" className={styles.layer} data-visible={hasSelection} inert={!hasSelection} data-testid="bulk-controls">
             <span className={styles.count}>{`${selectedCount} selected`}</span>
@@ -42,7 +40,6 @@ export function ThreadListToolbar({ count, selectedCount, allSelected, onToggleA
           </Stack>
         </div>
       </Stack>
-      <DeleteMergedBranchesResult action={mergedBranches} reasonId={reasonId} />
     </>
   );
 }
