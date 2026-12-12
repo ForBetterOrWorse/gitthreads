@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
 import { formatTime } from '../app-shell/format-time';
-import { describeDeleteBranchFailure, describeGithubError, type ActionId, type ErrorContext } from './github-errors';
+import type { QueueFailing } from '../../ipc/bindings/QueueFailing';
+import { describeDeleteBranchFailure, describeGithubError, describeQueueFailing, type ActionId, type ErrorContext } from './github-errors';
 
 const RESUME_AT = '2026-12-05T15:00:00Z';
 const RETRY_AT = '2026-12-05T15:05:00Z';
@@ -148,5 +149,29 @@ describe('describeDeleteBranchFailure', () => {
   it('should show a refusal and GitHub denial as written', () => {
     expect(describeDeleteBranchFailure({ kind: 'refused', reason: 'Reason text.' }, READY)?.description).toBe('Reason text.');
     expect(describeDeleteBranchFailure({ kind: 'githubDenied', message: 'Denied text.' }, READY)?.description).toBe('Denied text.');
+  });
+});
+
+describe('describeQueueFailing', () => {
+  const at = formatTime(RETRY_AT);
+  const failing = (partial: Partial<QueueFailing>): QueueFailing => ({ kinds: [], autoDone: false, retryAt: RETRY_AT, ...partial });
+
+  it.each<[string, Partial<QueueFailing>, string]>([
+    ['done', { kinds: ['done'] }, `Couldn't mark threads as done. You don't need to do anything. GitThreads will try again at ${at}.`],
+    ['read', { kinds: ['read'] }, `Couldn't mark threads as read. You don't need to do anything. GitThreads will try again at ${at}.`],
+    ['unsubscribe', { kinds: ['unsubscribe'] }, `Couldn't unsubscribe from threads. You don't need to do anything. GitThreads will try again at ${at}.`],
+    ['subscribe', { kinds: ['subscribe'] }, `Couldn't subscribe to threads. You don't need to do anything. GitThreads will try again at ${at}.`],
+    ['auto-done only', { autoDone: true }, `Auto-done couldn't mark threads as done. You don't need to do anything. GitThreads will try again at ${at}.`],
+    ['two kinds', { kinds: ['done', 'read'] }, `Couldn't update threads. You don't need to do anything. GitThreads will try again at ${at}.`],
+    ['auto-done and a user kind', { kinds: ['done'], autoDone: true }, `Couldn't update threads. You don't need to do anything. GitThreads will try again at ${at}.`],
+  ])('should word %s', (_name, partial, expected) => {
+    expect(describeQueueFailing(failing(partial))).toBe(expected);
+  });
+
+  it.each<[string, Partial<QueueFailing>]>([
+    ['nothing is failing', {}],
+    ['the next sync time is not known', { kinds: ['done'], retryAt: null }],
+  ])('should show no notice when %s', (_name, partial) => {
+    expect(describeQueueFailing(failing(partial))).toBeNull();
   });
 });

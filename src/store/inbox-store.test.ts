@@ -148,6 +148,19 @@ describe('inbox store', () => {
       expect(useInboxStore.getState().hasNewUpdates('b')).toBe(false);
     });
 
+    it('should hold a thread that returns to the list, such as a failing auto-done, until the held changes are shown', async () => {
+      const returning = [makeThread('a'), makeThread('b'), makeThread('c')];
+      await start(() => returning);
+      useInboxStore.setState({ threads: [makeThread('a'), makeThread('b')] });
+
+      await emitSync();
+
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(returning));
+      expect(useInboxStore.getState().threads.map((thread) => thread.id)).toEqual(['a', 'b']);
+      useInboxStore.getState().showHeld();
+      expect(useInboxStore.getState().threads.map((thread) => thread.id)).toEqual(['a', 'b', 'c']);
+    });
+
     it.each([
       ['a thread the user already read on GitHub', [makeThread('a', { unread: false, updatedAt: '2026-02-01T00:00:00Z' }), makeThread('b')]],
       ['a new thread that arrives read', [...shown, makeThread('c', { unread: false })]],

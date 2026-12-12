@@ -11,6 +11,7 @@ import { isWholeThread } from '../inbox/home-of';
 import { parseItemKey, selectItems, type ListItem } from '../inbox/select-items';
 import { buildNavTree } from '../inbox/build-nav-tree';
 import { isNavShown } from '../inbox/sidebar-rows';
+import { describeLocalFailure, type Noun } from '../components/feedback/github-errors';
 import { usePreferencesStore } from './preferences-store';
 import { useSessionStore } from './session-store';
 import { NO_FILTERS, useViewStore } from './view-store';
@@ -45,19 +46,6 @@ const COMMANDS: Record<TriageKind, (ids: string[]) => Promise<ActionOutcome>> = 
   subscribe,
   bookmark: (ids) => setBookmarked(ids, true),
   unbookmark: (ids) => setBookmarked(ids, false),
-};
-
-/** "items" when the action targets attention items (a Need attention view), "threads" otherwise. */
-type Noun = 'items' | 'threads';
-
-const FAILURE_MESSAGES: Record<TriageKind, (noun: Noun) => string> = {
-  done: (noun) => `Couldn't mark ${noun} as done. Try again later.`,
-  read: (noun) => `Couldn't mark ${noun} as read. Try again later.`,
-  unread: (noun) => `Couldn't mark ${noun} as unread. Try again later.`,
-  unsubscribe: (noun) => `Couldn't unsubscribe from ${noun}. Try again later.`,
-  subscribe: (noun) => `Couldn't subscribe to ${noun}. Try again later.`,
-  bookmark: (noun) => `Couldn't bookmark ${noun}. Try again later.`,
-  unbookmark: () => "Couldn't remove the bookmarks. Try again later.",
 };
 
 /** Spoken once the action succeeds, with the thread's title for one target or "<n> items" or "<n> threads" for several. */
@@ -151,23 +139,14 @@ function shownEventIds(threads: Thread[], target: ItemTarget): string[] {
   return item?.events.map((event) => event.id) ?? [];
 }
 
-/** How an outcome reaches the screen: as the result of one kind of action, or as a `restore` after GitHub refused queued actions. */
-type OutcomeSource = TriageKind | 'restore';
-
 /**
  * Copies the fields the action owns from a returned row onto the row the screen shows, and leaves everything else (title, `updatedAt`,
  * events, and the fields other actions own) as shown, so a returned row never reveals synced data the screen has not shown yet: the
  * returned row's read state may count held changes, so Bookmark or Unsubscribe must not copy it. An attention item is present
- * when the returned row has its category. A `restore` copies every action-owned field, since the refused actions are not named per row,
- * and also brings back items the screen no longer shows, because a refused Done clears them there.
+ * when the returned row has its category.
  */
-function takeOwnFields(shown: Thread, returned: Thread, source: OutcomeSource): Thread {
+function takeOwnFields(shown: Thread, returned: Thread, source: TriageKind): Thread {
   switch (source) {
-    case 'restore': {
-      const shownItems = new Map(shown.attention.map((item) => [item.category, item]));
-      const attention = returned.attention.map((item) => ({ ...(shownItems.get(item.category) ?? item), unread: item.unread }));
-      return { ...shown, unread: returned.unread, isDone: returned.isDone, unsubscribed: returned.unsubscribed, bookmarked: returned.bookmarked, attention };
-    }
     case 'done':
     case 'read':
     case 'unread': {
@@ -186,39 +165,19 @@ function takeOwnFields(shown: Thread, returned: Thread, source: OutcomeSource): 
   }
 }
 
-/** The order Rust lists threads in. */
-function listsBefore(a: Thread, b: Thread): boolean {
-  return a.updatedAt > b.updatedAt || (a.updatedAt === b.updatedAt && a.id < b.id);
-}
-
-/** A reverted row for a thread the screen no longer shows (a refused Done) comes back whole, at its place in the list order. */
-function insertInOrder(threads: Thread[], thread: Thread): Thread[] {
-  const index = threads.findIndex((candidate) => listsBefore(thread, candidate));
-  return index === -1 ? [...threads, thread] : [...threads.slice(0, index), thread, ...threads.slice(index)];
-}
-
-function applyOutcome(threads: Thread[], outcome: ActionOutcome, source: OutcomeSource): Thread[] {
+function applyOutcome(threads: Thread[], outcome: ActionOutcome, source: TriageKind): Thread[] {
   const removed = new Set(outcome.removedThreadIds);
   const returnedById = new Map(outcome.threads.map((returned) => [returned.id, returned]));
-  const taken = new Set<string>();
-  let next: Thread[] = [];
+  const next: Thread[] = [];
   for (const thread of threads) {
     if (removed.has(thread.id)) {
       continue;
     }
     const returned = returnedById.get(thread.id);
     if (returned) {
-      taken.add(thread.id);
       next.push(takeOwnFields(thread, returned, source));
     } else {
       next.push(thread);
-    }
-  }
-  if (source === 'restore') {
-    for (const returned of outcome.threads) {
-      if (!taken.has(returned.id)) {
-        next = insertInOrder(next, returned);
-      }
     }
   }
   return next;
@@ -485,7 +444,7 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
     const failedTargets = targets.filter((target) => failedKeys.has(target.key));
     if (failedTargets.length > 0) {
       settle(failedTargets.map((target) => target.threadId));
-      useViewStore.getState().setFailure({ message: FAILURE_MESSAGES[kind](noun) });
+      useViewStore.getState().setFailure({ message: describeLocalFailure(kind, noun) });
     }
 
     const succeeded = targets.filter((target) => !failedKeys.has(target.key));

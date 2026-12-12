@@ -2,7 +2,9 @@ import { AlertIcon } from '@primer/octicons-react';
 import type { AuthMethod } from '../../ipc/bindings/AuthMethod';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
+import type { QueueFailing } from '../../ipc/bindings/QueueFailing';
 import type { SubjectType } from '../../ipc/bindings/SubjectType';
+import type { TriageKind } from '../../ipc/bindings/TriageKind';
 import { formatTime } from '../app-shell/format-time';
 import type { Message } from './message';
 
@@ -303,4 +305,56 @@ export function describeSyncFailure(kind: SyncFailureKind, context: { retryAt: s
     variant: context.hasInbox ? 'warning' : 'critical',
     tryAgain: true,
   };
+}
+
+/** "items" when the action targets attention items (a Need attention view), "threads" otherwise. */
+export type Noun = 'items' | 'threads';
+
+/** The user's own action could not be saved on this computer. */
+export function describeLocalFailure(kind: TriageKind, noun: Noun): string {
+  switch (kind) {
+    case 'done':
+      return `Couldn't mark ${noun} as done. Try again later.`;
+    case 'read':
+      return `Couldn't mark ${noun} as read. Try again later.`;
+    case 'unread':
+      return `Couldn't mark ${noun} as unread. Try again later.`;
+    case 'unsubscribe':
+      return `Couldn't unsubscribe from ${noun}. Try again later.`;
+    case 'subscribe':
+      return `Couldn't subscribe to ${noun}. Try again later.`;
+    case 'bookmark':
+      return `Couldn't bookmark ${noun}. Try again later.`;
+    case 'unbookmark':
+      return "Couldn't remove the bookmarks. Try again later.";
+  }
+}
+
+/** What a failing queued change would have done, after "Couldn't". Unread and the bookmarks never reach GitHub, so they never fail in the queue. */
+const QUEUED_VERBS: Record<TriageKind, string> = {
+  done: 'mark threads as done',
+  read: 'mark threads as read',
+  unread: 'mark threads as unread',
+  unsubscribe: 'unsubscribe from threads',
+  subscribe: 'subscribe to threads',
+  bookmark: 'bookmark threads',
+  unbookmark: 'remove the bookmarks',
+};
+
+/**
+ * The notice for queued changes that keep failing, or `null` when nothing is failing or the next sync time is not known yet.
+ * Auto-done alone and a mix of kinds get their own wording, since the user pressed nothing for auto-done.
+ */
+export function describeQueueFailing({ kinds, autoDone, retryAt }: QueueFailing): string | null {
+  if (retryAt === null || (kinds.length === 0 && !autoDone)) {
+    return null;
+  }
+  const retry = `You don't need to do anything. GitThreads will try again at ${formatTime(retryAt)}.`;
+  if (kinds.length === 0) {
+    return `Auto-done couldn't mark threads as done. ${retry}`;
+  }
+  if (kinds.length === 1 && !autoDone) {
+    return `Couldn't ${QUEUED_VERBS[kinds[0]]}. ${retry}`;
+  }
+  return `Couldn't update threads. ${retry}`;
 }
