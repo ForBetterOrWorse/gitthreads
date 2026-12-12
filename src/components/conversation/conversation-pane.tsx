@@ -7,6 +7,7 @@ import { runTriageAction } from '../../inbox/run-triage-action';
 import { itemKey, listNoun, resolveItem } from '../../inbox/select-items';
 import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
+import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import { type ActionId, type ErrorEntry, describeGithubError } from '../feedback/github-errors';
 import type { Message, MessageAction } from '../feedback/message';
@@ -58,6 +59,8 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // An event item shows the whole thread once every hidden run is expanded, or when its events leave nothing hidden.
   const showsWholeThread = eventCategory === null || expansion.view === 'expanded' || expansion.view === 'nothing-hidden';
   const markedFor = useRef<{ key: string; wholeThread: boolean } | null>(null);
+  const heldRead = useRef<{ key: string; lastGoodSync: string | null } | null>(null);
+  const lastGoodSync = useSyncStore((state) => state.syncStatus?.lastUpdatedAt ?? null);
   const capturedWhileHeld = useRef(false);
   const dividerSince = useViewStore((state) => state.dividerSince);
   const setDividerSince = useViewStore((state) => state.setDividerSince);
@@ -121,6 +124,8 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // The reader asked to see it, so marking it read is a side effect and is not announced.
   // While the thread has new updates, marking it read would mark activity the reader has not seen, so loading them
   // counts as a new open, even for a thread already marked read when it opened.
+  // GitHub can't take the read while offline or rate limited. It goes out after the first good sync once GitHub is reachable again,
+  // so activity that arrived meanwhile has reached the inbox and the new-updates check sees it. A thread closed before then sends none.
   useEffect(() => {
     if (item === null || hasNewUpdates) {
       markedFor.current = null;
@@ -130,6 +135,17 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     if (marked?.key === item.key && (marked.wholeThread || !showsWholeThread)) {
       return;
     }
+    const held = heldRead.current;
+    if (unavailableReason !== null) {
+      if (held?.key !== item.key) {
+        heldRead.current = { key: item.key, lastGoodSync };
+      }
+      return;
+    }
+    if (held?.key === item.key && held.lastGoodSync === lastGoodSync) {
+      return;
+    }
+    heldRead.current = null;
     markedFor.current = { key: item.key, wholeThread: showsWholeThread };
     if (!showsWholeThread) {
       if (attention?.unread) {
@@ -138,7 +154,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     } else if ((item.thread.unread || attention?.unread) && !item.thread.isDone) {
       runTriageAction('read', [item.thread.id], { announce: false });
     }
-  }, [item, attention, showsWholeThread, hasNewUpdates]);
+  }, [item, attention, showsWholeThread, hasNewUpdates, unavailableReason, lastGoodSync]);
 
   if (thread === null) {
     return (
