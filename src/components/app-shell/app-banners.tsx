@@ -2,12 +2,13 @@ import { Banner } from '@primer/react';
 import { useEffect, useRef, useState } from 'react';
 import type { Session } from '../../ipc/bindings/Session';
 import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
+import { useQueueFailingStore } from '../../store/queue-failing-store';
 import { useSessionStore } from '../../store/session-store';
 import { refreshInbox } from '../../ipc/commands';
 import { selectFailingRetryAt, selectSyncFailureBanner, useSyncStore } from '../../store/sync-store';
 import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
 import { signOutErrorText } from '../sign-in/sign-out-error-text';
-import { describeSyncFailure } from '../feedback/github-errors';
+import { describeQueueFailing, describeSyncFailure } from '../feedback/github-errors';
 import { announce } from '../live-region/announce';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import styles from './app-banners.module.css';
@@ -93,6 +94,13 @@ export function AppBanners({ session, onReplaceToken, onNoExpiryDismissed }: App
   // The first status found is not announced. A new resume time updates the text without a second announcement.
   useAnnounceOnShow(!statusKnown ? undefined : (connection?.text ?? null), { key: connection?.title, exit: connection?.exit, skipInitial: true });
 
+  // Offline, a rate limit, and a failing sync all stop the queue from sending, so its retry time would be stale and the reason is already stated.
+  const queueFailing = useQueueFailingStore((store) => store.failing);
+  const queueDismissed = useQueueFailingStore((store) => store.dismissed);
+  const queueText = !statusKnown || queueDismissed || connection !== null || syncFailure !== null || queueFailing === null ? null : describeQueueFailing(queueFailing);
+  // The key keeps a new retry time from announcing again.
+  useAnnounceOnShow(!statusKnown ? undefined : queueText, { key: 'queue-failing' });
+
   // An offline or rate limited end with nothing loaded drops this banner without an announcement; the connection banner takes over.
   const firstSync = useDelayedShow(syncing && !hasSynced, FIRST_SYNC_BANNER_DELAY_MS);
   useAnnounceOnShow(!statusKnown ? undefined : firstSync ? FIRST_SYNC_TEXT : null, { key: 'first-sync' });
@@ -161,6 +169,13 @@ export function AppBanners({ session, onReplaceToken, onNoExpiryDismissed }: App
             primaryAction={syncFailure.tryAgain ? <Banner.PrimaryAction onClick={() => void refreshInbox().catch(() => undefined)}>Try again</Banner.PrimaryAction> : undefined}
           >
             <Banner.Description>{syncFailure.text}</Banner.Description>
+          </Banner>
+        ) : null}
+      </BannerSlot>
+      <BannerSlot>
+        {queueText ? (
+          <Banner title="Changes not sent" hideTitle variant="warning" flush onDismiss={() => useQueueFailingStore.getState().dismiss()}>
+            <Banner.Description>{queueText}</Banner.Description>
           </Banner>
         ) : null}
       </BannerSlot>

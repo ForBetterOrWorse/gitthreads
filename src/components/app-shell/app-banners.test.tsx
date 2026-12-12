@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../../ipc/bindings/Session';
 import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
 import { setAnnouncer } from '../live-region/announce';
+import type { QueueFailing } from '../../ipc/bindings/QueueFailing';
+import { useQueueFailingStore } from '../../store/queue-failing-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
@@ -30,6 +32,7 @@ describe('AppBanners', () => {
     localStorage.clear();
     useSessionStore.setState({ signOutError: null });
     useSyncStore.setState({ rateLimitResumeAt: null, syncStatus: null, lastFailure: null });
+    useQueueFailingStore.setState({ failing: null, dismissed: false });
   });
 
   afterEach(() => {
@@ -304,5 +307,86 @@ describe('AppBanners', () => {
     await user.click(screen.getAllByRole('button', { name: 'Try again' })[0]);
 
     await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1));
+  });
+
+  describe('queued changes that keep failing', () => {
+    const FIRST = '2026-06-01T15:42:00Z';
+    const SECOND = '2026-06-01T15:47:00Z';
+    const failing = (retryAt: string): QueueFailing => ({ kinds: ['done'], autoDone: false, retryAt });
+    const NOTHING: QueueFailing = { kinds: [], autoDone: false, retryAt: SECOND };
+    const text = (retryAt: string) => `Couldn't mark threads as done. You don't need to do anything. GitThreads will try again at ${formatTime(retryAt)}.`;
+    const announcer = vi.fn();
+    const props = { session, onNoExpiryDismissed: () => {} };
+
+    beforeEach(() => {
+      announcer.mockClear();
+      setAnnouncer(announcer);
+      useSyncStore.setState({ syncStatus: sync('idle') });
+    });
+
+    afterEach(() => {
+      setAnnouncer(null);
+    });
+
+    it('should show the notice with the next sync time', () => {
+      useQueueFailingStore.setState({ failing: failing(FIRST) });
+      render(<AppBanners {...props} />);
+
+      expect(screen.getByText(text(FIRST))).toBeInTheDocument();
+    });
+
+    it.each<[string, SyncStatus, string | null]>([
+      ['offline', sync('offline'), null],
+      ['rate limited', sync('idle'), inDays(0.01)],
+      ['a failing sync', { state: 'failing', retryAt: SECOND, lastUpdatedAt: null }, null],
+      ['an unreadable sign-in', { state: 'signInUnreadable', lastUpdatedAt: null }, null],
+    ])('should stay hidden while %s', (_name, status, hold) => {
+      useSyncStore.setState({ syncStatus: status, rateLimitResumeAt: hold });
+      useQueueFailingStore.setState({ failing: failing(FIRST) });
+      const { rerender } = render(<AppBanners {...props} />);
+
+      expect(screen.queryByText(text(FIRST))).not.toBeInTheDocument();
+
+      act(() => useSyncStore.setState({ syncStatus: sync('idle'), rateLimitResumeAt: null }));
+      rerender(<AppBanners {...props} />);
+      expect(screen.getByText(text(FIRST))).toBeInTheDocument();
+    });
+
+    it('should go when nothing is failing', () => {
+      useQueueFailingStore.setState({ failing: failing(FIRST) });
+      const { container } = render(<AppBanners {...props} />);
+
+      act(() => useQueueFailingStore.getState().setFailing(NOTHING));
+
+      // The slot keeps the banner mounted while it animates out, and marks it as leaving.
+      // eslint-disable-next-line testing-library/no-node-access
+      const slot = Array.from(container.children).find((child) => child.textContent?.includes(text(FIRST)));
+      expect(slot?.className).toContain('exit');
+    });
+
+    it('should stay dismissed across a new retry time and show again after it clears and fails again', async () => {
+      vi.useRealTimers();
+      const user = userEvent.setup();
+      useQueueFailingStore.setState({ failing: failing(FIRST) });
+      render(<AppBanners {...props} />);
+      await user.click(screen.getByRole('button', { name: 'Dismiss banner' }));
+
+      act(() => useQueueFailingStore.getState().setFailing(failing(SECOND)));
+      expect(screen.queryByText(text(SECOND))).not.toBeInTheDocument();
+
+      act(() => useQueueFailingStore.getState().setFailing(NOTHING));
+      act(() => useQueueFailingStore.getState().setFailing(failing(SECOND)));
+      expect(screen.getByText(text(SECOND))).toBeInTheDocument();
+    });
+
+    it('should announce the notice once, and not again when the retry time moves', () => {
+      render(<AppBanners {...props} />);
+
+      act(() => useQueueFailingStore.getState().setFailing(failing(FIRST)));
+      act(() => useQueueFailingStore.getState().setFailing(failing(SECOND)));
+
+      expect(announcer).toHaveBeenCalledTimes(1);
+      expect(announcer).toHaveBeenCalledWith(text(FIRST));
+    });
   });
 });

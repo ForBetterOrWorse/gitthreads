@@ -168,7 +168,7 @@ Bookmarks are local to the user's computer and outlive Done, so a bookmarked thr
 - **Unsubscribe** and **Subscribe** reach GitHub. The app knows the state only for changes made in the app (`docs/adr/2026-11-26-local-subscription-state.md`).
 - **Open on GitHub** opens the thread at its first new comment or review when the app knows one, and at the top otherwise (`docs/adr/2026-11-26-open-at-event-anchors.md`).
 
-Actions change the screen at once and reach GitHub through a saved queue, one request at a time. The short wait before sending lets a toggle cancel out, so Mark as read then Mark as unread sends nothing. Offline, the actions are unavailable. A change already queued when the app goes offline, is rate limited, or loses its sign-in waits and sends later. When GitHub refuses one, the row reverts and a banner says so (`docs/error-handling.md`, "Queued actions") (`docs/adr/2026-11-28-action-queue.md`).
+Actions change the screen at once and reach GitHub through a saved queue, one request at a time. The short wait before sending lets a toggle cancel out, so Mark as read then Mark as unread sends nothing. Offline, the actions are unavailable. A change already queued when the app goes offline, is rate limited, or loses its sign-in waits and sends later. When GitHub fails to apply one, the screen keeps the change, the app sends it again after each good sync, and a warning app banner with the next sync time shows after three failed sends (`docs/error-handling.md`, "Queued actions") (`docs/adr/2026-11-28-action-queue.md`, `docs/adr/2026-12-12-queued-change-retries.md`).
 
 The app learns Done from GitHub's done listing (its list of done threads), not from a thread missing from the inbox, because GitHub keeps listing done threads with the rest. A done thread stays on the user's computer, hidden, so the app can tell new activity from a thread it already cleared. New activity brings it back as a new thread, which can alert (`docs/adr/2026-12-04-done-from-done-listing.md`).
 
@@ -209,7 +209,7 @@ The app evaluates the rule right after a full activity check is stored, after th
 - A thread whose check waits on the request budget shows in the list until its check runs.
 - A branch deleted on github.com takes up to 15 minutes to take its pull request out of Your PRs.
 - A user's merged pull request from before the switch was turned On stays in Your PRs after its branch is deleted on github.com, until new activity. The app's own Delete branch isn't affected.
-- When GitHub refuses an auto-done Done, the row comes back and the "Couldn't mark threads as done" banner shows, for a thread the user never touched.
+- When GitHub fails to apply an auto-done Done, the thread lists again, raises no alert, and after three failed sends the notice says "Auto-done couldn't mark threads as done."
 
 ## New notifications
 

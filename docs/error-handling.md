@@ -42,8 +42,13 @@ These hold across the app (`docs/adr/2026-12-05-thread-error-states.md`, `docs/a
 Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once and reach GitHub through a saved queue, one request at a time (`docs/adr/2026-11-28-action-queue.md`). The queue is a third kind of work: neither a read nor an action whose result the user waits for.
 
 - **Offline, a rate limit, or a sign-in problem pauses the queue.** Nothing fails, the screen keeps the change, and the queue sends it later.
-- **Any other failure is a refusal.** This includes a not found, access denied, a server error, and an unexpected response. The queue drops the change, the row returns to GitHub's state, and the list's failure banner says the action failed, once per refused thread. A refusal is never retried.
-- **The app's own changes use the same queue.** Auto-done's Done and the read sent when the user opens an unread thread change the screen at once and report a refusal with the same banner as a user's action.
+- **A thread GitHub no longer has drops its change quietly.** A not found tells the app there is nothing left to change, so the row stays as it is and the user sees nothing.
+- **Any other failure keeps the change and retries.** This includes a server error, access denied, another HTTP error, and an unexpected response. The screen keeps the wanted state. The queue sends the change again after each good sync, so retries follow the sync's backoff, with no limit and no timer of their own.
+- **Failures count only on good syncs.** While the sync fails, its own banner states the cause and the queue sends nothing.
+- **One dismissible notice after three failed sends.** An app banner, in the warning color, shows the time of the next sync, such as "Couldn't mark threads as done. You don't need to do anything. GitThreads will try again at 3:42 PM." One failing kind names it, and several kinds say "Couldn't update threads." A failing auto-done Done says "Auto-done couldn't mark threads as done." and, with a user kind, falls under "Couldn't update threads." The notice goes when nothing is failing. Dismissing it hides it until nothing is failing, and a new retry time neither shows it again nor announces it again. It is announced once, when it appears. It stays hidden while any sync banner shows (offline, a rate limit, a failing inbox, or an unreadable sign-in), because the queue sends nothing then and the reason is already stated.
+- **A failing auto-done Done lists its thread again.** The user still sees the thread, and it raises no alert.
+- **A local save failure keeps its own message.** When the app cannot save the change on the user's computer, such as with a full disk, the list's failure banner says "Couldn't mark threads as done. Try again later." for that press. This covers bookmarks too.
+- **The app's own changes use the same queue.** Auto-done's Done and the read sent when the user opens an unread thread change the screen at once and fall under the same rules (`docs/adr/2026-12-12-queued-change-retries.md`).
 
 ## Where failures show
 
@@ -52,9 +57,9 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 | Inbox sync                                 | App        | Offline: 30 s and on reconnect. Rate limit: at reset. Other: up to 5 min. Unreadable sign-in: Try again | App banner for offline, a rate limit, a failing sync, or an unreadable sign-in     |
 | Activity, state, and branch checks         | App        | Next tick, or 15 min for the branch check                                                               | Nothing. A thread that keeps failing is marked checked with no items               |
 | CI links, team fetch, update check, alerts | App        | Next tick or check                                                                                      | Nothing                                                                            |
-| Auto-done Done, read on open               | App        | See "Queued actions"                                                                                    | See "Queued actions"                                                               |
+| Auto-done Done, read on open               | App        | After each good sync, with no limit                                                                     | App banner after three failed sends. Auto-done's thread lists again                |
 | Conversation and PR checks                 | Open       | Six automatic, or Try again three times                                                                 | Error in place of the content, or a warning above it                               |
-| Triage actions                             | User       | Queue pauses, or none on a refusal                                                                      | List failure banner                                                                |
+| Triage actions                             | User       | After each good sync, with no limit                                                                     | App banner after three failed sends. A local save failure shows in the list        |
 | Delete branch                              | User       | Button, at most three presses                                                                           | Box in place of the prompt                                                         |
 | Delete merged branches                     | User       | Button                                                                                                  | Result under the toolbar, gone when the user leaves Your PRs                       |
 | Sign-in, backup, erase data                | User       | Button                                                                                                  | Beside the control                                                                 |
@@ -65,10 +70,6 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 
 Places where the app departs from the rules above, or where no rule decides yet:
 
-- A server error on a queued action is treated as a refusal and never retried, while the same error on a read retries by itself.
-- A refused queued action always says to try again later, even when the thread is gone or access is denied and a retry can't help.
-- A refused auto-done Done or read on open shows the list's failure banner for something the user didn't press. Auto-done's row also leaves the list before GitHub confirms and comes back on a refusal. With a lasting refusal, that repeats on each new comment.
-- A bulk action refused for many threads shows and announces one banner per thread.
 - Offline, the app blocks every triage action, including the ones that need no network (bookmark, Mark as unread). A thread opened offline is not marked read after the app reconnects.
 - Before a press, offline and a rate limit are handled differently by different buttons. Delete merged branches stays available offline, opens its confirmation, and only then stops. Delete branch stays available during a rate limit and spends one of its three presses.
 - Several controls give the offline or rate-limit reason only in a tooltip.

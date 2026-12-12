@@ -4,6 +4,7 @@ import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panel
 import { checkNow } from '../../ipc/commands';
 import { useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
+import { useQueueFailingStore } from '../../store/queue-failing-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useWindowFocusStore } from '../../store/window-focus-store';
 import { useWindowVisibilityStore } from '../../store/window-visibility-store';
@@ -51,14 +52,19 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
   useEffect(() => {
     const unlistenSync = useSyncStore.getState().subscribe();
     const unlistenInbox = useInboxStore.getState().subscribe();
+    const unlistenQueue = useQueueFailingStore.getState().subscribe();
     void useInboxStore
       .getState()
       .load()
-      .then((snapshot) => useSyncStore.getState().applySnapshot(snapshot))
+      .then((snapshot) => {
+        useSyncStore.getState().applySnapshot(snapshot);
+        useQueueFailingStore.getState().applySnapshot(snapshot);
+      })
       .catch(() => undefined);
     return () => {
       void unlistenSync.then((stop) => stop());
       void unlistenInbox.then((stop) => stop());
+      void unlistenQueue.then((stop) => stop());
     };
   }, []);
 
