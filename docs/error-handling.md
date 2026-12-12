@@ -39,7 +39,7 @@ These hold across the app (`docs/adr/2026-12-05-thread-error-states.md`, `docs/a
 
 ## Queued actions
 
-**Which triage actions work offline or during a rate limit.** Bookmark, Remove bookmark, and Mark as unread never reach GitHub, so they always work. Mark as done, Mark as read, Subscribe, and Unsubscribe are unavailable (`aria-disabled`, with "Unavailable offline" or "Unavailable until 3:42 PM" in the tooltip), and so are Refresh, Delete branch, and Replace token. Done and Read cover the whole GitHub thread. While the app can't see new activity, a Done sent later could hide a comment the user never saw. Changes queued before the pause still send afterward. The same gate applies to keyboard shortcuts, which announce the reason. One rate limit time, the one the app banner shows, feeds the banner, the gate, every tooltip, and Refresh.
+**Which triage actions work offline or during a rate limit.** Bookmark, Remove bookmark, and Mark as unread never reach GitHub, so they always work. Mark as done, Mark as read, Subscribe, and Unsubscribe are unavailable (`aria-disabled`, with "Unavailable offline" or "Unavailable until 3:42 PM" in the tooltip), and so are Refresh, Delete branch, and Replace token. Done and Read cover the whole GitHub thread. While the app can't see new activity, a Done sent later could hide a comment the user never saw. Changes queued before the pause still send afterward. The same gate applies to keyboard shortcuts, which announce the reason. A thread opened while GitHub can't be reached is marked read after the first good sync once it can, if the thread is still open. Waiting for that sync lets activity that arrived meanwhile reach the inbox first, so the read never covers a comment the user hasn't seen. One rate limit time, the one the app banner shows, feeds the banner, the gate, every tooltip, and Refresh.
 
 Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once and reach GitHub through a saved queue, one request at a time (`docs/adr/2026-11-28-action-queue.md`). The queue is a third kind of work: neither a read nor an action whose result the user waits for.
 
@@ -72,7 +72,6 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 
 Places where the app departs from the rules above, or where no rule decides yet:
 
-- A thread opened offline or during a rate limit is not marked read once GitHub is reachable again.
 - Delete merged branches stays available offline and during a rate limit, opens its confirmation, and only then stops.
 - Delete merged branches writes its failure reasons apart from the copy catalog, and a server error gets no wait or press limit, unlike single Delete branch.
 - Sign-in names a rate limit without the reset time, and can show GitHub's raw message or a bare HTTP status.

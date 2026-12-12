@@ -464,6 +464,44 @@ describe('ConversationPane', () => {
     expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
   });
 
+  const unreachable: { name: string; status: SyncStatus }[] = [
+    { name: 'offline', status: offline },
+    { name: 'rate limited', status: { state: 'rateLimited', lastUpdatedAt: idle.lastUpdatedAt, resumeAt: new Date(Date.now() + 60_000).toISOString() } },
+  ];
+
+  it.each(unreachable)('should mark a thread opened while $name read once, after the first good sync once GitHub is reachable', async ({ status }) => {
+    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => makeConversation(), mark_read: markRead });
+    useSyncStore.setState({ syncStatus: status });
+    open([makeThread({ unread: true })]);
+    render(<ConversationPane />);
+    await screen.findByText('Open');
+    expect(markRead).not.toHaveBeenCalled();
+
+    // Reachable again, but the sync that brings in what happened meanwhile hasn't finished.
+    act(() => useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: idle.lastUpdatedAt } }));
+    expect(markRead).not.toHaveBeenCalled();
+
+    act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:05:00Z' } }));
+    await vi.waitFor(() => expect(markRead).toHaveBeenCalledTimes(1));
+    expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+  });
+
+  it('should not mark a thread read that was closed before GitHub was reachable again', async () => {
+    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => makeConversation(), mark_read: markRead });
+    useSyncStore.setState({ syncStatus: offline });
+    open([makeThread({ unread: true })]);
+    render(<ConversationPane />);
+    await screen.findByText('Open');
+
+    act(() => useViewStore.setState({ openId: null }));
+    act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:05:00Z' } }));
+
+    await screen.findByText('Select a thread to read it');
+    expect(markRead).not.toHaveBeenCalled();
+  });
+
   describe('an attention item', () => {
     const mentionItem = { category: 'mention' as const, events: [{ id: 'm1', createdAt: '2026-06-01T02:00:00Z' }], latestEventAt: '2026-06-01T02:00:00Z', unread: true };
     const items = [comment('post', '2026-06-01T01:00:00Z', 'Opening post'), comment('m1', '2026-06-01T02:00:00Z', 'Hey @me'), comment('c2', '2026-06-01T03:00:00Z', 'Later reply')];
