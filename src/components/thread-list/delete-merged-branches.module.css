@@ -22,6 +22,11 @@
   overflow-wrap: anywhere;
 }
 
+.details {
+  /* The dialog body is a flex column that shrinks its children to fit; without this the tables collapse to their header and one row. */
+  flex-shrink: 0;
+}
+
 .details table {
   min-inline-size: max-content;
 }
