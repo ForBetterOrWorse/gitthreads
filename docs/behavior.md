@@ -228,7 +228,7 @@ The dock badge and desktop alerts are never held.
 
 The app polls GitHub about once a minute, reading the done listing before the notifications, and once an hour walks every page of both to learn what was finished on github.com. After each poll it checks the threads that changed, newest first, within a share of GitHub's request budget. A thread updated since the user last read it gets a full timeline read. Any other gets a cheap state check, because GitHub updates a thread for every event that notifies the user (`docs/adr/2026-11-24-batched-activity-check.md`). Until its check runs, a thread has no event items and counts as Open.
 
-Refresh starts a check now and shows held changes. Focusing the window or reconnecting checks early only when the last check failed because the app was offline. A sync that fails for another reason waits longer after each failure, up to 5 minutes (`docs/adr/2026-12-07-sync-timing-and-retries.md`). The first sync of a new account shows a loading banner if it takes more than a moment.
+Refresh starts a check now and shows held changes. Focusing the window or reconnecting checks early only when the last check failed because the app was offline. A sync that fails for another reason waits longer after each failure, up to 5 minutes, and shows a banner with the next try's time after two failures in a row (`docs/adr/2026-12-07-sync-timing-and-retries.md`). A saved sign-in the app can't read stops the automatic checks and shows a banner with Try again, which runs a refresh (`docs/error-handling.md`). The first sync of a new account shows a loading banner if it takes more than a moment.
 
 ## Desktop alerts
 

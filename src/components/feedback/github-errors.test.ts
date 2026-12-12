@@ -36,6 +36,8 @@ describe('describeGithubError', () => {
     ['gone, saved copy', { kind: 'gone' }, { contentShown: true, savedCopy: true }, undefined],
     ['sessionEnded', { kind: 'sessionEnded' }, {}, undefined],
     ['sessionEnded, saved copy', { kind: 'sessionEnded' }, { contentShown: true, savedCopy: true }, undefined],
+    ['signInUnreadable', { kind: 'signInUnreadable' }, {}, undefined],
+    ['signInUnreadable, saved copy', { kind: 'signInUnreadable' }, { contentShown: true, savedCopy: true }, undefined],
   ])('should give the action for %s', (_name, error, context, expected) => {
     expect(action(error, context)).toBe(expected);
   });
@@ -121,6 +123,7 @@ describe('describeDeleteBranchFailure', () => {
     ['other', request(OTHER), ['viewPullRequest', 'deleteAgain']],
     ['gone', request({ kind: 'gone' }), null],
     ['sessionEnded', request({ kind: 'sessionEnded' }), null],
+    ['signInUnreadable', request({ kind: 'signInUnreadable' }), null],
   ])('should give the actions for %s', (_name, failure, expected) => {
     expect(describeDeleteBranchFailure(failure, READY)?.actions ?? null).toEqual(expected);
   });

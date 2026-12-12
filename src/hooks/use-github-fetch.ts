@@ -6,8 +6,8 @@ import { useSessionStore } from '../store/session-store';
 import { useSyncStore } from '../store/sync-store';
 import { type BudgetEntry, clearBudget, fetchStep, isWaiting, readBudget, recordFailure } from './retry-budget';
 
-/** `gone` never reaches the UI as an error, because the hook reloads the inbox instead. `sessionEnded` never does either, because the app shows the sign-in screen. */
-export type FetchError = Exclude<ConversationError, { kind: 'gone' | 'sessionEnded' }>;
+/** `gone` never reaches the UI as an error, because the hook reloads the inbox instead. `sessionEnded` never does either, because the app shows the sign-in screen, and neither does `signInUnreadable`, because the app banner states it. */
+export type FetchError = Exclude<ConversationError, { kind: 'gone' | 'sessionEnded' | 'signInUnreadable' }>;
 
 type Settled<T> = {
   key: string;
@@ -18,6 +18,8 @@ type Settled<T> = {
   /** The time the read retries after a rate limit. It stays set while that retry runs, and clears once GitHub answers it or the tries are used up. */
   rateLimitRetryAt: string | null;
   byReader: boolean;
+  /** The read hit a saved sign-in the app can't read, so it waits for the next good sync. */
+  waitingForSignIn?: boolean;
 };
 
 export type UseGithubFetchResult<T> = {
@@ -39,7 +41,8 @@ export type UseGithubFetchResult<T> = {
 /**
  * Fetches `fetcher(key)` and applies the rules every GitHub read shares. A result for a key that is no longer
  * requested is dropped. `gone` reloads the inbox and `sessionEnded` waits for the sign-in screen, and neither is
- * an error. After `offline` it fetches again when the app is back online, and after `restricted` when the
+ * an error. A saved sign-in the app can't read is no error either, since the app banner states it, and it does not count toward the budget. The read
+ * fetches again when the next sync succeeds. After `offline` it fetches again when the app is back online, and after `restricted` when the
  * sign-in method changes. Every other failure counts toward one budget per `fetchName` and key, which automatic
  * retries and the reader's Try again share and which survives switching keys (see `retry-budget.ts`). A change of `revision` fetches again. A rejection that is not a `ConversationError` is a bug and is rethrown.
  */
@@ -48,6 +51,8 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
   const [settled, setSettled] = useState<Settled<T> | null>(null);
   const [attempt, setAttempt] = useState(0);
   const offline = useSyncStore((state) => state.syncStatus?.state === 'offline');
+  const syncState = useSyncStore((state) => state.syncStatus?.state);
+  const sawSignInUnreadable = useRef(false);
   const wasOffline = useRef(offline);
   const authMethod = useSessionStore((state) => state.session?.authMethod ?? null);
   const lastAuthMethod = useRef(authMethod);
@@ -99,6 +104,10 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
           // The session is already `tokenInvalid` or signed out, so the sign-in screen replaces the app.
           return;
         }
+        if (reason.kind === 'signInUnreadable') {
+          setSettled((previous) => ({ data: previous?.key === id ? previous.data : null, key: id, error: null, autoRetryAt: null, retriesUsedUp: false, rateLimitRetryAt: null, byReader, waitingForSignIn: true }));
+          return;
+        }
         const counted = budgetKind(reason);
         const now = Date.now();
         const tracking =
@@ -114,7 +123,7 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
   }, [key, fetchName, revision, attempt]);
 
   const refetch = useCallback(() => {
-    setSettled((previous) => (previous ? { ...previous, error: null, autoRetryAt: null } : previous));
+    setSettled((previous) => (previous ? { ...previous, error: null, autoRetryAt: null, waitingForSignIn: false } : previous));
     setAttempt((value) => value + 1);
   }, []);
 
@@ -166,6 +175,19 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
     }
   }, [offline, error, refetch]);
 
+  // A read that hit the unreadable sign-in waits for the sync to come back to idle. The state is seen first, because the failed read can settle before the event that raises it.
+  const waitingForSignIn = own?.waitingForSignIn ?? false;
+  useEffect(() => {
+    if (syncState === 'signInUnreadable') {
+      sawSignInUnreadable.current = true;
+    } else if (waitingForSignIn && sawSignInUnreadable.current && syncState === 'idle') {
+      sawSignInUnreadable.current = false;
+      refetch();
+    } else if (!waitingForSignIn && syncState !== 'syncing') {
+      sawSignInUnreadable.current = false;
+    }
+  }, [syncState, waitingForSignIn, refetch]);
+
   // Switching to a token is the way out of a restricted org, so the fetch runs again once it happens.
   useEffect(() => {
     const switched = lastAuthMethod.current !== authMethod;
@@ -180,9 +202,6 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
 
 /** Only these failures count toward the budget. The rest have their own way out, or offer Open on GitHub. */
 function budgetKind(error: FetchError): 'serverError' | 'rateLimited' | 'other' | null {
-  if (error.kind === 'signInUnreadable') {
-    return 'other';
-  }
   return error.kind === 'serverError' || error.kind === 'rateLimited' || error.kind === 'other' ? error.kind : null;
 }
 

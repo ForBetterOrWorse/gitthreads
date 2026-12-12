@@ -3,9 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { Session } from '../../ipc/bindings/Session';
 import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 import { useSessionStore } from '../../store/session-store';
-import { useSyncStore } from '../../store/sync-store';
+import { refreshInbox } from '../../ipc/commands';
+import { selectFailingRetryAt, selectSyncFailureBanner, useSyncStore } from '../../store/sync-store';
 import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
 import { signOutErrorText } from '../sign-in/sign-out-error-text';
+import { describeSyncFailure } from '../feedback/github-errors';
 import { announce } from '../live-region/announce';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import styles from './app-banners.module.css';
@@ -79,6 +81,13 @@ export function AppBanners({ session, onReplaceToken, onNoExpiryDismissed }: App
     onNoExpiryDismissed();
   }
 
+  // Offline and a rate limit are other states of the same sync, so they never show beside these.
+  const failureKind = useSyncStore(selectSyncFailureBanner);
+  const failingRetryAt = useSyncStore(selectFailingRetryAt);
+  const syncFailure = failureKind === 'none' ? null : describeSyncFailure(failureKind, { retryAt: failingRetryAt, hasInbox: hasSynced });
+  // The key keeps a new retry time from announcing again.
+  useAnnounceOnShow(!statusKnown ? undefined : (syncFailure?.text ?? null), { key: failureKind, skipInitial: true });
+
   const rateLimitResumeAt = useShownRateLimit();
   const connection = connectionNotice(offline, rateLimitResumeAt);
   // The first status found is not announced. A new resume time updates the text without a second announcement.
@@ -139,6 +148,19 @@ export function AppBanners({ session, onReplaceToken, onNoExpiryDismissed }: App
         {connection ? (
           <Banner title={connection.title} hideTitle variant="warning" flush>
             <Banner.Description>{connection.text}</Banner.Description>
+          </Banner>
+        ) : null}
+      </BannerSlot>
+      <BannerSlot>
+        {syncFailure ? (
+          <Banner
+            title={syncFailure.title}
+            hideTitle
+            variant={syncFailure.variant}
+            flush
+            primaryAction={syncFailure.tryAgain ? <Banner.PrimaryAction onClick={() => void refreshInbox().catch(() => undefined)}>Try again</Banner.PrimaryAction> : undefined}
+          >
+            <Banner.Description>{syncFailure.text}</Banner.Description>
           </Banner>
         ) : null}
       </BannerSlot>

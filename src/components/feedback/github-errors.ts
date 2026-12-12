@@ -114,13 +114,11 @@ function sentence(text: string): string {
   return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
-const SIGN_IN_UNREADABLE_REASON = "Couldn't read the sign-in saved on this computer. Unlock your computer's storage, or allow access if it asks.";
-
 const SAVED_COPY_NOTE = 'This may be out of date.';
 
 /**
  * `null` when the pane shows nothing: the sign-in screen answers a session that ended, the inbox reload answers a thread that left
- * the data, and a banner above already gives the reason for content that is still on screen.
+ * the data, the app banner answers a saved sign-in the app can't read, and a banner above already gives the reason for content that is still on screen.
  *
  * A banner above that gives the same reason leaves missing content a muted title, since one reason said twice reads as two problems.
  * Under a banner with another reason, missing content is a warning, because a red section below a yellow banner looks like the worse problem.
@@ -163,10 +161,11 @@ function describeAlone(error: ConversationError, subject: ErrorSubject, context:
       // A server error often passes within minutes, so once the app stops retrying, the reader can try again later.
       return { title: loadTitle, variant, icon: AlertIcon, ...serverErrorState(context) };
     case 'other':
-      // What is left can pass once the reader fixes it, such as a locked credential store, so the reader retries it, a few times.
+      // What is left may pass on a second try, so the reader retries it, a few times.
       return { title: loadTitle, description: withNote(sentence(error.message)), variant: contentShown ? 'warning' : 'critical', icon: AlertIcon, action: context.retriesUsedUp ? 'openOnGithub' : 'retry' };
     case 'signInUnreadable':
-      return { title: loadTitle, description: withNote(SIGN_IN_UNREADABLE_REASON), variant: contentShown ? 'warning' : 'critical', icon: AlertIcon, action: context.retriesUsedUp ? 'openOnGithub' : 'retry' };
+      // The app banner states the cause and holds the Try again, so the pane shows nothing of its own.
+      return null;
     // A lasting error is about the item, not the request, so with the content on screen the title names what happened to it.
     case 'forbidden':
       return {
@@ -210,8 +209,8 @@ export type DeleteBranchWait = { nextTryAt: number | null; usedUp: boolean };
 const DELETE_BRANCH_TITLE = "Couldn't delete the branch.";
 
 /**
- * `null` when the box shows nothing: the sign-in screen answers a session that ended, and a thread that left the local data
- * takes the pane with it when the inbox reloads, so its pull request link would only be the fallback URL.
+ * `null` when the box shows nothing: the sign-in screen answers a session that ended, the app banner answers a saved sign-in the app
+ * can't read, and a thread that left the local data takes the pane with it when the inbox reloads, so its pull request link would only be the fallback URL.
  */
 export function describeDeleteBranchFailure(failure: DeleteBranchFailure, wait: DeleteBranchWait): DeleteBranchEntry | null {
   switch (failure.kind) {
@@ -229,6 +228,7 @@ function describeRequestFailure(error: ConversationError, wait: DeleteBranchWait
   switch (error.kind) {
     case 'gone':
     case 'sessionEnded':
+    case 'signInUnreadable':
       return null;
     case 'offline':
       return { title: DELETE_BRANCH_TITLE, description: wait.usedUp ? "Couldn't reach GitHub." : "Couldn't reach GitHub. You can delete the branch once you're back online.", actions };
@@ -243,8 +243,6 @@ function describeRequestFailure(error: ConversationError, wait: DeleteBranchWait
       const description = wait.usedUp || wait.nextTryAt === null ? problem : `${problem} You can delete the branch at ${formatTime(new Date(wait.nextTryAt).toISOString())}.`;
       return { title: DELETE_BRANCH_TITLE, description, actions };
     }
-    case 'signInUnreadable':
-      return { title: DELETE_BRANCH_TITLE, description: SIGN_IN_UNREADABLE_REASON, actions };
     case 'other':
       return { title: DELETE_BRANCH_TITLE, description: sentence(error.message), actions };
     case 'notFound':
@@ -275,4 +273,34 @@ export function describeDeleteMergedBranchesStop(error: ConversationError): stri
     case 'other':
       throw new Error(`A bulk branch deletion never stops on a ${error.kind} request failure.`);
   }
+}
+
+/** What the sync can't get past, as the app banner shows it. */
+export type SyncFailureKind = 'failing' | 'signInUnreadable';
+
+export type SyncFailureNotice = {
+  title: string;
+  text: string;
+  variant: 'warning' | 'critical';
+  /** The banner's Try again. */
+  tryAgain: boolean;
+};
+
+/**
+ * The failing banner stays yellow whatever is on screen. The sign-in banner is yellow over an inbox, which stays readable,
+ * and red when there is none, since the reader has to fix it for anything to load.
+ */
+export function describeSyncFailure(kind: SyncFailureKind, context: { retryAt: string | null; hasInbox: boolean }): SyncFailureNotice {
+  if (kind === 'failing') {
+    if (context.retryAt === null) {
+      throw new Error('A failing sync carries the time of its next try.');
+    }
+    return { title: "Couldn't update your inbox", text: `Couldn't update your inbox. GitThreads will try again at ${formatTime(context.retryAt)}.`, variant: 'warning', tryAgain: false };
+  }
+  return {
+    title: "Couldn't read your GitHub sign-in",
+    text: "Couldn't read your GitHub sign-in. Press Try again, then choose Always Allow when macOS asks.",
+    variant: context.hasInbox ? 'warning' : 'critical',
+    tryAgain: true,
+  };
 }
