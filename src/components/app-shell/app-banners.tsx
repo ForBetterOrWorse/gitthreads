@@ -56,7 +56,7 @@ function connectionNotice(offline: boolean, rateLimitResumeAt: string | null): C
     return { title: 'Offline', text: "You're offline. Showing the last loaded inbox. Actions are unavailable.", exit: 'Back online.' };
   }
   if (rateLimitResumeAt !== null) {
-    return { title: 'Rate limited', text: `GitHub's rate limit was reached. GitThreads will try again at ${formatTime(rateLimitResumeAt)}.` };
+    return { title: 'Rate limited', text: `GitHub's rate limit was reached. You don't need to do anything. GitThreads will try again at ${formatTime(rateLimitResumeAt)}.` };
   }
   return null;
 }
