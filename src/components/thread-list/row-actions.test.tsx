@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { TriageKind } from '../../store/inbox-store';
 import { usePreferencesStore } from '../../store/preferences-store';
+import { installTauriMocks } from '../../test/tauri-mocks';
 import { RowActions } from './row-actions';
 
 function makeThread(overrides: Partial<Thread> = {}): Thread {
@@ -46,10 +47,9 @@ describe('RowActions', () => {
   });
 
   it.each([
-    { name: 'an unread thread', thread: makeThread(), labels: ['Mark as done', 'Mark as read', 'Bookmark', 'Unsubscribe'] },
-    { name: 'a read, bookmarked thread', thread: makeThread({ unread: false, bookmarked: true }), labels: ['Mark as done', 'Mark as unread', 'Remove bookmark', 'Unsubscribe'] },
-    { name: 'an unsubscribed thread', thread: makeThread({ unsubscribed: true }), labels: ['Mark as done', 'Mark as read', 'Bookmark', 'Subscribe'] },
-    { name: 'a Done, bookmarked thread', thread: makeThread({ isDone: true, bookmarked: true }), labels: ['Remove bookmark'] },
+    { name: 'an unread thread', thread: makeThread(), labels: ['Mark as done', 'Mark as read', 'Bookmark', 'More actions'] },
+    { name: 'a read, bookmarked thread', thread: makeThread({ unread: false, bookmarked: true }), labels: ['Mark as done', 'Mark as unread', 'Remove bookmark', 'More actions'] },
+    { name: 'a Done, bookmarked thread', thread: makeThread({ isDone: true, bookmarked: true }), labels: ['Remove bookmark', 'Open on GitHub'] },
   ])('should offer $labels for $name', ({ thread, labels }) => {
     renderActions(thread);
 
@@ -63,8 +63,6 @@ describe('RowActions', () => {
     ['Mark as done', 'done', {}],
     ['Mark as read', 'read', {}],
     ['Bookmark', 'bookmark', {}],
-    ['Unsubscribe', 'unsubscribe', {}],
-    ['Subscribe', 'subscribe', { unsubscribed: true }],
   ])('should call onAction with the kind and thread id when %s is chosen', async (label, kind, overrides) => {
     const user = userEvent.setup();
     const onAction = vi.fn();
@@ -75,7 +73,7 @@ describe('RowActions', () => {
     expect(onAction).toHaveBeenCalledExactlyOnceWith(kind, 't1');
   });
 
-  it.each(['Mark as done', 'Mark as read', 'Unsubscribe'])('should make %s unavailable with the reason and ignore activation', async (label) => {
+  it.each(['Mark as done', 'Mark as read'])('should make %s unavailable with the reason and ignore activation', async (label) => {
     const user = userEvent.setup();
     const onAction = vi.fn();
     renderActions(makeThread(), { unavailableReason: 'Unavailable offline', onAction });
@@ -105,6 +103,61 @@ describe('RowActions', () => {
     expect(onAction).toHaveBeenCalledExactlyOnceWith(kind, 't1');
   });
 
+  describe('More actions menu', () => {
+    it.each<[string, TriageKind, Partial<Thread>]>([
+      ['Unsubscribe', 'unsubscribe', {}],
+      ['Subscribe', 'subscribe', { unsubscribed: true }],
+    ])('should call onAction with the kind and thread id when %s is chosen', async (label, kind, overrides) => {
+      const user = userEvent.setup();
+      const onAction = vi.fn();
+      renderActions(makeThread(overrides), { onAction });
+
+      await user.click(screen.getByRole('button', { name: 'More actions' }));
+      await user.click(screen.getByRole('menuitem', { name: label }));
+
+      expect(onAction).toHaveBeenCalledExactlyOnceWith(kind, 't1');
+    });
+
+    it('should show Unsubscribe unavailable with the reason and ignore it while GitHub is unavailable', async () => {
+      const user = userEvent.setup();
+      const onAction = vi.fn();
+      renderActions(makeThread(), { unavailableReason: 'Unavailable offline', onAction });
+
+      await user.click(screen.getByRole('button', { name: 'More actions' }));
+      const item = screen.getByRole('menuitem', { name: /Unsubscribe/ });
+      expect(item).toHaveTextContent('Unavailable offline');
+      await user.click(item);
+
+      expect(onAction).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { name: 'available', unavailableReason: null },
+      { name: 'unavailable', unavailableReason: 'Unavailable offline' },
+    ])('should open the row thread on GitHub while GitHub is $name', async ({ unavailableReason }) => {
+      const user = userEvent.setup();
+      const openOnGithub = vi.fn();
+      installTauriMocks({ open_on_github: openOnGithub });
+      renderActions(makeThread({ unread: false }), { unavailableReason });
+
+      await user.click(screen.getByRole('button', { name: 'More actions' }));
+      await user.click(screen.getByRole('menuitem', { name: /Open on GitHub/ }));
+
+      expect(openOnGithub).toHaveBeenCalledExactlyOnceWith({ threadId: 't1', target: { kind: 'thread', newSince: null } });
+    });
+  });
+
+  it('should open a Done thread on GitHub from its own button', async () => {
+    const user = userEvent.setup();
+    const openOnGithub = vi.fn();
+    installTauriMocks({ open_on_github: openOnGithub });
+    renderActions(makeThread({ isDone: true, bookmarked: true, unread: false }));
+
+    await user.click(screen.getByRole('button', { name: 'Open on GitHub' }));
+
+    expect(openOnGithub).toHaveBeenCalledExactlyOnceWith({ threadId: 't1', target: { kind: 'thread', newSince: null } });
+  });
+
   it.each([
     { tabbable: true, tabIndex: '0' },
     { tabbable: false, tabIndex: '-1' },
@@ -123,8 +176,6 @@ describe('RowActions', () => {
       { label: 'Mark as unread', thread: makeThread({ unread: false }), hint: 'shift r' },
       { label: 'Bookmark', thread: makeThread(), hint: 'b' },
       { label: 'Remove bookmark', thread: makeThread({ bookmarked: true }), hint: 'shift b' },
-      { label: 'Unsubscribe', thread: makeThread(), hint: 'm' },
-      { label: 'Subscribe', thread: makeThread({ unsubscribed: true }), hint: 'shift m' },
     ];
 
     it.each(hints)('should name $label with no key while single-key shortcuts are off', ({ label, thread }) => {

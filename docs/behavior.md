@@ -146,7 +146,7 @@ Known gaps:
 
 - CI notifications reach the app only when the user has "On GitHub" turned on for Actions in GitHub's notification settings.
 - A CI title in any other form shows the generic "not available" pane.
-- Open on GitHub for a CI notification (the header icon, the list row action, and the keyboard shortcut) opens the repository's Actions page, not the matched workflow run, because the link is built from the notification, which names no run. The button in the pane opens the run.
+- Open on GitHub for a CI notification (the header icon, the row's More actions menu, and the keyboard shortcut) opens the repository's Actions page, not the matched workflow run, because the link is built from the notification, which names no run. The button in the pane opens the run.
 - A re-run after the notification, a notification delivered late, a renamed workflow, or a scheduled run triggered by someone else shows the fallback.
 
 ## When GitHub can't be reached

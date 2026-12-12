@@ -181,7 +181,8 @@
 
 /*
  * The time and the row actions share the trailing cell. At rest the cell is as wide as the time,
- * so the title uses the space up to it. On hover or focus it widens to fit the four actions
+ * so the title uses the space up to it. On hover or focus, and while the action menu is open (its
+ * overlay renders outside the row), it widens to fit the four actions
  * and the title ends in an ellipsis earlier, so the actions never cover it. Both stay on their
  * own compositing layer: WebKit otherwise promotes an element when its opacity transition
  * starts and snaps it to a whole pixel, which shows as a 1 to 2 px jump.
@@ -196,7 +197,8 @@
 }
 
 .row:hover .trailing,
-.row:focus-within .trailing {
+.row:focus-within .trailing,
+.row:has([aria-expanded='true']) .trailing {
   min-inline-size: calc(4 * var(--control-small-size) + 3 * var(--base-size-4));
 }
 
@@ -233,14 +235,16 @@
 }
 
 .row:hover .actions,
-.row:focus-within .actions {
+.row:focus-within .actions,
+.row:has([aria-expanded='true']) .actions {
   opacity: 1;
   visibility: visible;
   transition-delay: 0s;
 }
 
 .row:hover .time,
-.row:focus-within .time {
+.row:focus-within .time,
+.row:has([aria-expanded='true']) .time {
   opacity: 0;
 }
 
