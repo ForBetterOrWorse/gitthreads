@@ -46,7 +46,7 @@ describe('generateInbox', () => {
     it('should put every case in one public repository, read and older than every generated thread', () => {
       const oldestGenerated = withCases.threads.slice(0, THREAD_COUNT).reduce((oldest, { notification }) => Math.min(oldest, Date.parse(notification.updated_at)), Infinity);
 
-      expect(errorThreads).toHaveLength(27);
+      expect(errorThreads).toHaveLength(29);
       expect(new Set(withCases.threads.map(({ notification }) => notification.id)).size).toBe(withCases.threads.length);
       for (const { notification } of errorThreads) {
         expect(notification.repository).toMatchObject({ full_name: ERROR_CASES_REPO, private: false });
@@ -64,10 +64,20 @@ describe('generateInbox', () => {
       expect(parsed?.[2]).toBe(ERROR_CASE_CI_BRANCH);
     });
 
+    it('should hold enough deletable merged pull requests by the user to watch a bulk run', () => {
+      const deletable = withCases.threads.filter(({ notification }) => /^Delete branch: merged pull request \d+$/.test(notification.subject.title));
+
+      expect(deletable.length).toBeGreaterThanOrEqual(8);
+      for (const { conversation, notification } of deletable) {
+        expect(conversation.kind === 'pullRequest' && conversation.merged && conversation.headRef !== null).toBe(true);
+        expect(notification.reason).toBe('author');
+      }
+    });
+
     it('should make each Delete branch case a merged pull request by the user with a deletable head branch', () => {
       const deleteCases = errorThreads.filter(({ notification }) => notification.subject.title.startsWith('Delete branch:'));
 
-      expect(deleteCases).toHaveLength(7);
+      expect(deleteCases).toHaveLength(9);
       for (const { conversation, notification } of deleteCases) {
         if (conversation.kind !== 'pullRequest') {
           throw new Error(`${notification.subject.title} is not a pull request`);

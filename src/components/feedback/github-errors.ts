@@ -1,6 +1,7 @@
 import { AlertIcon } from '@primer/octicons-react';
 import type { AuthMethod } from '../../ipc/bindings/AuthMethod';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
+import type { BranchRefusal } from '../../ipc/bindings/BranchRefusal';
 import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
 import type { QueueFailing } from '../../ipc/bindings/QueueFailing';
 import type { SubjectType } from '../../ipc/bindings/SubjectType';
@@ -217,11 +218,33 @@ const DELETE_BRANCH_TITLE = "Couldn't delete the branch.";
 export function describeDeleteBranchFailure(failure: DeleteBranchFailure, wait: DeleteBranchWait): DeleteBranchEntry | null {
   switch (failure.kind) {
     case 'refused':
-      return { title: DELETE_BRANCH_TITLE, description: failure.reason, actions: ['viewPullRequest'] };
-    case 'githubDenied':
-      return { title: DELETE_BRANCH_TITLE, description: failure.message, actions: ['viewPullRequest'] };
+      return { title: DELETE_BRANCH_TITLE, description: describeBranchRefusal(failure.reason), actions: ['viewPullRequest'] };
     case 'request':
       return describeRequestFailure(failure.error, wait);
+  }
+}
+
+/** Why a branch stays, as a sentence. GitHub's own message passes through for a denial, because it names the rule that blocked the delete. */
+export function describeBranchRefusal(reason: BranchRefusal): string {
+  switch (reason.kind) {
+    case 'notAPullRequest':
+      return "This thread isn't a pull request.";
+    case 'notMerged':
+      return "The pull request isn't merged.";
+    case 'branchGone':
+      return 'The branch no longer exists.';
+    case 'newCommits':
+      return 'New commits were pushed after the merge.';
+    case 'defaultBranch':
+      return "It's the repository's default branch.";
+    case 'protected':
+      return 'A branch protection rule or ruleset forbids deleting it.';
+    case 'noPullRequest':
+      return "The pull request wasn't found.";
+    case 'orgBlocked':
+      return `${reason.org ?? 'The organization'} hasn't approved GitThreads. You can delete the branch on GitHub.`;
+    case 'githubDenied':
+      return reason.message;
   }
 }
 
@@ -256,23 +279,25 @@ function describeRequestFailure(error: ConversationError, wait: DeleteBranchWait
 
 /**
  * Why a bulk branch deletion stopped, shown beside the Delete merged branches button, which is the retry.
- * `null` for a session that ended, which the sign-in screen answers. Only offline, a rate limit, and an ended session stop a run.
+ * `null` when another screen answers: the sign-in screen for a session that ended, and the app banner for a saved sign-in the app can't read.
  */
 export function describeDeleteMergedBranchesStop(error: ConversationError): string | null {
   switch (error.kind) {
     case 'sessionEnded':
+    case 'signInUnreadable':
       return null;
     case 'offline':
       return "Couldn't reach GitHub. You can delete the branches once you're back online.";
     case 'rateLimited':
       return `${RATE_LIMIT_PROBLEM} You can delete the branches after ${formatTime(error.resumeAt)}.`;
+    case 'serverError':
+      return 'GitHub had a problem. You can try again later.';
+    case 'other':
+      return sentence(error.message);
     case 'gone':
     case 'notFound':
     case 'forbidden':
     case 'restricted':
-    case 'serverError':
-    case 'signInUnreadable':
-    case 'other':
       throw new Error(`A bulk branch deletion never stops on a ${error.kind} request failure.`);
   }
 }

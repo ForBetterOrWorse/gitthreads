@@ -1,6 +1,7 @@
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::alerts;
+use crate::conversation::delete_branch::DELETE_BRANCHES_PROGRESS_EVENT;
 use crate::conversation::fetch::{self, ConversationFetches, FetchEnv};
 use crate::conversation::{checks, delete_branch};
 use crate::dto::{
@@ -113,8 +114,10 @@ fn changed_stored_data(summary: &DeleteBranchesSummary) -> bool {
 
 /// Deletes the head branches of many merged pull requests, one at a time, each re-checked against
 /// GitHub. Nothing in the run fails the command: every id's outcome, and an early stop, come back
-/// in the summary. The list reloads at once when the run changed stored data, and the action
-/// queue and badge update when a deletion made auto-done queue a pull request as Done.
+/// in the summary, and each finished pull request is announced as it happens, because the run goes
+/// on after the window that started it closes. The list reloads at once when the run changed
+/// stored data, and the action queue and badge update when a deletion made auto-done queue a pull
+/// request as Done. A run that stopped on an unreadable sign-in raises the sign-in banner.
 #[tauri::command]
 pub async fn delete_merged_branches(
     app: AppHandle,
@@ -127,7 +130,14 @@ pub async fn delete_merged_branches(
         db: &state.db,
         sleeper: &TokioSleeper,
     };
-    let (summary, queued_done) = delete_branch::delete_merged_branches(&env, &thread_ids).await;
+    let (summary, queued_done) =
+        delete_branch::delete_merged_branches(&env, &thread_ids, |progress| {
+            let _ = app.emit(DELETE_BRANCHES_PROGRESS_EVENT, progress);
+        })
+        .await;
+    if summary.stopped == Some(ConversationError::SignInUnreadable) {
+        state.report_sign_in_unreadable();
+    }
     if queued_done {
         state.notify_action_queue();
         alerts::refresh_badge(&app);
@@ -141,13 +151,14 @@ pub async fn delete_merged_branches(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dto::RefusedBranch;
+    use crate::dto::{BranchRefusal, RefusedBranch};
 
     fn summary() -> DeleteBranchesSummary {
         DeleteBranchesSummary {
             deleted: Vec::new(),
             already_gone: Vec::new(),
             refused: Vec::new(),
+            skipped: Vec::new(),
             stopped: None,
             not_tried: Vec::new(),
         }
@@ -162,7 +173,10 @@ mod tests {
         let mut refused = summary();
         refused.refused.push(RefusedBranch {
             thread_id: "3".to_owned(),
-            reason: "Protected.".to_owned(),
+            owner: "o".to_owned(),
+            repo: "r".to_owned(),
+            branch: Some("feature".to_owned()),
+            reason: BranchRefusal::Protected,
         });
         assert!(changed_stored_data(&deleted));
         assert!(changed_stored_data(&gone));

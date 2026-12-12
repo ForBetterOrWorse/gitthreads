@@ -152,9 +152,7 @@ function isDeleteBranchFailure(value: unknown): value is DeleteBranchFailure {
   }
   switch (value.kind) {
     case 'refused':
-      return 'reason' in value && typeof value.reason === 'string';
-    case 'githubDenied':
-      return 'message' in value && typeof value.message === 'string';
+      return 'reason' in value && typeof value.reason === 'object' && value.reason !== null && 'kind' in value.reason && typeof value.reason.kind === 'string';
     case 'request':
       return 'error' in value && isConversationError(value.error);
     default:

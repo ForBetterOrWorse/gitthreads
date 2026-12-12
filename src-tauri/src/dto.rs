@@ -1629,19 +1629,49 @@ pub struct DeleteBranchError {
     pub pull_request_url: String,
 }
 
+/// Why a branch stays. Every sentence for it lives in the webview's copy catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum BranchRefusal {
+    NotAPullRequest,
+    NotMerged,
+    /// The branch no longer exists.
+    BranchGone,
+    NewCommits,
+    DefaultBranch,
+    /// A branch protection rule or ruleset forbids deleting it.
+    Protected,
+    NoPullRequest,
+    /// The organization limits OAuth apps and has not approved this one, and the user signed in
+    /// through the app's own sign-in. `org` is the organization's login when GitHub named one.
+    OrgBlocked {
+        org: Option<String>,
+    },
+    /// GitHub refused the deletion and said why, in its own words.
+    GithubDenied {
+        message: String,
+    },
+}
+
+impl std::fmt::Display for BranchRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::GithubDenied { message } => f.write_str(message),
+            other => write!(f, "{other:?}"),
+        }
+    }
+}
+
 /// What stopped the deletion. `Request` nests the `ConversationError` under `error`, because that
-/// enum is itself tagged on `kind`.
+/// enum is itself tagged on `kind`. `Refused` nests the refusal under `reason` for the same reason.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub enum DeleteBranchFailure {
-    /// A rule kept the branch: not merged, already gone, new commits, the default branch, no pull
-    /// request, or not a pull request.
+    /// A rule kept the branch, or GitHub refused the deletion.
     #[error("{reason}")]
-    Refused { reason: String },
-    /// GitHub refused the deletion and said why, such as branch protection.
-    #[error("{message}")]
-    GithubDenied { message: String },
+    Refused { reason: BranchRefusal },
     #[error("{error}")]
     Request { error: ConversationError },
 }
@@ -1657,6 +1687,9 @@ pub struct DeleteBranchesSummary {
     pub already_gone: Vec<String>,
     /// Branches that stay, each with why. The run moved on after each.
     pub refused: Vec<RefusedBranch>,
+    /// Pull requests whose thread left the inbox during the run. They have no result and are not
+    /// part of the run's total.
+    pub skipped: Vec<String>,
     /// The error that ended the run early, which every further request would hit too. `None` when
     /// the run went through every id.
     pub stopped: Option<ConversationError>,
@@ -1664,14 +1697,41 @@ pub struct DeleteBranchesSummary {
     pub not_tried: Vec<String>,
 }
 
-/// A branch a bulk deletion left in place. `reason` is a short sentence: the rule that kept the
-/// branch, GitHub's own message, or a fixed phrase for the request failure.
+/// A branch a bulk deletion left in place, with where it lives for a results table. `branch` is
+/// `None` when the run never learned the name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct RefusedBranch {
     pub thread_id: String,
-    pub reason: String,
+    pub owner: String,
+    pub repo: String,
+    pub branch: Option<String>,
+    pub reason: BranchRefusal,
+}
+
+/// The `delete-branches-progress` event: one pull request of a bulk run is finished.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum DeleteBranchProgress {
+    Deleted {
+        thread_id: String,
+    },
+    AlreadyGone {
+        thread_id: String,
+    },
+    Refused {
+        refused: RefusedBranch,
+    },
+    /// The thread left the inbox during the run.
+    Skipped {
+        thread_id: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

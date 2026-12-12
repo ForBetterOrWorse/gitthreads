@@ -5,7 +5,7 @@ import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { deleteMergedBranches } from '../../ipc/commands';
 import { useSyncStore } from '../../store/sync-store';
-import { describeDeleteMergedBranchesStop } from '../feedback/github-errors';
+import { describeBranchRefusal, describeDeleteMergedBranchesStop } from '../feedback/github-errors';
 
 /** The Your PRs threads in the list whose branch can be deleted. The list is already narrowed by the search and filters, so the action covers only what the user sees. */
 export function deletableYourPrs(threads: Thread[]): Thread[] {
@@ -96,7 +96,7 @@ export function useDeleteMergedBranches(deletable: Thread[], inView: boolean): D
         setResult({
           deleted: summary.deleted.length,
           alreadyGone: summary.alreadyGone.length,
-          notDeleted: summary.refused.map(({ threadId, reason }) => ({ threadId, title: titleOf(threadId), reason })),
+          notDeleted: summary.refused.map(({ threadId, reason }) => ({ threadId, title: titleOf(threadId), reason: describeBranchRefusal(reason) })),
           stopMessage: summary.stopped === null ? null : describeDeleteMergedBranchesStop(summary.stopped),
           stopped: summary.stopped,
         });

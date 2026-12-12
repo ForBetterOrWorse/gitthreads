@@ -41,7 +41,7 @@ function pr(id: string, overrides: Partial<Thread> = {}): Thread {
 const yourPrs: NavKey = { kind: 'authored', subject: 'pr' };
 const BUTTON_NAME = /^Delete merged branches/;
 
-const emptySummary: DeleteBranchesSummary = { deleted: [], alreadyGone: [], refused: [], stopped: null, notTried: [] };
+const emptySummary: DeleteBranchesSummary = { deleted: [], alreadyGone: [], refused: [], skipped: [], stopped: null, notTried: [] };
 
 // jsdom has no layout, so the virtualizer reads its viewport size from `clientHeight`.
 const originalHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
@@ -108,7 +108,7 @@ describe('Delete merged branches', () => {
 
   it('should show each count and each refusal with its reason, and leave out a zero count', async () => {
     installTauriMocks({
-      delete_merged_branches: () => ({ ...emptySummary, alreadyGone: ['a', 'b'], refused: [{ threadId: 'c', reason: 'The branch is protected.' }] }),
+      delete_merged_branches: () => ({ ...emptySummary, alreadyGone: ['a', 'b'], refused: [{ threadId: 'c', owner: 'acme', repo: 'web', branch: 'fix/flaky', reason: { kind: 'protected' } }] }),
     });
     setThreads([pr('a'), pr('b'), pr('c')]);
     render(<ThreadList />);
@@ -119,7 +119,7 @@ describe('Delete merged branches', () => {
     expect(screen.queryByText(/^Deleted:/)).toBeNull();
     const refused = within(screen.getByRole('list', { name: 'Not deleted: 1' })).getByRole('listitem');
     expect(refused).toHaveTextContent('PR c');
-    expect(refused).toHaveTextContent('The branch is protected.');
+    expect(refused).toHaveTextContent('A branch protection rule or ruleset forbids deleting it.');
   });
 
   it('should keep the button disabled until the rate limit resets, with the reason linked, and ignore presses', async () => {

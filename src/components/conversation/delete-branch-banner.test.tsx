@@ -64,7 +64,7 @@ describe('DeleteBranchBanner', () => {
   it('should show the reason and a link that opens the pull request when deleting fails', async () => {
     const user = userEvent.setup();
     const reason = 'Resource not accessible by personal access token';
-    const failure: DeleteBranchError = { failure: { kind: 'githubDenied', message: reason }, pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
+    const failure: DeleteBranchError = { failure: { kind: 'refused', reason: { kind: 'githubDenied', message: reason } }, pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
     const openLink = vi.fn();
     installTauriMocks({ delete_branch: () => Promise.reject(failure), open_link: openLink });
     renderBanner();
