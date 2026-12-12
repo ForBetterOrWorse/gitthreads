@@ -180,6 +180,9 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
 
 /** Only these failures count toward the budget. The rest have their own way out, or offer Open on GitHub. */
 function budgetKind(error: FetchError): 'serverError' | 'rateLimited' | 'other' | null {
+  if (error.kind === 'signInUnreadable') {
+    return 'other';
+  }
   return error.kind === 'serverError' || error.kind === 'rateLimited' || error.kind === 'other' ? error.kind : null;
 }
 

@@ -132,6 +132,7 @@ const CONVERSATION_ERROR_KIND_TABLE: Record<ConversationError['kind'], true> = {
   gone: true,
   sessionEnded: true,
   serverError: true,
+  signInUnreadable: true,
   other: true,
 };
 const CONVERSATION_ERROR_KINDS: ReadonlySet<string> = new Set(Object.keys(CONVERSATION_ERROR_KIND_TABLE));

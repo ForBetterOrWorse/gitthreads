@@ -136,6 +136,12 @@ impl AppState {
         }
     }
 
+    /// Any request that could not read the saved sign-in calls this, so the sync state shows it
+    /// at once and no further sync runs until the user asks.
+    pub fn report_sign_in_unreadable(&self) {
+        self.send_sync(SyncCommand::SignInUnreadable);
+    }
+
     /// Cancels any running device sign-in and registers a new flow.
     pub fn begin_device_flow(&self) -> (u64, Cancel) {
         let id = self.next_device_flow_id.fetch_add(1, Ordering::Relaxed);

@@ -447,7 +447,8 @@ pub enum LinkTarget {
     },
 }
 
-/// The poller's state. Only a rate limit carries data: the time checking resumes.
+/// The poller's state. A rate limit carries the time checking resumes, and Failing the time of
+/// the next sync.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "state", rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -459,6 +460,13 @@ pub enum SyncState {
         #[serde(rename = "resumeAt")]
         resume_at: String,
     },
+    /// Syncs keep failing for a reason other than offline, a rate limit, or the saved sign-in.
+    Failing {
+        #[serde(rename = "retryAt")]
+        retry_at: String,
+    },
+    /// The sign-in saved on the computer could not be read. No sync runs until the user asks.
+    SignInUnreadable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -1610,6 +1618,9 @@ pub enum ConversationError {
     /// out. It often passes on its own, so the webview fetches again by itself a few times.
     #[error("GitHub had a server error")]
     ServerError,
+    /// The sign-in saved on the computer could not be read.
+    #[error("the saved sign-in could not be read")]
+    SignInUnreadable,
     #[error("{message}")]
     Other { message: String },
 }

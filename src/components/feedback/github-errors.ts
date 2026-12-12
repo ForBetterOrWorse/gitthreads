@@ -114,6 +114,8 @@ function sentence(text: string): string {
   return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
+const SIGN_IN_UNREADABLE_REASON = "Couldn't read the sign-in saved on this computer. Unlock your computer's storage, or allow access if it asks.";
+
 const SAVED_COPY_NOTE = 'This may be out of date.';
 
 /**
@@ -163,6 +165,8 @@ function describeAlone(error: ConversationError, subject: ErrorSubject, context:
     case 'other':
       // What is left can pass once the reader fixes it, such as a locked credential store, so the reader retries it, a few times.
       return { title: loadTitle, description: withNote(sentence(error.message)), variant: contentShown ? 'warning' : 'critical', icon: AlertIcon, action: context.retriesUsedUp ? 'openOnGithub' : 'retry' };
+    case 'signInUnreadable':
+      return { title: loadTitle, description: withNote(SIGN_IN_UNREADABLE_REASON), variant: contentShown ? 'warning' : 'critical', icon: AlertIcon, action: context.retriesUsedUp ? 'openOnGithub' : 'retry' };
     // A lasting error is about the item, not the request, so with the content on screen the title names what happened to it.
     case 'forbidden':
       return {
@@ -239,6 +243,8 @@ function describeRequestFailure(error: ConversationError, wait: DeleteBranchWait
       const description = wait.usedUp || wait.nextTryAt === null ? problem : `${problem} You can delete the branch at ${formatTime(new Date(wait.nextTryAt).toISOString())}.`;
       return { title: DELETE_BRANCH_TITLE, description, actions };
     }
+    case 'signInUnreadable':
+      return { title: DELETE_BRANCH_TITLE, description: SIGN_IN_UNREADABLE_REASON, actions };
     case 'other':
       return { title: DELETE_BRANCH_TITLE, description: sentence(error.message), actions };
     case 'notFound':
@@ -265,6 +271,7 @@ export function describeDeleteMergedBranchesStop(error: ConversationError): stri
     case 'forbidden':
     case 'restricted':
     case 'serverError':
+    case 'signInUnreadable':
     case 'other':
       throw new Error(`A bulk branch deletion never stops on a ${error.kind} request failure.`);
   }

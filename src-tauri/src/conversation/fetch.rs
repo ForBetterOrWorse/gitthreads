@@ -57,7 +57,6 @@ const RELEASE_ACCEPT: &str = "application/vnd.github.html+json";
 /// For failures the reader can only retry: a GitHub server error, unreadable data from GitHub, or
 /// a local database failure. The Try again button sits next to it, so it names no next step.
 pub(super) const REASON_GENERIC: &str = "Something went wrong.";
-const REASON_CREDENTIAL: &str = "Couldn't read the sign-in saved on this computer. Unlock your computer's storage, or allow access if it asks.";
 
 /// One thread at one `updated_at` for one account: what a fetch answers, and what a remembered
 /// miss applies to.
@@ -472,7 +471,7 @@ pub(super) fn auth_error(error: AuthError) -> ConversationError {
     match error {
         AuthError::SignedOut | AuthError::Rejected => ConversationError::SessionEnded,
         AuthError::Network => ConversationError::Offline,
-        AuthError::Storage(_) => other(REASON_CREDENTIAL),
+        AuthError::Storage(_) => ConversationError::SignInUnreadable,
     }
 }
 
@@ -929,6 +928,14 @@ mod tests {
     use crate::github::test_support::mock_client;
     use crate::sync::poller::{SleepFuture, TokioSleeper};
     use std::sync::Arc;
+
+    #[test]
+    fn should_map_an_unreadable_saved_sign_in_to_its_own_error() {
+        assert_eq!(
+            auth_error(AuthError::Storage(CredentialError::Read)),
+            ConversationError::SignInUnreadable
+        );
+    }
 
     #[derive(Default)]
     struct RecordingSleeper {
