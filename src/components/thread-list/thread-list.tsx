@@ -5,6 +5,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, typ
 import { openItemsOnGithub } from '../conversation/open-on-github';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import { focusWithRing } from '../../hooks/focus-pane';
+import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { sectionStarts } from '../../inbox/date-sections';
 import { listNoun, selectItems, showsRepoName, type ListNoun } from '../../inbox/select-items';
@@ -81,7 +82,7 @@ export function ThreadList() {
   const focusedId = useViewStore((state) => state.focusedId);
   const openId = useViewStore((state) => state.openId);
   const selection = useViewStore((state) => state.selection);
-  const unavailableReason = useSyncStore((state) => (state.syncStatus?.state === 'offline' ? 'Unavailable offline' : null));
+  const unavailableReason = useGithubUnavailableReason();
   const firstSync = useSyncStore((state) => state.syncStatus?.state === 'syncing' && state.syncStatus.lastUpdatedAt === null);
 
   const visible = useMemo(() => applyPending(threads, pending), [threads, pending]);

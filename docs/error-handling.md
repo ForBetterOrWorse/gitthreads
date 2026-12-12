@@ -34,10 +34,12 @@ These hold across the app (`docs/adr/2026-12-05-thread-error-states.md`, `docs/a
 - **One way forward at a time.** A message offers one action at most, never a green one, because a way out of an error isn't the action the view exists for. The header's Open on GitHub is always there as well.
 - **One layer retries.** The pane's retry is the only one for a conversation's first page. A later page is sent once more after a short wait, because that keeps the pages already fetched.
 - **The user's own action shows its result beside the control they pressed**: the Delete branch box, the token panel, Data settings, the erase dialog, and the list's failure banner above the list.
-- **The app never repeats an action the user started.** A failed Delete branch or Delete merged branches waits for the user. When waiting can fix the failure, the button stays in place, unavailable, with the reason beside it saying when it works. Single Delete branch allows three failed presses, then offers only a link to the pull request. A refusal such as branch protection offers only that link at once.
+- **The app never repeats an action the user started.** A failed Delete branch or Delete merged branches waits for the user. When waiting can fix the failure, the button stays in place, unavailable, with the reason beside it saying when it works. Single Delete branch allows three failed presses, then offers only a link to the pull request. A refusal such as branch protection offers only that link at once. Offline and during a rate limit, both Delete branch buttons are unavailable before any press, with the reason in a tooltip because the app banner states it for the whole window, so a press never spends one of the three tries.
 - **Errors carry fixed text, never a response body** (`docs/architecture.md`, "GitHub access"). Delete branch shows GitHub's own message when GitHub refuses the delete, because that message names the rule that blocked it.
 
 ## Queued actions
+
+**Which triage actions work offline or during a rate limit.** Bookmark, Remove bookmark, and Mark as unread never reach GitHub, so they always work. Mark as done, Mark as read, Subscribe, and Unsubscribe are unavailable (`aria-disabled`, with "Unavailable offline" or "Unavailable until 3:42 PM" in the tooltip), and so are Refresh, Delete branch, and Replace token. Done and Read cover the whole GitHub thread. While the app can't see new activity, a Done sent later could hide a comment the user never saw. Changes queued before the pause still send afterward. The same gate applies to keyboard shortcuts, which announce the reason. One rate limit time, the one the app banner shows, feeds the banner, the gate, every tooltip, and Refresh.
 
 Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once and reach GitHub through a saved queue, one request at a time (`docs/adr/2026-11-28-action-queue.md`). The queue is a third kind of work: neither a read nor an action whose result the user waits for.
 
@@ -70,9 +72,8 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 
 Places where the app departs from the rules above, or where no rule decides yet:
 
-- Offline, the app blocks every triage action, including the ones that need no network (bookmark, Mark as unread). A thread opened offline is not marked read after the app reconnects.
-- Before a press, offline and a rate limit are handled differently by different buttons. Delete merged branches stays available offline, opens its confirmation, and only then stops. Delete branch stays available during a rate limit and spends one of its three presses.
-- Several controls give the offline or rate-limit reason only in a tooltip.
+- A thread opened offline or during a rate limit is not marked read once GitHub is reachable again.
+- Delete merged branches stays available offline and during a rate limit, opens its confirmation, and only then stops.
 - Delete merged branches writes its failure reasons apart from the copy catalog, and a server error gets no wait or press limit, unlike single Delete branch.
 - Sign-in names a rate limit without the reset time, and can show GitHub's raw message or a bare HTTP status.
 - The sign-out dialog's Try again is green.

@@ -1,6 +1,8 @@
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect } from 'react';
+import { describeBlockedShortcut } from '../components/feedback/github-errors';
 import { announce } from '../components/live-region/announce';
+import { unavailableReasonNow } from '../inbox/github-availability';
 import { loadHeldItems } from '../inbox/load-held-items';
 import { currentItems, runTriageAction } from '../inbox/run-triage-action';
 import type { ListItem } from '../inbox/select-items';
@@ -51,7 +53,6 @@ function clickOrFocus(selector: string, action: 'click' | 'focus'): boolean {
 }
 
 const TRIAGE_KEYS: ReadonlySet<string> = new Set(['e', 'r', 'b', 'm']);
-const OFFLINE_ACTION_MESSAGE = 'This action is unavailable offline.';
 
 function isShortcutEvent(event: KeyboardEvent): boolean {
   if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || useViewStore.getState().screen !== 'inbox') {
@@ -168,11 +169,12 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
         if (keys.length === 0) {
           return;
         }
-        // The triage buttons show their offline tooltip, so a key press says the same thing aloud instead of doing nothing.
-        if (useSyncStore.getState().syncStatus?.state === 'offline') {
-          announce(OFFLINE_ACTION_MESSAGE);
+        // The triage buttons show their reason in a tooltip, so a key press says aloud which action was held back and why, instead of doing nothing.
+        const kind = triageKind(key, event.shiftKey);
+        if (unavailableReasonNow(kind) !== null) {
+          announce(describeBlockedShortcut(kind, useSyncStore.getState().syncStatus?.state === 'offline'));
         } else {
-          runTriageAction(triageKind(key, event.shiftKey), keys);
+          runTriageAction(kind, keys);
         }
         event.preventDefault();
         return;

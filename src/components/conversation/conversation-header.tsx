@@ -3,6 +3,7 @@ import { ActionBar, Heading, Stack, StateLabel } from '@primer/react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
+import { reasonFor } from '../../inbox/github-availability';
 import { itemKey } from '../../inbox/select-items';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { actionsFor } from '../thread-list/row-actions';
@@ -16,7 +17,7 @@ type ConversationHeaderProps = {
   /** Set when an attention item opened the thread. The actions then act on that item. */
   attention?: ThreadAttention | null;
   conversation: Conversation | null;
-  /** Why every action is unavailable, or `null` while they work. */
+  /** Why GitHub is unavailable (offline or a rate limit), or `null`. Only the actions that need GitHub become unavailable. */
   unavailableReason: string | null;
 };
 
@@ -42,7 +43,6 @@ function stateStatus(conversation: Conversation): StateStatus | null {
 }
 
 export function ConversationHeader({ thread, attention = null, conversation, unavailableReason }: ConversationHeaderProps) {
-  const unavailable = unavailableReason !== null;
   const number = thread.number ?? conversation?.number ?? null;
   const status = conversation ? stateStatus(conversation) : null;
 
@@ -66,20 +66,23 @@ export function ConversationHeader({ thread, attention = null, conversation, una
         </div>
         <Stack direction="horizontal" wrap="wrap" align="center" justify="end" gap="condensed" className={styles.actions}>
           <ActionBar aria-label="Thread actions" size="small" flush>
-            {actionsFor(thread, attention).map(({ kind, label, icon }) => (
-              <ActionBar.IconButton
-                key={kind}
-                icon={icon}
-                aria-label={label}
-                description={unavailableReason ?? undefined}
-                aria-disabled={unavailable}
-                onClick={() => {
-                  if (!unavailable) {
-                    runTriageAction(kind, [itemKey(thread.id, attention?.category)]);
-                  }
-                }}
-              />
-            ))}
+            {actionsFor(thread, attention).map(({ kind, label, icon }) => {
+              const reason = reasonFor(kind, unavailableReason);
+              return (
+                <ActionBar.IconButton
+                  key={kind}
+                  icon={icon}
+                  aria-label={label}
+                  description={reason ?? undefined}
+                  aria-disabled={reason !== null}
+                  onClick={() => {
+                    if (reason === null) {
+                      runTriageAction(kind, [itemKey(thread.id, attention?.category)]);
+                    }
+                  }}
+                />
+              );
+            })}
             <ActionBar.IconButton icon={LinkExternalIcon} aria-label="Open on GitHub" onClick={() => openItemOnGithub(itemKey(thread.id, attention?.category))} />
           </ActionBar>
         </Stack>

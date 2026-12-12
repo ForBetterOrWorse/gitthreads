@@ -373,7 +373,7 @@ The list must not move while the user reads it. So `inbox-store` keeps two snaps
 
 ### Optimistic actions
 
-`applyAction(kind, keys)` writes a `pending` patch first, so the screen changes at once, then calls the command. A success applies the returned `ActionOutcome` to both snapshots, but copies only the fields that action owns (`takeOwnFields`), so held changes stay held. A rejection clears the patch and shows the failure banner. `runTriageAction` (`src/inbox/run-triage-action.ts`) is the one entry point for row buttons, the bulk bar, and keys: it blocks Mark as done and Mark as read on a thread with new updates, does nothing offline, and keeps the selection and open item consistent.
+`applyAction(kind, keys)` writes a `pending` patch first, so the screen changes at once, then calls the command. A success applies the returned `ActionOutcome` to both snapshots, but copies only the fields that action owns (`takeOwnFields`), so held changes stay held. A rejection clears the patch and shows the failure banner. `runTriageAction` (`src/inbox/run-triage-action.ts`) is the one entry point for row buttons, the bulk bar, and keys: it blocks Mark as done and Mark as read on a thread with new updates, does nothing for Done, Read, Subscribe, and Unsubscribe while offline or rate limited (`src/inbox/github-availability.ts`), and keeps the selection and open item consistent.
 
 ### Derivations (`src/inbox/`)
 

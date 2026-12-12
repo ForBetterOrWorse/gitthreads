@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { DeleteBranchError } from '../../ipc/bindings/DeleteBranchError';
 import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
+import { readBudget } from '../../hooks/retry-budget';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
@@ -254,5 +255,30 @@ describe('DeleteBranchBanner', () => {
     expect(button).not.toBeDisabled();
     expect(button).toHaveAccessibleDescription('Unavailable offline');
     expect(command).not.toHaveBeenCalled();
+  });
+
+  it.each(['Unavailable offline', 'Unavailable until 3:42 PM'])('should leave both Delete branch buttons unavailable with the reason %s and spend no try', async (reason) => {
+    const user = userEvent.setup();
+    const command = vi.fn().mockRejectedValue(failureOf({ kind: 'request', error: { kind: 'other', message: 'GitHub is having trouble.' } }));
+    installTauriMocks({ delete_branch: command });
+    const view = renderBanner();
+    await user.click(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]);
+    const region = await screen.findByRole('region', { name: "Couldn't delete the branch." });
+    expect(command).toHaveBeenCalledTimes(1);
+    const triesBefore = readBudget('deleteBranch', 't1', Date.now())?.failures;
+
+    view.rerender(
+      <>
+        <DeleteBranchBanner threadId="t1" conversation={merged} unavailableReason={reason} />
+        <LiveRegion />
+      </>
+    );
+    const retry = within(region).getByRole('button', { name: 'Delete branch' });
+    await user.click(retry);
+
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    expect(retry).toHaveAccessibleDescription(reason);
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(readBudget('deleteBranch', 't1', Date.now())?.failures).toBe(triesBefore);
   });
 });

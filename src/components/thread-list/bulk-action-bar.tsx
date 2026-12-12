@@ -1,6 +1,7 @@
 import { BellIcon, BellSlashIcon, BookmarkIcon, CheckIcon, DotFillIcon, KebabHorizontalIcon, LinkExternalIcon, ReadIcon, type Icon } from '@primer/octicons-react';
 import { ActionBar, ActionList, ActionMenu, IconButton, Stack } from '@primer/react';
 import { KeybindingHint } from '@primer/react/experimental';
+import { reasonFor } from '../../inbox/github-availability';
 import type { TriageKind } from '../../store/inbox-store';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { SHORTCUT_KEYS } from './row-actions';
@@ -27,7 +28,7 @@ type BulkActionBarProps = {
   onAction: (kind: BulkActionKind) => void;
   /** Opens every selected thread on GitHub. It works offline, so it ignores `unavailableReason`. */
   onOpen: () => void;
-  /** Why every action is unavailable, or `null` while they work. */
+  /** Why GitHub is unavailable (offline or a rate limit), or `null`. Only the actions that need GitHub become unavailable. */
   unavailableReason?: string | null;
 };
 
@@ -37,21 +38,24 @@ export function BulkActionBar({ onAction, onOpen, unavailableReason = null }: Bu
   return (
     <Stack direction="horizontal" align="center" gap="condensed">
       <ActionBar aria-label="Bulk actions" size="small" flush className={styles.bar}>
-        {BAR_ACTIONS.map(({ kind, label, icon }) => (
-          <ActionBar.IconButton
-            key={kind}
-            icon={icon}
-            aria-label={label}
-            description={unavailableReason ?? undefined}
-            keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS[kind] : undefined}
-            aria-disabled={unavailableReason !== null}
-            onClick={() => {
-              if (unavailableReason === null) {
-                onAction(kind);
-              }
-            }}
-          />
-        ))}
+        {BAR_ACTIONS.map(({ kind, label, icon }) => {
+          const reason = reasonFor(kind, unavailableReason);
+          return (
+            <ActionBar.IconButton
+              key={kind}
+              icon={icon}
+              aria-label={label}
+              description={reason ?? undefined}
+              keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS[kind] : undefined}
+              aria-disabled={reason !== null}
+              onClick={() => {
+                if (reason === null) {
+                  onAction(kind);
+                }
+              }}
+            />
+          );
+        })}
       </ActionBar>
       <ActionMenu>
         <ActionMenu.Anchor>
@@ -60,7 +64,7 @@ export function BulkActionBar({ onAction, onOpen, unavailableReason = null }: Bu
         <ActionMenu.Overlay align="end" width="small">
           <ActionList>
             {MENU_ACTIONS.map(({ kind, label, icon: Icon }) => (
-              <ActionList.Item key={kind} inactiveText={unavailableReason ?? undefined} onSelect={() => onAction(kind)}>
+              <ActionList.Item key={kind} className={styles.menuItem} inactiveText={reasonFor(kind, unavailableReason) ?? undefined} onSelect={() => onAction(kind)}>
                 <ActionList.LeadingVisual>
                   <Icon />
                 </ActionList.LeadingVisual>

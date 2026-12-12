@@ -7,7 +7,6 @@ import { runTriageAction } from '../../inbox/run-triage-action';
 import { itemKey, listNoun, resolveItem } from '../../inbox/select-items';
 import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
-import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import { type ActionId, type ErrorEntry, describeGithubError } from '../feedback/github-errors';
 import type { Message, MessageAction } from '../feedback/message';
@@ -26,7 +25,7 @@ import { openItemOnGithub } from './open-on-github';
 import { PrChecks } from './pr-checks';
 import { useAttentionExpansion } from './use-attention-expansion';
 import { useConversation } from './use-conversation';
-import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
+import { useGithubUnavailableReason, useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 
 type ConversationPaneProps = {
   /** Opens the personal access token panel. Without it, the "Use a token" action does not render. Receives the button so focus can return to it. */
@@ -38,7 +37,6 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const noun = useViewStore((state) => listNoun(state.nav, state.scope, state.query));
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
-  const offline = useSyncStore((state) => state.syncStatus?.state === 'offline');
   const authMethod = useSessionStore((state) => state.session?.authMethod ?? null);
   const item = useMemo(() => (openId === null ? null : resolveItem(applyPending(threads, pending), openId)), [threads, pending, openId]);
   const thread = item?.thread ?? null;
@@ -66,6 +64,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
 
   // The app banner says when GitHub's rate limit holds every request, so the pane leaves that reason to it. Offline replaces that banner, so then the pane says it.
   const rateLimitResumeAt = useShownRateLimit();
+  const unavailableReason = useGithubUnavailableReason();
   const statedByApp = useMemo<ConversationError[]>(() => (rateLimitResumeAt === null ? [] : [{ kind: 'rateLimited', resumeAt: rateLimitResumeAt }]), [rateLimitResumeAt]);
   // With nothing to show, the error replaces the conversation. With a conversation, it is a warning banner above it.
   // The reader's Try again moves focus to the body so it is not lost with the button, and a failed retry moves it to the new message.
@@ -218,8 +217,6 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       </div>
     );
   }
-
-  const unavailableReason = offline ? 'Unavailable offline' : null;
 
   return (
     <div className={styles.pane}>

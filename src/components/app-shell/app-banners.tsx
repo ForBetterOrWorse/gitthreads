@@ -53,7 +53,7 @@ type Connection = { title: string; text: string; exit?: string };
  */
 function connectionNotice(offline: boolean, rateLimitResumeAt: string | null): Connection | null {
   if (offline) {
-    return { title: 'Offline', text: "You're offline. Showing the last loaded inbox. Actions are unavailable.", exit: 'Back online.' };
+    return { title: 'Offline', text: "You're offline. Check your internet connection. GitThreads will update your inbox when you're back online.", exit: 'Back online.' };
   }
   if (rateLimitResumeAt !== null) {
     return { title: 'Rate limited', text: `GitHub's rate limit was reached. You don't need to do anything. GitThreads will try again at ${formatTime(rateLimitResumeAt)}.` };

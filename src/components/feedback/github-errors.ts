@@ -358,3 +358,31 @@ export function describeQueueFailing({ kinds, autoDone, retryAt }: QueueFailing)
   }
   return `Couldn't update threads. ${retry}`;
 }
+
+/** The shortcut keys' actions that need GitHub, after "Can't". */
+const SHORTCUT_VERBS: Partial<Record<TriageKind, string>> = {
+  done: 'mark as done',
+  read: 'mark as read',
+  subscribe: 'subscribe',
+  unsubscribe: 'unsubscribe',
+};
+
+/**
+ * What a screen reader hears when a shortcut key asks for an action that needs GitHub while it can't be reached. A keyboard user sees
+ * no tooltip, so it names the action. The rate limit's time stays in the app banner.
+ */
+export function describeBlockedShortcut(kind: TriageKind, offline: boolean): string {
+  const verb = SHORTCUT_VERBS[kind];
+  if (verb === undefined) {
+    throw new Error(`The ${kind} shortcut never needs GitHub`);
+  }
+  return offline ? `Can't ${verb} while you're offline.` : `Can't ${verb} while GitHub's rate limit is reached.`;
+}
+
+/** The reason a button that needs GitHub is unavailable: offline, or until the shown rate limit ends. `null` when GitHub is reachable. */
+export function describeUnavailable(offline: boolean, rateLimitResumeAt: string | null): string | null {
+  if (offline) {
+    return 'Unavailable offline';
+  }
+  return rateLimitResumeAt === null ? null : `Unavailable until ${formatTime(rateLimitResumeAt)}`;
+}

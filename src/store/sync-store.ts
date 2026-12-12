@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import type { Inbox } from '../ipc/bindings/Inbox';
 import type { SyncStatus } from '../ipc/bindings/SyncStatus';
 import { onRateLimitHold, onSyncStatus } from '../ipc/events';
-import type { SyncFailureKind } from '../components/feedback/github-errors';
+import { describeUnavailable, type SyncFailureKind } from '../components/feedback/github-errors';
 
 type SyncFailure = Extract<SyncStatus, { state: SyncFailureKind }>;
 
@@ -13,7 +13,7 @@ type SyncStoreState = {
   lastFailure: SyncFailure | null;
   /** Takes a status from the app. */
   setSyncStatus: (status: SyncStatus) => void;
-  /** When GitHub's rate limit lets requests through again, as an ISO time. Until then the app sends no GitHub request of that kind. It stays set after the time passes; `useRateLimitHold` reads it with the clock. */
+  /** When GitHub's rate limit lets requests through again, as an ISO time. Until then the app sends no GitHub request of that kind. It stays set after the time passes; `selectShownRateLimit` reads it with the clock. */
   rateLimitResumeAt: string | null;
   /** Reads waiting to retry after a rate limit, by fetch name and key, with the time each retries at. A read stays here while its retry runs, so the app banner stays up until it is answered. */
   rateLimitWaiters: ReadonlyMap<string, string>;
@@ -54,6 +54,27 @@ export function selectSyncFailureBanner(store: Pick<SyncStoreState, 'syncStatus'
 export function selectFailingRetryAt(store: Pick<SyncStoreState, 'syncStatus' | 'lastFailure'>): string | null {
   const shown = store.syncStatus !== null && isFailure(store.syncStatus) ? store.syncStatus : store.lastFailure;
   return selectSyncFailureBanner(store) === 'failing' && shown?.state === 'failing' ? shown.retryAt : null;
+}
+
+/**
+ * The rate limit the app banner shows, as the latest time anything waits for: the gate's hold while it is in the future (at `now`),
+ * a read waiting to retry (until GitHub answers it), or the inbox sync paused by the limit. `null` while nothing waits on a rate
+ * limit, or while the offline banner takes its place. Every surface that names a rate limit time reads it from here.
+ */
+export function selectShownRateLimit(store: Pick<SyncStoreState, 'syncStatus' | 'rateLimitResumeAt' | 'rateLimitWaiters'>, now: number): string | null {
+  const { syncStatus, rateLimitResumeAt, rateLimitWaiters } = store;
+  if (syncStatus?.state === 'offline') {
+    return null;
+  }
+  const hold = rateLimitResumeAt !== null && Date.parse(rateLimitResumeAt) > now ? rateLimitResumeAt : null;
+  const pausedUntil = syncStatus?.state === 'rateLimited' ? syncStatus.resumeAt : null;
+  const times = [hold, ...rateLimitWaiters.values(), pausedUntil].filter((time) => time !== null);
+  return times.length === 0 ? null : times.reduce((latest, time) => (Date.parse(time) > Date.parse(latest) ? time : latest));
+}
+
+/** Why a request that needs GitHub can't go out now (offline, or the shown rate limit), or `null` while it can. */
+export function selectGithubUnavailableReason(store: Pick<SyncStoreState, 'syncStatus' | 'rateLimitResumeAt' | 'rateLimitWaiters'>, now: number): string | null {
+  return describeUnavailable(store.syncStatus?.state === 'offline', selectShownRateLimit(store, now));
 }
 
 export const useSyncStore = create<SyncStoreState>()((set) => ({

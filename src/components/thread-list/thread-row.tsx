@@ -123,7 +123,7 @@ type ThreadRowProps = {
   /** Row-level key handling (`j`/`k`, arrows, `Enter`) lives in `ThreadList`. */
   onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
   onFocusRow: (key: string) => void;
-  /** Why triage actions are unavailable, or `null` while they work. */
+  /** Why GitHub is unavailable (offline or a rate limit), or `null`. The actions that need GitHub follow it. */
   unavailableReason: string | null;
   onAction: (kind: TriageKind, key: string) => void;
   /** Rows slide to a new offset instead of jumping while the list changes. */

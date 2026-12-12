@@ -17,7 +17,7 @@ import { PanelPrompt } from './panel-prompt';
 type DeleteBranchBannerProps = {
   threadId: string;
   conversation: Conversation | null;
-  /** Why deleting is unavailable (offline), or `null` while it works. */
+  /** Why GitHub is unavailable (offline or a rate limit), or `null` while deleting works. */
   unavailableReason: string | null;
 };
 
@@ -114,6 +114,12 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
     </Button>
   );
 
+  const retryButton = (
+    <Button aria-disabled={unavailable || retryBlocked} aria-describedby={retryBlocked ? reasonId : undefined} onClick={remove}>
+      Delete branch
+    </Button>
+  );
+
   if (step === 'deleted') {
     return (
       <PanelPrompt
@@ -144,11 +150,7 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
           <>
             <ExternalButton onClick={() => viewPullRequest(error.pullRequestUrl)}>View pull request on GitHub</ExternalButton>
             {/* Until a retry can work, the button stays in place but disabled, and the description beside it says when it will work. */}
-            {canDeleteAgain && (
-              <Button aria-disabled={retryBlocked} aria-describedby={retryBlocked ? reasonId : undefined} onClick={remove}>
-                Delete branch
-              </Button>
-            )}
+            {canDeleteAgain && (unavailable ? <Tooltip text={unavailableReason}>{retryButton}</Tooltip> : retryButton)}
           </>
         }
         focus={{ ref: resultRef, label: entry.title }}

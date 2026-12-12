@@ -75,18 +75,34 @@ describe('RowActions', () => {
     expect(onAction).toHaveBeenCalledExactlyOnceWith(kind, 't1');
   });
 
-  it('should make every action unavailable with the reason and ignore activation', async () => {
+  it.each(['Mark as done', 'Mark as read', 'Unsubscribe'])('should make %s unavailable with the reason and ignore activation', async (label) => {
     const user = userEvent.setup();
     const onAction = vi.fn();
     renderActions(makeThread(), { unavailableReason: 'Unavailable offline', onAction });
+    const button = screen.getByRole('button', { name: label });
 
-    for (const button of screen.getAllByRole('button')) {
-      await user.click(button);
-      expect(button).toHaveAttribute('aria-disabled', 'true');
-      expect(button).not.toBeDisabled();
-      expect(button).toHaveAccessibleDescription('Unavailable offline');
-    }
+    await user.click(button);
+
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveAccessibleDescription('Unavailable offline');
     expect(onAction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { thread: makeThread(), label: 'Bookmark', kind: 'bookmark' },
+    { thread: makeThread({ bookmarked: true }), label: 'Remove bookmark', kind: 'unbookmark' },
+    { thread: makeThread({ unread: false }), label: 'Mark as unread', kind: 'unread' },
+  ])('should keep $label available while GitHub is unavailable', async ({ thread, label, kind }) => {
+    const user = userEvent.setup();
+    const onAction = vi.fn();
+    renderActions(thread, { unavailableReason: 'Unavailable offline', onAction });
+    const button = screen.getByRole('button', { name: label });
+
+    await user.click(button);
+
+    expect(button).not.toHaveAttribute('aria-disabled', 'true');
+    expect(onAction).toHaveBeenCalledExactlyOnceWith(kind, 't1');
   });
 
   it.each([
