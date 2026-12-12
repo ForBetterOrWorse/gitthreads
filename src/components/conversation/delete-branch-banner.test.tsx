@@ -76,8 +76,21 @@ describe('DeleteBranchBanner', () => {
     expect(region).toHaveFocus();
     expect(region).toHaveAccessibleDescription(reason);
     expect(screen.queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
-    await user.click(screen.getAllByRole('button', { name: 'View pull request on GitHub' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Open on GitHub' })[0]);
     expect(openLink).toHaveBeenCalledExactlyOnceWith({ url: failure.pullRequestUrl });
+  });
+
+  it('should name the organization that blocks the app, with Open on GitHub and no retry', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({ delete_branch: () => Promise.reject(failureOf({ kind: 'refused', reason: { kind: 'orgBlocked', org: 'acme-org' } })) });
+    renderBanner();
+
+    await user.click(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]);
+
+    const region = await screen.findByRole('region', { name: "Couldn't delete the branch." });
+    expect(region).toHaveAccessibleDescription("acme-org hasn't approved GitThreads. You can delete the branch on GitHub.");
+    expect(within(region).getByRole('button', { name: 'Open on GitHub' })).toBeInTheDocument();
+    expect(within(region).queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
   });
 
   it('should offer Delete branch again after an unknown failure, and delete on the second try', async () => {
@@ -207,7 +220,7 @@ describe('DeleteBranchBanner', () => {
       expect(button).not.toHaveAttribute('aria-disabled', 'true');
     });
 
-    it('should leave only View pull request on GitHub after the third failure', async () => {
+    it('should leave only Open on GitHub after the third failure', async () => {
       const command = vi.fn(() => Promise.reject(failureOf({ kind: 'request', error: { kind: 'serverError' } })));
       installTauriMocks({ delete_branch: command });
       renderBanner();
@@ -224,7 +237,7 @@ describe('DeleteBranchBanner', () => {
 
       expect(command).toHaveBeenCalledTimes(3);
       expect(within(failureRegion()).queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
-      expect(within(failureRegion()).getByRole('button', { name: 'View pull request on GitHub' })).toBeInTheDocument();
+      expect(within(failureRegion()).getByRole('button', { name: 'Open on GitHub' })).toBeInTheDocument();
     });
   });
 

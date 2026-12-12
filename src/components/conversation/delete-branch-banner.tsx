@@ -147,7 +147,7 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
         descriptionId={reasonId}
         actions={
           <>
-            <ExternalButton onClick={() => viewPullRequest(error.pullRequestUrl)}>View pull request on GitHub</ExternalButton>
+            <ExternalButton onClick={() => viewPullRequest(error.pullRequestUrl)}>Open on GitHub</ExternalButton>
             {/* Until a retry can work, the button stays in place but disabled, and the description beside it says when it will work. */}
             {canDeleteAgain && (unavailable ? <Tooltip text={unavailableReason}>{retryButton}</Tooltip> : retryButton)}
           </>
