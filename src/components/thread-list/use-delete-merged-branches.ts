@@ -1,6 +1,6 @@
 import { homeOf } from '../../inbox/home-of';
 import type { Thread } from '../../ipc/bindings/Thread';
-import { selectRunReopenable, useDeleteMergedBranchesStore } from '../../store/delete-merged-branches-store';
+import { selectProgressPercent, selectRunReopenable, useDeleteMergedBranchesStore } from '../../store/delete-merged-branches-store';
 
 /** The Your PRs threads in the list whose branch can be deleted. The list is already narrowed by the search and filters, so the action covers only what the user sees. */
 export function deletableYourPrs(threads: Thread[]): Thread[] {
@@ -12,12 +12,16 @@ export type DeleteMergedBranches = {
   count: number;
   /** The button shows: something is deletable, or a run goes or stopped with pull requests not tried. */
   visible: boolean;
+  /** How much of the run is done, from 0 to 100, while it goes. `null` otherwise. */
+  progress: number | null;
   open: () => void;
 };
 
 /** The toolbar button's view of the Delete merged branches run, which lives in its own store so it outlasts the view. `deletable` is empty outside Your PRs. */
 export function useDeleteMergedBranches(deletable: Thread[], inYourPrs: boolean): DeleteMergedBranches {
   const reopenable = useDeleteMergedBranchesStore(selectRunReopenable);
+  const running = useDeleteMergedBranchesStore((state) => state.running);
+  const percent = useDeleteMergedBranchesStore(selectProgressPercent);
   const openDialog = useDeleteMergedBranchesStore((state) => state.openDialog);
-  return { count: deletable.length, visible: inYourPrs && (deletable.length > 0 || reopenable), open: () => openDialog(deletable) };
+  return { count: deletable.length, visible: inYourPrs && (deletable.length > 0 || reopenable), progress: running ? percent : null, open: () => openDialog(deletable) };
 }

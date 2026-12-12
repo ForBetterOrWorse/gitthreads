@@ -13,6 +13,7 @@ import { announce } from '../live-region/announce';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import styles from './app-banners.module.css';
 import { BannerSlot } from './banner-slot';
+import { DeleteMergedBranchesEndBanner } from './delete-merged-branches-end-banner';
 import { formatDate, formatTime } from './format-time';
 import { useDelayedShow } from './use-delayed-show';
 
@@ -25,7 +26,7 @@ type AppBannersProps = {
   session: Session;
   /** Without it, the Replace token button does not render. Receives the button so focus can return to it. */
   onReplaceToken?: (trigger: HTMLElement) => void;
-  /** Called after the no-expiration banner is dismissed. */
+  /** Called after a dismissible banner that has no control left to hold focus is dismissed: the no-expiration banner or the Delete merged branches banner. */
   onNoExpiryDismissed: () => void;
 };
 
@@ -179,6 +180,7 @@ export function AppBanners({ session, onReplaceToken, onNoExpiryDismissed }: App
           </Banner>
         ) : null}
       </BannerSlot>
+      <DeleteMergedBranchesEndBanner onDismissed={onNoExpiryDismissed} />
       <BannerSlot>
         {signOutText ? (
           <Banner title="Couldn't sign out" hideTitle variant="critical" flush primaryAction={<Banner.PrimaryAction onClick={() => void signOut()}>Try again</Banner.PrimaryAction>}>

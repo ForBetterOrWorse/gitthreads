@@ -1,6 +1,7 @@
 import { Button, Dialog, Stack, Text, type DialogButtonProps } from '@primer/react';
 import { useId } from 'react';
-import { runCounts, useDeleteMergedBranchesStore } from '../../store/delete-merged-branches-store';
+import { DELETE_MERGED_BRANCHES_BUTTON_ID, runCounts, useDeleteMergedBranchesStore } from '../../store/delete-merged-branches-store';
+import { ProgressRing } from '../progress-ring/progress-ring';
 import { MessageBanner } from '../feedback/message-banner';
 import {
   BRANCHES_TO_DELETE_LABEL,
@@ -17,6 +18,7 @@ import {
   DELETED_LABEL,
   NOT_DELETED_LABEL,
   NOT_TRIED_LABEL,
+  progressName,
   REMAINING_LABEL,
 } from './delete-merged-branches-copy';
 import styles from './delete-merged-branches.module.css';
@@ -24,14 +26,21 @@ import { NotDeletedTables } from './not-deleted-tables';
 import type { DeleteMergedBranches } from './use-delete-merged-branches';
 import { useDeleteMergedBranchesDialogView } from './use-delete-merged-branches-dialog';
 
-/** Opens the dialog: the run while it goes or when it stopped with branches not tried, else the confirmation. */
+/** Opens the dialog: the run while it goes or when it stopped with branches not tried, else the confirmation. While a run goes, a ring that fills replaces the count. */
 export function DeleteMergedBranchesButton({ action }: { action: DeleteMergedBranches }) {
-  const { count, visible, open } = action;
+  const { count, visible, progress, open } = action;
   if (!visible) {
     return null;
   }
+  if (progress !== null) {
+    return (
+      <Button id={DELETE_MERGED_BRANCHES_BUTTON_ID} size="small" aria-label={progressName(progress)} trailingVisual={<ProgressRing percent={progress} />} onClick={open}>
+        {DELETE_MERGED_BRANCHES_LABEL}
+      </Button>
+    );
+  }
   return (
-    <Button size="small" count={count} onClick={open}>
+    <Button id={DELETE_MERGED_BRANCHES_BUTTON_ID} size="small" count={count} onClick={open}>
       {DELETE_MERGED_BRANCHES_LABEL}
     </Button>
   );

@@ -1,5 +1,10 @@
 export const DELETE_MERGED_BRANCHES_LABEL = 'Delete merged branches';
 
+/** The toolbar button's name while a run goes, such as "Delete merged branches, 25% done." The ring beside the label is not read. */
+export function progressName(percent: number): string {
+  return `${DELETE_MERGED_BRANCHES_LABEL}, ${percent}% done.`;
+}
+
 export const CONFIRM_TITLE = 'Delete merged branches?';
 export const CONFIRM_SCOPE_BEFORE = 'GitThreads deletes the branches of the merged pull requests in this list. Protected branches are ';
 export const CONFIRM_SCOPE_EMPHASIS = 'excluded';

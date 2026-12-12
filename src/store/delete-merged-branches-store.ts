@@ -45,6 +45,16 @@ export type RunCounts = {
 /** How the last run ended, for what the app shows after it. `null` while it goes or before any run. */
 export type RunEnd = 'allDeleted' | 'someNotDeleted' | 'stopped';
 
+/** An end the app banner reports because the dialog was closed when the run ended. */
+export type EndNotice = {
+  end: RunEnd;
+  /** Focus was on the toolbar button when the run ended, so the banner takes it if the button is gone. */
+  buttonFocused: boolean;
+};
+
+/** The id of the toolbar button, so the store can tell whether focus was on it when a run ended. */
+export const DELETE_MERGED_BRANCHES_BUTTON_ID = 'delete-merged-branches-button';
+
 type ConfirmScope = { threadIds: string[]; titles: Record<string, string> };
 
 type DeleteMergedBranchesState = {
@@ -55,11 +65,17 @@ type DeleteMergedBranchesState = {
   running: boolean;
   /** The current or last run. */
   run: Run | null;
+  /** The end of a run that finished while the dialog was closed, until the user dismisses it or opens the dialog. */
+  endNotice: EndNotice | null;
   /** How many server-error stops came in a row. A run that gets through resets it. */
   serverErrorStops: number;
   /** Opens the dialog: the current run while it goes or when it stopped with pull requests not tried, else a new confirmation for `deletable`. */
   openDialog: (deletable: Thread[]) => void;
   closeDialog: () => void;
+  /** Opens the dialog on the last run's results, whatever the run's end. */
+  showResults: () => void;
+  /** Hides the end banner. The run's results go with it unless the dialog can still continue the run. */
+  dismissEndNotice: () => void;
   /** Starts a run over the confirmation's pull requests and closes the dialog. The run goes on in the background. */
   confirm: () => void;
   /** Deletes the pull requests a stopped run did not try. The dialog stays open. */
@@ -152,6 +168,13 @@ function outcomesOfSummary(summary: DeleteBranchesSummary): Record<string, RunOu
   return outcomes;
 }
 
+/** An end the app banner reports. A sign-in the app can't read has its own banner, and an ended session shows the sign-in screen. */
+function noticeEndOf(run: Run): RunEnd | null {
+  const end = selectRunEnd({ run, running: false });
+  return end === 'stopped' && (run.stopped?.kind === 'signInUnreadable' || run.stopped?.kind === 'sessionEnded') ? null : end;
+}
+
+/** Announces an end the dialog shows. With the dialog closed, the app banner or the sign-in banner says it. */
 function announceEnd(run: Run): void {
   const counts = runCounts(run);
   const end = selectRunEnd({ run, running: false });
@@ -191,8 +214,17 @@ export const useDeleteMergedBranchesStore = create<DeleteMergedBranchesState>()(
       retryAt: waitsAfterStop ? now + SERVER_ERROR_WAITS_MS[Math.min(serverErrorStops, SERVER_ERROR_WAITS_MS.length - 1)] : null,
       ended: true,
     };
-    set({ run: ended, running: false, serverErrorStops: waitsAfterStop ? serverErrorStops + 1 : stopped === null ? 0 : serverErrorStops });
-    announceEnd(ended);
+    const dialogOpen = get().dialogOpen;
+    const end = dialogOpen ? null : noticeEndOf(ended);
+    set({
+      run: ended,
+      running: false,
+      serverErrorStops: waitsAfterStop ? serverErrorStops + 1 : stopped === null ? 0 : serverErrorStops,
+      endNotice: end === null ? null : { end, buttonFocused: document.activeElement?.id === DELETE_MERGED_BRANCHES_BUTTON_ID },
+    });
+    if (dialogOpen) {
+      announceEnd(ended);
+    }
   }
 
   async function execute(batch: string[]) {
@@ -207,7 +239,7 @@ export const useDeleteMergedBranchesStore = create<DeleteMergedBranchesState>()(
   }
 
   function start(run: Run, batch: string[]) {
-    set({ run, running: true, confirming: null });
+    set({ run, running: true, confirming: null, endNotice: null });
     announce(DELETE_MERGED_BRANCHES_STARTED);
     void execute(batch);
   }
@@ -217,18 +249,22 @@ export const useDeleteMergedBranchesStore = create<DeleteMergedBranchesState>()(
     confirming: null,
     running: false,
     run: null,
+    endNotice: null,
     serverErrorStops: 0,
     openDialog: (deletable) => {
       if (selectRunReopenable(get())) {
-        set({ dialogOpen: true, confirming: null });
+        set({ dialogOpen: true, confirming: null, endNotice: null });
         return;
       }
       set({
         dialogOpen: true,
+        endNotice: null,
         confirming: { threadIds: deletable.map((thread) => thread.id), titles: Object.fromEntries(deletable.map((thread) => [thread.id, thread.title])) },
       });
     },
     closeDialog: () => set({ dialogOpen: false, confirming: null }),
+    showResults: () => set({ dialogOpen: true, confirming: null, endNotice: null }),
+    dismissEndNotice: () => set((state) => (selectRunReopenable(state) ? { endNotice: null } : { endNotice: null, run: null })),
     confirm: () => {
       const { confirming, running } = get();
       if (confirming === null || running) {

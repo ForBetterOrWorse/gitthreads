@@ -9,6 +9,8 @@ import { useInboxStore } from '../../store/inbox-store';
 import { useSyncStore } from '../../store/sync-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
 import { emitMockEvent, installTauriMocks } from '../../test/tauri-mocks';
+import { DeleteMergedBranchesEndBanner } from '../app-shell/delete-merged-branches-end-banner';
+import { setAnnouncer } from '../live-region/announce';
 import { DeleteMergedBranchesDialog } from './delete-merged-branches';
 import { ThreadList } from './thread-list';
 
@@ -71,7 +73,7 @@ function renderList() {
   );
 }
 
-const resetStore = { dialogOpen: false, confirming: null, running: false, run: null, serverErrorStops: 0 };
+const resetStore = { dialogOpen: false, confirming: null, running: false, run: null, endNotice: null, serverErrorStops: 0 };
 
 /** A run that ended, with its dialog open, for the states the button can't reach yet. */
 function showRun(overrides: Partial<Run> & Pick<Run, 'threadIds'>, running = false) {
@@ -177,6 +179,67 @@ describe('Delete merged branches', () => {
     expect(zeta).toHaveTextContent('fix/2');
     expect(zeta).toHaveTextContent(PROTECTED);
     expect(within(zeta).getByRole('button', { name: 'Open on GitHub: PR 2' })).toBeVisible();
+  });
+
+  describe('the button during and after a run', () => {
+    async function startRun(threads: Thread[]) {
+      let finish: (summary: DeleteBranchesSummary) => void = () => undefined;
+      installTauriMocks({ delete_merged_branches: () => new Promise<DeleteBranchesSummary>((resolve) => (finish = resolve)) });
+      setThreads(threads);
+      render(
+        <>
+          <ThreadList />
+          <DeleteMergedBranchesDialog />
+          <DeleteMergedBranchesEndBanner onDismissed={() => undefined} />
+        </>
+      );
+      await userEvent.click(screen.getByRole('button', { name: BUTTON_NAME }));
+      await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete merged branches' }));
+      await waitFor(() => expect(useDeleteMergedBranchesStore.getState().running).toBe(true));
+      return finish;
+    }
+
+    it('should name the progress and open the run in progress', async () => {
+      await startRun([pr('a'), pr('b'), pr('c'), pr('d')]);
+      expect(screen.getByRole('button', { name: 'Delete merged branches, 0% done.' })).toBeVisible();
+      await waitFor(async () => {
+        await emitMockEvent('delete-branches-progress', { kind: 'deleted', threadId: 'a' });
+        expect(screen.getByRole('button', { name: 'Delete merged branches, 25% done.' })).toBeVisible();
+      });
+      await userEvent.click(screen.getByRole('button', { name: /% done\.$/ }));
+      expect(dialog()).toHaveTextContent('Remaining: 3');
+    });
+
+    it('should open a stopped run that has pull requests not tried', async () => {
+      const finish = await startRun([pr('a'), pr('b')]);
+      await act(async () => {
+        finish({ ...emptySummary, deleted: ['a'], stopped: { kind: 'serverError' }, notTried: ['b'] });
+      });
+      await waitFor(() => expect(useDeleteMergedBranchesStore.getState().running).toBe(false));
+      const button = screen.getByRole('button', { name: BUTTON_NAME });
+      await userEvent.click(button);
+      expect(dialog()).toHaveTextContent('Not tried: 1');
+    });
+
+    it('should move focus to the end banner, without announcing it, when focus was on the button as the run ended', async () => {
+      const announce = vi.fn();
+      setAnnouncer(announce);
+      try {
+        const finish = await startRun([pr('a')]);
+        screen.getByRole('button', { name: /% done\.$/ }).focus();
+        await act(async () => {
+          finish({ ...emptySummary, deleted: ['a'] });
+        });
+        // The list reloads after the run's answer, so the button is still there when the run ends.
+        await waitFor(() => expect(screen.getByRole('region', { name: 'Deleted 1 merged branch.' })).toHaveFocus());
+        act(() => useInboxStore.setState({ threads: [pr('a', { branchDeletable: false })] }));
+        expect(screen.getByRole('region', { name: 'Deleted 1 merged branch.' })).toHaveFocus();
+        expect(screen.queryByRole('button', { name: BUTTON_NAME })).toBeNull();
+        expect(announce).not.toHaveBeenCalledWith('Deleted 1 merged branch.');
+      } finally {
+        setAnnouncer(null);
+      }
+    });
   });
 
   describe('states', () => {
