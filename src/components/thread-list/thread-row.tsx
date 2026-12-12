@@ -164,7 +164,8 @@ export function ThreadRow({
   const position = { '--row-offset': `${offset}px` } as CSSProperties;
 
   function handleClick(event: MouseEvent<HTMLDivElement>) {
-    if ((event.target as HTMLElement).closest('input, button, a')) {
+    // A click in the row's action menu bubbles here through React's tree, though the menu renders outside the row.
+    if (!event.currentTarget.contains(event.target as Node) || (event.target as HTMLElement).closest('input, button, a')) {
       return;
     }
     onOpen(item.key);

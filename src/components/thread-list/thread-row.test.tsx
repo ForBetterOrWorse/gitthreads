@@ -49,4 +49,15 @@ describe('ThreadRow', () => {
     expect(handlers.onAction).toHaveBeenCalledWith('done', 't1:review-requested');
     expect(handlers.onToggleSelect).toHaveBeenCalledWith('t1:review-requested', false);
   });
+
+  it('should run a More actions item without opening the thread', async () => {
+    const user = userEvent.setup();
+    const handlers = setupRow({ key: 't1', thread: makeThread({ id: 't1', unsubscribed: false }), attention: null });
+
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Unsubscribe' }));
+
+    expect(handlers.onAction).toHaveBeenCalledExactlyOnceWith('unsubscribe', 't1');
+    expect(handlers.onOpen).not.toHaveBeenCalled();
+  });
 });

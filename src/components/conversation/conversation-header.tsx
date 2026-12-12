@@ -1,4 +1,3 @@
-import { LinkExternalIcon } from '@primer/octicons-react';
 import { ActionBar, Heading, Stack, StateLabel } from '@primer/react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { Thread } from '../../ipc/bindings/Thread';
@@ -6,6 +5,7 @@ import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
 import { reasonFor } from '../../inbox/github-availability';
 import { itemKey } from '../../inbox/select-items';
 import { runTriageAction } from '../../inbox/run-triage-action';
+import { OPENS_BROWSER_ICON } from '../external-button';
 import { actionsFor } from '../thread-list/row-actions';
 import { CiRunTitle } from './ci-run-view';
 import styles from './conversation-header.module.css';
@@ -83,7 +83,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
                 />
               );
             })}
-            <ActionBar.IconButton icon={LinkExternalIcon} aria-label="Open on GitHub" onClick={() => openItemOnGithub(itemKey(thread.id, attention?.category))} />
+            <ActionBar.IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" onClick={() => openItemOnGithub(itemKey(thread.id, attention?.category))} />
           </ActionBar>
         </Stack>
       </Stack>
