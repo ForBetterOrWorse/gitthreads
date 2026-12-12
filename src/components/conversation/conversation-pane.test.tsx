@@ -359,6 +359,24 @@ describe('ConversationPane', () => {
     expect(fetchConversation).toHaveBeenCalledOnce();
   });
 
+  it('should show no error with a saved copy when the sign-in is unreadable, and fetch again after the next good sync', async () => {
+    const saved = makeConversation();
+    const fetchConversation = vi.fn<() => Promise<Conversation>>().mockRejectedValueOnce({ kind: 'signInUnreadable' }).mockResolvedValue(makeConversation());
+    installTauriMocks({ get_cached_conversation: () => saved, fetch_conversation: fetchConversation });
+    useSyncStore.setState({ syncStatus: { state: 'signInUnreadable', lastUpdatedAt: '2026-06-01T12:00:00Z' } });
+    open([makeThread()]);
+    render(<ConversationPane />);
+
+    await vi.waitFor(() => expect(fetchConversation).toHaveBeenCalledTimes(1));
+    await act(async () => undefined);
+    expect(screen.queryByRole('region', { name: /Couldn't (load|refresh)/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+
+    act(() => useSyncStore.getState().setSyncStatus(idle));
+
+    await vi.waitFor(() => expect(fetchConversation).toHaveBeenCalledTimes(2));
+  });
+
   it('should offer to open a thread with no conversation on GitHub from the pane and the header', async () => {
     const user = userEvent.setup();
     const openOnGithub = vi.fn();

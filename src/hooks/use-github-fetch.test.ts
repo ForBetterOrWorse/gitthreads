@@ -69,6 +69,37 @@ describe('useGithubFetch', () => {
     expect(getInbox).not.toHaveBeenCalled();
   });
 
+  it('should show no error for an unreadable sign-in, and fetch again when the next sync is good', async () => {
+    useSyncStore.setState({ syncStatus: { state: 'signInUnreadable', lastUpdatedAt: null } });
+    const fetcher = vi.fn<() => Promise<string>>().mockRejectedValueOnce({ kind: 'signInUnreadable' }).mockResolvedValue('loaded');
+    const { result } = renderHook(() => useGithubFetch('t1', fetcher, { fetchName }));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    await act(() => vi.advanceTimersByTimeAsync(20));
+    expect(result.current.error).toBeNull();
+    expect(result.current.retriesUsedUp).toBe(false);
+
+    act(() => useSyncStore.getState().setSyncStatus({ state: 'syncing', lastUpdatedAt: null }));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    act(() => useSyncStore.getState().setSyncStatus(idle));
+
+    await waitFor(() => expect(result.current.data).toBe('loaded'));
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('should not spend the retry budget on an unreadable sign-in', async () => {
+    useSyncStore.setState({ syncStatus: { state: 'signInUnreadable', lastUpdatedAt: null } });
+    const fetcher = vi.fn<() => Promise<string>>().mockRejectedValue({ kind: 'signInUnreadable' });
+    const { result } = renderHook(() => useGithubFetch('t1', fetcher, { fetchName }));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    for (let round = 0; round < 4; round += 1) {
+      act(() => useSyncStore.getState().setSyncStatus(idle));
+      await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(round + 2));
+      act(() => useSyncStore.getState().setSyncStatus({ state: 'signInUnreadable', lastUpdatedAt: null }));
+    }
+
+    expect(result.current.retriesUsedUp).toBe(false);
+  });
+
   it('should fetch once when the app comes back online after an offline failure', async () => {
     useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
     const fetcher = vi.fn<() => Promise<string>>().mockRejectedValueOnce({ kind: 'offline' }).mockResolvedValue('loaded');

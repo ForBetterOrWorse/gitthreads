@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../../ipc/bindings/Session';
@@ -29,7 +29,7 @@ describe('AppBanners', () => {
     vi.setSystemTime(NOW);
     localStorage.clear();
     useSessionStore.setState({ signOutError: null });
-    useSyncStore.setState({ rateLimitResumeAt: null });
+    useSyncStore.setState({ rateLimitResumeAt: null, syncStatus: null, lastFailure: null });
   });
 
   afterEach(() => {
@@ -138,6 +138,84 @@ describe('AppBanners', () => {
       act(() => useSyncStore.setState({ syncStatus: sync('offline') }));
 
       expect(announcer).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(OFFLINE));
+    });
+  });
+
+  describe('sync failures', () => {
+    const SIGN_IN = "Couldn't read your GitHub sign-in. Press Try again, then choose Always Allow when macOS asks.";
+    const props = { session, onNoExpiryDismissed: () => {} };
+    const LAST_UPDATED = '2026-06-01T11:00:00Z';
+    const status = (state: SyncStatus['state'], lastUpdatedAt: string | null = LAST_UPDATED): SyncStatus => {
+      if (state === 'failing') {
+        return { state, retryAt: '2026-06-01T15:42:00Z', lastUpdatedAt };
+      }
+      return { state, lastUpdatedAt } as SyncStatus;
+    };
+    const setStatus = (next: SyncStatus) => act(() => useSyncStore.getState().setSyncStatus(next));
+
+    it('should say when GitThreads will try again in the failing banner', () => {
+      useSyncStore.getState().setSyncStatus(status('failing'));
+      render(<AppBanners {...props} />);
+
+      expect(screen.getByText(`Couldn't update your inbox. GitThreads will try again at ${formatTime('2026-06-01T15:42:00Z')}.`)).toBeInTheDocument();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ['an inbox on screen', LAST_UPDATED, 'warning'],
+      ['no inbox yet', null, 'critical'],
+    ])('should color the sign-in banner by what is on screen: %s', (_name, lastUpdatedAt, variant) => {
+      useSyncStore.getState().setSyncStatus(status('signInUnreadable', lastUpdatedAt));
+      render(<AppBanners {...props} />);
+
+      expect(screen.getByRole('region', { name: "Couldn't read your GitHub sign-in" })).toHaveAttribute('data-variant', variant);
+    });
+
+    it('should run a sync from the sign-in banner Try again', async () => {
+      vi.useRealTimers();
+      const user = userEvent.setup();
+      const refresh = vi.fn();
+      installTauriMocks({ refresh_inbox: refresh });
+      useSyncStore.getState().setSyncStatus(status('signInUnreadable'));
+      render(<AppBanners {...props} />);
+
+      expect(screen.getByText(SIGN_IN)).toBeInTheDocument();
+      await user.click(screen.getAllByRole('button', { name: 'Try again' })[0]);
+
+      await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    });
+
+    it.each([
+      ['failing', /GitThreads will try again at/],
+      ['signInUnreadable', /Press Try again/],
+    ] as const)('should keep the %s banner while a retry runs and clear it on a good sync', (state, text) => {
+      useSyncStore.getState().setSyncStatus(status('idle'));
+      render(<AppBanners {...props} />);
+      setStatus(status(state));
+      expect(screen.getByText(text)).toBeInTheDocument();
+
+      setStatus(status('syncing'));
+      expect(screen.getByText(text)).toBeInTheDocument();
+
+      // The slot keeps a leaving banner mounted until its exit animation ends. jsdom plays none, and React there listens for the prefixed event name.
+      // eslint-disable-next-line testing-library/no-node-access -- the slot has no role, and its animation end is the only way out
+      const slot = screen.getByText(text).closest('[data-component="Banner"]')?.parentElement?.parentElement as HTMLElement;
+      setStatus(status('idle'));
+      fireEvent(slot, new Event('webkitAnimationEnd', { bubbles: true }));
+      expect(screen.queryByText(text)).not.toBeInTheDocument();
+    });
+
+    it('should announce a failure once when it appears and not when only the time changes', () => {
+      const announcer = vi.fn();
+      setAnnouncer(announcer);
+      useSyncStore.getState().setSyncStatus(status('idle'));
+      render(<AppBanners {...props} />);
+
+      setStatus(status('failing'));
+      setStatus({ state: 'failing', retryAt: '2026-06-01T16:00:00Z', lastUpdatedAt: LAST_UPDATED });
+      setAnnouncer(null);
+
+      expect(announcer).toHaveBeenCalledExactlyOnceWith(`Couldn't update your inbox. GitThreads will try again at ${formatTime('2026-06-01T15:42:00Z')}.`);
     });
   });
 
