@@ -695,6 +695,11 @@ interface ThreadPlan {
   /** Ends the conversation with a reply that quotes the comment before it. Issues and pull requests only. */
   quoteReply?: boolean;
   /**
+   * Gives an issue `LONG_THREAD_COMMENTS` comments, read after the first `LONG_THREAD_READ`, so the conversation pane hides
+   * the read middle and shows the newer comments after the "New since you last read" divider.
+   */
+  longThread?: boolean;
+  /**
    * Gives a `CheckSuite` thread a failed run's title and decides how many workflow runs match it: `one` (with runs that each fail
    * one filter of the app's match), `many` (two runs that both match), or `none` (a failed run well outside the time window).
    */
@@ -893,6 +898,7 @@ const coveragePlans: readonly ThreadPlan[] = [
   { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'one', ciOutcome: 'cancelled' },
   { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'one', ciOutcome: 'skipped' },
   { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'one', ciOutcome: 'failed', ciAttempt: 2 },
+  { reason: 'comment', type: 'Issue', longThread: true },
 ];
 
 const orgs: readonly { login: string; repos: readonly (readonly [name: string, isPrivate: boolean])[] }[] = [
@@ -1248,9 +1254,15 @@ function postMention(ctx: Context, plan: ThreadPlan): string | null {
   return plan.justOpened ? mentionText(ctx, plan) : null;
 }
 
+const LONG_THREAD_COMMENTS = 60;
+const LONG_THREAD_READ = 40;
+
 function commentCount(ctx: Context, plan: ThreadPlan): number {
   if (plan.justOpened) {
     return 0;
+  }
+  if (plan.longThread) {
+    return LONG_THREAD_COMMENTS;
   }
   if (plan.separatedMentions) {
     return SEPARATED_MENTION_COMMENTS;
@@ -1758,12 +1770,25 @@ function readBetweenLastComments(conversation: MockConversation): string {
   return toIso(mention + Math.floor((followup - mention) / 2));
 }
 
+/** A read time between comment `count` and the one after it, so the comments after it are new. */
+function readAfterComment(conversation: MockConversation, count: number): string {
+  if (conversation.kind !== 'issue') {
+    throw new Error('longThread needs an issue');
+  }
+  const times = conversation.timeline.flatMap((item) => (item.type === 'comment' ? [Date.parse(item.createdAt)] : []));
+  const [before, after] = [times[count - 1], times[count]];
+  return toIso(before + Math.floor((after - before) / 2));
+}
+
 function readState(ctx: Context, plan: ThreadPlan, index: number, conversation: MockConversation, updatedMs: number): { unread: boolean; lastReadAt: string | null } {
   if (plan.neverRead || plan.justOpened) {
     return { unread: true, lastReadAt: null };
   }
   if (plan.readAfterMention) {
     return { unread: true, lastReadAt: readBetweenLastComments(conversation) };
+  }
+  if (plan.longThread) {
+    return { unread: true, lastReadAt: readAfterComment(conversation, LONG_THREAD_READ) };
   }
   const { r } = ctx;
   const unread = r.chance(UNREAD_PROBABILITY);

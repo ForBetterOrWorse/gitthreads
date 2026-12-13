@@ -461,6 +461,28 @@ describe('ConversationPane', () => {
     expect(markRead).not.toHaveBeenCalled();
   });
 
+  it('should hide the read middle of a long thread, still mark it read, and show the middle on Load more', async () => {
+    const user = userEvent.setup();
+    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    const items = Array.from({ length: 50 }, (_, index) => comment(`c${index}`, new Date(Date.UTC(2026, 5, 1, 0, index)).toISOString(), `Comment ${index}`));
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), mark_read: markRead });
+    // Read up to comment 29, so comments 30 to 49 are new: more than the last 15 that always show.
+    open([makeThread({ unread: true, newSince: items[29].createdAt })]);
+    render(<ConversationPane />);
+
+    expect(await screen.findByText('15 hidden items')).toBeInTheDocument();
+    expect(screen.getByText('Comment 14')).toBeInTheDocument();
+    expect(screen.queryByText('Comment 15')).not.toBeInTheDocument();
+    expect(screen.getByRole('separator', { name: 'New since you last read' })).toBeInTheDocument();
+    expect(screen.getByText('Comment 30')).toBeInTheDocument();
+    await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] }));
+
+    await user.click(screen.getByRole('button', { name: 'Load more' }));
+
+    expect(screen.getByText('Comment 15')).toBeInTheDocument();
+    expect(screen.getByText('Comment 29')).toBeInTheDocument();
+  });
+
   describe('an attention item', () => {
     const mentionItem = { category: 'mention' as const, events: [{ id: 'm1', createdAt: '2026-06-01T02:00:00Z' }], latestEventAt: '2026-06-01T02:00:00Z', unread: true };
     const items = [comment('post', '2026-06-01T01:00:00Z', 'Opening post'), comment('m1', '2026-06-01T02:00:00Z', 'Hey @me'), comment('c2', '2026-06-01T03:00:00Z', 'Later reply')];

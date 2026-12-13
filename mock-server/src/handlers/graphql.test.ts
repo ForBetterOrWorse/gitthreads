@@ -1380,7 +1380,7 @@ describe('StateBatch', () => {
   it('should answer authorship and state with no timeline under each alias', async () => {
     const state = createState();
     const issue = threadOfKind(state.accounts.mainuser.inbox, 'issue');
-    const pullRequest = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest');
+    const pullRequest = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest', (conversation) => conversation.headRef !== null);
     const discussion = threadOfKind(state.accounts.mainuser.inbox, 'discussion');
 
     const { status, body } = await runState(state, [

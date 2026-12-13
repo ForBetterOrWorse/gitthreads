@@ -63,7 +63,7 @@ import type { LinkedDiscussion } from '../../ipc/bindings/LinkedDiscussion';
 import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
 import { openLink } from '../../ipc/commands';
-import { collapseToEvents, expandRuns, isEntry, type Segment, showAll } from './collapse-to-events';
+import { collapseToEvents, condenseLongThread, expandRuns, isEntry, type Segment } from './collapse-to-events';
 import { CommitCheckMark } from './commit-check-mark';
 import { groupTimeline, type LabelSegment } from './group-timeline';
 import { markMentions } from './mark-mentions';
@@ -1129,10 +1129,13 @@ const NONE_EXPANDED = new Set<string>();
 
 export const ConversationTimeline = memo(function ConversationTimeline({ conversation, newSince = null, collapse, endBreak = false }: ConversationTimelineProps) {
   const [focusId, setFocusId] = useState<string | null>(null);
+  // The whole thread's expanded runs. They last as long as this timeline, which the pane mounts once per opened thread.
+  const [wholeThreadExpanded, setWholeThreadExpanded] = useState<Set<string>>(NONE_EXPANDED);
   const rootRef = useRef<HTMLDivElement>(null);
   const events = collapse?.events;
-  const expanded = collapse?.expanded ?? NONE_EXPANDED;
-  const segments = useMemo(() => expandRuns(events ? collapseToEvents(conversation.items, events) : showAll(conversation.items), expanded), [conversation.items, events, expanded]);
+  const expanded = collapse?.expanded ?? wholeThreadExpanded;
+  const firstNewId = firstNewItemId(conversation.items, newSince);
+  const segments = useMemo(() => expandRuns(events ? collapseToEvents(conversation.items, events) : condenseLongThread(conversation.items, firstNewId), expanded), [conversation.items, events, firstNewId, expanded]);
 
   useEffect(() => {
     if (focusId !== null) {
@@ -1142,10 +1145,11 @@ export const ConversationTimeline = memo(function ConversationTimeline({ convers
 
   const expansion: Expansion = {
     onExpand: (firstId) => {
-      if (!collapse) {
-        throw new Error('Only a timeline collapsed to events has hidden runs');
+      if (collapse) {
+        collapse.onExpand(firstId);
+      } else {
+        setWholeThreadExpanded((current) => new Set(current).add(firstId));
       }
-      collapse.onExpand(firstId);
       setFocusId(firstId);
     },
     focusId,
@@ -1162,7 +1166,6 @@ export const ConversationTimeline = memo(function ConversationTimeline({ convers
     void openLink(href);
   }
 
-  const firstNewId = firstNewItemId(conversation.items, newSince);
   const units = groupTimeline(segments, firstNewId, expanded);
 
   return (

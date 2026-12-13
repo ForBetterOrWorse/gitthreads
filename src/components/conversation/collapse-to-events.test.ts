@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
-import { collapseToEvents, expandRuns, type Segment } from './collapse-to-events';
+import { collapseToEvents, condenseLongThread, expandRuns, type Segment } from './collapse-to-events';
 
 function entry(id: string, createdAt: string, children: ConversationEntry[] = []): ConversationEntry {
   return { type: 'comment', id, author: null, createdAt, bodyHtml: '', reviewState: null, onBehalfOf: [], path: null, diffHunk: null, previousReviewState: null, minimized: null, truncated: false, children };
@@ -64,5 +64,31 @@ describe('expandRuns', () => {
     const segments = collapseToEvents([review], [ref('r2', '2026-06-01T02:00:00Z')]);
 
     expect(shape(expandRuns(segments, new Set(['r1'])))).toEqual([['r', ['r1', 'r2']]]);
+  });
+});
+
+describe('condenseLongThread', () => {
+  /** A thread of `count` top-level comments `i0`, `i1`, …, one minute apart. `i20` holds a reply, `i20-reply`. */
+  function thread(count: number): ConversationEntry[] {
+    return Array.from({ length: count }, (_, index) => {
+      const createdAt = new Date(Date.UTC(2026, 5, 1, 0, index)).toISOString();
+      return entry(`i${index}`, createdAt, index === 20 ? [entry('i20-reply', createdAt)] : []);
+    });
+  }
+
+  /** Shown ids `i<from>` to `i<to - 1>`, as `shape` lists them. */
+  const shown = (from: number, to: number) => Array.from({ length: to - from }, (_, offset) => (from + offset === 20 ? ['i20', ['i20-reply']] : `i${from + offset}`));
+  const hidden = (from: number, to: number) => `hidden:${Array.from({ length: to - from }, (_, offset) => `i${from + offset}`).join(',')}`;
+
+  it.each([
+    { case: 'a thread of 30 items shows whole', count: 30, firstNewId: null, expected: shown(0, 30) },
+    { case: 'a thread of 31 items hides the one item between the first 15 and the last 15', count: 31, firstNewId: null, expected: [...shown(0, 15), hidden(15, 16), ...shown(16, 31)] },
+    { case: 'a read thread of 50 items hides all but the first 15 and the last 15', count: 50, firstNewId: null, expected: [...shown(0, 15), hidden(15, 35), ...shown(35, 50)] },
+    { case: 'a first new item in the middle ends the hidden run before it', count: 50, firstNewId: 'i25', expected: [...shown(0, 15), hidden(15, 25), ...shown(25, 50)] },
+    { case: 'a first new reply ends the hidden run before the item that holds it', count: 50, firstNewId: 'i20-reply', expected: [...shown(0, 15), hidden(15, 20), ...shown(20, 50)] },
+    { case: 'a first new item in the last 15 leaves the run as in a read thread', count: 50, firstNewId: 'i40', expected: [...shown(0, 15), hidden(15, 35), ...shown(35, 50)] },
+    { case: 'a first new item right after the first 15 hides nothing', count: 50, firstNewId: 'i15', expected: shown(0, 50) },
+  ])('should condense when $case', ({ count, firstNewId, expected }) => {
+    expect(shape(condenseLongThread(thread(count), firstNewId))).toEqual(expected);
   });
 });

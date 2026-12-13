@@ -76,6 +76,23 @@ export function collapseToEvents(items: ConversationItem[], events: AttentionEve
   return segments;
 }
 
+/** How many top-level items GitHub's issue page shows at each end of a long timeline before hiding the rest behind Load more. */
+export const SHOWN_AT_EACH_END = 15;
+
+/**
+ * A whole thread, condensed as GitHub's issue page condenses a long one: the first and last `SHOWN_AT_EACH_END` top-level items show
+ * and the items between them collapse into one hidden run. Nothing from the first new item on hides, because the reader opened the
+ * thread to read it, so the run ends before that item's top-level item. `firstNewId` is the first item created after the user last read.
+ */
+export function condenseLongThread(items: ConversationItem[], firstNewId: string | null): Segment[] {
+  const newIndex = firstNewId === null ? -1 : items.findIndex((item) => contains(item, new Set([firstNewId])));
+  const end = Math.min(items.length - SHOWN_AT_EACH_END, newIndex === -1 ? items.length : newIndex);
+  if (end <= SHOWN_AT_EACH_END) {
+    return showAll(items);
+  }
+  return [...showAll(items.slice(0, SHOWN_AT_EACH_END)), { kind: 'hidden', items: items.slice(SHOWN_AT_EACH_END, end) }, ...showAll(items.slice(end))];
+}
+
 /** The first item id of every hidden run, nested ones included. A run is named by its first item id, as `expandRuns` takes it. */
 export function hiddenRunIds(segments: Segment[]): string[] {
   return segments.flatMap((segment) => {

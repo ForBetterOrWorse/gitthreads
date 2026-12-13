@@ -105,6 +105,8 @@ The app offers to delete a merged pull request's head branch only when the branc
 
 The conversation pane mirrors GitHub's timeline: comments, reviews and their diffs, commits, and the state and metadata events GitHub shows, worded and grouped as GitHub does, including comments a maintainer hid (`docs/adr/2026-12-03-conversation-timeline-items.md`, `docs/adr/2026-12-03-every-timeline-type.md`). The types the app leaves out are in `docs/api-notes.md`.
 
+A thread of more than 30 items shows its first 15 and last 15 and hides the items between them behind Load more, as GitHub does. Nothing after the "New since you last read" divider hides.
+
 A row the user's token cannot read, such as a cross-reference from a repository the user has no access to, is hidden, as on GitHub, and the rest of the conversation loads. Known gap: the saved conversation keeps that row hidden until the thread next updates, even after the user gains access (`docs/adr/2026-12-07-hide-unreadable-rows.md`).
 
 ### Pull request checks
