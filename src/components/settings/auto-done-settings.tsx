@@ -18,11 +18,19 @@ const GROUPS: { heading: string; rows: RuleRow[] }[] = [
     ],
   },
   {
-    heading: 'Others',
+    heading: 'Other people',
     rows: [
       { rule: 'other-pr-merged', label: 'Pull requests merged' },
       { rule: 'other-pr-closed', label: 'Pull requests closed' },
       { rule: 'other-issue-closed', label: 'Issues closed' },
+    ],
+  },
+  {
+    heading: 'Bots',
+    rows: [
+      { rule: 'bot-pr-merged', label: 'Pull requests merged' },
+      { rule: 'bot-pr-closed', label: 'Pull requests closed' },
+      { rule: 'bot-issue-closed', label: 'Issues closed' },
     ],
   },
 ];
