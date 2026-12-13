@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ruleId } from '../../inbox/rule-id';
 import type { AlertRule } from '../../ipc/bindings/AlertRule';
 import type { AlertScope } from '../../ipc/bindings/AlertScope';
-import { getAlertRules, setAlertRule } from '../../ipc/commands';
+import { getAlertRules, setAlertRules } from '../../ipc/commands';
 import type { AlertPage } from '../../store/view-store';
 import styles from './alert-settings.module.css';
 import { RuleSettings, type RuleWording, type RuleWrite } from './rule-settings';
@@ -48,7 +48,7 @@ export function AlertSettings({ page }: { page: AlertPage }) {
     // The first write is the switch the user pressed. Its row shows the message.
     const pressed = ruleId(writes[0].node.scope, writes[0].node.key);
     try {
-      await Promise.all(writes.map((write) => setAlertRule(write.node.scope, write.node.key, write.enabled)));
+      await setAlertRules(writes.map((write) => ({ scope: write.node.scope, key: write.node.key, enabled: write.enabled })));
     } catch {
       setFailedIds((current) => new Set(current).add(pressed));
       return;

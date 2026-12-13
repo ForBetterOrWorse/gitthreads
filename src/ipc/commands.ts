@@ -1,7 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { ActionOutcome } from './bindings/ActionOutcome';
 import type { AlertRule } from './bindings/AlertRule';
-import type { AlertScope } from './bindings/AlertScope';
 import type { AppUpdate } from './bindings/AppUpdate';
 import type { AttentionCategory } from './bindings/AttentionCategory';
 import type { AutoDoneRule } from './bindings/AutoDoneRule';
@@ -59,7 +58,7 @@ export type CommandTable = {
   open_link: { args: { url: string }; result: void };
   open_on_github: { args: { threadId: string; target: LinkTarget }; result: void };
   get_alert_rules: { args: undefined; result: AlertRule[] };
-  set_alert_rule: { args: { scope: AlertScope; key: string; enabled: boolean }; result: void };
+  set_alert_rules: { args: { rules: AlertRule[] }; result: void };
   get_auto_done_rules: { args: undefined; result: AutoDoneSetting[] };
   set_auto_done_rule: { args: { rule: AutoDoneRule; enabled: boolean }; result: void };
   export_data: { args: { preferences: BackupPreferences }; result: ExportResult };
@@ -328,9 +327,9 @@ export function getAlertRules(): Promise<AlertRule[]> {
   return call('get_alert_rules');
 }
 
-/** The next sync tick uses the new rule. Rejects with the error message string. */
-export function setAlertRule(scope: AlertScope, key: string, enabled: boolean): Promise<void> {
-  return call('set_alert_rule', { scope, key, enabled });
+/** Saves the rules one switch press changes, all or none. The next sync tick uses them. Rejects with the error message string. */
+export function setAlertRules(rules: AlertRule[]): Promise<void> {
+  return call('set_alert_rules', { rules });
 }
 
 /** All six auto-done switches, each On or Off. Rejects with the error message string. */

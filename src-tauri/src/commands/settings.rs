@@ -29,14 +29,12 @@ pub fn read_alert_rules(db: &ClosableDb) -> Result<Vec<AlertRule>, AppError> {
     in_account(db, alert_rules::list)
 }
 
-pub fn write_alert_rule(
-    db: &ClosableDb,
-    scope: AlertScope,
-    key: &str,
-    enabled: bool,
-) -> Result<(), AppError> {
-    validate(scope, key)?;
-    in_account(db, |conn| alert_rules::set(conn, scope, key, enabled))
+/// Writes nothing unless every rule is valid, and then every rule or none.
+pub fn write_alert_rules(db: &ClosableDb, rules: &[AlertRule]) -> Result<(), AppError> {
+    for rule in rules {
+        validate(rule.scope, &rule.key)?;
+    }
+    in_account(db, |conn| alert_rules::set_all(conn, rules))
 }
 
 /// Every group and category rule with its default applied, then every stored owner and
@@ -46,15 +44,11 @@ pub async fn get_alert_rules(app: AppHandle) -> Result<Vec<AlertRule>, AppError>
     read_alert_rules(&app.state::<AppState>().db)
 }
 
-/// The poller reads the rules on its next tick.
+/// The rules one switch press changes: the switch, and the rows above or below it that follow it.
+/// The poller reads them on its next tick.
 #[tauri::command]
-pub async fn set_alert_rule(
-    app: AppHandle,
-    scope: AlertScope,
-    key: String,
-    enabled: bool,
-) -> Result<(), AppError> {
-    write_alert_rule(&app.state::<AppState>().db, scope, &key, enabled)
+pub async fn set_alert_rules(app: AppHandle, rules: Vec<AlertRule>) -> Result<(), AppError> {
+    write_alert_rules(&app.state::<AppState>().db, &rules)
 }
 
 /// All six auto-done switches in `AutoDoneRule::ALL` order, each On or Off.
@@ -117,8 +111,8 @@ mod tests {
     #[test]
     fn should_read_back_written_rules() {
         let (_dir, db) = signed_in_db();
-        write_alert_rule(&db, AlertScope::Category, "assign", false).unwrap();
-        write_alert_rule(&db, AlertScope::Repo, "acme/web", false).unwrap();
+        write_alert_rules(&db, &[rule(AlertScope::Category, "assign", false)]).unwrap();
+        write_alert_rules(&db, &[rule(AlertScope::Repo, "acme/web", false)]).unwrap();
         let rules = read_alert_rules(&db).unwrap();
         assert!(rules.contains(&rule(AlertScope::Category, "assign", false)));
         assert!(rules.contains(&rule(AlertScope::Repo, "acme/web", false)));
@@ -128,13 +122,13 @@ mod tests {
     fn should_accept_every_valid_rule_shape() {
         let (_dir, db) = signed_in_db();
         for key in GROUP_KEYS {
-            write_alert_rule(&db, AlertScope::Group, key, false).unwrap();
+            write_alert_rules(&db, &[rule(AlertScope::Group, key, false)]).unwrap();
         }
         for category in AttentionCategory::ALL {
-            write_alert_rule(&db, AlertScope::Category, category.as_str(), false).unwrap();
+            write_alert_rules(&db, &[rule(AlertScope::Category, category.as_str(), false)]).unwrap();
         }
-        write_alert_rule(&db, AlertScope::Owner, "acme", true).unwrap();
-        write_alert_rule(&db, AlertScope::Repo, "acme/web", true).unwrap();
+        write_alert_rules(&db, &[rule(AlertScope::Owner, "acme", true)]).unwrap();
+        write_alert_rules(&db, &[rule(AlertScope::Repo, "acme/web", true)]).unwrap();
     }
 
     #[test]
@@ -153,7 +147,7 @@ mod tests {
         for (scope, key) in invalid {
             assert!(
                 matches!(
-                    write_alert_rule(&db, scope, key, true),
+                    write_alert_rules(&db, &[rule(scope, key, true)]),
                     Err(AppError::InvalidAlertRule)
                 ),
                 "{scope:?} {key:?}"
@@ -163,11 +157,41 @@ mod tests {
     }
 
     #[test]
+    fn should_write_no_rule_of_a_press_when_one_is_invalid() {
+        let (_dir, db) = signed_in_db();
+        let press = [
+            rule(AlertScope::Repo, "acme/web", false),
+            rule(AlertScope::Owner, "acme", false),
+            rule(AlertScope::Repo, "web", false),
+        ];
+        assert!(matches!(
+            write_alert_rules(&db, &press),
+            Err(AppError::InvalidAlertRule)
+        ));
+        assert_eq!(read_alert_rules(&db).unwrap(), alert_rules::defaults());
+    }
+
+    #[test]
+    fn should_write_every_rule_of_a_press() {
+        let (_dir, db) = signed_in_db();
+        let press = [
+            rule(AlertScope::Repo, "acme/web", false),
+            rule(AlertScope::Owner, "acme", false),
+            rule(AlertScope::Group, "organizations", false),
+        ];
+        write_alert_rules(&db, &press).unwrap();
+        let rules = read_alert_rules(&db).unwrap();
+        for written in &press {
+            assert!(rules.contains(written), "{written:?}");
+        }
+    }
+
+    #[test]
     fn should_fail_when_signed_out() {
         let db: ClosableDb = Mutex::new(None);
         assert!(matches!(read_alert_rules(&db), Err(AppError::SignedOut)));
         assert!(matches!(
-            write_alert_rule(&db, AlertScope::Owner, "acme", true),
+            write_alert_rules(&db, &[rule(AlertScope::Owner, "acme", true)]),
             Err(AppError::SignedOut)
         ));
     }

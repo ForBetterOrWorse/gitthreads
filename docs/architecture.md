@@ -176,7 +176,7 @@ Commands are wrapped in `src/ipc/commands.ts`, where `CommandTable` maps each co
 | Action queue        | `queued_action_count`, `send_queued_actions`                                                                                                      |
 | Links               | `open_link`, `open_on_github`                                                                                                                     |
 | Conversations       | `get_cached_conversation`, `fetch_conversation`, `fetch_pr_checks`, `delete_branch`, `delete_merged_branches`                                     |
-| Settings and backup | `get_alert_rules`, `set_alert_rule`, `get_auto_done_rules`, `set_auto_done_rule`, `export_data`, `import_data`                                    |
+| Settings and backup | `get_alert_rules`, `set_alert_rules`, `get_auto_done_rules`, `set_auto_done_rule`, `export_data`, `import_data`                                    |
 | Window              | `first_screen_rendered`, `quit_app`                                                                                                               |
 | App updates         | `get_app_update`, `download_app_update`, `restart_to_update`                                                                                      |
 

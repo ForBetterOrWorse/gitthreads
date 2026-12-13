@@ -70,8 +70,8 @@ describe('AlertSettings', () => {
     });
     installTauriMocks({
       get_alert_rules: () => STORED_RULES,
-      set_alert_rule: (args) => {
-        saved.push(args);
+      set_alert_rules: (args) => {
+        saved.push(...args.rules);
       },
     });
   });
@@ -226,11 +226,11 @@ describe('AlertSettings', () => {
     let failing = true;
     installTauriMocks({
       get_alert_rules: () => STORED_RULES,
-      set_alert_rule: (args) => {
+      set_alert_rules: (args) => {
         if (failing) {
           throw new Error('disk full');
         }
-        saved.push(args);
+        saved.push(...args.rules);
       },
     });
     const user = userEvent.setup();
