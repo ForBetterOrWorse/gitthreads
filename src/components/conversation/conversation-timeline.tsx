@@ -830,7 +830,7 @@ function AuthorName({ author }: { author: ConversationAuthor }) {
       {author.isBot && (
         <>
           {' '}
-          <Label>bot</Label>
+          <Label variant="secondary">bot</Label>
         </>
       )}
     </>
