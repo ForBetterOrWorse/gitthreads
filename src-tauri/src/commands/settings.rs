@@ -125,7 +125,8 @@ mod tests {
             write_alert_rules(&db, &[rule(AlertScope::Group, key, false)]).unwrap();
         }
         for category in AttentionCategory::ALL {
-            write_alert_rules(&db, &[rule(AlertScope::Category, category.as_str(), false)]).unwrap();
+            write_alert_rules(&db, &[rule(AlertScope::Category, category.as_str(), false)])
+                .unwrap();
         }
         write_alert_rules(&db, &[rule(AlertScope::Owner, "acme", true)]).unwrap();
         write_alert_rules(&db, &[rule(AlertScope::Repo, "acme/web", true)]).unwrap();

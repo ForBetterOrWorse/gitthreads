@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Thread } from '../ipc/bindings/Thread';
 import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
+import { UI_RULES_FIXTURE } from '../test/ui-rules-fixture';
 import { buildNavTree } from './build-nav-tree';
 
 let nextId = 0;
@@ -197,5 +198,9 @@ describe('buildNavTree', () => {
 
       expect(tree.groups.organizations[0].repos).toEqual([{ fullName: 'acme/web', name: 'web', unread: 1 }]);
     });
+  });
+
+  it('should count the same unread items as the app icon badge', () => {
+    expect(buildNavTree(UI_RULES_FIXTURE.threads, 'octocat').inboxUnread).toBe(UI_RULES_FIXTURE.inboxUnread);
   });
 });

@@ -176,6 +176,14 @@ Other accounts' folders and stores stay. It works on a database whose rows the a
 GITTHREADS_UPDATE_SNAPSHOT=1 cargo test --manifest-path src-tauri/Cargo.toml should_match_the_schema_snapshot
 ```
 
+### Regenerate the UI rules fixture
+
+Two rules run in both languages, because the window applies them to the threads it shows (which can lag the database while changes are held) and Rust applies them to the database: which list holds a thread (`homeOf` and `alerts::home_of`), and the unread item count (`buildNavTree` and the app icon badge's `unread_item_count`). The Rust test `should_match_the_ui_rules_fixture` writes a set of threads with Rust's answers to `src/test/ui-rules-fixture.json`, and the UI tests of `homeOf` and `buildNavTree` check their answers against it. The Rust test fails when the file is out of date, for example after a field is added to `Thread`. Regenerate it from the repository root, run `pnpm test`, and fix whichever side disagrees:
+
+```bash
+GITTHREADS_UPDATE_UI_RULES_FIXTURE=1 cargo test --manifest-path src-tauri/Cargo.toml should_match_the_ui_rules_fixture
+```
+
 ## Mock mode
 
 The mock server fakes the GitHub REST and GraphQL endpoints the app calls, from a seeded inbox. It runs on `@msw/serve` (MSW handlers served over `node:http`) and listens on `127.0.0.1` only.

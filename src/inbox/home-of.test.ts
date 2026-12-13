@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { makeThread } from '../components/conversation/conversation-fixtures';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
+import { UI_RULES_FIXTURE } from '../test/ui-rules-fixture';
 import { homeNav, homeOf, isWholeThread } from './home-of';
 
 function item(category: AttentionCategory): ThreadAttention {
@@ -51,5 +52,17 @@ describe('isWholeThread', () => {
       'approval-requested',
       'security-alert',
     ]);
+  });
+});
+
+describe('homeOf against Rust', () => {
+  const notDone = UI_RULES_FIXTURE.threads.filter((thread) => !thread.isDone);
+
+  it('should cover every thread that is not Done', () => {
+    expect(Object.keys(UI_RULES_FIXTURE.homes).sort()).toEqual(notDone.map((thread) => thread.id).sort());
+  });
+
+  it.each(notDone.map((thread) => [thread.id, thread] as const))('should put %s in the list Rust alerts it as', (id, thread) => {
+    expect(homeOf(thread)).toBe(UI_RULES_FIXTURE.homes[id]);
   });
 });
