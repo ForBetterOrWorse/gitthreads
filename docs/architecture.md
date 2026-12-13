@@ -231,10 +231,10 @@ One poll loop per signed-in session. `AppState::start_sync` starts it with the a
 
 ### Activity checks (`sync/activity_check.rs`)
 
-A notification says nothing about mentions, review requests, assignments, or the state of the user's own pull requests and issues, so the app reads those per thread with batched GraphQL. The decision is `docs/adr/2026-11-24-batched-activity-check.md`, amended by `docs/adr/2026-12-07-split-failed-batches.md` and `docs/adr/2026-12-07-narrow-requeues.md`.
+A notification says nothing about mentions, review requests, assignments, or the state of the user's own pull requests and issues, so the app reads those per thread with batched GraphQL. The decision is `docs/adr/2026-11-24-batched-activity-check.md`, amended by `docs/adr/2026-12-07-split-failed-batches.md`, `docs/adr/2026-12-07-narrow-requeues.md`, and `docs/adr/2026-12-13-read-back-to-anchor.md`.
 
 - **Queue.** Non-Done issues, pull requests, and discussions whose `checked_for` differs from `updated_at`, newest first. A thread is checked once per `updated_at` value.
-- **Routing.** A thread never read, or updated after its anchor, gets a **full check** (state plus the latest timeline, `ActivityBatch`, 10 threads per request). Any other thread gets a **state check** (state only, no connections, `StateBatch`, 100 per request). GitHub moves a thread's `updated_at` for every event that notifies the user, so a thread not updated since its anchor has no new event to find.
+- **Routing.** A thread never read, or updated after its anchor, gets a **full check** (state plus the timeline back to its anchor, `ActivityBatch`, 10 threads per request). Any other thread gets a **state check** (state only, no connections, `StateBatch`, 100 per request). GitHub moves a thread's `updated_at` for every event that notifies the user, so a thread not updated since its anchor has no new event to find.
 - **Drain.** `run_checks` runs after every successful tick, one request at a time, inside the tick so alerts compare state before and after it. A run stops when any of these happens:
   - The queue is empty.
   - `graphql_remaining()` drops below `MIN_BUDGET` (200).
@@ -248,14 +248,15 @@ A notification says nothing about mentions, review requests, assignments, or the
 - **CI links** (`sync/ci_links.rs`). A not-found, forbidden, unreadable, or any other `4xx` answer concerns only that thread's branch, so the app records the thread as looked up with no link and moves on. A server error ends the run, and the thread is retried on the next tick (`docs/adr/2026-12-07-split-failed-batches.md`).
 - **Auto-done.** Right after `store_facts` stores a full check's events, in the same transaction, `auto_done::apply` reads the thread's facts and queues it as Done through `action_queue::set_wanted` when `should_mark_done` says so. A state check never calls it. `should_mark_done` is a pure function of `AutoDoneFacts`, the On switches with their `enabled_at`, and a `Trigger`. `Trigger::Sync` needs the thread's `updated_at` to be later than the switch's `enabled_at`. `Trigger::UserAction` counts as new activity itself. `matching_rule` picks the one switch for a pull request or issue by state and `is_author`. Yours, Pull requests merged also needs `head_branch_exists = 0`. An uncleared `mention` event blocks it. The full and state checks read the head branch (`headRef` with its tip, protection rule, and ruleset rules, plus the head repository's default branch) and store `head_branch_exists` and `head_branch_deletable`. The decision is `docs/adr/2026-12-10-auto-done-by-redone.md`.
 - **Version.** Any change to what a check writes (classification, anchors, fragments, state fields) bumps `CHECK_VERSION`, which makes the next launch recheck every live thread and look up its CI link again. Conversations keep their own `CONVERSATION_FORMAT` (`docs/adr/2026-12-07-narrow-requeues.md`).
+- **Reading back to the anchor.** `ActivityBatch` reads the last 25 timeline items, or the last 10 discussion comments. When GitHub has older items and the oldest item read is newer than the thread's anchor, `GitHubClient::activity_batch` sends `ActivityPages` queries for the 50 items before each such thread's cursor, all such threads of the batch in one query, until every window reaches its anchor. A never-read thread has no anchor, so it reads back until GitHub has no older items. Each thread stops after `MAX_EARLIER_PAGES` (4) pages. An error on one thread's page keeps what was read and its `window_start`. An outer error fails the whole batch, as for `ActivityBatch`.
 - **Limits.** A full check reads:
-  - The last 25 timeline items.
+  - Up to 225 timeline items, or 210 discussion comments, back from the newest.
   - 10 comments per review.
-  - 10 discussion comments, with 10 replies each.
+  - 10 replies per discussion comment.
 
   Events outside that window are missed. User-facing consequences are under "Known gaps" in `docs/behavior.md`.
 
-- **Cost.** Predicted from GitHub's point formula: at most 3 points per full batch of 10 and 1 point per state batch of 100. The live values are unmeasured.
+- **Cost.** Predicted from GitHub's point formula: at most 3 points per full batch of 10, about 6 points per `ActivityPages` request of 10 pull requests, and 1 point per state batch of 100. Most threads have fewer than 25 new items and send no `ActivityPages` request. The live values are unmeasured.
 
 ### Branch check (`sync/branch_check.rs`)
 

@@ -8,10 +8,12 @@ import {
   type ActivityRef,
   commitShape,
   discussionActivityShape,
+  discussionEarlierShape,
   discussionSearchNode,
   discussionShape,
   discussionStateShape,
   issueActivityShape,
+  issueEarlierShape,
   issueShape,
   issueBranchShape,
   issueStateShape,
@@ -297,22 +299,23 @@ interface ActivityAlias {
 
 const ACTIVITY_ALIAS = /\b(t(\d+))\s*:\s*repository\s*\(\s*owner\s*:\s*\$o\2\s*,\s*name\s*:\s*\$n\2\s*\)\s*\{\s*(issueOrPullRequest|discussion)\s*\(\s*number\s*:\s*\$k\2\s*\)/g;
 
-/** The aliases of an `ActivityBatch`, `StateBatch`, or `BranchBatch` query, each with the owner, name, and number of its variables. */
+/** The aliases of an `ActivityBatch`, `ActivityPages`, `StateBatch`, or `BranchBatch` query, each with the owner, name, number, and `ActivityPages` cursor of its variables. */
 function activityAliases(query: string, variables: GraphQLVariables): ActivityAlias[] {
   return [...query.matchAll(ACTIVITY_ALIAS)].map(([, alias, index, field]) => ({
     alias,
     field: field as ActivityField,
-    variables: { owner: variables[`o${index}`], name: variables[`n${index}`], number: variables[`k${index}`] },
+    variables: { owner: variables[`o${index}`], name: variables[`n${index}`], number: variables[`k${index}`], before: variables[`c${index}`] },
   }));
 }
 
-/** What a batch answers per alias: the activity shapes, or the state shapes without a timeline. */
+/** What a batch answers per alias: the activity shapes, the earlier pages of a timeline, or the state shapes without a timeline. */
 interface BatchShapes {
-  issue: (conversation: MockIssueConversation | MockPullRequestConversation, login: string, ref: ActivityRef) => object;
-  discussion: (discussion: MockDiscussionConversation, login: string, ref: ActivityRef) => object;
+  issue: (conversation: MockIssueConversation | MockPullRequestConversation, login: string, ref: ActivityRef, before?: string) => object;
+  discussion: (discussion: MockDiscussionConversation, login: string, ref: ActivityRef, before?: string) => object;
 }
 
 const ACTIVITY_SHAPES: BatchShapes = { issue: issueActivityShape, discussion: discussionActivityShape };
+const EARLIER_SHAPES: BatchShapes = { issue: issueEarlierShape, discussion: discussionEarlierShape };
 const STATE_SHAPES: BatchShapes = { issue: issueStateShape, discussion: discussionStateShape };
 const BRANCH_SHAPES: BatchShapes = {
   issue: issueBranchShape,
@@ -323,8 +326,9 @@ const BRANCH_SHAPES: BatchShapes = {
 
 function resolveActivity(inbox: MockInbox, { field, variables }: ActivityAlias, shapes: BatchShapes): Outcome {
   const ref: ActivityRef = { owner: String(variables.owner), name: String(variables.name), number: Number(variables.number) };
+  const before = typeof variables.before === 'string' ? variables.before : undefined;
   if (field === 'discussion') {
-    return lookup(inbox, variables, 'discussion', 'discussion', 'a Discussion', (discussion) => shapes.discussion(discussion, inbox.user.login, ref));
+    return lookup(inbox, variables, 'discussion', 'discussion', 'a Discussion', (discussion) => shapes.discussion(discussion, inbox.user.login, ref, before));
   }
   const missing = repoMissing(inbox, variables);
   if (missing) {
@@ -334,10 +338,10 @@ function resolveActivity(inbox: MockInbox, { field, variables }: ActivityAlias, 
   if (!conversation) {
     return notFound(['repository', 'issueOrPullRequest'], `Could not resolve to an issue or pull request with the number of ${String(variables.number)}.`);
   }
-  return { value: shapes.issue(conversation, inbox.user.login, ref) };
+  return { value: shapes.issue(conversation, inbox.user.login, ref, before) };
 }
 
-/** Answers every alias of an `ActivityBatch`, `StateBatch`, or `BranchBatch` query. A failed alias is null or holds a null field, with its error under the alias path. */
+/** Answers every alias of an `ActivityBatch`, `ActivityPages`, `StateBatch`, or `BranchBatch` query. A failed alias is null or holds a null field, with its error under the alias path. */
 function batchAnswer(state: MockState, inbox: MockInbox, query: string, variables: GraphQLVariables, shapes: BatchShapes): { data: Record<string, unknown>; errors: GraphqlError[] } {
   const forbiddenRepo = state.scenario === 'forbidden-repo' ? findForbiddenRepo(inbox) : null;
   const data: Record<string, unknown> = {};
@@ -480,7 +484,7 @@ export function createGraphqlHandlers(state: MockState, { sleep = defaultSleep }
     });
   }
 
-  const batches = [registerBatch('ActivityBatch', ACTIVITY_SHAPES), registerBatch('StateBatch', STATE_SHAPES), registerBatch('BranchBatch', BRANCH_SHAPES)];
+  const batches = [registerBatch('ActivityBatch', ACTIVITY_SHAPES), registerBatch('ActivityPages', EARLIER_SHAPES), registerBatch('StateBatch', STATE_SHAPES), registerBatch('BranchBatch', BRANCH_SHAPES)];
 
   return [...[...repositoryOperations, findDiscussion, deleteRef].map(handle), ...batches];
 }

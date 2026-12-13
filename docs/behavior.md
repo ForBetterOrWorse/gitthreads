@@ -92,7 +92,7 @@ The item panel shows only the item's events, with the rest of the conversation c
 
 ### Known gaps
 
-- The app reads a window of each conversation (the latest timeline items, and a capped number of review comments and discussion replies). It misses an event older than that window, even one after the user last read the thread.
+- The app reads each conversation back to when the user last read it, up to 225 timeline items or 210 discussion comments. It reads only the latest 10 comments of each review and 10 replies of each discussion comment. It misses an event outside those limits, even one after the user last read the thread.
 - Editing a comment to add a mention doesn't count, because the edit keeps the comment's original time.
 - A review request or assignment item opens GitHub at the top of the page, because GitHub gives those events no link.
 - A discussion the user started never shows under Your PRs or Your issues.
@@ -205,7 +205,7 @@ The app evaluates the rule right after a full activity check is stored, after th
 
 - GitHub's email and mobile notifications still fire for later comments on a thread the app marked Done.
 - The thread shows on github.com until the app's next poll sends Done.
-- The full check reads the last 25 timeline items. A mention outside that window is missed, and the thread is marked Done anyway.
+- A mention the activity check misses (see "Need attention", "Known gaps") doesn't block it, and the thread is marked Done anyway.
 - A thread whose check waits on the request budget shows in the list until its check runs.
 - A branch deleted on github.com takes up to 15 minutes to take its pull request out of Your PRs.
 - A user's merged pull request from before the switch was turned On stays in Your PRs after its branch is deleted on github.com, until new activity. The app's own Delete branch isn't affected.

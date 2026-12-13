@@ -46,6 +46,8 @@ interface BatchTarget {
   name: string;
   number: number;
   field: 'issueOrPullRequest' | 'discussion';
+  /** The `ActivityPages` cursor. */
+  before?: string;
 }
 
 const fragments = {
@@ -59,13 +61,7 @@ function batchQuery(targets: BatchTarget[], operation: string): { query: string;
   const fields = targets.map(({ field }, index) => `  t${index}: repository(owner: $o${index}, name: $n${index}) { ${field}(number: $k${index}) { ...${fragments[field].name} } }\n`).join('');
   const used = (['issueOrPullRequest', 'discussion'] as const).filter((field) => targets.some((target) => target.field === field));
   const query = `query ${operation}(${params}) {\n  rateLimit { cost remaining }\n${fields}}\n${used.map((field) => `\n${fragments[field].text}`).join('')}`;
-  const variables = Object.fromEntries(
-    targets.flatMap(({ owner, name, number }, index) => [
-      [`o${index}`, owner],
-      [`n${index}`, name],
-      [`k${index}`, number],
-    ])
-  );
+  const variables = Object.fromEntries(targets.flatMap(({ owner, name, number, before }, index) => [[`o${index}`, owner], [`n${index}`, name], [`k${index}`, number], ...(before === undefined ? [] : [[`c${index}`, before]])]));
   return { query, variables };
 }
 
@@ -567,11 +563,29 @@ describe('ActivityBatch issueOrPullRequest', () => {
     const comment = (index: number) => ({ type: 'comment' as const, id: `extra-${index}`, author: conversation.author, createdAt: '2026-12-01T00:00:00Z', body: 'x', bodyHtml: '' });
     conversation.timeline = Array.from({ length: 25 }, (_, index) => comment(index));
 
-    expect((await activity(state, thread)).timelineItems.pageInfo).toEqual({ hasPreviousPage: false });
+    expect((await activity(state, thread)).timelineItems.pageInfo).toEqual({ hasPreviousPage: false, startCursor: 'before:0' });
 
     conversation.timeline.push(comment(25));
 
-    expect((await activity(state, thread)).timelineItems.pageInfo).toEqual({ hasPreviousPage: true });
+    expect((await activity(state, thread)).timelineItems.pageInfo).toEqual({ hasPreviousPage: true, startCursor: 'before:1' });
+  });
+
+  it('should answer ActivityPages with the items before the cursor, back to the first', async () => {
+    const state = createState();
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, 'issue');
+    conversation.timeline = Array.from({ length: 80 }, (_, index) => ({ type: 'comment' as const, id: String(index), author: conversation.author, createdAt: '2026-12-01T00:00:00Z', body: 'x', bodyHtml: '' }));
+    const page = async (before: string) => {
+      const { body } = await runBatch(state, [{ owner, name, number: conversation.number, field: 'issueOrPullRequest', before }], 'ActivityPages');
+      const { pageInfo, nodes } = body.data?.t0.issueOrPullRequest.timelineItems as { pageInfo: unknown; nodes: { id: string }[] };
+      return { pageInfo, ids: nodes.map((node) => node.id) };
+    };
+
+    const second = await page('before:55');
+    const first = await page('before:5');
+
+    expect(second.pageInfo).toEqual({ hasPreviousPage: true, startCursor: 'before:5' });
+    expect(second.ids).toEqual(Array.from({ length: 50 }, (_, index) => String(index + 5)));
+    expect(first).toEqual({ pageInfo: { hasPreviousPage: false, startCursor: 'before:0' }, ids: ['0', '1', '2', '3', '4'] });
   });
 
   it('should leave state events out', async () => {
@@ -626,11 +640,11 @@ describe('ActivityBatch discussion', () => {
     const template = conversation.comments[0] ?? { id: 'seed', author: conversation.author, createdAt: conversation.createdAt, body: 'b', bodyHtml: '', replies: [] };
     conversation.comments = conversation.comments.slice(0, 10);
 
-    expect((await runBatch(state, target)).body.data?.t0.discussion.comments.pageInfo).toEqual({ hasPreviousPage: false });
+    expect((await runBatch(state, target)).body.data?.t0.discussion.comments.pageInfo).toEqual({ hasPreviousPage: false, startCursor: 'before:0' });
 
     conversation.comments = Array.from({ length: 11 }, (_, index) => ({ ...template, id: `extra-${index}`, replies: [] }));
 
-    expect((await runBatch(state, target)).body.data?.t0.discussion.comments.pageInfo).toEqual({ hasPreviousPage: true });
+    expect((await runBatch(state, target)).body.data?.t0.discussion.comments.pageInfo).toEqual({ hasPreviousPage: true, startCursor: 'before:1' });
   });
 });
 

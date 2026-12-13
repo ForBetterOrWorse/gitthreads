@@ -28,6 +28,8 @@ export const NESTED_PAGE_SIZE = 50;
 /** The windows the `IssueActivityFields` and `DiscussionActivityFields` fragments read: the last 25 timeline items, and the last 10 review comments, discussion comments, and replies. */
 export const ACTIVITY_TIMELINE_ITEMS = 25;
 export const ACTIVITY_NESTED_ITEMS = 10;
+/** The top-level items of each page an `ActivityPages` query reads before a cursor. */
+export const ACTIVITY_EARLIER_ITEMS = 50;
 
 const CURSOR_PREFIX = 'cursor:';
 
@@ -691,48 +693,76 @@ function isActivityItem(item: Exclude<MockTimelineItem, MockConversationOnlyItem
   }
 }
 
-/** `issueOrPullRequest` for an `ActivityBatch` alias. `viewerDidAuthor` compares the author with the signed-in login. */
-export function issueActivityShape(conversation: MockIssueConversation | MockPullRequestConversation, login: string, ref: ActivityRef) {
+const BEFORE_PREFIX = 'before:';
+
+/** The last `size` items before the `before` cursor, or the last `size` items when it is absent, as a backward page. A cursor is the index of the page's first item. */
+function lastPage<T>(items: T[], size: number, before?: string) {
+  const end = before === undefined ? items.length : Number(before.slice(BEFORE_PREFIX.length));
+  const start = Math.max(0, end - size);
+  return {
+    pageInfo: { hasPreviousPage: start > 0, startCursor: `${BEFORE_PREFIX}${start}` },
+    nodes: items.slice(start, end),
+  };
+}
+
+/** The timeline items the activity query reads, as nodes. Positions count only the items the activity query can see, so conversation-only items never shift a URL. */
+function activityNodes(conversation: MockIssueConversation | MockPullRequestConversation, ref: ActivityRef) {
   const pullRequest = conversation.kind === 'pullRequest';
   const pageUrl = baseUrl(ref, pullRequest ? 'pull' : 'issues');
-  // Positions count only the items the activity query can see, so conversation-only items never shift a URL.
-  const items = conversation.timeline
+  return conversation.timeline
     .filter((item): item is Exclude<MockTimelineItem, MockConversationOnlyItem> => !isConversationOnly(item))
     .map((item, position) => ({ item, position }))
-    .filter(({ item }) => isActivityItem(item, pullRequest));
-  const nodes = items.slice(-ACTIVITY_TIMELINE_ITEMS).map(({ item, position }) => activityNode(item, position, pageUrl));
+    .filter(({ item }) => isActivityItem(item, pullRequest))
+    .map(({ item, position }) => activityNode(item, position, pageUrl));
+}
+
+/** `issueOrPullRequest` for an `ActivityBatch` alias. `viewerDidAuthor` compares the author with the signed-in login. */
+export function issueActivityShape(conversation: MockIssueConversation | MockPullRequestConversation, login: string, ref: ActivityRef) {
   return {
-    __typename: pullRequest ? 'PullRequest' : 'Issue',
+    __typename: conversation.kind === 'pullRequest' ? 'PullRequest' : 'Issue',
     viewerDidAuthor: conversation.author.login === login,
     state: conversation.state,
     ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, ...headBranchShape(conversation) }),
     body: conversation.body,
     createdAt: conversation.createdAt,
-    timelineItems: { pageInfo: { hasPreviousPage: items.length > ACTIVITY_TIMELINE_ITEMS }, nodes },
+    timelineItems: lastPage(activityNodes(conversation, ref), ACTIVITY_TIMELINE_ITEMS),
   };
+}
+
+/** `issueOrPullRequest` for an `ActivityPages` alias: the page of timeline items before `before`. */
+export function issueEarlierShape(conversation: MockIssueConversation | MockPullRequestConversation, _login: string, ref: ActivityRef, before?: string) {
+  return {
+    __typename: conversation.kind === 'pullRequest' ? 'PullRequest' : 'Issue',
+    timelineItems: lastPage(activityNodes(conversation, ref), ACTIVITY_EARLIER_ITEMS, before),
+  };
+}
+
+/** The discussion comments the activity query reads, with their last replies, as nodes. */
+function discussionNodes(discussion: MockDiscussionConversation, ref: ActivityRef) {
+  const pageUrl = baseUrl(ref, 'discussions');
+  const commentUrl = (id: string, position: number) => `${pageUrl}#discussioncomment-${numericId(id, position)}`;
+  return discussion.comments.map((comment, position) => ({
+    ...bodyAndTime(comment),
+    url: commentUrl(comment.id, position),
+    replies: {
+      nodes: comment.replies.map((reply, index) => ({ ...bodyAndTime(reply), url: commentUrl(reply.id, nestedPosition(position, index)) })).slice(-ACTIVITY_NESTED_ITEMS),
+    },
+  }));
 }
 
 /** `discussion` for an `ActivityBatch` alias. */
 export function discussionActivityShape(discussion: MockDiscussionConversation, login: string, ref: ActivityRef) {
-  const pageUrl = baseUrl(ref, 'discussions');
-  const commentUrl = (id: string, position: number) => `${pageUrl}#discussioncomment-${numericId(id, position)}`;
   return {
     viewerDidAuthor: discussion.author.login === login,
     body: discussion.body,
     createdAt: discussion.createdAt,
-    comments: {
-      pageInfo: { hasPreviousPage: discussion.comments.length > ACTIVITY_NESTED_ITEMS },
-      nodes: discussion.comments
-        .map((comment, position) => ({
-          ...bodyAndTime(comment),
-          url: commentUrl(comment.id, position),
-          replies: {
-            nodes: comment.replies.map((reply, index) => ({ ...bodyAndTime(reply), url: commentUrl(reply.id, nestedPosition(position, index)) })).slice(-ACTIVITY_NESTED_ITEMS),
-          },
-        }))
-        .slice(-ACTIVITY_NESTED_ITEMS),
-    },
+    comments: lastPage(discussionNodes(discussion, ref), ACTIVITY_NESTED_ITEMS),
   };
+}
+
+/** `discussion` for an `ActivityPages` alias: the page of comments before `before`. */
+export function discussionEarlierShape(discussion: MockDiscussionConversation, _login: string, ref: ActivityRef, before?: string) {
+  return { comments: lastPage(discussionNodes(discussion, ref), ACTIVITY_EARLIER_ITEMS, before) };
 }
 
 /** `issueOrPullRequest` for a `StateBatch` alias: the fields of `IssueStateFields`, with no timeline. */
