@@ -79,8 +79,11 @@ function statusOf(thread: Thread): StatusFilter | null {
   }
 }
 
-function matchesFilters(thread: Thread, { types, statuses }: ListFilters): boolean {
+function matchesFilters(thread: Thread, { types, statuses, authors }: ListFilters): boolean {
   if (types.length > 0 && !types.includes(typeOf(thread))) {
+    return false;
+  }
+  if (authors.length > 0 && !authors.includes(thread.openedByBot ? 'bot' : 'people')) {
     return false;
   }
   if (statuses.length === 0) {
