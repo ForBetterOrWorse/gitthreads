@@ -108,7 +108,8 @@ impl OwnerGroup {
     }
 }
 
-/// The one list a thread belongs to. Mirrors `homeOf` in `src/inbox/home-of.ts`.
+/// The one list a thread belongs to. Mirrors `homeOf` in `src/inbox/home-of.ts`; the test
+/// `should_match_the_ui_rules_fixture` keeps the two in step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Home {
     Attention,

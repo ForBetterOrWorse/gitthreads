@@ -2042,4 +2042,219 @@ mod tests {
         assert!(by_id("bm_q_done").attention.is_empty());
         assert!(list_for_ui_ids(&conn, &[]).unwrap().is_empty());
     }
+
+    /// Where the UI test of the same rules reads the threads and Rust's answers.
+    const UI_RULES_FIXTURE: &str = "../src/test/ui-rules-fixture.json";
+
+    struct RuleCase {
+        id: &'static str,
+        reason: &'static str,
+        subject_type: SubjectType,
+        unread: bool,
+        categories: &'static [AttentionCategory],
+        setup: fn(&Connection),
+    }
+
+    fn rule_case_notification(case: &RuleCase) -> Notification {
+        let subject_type = match case.subject_type {
+            SubjectType::PullRequest => "PullRequest",
+            SubjectType::Issue => "Issue",
+            SubjectType::Discussion => "Discussion",
+            other => unreachable!("no rule case uses {other:?}"),
+        };
+        serde_json::from_value(serde_json::json!({
+            "id": case.id,
+            "unread": case.unread,
+            "reason": case.reason,
+            "updated_at": "2026-11-16T06:00:00Z",
+            "last_read_at": null,
+            "subject": {
+                "title": case.id,
+                "url": null,
+                "latest_comment_url": null,
+                "type": subject_type,
+            },
+            "repository": {
+                "name": "octo-repo",
+                "full_name": "octo-org/octo-repo",
+                "private": true,
+                "html_url": "https://github.com/octo-org/octo-repo",
+                "owner": { "login": "octo-org", "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4", "type": "Organization" },
+            },
+        }))
+        .unwrap()
+    }
+
+    fn home_name(home: crate::alerts::Home) -> &'static str {
+        use crate::alerts::Home;
+        match home {
+            Home::Attention => "attention",
+            Home::YourPrs => "your-prs",
+            Home::YourIssues => "your-issues",
+            Home::Repo => "repo",
+        }
+    }
+
+    /// The UI decides which list holds a thread and counts unread items over the threads it shows,
+    /// and Rust decides the same for alerts and the app icon badge. This writes Rust's answers for a
+    /// set of threads to a file that a UI test checks its own answers against, so the two can't drift
+    /// apart. A change to the threads' shape changes the file; `docs/development.md` says how to
+    /// write it again.
+    #[test]
+    fn should_match_the_ui_rules_fixture() {
+        use AttentionCategory::*;
+        let none: fn(&Connection) = |_| {};
+        let cases = [
+            RuleCase {
+                id: "repo-unread",
+                reason: "review_requested",
+                subject_type: SubjectType::PullRequest,
+                unread: true,
+                categories: &[],
+                setup: none,
+            },
+            RuleCase {
+                id: "repo-read",
+                reason: "subscribed",
+                subject_type: SubjectType::Issue,
+                unread: false,
+                categories: &[],
+                setup: none,
+            },
+            RuleCase {
+                id: "your-pr",
+                reason: "author",
+                subject_type: SubjectType::PullRequest,
+                unread: true,
+                categories: &[],
+                setup: none,
+            },
+            RuleCase {
+                id: "your-issue",
+                reason: "author",
+                subject_type: SubjectType::Issue,
+                unread: true,
+                categories: &[],
+                setup: none,
+            },
+            RuleCase {
+                id: "your-discussion",
+                reason: "author",
+                subject_type: SubjectType::Discussion,
+                unread: true,
+                categories: &[],
+                setup: none,
+            },
+            RuleCase {
+                id: "approval-on-your-pr",
+                reason: "author",
+                subject_type: SubjectType::PullRequest,
+                unread: true,
+                categories: &[ApprovalRequested],
+                setup: none,
+            },
+            RuleCase {
+                id: "security-alert-read",
+                reason: "security_alert",
+                subject_type: SubjectType::PullRequest,
+                unread: false,
+                categories: &[SecurityAlert],
+                setup: none,
+            },
+            RuleCase {
+                id: "mention-on-read",
+                reason: "mention",
+                subject_type: SubjectType::Issue,
+                unread: false,
+                categories: &[Mention],
+                setup: none,
+            },
+            RuleCase {
+                id: "mention-on-your-pr",
+                reason: "author",
+                subject_type: SubjectType::PullRequest,
+                unread: true,
+                categories: &[Mention, Assign],
+                setup: none,
+            },
+            RuleCase {
+                id: "approval-cleared",
+                reason: "approval_requested",
+                subject_type: SubjectType::PullRequest,
+                unread: true,
+                categories: &[ApprovalRequested],
+                setup: |conn| {
+                    attention_events::clear(conn, "approval-cleared", Some(ApprovalRequested))
+                        .unwrap()
+                },
+            },
+            RuleCase {
+                id: "done-bookmarked",
+                reason: "mention",
+                subject_type: SubjectType::PullRequest,
+                unread: true,
+                categories: &[Mention],
+                setup: |conn| {
+                    set_bookmarked(conn, &ids(&["done-bookmarked"]), true).unwrap();
+                    mark_done_local(conn, &ids(&["done-bookmarked"])).unwrap();
+                },
+            },
+        ];
+        let (_dir, mut conn) = temp_db();
+        for case in &cases {
+            let tx = conn.transaction().unwrap();
+            upsert_from_notification(
+                &tx,
+                &rule_case_notification(case),
+                case.subject_type,
+                Some(1),
+            )
+            .unwrap();
+            tx.commit().unwrap();
+            for (index, category) in case.categories.iter().enumerate() {
+                store_events(
+                    &conn,
+                    case.id,
+                    &[event(
+                        &format!("{}-{index}", case.id),
+                        *category,
+                        "2026-11-16T05:00:00Z",
+                    )],
+                );
+            }
+            (case.setup)(&conn);
+        }
+
+        let lifted: HashSet<String> = attention_events::alert_keys(&conn)
+            .unwrap()
+            .into_iter()
+            .filter(|key| key.category.is_whole_thread())
+            .map(|key| key.thread_id)
+            .collect();
+        let homes: std::collections::BTreeMap<String, &str> = alert_rows(&conn)
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row.id.clone(),
+                    home_name(crate::alerts::home_of(row, lifted.contains(&row.id))),
+                )
+            })
+            .collect();
+        let fixture = serde_json::json!({
+            "threads": list_for_ui(&conn).unwrap(),
+            "homes": homes,
+            "inboxUnread": unread_item_count(&conn).unwrap(),
+        });
+        let written = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(UI_RULES_FIXTURE);
+        if std::env::var_os("GITTHREADS_UPDATE_UI_RULES_FIXTURE").is_some() {
+            std::fs::write(&path, &written).unwrap();
+        }
+        let stored = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            stored == written,
+            "{UI_RULES_FIXTURE} is out of date. Run with GITTHREADS_UPDATE_UI_RULES_FIXTURE=1, then `pnpm test`, and fix whichever side disagrees."
+        );
+    }
 }

@@ -38,7 +38,7 @@
     "allow-open-link",
     "allow-open-on-github",
     "allow-get-alert-rules",
-    "allow-set-alert-rule",
+    "allow-set-alert-rules",
     "allow-get-auto-done-rules",
     "allow-set-auto-done-rule",
     "allow-export-data",

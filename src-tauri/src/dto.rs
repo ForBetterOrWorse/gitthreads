@@ -121,7 +121,7 @@ impl FromStr for AlertScope {
 }
 
 /// Whether one nav tree node raises desktop alerts. A node alerts only when its parents are On too.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct AlertRule {

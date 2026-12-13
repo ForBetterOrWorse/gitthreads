@@ -8,3 +8,6 @@ CHANGELOG.md
 pnpm-lock.yaml
 src-tauri/target/
 src-tauri/gen/
+
+# Written by the Rust test should_match_the_ui_rules_fixture. A reformat would fail that test.
+src/test/ui-rules-fixture.json

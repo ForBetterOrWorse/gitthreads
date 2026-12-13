@@ -87,6 +87,15 @@ pub fn set(conn: &Connection, scope: AlertScope, key: &str, enabled: bool) -> ru
     Ok(())
 }
 
+/// Stores every rule, or none. The caller has validated the keys.
+pub fn set_all(conn: &Connection, rules: &[AlertRule]) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    for rule in rules {
+        set(&tx, rule.scope, &rule.key, rule.enabled)?;
+    }
+    tx.commit()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -28,7 +28,7 @@ const APP_COMMANDS: &[&str] = &[
     "open_link",
     "open_on_github",
     "get_alert_rules",
-    "set_alert_rule",
+    "set_alert_rules",
     "get_auto_done_rules",
     "set_auto_done_rule",
     "export_data",

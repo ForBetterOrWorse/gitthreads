@@ -176,7 +176,7 @@ Commands are wrapped in `src/ipc/commands.ts`, where `CommandTable` maps each co
 | Action queue        | `queued_action_count`, `send_queued_actions`                                                                                                      |
 | Links               | `open_link`, `open_on_github`                                                                                                                     |
 | Conversations       | `get_cached_conversation`, `fetch_conversation`, `fetch_pr_checks`, `delete_branch`, `delete_merged_branches`                                     |
-| Settings and backup | `get_alert_rules`, `set_alert_rule`, `get_auto_done_rules`, `set_auto_done_rule`, `export_data`, `import_data`                                    |
+| Settings and backup | `get_alert_rules`, `set_alert_rules`, `get_auto_done_rules`, `set_auto_done_rule`, `export_data`, `import_data`                                   |
 | Window              | `first_screen_rendered`, `quit_app`                                                                                                               |
 | App updates         | `get_app_update`, `download_app_update`, `restart_to_update`                                                                                      |
 
@@ -385,6 +385,8 @@ Pure functions, each with its own tests:
 - `selectItems(threads, view)`: the list items of a view, with search, filters, and sort. An attention item's key is `<threadId>:<category>`; a thread item's key is the thread id. Search matches titles and exact pull request or issue numbers, with or without `#` (`docs/adr/2026-11-30-conversation-content-search.md`, `docs/adr/2026-12-04-search-by-number.md`).
 
 - `sectionStarts(items, today)` (`src/inbox/date-sections.ts`): for each item of a newest-first list, the date section it opens, or `null`. `today` is local midnight, from `useStartOfToday`, which moves at midnight and is read again when the window's focus changes.
+
+`homeOf` and the Inbox unread count have Rust twins (`alerts::home_of` and `threads::unread_item_count`), because the window applies them to the threads it shows, which lag the database while changes are held, and Rust applies them to the database for alerts and the app icon badge. A shared fixture keeps the twins in step (`docs/development.md`, "Regenerate the UI rules fixture").
 
 ### Thread list layout
 
