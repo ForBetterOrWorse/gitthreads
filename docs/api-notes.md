@@ -388,6 +388,14 @@ This section follows GitHub's public GraphQL schema ([`schema.docs.graphql`](htt
 
   The app drops any other fragment. It stores only the fragment and appends it to the page it builds from stored fields, so the host and path never come from `url`. GitHub ignores a fragment it does not recognize.
 
+## 9. Bot accounts
+
+GitHub marks a GitHub App account, such as Dependabot, Renovate, or GitHub Actions, as a bot. The app reads it from the author of a thread and of each conversation item (checked 2026-12-14).
+
+- GraphQL: an `Actor` field such as `author` resolves to `__typename: "Bot"` for a GitHub App account and `"User"` for a person. A machine user, a normal account run by a script, is a `User`. Bot logins in GraphQL have no `[bot]` suffix (`dependabot`).
+- REST: a user object has `"type": "Bot"`, and the login has the suffix (`dependabot[bot]`). The app strips the suffix, so a bot's login reads the same from both APIs.
+- `author` is `null` for a deleted account, which GitHub shows as `ghost`. The app treats it as not a bot.
+
 ## API change watch
 
 The app's tests run against the mock server, which does not model GitHub's API versions or schema, so a change on GitHub's side leaves CI green. A monthly workflow, "GitHub API watch", fills that gap for both APIs. It reads only public files from the `github/docs` repository and never calls `api.github.com`, so it needs no token. When either API changed in a way that touches the app, it opens one pull request titled "GitHub API watch: changes to review". The report on both APIs is the pull request body. Merging the pull request advances the recorded markers. The decision is in `docs/adr/2026-12-06-api-change-watch.md`.
