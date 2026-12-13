@@ -2,6 +2,9 @@ fragment IssueActivityFields on IssueOrPullRequest {
   __typename
   ... on Issue {
     viewerDidAuthor
+    author {
+      __typename
+    }
     state
     stateReason
     body
@@ -12,6 +15,9 @@ fragment IssueActivityFields on IssueOrPullRequest {
   }
   ... on PullRequest {
     viewerDidAuthor
+    author {
+      __typename
+    }
     state
     isDraft
     headRefOid

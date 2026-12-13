@@ -2,11 +2,17 @@ fragment IssueStateFields on IssueOrPullRequest {
   __typename
   ... on Issue {
     viewerDidAuthor
+    author {
+      __typename
+    }
     state
     stateReason
   }
   ... on PullRequest {
     viewerDidAuthor
+    author {
+      __typename
+    }
     state
     isDraft
     headRefOid

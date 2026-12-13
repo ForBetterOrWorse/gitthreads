@@ -55,7 +55,7 @@ pub struct BackupAccount {
     pub login: String,
     pub avatar_url: String,
     pub alert_rules: Vec<BackupAlertRule>,
-    /// Export writes all six rules. A backup without the field leaves the local rules alone.
+    /// Export writes all nine rules. A backup without the field leaves the local rules alone.
     #[serde(default)]
     pub auto_done_rules: Vec<BackupAutoDoneRule>,
     pub threads: Vec<BackupThread>,
@@ -78,8 +78,8 @@ pub struct BackupAutoDoneRule {
 }
 
 /// Every `thread` column except `latest_comment_body`, `checked_for`, `first_new_fragment`,
-/// `first_new_anchor`, `ci_pr_number`, `ci_pr_checked_for`, `head_branch_exists`, and the
-/// `ci_run_*` match columns, which the next sync rebuilds.
+/// `first_new_anchor`, `ci_pr_number`, `ci_pr_checked_for`, `head_branch_exists`, `head_branch_deletable`,
+/// `opened_by_bot`, and the `ci_run_*` match columns, which the next sync rebuilds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupThread {

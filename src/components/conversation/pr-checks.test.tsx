@@ -85,11 +85,12 @@ describe('PrChecks', () => {
     expect(screen.getByText('Required')).toBeVisible();
   });
 
-  it('should say when the commit has no checks', async () => {
+  it('should show nothing when the commit has no checks', async () => {
     installTauriMocks({ fetch_pr_checks: () => checks({ state: null }) });
     render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
 
-    expect(await screen.findByText('The latest commit has no checks.')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'PR checks' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'PR checks' })).not.toBeInTheDocument());
   });
 
   it('should offer to try again after a load failure and show the checks when the retry works', async () => {
@@ -100,7 +101,7 @@ describe('PrChecks', () => {
         if (calls === 1) {
           throw { kind: 'other', message: 'boom' };
         }
-        return checks({ state: null });
+        return mixed;
       },
     });
     render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
@@ -108,7 +109,7 @@ describe('PrChecks', () => {
     expect(await screen.findByText("Couldn't load PR checks.")).toBeVisible();
     await userEvent.click(screen.getAllByRole('button', { name: 'Try again' })[0]);
 
-    expect(await screen.findByText('The latest commit has no checks.')).toBeVisible();
+    expect(await screen.findByText('Some checks were not successful')).toBeVisible();
   });
 
   describe('when the checks fail to load', () => {
@@ -171,7 +172,7 @@ describe('PrChecks', () => {
           if (args.threadId === 't1') {
             throw { kind: 'forbidden' };
           }
-          return checks({ state: null });
+          return mixed;
         },
       });
       const { rerender } = render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
@@ -180,7 +181,7 @@ describe('PrChecks', () => {
 
       rerender(<PrChecks threadId="t2" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
 
-      expect(await screen.findByText('The latest commit has no checks.')).toBeVisible();
+      expect(await screen.findByText('Some checks were not successful')).toBeVisible();
       expect(onPullRequestError).toHaveBeenLastCalledWith(null);
     });
 

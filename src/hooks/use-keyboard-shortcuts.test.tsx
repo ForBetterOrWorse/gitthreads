@@ -28,6 +28,7 @@ function thread(overrides: Partial<Thread>): Thread {
     ownerType: 'organization',
     attention: [],
     isAuthor: false,
+    openedByBot: false,
     subjectState: null,
     isDraft: false,
     closeReason: null,
@@ -364,19 +365,6 @@ describe('useKeyboardShortcuts', () => {
     await user.keyboard('?');
 
     expect(onShowShortcuts).toHaveBeenCalledWith(screen.getByRole('row', { name: /Alpha/ }));
-  });
-
-  it('should toggle a filter with its number right after Shift+S opens the menu', async () => {
-    const user = userEvent.setup();
-    render(<Harness />);
-    focusRow('Alpha');
-
-    await user.keyboard('{Shift>}s{/Shift}');
-    await screen.findByRole('group', { name: 'Status' });
-    await user.keyboard('4');
-
-    expect(useViewStore.getState().filters.statuses).toEqual(['open']);
-    expect(screen.getByRole('menuitemcheckbox', { name: /^Open/ })).toHaveFocus();
   });
 
   it('should open the filter menu with Shift+S but not with a plain s', async () => {

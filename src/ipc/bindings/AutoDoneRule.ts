@@ -2,6 +2,7 @@
 
 /**
  * One Auto-done switch. When a PR or issue matching it closes or merges, the app marks it Done.
- * Yours means a thread the user opened, and Others means any PR or issue the user did not open.
+ * Yours means a thread the user opened. Others means any PR or issue opened by a person other
+ * than the user. Bots means any PR or issue opened by a bot (a GitHub App account).
  */
-export type AutoDoneRule = "your-pr-merged" | "your-pr-closed" | "your-issue-closed" | "other-pr-merged" | "other-pr-closed" | "other-issue-closed";
+export type AutoDoneRule = "your-pr-merged" | "your-pr-closed" | "your-issue-closed" | "other-pr-merged" | "other-pr-closed" | "other-issue-closed" | "bot-pr-merged" | "bot-pr-closed" | "bot-issue-closed";

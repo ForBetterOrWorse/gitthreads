@@ -14,6 +14,8 @@ pub struct AutoDoneFacts {
     pub subject_state: Option<SubjectState>,
     pub is_draft: bool,
     pub is_author: bool,
+    /// Opened by a bot account. A thread the user opened is Yours even when this is true.
+    pub opened_by_bot: bool,
     /// `None` until the head branch has been checked.
     pub head_branch_exists: Option<bool>,
     /// RFC 3339 time of the thread's latest activity, as GitHub reports it.
@@ -28,15 +30,20 @@ pub fn matching_rule(
     subject_type: SubjectType,
     subject_state: Option<SubjectState>,
     is_author: bool,
+    opened_by_bot: bool,
 ) -> Option<AutoDoneRule> {
     use AutoDoneRule::*;
-    match (subject_type, subject_state, is_author) {
-        (SubjectType::PullRequest, Some(SubjectState::Merged), true) => Some(YourPrMerged),
-        (SubjectType::PullRequest, Some(SubjectState::Closed), true) => Some(YourPrClosed),
-        (SubjectType::Issue, Some(SubjectState::Closed), true) => Some(YourIssueClosed),
-        (SubjectType::PullRequest, Some(SubjectState::Merged), false) => Some(OtherPrMerged),
-        (SubjectType::PullRequest, Some(SubjectState::Closed), false) => Some(OtherPrClosed),
-        (SubjectType::Issue, Some(SubjectState::Closed), false) => Some(OtherIssueClosed),
+    let (merged_pr, closed_pr, closed_issue) = if is_author {
+        (YourPrMerged, YourPrClosed, YourIssueClosed)
+    } else if opened_by_bot {
+        (BotPrMerged, BotPrClosed, BotIssueClosed)
+    } else {
+        (OtherPrMerged, OtherPrClosed, OtherIssueClosed)
+    };
+    match (subject_type, subject_state) {
+        (SubjectType::PullRequest, Some(SubjectState::Merged)) => Some(merged_pr),
+        (SubjectType::PullRequest, Some(SubjectState::Closed)) => Some(closed_pr),
+        (SubjectType::Issue, Some(SubjectState::Closed)) => Some(closed_issue),
         _ => None,
     }
 }
@@ -59,7 +66,12 @@ pub fn should_mark_done(
     enabled: &HashMap<AutoDoneRule, String>,
     trigger: Trigger,
 ) -> bool {
-    let Some(rule) = matching_rule(facts.subject_type, facts.subject_state, facts.is_author) else {
+    let Some(rule) = matching_rule(
+        facts.subject_type,
+        facts.subject_state,
+        facts.is_author,
+        facts.opened_by_bot,
+    ) else {
         return false;
     };
     let Some(enabled_at) = enabled.get(&rule) else {
@@ -92,8 +104,8 @@ pub fn apply(
 ) -> rusqlite::Result<bool> {
     let facts = conn
         .query_row(
-            "SELECT t.subject_type, t.subject_state, t.is_draft, t.is_author, t.head_branch_exists,
-                    t.updated_at,
+            "SELECT t.subject_type, t.subject_state, t.is_draft, t.is_author, t.opened_by_bot,
+                    t.head_branch_exists, t.updated_at,
                     EXISTS (SELECT 1 FROM attention_event e
                             WHERE e.thread_id = t.id AND e.category = ?2 AND NOT e.cleared),
                     t.is_done OR EXISTS (SELECT 1 FROM action_queue q
@@ -119,10 +131,11 @@ pub fn apply(
                     subject_state,
                     is_draft: row.get(2)?,
                     is_author: row.get(3)?,
-                    head_branch_exists: row.get(4)?,
-                    updated_at: row.get(5)?,
-                    has_uncleared_mention: row.get(6)?,
-                    already_done_or_queued: row.get(7)?,
+                    opened_by_bot: row.get(4)?,
+                    head_branch_exists: row.get(5)?,
+                    updated_at: row.get(6)?,
+                    has_uncleared_mention: row.get(7)?,
+                    already_done_or_queued: row.get(8)?,
                 })
             },
         )
@@ -156,6 +169,7 @@ mod tests {
             subject_state: Some(subject_state),
             is_draft: false,
             is_author,
+            opened_by_bot: false,
             head_branch_exists: Some(false),
             updated_at: AFTER.to_string(),
             has_uncleared_mention: false,
@@ -228,6 +242,63 @@ mod tests {
                 false,
             ),
         ];
+
+        let bot = |subject_type, subject_state, is_author| {
+            let mut bot = facts(subject_type, subject_state, is_author);
+            bot.opened_by_bot = true;
+            bot
+        };
+        cases.push((
+            "bot PR merged",
+            bot(PullRequest, Merged, false),
+            BotPrMerged,
+            true,
+        ));
+        cases.push((
+            "bot PR closed",
+            bot(PullRequest, Closed, false),
+            BotPrClosed,
+            true,
+        ));
+        cases.push((
+            "bot issue closed",
+            bot(Issue, Closed, false),
+            BotIssueClosed,
+            true,
+        ));
+        cases.push((
+            "bot PR merged, only Other rule on",
+            bot(PullRequest, Merged, false),
+            OtherPrMerged,
+            false,
+        ));
+        cases.push((
+            "bot PR closed, only Other rule on",
+            bot(PullRequest, Closed, false),
+            OtherPrClosed,
+            false,
+        ));
+        cases.push((
+            "bot issue closed, only Other rule on",
+            bot(Issue, Closed, false),
+            OtherIssueClosed,
+            false,
+        ));
+        cases.push((
+            "your PR closed by bot flag, Your rule",
+            bot(PullRequest, Closed, true),
+            YourPrClosed,
+            true,
+        ));
+        cases.push((
+            "your PR closed by bot flag, Bot rule only",
+            bot(PullRequest, Closed, true),
+            BotPrClosed,
+            false,
+        ));
+        let mut bot_draft = bot(PullRequest, Closed, false);
+        bot_draft.is_draft = true;
+        cases.push(("bot draft", bot_draft, BotPrClosed, false));
 
         let mut no_state = facts(PullRequest, Closed, true);
         no_state.subject_state = None;

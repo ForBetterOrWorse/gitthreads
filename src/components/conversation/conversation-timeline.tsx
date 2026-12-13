@@ -72,7 +72,7 @@ import { Link } from '../link';
 import { type DiffLine, parseDiffHunk } from './diff-hunk';
 import styles from './conversation-timeline.module.css';
 
-const GHOST = { login: 'ghost', avatarUrl: 'https://github.com/ghost.png' };
+const GHOST: ConversationAuthor = { login: 'ghost', avatarUrl: 'https://github.com/ghost.png', isBot: false };
 
 const EVENT_ICONS: Record<EventKind['event'], ReactNode> = {
   merged: <GitMergeIcon />,
@@ -822,6 +822,21 @@ function ReviewDiff({ hunk }: { hunk: string }) {
   );
 }
 
+/** The login of a comment or review author, with GitHub's bot label after a GitHub App account. Event lines show the login alone, as on GitHub. */
+function AuthorName({ author }: { author: ConversationAuthor }) {
+  return (
+    <>
+      <span className={styles.identity}>{author.login}</span>
+      {author.isBot && (
+        <>
+          {' '}
+          <Label variant="secondary">bot</Label>
+        </>
+      )}
+    </>
+  );
+}
+
 type SegmentContext = { htmlUrl: string; firstNewId: string | null; expansion: Expansion };
 
 type CommentBoxProps = SegmentContext & { entry: ConversationEntry; childSegments: Segment[]; reviewCommentHeader?: boolean; headerAvatar?: boolean };
@@ -843,7 +858,7 @@ function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, revi
             <Stack direction="horizontal" wrap="wrap" align="center" gap="condensed" paddingBlock="condensed" paddingInline="normal" className={styles.boxHeader}>
               {/* The avatar beside the box takes over from 768px. This one is decorative: the login follows it. */}
               {headerAvatar && <Avatar loading="lazy" className={styles.headerAvatar} src={author.avatarUrl} size={24} alt="" />}
-              <span className={styles.identity}>{author.login}</span>
+              <AuthorName author={author} />
               {reviewCommentHeader ? <span>left a comment</span> : <RelativeTime date={new Date(entry.createdAt)} />}
               {state && (
                 <Label variant={state.variant}>
@@ -964,7 +979,7 @@ function ThreadComment({ entry, focusId = null, isFirstNew = false }: { entry: C
           header={
             <div className={styles.threadHeader}>
               <Avatar loading="lazy" className={styles.threadHeaderAvatar} src={author.avatarUrl} size={24} alt="" />
-              <span className={styles.identity}>{author.login}</span> <RelativeTime date={new Date(entry.createdAt)} />
+              <AuthorName author={author} /> <RelativeTime date={new Date(entry.createdAt)} />
             </div>
           }
         >
@@ -985,7 +1000,7 @@ function ReviewActivity({ entry, childSegments, htmlUrl, firstNewId, expansion, 
       <Timeline.Badge variant={activity.variant}>{activity.icon}</Timeline.Badge>
       <Timeline.Body className={styles.reviewBody}>
         <div className={styles.reviewSummary}>
-          <span className={styles.identity}>{author.login}</span>{' '}
+          <AuthorName author={author} />{' '}
           <span>
             {activity.text}
             {entry.onBehalfOf.length > 0 && (

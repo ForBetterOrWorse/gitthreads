@@ -12,10 +12,13 @@ export type StatusFilter = 'open' | 'draft' | 'merged' | 'completed' | 'closed';
 /** An attention item is read or unread on its own, so it filters by its own read state, not its thread's. */
 export type ReadFilter = 'read' | 'unread';
 
-/** An empty array leaves that part unfiltered. Choices within a part combine with OR, and the parts combine with AND. */
-export type ListFilters = { types: readonly TypeFilter[]; statuses: readonly StatusFilter[]; readStates: readonly ReadFilter[] };
+/** A thread opened by a GitHub App account is `bot`. Every other thread, including one with no author or not yet checked, is `people`. */
+export type AuthorFilter = 'people' | 'bot';
 
-export const NO_FILTERS: ListFilters = { types: [], statuses: [], readStates: [] };
+/** An empty array leaves that part unfiltered. Choices within a part combine with OR, and the parts combine with AND. */
+export type ListFilters = { types: readonly TypeFilter[]; statuses: readonly StatusFilter[]; authors: readonly AuthorFilter[]; readStates: readonly ReadFilter[] };
+
+export const NO_FILTERS: ListFilters = { types: [], statuses: [], authors: [], readStates: [] };
 
 /**
  * `blocked` is true when the app does not allow the action right now ("Can't …"), and absent when an attempt failed ("Couldn't …").
@@ -55,7 +58,7 @@ type ViewState = {
   openSettings: (section?: SettingsSection) => void;
   closeSettings: () => void;
   /**
-   * Resets `scope` to `'view'`, clears `selection`, and clears the type and status filters, which could hide a whole list: a type picked in Inbox would empty Your issues, where the Type group is hidden.
+   * Resets `scope` to `'view'`, clears `selection`, and clears the type, status, and author filters, which could hide a whole list: a type picked in Inbox would empty Your issues, where the Type group is hidden, and a Bots choice would empty it, where the Author group is hidden.
    * The query and the read state filter stay, since reading only unread threads is a mode the user keeps across lists, as in an email app.
    */
   setNav: (nav: NavKey) => void;

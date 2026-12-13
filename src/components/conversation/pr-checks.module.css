@@ -82,9 +82,3 @@
   color: var(--fgColor-muted);
   font: var(--text-body-shorthand-small);
 }
-
-.message {
-  margin: 0;
-  color: var(--fgColor-muted);
-  font: var(--text-body-shorthand-medium);
-}

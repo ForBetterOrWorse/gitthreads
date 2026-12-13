@@ -22,6 +22,7 @@ function thread(id: string, title: string): Thread {
     ownerType: 'organization',
     attention: [],
     isAuthor: false,
+    openedByBot: false,
     subjectState: null,
     isDraft: false,
     closeReason: null,

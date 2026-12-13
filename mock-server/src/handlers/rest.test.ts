@@ -378,7 +378,8 @@ describe('GET /repos/:owner/:repo/releases/:id', () => {
       tag_name: conversation.tagName,
       html_url: conversation.htmlUrl,
       body_html: conversation.bodyHtml,
-      author: { login: conversation.author.login, avatar_url: conversation.author.avatarUrl },
+      // The first release is the one published by a bot, whose REST login carries the `[bot]` suffix.
+      author: { login: 'github-actions[bot]', avatar_url: conversation.author.avatarUrl, type: 'Bot' },
       published_at: conversation.publishedAt,
       draft: conversation.draft,
       prerelease: conversation.prerelease,

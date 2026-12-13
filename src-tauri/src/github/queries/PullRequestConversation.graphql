@@ -15,6 +15,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
       bodyHTML
       createdAt
       author {
+        __typename
         login
         avatarUrl
       }
@@ -111,6 +112,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             minimizedReason
             createdAt
             author {
+              __typename
               login
               avatarUrl
             }
@@ -123,6 +125,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
             minimizedReason
             createdAt
             author {
+              __typename
               login
               avatarUrl
             }
@@ -145,6 +148,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
                 }
                 createdAt
                 author {
+                  __typename
                   login
                   avatarUrl
                 }

@@ -19,6 +19,10 @@ attention: Array<ThreadAttention>,
  */
 isAuthor: boolean, 
 /**
+ * Whether a bot (a GitHub App account) opened it.
+ */
+openedByBot: boolean, 
+/**
  * `None` until an activity check reads it, and always for subject types other than issues and pull requests.
  */
 subjectState: SubjectState | null, 

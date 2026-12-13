@@ -344,6 +344,7 @@ fn alias_state(kind: ActivityKind, value: Value) -> Result<StateFacts, RequestEr
         })
         .map(|discussion| StateFacts {
             is_author: discussion.viewer_did_author,
+            opened_by_bot: is_bot(discussion.author.as_ref()),
             state: None,
             close_reason: None,
             is_draft: false,
@@ -616,6 +617,8 @@ impl GitHubClient {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateFacts {
     pub is_author: bool,
+    /// Whether a bot (a GitHub App account) opened it.
+    pub opened_by_bot: bool,
     pub state: Option<SubjectState>,
     pub close_reason: Option<CloseReason>,
     /// True only while the state is open.
@@ -649,6 +652,8 @@ struct IssueStateRepository {
 struct IssueState {
     #[serde(rename = "viewerDidAuthor")]
     viewer_did_author: bool,
+    /// `null` for a deleted account.
+    author: Option<Author>,
     state: String,
     /// Only a pull request has it.
     #[serde(rename = "isDraft", default)]
@@ -666,6 +671,7 @@ impl IssueState {
             issue_state(&self.state, self.state_reason.as_deref(), self.is_draft);
         StateFacts {
             is_author: self.viewer_did_author,
+            opened_by_bot: is_bot(self.author.as_ref()),
             state,
             close_reason,
             is_draft,
@@ -684,6 +690,18 @@ struct DiscussionStateRepository {
 struct DiscussionState {
     #[serde(rename = "viewerDidAuthor")]
     viewer_did_author: bool,
+    author: Option<Author>,
+}
+
+/// The account that opened a thread. Only its type is read.
+#[derive(Debug, Deserialize)]
+struct Author {
+    #[serde(rename = "__typename")]
+    typename: String,
+}
+
+fn is_bot(author: Option<&Author>) -> bool {
+    author.is_some_and(|actor| actor.typename == "Bot")
 }
 
 #[derive(Debug, Deserialize)]
@@ -879,6 +897,7 @@ struct IssueRepository {
 struct IssueOrPullRequest {
     #[serde(rename = "viewerDidAuthor")]
     viewer_did_author: bool,
+    author: Option<Author>,
     state: String,
     /// Only a pull request has it.
     #[serde(rename = "isDraft", default)]
@@ -948,6 +967,7 @@ fn newest_comment_body(events: &[ActivityEvent]) -> Option<String> {
 
 fn facts(
     is_author: bool,
+    opened_by_bot: bool,
     state: Option<SubjectState>,
     is_draft: bool,
     close_reason: Option<CloseReason>,
@@ -958,6 +978,7 @@ fn facts(
     let events: Vec<ActivityEvent> = std::iter::once(opening_post).chain(later).collect();
     ActivityFacts {
         is_author,
+        opened_by_bot,
         state,
         is_draft,
         close_reason,
@@ -1096,6 +1117,7 @@ impl IssueOrPullRequest {
                 head_branch_deletable,
                 ..facts(
                     subject.viewer_did_author,
+                    is_bot(subject.author.as_ref()),
                     state,
                     is_draft,
                     close_reason,
@@ -1118,6 +1140,7 @@ struct DiscussionRepository {
 struct DiscussionNode {
     #[serde(rename = "viewerDidAuthor")]
     viewer_did_author: bool,
+    author: Option<Author>,
     body: String,
     #[serde(rename = "createdAt")]
     created_at: String,
@@ -1147,6 +1170,7 @@ impl DiscussionNode {
         ReadFacts {
             facts: facts(
                 discussion.viewer_did_author,
+                is_bot(discussion.author.as_ref()),
                 None,
                 false,
                 None,
@@ -1412,11 +1436,11 @@ mod tests {
         assert!(issue.starts_with("fragmentIssueActivityFieldsonIssueOrPullRequest{__typename"));
         for needle in [
             &format!(
-                "...onIssue{{viewerDidAuthorstatestateReasonbodycreatedAttimelineItems(last:25,itemTypes:[{}]){{...IssueTimelinePage}}",
+                "...onIssue{{viewerDidAuthorauthor{{__typename}}statestateReasonbodycreatedAttimelineItems(last:25,itemTypes:[{}]){{...IssueTimelinePage}}",
                 compact(ISSUE_TIMELINE_TYPES)
             ),
             &format!(
-                "...onPullRequest{{viewerDidAuthorstateisDraftheadRefOidheadRef{{idnametarget{{oid}}refUpdateRule{{allowsDeletions}}rules(first:100){{nodes{{type}}}}}}headRepository{{defaultBranchRef{{name}}}}bodycreatedAttimelineItems(last:25,itemTypes:[{}]){{...PullRequestTimelinePage}}",
+                "...onPullRequest{{viewerDidAuthorauthor{{__typename}}stateisDraftheadRefOidheadRef{{idnametarget{{oid}}refUpdateRule{{allowsDeletions}}rules(first:100){{nodes{{type}}}}}}headRepository{{defaultBranchRef{{name}}}}bodycreatedAttimelineItems(last:25,itemTypes:[{}]){{...PullRequestTimelinePage}}",
                 compact(PULL_REQUEST_TIMELINE_TYPES)
             ),
             "fragmentIssueTimelinePageonIssueTimelineItemsConnection{pageInfo{hasPreviousPagestartCursor}",
@@ -1430,7 +1454,7 @@ mod tests {
         }
         assert_eq!(
             compact(DISCUSSION_ACTIVITY_FIELDS),
-            "fragmentDiscussionActivityFieldsonDiscussion{viewerDidAuthorbodycreatedAtcomments(last:10){...DiscussionCommentPage}}fragmentDiscussionCommentPageonDiscussionCommentConnection{pageInfo{hasPreviousPagestartCursor}nodes{idbodycreatedAturlreplies(last:10){nodes{idbodycreatedAturl}}}}"
+            "fragmentDiscussionActivityFieldsonDiscussion{viewerDidAuthorauthor{__typename}bodycreatedAtcomments(last:10){...DiscussionCommentPage}}fragmentDiscussionCommentPageonDiscussionCommentConnection{pageInfo{hasPreviousPagestartCursor}nodes{idbodycreatedAturlreplies(last:10){nodes{idbodycreatedAturl}}}}"
         );
     }
 
@@ -1995,11 +2019,11 @@ mod tests {
     fn should_keep_the_state_fragment_selections() {
         assert_eq!(
             compact(ISSUE_STATE_FIELDS),
-            "fragmentIssueStateFieldsonIssueOrPullRequest{__typename...onIssue{viewerDidAuthorstatestateReason}...onPullRequest{viewerDidAuthorstateisDraftheadRefOidheadRef{idnametarget{oid}refUpdateRule{allowsDeletions}rules(first:100){nodes{type}}}headRepository{defaultBranchRef{name}}}}"
+            "fragmentIssueStateFieldsonIssueOrPullRequest{__typename...onIssue{viewerDidAuthorauthor{__typename}statestateReason}...onPullRequest{viewerDidAuthorauthor{__typename}stateisDraftheadRefOidheadRef{idnametarget{oid}refUpdateRule{allowsDeletions}rules(first:100){nodes{type}}}headRepository{defaultBranchRef{name}}}}"
         );
         assert_eq!(
             compact(DISCUSSION_STATE_FIELDS),
-            "fragmentDiscussionStateFieldsonDiscussion{viewerDidAuthor}"
+            "fragmentDiscussionStateFieldsonDiscussion{viewerDidAuthorauthor{__typename}}"
         );
     }
 
@@ -2028,11 +2052,30 @@ mod tests {
     ) -> StateFacts {
         StateFacts {
             is_author,
+            opened_by_bot: false,
             state: Some(state),
             close_reason,
             is_draft,
             head_branch_exists: (state == SubjectState::Merged).then_some(false),
             head_branch_deletable: (state == SubjectState::Merged).then_some(false),
+        }
+    }
+
+    #[test]
+    fn should_read_opened_by_bot_only_from_a_bot_author() {
+        let cases = [
+            (json!({"__typename": "Bot"}), true),
+            (json!({"__typename": "User"}), false),
+            (Value::Null, false),
+        ];
+        for (author, expected) in cases {
+            let issue = json!({
+                "viewerDidAuthor": false, "author": author, "state": "OPEN", "stateReason": null,
+            });
+            let facts = serde_json::from_value::<IssueState>(issue)
+                .unwrap()
+                .into_facts();
+            assert_eq!(facts.opened_by_bot, expected, "{author}");
         }
     }
 
@@ -2125,6 +2168,7 @@ mod tests {
             outcomes[5],
             Ok(StateFacts {
                 is_author: true,
+                opened_by_bot: false,
                 state: None,
                 close_reason: None,
                 is_draft: false,

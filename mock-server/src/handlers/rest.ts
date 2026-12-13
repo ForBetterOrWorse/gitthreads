@@ -324,7 +324,7 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
                 tag_name: conversation.tagName,
                 html_url: conversation.htmlUrl,
                 body_html: conversation.bodyHtml,
-                author: { login: conversation.author.login, avatar_url: conversation.author.avatarUrl },
+                author: { login: conversation.author.isBot ? `${conversation.author.login}[bot]` : conversation.author.login, avatar_url: conversation.author.avatarUrl, type: conversation.author.isBot ? 'Bot' : 'User' },
                 published_at: conversation.publishedAt,
                 draft: conversation.draft,
                 prerelease: conversation.prerelease,

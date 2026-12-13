@@ -23,6 +23,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     ownerType: 'organization',
     attention: [],
     isAuthor: false,
+    openedByBot: false,
     subjectState: null,
     isDraft: false,
     closeReason: null,
@@ -171,7 +172,7 @@ describe('selectItems', () => {
       const unchecked = pr({ subjectState: null });
       const merged = pr({ subjectState: 'merged' });
 
-      expect(select([unchecked, merged], { nav: { kind: 'authored', subject: 'pr' }, filters: { types: [], statuses: ['open'], readStates: [] } })).toEqual([unchecked.id]);
+      expect(select([unchecked, merged], { nav: { kind: 'authored', subject: 'pr' }, filters: { types: [], statuses: ['open'], authors: [], readStates: [] } })).toEqual([unchecked.id]);
     });
 
     it.each<['pr' | 'issue', StatusFilter[], string[]]>([
@@ -197,7 +198,7 @@ describe('selectItems', () => {
               noReason: issue({ subjectState: 'closed', closeReason: null }),
             };
 
-      const keys = select(Object.values(byName), { nav: { kind: 'authored', subject }, filters: { types: [], statuses, readStates: [] } });
+      const keys = select(Object.values(byName), { nav: { kind: 'authored', subject }, filters: { types: [], statuses, authors: [], readStates: [] } });
 
       expect([...keys].sort()).toEqual(expected.map((name) => byName[name].id).sort());
     });
@@ -210,12 +211,12 @@ describe('selectItems', () => {
     const discussion = () => makeThread({ subjectType: 'Discussion' });
 
     it.each<[string, Parameters<typeof selectItems>[1]['filters'], string[]]>([
-      ['no filter', { types: [], statuses: [], readStates: [] }, ['pr', 'draft', 'issue', 'discussion', 'release']],
-      ['one type', { types: ['pull-request'], statuses: [], readStates: [] }, ['pr', 'draft']],
-      ['two types', { types: ['issue', 'other'], statuses: [], readStates: [] }, ['issue', 'discussion', 'release']],
-      ['a status, which leaves out subjects without one', { types: [], statuses: ['open'], readStates: [] }, ['pr', 'issue']],
-      ['a type and a status together', { types: ['pull-request'], statuses: ['draft'], readStates: [] }, ['draft']],
-      ['a status no subject of the type can have', { types: ['other'], statuses: ['open'], readStates: [] }, []],
+      ['no filter', { types: [], statuses: [], authors: [], readStates: [] }, ['pr', 'draft', 'issue', 'discussion', 'release']],
+      ['one type', { types: ['pull-request'], statuses: [], authors: [], readStates: [] }, ['pr', 'draft']],
+      ['two types', { types: ['issue', 'other'], statuses: [], authors: [], readStates: [] }, ['issue', 'discussion', 'release']],
+      ['a status, which leaves out subjects without one', { types: [], statuses: ['open'], authors: [], readStates: [] }, ['pr', 'issue']],
+      ['a type and a status together', { types: ['pull-request'], statuses: ['draft'], authors: [], readStates: [] }, ['draft']],
+      ['a status no subject of the type can have', { types: ['other'], statuses: ['open'], authors: [], readStates: [] }, []],
     ])('should narrow a repository to %s', (_, filters, expected) => {
       const byName: Record<string, Thread> = { pr: openPr(), draft: draftPr(), issue: openIssue(), discussion: discussion(), release: makeThread({ subjectType: 'Release' }) };
 
@@ -224,19 +225,46 @@ describe('selectItems', () => {
       expect([...keys].sort()).toEqual(expected.map((name) => byName[name].id).sort());
     });
 
+    it.each<[string, Parameters<typeof selectItems>[1]['filters'], string[]]>([
+      ['Bots', { ...NO_FILTERS, authors: ['bot'] }, ['botPr', 'botIssue']],
+      ['People', { ...NO_FILTERS, authors: ['people'] }, ['humanPr', 'release', 'uncheckedPr']],
+      ['People and Bots', { ...NO_FILTERS, authors: ['people', 'bot'] }, ['botPr', 'botIssue', 'humanPr', 'release', 'uncheckedPr']],
+      ['Bots and Pull requests', { ...NO_FILTERS, types: ['pull-request'], authors: ['bot'] }, ['botPr']],
+    ])('should narrow a repository to the authors %s', (_, filters, expected) => {
+      const byName: Record<string, Thread> = {
+        botPr: makeThread({ subjectType: 'PullRequest', subjectState: 'open', openedByBot: true }),
+        botIssue: makeThread({ subjectType: 'Issue', subjectState: 'open', openedByBot: true }),
+        humanPr: makeThread({ subjectType: 'PullRequest', subjectState: 'open' }),
+        release: makeThread({ subjectType: 'Release' }),
+        uncheckedPr: makeThread({ subjectType: 'PullRequest', subjectState: null }),
+      };
+
+      const keys = select(Object.values(byName), { nav: { kind: 'repo', repo: 'acme/web' }, filters });
+
+      expect([...keys].sort()).toEqual(expected.map((name) => byName[name].id).sort());
+    });
+
+    it('should filter attention items by whether a bot opened their thread', () => {
+      const botMention = makeThread({ openedByBot: true, attention: [item('mention')] });
+      const humanMention = makeThread({ attention: [item('mention')] });
+
+      expect(select([botMention, humanMention], { nav: { kind: 'attention' }, filters: { ...NO_FILTERS, authors: ['bot'] } })).toEqual([`${botMention.id}:mention`]);
+      expect(select([botMention, humanMention], { nav: { kind: 'attention' }, filters: { ...NO_FILTERS, authors: ['people'] } })).toEqual([`${humanMention.id}:mention`]);
+    });
+
     it('should filter Inbox attention items by their thread', () => {
       const mentionedPr = makeThread({ subjectType: 'PullRequest', subjectState: 'open', attention: [item('mention')] });
       const mentionedIssue = makeThread({ subjectType: 'Issue', subjectState: 'open', attention: [item('mention')] });
 
-      expect(select([mentionedPr, mentionedIssue], { filters: { types: ['pull-request'], statuses: [], readStates: [] } }).sort()).toEqual([mentionedPr.id, `${mentionedPr.id}:mention`].sort());
-      expect(select([mentionedPr, mentionedIssue], { nav: { kind: 'attention' }, filters: { types: ['issue'], statuses: [], readStates: [] } })).toEqual([`${mentionedIssue.id}:mention`]);
+      expect(select([mentionedPr, mentionedIssue], { filters: { types: ['pull-request'], statuses: [], authors: [], readStates: [] } }).sort()).toEqual([mentionedPr.id, `${mentionedPr.id}:mention`].sort());
+      expect(select([mentionedPr, mentionedIssue], { nav: { kind: 'attention' }, filters: { types: ['issue'], statuses: [], authors: [], readStates: [] } })).toEqual([`${mentionedIssue.id}:mention`]);
     });
 
     it('should filter a search of all repositories', () => {
       const pr = makeThread({ subjectType: 'PullRequest', title: 'Fix login', repoFullName: 'acme/api' });
       const anIssue = makeThread({ subjectType: 'Issue', title: 'Fix login', repoFullName: 'acme/docs' });
 
-      expect(select([pr, anIssue], { query: 'login', scope: 'all', filters: { types: ['issue'], statuses: [], readStates: [] } })).toEqual([anIssue.id]);
+      expect(select([pr, anIssue], { query: 'login', scope: 'all', filters: { types: ['issue'], statuses: [], authors: [], readStates: [] } })).toEqual([anIssue.id]);
     });
   });
 

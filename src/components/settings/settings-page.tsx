@@ -72,7 +72,7 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
           </Heading>
         </Stack>
       </PageLayout.Header>
-      <PageLayout.Pane position="start" sticky>
+      <PageLayout.Pane position="start" sticky className={styles.pane}>
         <NavList className={styles.nav}>
           <NavList.Heading as="h2" visuallyHidden>
             Settings sections

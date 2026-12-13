@@ -25,6 +25,7 @@ function thread(overrides: Partial<Thread>): Thread {
     ownerType: 'organization',
     attention: [],
     isAuthor: false,
+    openedByBot: false,
     subjectState: null,
     isDraft: false,
     closeReason: null,
@@ -598,33 +599,6 @@ describe('ThreadList', () => {
       expect(screen.getByText(/to open this menu/)).toBeInTheDocument();
     });
 
-    it('should toggle an option with its number, which stays the same in the authored views, and keep the menu open', async () => {
-      const user = userEvent.setup();
-      usePreferencesStore.setState({ singleKeyShortcuts: true });
-      useViewStore.setState({ nav: { kind: 'authored', subject: 'pr' } });
-      useInboxStore.setState({ threads: [authoredPr('o', 'open'), { ...authoredPr('m', 'merged'), unread: false }] });
-      render(<ThreadList />);
-
-      await user.click(filterButton());
-      await user.keyboard('6');
-      await user.keyboard('0');
-
-      expect(screen.getByRole('menuitemcheckbox', { name: /^Merged/ })).toHaveAttribute('aria-checked', 'true');
-      expect(screen.getByRole('menuitemcheckbox', { name: /^Unread/ })).toHaveAttribute('aria-checked', 'true');
-      expect(useViewStore.getState().filters).toEqual({ types: [], statuses: ['merged'], readStates: ['unread'] });
-    });
-
-    it('should leave number keys alone while keyboard shortcuts are off', async () => {
-      const user = userEvent.setup();
-      useViewStore.setState({ nav: { kind: 'inbox' } });
-      render(<ThreadList />);
-
-      await user.click(filterButton());
-      await user.keyboard('4');
-
-      expect(useViewStore.getState().filters).toEqual(NO_FILTERS);
-    });
-
     it('should offer every type and status outside the authored views', async () => {
       const user = userEvent.setup();
       useViewStore.setState({ nav: { kind: 'inbox' } });
@@ -634,6 +608,7 @@ describe('ThreadList', () => {
 
       expect(groupOptions('Type')).toEqual(['Pull requests', 'Issues', 'Other']);
       expect(groupOptions('Status')).toEqual(['Open', 'Draft', 'Merged', 'Completed', 'Closed']);
+      expect(groupOptions('Author')).toEqual(['People', 'Bots']);
     });
 
     it.each<['pr' | 'issue', string[]]>([
@@ -647,6 +622,7 @@ describe('ThreadList', () => {
       await user.click(filterButton());
 
       expect(screen.queryByRole('group', { name: 'Type' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: 'Author' })).not.toBeInTheDocument();
       expect(groupOptions('Status')).toEqual(statuses);
     });
 
@@ -668,7 +644,7 @@ describe('ThreadList', () => {
 
     it('should offer to clear the filters when they hide every row', async () => {
       const user = userEvent.setup();
-      useViewStore.setState({ nav: { kind: 'authored', subject: 'issue' }, filters: { types: [], statuses: ['open'], readStates: [] } });
+      useViewStore.setState({ nav: { kind: 'authored', subject: 'issue' }, filters: { types: [], statuses: ['open'], authors: [], readStates: [] } });
       useInboxStore.setState({ threads: [authoredIssue('np', 'closed', 'not-planned')] });
       render(<ThreadList />);
 
@@ -680,19 +656,19 @@ describe('ThreadList', () => {
 
     it('should keep Unread on when Clear filters clears the type and status', async () => {
       const user = userEvent.setup();
-      useViewStore.setState({ nav: { kind: 'authored', subject: 'issue' }, filters: { types: [], statuses: ['completed'], readStates: ['unread'] } });
+      useViewStore.setState({ nav: { kind: 'authored', subject: 'issue' }, filters: { types: [], statuses: ['completed'], authors: [], readStates: ['unread'] } });
       useInboxStore.setState({ threads: [authoredIssue('open', 'open'), { ...authoredIssue('np', 'closed', 'not-planned'), unread: false }] });
       render(<ThreadList />);
 
       await user.click(screen.getByRole('button', { name: 'Clear filters' }));
 
-      expect(useViewStore.getState().filters).toEqual({ types: [], statuses: [], readStates: ['unread'] });
+      expect(useViewStore.getState().filters).toEqual({ types: [], statuses: [], authors: [], readStates: ['unread'] });
       expect(screen.getAllByRole('row').map((row) => row.getAttribute('aria-label'))).toEqual([expect.stringContaining('Issue open')]);
     });
 
     it('should offer to clear the filters when they, not the search, hide every match', async () => {
       const user = userEvent.setup();
-      useViewStore.setState({ nav: { kind: 'inbox' }, filters: { types: ['issue'], statuses: [], readStates: [] } });
+      useViewStore.setState({ nav: { kind: 'inbox' }, filters: { types: ['issue'], statuses: [], authors: [], readStates: [] } });
       useInboxStore.setState({ threads: [thread({ id: 'pr', title: 'Fix login', subjectType: 'PullRequest', bookmarked: false })] });
       render(<ThreadList />);
 

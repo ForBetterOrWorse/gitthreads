@@ -162,6 +162,7 @@ mod tests {
             &threads::CheckedActivity {
                 state: threads::CheckedState {
                     is_author: true,
+                    opened_by_bot: false,
                     subject_state: None,
                     is_draft: false,
                     close_reason: None,

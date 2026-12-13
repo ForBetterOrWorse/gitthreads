@@ -215,7 +215,8 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
     }
   }
 
-  if (pullRequestError !== null) {
+  // A pull request whose head commit has no checks has nothing to show, as on GitHub.
+  if (pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0)) {
     return null;
   }
 
@@ -229,8 +230,6 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
         <SkeletonText lines={2} aria-hidden="true" />
       </div>
     );
-  } else if (data.checks.length === 0) {
-    content = <p className={styles.message}>The latest commit has no checks.</p>;
   } else {
     content = <ChecksBox checks={data} />;
   }

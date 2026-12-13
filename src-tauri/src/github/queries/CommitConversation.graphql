@@ -24,6 +24,7 @@ query CommitConversation($owner: String!, $name: String!, $oid: GitObjectID!) {
             minimizedReason
             createdAt
             author {
+              __typename
               login
               avatarUrl
             }

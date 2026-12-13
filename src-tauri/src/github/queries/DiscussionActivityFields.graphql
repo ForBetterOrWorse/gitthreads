@@ -1,5 +1,8 @@
 fragment DiscussionActivityFields on Discussion {
   viewerDidAuthor
+  author {
+    __typename
+  }
   body
   createdAt
   comments(last: 10) {
