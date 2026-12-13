@@ -41,7 +41,10 @@ pub enum Failure {
     Denied,
     Expired,
     Disabled,
-    Network,
+    /// A request could not reach GitHub.
+    Offline,
+    /// GitHub answered a request with a `5xx`.
+    ServerError,
     Storage(StorageCause),
     /// GitHub granted scopes other than the ones requested.
     ScopeMismatch,
@@ -54,7 +57,8 @@ impl Failure {
             Self::Denied => DeviceSignInFailure::Denied,
             Self::Expired => DeviceSignInFailure::Expired,
             Self::Disabled => DeviceSignInFailure::Disabled,
-            Self::Network => DeviceSignInFailure::Network,
+            Self::Offline => DeviceSignInFailure::Offline,
+            Self::ServerError => DeviceSignInFailure::ServerError,
             Self::Storage(cause) => DeviceSignInFailure::Storage { cause },
             Self::ScopeMismatch => DeviceSignInFailure::ScopeMismatch,
             Self::Other => DeviceSignInFailure::Other,
@@ -245,10 +249,11 @@ impl TokenBody {
     }
 }
 
-/// What one request produced: a parsed body, or a reason to retry or give up.
+/// What one request produced: a parsed body, or a reason to retry or give up. `Transient` holds
+/// the failure to report when the retries run out.
 enum Reply<T> {
     Body(T),
-    Transient,
+    Transient(Failure),
     Unreadable,
 }
 
@@ -281,7 +286,7 @@ impl DeviceFlow<'_> {
             .body(body);
         match request.send().await {
             Ok(response) => read_body(response).await,
-            Err(_) => Reply::Transient,
+            Err(_) => Reply::Transient(Failure::Offline),
         }
     }
 
@@ -293,7 +298,7 @@ impl DeviceFlow<'_> {
         ];
         let body: DeviceCodeBody = match self.post(DEVICE_CODE_PATH, &fields).await {
             Reply::Body(body) => body,
-            Reply::Transient => return Err(Failure::Network),
+            Reply::Transient(failure) => return Err(failure),
             Reply::Unreadable => return Err(Failure::Other),
         };
         if let Some(error) = body.error {
@@ -346,10 +351,10 @@ impl DeviceFlow<'_> {
             };
             let body = match reply {
                 Reply::Body(body) => body,
-                Reply::Transient => {
+                Reply::Transient(failure) => {
                     transient_errors += 1;
                     if transient_errors > MAX_CONSECUTIVE_TRANSIENT_ERRORS {
-                        return Err(Failure::Network.into());
+                        return Err(failure.into());
                     }
                     continue;
                 }
@@ -392,11 +397,11 @@ impl DeviceFlow<'_> {
 /// status below `500`.
 async fn read_body<T: for<'de> Deserialize<'de>>(response: Response) -> Reply<T> {
     if response.status().is_server_error() {
-        return Reply::Transient;
+        return Reply::Transient(Failure::ServerError);
     }
     match response.bytes().await {
         Ok(bytes) => serde_json::from_slice(&bytes).map_or(Reply::Unreadable, Reply::Body),
-        Err(_) => Reply::Transient,
+        Err(_) => Reply::Transient(Failure::Offline),
     }
 }
 
@@ -606,7 +611,7 @@ mod tests {
                 reply(json!({"error": "incorrect_client_credentials"})),
                 Failure::Other,
             ),
-            (ResponseTemplate::new(503), Failure::Network),
+            (ResponseTemplate::new(503), Failure::ServerError),
             (reply(json!({"unexpected": true})), Failure::Other),
         ] {
             let server = MockServer::start().await;
@@ -627,7 +632,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_report_a_network_failure_when_the_device_code_request_cannot_connect() {
+    async fn should_report_offline_when_the_device_code_request_cannot_connect() {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -647,7 +652,7 @@ mod tests {
             .request_device_code()
             .await;
 
-        assert_eq!(result.unwrap_err(), Failure::Network);
+        assert_eq!(result.unwrap_err(), Failure::Offline);
     }
 
     #[tokio::test]
@@ -792,7 +797,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_give_up_with_network_after_repeated_server_errors() {
+    async fn should_give_up_with_server_error_after_repeated_server_errors() {
         let (result, waits, _) = poll_with(vec![
             ResponseTemplate::new(500),
             ResponseTemplate::new(500),
@@ -801,7 +806,7 @@ mod tests {
         ])
         .await;
 
-        assert_eq!(result.unwrap_err(), Stop::Failed(Failure::Network));
+        assert_eq!(result.unwrap_err(), Stop::Failed(Failure::ServerError));
         assert_eq!(waits.len(), 4);
     }
 

@@ -29,7 +29,10 @@ export function ReplaceTokenForm() {
       }
       await signIn(token);
     } catch (reason) {
-      setError(isSignInError(reason) ? reason : { kind: 'network', message: String(reason) });
+      if (!isSignInError(reason)) {
+        throw reason;
+      }
+      setError(reason);
       throw reason;
     } finally {
       setBusy(false);
@@ -37,5 +40,16 @@ export function ReplaceTokenForm() {
     clearNoExpiryDismissal();
   }
 
-  return <TokenPanel onSubmit={handleSubmit} error={error} busy={busy} submitLabel="Replace token" successText="Token replaced." mockTokens={mockMode && login ? [`ghp_${login}`, `ghp_2_${login}`] : undefined} unavailableReason={unavailableReason} />;
+  return (
+    <TokenPanel
+      onSubmit={handleSubmit}
+      error={error}
+      busy={busy}
+      submitLabel="Replace token"
+      purpose="replaceToken"
+      successText="Token replaced."
+      mockTokens={mockMode && login ? [`ghp_${login}`, `ghp_2_${login}`] : undefined}
+      unavailableReason={unavailableReason}
+    />
+  );
 }

@@ -4,4 +4,4 @@ import type { StorageCause } from "./StorageCause";
 /**
  * Why a device sign-in ended without a session.
  */
-export type DeviceSignInFailure = { "kind": "denied" } | { "kind": "expired" } | { "kind": "disabled" } | { "kind": "network" } | { "kind": "storage", cause: StorageCause, } | { "kind": "otherAccount", signedIn: string, attempted: string, } | { "kind": "scopeMismatch" } | { "kind": "other" };
+export type DeviceSignInFailure = { "kind": "denied" } | { "kind": "expired" } | { "kind": "disabled" } | { "kind": "offline" } | { "kind": "rateLimited", resumeAt: string, } | { "kind": "serverError" } | { "kind": "storage", cause: StorageCause, } | { "kind": "otherAccount", signedIn: string, attempted: string, } | { "kind": "scopeMismatch" } | { "kind": "other" };

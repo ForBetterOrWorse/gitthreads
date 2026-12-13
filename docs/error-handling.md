@@ -48,6 +48,21 @@ A run deletes many branches one at a time and takes about a second or two per pu
 - **Waiting after a stop.** After a server error or another HTTP error, the dialog's delete button counts down 15 seconds, then 30 seconds, then 1 minute for every later stop, and starts at 15 seconds again after a run that gets through. The count is in memory, so an app restart resets it, and a bulk run has no press limit. Pressing the button afterward deletes only the pull requests the run did not try.
 - **Offline and a rate limit.** The toolbar button is unavailable (`aria-disabled`), with the reason in its tooltip like the row buttons, unless a run goes or stopped with branches not tried, which it reopens. A dialog already open when the connection drops or a rate limit starts shows the reason in its banner, and its delete button is unavailable until GitHub is reachable (offline), until the shown reset time passes (rate limit), or, after an offline stop, until a sync has succeeded again.
 
+## Sign-in
+
+Rust sends the UI a typed kind for every sign-in failure, never GitHub's wording or an HTTP status. A problem with the token itself (expired, mistyped, wrong scopes, another account) shows between the field and the button.
+
+On the sign-in screen, a failure about GitHub or the connection shows as a banner across the top of the screen, from either sign-in method. The banner stays when the user switches between "Sign in with GitHub" and the token, because the cause holds for both. It goes when the next press starts.
+
+- **Offline:** a warning banner. The buttons stay usable, because no sync runs on the sign-in screen to tell when the connection returns, so the next press is the retry.
+- **A rate limit:** a warning banner with the reset time, taken from GitHub's answer. Both Sign in buttons are unavailable until then, with the time in their tooltip, as buttons in the app are during a rate limit.
+- **A server error or any unexpected answer:** an error banner saying GitHub is having trouble. The buttons stay usable.
+- **No automatic retry.** The user presses the button again.
+
+"Sign in with GitHub" tells a dropped connection from a server error at every step: the code request, the polling, and the account check.
+
+Settings › Replace token sits under the app's own banners, so it is unavailable offline and during a rate limit before any press, like the other buttons that need GitHub. A server error shows between the field and the button.
+
 ## Queued actions
 
 **Which triage actions work offline or during a rate limit.** Bookmark, Remove bookmark, and Mark as unread never reach GitHub, so they always work. Mark as done, Mark as read, Subscribe, and Unsubscribe are unavailable (`aria-disabled`, with "Unavailable offline" or "Unavailable until 3:42 PM" in the tooltip), and so are Refresh, Delete branch, and Replace token. Done and Read cover the whole GitHub thread. While the app can't see new activity, a Done sent later could hide a comment the user never saw. Changes queued before the pause still send afterward. The same gate applies to keyboard shortcuts, which announce the reason. A thread opened while GitHub can't be reached is marked read after the first good sync once it can, if the thread is still open. Waiting for that sync lets activity that arrived meanwhile reach the inbox first, so the read never covers a comment the user hasn't seen. One rate limit time, the one the app banner shows, feeds the banner, the gate, every tooltip, and Refresh.
@@ -75,13 +90,13 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 | Triage actions                             | User       | After each good sync, with no limit                                                                     | App banner after three failed sends. A local save failure shows in the list        |
 | Delete branch                              | User       | Button, at most three presses                                                                           | Box in place of the prompt                                                         |
 | Delete merged branches                     | User       | Button, after a wait for a server error                                                                 | Progress on the button, results in the dialog, an app banner when it ends closed   |
-| Sign-in, backup, erase data                | User       | Button                                                                                                  | Beside the control                                                                 |
+| Replace token, backup, erase data          | User       | Button                                                                                                  | Beside the control                                                                 |
+| Sign-in screen                             | User       | Button                                                                                                  | Banner at the top of the screen, or beside the field for a token problem           |
 | Sign-out                                   | User       | Try again                                                                                               | App banner, because the account menu has closed and leaves no control to anchor to |
 
 ## Known gaps
 
 Places where the app departs from the rules above, or where no rule decides yet:
 
-- Sign-in names a rate limit without the reset time, and can show GitHub's raw message or a bare HTTP status.
 - The sign-out dialog's Try again is green.
 - The Auto-done and Desktop alerts switches say nothing when a save fails, and the page is blank when loading fails.

@@ -37,7 +37,6 @@ describe('TokenPanel', () => {
   });
 
   it.each<[string, SignInError, string]>([
-    ['network', { kind: 'network', message: 'timed out' }, 'timed out'],
     ['full disk', { kind: 'storage', cause: 'diskFull' }, "Couldn't save the session because your disk is full."],
     ['blocked storage', { kind: 'storage', cause: 'credentialStore' }, "Couldn't save the session to your computer's storage. Unlock it, or allow access if it asks."],
     ['unknown storage', { kind: 'storage', cause: 'other' }, "Couldn't save the session on this computer. Try again later."],
@@ -139,5 +138,11 @@ describe('TokenPanel', () => {
     expect(openLink).toHaveBeenCalledWith({
       url: 'https://github.com/settings/tokens/new?scopes=notifications,read:org,repo&description=GitThreads',
     });
+  });
+
+  it('should word the server error for Replace token', () => {
+    render(<TokenPanel onSubmit={noop} error={{ kind: 'serverError' }} busy={false} purpose="replaceToken" submitLabel="Replace token" />);
+
+    expect(screen.getByText("Couldn't replace the token. GitHub is having trouble. Try again in a few minutes.")).toBeInTheDocument();
   });
 });

@@ -98,9 +98,9 @@ describe('POST /login/device/code', () => {
     expect(body).not.toHaveProperty('device_code');
   });
 
-  it('should answer the network outcome with a 503', async () => {
+  it('should answer the server-error outcome with a 503', async () => {
     const { state, form } = setup();
-    state.deviceOutcome = 'network';
+    state.deviceOutcome = 'server-error';
 
     const response = await form('/login/device/code', { client_id: MOCK_CLIENT_ID });
 

@@ -669,8 +669,19 @@ pub enum SignInError {
     MissingScopes { missing: Vec<String> },
     #[error("the token has scopes the app does not use: {}", .extra.join(", "))]
     ExtraScopes { extra: Vec<String> },
-    #[error("{message}")]
-    Network { message: String },
+    #[error("offline")]
+    Offline,
+    /// GitHub's rate limit stopped the request. `resume_at` (RFC 3339) is when GitHub accepts
+    /// requests again.
+    #[error("rate limited until {resume_at}")]
+    RateLimited {
+        #[serde(rename = "resumeAt")]
+        resume_at: String,
+    },
+    /// GitHub answered with a `5xx` or with anything else the app does not expect. GitHub's
+    /// message stays in Rust.
+    #[error("GitHub had a problem")]
+    ServerError,
     #[error("the session could not be saved")]
     Storage { cause: StorageCause },
     /// Another account is signed in. The user signs out first to switch. Both are logins.
@@ -771,7 +782,13 @@ pub enum DeviceSignInFailure {
     Denied,
     Expired,
     Disabled,
-    Network,
+    Offline,
+    /// GitHub's rate limit stopped the request. `resume_at` is RFC 3339.
+    RateLimited {
+        resume_at: String,
+    },
+    /// GitHub answered with a `5xx` or with anything else the app does not expect.
+    ServerError,
     Storage {
         cause: StorageCause,
     },

@@ -382,7 +382,7 @@ To sign in as an account in the app: click "Sign in with GitHub", and while the 
 | `deny`                 | `access_denied`                                                                                                                                                  |
 | `expire`               | `expired_token`                                                                                                                                                  |
 | `disabled`             | The code request answers `device_flow_disabled`                                                                                                                  |
-| `network`              | The code request answers `503`                                                                                                                                   |
+| `server-error`         | The code request answers `503`                                                                                                                                   |
 | `other`                | The code request answers an error the app does not know                                                                                                          |
 
 An approved poll returns a new pair `gho_<n>_<account>` / `ghr_<n>_<account>` for the account the outcome names, with scope `notifications,read:org,repo`, `expires_in` equal to the configured lifetime (default 28800), and `refresh_token_expires_in` 15897600. A code is spent once approved, denied, or expired.

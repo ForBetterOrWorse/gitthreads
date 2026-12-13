@@ -95,21 +95,17 @@ pub fn has_real_token_shape(token: &str) -> bool {
 }
 
 fn sign_in_error(error: RequestError) -> SignInError {
-    let message = match error {
-        RequestError::Unauthorized => return SignInError::Invalid,
-        RequestError::Offline => {
-            "Couldn't reach GitHub. Check your connection and try again.".to_owned()
-        }
-        RequestError::RateLimited { .. } => {
-            "GitHub rate limit reached. Try again later.".to_owned()
-        }
-        RequestError::NotFound => {
-            "Something went wrong while signing in with GitHub. Try again later.".to_owned()
-        }
-        RequestError::Forbidden(message) | RequestError::Http { message, .. } => message,
-        RequestError::GraphQl(messages) => messages.join("; "),
-    };
-    SignInError::Network { message }
+    match error {
+        RequestError::Unauthorized => SignInError::Invalid,
+        RequestError::Offline => SignInError::Offline,
+        RequestError::RateLimited { resume_at } => SignInError::RateLimited {
+            resume_at: resume_at.to_rfc3339_opts(SecondsFormat::Secs, true),
+        },
+        RequestError::NotFound
+        | RequestError::Forbidden(_)
+        | RequestError::Http { .. }
+        | RequestError::GraphQl(_) => SignInError::ServerError,
+    }
 }
 
 fn granted_scopes(headers: &HeaderMap) -> Result<Vec<String>, SignInError> {
@@ -360,7 +356,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_map_a_refused_connection_to_network() {
+    async fn should_map_a_refused_connection_to_offline() {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -374,10 +370,39 @@ mod tests {
         )
         .await
         .unwrap_err();
-        let SignInError::Network { message } = error else {
-            panic!("expected Network, got {error:?}");
+        assert_eq!(error, SignInError::Offline);
+    }
+
+    #[tokio::test]
+    async fn should_map_a_rate_limit_to_rate_limited_with_its_reset_time() {
+        let server = server_with(
+            ResponseTemplate::new(403)
+                .insert_header("x-ratelimit-remaining", "0")
+                .insert_header("x-ratelimit-reset", "4102444800"),
+        )
+        .await;
+        let Err(SignInError::RateLimited { resume_at }) = validate(&server, "ghp_mock").await
+        else {
+            panic!("expected RateLimited");
         };
-        assert!(!message.contains("ghp_mock"));
+        // The gate may push the time later than GitHub's reset, never earlier.
+        let resume_at = DateTime::parse_from_rfc3339(&resume_at).unwrap();
+        assert!(resume_at.timestamp() >= 4_102_444_800);
+    }
+
+    #[tokio::test]
+    async fn should_map_a_server_error_and_unexpected_answers_to_server_error() {
+        for status in [500, 503, 404, 418] {
+            let server = server_with(
+                ResponseTemplate::new(status).set_body_json(json!({"message": "secret detail"})),
+            )
+            .await;
+            assert_eq!(
+                validate(&server, "ghp_mock").await,
+                Err(SignInError::ServerError),
+                "{status}"
+            );
+        }
     }
 
     #[tokio::test]
