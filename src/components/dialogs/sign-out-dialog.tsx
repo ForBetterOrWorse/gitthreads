@@ -6,6 +6,7 @@ import { sendQueuedActions } from '../../ipc/commands';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { describeUnsentChanges } from '../feedback/github-errors';
+import styles from './sign-out-dialog.module.css';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 
 const SEND_TIMEOUT_MS = 10_000;
@@ -82,7 +83,7 @@ export function SignOutDialog({ onClose }: SignOutDialogProps) {
           <Banner.Description>
             <Stack gap="condensed">
               {unsentMessage.lines.map((line) => (
-                <Text key={line} as="p" size="medium">
+                <Text key={line} as="p" size="medium" className={styles.line}>
                   {line}
                 </Text>
               ))}
@@ -92,7 +93,7 @@ export function SignOutDialog({ onClose }: SignOutDialogProps) {
       ) : (
         <Stack direction="horizontal" align="center" gap="condensed">
           <Spinner size="small" srText={null} />
-          <span>{SENDING_TEXT}</span>
+          <Text size="medium">{SENDING_TEXT}</Text>
         </Stack>
       )}
     </Dialog>
