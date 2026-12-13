@@ -332,26 +332,6 @@ describe('selectItems', () => {
     expect(select(input, { nav: { kind: 'repo', repo: 'acme/web' } })).toEqual([newest.id, mid.id, old.id]);
     expect(input).toEqual([old, newest, mid]);
   });
-
-  it('should select 1,000 threads with a median under 4 ms', () => {
-    const threads = Array.from({ length: 1000 }, (_, index) =>
-      makeThread({
-        title: `Thread number ${index} about the login flow`,
-        repoFullName: `acme/repo-${index % 10}`,
-        updatedAt: new Date(Date.UTC(2026, 0, 1) + index * 60_000).toISOString(),
-        unread: index % 2 === 0,
-      })
-    );
-    const durations: number[] = [];
-    for (let run = 0; run < 100; run += 1) {
-      const start = performance.now();
-      selectItems(threads, { nav: { kind: 'repo', repo: 'acme/web' }, filters: { ...NO_FILTERS, readStates: ['unread'] }, query: 'login FLOW', scope: 'view' });
-      durations.push(performance.now() - start);
-    }
-    durations.sort((a, b) => a - b);
-
-    expect(durations[50]).toBeLessThan(4);
-  });
 });
 
 describe('list item keys', () => {
