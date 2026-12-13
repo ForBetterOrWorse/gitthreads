@@ -78,8 +78,8 @@ pub struct BackupAutoDoneRule {
 }
 
 /// Every `thread` column except `latest_comment_body`, `checked_for`, `first_new_fragment`,
-/// `first_new_anchor`, `ci_pr_number`, `ci_pr_checked_for`, `head_branch_exists`, and the
-/// `ci_run_*` match columns, which the next sync rebuilds.
+/// `first_new_anchor`, `ci_pr_number`, `ci_pr_checked_for`, `head_branch_exists`, `head_branch_deletable`,
+/// `opened_by_bot`, and the `ci_run_*` match columns, which the next sync rebuilds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupThread {

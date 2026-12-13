@@ -29,6 +29,7 @@ function pr(id: string, overrides: Partial<Thread> = {}): Thread {
     ownerType: 'organization',
     attention: [],
     isAuthor: true,
+    openedByBot: false,
     subjectState: 'merged',
     isDraft: false,
     closeReason: null,

@@ -25,6 +25,7 @@ function thread(overrides: Partial<Thread>): Thread {
     ownerType: 'organization',
     attention: [],
     isAuthor: false,
+    openedByBot: false,
     subjectState: null,
     isDraft: false,
     closeReason: null,

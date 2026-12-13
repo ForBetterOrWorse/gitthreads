@@ -132,6 +132,7 @@ impl ActivityEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivityFacts {
     pub is_author: bool,
+    pub opened_by_bot: bool,
     /// `None` for a discussion.
     pub state: Option<SubjectState>,
     /// A draft pull request. False for everything else.

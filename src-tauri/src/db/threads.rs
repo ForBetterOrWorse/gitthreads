@@ -207,6 +207,7 @@ pub fn attention_anchor(conn: &Connection, id: &str) -> rusqlite::Result<Option<
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckedState {
     pub is_author: bool,
+    pub opened_by_bot: bool,
     pub subject_state: Option<SubjectState>,
     pub is_draft: bool,
     pub close_reason: Option<CloseReason>,
@@ -235,13 +236,15 @@ fn shown_fields_differ(
 ) -> rusqlite::Result<bool> {
     conn.query_row(
         "SELECT is_author IS NOT ?2 OR subject_state IS NOT ?3 OR close_reason IS NOT ?4 OR is_draft IS NOT ?5
+                OR opened_by_bot IS NOT ?6
          FROM thread WHERE id = ?1",
         params![
             id,
             state.is_author,
             state.subject_state.map(SubjectState::as_str),
             state.close_reason.map(CloseReason::as_str),
-            state.is_draft
+            state.is_draft,
+            state.opened_by_bot
         ],
         |row| row.get::<_, bool>(0),
     )
@@ -260,7 +263,7 @@ pub fn store_activity(
         "UPDATE thread SET is_author = ?2, subject_state = ?3, close_reason = ?4,
             is_draft = ?7, latest_comment_body = ?5, checked_for = ?6,
             first_new_fragment = ?8, first_new_anchor = ?9, head_branch_exists = ?10,
-            head_branch_deletable = ?11
+            head_branch_deletable = ?11, opened_by_bot = ?12
          WHERE id = ?1",
         params![
             id,
@@ -274,6 +277,7 @@ pub fn store_activity(
             activity.first_new_anchor,
             activity.state.head_branch_exists,
             activity.state.head_branch_deletable,
+            activity.state.opened_by_bot,
         ],
     )?;
     Ok(changed)
@@ -292,7 +296,7 @@ pub fn store_state(
     conn.execute(
         "UPDATE thread SET is_author = ?2, subject_state = ?3, close_reason = ?4,
             is_draft = ?5, checked_for = ?6, head_branch_exists = ?7,
-            head_branch_deletable = ?8
+            head_branch_deletable = ?8, opened_by_bot = ?9
          WHERE id = ?1",
         params![
             id,
@@ -303,6 +307,7 @@ pub fn store_state(
             checked_for,
             state.head_branch_exists,
             state.head_branch_deletable,
+            state.opened_by_bot,
         ],
     )?;
     Ok(changed)
@@ -497,7 +502,8 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
                 t.repo_owner_avatar_url, t.subject_state, t.close_reason, t.is_draft,
                 COALESCE(q.want_ignored, t.unsubscribed),
                 q.want_read IS NOT NULL, {hidden},
-                COALESCE(t.subject_state = 'merged' AND t.head_branch_deletable = 1, 0)"
+                COALESCE(t.subject_state = 'merged' AND t.head_branch_deletable = 1, 0),
+                t.opened_by_bot"
     );
     // The ids go in as one JSON array, so a bulk action of any size uses one parameter.
     let ids_json = ids.map(attention_events::ids_json);
@@ -570,6 +576,7 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
             is_done: row.get(14)?,
             new_since: row.get(15)?,
             branch_deletable: row.get(23)?,
+            opened_by_bot: row.get(24)?,
         })
     })?
     .collect()
@@ -1703,6 +1710,7 @@ mod tests {
         let activity = CheckedActivity {
             state: CheckedState {
                 is_author: true,
+                opened_by_bot: false,
                 subject_state: Some(SubjectState::Open),
                 is_draft: false,
                 close_reason: None,
@@ -1752,6 +1760,7 @@ mod tests {
         );
         let state = CheckedState {
             is_author: false,
+            opened_by_bot: false,
             subject_state: Some(SubjectState::Open),
             is_draft: false,
             close_reason: None,
@@ -1789,6 +1798,36 @@ mod tests {
             column::<Option<String>>(&conn, "1", "first_new_fragment"),
             None
         );
+    }
+
+    #[test]
+    fn should_store_opened_by_bot_and_report_a_change_when_only_it_differs() {
+        let (_dir, mut conn) = temp_db();
+        upsert(
+            &mut conn,
+            &notification("1", "2026-11-16T06:00:00Z", true),
+            None,
+        );
+        let human = CheckedState {
+            is_author: false,
+            opened_by_bot: false,
+            subject_state: Some(SubjectState::Open),
+            is_draft: false,
+            close_reason: None,
+            head_branch_exists: None,
+            head_branch_deletable: None,
+        };
+        store_state(&conn, "1", &human, "2026-11-16T06:00:00Z").unwrap();
+        assert!(!column::<bool>(&conn, "1", "opened_by_bot"));
+
+        let bot = CheckedState {
+            opened_by_bot: true,
+            ..human
+        };
+        assert!(store_state(&conn, "1", &bot, "2026-11-16T07:00:00Z").unwrap());
+        assert!(column::<bool>(&conn, "1", "opened_by_bot"));
+        assert!(list_for_ui(&conn).unwrap()[0].opened_by_bot);
+        assert!(!store_state(&conn, "1", &bot, "2026-11-16T08:00:00Z").unwrap());
     }
 
     #[test]
