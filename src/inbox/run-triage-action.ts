@@ -1,6 +1,6 @@
 import { applyPending, useInboxStore, type TriageKind, type TriageOptions } from '../store/inbox-store';
-import { useSyncStore } from '../store/sync-store';
 import { useViewStore } from '../store/view-store';
+import { unavailableReasonNow } from './github-availability';
 import { isWholeThread } from './home-of';
 import { loadHeldItems } from './load-held-items';
 import { parseItemKey, selectItems, type ListItem } from './select-items';
@@ -39,11 +39,12 @@ function blockedMessage(verb: string, targetKeys: string[]): string {
 /**
  * Applies a triage action to list items and tidies the view state around it: an open item that leaves the list
  * closes when its item or thread is marked done, and items that left the list drop out of the selection. Done on a whole-thread item or a thread
- * marks the thread Done, which removes all its items. Does nothing while offline. When the action would hide new updates, it does nothing
+ * marks the thread Done, which removes all its items. Done, Read, Subscribe, and Unsubscribe do nothing while offline or rate limited, because
+ * activity the app cannot see could be hidden by a change sent later. Bookmark and Mark as unread never reach GitHub and always run. When the action would hide new updates, it does nothing
  * for any target, so a bulk action is never half applied, and offers to load them instead.
  */
 export function runTriageAction(kind: TriageKind, targetKeys: string[], options?: TriageOptions): void {
-  if (useSyncStore.getState().syncStatus?.state === 'offline' || targetKeys.length === 0) {
+  if (unavailableReasonNow(kind) !== null || targetKeys.length === 0) {
     return;
   }
   const blockedVerb = BLOCKED_VERBS[kind];

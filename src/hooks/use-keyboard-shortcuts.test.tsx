@@ -226,7 +226,12 @@ describe('useKeyboardShortcuts', () => {
     expect(applyAction).not.toHaveBeenCalled();
   });
 
-  it.each(['e', 'r', '{Shift>}R{/Shift}', 'b', '{Shift>}B{/Shift}', 'm'])('should announce that the action is unavailable and not run it for %s while offline', async (key) => {
+  it.each([
+    ['e', "Can't mark as done while you're offline."],
+    ['r', "Can't mark as read while you're offline."],
+    ['m', "Can't unsubscribe while you're offline."],
+    ['{Shift>}M{/Shift}', "Can't subscribe while you're offline."],
+  ])('should announce which action is held back and not run it for %s while offline', async (key, expected) => {
     const user = userEvent.setup();
     const messages: string[] = [];
     setAnnouncer((message) => messages.push(message));
@@ -237,7 +242,32 @@ describe('useKeyboardShortcuts', () => {
     await user.keyboard(key);
 
     expect(applyAction).not.toHaveBeenCalled();
-    expect(messages).toEqual(['This action is unavailable offline.']);
+    expect(messages).toEqual([expected]);
+  });
+
+  it('should name the rate limit when a shortcut is held back by it', async () => {
+    const user = userEvent.setup();
+    const messages: string[] = [];
+    setAnnouncer((message) => messages.push(message));
+    useSyncStore.setState({ syncStatus: { state: 'rateLimited', resumeAt: new Date(Date.now() + 60_000).toISOString(), lastUpdatedAt: null } });
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard('e');
+
+    expect(applyAction).not.toHaveBeenCalled();
+    expect(messages).toEqual(["Can't mark as done while GitHub's rate limit is reached."]);
+  });
+
+  it.each(['{Shift>}R{/Shift}', 'b', '{Shift>}B{/Shift}'])('should still run %s while offline', async (key) => {
+    const user = userEvent.setup();
+    useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard(key);
+
+    expect(applyAction).toHaveBeenCalledOnce();
   });
 
   it('should still toggle the selection with x while offline', async () => {

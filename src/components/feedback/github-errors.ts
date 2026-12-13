@@ -2,7 +2,9 @@ import { AlertIcon } from '@primer/octicons-react';
 import type { AuthMethod } from '../../ipc/bindings/AuthMethod';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
+import type { QueueFailing } from '../../ipc/bindings/QueueFailing';
 import type { SubjectType } from '../../ipc/bindings/SubjectType';
+import type { TriageKind } from '../../ipc/bindings/TriageKind';
 import { formatTime } from '../app-shell/format-time';
 import type { Message } from './message';
 
@@ -97,7 +99,7 @@ function retrying(context: ErrorContext, scheduled: (autoRetryAt: string) => str
 
 function rateLimitState(context: ErrorContext): Retrying {
   // Once the retries are used up, GitHub's reset time has passed, so the message says the app stopped rather than naming it.
-  return retrying(context, (at) => `${RATE_LIMIT_PROBLEM} GitThreads will try again at ${formatTime(at)}.`, `${RATE_LIMIT_PROBLEM} GitThreads stopped trying again.`);
+  return retrying(context, (at) => `${RATE_LIMIT_PROBLEM} You don't need to do anything. GitThreads will try again at ${formatTime(at)}.`, `${RATE_LIMIT_PROBLEM} GitThreads stopped trying again.`);
 }
 
 function serverErrorState(context: ErrorContext): Retrying {
@@ -118,7 +120,7 @@ const SAVED_COPY_NOTE = 'This may be out of date.';
 
 /**
  * `null` when the pane shows nothing: the sign-in screen answers a session that ended, the inbox reload answers a thread that left
- * the data, and a banner above already gives the reason for content that is still on screen.
+ * the data, the app banner answers a saved sign-in the app can't read while content is on screen, and a banner above already gives the reason for content that is still on screen.
  *
  * A banner above that gives the same reason leaves missing content a muted title, since one reason said twice reads as two problems.
  * Under a banner with another reason, missing content is a warning, because a red section below a yellow banner looks like the worse problem.
@@ -161,8 +163,11 @@ function describeAlone(error: ConversationError, subject: ErrorSubject, context:
       // A server error often passes within minutes, so once the app stops retrying, the reader can try again later.
       return { title: loadTitle, variant, icon: AlertIcon, ...serverErrorState(context) };
     case 'other':
-      // What is left can pass once the reader fixes it, such as a locked credential store, so the reader retries it, a few times.
+      // What is left may pass on a second try, so the reader retries it, a few times.
       return { title: loadTitle, description: withNote(sentence(error.message)), variant: contentShown ? 'warning' : 'critical', icon: AlertIcon, action: context.retriesUsedUp ? 'openOnGithub' : 'retry' };
+    case 'signInUnreadable':
+      // The app banner states the cause and holds the Try again. With a conversation on screen the pane adds nothing. With none, the title says what is missing and the reader sees no loading state that never ends.
+      return contentShown ? null : { title: loadTitle, description: null, variant: 'muted', icon: AlertIcon, action: null };
     // A lasting error is about the item, not the request, so with the content on screen the title names what happened to it.
     case 'forbidden':
       return {
@@ -206,8 +211,8 @@ export type DeleteBranchWait = { nextTryAt: number | null; usedUp: boolean };
 const DELETE_BRANCH_TITLE = "Couldn't delete the branch.";
 
 /**
- * `null` when the box shows nothing: the sign-in screen answers a session that ended, and a thread that left the local data
- * takes the pane with it when the inbox reloads, so its pull request link would only be the fallback URL.
+ * `null` when the box shows nothing: the sign-in screen answers a session that ended, the app banner answers a saved sign-in the app
+ * can't read, and a thread that left the local data takes the pane with it when the inbox reloads, so its pull request link would only be the fallback URL.
  */
 export function describeDeleteBranchFailure(failure: DeleteBranchFailure, wait: DeleteBranchWait): DeleteBranchEntry | null {
   switch (failure.kind) {
@@ -225,6 +230,7 @@ function describeRequestFailure(error: ConversationError, wait: DeleteBranchWait
   switch (error.kind) {
     case 'gone':
     case 'sessionEnded':
+    case 'signInUnreadable':
       return null;
     case 'offline':
       return { title: DELETE_BRANCH_TITLE, description: wait.usedUp ? "Couldn't reach GitHub." : "Couldn't reach GitHub. You can delete the branch once you're back online.", actions };
@@ -265,7 +271,118 @@ export function describeDeleteMergedBranchesStop(error: ConversationError): stri
     case 'forbidden':
     case 'restricted':
     case 'serverError':
+    case 'signInUnreadable':
     case 'other':
       throw new Error(`A bulk branch deletion never stops on a ${error.kind} request failure.`);
   }
+}
+
+/** What the sync can't get past, as the app banner shows it. */
+export type SyncFailureKind = 'failing' | 'signInUnreadable';
+
+export type SyncFailureNotice = {
+  title: string;
+  text: string;
+  variant: 'warning' | 'critical';
+  /** The banner's Try again. */
+  tryAgain: boolean;
+};
+
+/**
+ * The failing banner stays yellow whatever is on screen. The sign-in banner is yellow over an inbox, which stays readable,
+ * and red when there is none, since the reader has to fix it for anything to load.
+ */
+export function describeSyncFailure(kind: SyncFailureKind, context: { retryAt: string | null; hasInbox: boolean }): SyncFailureNotice {
+  if (kind === 'failing') {
+    if (context.retryAt === null) {
+      throw new Error('A failing sync carries the time of its next try.');
+    }
+    return { title: "Couldn't update your inbox", text: `Couldn't update your inbox. You don't need to do anything. GitThreads will try again at ${formatTime(context.retryAt)}.`, variant: 'warning', tryAgain: false };
+  }
+  return {
+    title: "Couldn't read your GitHub sign-in",
+    text: "Couldn't read your GitHub sign-in. Press Try again, then choose Always Allow when macOS asks.",
+    variant: context.hasInbox ? 'warning' : 'critical',
+    tryAgain: true,
+  };
+}
+
+/** "items" when the action targets attention items (a Need attention view), "threads" otherwise. */
+export type Noun = 'items' | 'threads';
+
+/** The user's own action could not be saved on this computer. */
+export function describeLocalFailure(kind: TriageKind, noun: Noun): string {
+  switch (kind) {
+    case 'done':
+      return `Couldn't mark ${noun} as done. Try again later.`;
+    case 'read':
+      return `Couldn't mark ${noun} as read. Try again later.`;
+    case 'unread':
+      return `Couldn't mark ${noun} as unread. Try again later.`;
+    case 'unsubscribe':
+      return `Couldn't unsubscribe from ${noun}. Try again later.`;
+    case 'subscribe':
+      return `Couldn't subscribe to ${noun}. Try again later.`;
+    case 'bookmark':
+      return `Couldn't bookmark ${noun}. Try again later.`;
+    case 'unbookmark':
+      return "Couldn't remove the bookmarks. Try again later.";
+  }
+}
+
+/** What a failing queued change would have done, after "Couldn't". Unread and the bookmarks never reach GitHub, so they never fail in the queue. */
+const QUEUED_VERBS: Record<TriageKind, string> = {
+  done: 'mark threads as done',
+  read: 'mark threads as read',
+  unread: 'mark threads as unread',
+  unsubscribe: 'unsubscribe from threads',
+  subscribe: 'subscribe to threads',
+  bookmark: 'bookmark threads',
+  unbookmark: 'remove the bookmarks',
+};
+
+/**
+ * The notice for queued changes that keep failing, or `null` when nothing is failing or the next sync time is not known yet.
+ * Auto-done alone and a mix of kinds get their own wording, since the user pressed nothing for auto-done.
+ */
+export function describeQueueFailing({ kinds, autoDone, retryAt }: QueueFailing): string | null {
+  if (retryAt === null || (kinds.length === 0 && !autoDone)) {
+    return null;
+  }
+  const retry = `You don't need to do anything. GitThreads will try again at ${formatTime(retryAt)}.`;
+  if (kinds.length === 0) {
+    return `Auto-done couldn't mark threads as done. ${retry}`;
+  }
+  if (kinds.length === 1 && !autoDone) {
+    return `Couldn't ${QUEUED_VERBS[kinds[0]]}. ${retry}`;
+  }
+  return `Couldn't update threads. ${retry}`;
+}
+
+/** The shortcut keys' actions that need GitHub, after "Can't". */
+const SHORTCUT_VERBS: Partial<Record<TriageKind, string>> = {
+  done: 'mark as done',
+  read: 'mark as read',
+  subscribe: 'subscribe',
+  unsubscribe: 'unsubscribe',
+};
+
+/**
+ * What a screen reader hears when a shortcut key asks for an action that needs GitHub while it can't be reached. A keyboard user sees
+ * no tooltip, so it names the action. The rate limit's time stays in the app banner.
+ */
+export function describeBlockedShortcut(kind: TriageKind, offline: boolean): string {
+  const verb = SHORTCUT_VERBS[kind];
+  if (verb === undefined) {
+    throw new Error(`The ${kind} shortcut never needs GitHub`);
+  }
+  return offline ? `Can't ${verb} while you're offline.` : `Can't ${verb} while GitHub's rate limit is reached.`;
+}
+
+/** The reason a button that needs GitHub is unavailable: offline, or until the shown rate limit ends. `null` when GitHub is reachable. */
+export function describeUnavailable(offline: boolean, rateLimitResumeAt: string | null): string | null {
+  if (offline) {
+    return 'Unavailable offline';
+  }
+  return rateLimitResumeAt === null ? null : `Unavailable until ${formatTime(rateLimitResumeAt)}`;
 }

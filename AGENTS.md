@@ -5,6 +5,7 @@ GitThreads is a desktop inbox for GitHub notifications on macOS, Windows, and Li
 Source of truth (read before changing behavior):
 
 - `docs/behavior.md`: what each core feature is for, its model and key decisions, known gaps, and how the app differs from GitHub's inbox. Exact wording and edge cases live in the tests.
+- `docs/error-handling.md`: how each failure is handled: who started the work, who retries, and where the user sees it. Read it before adding a request, an action, or an error message.
 - `docs/glossary.md`: one name per concept, with its UI label and code name.
 - `docs/architecture.md`: module map, data model, commands, events, sync, and the token security boundary.
 - `docs/development.md`: setup, scripts, checks before a commit, local data and how to reset it, the mock server.

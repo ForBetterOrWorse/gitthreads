@@ -16,6 +16,7 @@ type ThreadListToolbarProps = {
   onToggleAll: () => void;
   onBulkAction: (kind: BulkActionKind) => void;
   onBulkOpen: () => void;
+  /** Why GitHub is unavailable (offline or a rate limit), or `null`. The bulk actions that need GitHub follow it. */
   unavailableReason: string | null;
   /** Names what the list holds: items in a Need attention view, threads in every other view. */
   noun: ListNoun;

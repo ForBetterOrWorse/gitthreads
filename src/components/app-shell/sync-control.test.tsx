@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import { formatTime } from './format-time';
 import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
 import { useInboxStore } from '../../store/inbox-store';
 import { useSyncStore } from '../../store/sync-store';
@@ -57,7 +58,7 @@ describe('SyncControl', () => {
 
   it.each([
     { name: 'offline', status: { ...idle, state: 'offline' as const }, reason: 'Unavailable offline' },
-    { name: 'rate limited', status: { ...idle, state: 'rateLimited' as const, resumeAt: '2026-06-01T15:30:00Z' }, reason: /^Paused until / },
+    { name: 'rate limited', status: { ...idle, state: 'rateLimited' as const, resumeAt: '2026-06-01T15:30:00Z' }, reason: `Unavailable until ${formatTime('2026-06-01T15:30:00Z')}` },
   ])('should make refresh unavailable with the reason when $name', async ({ status, reason }) => {
     const user = userEvent.setup();
     const refresh = vi.fn();

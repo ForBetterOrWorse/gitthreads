@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use tauri::{AppHandle, Manager};
 
 use crate::actions::{self, NetworkAction};
@@ -13,25 +13,31 @@ use crate::error::AppError;
 use crate::state::{AppState, ClosableDb, lock_db};
 use crate::sync::poller::SyncCommand;
 
-/// The stored threads, the given status, and the given rate-limit hold. A closed DB or no account
-/// gives an empty list.
+/// The stored threads, the given status and rate-limit hold, and the failing queued actions with
+/// `next_sync_at` as their retry time. A closed DB or no account gives an empty list and nothing
+/// failing.
 pub fn read_inbox(
     db: &ClosableDb,
     sync: SyncStatus,
     rate_limit_hold: Option<RateLimitHold>,
+    next_sync_at: Option<DateTime<Utc>>,
 ) -> Result<Inbox, AppError> {
     let db = lock_db(db);
-    let threads = match db.as_ref() {
+    let (threads, queue_failing) = match db.as_ref() {
         Some(conn) => match account::get(conn)? {
-            Some(_) => threads::list_for_ui(conn)?,
-            None => Vec::new(),
+            Some(_) => (
+                threads::list_for_ui(conn)?,
+                actions::queue_failing(conn, next_sync_at)?,
+            ),
+            None => Default::default(),
         },
-        None => Vec::new(),
+        None => Default::default(),
     };
     Ok(Inbox {
         threads,
         sync,
         rate_limit_hold,
+        queue_failing,
     })
 }
 
@@ -42,6 +48,7 @@ pub async fn get_inbox(app: AppHandle) -> Result<Inbox, AppError> {
         &state.db,
         state.sync_status(),
         state.github.rate_limit_hold().map(RateLimitHold::new),
+        state.action_queue().and_then(|queue| queue.next_sync_at()),
     )
 }
 
@@ -244,7 +251,7 @@ mod tests {
             resume_at: "2026-11-16T07:05:00Z".to_owned(),
         };
 
-        let inbox = read_inbox(&db, status.clone(), Some(hold.clone())).unwrap();
+        let inbox = read_inbox(&db, status.clone(), Some(hold.clone()), None).unwrap();
 
         assert_eq!(inbox.threads.len(), 1);
         assert_eq!(inbox.threads[0].id, "t1");
@@ -255,7 +262,7 @@ mod tests {
     #[test]
     fn should_read_an_empty_inbox_when_signed_out() {
         let db: ClosableDb = Mutex::new(None);
-        let inbox = read_inbox(&db, SyncStatus::idle(None), None).unwrap();
+        let inbox = read_inbox(&db, SyncStatus::idle(None), None, None).unwrap();
         assert!(inbox.threads.is_empty());
     }
 

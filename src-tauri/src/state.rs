@@ -100,6 +100,7 @@ impl AppState {
             events: Arc::new(TauriEvents::new(app.clone())),
             sleeper: Arc::new(TokioSleeper),
             action_wake: queue.wake(),
+            action_tick: queue.sync_tick(),
         };
         if let Some(previous) = lock(&self.action_queue).replace(queue) {
             previous.stop();
@@ -134,6 +135,12 @@ impl AppState {
         if let Some(handle) = lock(&self.sync).as_ref() {
             handle.send(command);
         }
+    }
+
+    /// Any request that could not read the saved sign-in calls this, so the sync state shows it
+    /// at once and no further sync runs until the user asks.
+    pub fn report_sign_in_unreadable(&self) {
+        self.send_sync(SyncCommand::SignInUnreadable);
     }
 
     /// Cancels any running device sign-in and registers a new flow.

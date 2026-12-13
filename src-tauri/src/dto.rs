@@ -447,7 +447,8 @@ pub enum LinkTarget {
     },
 }
 
-/// The poller's state. Only a rate limit carries data: the time checking resumes.
+/// The poller's state. A rate limit carries the time checking resumes, and Failing the time of
+/// the next sync.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "state", rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -459,6 +460,13 @@ pub enum SyncState {
         #[serde(rename = "resumeAt")]
         resume_at: String,
     },
+    /// Syncs keep failing for a reason other than offline, a rate limit, or the saved sign-in.
+    Failing {
+        #[serde(rename = "retryAt")]
+        retry_at: String,
+    },
+    /// The sign-in saved on the computer could not be read. No sync runs until the user asks.
+    SignInUnreadable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -486,6 +494,7 @@ pub struct Inbox {
     pub threads: Vec<Thread>,
     pub sync: SyncStatus,
     pub rate_limit_hold: Option<RateLimitHold>,
+    pub queue_failing: QueueFailing,
 }
 
 /// GitHub is rate limiting the app: no request goes out until `resume_at`. It is the latest resume
@@ -561,15 +570,6 @@ pub enum InboxChangeSource {
     UserAction,
 }
 
-/// One id a triage action could not apply, with a short human reason.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/ipc/bindings/")]
-pub struct ActionFailure {
-    pub thread_id: String,
-    pub reason: String,
-}
-
 /// A triage action, as the UI names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -620,16 +620,18 @@ pub struct AlertClicked {
     pub target: AlertTarget,
 }
 
-/// The `actions-failed` event: GitHub refused an action, and the queue dropped it. `threads` and
-/// `removed_thread_ids` are the reverted rows, as in `ActionOutcome`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+/// The `queue-failing` event, and the state `get_inbox` starts from: the queued changes GitHub keeps
+/// failing to apply. The queue keeps them and sends them again after each good sync. `kinds` names
+/// the user's actions among them, and `auto_done` whether auto-done's Done is one. Both empty means
+/// nothing is failing. `retry_at` is the next sync, when they are sent again; it is `None` when
+/// nothing is failing or before the first good sync of the session.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
-pub struct ActionsFailed {
-    pub kind: TriageKind,
-    pub failures: Vec<ActionFailure>,
-    pub threads: Vec<Thread>,
-    pub removed_thread_ids: Vec<String>,
+pub struct QueueFailing {
+    pub kinds: Vec<TriageKind>,
+    pub auto_done: bool,
+    pub retry_at: Option<String>,
 }
 
 /// The result of `send_queued_actions`: the entries still queued.
@@ -1610,6 +1612,9 @@ pub enum ConversationError {
     /// out. It often passes on its own, so the webview fetches again by itself a few times.
     #[error("GitHub had a server error")]
     ServerError,
+    /// The sign-in saved on the computer could not be read.
+    #[error("the saved sign-in could not be read")]
+    SignInUnreadable,
     #[error("{message}")]
     Other { message: String },
 }

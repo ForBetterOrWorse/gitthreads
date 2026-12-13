@@ -1,0 +1,80 @@
+# Error handling
+
+This doc says how GitThreads handles a failure: who started the work, what kind of failure it is, who retries, and where the user sees it. Read it before adding a request, an action, or an error message. It covers the rules and the model behind them. The exact wording lives in the copy catalog (`src/components/feedback/github-errors.ts`) and the tests. The UI rules for error surfaces (order, colors, focus) are in `.claude/rules/ui.md`, under "Errors".
+
+## The model
+
+Two questions decide how a failure is handled.
+
+**Who started the work?**
+
+- **The app**, on its own: the inbox sync, the activity and branch checks, CI links, the update check, the team fetch, and the Done requests auto-done sends.
+- **The user**, by pressing something: a triage action, Delete branch, Delete merged branches, sign-in, sign-out, a settings change, a backup.
+- **A read the user is waiting on**: the conversation and the PR checks section, which load because the user opened a thread.
+
+**Can the failure pass on its own?**
+
+- **Passing:** offline, a rate limit, a GitHub server error. Waiting fixes it.
+- **Lasting:** the item is gone, access is denied, or an organization hasn't approved the app. Waiting doesn't fix it, and the reason names whose action does: a repository owner, an organization owner, or the user's own token.
+- **Fixable by the user:** a saved sign-in the app can't read (macOS Keychain access denied), or an unknown failure. The user may be able to fix it now, so the app doesn't make them wait. A sign-in the app can't read has its own app banner with Try again, and the sync waits for the user instead of retrying, because every request would bring the system prompt back. Any request that hits it (a sync, a conversation, PR checks, Delete branch, the action queue) raises the banner at once. The conversation pane keeps a saved copy on screen with no warning. With no copy, it shows a muted "Couldn't load this conversation." with no button, and loads the conversation after the next good sync.
+- **Rejected token:** the app goes to sign-in.
+
+## Rules
+
+These hold across the app (`docs/adr/2026-12-05-thread-error-states.md`, `docs/adr/2026-12-05-server-error-retries.md`, `docs/adr/2026-12-05-retry-limits.md`, `docs/adr/2026-12-05-error-banner-scope.md`, `docs/adr/2026-12-07-sync-timing-and-retries.md`):
+
+- **Work the app starts fails quietly and tries again later.** A failed check, CI link, or update check shows nothing. The next tick or check runs it again. A failed sync waits longer after each failure, up to 5 minutes. A sync that fails for a reason other than offline, a rate limit, or an unreadable sign-in shows the failing banner after two failed syncs in a row, or at once when no sync has ever worked, with the time of the next try. It keeps retrying on its own backoff, and the banner goes after the next good sync. A failed check after a good listing still counts as a good tick, so one bad thread doesn't hold up the rest.
+- **A reason is said once, at its widest scope.** Offline and a rate limit go in the app banner at the top of the window. Panes and sections don't repeat them: a message below the banner shows only what the banner leaves out, in a muted box, or nothing when the content is still on screen. A message under a banner with another reason is a warning, so a red box never sits below a yellow banner and looks like the worse problem.
+- **Nothing is sent during a rate limit.** The limit belongs to the token, and continuing to send while limited risks a ban. One gate in Rust holds every request until GitHub's reset: the sync, the action queue, conversations, and branch deletes. The app banner says when the app tries again.
+- **A rejected token goes to sign-in.** When GitHub rejects the token and the refresh fails, or the user is signed out, the app replaces the window with the sign-in screen. Nothing shows an error, because it would only flash before the switch.
+- **Content stays when a refresh fails.** A saved conversation keeps showing, with one warning above it that the copy may be out of date. Without that warning a stale copy looks current. Offline is the exception, since the app banner already says it. With nothing to show, the error takes the content's place.
+- **For a read the user is waiting on, passing failures retry by themselves.** A rate limit or a server error gets six automatic retries at growing waits, and the message says when the next one runs. A rate limit's wait never ends before GitHub's reset. No button shows meanwhile, since pressing it could only retry at the same time. The count is kept per thread and fetch, so reopening the thread doesn't restart it. When the retries run out, Open on GitHub appears, because the cause is likely to last.
+- **A lasting failure offers no retry.** It names who can fix it and offers Open on GitHub.
+- **A failure the user may fix offers Try again at once**, with a limit of three presses. After the third, only Open on GitHub remains. The sign-in banner's Try again has no limit, since nothing would replace it.
+- **One way forward at a time.** A message offers one action at most, never a green one, because a way out of an error isn't the action the view exists for. The header's Open on GitHub is always there as well.
+- **One layer retries.** The pane's retry is the only one for a conversation's first page. A later page is sent once more after a short wait, because that keeps the pages already fetched.
+- **The user's own action shows its result beside the control they pressed**: the Delete branch box, the token panel, Data settings, the erase dialog, and the list's failure banner above the list.
+- **The app never repeats an action the user started.** A failed Delete branch or Delete merged branches waits for the user. When waiting can fix the failure, the button stays in place, unavailable, with the reason beside it saying when it works. Single Delete branch allows three failed presses, then offers only a link to the pull request. A refusal such as branch protection offers only that link at once. Offline and during a rate limit, both Delete branch buttons are unavailable before any press, with the reason in a tooltip because the app banner states it for the whole window, so a press never spends one of the three tries.
+- **Errors carry fixed text, never a response body** (`docs/architecture.md`, "GitHub access"). Delete branch shows GitHub's own message when GitHub refuses the delete, because that message names the rule that blocked it.
+
+## Queued actions
+
+**Which triage actions work offline or during a rate limit.** Bookmark, Remove bookmark, and Mark as unread never reach GitHub, so they always work. Mark as done, Mark as read, Subscribe, and Unsubscribe are unavailable (`aria-disabled`, with "Unavailable offline" or "Unavailable until 3:42 PM" in the tooltip), and so are Refresh, Delete branch, and Replace token. Done and Read cover the whole GitHub thread. While the app can't see new activity, a Done sent later could hide a comment the user never saw. Changes queued before the pause still send afterward. The same gate applies to keyboard shortcuts, which announce the reason. A thread opened while GitHub can't be reached is marked read after the first good sync once it can, if the thread is still open. Waiting for that sync lets activity that arrived meanwhile reach the inbox first, so the read never covers a comment the user hasn't seen. One rate limit time, the one the app banner shows, feeds the banner, the gate, every tooltip, and Refresh.
+
+Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once and reach GitHub through a saved queue, one request at a time (`docs/adr/2026-11-28-action-queue.md`). The queue is a third kind of work: neither a read nor an action whose result the user waits for.
+
+- **Offline, a rate limit, or a sign-in problem pauses the queue.** Nothing fails, the screen keeps the change, and the queue sends it later.
+- **A thread GitHub no longer has drops its change quietly.** A not found tells the app there is nothing left to change, so the row stays as it is and the user sees nothing.
+- **Any other failure keeps the change and retries.** This includes a server error, access denied, another HTTP error, and an unexpected response. The screen keeps the wanted state. The queue sends the change again after each good sync, so retries follow the sync's backoff, with no limit and no timer of their own.
+- **Failures count only on good syncs.** While the sync fails, its own banner states the cause and the queue sends nothing.
+- **One dismissible notice after three failed sends.** An app banner, in the warning color, shows the time of the next sync, such as "Couldn't mark threads as done. You don't need to do anything. GitThreads will try again at 3:42 PM." One failing kind names it, and several kinds say "Couldn't update threads." A failing auto-done Done says "Auto-done couldn't mark threads as done." and, with a user kind, falls under "Couldn't update threads." The notice goes when nothing is failing. Dismissing it hides it until nothing is failing, and a new retry time neither shows it again nor announces it again. It is announced once, when it appears. It stays hidden while any sync banner shows (offline, a rate limit, a failing inbox, or an unreadable sign-in), because the queue sends nothing then and the reason is already stated.
+- **A failing auto-done Done lists its thread again.** The user still sees the thread, and it raises no alert.
+- **A local save failure keeps its own message.** When the app cannot save the change on the user's computer, such as with a full disk, the list's failure banner says "Couldn't mark threads as done. Try again later." for that press. This covers bookmarks too.
+- **The app's own changes use the same queue.** Auto-done's Done and the read sent when the user opens an unread thread change the screen at once and fall under the same rules (`docs/adr/2026-12-12-queued-change-retries.md`).
+
+## Where failures show
+
+| Work                                       | Started by | Retry                                                                                                   | What the user sees                                                                 |
+| ------------------------------------------ | ---------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Inbox sync                                 | App        | Offline: 30 s and on reconnect. Rate limit: at reset. Other: up to 5 min. Unreadable sign-in: Try again | App banner for offline, a rate limit, a failing sync, or an unreadable sign-in     |
+| Activity, state, and branch checks         | App        | Next tick, or 15 min for the branch check                                                               | Nothing. A thread that keeps failing is marked checked with no items               |
+| CI links, team fetch, update check, alerts | App        | Next tick or check                                                                                      | Nothing                                                                            |
+| Auto-done Done, read on open               | App        | After each good sync, with no limit                                                                     | App banner after three failed sends. Auto-done's thread lists again                |
+| Conversation and PR checks                 | Open       | Six automatic, or Try again three times                                                                 | Error in place of the content, or a warning above it                               |
+| Triage actions                             | User       | After each good sync, with no limit                                                                     | App banner after three failed sends. A local save failure shows in the list        |
+| Delete branch                              | User       | Button, at most three presses                                                                           | Box in place of the prompt                                                         |
+| Delete merged branches                     | User       | Button                                                                                                  | Result under the toolbar, gone when the user leaves Your PRs                       |
+| Sign-in, backup, erase data                | User       | Button                                                                                                  | Beside the control                                                                 |
+| Sign-out                                   | User       | Try again                                                                                               | App banner, because the account menu has closed and leaves no control to anchor to |
+| Open on GitHub                             | User       | None                                                                                                    | Warning at the top of the conversation pane, with the address to copy              |
+
+## Known gaps
+
+Places where the app departs from the rules above, or where no rule decides yet:
+
+- Delete merged branches stays available offline and during a rate limit, opens its confirmation, and only then stops.
+- Delete merged branches writes its failure reasons apart from the copy catalog, and a server error gets no wait or press limit, unlike single Delete branch.
+- Sign-in names a rate limit without the reset time, and can show GitHub's raw message or a bare HTTP status.
+- The sign-out dialog's Try again is green.
+- The Auto-done and Desktop alerts switches say nothing when a save fails, and the page is blank when loading fails.
+- Open on GitHub from a list row shows its failure in the conversation pane, away from the row.

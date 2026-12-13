@@ -2,6 +2,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatTime } from '../app-shell/format-time';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
@@ -359,6 +360,41 @@ describe('ConversationPane', () => {
     expect(fetchConversation).toHaveBeenCalledOnce();
   });
 
+  it('should show no error with a saved copy when the sign-in is unreadable, and fetch again after the next good sync', async () => {
+    const saved = makeConversation();
+    const fetchConversation = vi.fn<() => Promise<Conversation>>().mockRejectedValueOnce({ kind: 'signInUnreadable' }).mockResolvedValue(makeConversation());
+    installTauriMocks({ get_cached_conversation: () => saved, fetch_conversation: fetchConversation });
+    useSyncStore.setState({ syncStatus: { state: 'signInUnreadable', lastUpdatedAt: '2026-06-01T12:00:00Z' } });
+    open([makeThread()]);
+    render(<ConversationPane />);
+
+    await vi.waitFor(() => expect(fetchConversation).toHaveBeenCalledTimes(1));
+    await act(async () => undefined);
+    expect(screen.queryByRole('region', { name: /Couldn't (load|refresh)/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+
+    act(() => useSyncStore.getState().setSyncStatus(idle));
+
+    await vi.waitFor(() => expect(fetchConversation).toHaveBeenCalledTimes(2));
+  });
+
+  it('should say the conversation could not load, with no loading state or button, when the sign-in is unreadable and no copy is saved', async () => {
+    const fetchConversation = vi.fn<() => Promise<Conversation>>().mockRejectedValueOnce({ kind: 'signInUnreadable' }).mockResolvedValue(makeConversation());
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation });
+    useSyncStore.setState({ syncStatus: { state: 'signInUnreadable', lastUpdatedAt: '2026-06-01T12:00:00Z' } });
+    open([makeThread()]);
+    render(<ConversationPane />);
+
+    expect(await screen.findByRole('heading', { name: "Couldn't load this conversation." })).toBeInTheDocument();
+    expect(screen.queryByText('Loading conversation')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+
+    act(() => useSyncStore.getState().setSyncStatus(idle));
+
+    await vi.waitFor(() => expect(fetchConversation).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('heading', { name: "Couldn't load this conversation." })).not.toBeInTheDocument();
+  });
+
   it('should offer to open a thread with no conversation on GitHub from the pane and the header', async () => {
     const user = userEvent.setup();
     const openOnGithub = vi.fn();
@@ -404,6 +440,18 @@ describe('ConversationPane', () => {
     expect(done).toHaveAccessibleDescription('Unavailable offline');
   });
 
+  it('should name the rate limit time in the header tooltip while rate limited', async () => {
+    const resumeAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => makeConversation() });
+    useSyncStore.setState({ syncStatus: { state: 'rateLimited', lastUpdatedAt: null, resumeAt } });
+    open([makeThread()]);
+    render(<ConversationPane />);
+
+    const done = await screen.findByRole('button', { name: 'Mark as done' });
+    expect(done).toHaveAttribute('aria-disabled', 'true');
+    expect(done).toHaveAccessibleDescription(`Unavailable until ${formatTime(resumeAt)}`);
+  });
+
   it.each([{ strict: false }, { strict: true }])('should mark an unread thread read exactly once per open (strict mode: $strict)', async ({ strict }) => {
     const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), mark_read: markRead });
@@ -414,6 +462,44 @@ describe('ConversationPane', () => {
 
     expect(markRead).toHaveBeenCalledTimes(1);
     expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+  });
+
+  const unreachable: { name: string; status: SyncStatus }[] = [
+    { name: 'offline', status: offline },
+    { name: 'rate limited', status: { state: 'rateLimited', lastUpdatedAt: idle.lastUpdatedAt, resumeAt: new Date(Date.now() + 60_000).toISOString() } },
+  ];
+
+  it.each(unreachable)('should mark a thread opened while $name read once, after the first good sync once GitHub is reachable', async ({ status }) => {
+    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => makeConversation(), mark_read: markRead });
+    useSyncStore.setState({ syncStatus: status });
+    open([makeThread({ unread: true })]);
+    render(<ConversationPane />);
+    await screen.findByText('Open');
+    expect(markRead).not.toHaveBeenCalled();
+
+    // Reachable again, but the sync that brings in what happened meanwhile hasn't finished.
+    act(() => useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: idle.lastUpdatedAt } }));
+    expect(markRead).not.toHaveBeenCalled();
+
+    act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:05:00Z' } }));
+    await vi.waitFor(() => expect(markRead).toHaveBeenCalledTimes(1));
+    expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+  });
+
+  it('should not mark a thread read that was closed before GitHub was reachable again', async () => {
+    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => makeConversation(), mark_read: markRead });
+    useSyncStore.setState({ syncStatus: offline });
+    open([makeThread({ unread: true })]);
+    render(<ConversationPane />);
+    await screen.findByText('Open');
+
+    act(() => useViewStore.setState({ openId: null }));
+    act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:05:00Z' } }));
+
+    await screen.findByText('Select a thread to read it');
+    expect(markRead).not.toHaveBeenCalled();
   });
 
   describe('an attention item', () => {
@@ -616,7 +702,7 @@ describe('ConversationPane', () => {
     const messages: string[] = [];
     setAnnouncer((message) => messages.push(message));
     const markRead = vi.fn(() => ({ threads: [makeThread({ unread: false })], removedThreadIds: [] }));
-    const getInbox = vi.fn(() => ({ threads: [], sync: idle, rateLimitHold: null }));
+    const getInbox = vi.fn(() => ({ threads: [], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }));
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), mark_read: markRead, get_inbox: getInbox });
     open([makeThread({ unread: true })]);
     render(<ConversationPane />);
@@ -639,7 +725,7 @@ describe('ConversationPane', () => {
       get_cached_conversation: () => null,
       fetch_conversation: () => makeConversation(),
       mark_read: () => ({ threads: [], removedThreadIds: [] }),
-      get_inbox: () => ({ threads: [makeThread({ unread: false })], sync: idle, rateLimitHold: null }),
+      get_inbox: () => ({ threads: [makeThread({ unread: false })], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }),
     });
     open([makeThread({ unread: false })]);
     render(<ConversationPane />);

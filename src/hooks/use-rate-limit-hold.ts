@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { useSyncStore } from '../store/sync-store';
+import { selectGithubUnavailableReason, selectShownRateLimit, useSyncStore } from '../store/sync-store';
 
-/** When GitHub's rate limit lets requests through again, as an ISO time, or `null` once that time has passed. Renders again when it passes. */
-export function useRateLimitHold(): string | null {
+/** Renders again when the gate's hold passes, so a selector that reads the clock sees the hold end. */
+function useRerenderWhenHoldEnds(): void {
   const resumeAt = useSyncStore((state) => state.rateLimitResumeAt);
   const [, setClock] = useState(0);
   const inForce = resumeAt !== null && Date.parse(resumeAt) > Date.now();
@@ -14,24 +14,16 @@ export function useRateLimitHold(): string | null {
     const timer = setTimeout(() => setClock((value) => value + 1), Date.parse(resumeAt) - Date.now());
     return () => clearTimeout(timer);
   }, [inForce, resumeAt]);
-
-  return inForce ? resumeAt : null;
 }
 
-/**
- * The rate limit the app banner shows, as the latest time anything waits for: the gate's hold while it is in the future,
- * a read waiting to retry (until GitHub answers it), or the inbox sync paused by the limit. `null` while nothing waits
- * on a rate limit, or while the offline banner takes its place.
- */
+/** The rate limit the app banner shows (see `selectShownRateLimit`), or `null`. Renders again when the gate's hold passes. */
 export function useShownRateLimit(): string | null {
-  const hold = useRateLimitHold();
-  const waiters = useSyncStore((state) => state.rateLimitWaiters);
-  // Only the state and the pause time, so a check that finishes with nothing new does not render the readers again.
-  const offline = useSyncStore((state) => state.syncStatus?.state === 'offline');
-  const pausedUntil = useSyncStore((state) => (state.syncStatus?.state === 'rateLimited' ? state.syncStatus.resumeAt : null));
-  if (offline) {
-    return null;
-  }
-  const times = [hold, ...waiters.values(), pausedUntil].filter((time) => time !== null);
-  return times.length === 0 ? null : times.reduce((latest, time) => (Date.parse(time) > Date.parse(latest) ? time : latest));
+  useRerenderWhenHoldEnds();
+  return useSyncStore((state) => selectShownRateLimit(state, Date.now()));
+}
+
+/** Why a request that needs GitHub can't go out now (offline, or a rate limit), or `null`. Renders again when the gate's hold passes. */
+export function useGithubUnavailableReason(): string | null {
+  useRerenderWhenHoldEnds();
+  return useSyncStore((state) => selectGithubUnavailableReason(state, Date.now()));
 }

@@ -35,6 +35,7 @@ const REASON_NEW_COMMITS: &str = "New commits were pushed after the merge.";
 const REASON_DEFAULT_BRANCH: &str = "It's the repository's default branch.";
 const REASON_PROTECTED: &str = "A branch protection rule or ruleset forbids deleting it.";
 const REASON_NO_PULL_REQUEST: &str = "The pull request wasn't found.";
+const REASON_CREDENTIAL: &str = "Couldn't read the sign-in saved on this computer. Unlock your computer's storage, or allow access if it asks.";
 
 fn refused(reason: impl Into<String>, url: &str) -> DeleteBranchError {
     DeleteBranchError {
@@ -253,6 +254,7 @@ fn request_reason(error: ConversationError) -> String {
         }
         ConversationError::Gone => "The pull request is no longer in the inbox.".to_owned(),
         ConversationError::ServerError => "GitHub had a server error.".to_owned(),
+        ConversationError::SignInUnreadable => REASON_CREDENTIAL.to_owned(),
         ConversationError::Other { message } => message,
         ConversationError::Offline
         | ConversationError::RateLimited { .. }

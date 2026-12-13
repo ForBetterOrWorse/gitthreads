@@ -2,10 +2,13 @@ import { Banner } from '@primer/react';
 import { useEffect, useRef, useState } from 'react';
 import type { Session } from '../../ipc/bindings/Session';
 import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
+import { useQueueFailingStore } from '../../store/queue-failing-store';
 import { useSessionStore } from '../../store/session-store';
-import { useSyncStore } from '../../store/sync-store';
+import { refreshInbox } from '../../ipc/commands';
+import { selectFailingRetryAt, selectSyncFailureBanner, useSyncStore } from '../../store/sync-store';
 import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
 import { signOutErrorText } from '../sign-in/sign-out-error-text';
+import { describeQueueFailing, describeSyncFailure } from '../feedback/github-errors';
 import { announce } from '../live-region/announce';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import styles from './app-banners.module.css';
@@ -50,10 +53,10 @@ type Connection = { title: string; text: string; exit?: string };
  */
 function connectionNotice(offline: boolean, rateLimitResumeAt: string | null): Connection | null {
   if (offline) {
-    return { title: 'Offline', text: "You're offline. Showing the last loaded inbox. Actions are unavailable.", exit: 'Back online.' };
+    return { title: 'Offline', text: "You're offline. Check your internet connection. GitThreads will update your inbox when you're back online.", exit: 'Back online.' };
   }
   if (rateLimitResumeAt !== null) {
-    return { title: 'Rate limited', text: `GitHub's rate limit was reached. GitThreads will try again at ${formatTime(rateLimitResumeAt)}.` };
+    return { title: 'Rate limited', text: `GitHub's rate limit was reached. You don't need to do anything. GitThreads will try again at ${formatTime(rateLimitResumeAt)}.` };
   }
   return null;
 }
@@ -79,10 +82,24 @@ export function AppBanners({ session, onReplaceToken, onNoExpiryDismissed }: App
     onNoExpiryDismissed();
   }
 
+  // Offline and a rate limit are other states of the same sync, so they never show beside these.
+  const failureKind = useSyncStore(selectSyncFailureBanner);
+  const failingRetryAt = useSyncStore(selectFailingRetryAt);
+  const syncFailure = failureKind === 'none' ? null : describeSyncFailure(failureKind, { retryAt: failingRetryAt, hasInbox: hasSynced });
+  // The key keeps a new retry time from announcing again.
+  useAnnounceOnShow(!statusKnown ? undefined : (syncFailure?.text ?? null), { key: failureKind, skipInitial: true });
+
   const rateLimitResumeAt = useShownRateLimit();
   const connection = connectionNotice(offline, rateLimitResumeAt);
   // The first status found is not announced. A new resume time updates the text without a second announcement.
   useAnnounceOnShow(!statusKnown ? undefined : (connection?.text ?? null), { key: connection?.title, exit: connection?.exit, skipInitial: true });
+
+  // Offline, a rate limit, and a failing sync all stop the queue from sending, so its retry time would be stale and the reason is already stated.
+  const queueFailing = useQueueFailingStore((store) => store.failing);
+  const queueDismissed = useQueueFailingStore((store) => store.dismissed);
+  const queueText = !statusKnown || queueDismissed || connection !== null || syncFailure !== null || queueFailing === null ? null : describeQueueFailing(queueFailing);
+  // The key keeps a new retry time from announcing again.
+  useAnnounceOnShow(!statusKnown ? undefined : queueText, { key: 'queue-failing' });
 
   // An offline or rate limited end with nothing loaded drops this banner without an announcement; the connection banner takes over.
   const firstSync = useDelayedShow(syncing && !hasSynced, FIRST_SYNC_BANNER_DELAY_MS);
@@ -139,6 +156,26 @@ export function AppBanners({ session, onReplaceToken, onNoExpiryDismissed }: App
         {connection ? (
           <Banner title={connection.title} hideTitle variant="warning" flush>
             <Banner.Description>{connection.text}</Banner.Description>
+          </Banner>
+        ) : null}
+      </BannerSlot>
+      <BannerSlot>
+        {syncFailure ? (
+          <Banner
+            title={syncFailure.title}
+            hideTitle
+            variant={syncFailure.variant}
+            flush
+            primaryAction={syncFailure.tryAgain ? <Banner.PrimaryAction onClick={() => void refreshInbox().catch(() => undefined)}>Try again</Banner.PrimaryAction> : undefined}
+          >
+            <Banner.Description>{syncFailure.text}</Banner.Description>
+          </Banner>
+        ) : null}
+      </BannerSlot>
+      <BannerSlot>
+        {queueText ? (
+          <Banner title="Changes not sent" hideTitle variant="warning" flush onDismiss={() => useQueueFailingStore.getState().dismiss()}>
+            <Banner.Description>{queueText}</Banner.Description>
           </Banner>
         ) : null}
       </BannerSlot>

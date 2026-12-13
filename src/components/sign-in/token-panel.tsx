@@ -1,5 +1,5 @@
 import { EyeClosedIcon, EyeIcon, TriangleRightIcon } from '@primer/octicons-react';
-import { Button, Details, FormControl, Stack, TextInput, VisuallyHidden } from '@primer/react';
+import { Button, Details, FormControl, Stack, TextInput, Tooltip, VisuallyHidden } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { SignInError } from '../../ipc/bindings/SignInError';
@@ -34,6 +34,8 @@ type TokenPanelProps = {
   mockTokens?: readonly [string, string];
   /** On the expired sign-in screen, another account's token shows a Sign out button with its refusal. */
   offerSignOut?: boolean;
+  /** Why submitting is unavailable (offline or a rate limit). While set, the button is unavailable and shows the reason in a tooltip. */
+  unavailableReason?: string | null;
 };
 
 function refusalText(signedIn: string, attempted: string, offerSignOut: boolean): string {
@@ -110,7 +112,7 @@ function Disclosure({ summary, children }: { summary: string; children: ReactNod
   );
 }
 
-export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', successText, mockTokens, offerSignOut = false }: TokenPanelProps) {
+export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', successText, mockTokens, offerSignOut = false, unavailableReason = null }: TokenPanelProps) {
   const [token, setToken] = useState('');
   // A new object per success, so a second replacement is announced again.
   const [success, setSuccess] = useState<{ text: string } | null>(null);
@@ -138,7 +140,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (busy || token === '') {
+    if (busy || token === '' || unavailableReason !== null) {
       return;
     }
     setSuccess(null);
@@ -158,6 +160,12 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
   }
 
   const describedBy = [stepsId, scopeStepsId, moreStepsId, mockTokens ? mockHintId : null, tokenError ? errorId : null].filter(Boolean).join(' ');
+
+  const submitButton = (
+    <Button type="submit" variant="primary" loading={busy} aria-disabled={busy || token === '' || unavailableReason !== null}>
+      {submitLabel}
+    </Button>
+  );
 
   return (
     <Stack as="form" gap="normal" onSubmit={handleSubmit} noValidate>
@@ -249,9 +257,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
         ) : null}
       </BannerSlot>
       <Stack direction="horizontal" justify="end" gap="none">
-        <Button type="submit" variant="primary" loading={busy} aria-disabled={busy || token === ''}>
-          {submitLabel}
-        </Button>
+        {unavailableReason === null ? submitButton : <Tooltip text={unavailableReason}>{submitButton}</Tooltip>}
       </Stack>
     </Stack>
   );

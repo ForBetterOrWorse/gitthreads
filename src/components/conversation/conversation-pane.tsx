@@ -26,7 +26,7 @@ import { openItemOnGithub } from './open-on-github';
 import { PrChecks } from './pr-checks';
 import { useAttentionExpansion } from './use-attention-expansion';
 import { useConversation } from './use-conversation';
-import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
+import { useGithubUnavailableReason, useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 
 type ConversationPaneProps = {
   /** Opens the personal access token panel. Without it, the "Use a token" action does not render. Receives the button so focus can return to it. */
@@ -38,7 +38,6 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const noun = useViewStore((state) => listNoun(state.nav, state.scope, state.query));
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
-  const offline = useSyncStore((state) => state.syncStatus?.state === 'offline');
   const authMethod = useSessionStore((state) => state.session?.authMethod ?? null);
   const item = useMemo(() => (openId === null ? null : resolveItem(applyPending(threads, pending), openId)), [threads, pending, openId]);
   const thread = item?.thread ?? null;
@@ -49,7 +48,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // (a mention on a commit or release has no entry in the conversation), and a thread item show the whole conversation.
   const attention = item?.attention ?? null;
   const eventCategory = attention !== null && !isWholeThread(attention.category) && !attention.events.every(isNotificationEvent) ? attention.category : null;
-  const { conversation, savedCopy, error, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useConversation(threadId, thread?.updatedAt ?? null);
+  const { conversation, savedCopy, error, waitingForSignIn, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useConversation(threadId, thread?.updatedAt ?? null);
   const linkFailure = useViewStore((state) => state.linkFailure);
   const bodyRef = useRef<HTMLDivElement>(null);
   const missingRef = useRef<HTMLDivElement>(null);
@@ -60,18 +59,26 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // An event item shows the whole thread once every hidden run is expanded, or when its events leave nothing hidden.
   const showsWholeThread = eventCategory === null || expansion.view === 'expanded' || expansion.view === 'nothing-hidden';
   const markedFor = useRef<{ key: string; wholeThread: boolean } | null>(null);
+  const heldRead = useRef<{ key: string; lastGoodSync: string | null } | null>(null);
+  const lastGoodSync = useSyncStore((state) => state.syncStatus?.lastUpdatedAt ?? null);
   const capturedWhileHeld = useRef(false);
   const dividerSince = useViewStore((state) => state.dividerSince);
   const setDividerSince = useViewStore((state) => state.setDividerSince);
 
   // The app banner says when GitHub's rate limit holds every request, so the pane leaves that reason to it. Offline replaces that banner, so then the pane says it.
   const rateLimitResumeAt = useShownRateLimit();
+  const unavailableReason = useGithubUnavailableReason();
   const statedByApp = useMemo<ConversationError[]>(() => (rateLimitResumeAt === null ? [] : [{ kind: 'rateLimited', resumeAt: rateLimitResumeAt }]), [rateLimitResumeAt]);
   // With nothing to show, the error replaces the conversation. With a conversation, it is a warning banner above it.
   // The reader's Try again moves focus to the body so it is not lost with the button, and a failed retry moves it to the new message.
+  const shownError: ConversationError | null = error ?? (waitingForSignIn ? { kind: 'signInUnreadable' } : null);
   const entry =
-    thread !== null && error !== null
-      ? describeGithubError(error, { target: 'conversation', itemType: thread.subjectType }, { authMethod, contentShown: conversation !== null, savedCopy, autoRetryAt, retriesUsedUp, canUseToken: onUseToken !== undefined, statedAbove: statedByApp })
+    thread !== null && shownError !== null
+      ? describeGithubError(
+          shownError,
+          { target: 'conversation', itemType: thread.subjectType },
+          { authMethod, contentShown: conversation !== null, savedCopy, autoRetryAt, retriesUsedUp, canUseToken: onUseToken !== undefined, statedAbove: statedByApp }
+        )
       : null;
   const missing = conversation === null ? entry : null;
   // An error that appears beside the conversation: the refresh's, or the one PR checks found about the pull request. Both describe the same item, so the refresh's replaces the other.
@@ -117,6 +124,8 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // The reader asked to see it, so marking it read is a side effect and is not announced.
   // While the thread has new updates, marking it read would mark activity the reader has not seen, so loading them
   // counts as a new open, even for a thread already marked read when it opened.
+  // GitHub can't take the read while offline or rate limited. It goes out after the first good sync once GitHub is reachable again,
+  // so activity that arrived meanwhile has reached the inbox and the new-updates check sees it. A thread closed before then sends none.
   useEffect(() => {
     if (item === null || hasNewUpdates) {
       markedFor.current = null;
@@ -126,6 +135,17 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     if (marked?.key === item.key && (marked.wholeThread || !showsWholeThread)) {
       return;
     }
+    const held = heldRead.current;
+    if (unavailableReason !== null) {
+      if (held?.key !== item.key) {
+        heldRead.current = { key: item.key, lastGoodSync };
+      }
+      return;
+    }
+    if (held?.key === item.key && held.lastGoodSync === lastGoodSync) {
+      return;
+    }
+    heldRead.current = null;
     markedFor.current = { key: item.key, wholeThread: showsWholeThread };
     if (!showsWholeThread) {
       if (attention?.unread) {
@@ -134,7 +154,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     } else if ((item.thread.unread || attention?.unread) && !item.thread.isDone) {
       runTriageAction('read', [item.thread.id], { announce: false });
     }
-  }, [item, attention, showsWholeThread, hasNewUpdates]);
+  }, [item, attention, showsWholeThread, hasNewUpdates, unavailableReason, lastGoodSync]);
 
   if (thread === null) {
     return (
@@ -213,8 +233,6 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       </div>
     );
   }
-
-  const unavailableReason = offline ? 'Unavailable offline' : null;
 
   return (
     <div className={styles.pane}>

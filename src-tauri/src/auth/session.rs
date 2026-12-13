@@ -1169,6 +1169,7 @@ mod tests {
                 db.as_ref().unwrap(),
                 "t1",
                 action_queue::Wanted::Done,
+                action_queue::Origin::User,
                 chrono::Utc::now(),
             )
             .unwrap();
@@ -1198,6 +1199,7 @@ mod tests {
                 db.as_ref().unwrap(),
                 "t1",
                 action_queue::Wanted::Done,
+                action_queue::Origin::User,
                 chrono::Utc::now(),
             )
             .unwrap();

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
 import { formatTime } from '../app-shell/format-time';
-import { describeDeleteBranchFailure, describeGithubError, type ActionId, type ErrorContext } from './github-errors';
+import type { QueueFailing } from '../../ipc/bindings/QueueFailing';
+import { describeDeleteBranchFailure, describeGithubError, describeQueueFailing, type ActionId, type ErrorContext } from './github-errors';
 
 const RESUME_AT = '2026-12-05T15:00:00Z';
 const RETRY_AT = '2026-12-05T15:05:00Z';
@@ -36,6 +37,8 @@ describe('describeGithubError', () => {
     ['gone, saved copy', { kind: 'gone' }, { contentShown: true, savedCopy: true }, undefined],
     ['sessionEnded', { kind: 'sessionEnded' }, {}, undefined],
     ['sessionEnded, saved copy', { kind: 'sessionEnded' }, { contentShown: true, savedCopy: true }, undefined],
+    ['signInUnreadable', { kind: 'signInUnreadable' }, {}, null],
+    ['signInUnreadable, saved copy', { kind: 'signInUnreadable' }, { contentShown: true, savedCopy: true }, undefined],
   ])('should give the action for %s', (_name, error, context, expected) => {
     expect(action(error, context)).toBe(expected);
   });
@@ -50,9 +53,9 @@ describe('describeGithubError', () => {
     ['serverError, used up', SERVER_ERROR, USED_UP, 'openOnGithub', 'GitHub is still having problems.'],
     ['serverError, saved copy, automatic retry scheduled', SERVER_ERROR, { ...SAVED, ...AUTOMATIC }, null, 'GitHub had a problem, so this may be out of date. GitThreads will try again in a moment.'],
     ['serverError, saved copy, used up', SERVER_ERROR, { ...SAVED, ...USED_UP }, 'openOnGithub', 'GitHub is still having problems, so this may be out of date.'],
-    ['rateLimited, automatic retry scheduled', RATE_LIMITED, AUTOMATIC, null, `GitHub's rate limit was reached. GitThreads will try again at ${TIME(RETRY_AT)}.`],
+    ['rateLimited, automatic retry scheduled', RATE_LIMITED, AUTOMATIC, null, `GitHub's rate limit was reached. You don't need to do anything. GitThreads will try again at ${TIME(RETRY_AT)}.`],
     ['rateLimited, used up', RATE_LIMITED, USED_UP, 'openOnGithub', "GitHub's rate limit was reached. GitThreads stopped trying again."],
-    ['rateLimited, saved copy, automatic retry scheduled', RATE_LIMITED, { ...SAVED, ...AUTOMATIC }, null, `GitHub's rate limit was reached. GitThreads will try again at ${TIME(RETRY_AT)}. This may be out of date.`],
+    ['rateLimited, saved copy, automatic retry scheduled', RATE_LIMITED, { ...SAVED, ...AUTOMATIC }, null, `GitHub's rate limit was reached. You don't need to do anything. GitThreads will try again at ${TIME(RETRY_AT)}. This may be out of date.`],
     ['rateLimited, saved copy, used up', RATE_LIMITED, { ...SAVED, ...USED_UP }, 'openOnGithub', "GitHub's rate limit was reached. GitThreads stopped trying again. This may be out of date."],
     ['other, Try again ready', OTHER, {}, 'retry', 'GitHub returned an error.'],
     ['other, used up', OTHER, USED_UP, 'openOnGithub', 'GitHub returned an error.'],
@@ -121,6 +124,7 @@ describe('describeDeleteBranchFailure', () => {
     ['other', request(OTHER), ['viewPullRequest', 'deleteAgain']],
     ['gone', request({ kind: 'gone' }), null],
     ['sessionEnded', request({ kind: 'sessionEnded' }), null],
+    ['signInUnreadable', request({ kind: 'signInUnreadable' }), null],
   ])('should give the actions for %s', (_name, failure, expected) => {
     expect(describeDeleteBranchFailure(failure, READY)?.actions ?? null).toEqual(expected);
   });
@@ -145,5 +149,29 @@ describe('describeDeleteBranchFailure', () => {
   it('should show a refusal and GitHub denial as written', () => {
     expect(describeDeleteBranchFailure({ kind: 'refused', reason: 'Reason text.' }, READY)?.description).toBe('Reason text.');
     expect(describeDeleteBranchFailure({ kind: 'githubDenied', message: 'Denied text.' }, READY)?.description).toBe('Denied text.');
+  });
+});
+
+describe('describeQueueFailing', () => {
+  const at = formatTime(RETRY_AT);
+  const failing = (partial: Partial<QueueFailing>): QueueFailing => ({ kinds: [], autoDone: false, retryAt: RETRY_AT, ...partial });
+
+  it.each<[string, Partial<QueueFailing>, string]>([
+    ['done', { kinds: ['done'] }, `Couldn't mark threads as done. You don't need to do anything. GitThreads will try again at ${at}.`],
+    ['read', { kinds: ['read'] }, `Couldn't mark threads as read. You don't need to do anything. GitThreads will try again at ${at}.`],
+    ['unsubscribe', { kinds: ['unsubscribe'] }, `Couldn't unsubscribe from threads. You don't need to do anything. GitThreads will try again at ${at}.`],
+    ['subscribe', { kinds: ['subscribe'] }, `Couldn't subscribe to threads. You don't need to do anything. GitThreads will try again at ${at}.`],
+    ['auto-done only', { autoDone: true }, `Auto-done couldn't mark threads as done. You don't need to do anything. GitThreads will try again at ${at}.`],
+    ['two kinds', { kinds: ['done', 'read'] }, `Couldn't update threads. You don't need to do anything. GitThreads will try again at ${at}.`],
+    ['auto-done and a user kind', { kinds: ['done'], autoDone: true }, `Couldn't update threads. You don't need to do anything. GitThreads will try again at ${at}.`],
+  ])('should word %s', (_name, partial, expected) => {
+    expect(describeQueueFailing(failing(partial))).toBe(expected);
+  });
+
+  it.each<[string, Partial<QueueFailing>]>([
+    ['nothing is failing', {}],
+    ['the next sync time is not known', { kinds: ['done'], retryAt: null }],
+  ])('should show no notice when %s', (_name, partial) => {
+    expect(describeQueueFailing(failing(partial))).toBeNull();
   });
 });
