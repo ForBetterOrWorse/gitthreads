@@ -51,7 +51,7 @@ pub async fn set_alert_rules(app: AppHandle, rules: Vec<AlertRule>) -> Result<()
     write_alert_rules(&app.state::<AppState>().db, &rules)
 }
 
-/// All six auto-done switches in `AutoDoneRule::ALL` order, each On or Off.
+/// All nine auto-done switches in `AutoDoneRule::ALL` order, each On or Off.
 #[tauri::command]
 pub async fn get_auto_done_rules(app: AppHandle) -> Result<Vec<AutoDoneSetting>, AppError> {
     let on = in_account(&app.state::<AppState>().db, auto_done_rules::list)?;

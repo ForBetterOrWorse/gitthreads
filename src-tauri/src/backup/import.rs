@@ -546,7 +546,7 @@ mod tests {
     fn should_round_trip_auto_done_rules_including_turning_one_off() {
         let (_a, source) = populated();
         let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
-        assert_eq!(backup.accounts[0].auto_done_rules.len(), 6);
+        assert_eq!(backup.accounts[0].auto_done_rules.len(), 9);
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
         auto_done_rules::set(&target, AutoDoneRule::YourPrMerged, false, now()).unwrap();

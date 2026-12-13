@@ -55,7 +55,7 @@ pub struct BackupAccount {
     pub login: String,
     pub avatar_url: String,
     pub alert_rules: Vec<BackupAlertRule>,
-    /// Export writes all six rules. A backup without the field leaves the local rules alone.
+    /// Export writes all nine rules. A backup without the field leaves the local rules alone.
     #[serde(default)]
     pub auto_done_rules: Vec<BackupAutoDoneRule>,
     pub threads: Vec<BackupThread>,

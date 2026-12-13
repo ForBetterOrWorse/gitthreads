@@ -131,7 +131,8 @@ pub struct AlertRule {
 }
 
 /// One Auto-done switch. When a PR or issue matching it closes or merges, the app marks it Done.
-/// Yours means a thread the user opened, and Others means any PR or issue the user did not open.
+/// Yours means a thread the user opened. Others means any PR or issue opened by a person other
+/// than the user. Bots means any PR or issue opened by a bot (a GitHub App account).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -146,16 +147,24 @@ pub enum AutoDoneRule {
     OtherPrClosed,
     /// Any close reason.
     OtherIssueClosed,
+    BotPrMerged,
+    /// Closed without merging.
+    BotPrClosed,
+    /// Any close reason.
+    BotIssueClosed,
 }
 
 impl AutoDoneRule {
-    pub const ALL: [AutoDoneRule; 6] = [
+    pub const ALL: [AutoDoneRule; 9] = [
         AutoDoneRule::YourPrMerged,
         AutoDoneRule::YourPrClosed,
         AutoDoneRule::YourIssueClosed,
         AutoDoneRule::OtherPrMerged,
         AutoDoneRule::OtherPrClosed,
         AutoDoneRule::OtherIssueClosed,
+        AutoDoneRule::BotPrMerged,
+        AutoDoneRule::BotPrClosed,
+        AutoDoneRule::BotIssueClosed,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -166,6 +175,9 @@ impl AutoDoneRule {
             AutoDoneRule::OtherPrMerged => "other-pr-merged",
             AutoDoneRule::OtherPrClosed => "other-pr-closed",
             AutoDoneRule::OtherIssueClosed => "other-issue-closed",
+            AutoDoneRule::BotPrMerged => "bot-pr-merged",
+            AutoDoneRule::BotPrClosed => "bot-pr-closed",
+            AutoDoneRule::BotIssueClosed => "bot-issue-closed",
         }
     }
 }
