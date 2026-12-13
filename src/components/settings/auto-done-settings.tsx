@@ -10,7 +10,7 @@ type RuleRow = { rule: AutoDoneRule; label: string; caption?: string };
 
 const GROUPS: { heading: string; rows: RuleRow[] }[] = [
   {
-    heading: 'Yours',
+    heading: 'Opened by you',
     rows: [
       { rule: 'your-pr-merged', label: 'Pull requests merged', caption: 'Merged pull requests are marked as done after their branch is deleted.' },
       { rule: 'your-pr-closed', label: 'Pull requests closed' },
@@ -18,7 +18,7 @@ const GROUPS: { heading: string; rows: RuleRow[] }[] = [
     ],
   },
   {
-    heading: 'Other people',
+    heading: 'Opened by other people',
     rows: [
       { rule: 'other-pr-merged', label: 'Pull requests merged' },
       { rule: 'other-pr-closed', label: 'Pull requests closed' },
@@ -26,7 +26,7 @@ const GROUPS: { heading: string; rows: RuleRow[] }[] = [
     ],
   },
   {
-    heading: 'Bots',
+    heading: 'Opened by bots',
     rows: [
       { rule: 'bot-pr-merged', label: 'Pull requests merged' },
       { rule: 'bot-pr-closed', label: 'Pull requests closed' },

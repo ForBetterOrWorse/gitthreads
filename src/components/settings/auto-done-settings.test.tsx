@@ -25,12 +25,12 @@ describe('AutoDoneSettings', () => {
   });
 
   it.each([
-    { rule: 'your-pr-merged', name: 'Yours Pull requests merged' },
-    { rule: 'your-pr-closed', name: 'Yours Pull requests closed' },
-    { rule: 'your-issue-closed', name: 'Yours Issues closed' },
-    { rule: 'other-pr-merged', name: 'Other people Pull requests merged' },
-    { rule: 'other-pr-closed', name: 'Other people Pull requests closed' },
-    { rule: 'other-issue-closed', name: 'Other people Issues closed' },
+    { rule: 'your-pr-merged', name: 'Opened by you Pull requests merged' },
+    { rule: 'your-pr-closed', name: 'Opened by you Pull requests closed' },
+    { rule: 'your-issue-closed', name: 'Opened by you Issues closed' },
+    { rule: 'other-pr-merged', name: 'Opened by other people Pull requests merged' },
+    { rule: 'other-pr-closed', name: 'Opened by other people Pull requests closed' },
+    { rule: 'other-issue-closed', name: 'Opened by other people Issues closed' },
   ])('should save $rule as on and show its switch checked', async ({ rule, name }) => {
     const user = userEvent.setup();
     render(<AutoDoneSettings />);
@@ -48,7 +48,7 @@ describe('AutoDoneSettings', () => {
     const user = userEvent.setup();
     render(<AutoDoneSettings />);
 
-    const toggle = await screen.findByRole('button', { name: 'Other people Pull requests closed' });
+    const toggle = await screen.findByRole('button', { name: 'Opened by other people Pull requests closed' });
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
     await user.click(toggle);
 
@@ -70,7 +70,7 @@ describe('AutoDoneSettings', () => {
     const user = userEvent.setup();
     render(<AutoDoneSettings />);
 
-    const toggle = await screen.findByRole('button', { name: 'Yours Pull requests closed' });
+    const toggle = await screen.findByRole('button', { name: 'Opened by you Pull requests closed' });
     await user.click(toggle);
 
     const message = await screen.findByText(SETTING_SAVE_FAILED);
