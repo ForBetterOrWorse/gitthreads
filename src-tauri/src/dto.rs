@@ -857,6 +857,7 @@ pub enum ConversationState {
 pub struct ConversationAuthor {
     pub login: String,
     pub avatar_url: String,
+    pub is_bot: bool,
 }
 
 /// A merged pull request whose head branch still exists.

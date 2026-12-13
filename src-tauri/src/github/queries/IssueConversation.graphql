@@ -14,6 +14,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
       bodyHTML
       createdAt
       author {
+        __typename
         login
         avatarUrl
       }
@@ -80,6 +81,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
             minimizedReason
             createdAt
             author {
+              __typename
               login
               avatarUrl
             }

@@ -22,7 +22,7 @@ const GITHUB_PREFIX: &str = "https://github.com/";
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 9;
+pub const CONVERSATION_FORMAT: i64 = 10;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -46,6 +46,12 @@ pub struct RawAuthor {
     /// The REST API spells it `avatar_url`.
     #[serde(alias = "avatar_url")]
     pub avatar_url: Option<String>,
+    /// GraphQL reports `"Bot"` or `"User"` here.
+    #[serde(rename = "__typename")]
+    pub typename: Option<String>,
+    /// The REST API reports `"Bot"` or `"User"` here.
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -488,11 +494,20 @@ pub struct RawRelease {
 }
 
 fn author(raw: Option<RawAuthor>) -> Option<ConversationAuthor> {
-    raw.map(|raw| ConversationAuthor {
-        avatar_url: raw
-            .avatar_url
-            .unwrap_or_else(|| format!("{GITHUB_PREFIX}{}.png", raw.login)),
-        login: raw.login,
+    raw.map(|raw| {
+        let is_bot = raw.typename.as_deref() == Some("Bot") || raw.kind.as_deref() == Some("Bot");
+        // GraphQL logins have no `[bot]` suffix and REST logins do; GitHub's UI shows the bare name.
+        let login = match raw.login.strip_suffix("[bot]") {
+            Some(name) if is_bot => name.to_owned(),
+            _ => raw.login,
+        };
+        ConversationAuthor {
+            avatar_url: raw
+                .avatar_url
+                .unwrap_or_else(|| format!("{GITHUB_PREFIX}{login}.png")),
+            login,
+            is_bot,
+        }
     })
 }
 
@@ -1513,6 +1528,37 @@ mod tests {
     }
 
     #[test]
+    fn should_flag_a_bot_author_and_drop_the_bot_suffix_from_its_login() {
+        let cases = [
+            (
+                json!({"login": "dependabot", "avatarUrl": "https://a/1", "__typename": "Bot"}),
+                "dependabot",
+                true,
+            ),
+            (
+                json!({"login": "dependabot[bot]", "avatar_url": "https://a/1", "type": "Bot"}),
+                "dependabot",
+                true,
+            ),
+            (
+                json!({"login": "alice", "avatarUrl": "https://a/2", "__typename": "User"}),
+                "alice",
+                false,
+            ),
+            (
+                json!({"login": "alice", "avatar_url": "https://a/2", "type": "User"}),
+                "alice",
+                false,
+            ),
+        ];
+        for (raw, login, is_bot) in cases {
+            let raw: RawAuthor = serde_json::from_value(raw.clone()).unwrap();
+            let got = author(Some(raw)).unwrap();
+            assert_eq!((got.login.as_str(), got.is_bot), (login, is_bot));
+        }
+    }
+
+    #[test]
     fn should_normalize_an_issue_with_comments_and_state_events() {
         let conversation = normalize_issue(
             &meta(),
@@ -2455,6 +2501,7 @@ mod tests {
                     author: Some(ConversationAuthor {
                         login: "ada".into(),
                         avatar_url: "https://avatars.githubusercontent.com/u/1".into(),
+                        is_bot: false,
                     }),
                     author_name: Some("Ada".into()),
                 },
@@ -2472,6 +2519,7 @@ mod tests {
                     author: Some(ConversationAuthor {
                         login: "ada".into(),
                         avatar_url: "https://avatars.githubusercontent.com/u/1".into(),
+                        is_bot: false,
                     }),
                     author_name: Some("Ada".into()),
                 },
