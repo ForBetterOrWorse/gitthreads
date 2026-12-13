@@ -1,0 +1,20 @@
+fragment DiscussionCommentPage on DiscussionCommentConnection {
+  pageInfo {
+    hasPreviousPage
+    startCursor
+  }
+  nodes {
+    id
+    body
+    createdAt
+    url
+    replies(last: 10) {
+      nodes {
+        id
+        body
+        createdAt
+        url
+      }
+    }
+  }
+}

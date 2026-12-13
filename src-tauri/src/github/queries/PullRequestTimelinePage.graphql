@@ -1,0 +1,52 @@
+fragment PullRequestTimelinePage on PullRequestTimelineItemsConnection {
+  pageInfo {
+    hasPreviousPage
+    startCursor
+  }
+  nodes {
+    __typename
+    ... on IssueComment {
+      id
+      body
+      createdAt
+      url
+    }
+    ... on PullRequestReview {
+      id
+      body
+      createdAt
+      url
+      comments(last: 10) {
+        nodes {
+          id
+          body
+          createdAt
+          url
+        }
+      }
+    }
+    ... on ReviewRequestedEvent {
+      id
+      createdAt
+      requestedReviewer {
+        __typename
+        ... on User {
+          login
+        }
+        ... on Team {
+          combinedSlug
+        }
+      }
+    }
+    ... on AssignedEvent {
+      id
+      createdAt
+      assignee {
+        __typename
+        ... on User {
+          login
+        }
+      }
+    }
+  }
+}

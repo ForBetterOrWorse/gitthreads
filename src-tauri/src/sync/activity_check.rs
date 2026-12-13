@@ -14,7 +14,9 @@ use crate::db::auto_done_rules;
 use crate::db::threads::{self, CheckedActivity, CheckedState};
 use crate::dto::{AutoDoneRule, SubjectType};
 use crate::github::GitHubClient;
-use crate::github::graphql::{ActivityItem, ActivityKind, StateFacts, find_discussion_number};
+use crate::github::graphql::{
+    ActivityItem, ActivityKind, ActivityRead, StateFacts, find_discussion_number,
+};
 use crate::github::limits::RequestError;
 use crate::state::{ClosableDb, lock_db};
 
@@ -22,7 +24,7 @@ use crate::state::{ClosableDb, lock_db};
 /// writes (classification, anchors, fragments, state fields): at the next launch the active
 /// account's live threads are checked again and their CI links are looked up again. Stored
 /// conversations stay, because no check writes into one.
-pub const CHECK_VERSION: u32 = 3;
+pub const CHECK_VERSION: u32 = 4;
 /// Threads one round of a run takes from the queue.
 pub const ROUND_LIMIT: usize = 100;
 pub const MIN_BUDGET: i64 = 200;
@@ -329,6 +331,21 @@ fn activity_item(thread: &ThreadRef, number: i64) -> ActivityItem<'_> {
     }
 }
 
+/// The full-check reads of `piece`, whose items are `items` in the same order.
+fn activity_reads<'a>(
+    piece: &'a [(ThreadRef, i64)],
+    items: &[ActivityItem<'a>],
+) -> Vec<ActivityRead<'a>> {
+    piece
+        .iter()
+        .zip(items)
+        .map(|((thread, _), item)| ActivityRead {
+            item: *item,
+            anchor: thread.anchor.as_deref(),
+        })
+        .collect()
+}
+
 /// Which request reads a thread.
 #[derive(Clone, Copy)]
 enum Check {
@@ -512,7 +529,7 @@ impl Drain<'_> {
         let sent = match check {
             Check::Full => self
                 .client
-                .activity_batch(self.token, &items)
+                .activity_batch(self.token, &activity_reads(piece, &items))
                 .await
                 .map(|outcomes| {
                     outcomes
@@ -873,7 +890,13 @@ mod tests {
     async fn facts_of(server: &MockServer, subject_type: SubjectType) -> ActivityFacts {
         let thread = thread_ref(subject_type, Some(7));
         mock_client(&server.uri())
-            .activity_batch(&SecretString::from(TOKEN), &[activity_item(&thread, 7)])
+            .activity_batch(
+                &SecretString::from(TOKEN),
+                &[ActivityRead {
+                    item: activity_item(&thread, 7),
+                    anchor: None,
+                }],
+            )
             .await
             .unwrap()
             .pop()
@@ -897,8 +920,19 @@ mod tests {
         response: ResponseTemplate,
         prepare: impl FnOnce(&Connection),
     ) -> (CheckRun, ClosableDb) {
+        run_one_answering(row, vec![(operation, response)], prepare).await
+    }
+
+    /// Like `run_one_prepared`, answering each operation with its response.
+    async fn run_one_answering(
+        row: &Row<'_>,
+        responses: Vec<(&str, ResponseTemplate)>,
+        prepare: impl FnOnce(&Connection),
+    ) -> (CheckRun, ClosableDb) {
         let server = MockServer::start().await;
-        mount_operation(&server, operation, response).await;
+        for (operation, response) in responses {
+            mount_operation(&server, operation, response).await;
+        }
         let (_dir, conn) = temp_db();
         insert(&conn, row);
         prepare(&conn);
@@ -1542,6 +1576,49 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn should_find_a_mention_older_than_the_latest_25_items_and_not_mark_the_thread_done() {
+        let row = Row {
+            last_read_at: Some("2026-11-10T00:00:00Z"),
+            ..Row::issue("1", "2026-11-16T06:00:00Z")
+        };
+        let latest: Vec<Value> = (0..25)
+            .map(|minute| comment("thanks", &format!("2026-11-15T00:{minute:02}:00Z")))
+            .collect();
+        let mut closed = subject("Issue", true, "CLOSED", Value::Null, json!(latest));
+        closed["timelineItems"]["pageInfo"] = json!({"hasPreviousPage": true, "startCursor": "c1"});
+        let earlier = ResponseTemplate::new(200).set_body_json(json!({"data": {
+            "rateLimit": {"cost": 1, "remaining": 4000},
+            "t0": {"issueOrPullRequest": {"__typename": "Issue", "timelineItems": {
+                "pageInfo": {"hasPreviousPage": true, "startCursor": "c0"},
+                "nodes": [
+                    comment("before the last read", "2026-11-09T00:00:00Z"),
+                    comment("hey @mockuser", "2026-11-12T00:00:00Z")
+                ]
+            }}}
+        }}));
+        let enabled_at = DateTime::parse_from_rfc3339(OPENED_AT)
+            .unwrap()
+            .with_timezone(&Utc);
+
+        let (run, db) = run_one_answering(
+            &row,
+            vec![
+                ("ActivityBatch", issue_response(closed, 4000)),
+                ("ActivityPages", earlier),
+            ],
+            |conn| {
+                auto_done_rules::set(conn, AutoDoneRule::YourIssueClosed, true, enabled_at)
+                    .unwrap();
+            },
+        )
+        .await;
+
+        assert!(run.error.is_none());
+        assert_eq!(attention(&db, "1").as_deref(), Some("mention"));
+        assert!(!queued_done(&db, "1"));
     }
 
     #[tokio::test]

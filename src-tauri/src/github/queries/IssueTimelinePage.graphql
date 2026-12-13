@@ -1,0 +1,25 @@
+fragment IssueTimelinePage on IssueTimelineItemsConnection {
+  pageInfo {
+    hasPreviousPage
+    startCursor
+  }
+  nodes {
+    __typename
+    ... on IssueComment {
+      id
+      body
+      createdAt
+      url
+    }
+    ... on AssignedEvent {
+      id
+      createdAt
+      assignee {
+        __typename
+        ... on User {
+          login
+        }
+      }
+    }
+  }
+}

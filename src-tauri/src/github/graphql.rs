@@ -13,8 +13,35 @@ use crate::classify::attention::is_after;
 use crate::classify::{ActivityEvent, ActivityFacts};
 use crate::dto::{CloseReason, SubjectState};
 
-const ISSUE_ACTIVITY_FIELDS: &str = include_str!("queries/IssueActivityFields.graphql");
-const DISCUSSION_ACTIVITY_FIELDS: &str = include_str!("queries/DiscussionActivityFields.graphql");
+/// The page fragments of an issue's and a pull request's timeline, shared by the first read and the
+/// earlier pages.
+const ISSUE_TIMELINE_PAGES: &str = concat!(
+    include_str!("queries/IssueTimelinePage.graphql"),
+    "\n",
+    include_str!("queries/PullRequestTimelinePage.graphql"),
+);
+const DISCUSSION_COMMENT_PAGE: &str = include_str!("queries/DiscussionCommentPage.graphql");
+const ISSUE_ACTIVITY_FIELDS: &str = concat!(
+    include_str!("queries/IssueActivityFields.graphql"),
+    "\n",
+    include_str!("queries/IssueTimelinePage.graphql"),
+    "\n",
+    include_str!("queries/PullRequestTimelinePage.graphql"),
+);
+const DISCUSSION_ACTIVITY_FIELDS: &str = concat!(
+    include_str!("queries/DiscussionActivityFields.graphql"),
+    "\n",
+    include_str!("queries/DiscussionCommentPage.graphql"),
+);
+/// The timeline item types the activity check reads. `IssueActivityFields.graphql` lists the same.
+const ISSUE_TIMELINE_TYPES: &str = "ISSUE_COMMENT, ASSIGNED_EVENT";
+const PULL_REQUEST_TIMELINE_TYPES: &str =
+    "ISSUE_COMMENT, PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT";
+/// Top-level items per earlier page of a full check.
+const EARLIER_PAGE_ITEMS: usize = 50;
+/// The most earlier pages a full check reads per thread, after its first window. With the first
+/// window, a check reads back at most 225 timeline items or 210 discussion comments.
+const MAX_EARLIER_PAGES: usize = 4;
 const ISSUE_STATE_FIELDS: &str = include_str!("queries/IssueStateFields.graphql");
 const DISCUSSION_STATE_FIELDS: &str = include_str!("queries/DiscussionStateFields.graphql");
 const ISSUE_BRANCH_FIELDS: &str = include_str!("queries/IssueBranchFields.graphql");
@@ -147,13 +174,22 @@ impl ActivityKind {
         }
     }
 
-    fn fragment_name(self, shape: Shape) -> &'static str {
+    /// What the batch reads under the item's `field` at alias `index`.
+    fn selection(self, shape: Shape, index: usize) -> String {
         match (shape, self) {
-            (Shape::Activity, Self::IssueOrPullRequest) => "IssueActivityFields",
-            (Shape::Activity, Self::Discussion) => "DiscussionActivityFields",
-            (Shape::State, Self::IssueOrPullRequest) => "IssueStateFields",
-            (Shape::State, Self::Discussion) => "DiscussionStateFields",
-            (Shape::Branch, Self::IssueOrPullRequest) => "IssueBranchFields",
+            (Shape::Activity, Self::IssueOrPullRequest) => "...IssueActivityFields".to_owned(),
+            (Shape::Activity, Self::Discussion) => "...DiscussionActivityFields".to_owned(),
+            (Shape::State, Self::IssueOrPullRequest) => "...IssueStateFields".to_owned(),
+            (Shape::State, Self::Discussion) => "...DiscussionStateFields".to_owned(),
+            (Shape::Branch, Self::IssueOrPullRequest) => "...IssueBranchFields".to_owned(),
+            (Shape::Earlier, Self::IssueOrPullRequest) => format!(
+                "__typename \
+                 ... on Issue {{ timelineItems(last: {EARLIER_PAGE_ITEMS}, before: $c{index}, itemTypes: [{ISSUE_TIMELINE_TYPES}]) {{ ...IssueTimelinePage }} }} \
+                 ... on PullRequest {{ timelineItems(last: {EARLIER_PAGE_ITEMS}, before: $c{index}, itemTypes: [{PULL_REQUEST_TIMELINE_TYPES}]) {{ ...PullRequestTimelinePage }} }}"
+            ),
+            (Shape::Earlier, Self::Discussion) => format!(
+                "comments(last: {EARLIER_PAGE_ITEMS}, before: $c{index}) {{ ...DiscussionCommentPage }}"
+            ),
             (Shape::Branch, Self::Discussion) => unreachable!("a branch batch holds no discussion"),
         }
     }
@@ -165,18 +201,21 @@ impl ActivityKind {
             (Shape::State, Self::IssueOrPullRequest) => ISSUE_STATE_FIELDS,
             (Shape::State, Self::Discussion) => DISCUSSION_STATE_FIELDS,
             (Shape::Branch, Self::IssueOrPullRequest) => ISSUE_BRANCH_FIELDS,
+            (Shape::Earlier, Self::IssueOrPullRequest) => ISSUE_TIMELINE_PAGES,
+            (Shape::Earlier, Self::Discussion) => DISCUSSION_COMMENT_PAGE,
             (Shape::Branch, Self::Discussion) => unreachable!("a branch batch holds no discussion"),
         }
     }
 }
 
-/// What a batch reads from each thread: the timeline too, authorship and state only, or the head
-/// branch only.
-#[derive(Debug, Clone, Copy)]
+/// What a batch reads from each thread: the timeline too, authorship and state only, the head
+/// branch only, or the page of timeline items before a cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Activity,
     State,
     Branch,
+    Earlier,
 }
 
 /// One thread of an activity batch.
@@ -188,28 +227,48 @@ pub struct ActivityItem<'a> {
     pub kind: ActivityKind,
 }
 
+/// One thread of a full check: the thread, and its attention anchor. Only events after the anchor
+/// count, and `None` (never read) counts every event.
+#[derive(Debug, Clone, Copy)]
+pub struct ActivityRead<'a> {
+    pub item: ActivityItem<'a>,
+    pub anchor: Option<&'a str>,
+}
+
 fn alias(index: usize) -> String {
     format!("t{index}")
 }
 
 /// The `ActivityBatch` query and its variables.
 fn activity_batch_query(items: &[ActivityItem<'_>]) -> (String, Value) {
-    batch_query("ActivityBatch", Shape::Activity, items)
+    batch_query("ActivityBatch", Shape::Activity, items, &[])
+}
+
+/// The `ActivityPages` query and its variables: for each item, the page of top-level items before
+/// its cursor.
+fn earlier_pages_query(items: &[ActivityItem<'_>], cursors: &[&str]) -> (String, Value) {
+    assert_eq!(items.len(), cursors.len(), "one cursor per item");
+    batch_query("ActivityPages", Shape::Earlier, items, cursors)
 }
 
 /// The `StateBatch` query and its variables.
 fn state_batch_query(items: &[ActivityItem<'_>]) -> (String, Value) {
-    batch_query("StateBatch", Shape::State, items)
+    batch_query("StateBatch", Shape::State, items, &[])
 }
 
 /// The `BranchBatch` query and its variables. Every item is an issue or pull request.
 fn branch_batch_query(items: &[ActivityItem<'_>]) -> (String, Value) {
-    batch_query("BranchBatch", Shape::Branch, items)
+    batch_query("BranchBatch", Shape::Branch, items, &[])
 }
 
 /// A batch query and its variables: one aliased `repository` field per item, then the fragments the
-/// items use. Owner, name, and number travel only as variables.
-fn batch_query(operation: &str, shape: Shape, items: &[ActivityItem<'_>]) -> (String, Value) {
+/// items use. Owner, name, number, and the `Earlier` shape's cursors travel only as variables.
+fn batch_query(
+    operation: &str,
+    shape: Shape,
+    items: &[ActivityItem<'_>],
+    cursors: &[&str],
+) -> (String, Value) {
     assert!(!items.is_empty(), "a batch needs at least one item");
     let mut params = Vec::with_capacity(items.len());
     let mut fields = String::new();
@@ -218,11 +277,15 @@ fn batch_query(operation: &str, shape: Shape, items: &[ActivityItem<'_>]) -> (St
         params.push(format!(
             "$o{index}: String!, $n{index}: String!, $k{index}: Int!"
         ));
+        if shape == Shape::Earlier {
+            params.push(format!("$c{index}: String!"));
+            variables.insert(format!("c{index}"), json!(cursors[index]));
+        }
         fields.push_str(&format!(
-            "  {alias}: repository(owner: $o{index}, name: $n{index}) {{ {field}(number: $k{index}) {{ ...{fragment} }} }}\n",
+            "  {alias}: repository(owner: $o{index}, name: $n{index}) {{ {field}(number: $k{index}) {{ {selection} }} }}\n",
             alias = alias(index),
             field = item.kind.field(),
-            fragment = item.kind.fragment_name(shape),
+            selection = item.kind.selection(shape, index),
         ));
         variables.insert(format!("o{index}"), json!(item.owner));
         variables.insert(format!("n{index}"), json!(item.name));
@@ -254,7 +317,7 @@ fn read_alias<R: DeserializeOwned, N>(
 }
 
 /// The facts of one alias's value of an `ActivityBatch` answer.
-fn alias_facts(kind: ActivityKind, value: Value) -> Result<ActivityFacts, RequestError> {
+fn alias_facts(kind: ActivityKind, value: Value) -> Result<ReadFacts, RequestError> {
     match kind {
         ActivityKind::IssueOrPullRequest => read_alias(value, |repository: IssueRepository| {
             repository.issue_or_pull_request
@@ -467,18 +530,57 @@ impl GitHubClient {
         self.budget.remaining()
     }
 
-    /// Reads authorship, state, and the latest timeline events of every item in one query. The outer
-    /// error fails the whole batch; otherwise each item gets its own result, in order.
+    /// Reads authorship, state, and the timeline events after each thread's anchor. One query reads
+    /// every thread's latest window. While a window starts after its thread's anchor, `ActivityPages`
+    /// queries read the pages before it, up to `MAX_EARLIER_PAGES` per thread. An outer error of any
+    /// query fails the whole batch; otherwise each item gets its own result, in order. An error on
+    /// one thread's earlier page keeps what was read so far, with its `window_start`.
     pub async fn activity_batch(
         &self,
         token: &SecretString,
-        items: &[ActivityItem<'_>],
+        reads: &[ActivityRead<'_>],
     ) -> Result<Vec<Result<ActivityFacts, RequestError>>, RequestError> {
-        let (query, variables) = activity_batch_query(items);
+        let items: Vec<ActivityItem<'_>> = reads.iter().map(|read| read.item).collect();
+        let (query, variables) = activity_batch_query(&items);
         let response = self
             .send_graphql("ActivityBatch", &query, variables, token)
             .await?;
-        split_batch(items, response, alias_facts)
+        let mut results = split_batch(&items, response, alias_facts)?;
+        for _ in 0..MAX_EARLIER_PAGES {
+            let wanted: Vec<(usize, String)> = results
+                .iter()
+                .zip(reads)
+                .enumerate()
+                .filter_map(|(index, (result, read))| {
+                    let cursor = result.as_ref().ok()?.next_cursor(read.anchor)?;
+                    Some((index, cursor.to_owned()))
+                })
+                .collect();
+            if wanted.is_empty() {
+                break;
+            }
+            let page_items: Vec<ActivityItem<'_>> =
+                wanted.iter().map(|(index, _)| items[*index]).collect();
+            let cursors: Vec<&str> = wanted.iter().map(|(_, cursor)| cursor.as_str()).collect();
+            let (query, variables) = earlier_pages_query(&page_items, &cursors);
+            let response = self
+                .send_graphql("ActivityPages", &query, variables, token)
+                .await?;
+            let pages = split_batch(&page_items, response, alias_page)?;
+            for ((index, _), page) in wanted.into_iter().zip(pages) {
+                let Ok(read) = &mut results[index] else {
+                    unreachable!("only a read thread has an earlier page");
+                };
+                match page {
+                    Ok(page) => read.add_page(page),
+                    Err(_) => read.before = None,
+                }
+            }
+        }
+        Ok(results
+            .into_iter()
+            .map(|result| result.map(|read| read.facts))
+            .collect())
     }
 
     /// Reads authorship and state of every item in one query, with no timeline. Errors split as in
@@ -595,6 +697,8 @@ pub struct Nodes<T> {
 struct PageInfo {
     #[serde(rename = "hasPreviousPage")]
     has_previous_page: bool,
+    #[serde(rename = "startCursor")]
+    start_cursor: Option<String>,
 }
 
 impl<T> Nodes<T> {
@@ -607,18 +711,24 @@ fn items<T>(nodes: Option<Nodes<T>>) -> Vec<T> {
     nodes.map(Nodes::into_items).unwrap_or_default()
 }
 
-/// The items of a `last: N` connection, plus the `created_at` of its oldest item when GitHub has
-/// older items that were not fetched.
-fn items_with_window_start<T>(
-    nodes: Option<Nodes<T>>,
-    created_at: impl Fn(&T) -> &str,
-) -> (Vec<T>, Option<String>) {
-    let truncated = nodes
+/// One page of a `last: N` connection.
+struct Window<T> {
+    items: Vec<T>,
+    /// Set only when GitHub has older items that were not fetched: the `created_at` of the oldest
+    /// item fetched.
+    start: Option<String>,
+    /// Set only when GitHub has older items: the cursor to read the page before this one.
+    before: Option<String>,
+}
+
+fn window<T>(nodes: Option<Nodes<T>>, created_at: impl Fn(&T) -> &str) -> Window<T> {
+    let before = nodes
         .as_ref()
         .and_then(|nodes| nodes.page_info.as_ref())
-        .is_some_and(|page_info| page_info.has_previous_page);
+        .filter(|page_info| page_info.has_previous_page)
+        .map(|page_info| page_info.start_cursor.clone());
     let items = items(nodes);
-    let window_start = if truncated {
+    let start = before.is_some().then(|| {
         items
             .iter()
             .map(&created_at)
@@ -630,10 +740,44 @@ fn items_with_window_start<T>(
                 }
             })
             .map(str::to_owned)
-    } else {
-        None
-    };
-    (items, window_start)
+    });
+    Window {
+        items,
+        start: start.flatten(),
+        before: before.flatten(),
+    }
+}
+
+/// The events of a full check, with the cursor of the page before its window when GitHub has older
+/// top-level items.
+struct ReadFacts {
+    facts: ActivityFacts,
+    before: Option<String>,
+}
+
+impl ReadFacts {
+    /// The cursor of the page to read next: GitHub has older items, and the window may not reach
+    /// back to `anchor`.
+    fn next_cursor(&self, anchor: Option<&str>) -> Option<&str> {
+        let start = self.facts.window_start.as_deref()?;
+        let before = self.before.as_deref()?;
+        anchor
+            .is_none_or(|anchor| is_after(start, anchor))
+            .then_some(before)
+    }
+
+    fn add_page(&mut self, page: EarlierPage) {
+        self.facts.events.extend(page.events);
+        self.facts.window_start = page.start;
+        self.before = page.before;
+    }
+}
+
+/// The events of one earlier page of a full check.
+struct EarlierPage {
+    events: Vec<ActivityEvent>,
+    start: Option<String>,
+    before: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -854,8 +998,83 @@ fn head_branch_deletable(state: Option<SubjectState>, head: &HeadBranchFields) -
     (state == Some(SubjectState::Merged)).then(|| head.facts().deletable())
 }
 
+fn timeline_events(nodes: Vec<TimelineNode>) -> Vec<ActivityEvent> {
+    nodes
+        .into_iter()
+        .flat_map(TimelineNode::into_events)
+        .collect()
+}
+
+fn discussion_events(comments: Vec<DiscussionComment>) -> Vec<ActivityEvent> {
+    comments
+        .into_iter()
+        .flat_map(|comment| {
+            let replies = items(comment.replies);
+            std::iter::once(ActivityEvent::Comment {
+                id: comment.id,
+                body: comment.body,
+                created_at: comment.created_at,
+                url: comment.url,
+            })
+            .chain(replies.into_iter().map(BodyNode::into_event))
+        })
+        .collect()
+}
+
+#[derive(Debug, Deserialize)]
+struct TimelinePageRepository {
+    #[serde(rename = "issueOrPullRequest")]
+    issue_or_pull_request: Option<TimelinePageSubject>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TimelinePageSubject {
+    #[serde(rename = "timelineItems")]
+    timeline_items: Option<Nodes<TimelineNode>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommentPageRepository {
+    discussion: Option<CommentPageSubject>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommentPageSubject {
+    comments: Option<Nodes<DiscussionComment>>,
+}
+
+/// The earlier page of one alias's value of an `ActivityPages` answer.
+fn alias_page(kind: ActivityKind, value: Value) -> Result<EarlierPage, RequestError> {
+    match kind {
+        ActivityKind::IssueOrPullRequest => {
+            read_alias(value, |repository: TimelinePageRepository| {
+                repository.issue_or_pull_request
+            })
+            .map(|subject| {
+                let page = window(subject.timeline_items, |node| &node.created_at);
+                EarlierPage {
+                    events: timeline_events(page.items),
+                    start: page.start,
+                    before: page.before,
+                }
+            })
+        }
+        ActivityKind::Discussion => read_alias(value, |repository: CommentPageRepository| {
+            repository.discussion
+        })
+        .map(|subject| {
+            let page = window(subject.comments, |comment| &comment.created_at);
+            EarlierPage {
+                events: discussion_events(page.items),
+                start: page.start,
+                before: page.before,
+            }
+        }),
+    }
+}
+
 impl IssueOrPullRequest {
-    fn into_facts(self) -> ActivityFacts {
+    fn into_facts(self) -> ReadFacts {
         let subject = self;
         let (state, close_reason, is_draft) = issue_state(
             &subject.state,
@@ -864,30 +1083,28 @@ impl IssueOrPullRequest {
         );
         let head_branch_exists = head_branch_exists(state, subject.head.head_ref.is_some());
         let head_branch_deletable = head_branch_deletable(state, &subject.head);
-        let (timeline, window_start) =
-            items_with_window_start(subject.timeline_items, |node| &node.created_at);
-        let later = timeline
-            .into_iter()
-            .flat_map(TimelineNode::into_events)
-            .collect();
+        let timeline = window(subject.timeline_items, |node| &node.created_at);
         let opening_post = ActivityEvent::Comment {
             id: OPENING_POST_ID.to_owned(),
             body: subject.body,
             created_at: subject.created_at,
             url: None,
         };
-        ActivityFacts {
-            head_branch_exists,
-            head_branch_deletable,
-            ..facts(
-                subject.viewer_did_author,
-                state,
-                is_draft,
-                close_reason,
-                opening_post,
-                later,
-                window_start,
-            )
+        ReadFacts {
+            facts: ActivityFacts {
+                head_branch_exists,
+                head_branch_deletable,
+                ..facts(
+                    subject.viewer_did_author,
+                    state,
+                    is_draft,
+                    close_reason,
+                    opening_post,
+                    timeline_events(timeline.items),
+                    timeline.start,
+                )
+            },
+            before: timeline.before,
         }
     }
 }
@@ -918,38 +1135,27 @@ struct DiscussionComment {
 }
 
 impl DiscussionNode {
-    fn into_facts(self) -> ActivityFacts {
+    fn into_facts(self) -> ReadFacts {
         let discussion = self;
-        let (comments, window_start) =
-            items_with_window_start(discussion.comments, |comment| &comment.created_at);
-        let later = comments
-            .into_iter()
-            .flat_map(|comment| {
-                let replies = items(comment.replies);
-                std::iter::once(ActivityEvent::Comment {
-                    id: comment.id,
-                    body: comment.body,
-                    created_at: comment.created_at,
-                    url: comment.url,
-                })
-                .chain(replies.into_iter().map(BodyNode::into_event))
-            })
-            .collect();
+        let comments = window(discussion.comments, |comment| &comment.created_at);
         let opening_post = ActivityEvent::Comment {
             id: OPENING_POST_ID.to_owned(),
             body: discussion.body,
             created_at: discussion.created_at,
             url: None,
         };
-        facts(
-            discussion.viewer_did_author,
-            None,
-            false,
-            None,
-            opening_post,
-            later,
-            window_start,
-        )
+        ReadFacts {
+            facts: facts(
+                discussion.viewer_did_author,
+                None,
+                false,
+                None,
+                opening_post,
+                discussion_events(comments.items),
+                comments.start,
+            ),
+            before: comments.before,
+        }
     }
 }
 
@@ -1205,8 +1411,16 @@ mod tests {
         let issue = compact(ISSUE_ACTIVITY_FIELDS);
         assert!(issue.starts_with("fragmentIssueActivityFieldsonIssueOrPullRequest{__typename"));
         for needle in [
-            "...onIssue{viewerDidAuthorstatestateReasonbodycreatedAttimelineItems(last:25,itemTypes:[ISSUE_COMMENT,ASSIGNED_EVENT]){pageInfo{hasPreviousPage}",
-            "...onPullRequest{viewerDidAuthorstateisDraftheadRefOidheadRef{idnametarget{oid}refUpdateRule{allowsDeletions}rules(first:100){nodes{type}}}headRepository{defaultBranchRef{name}}bodycreatedAttimelineItems(last:25,itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,REVIEW_REQUESTED_EVENT,ASSIGNED_EVENT]){pageInfo{hasPreviousPage}",
+            &format!(
+                "...onIssue{{viewerDidAuthorstatestateReasonbodycreatedAttimelineItems(last:25,itemTypes:[{}]){{...IssueTimelinePage}}",
+                compact(ISSUE_TIMELINE_TYPES)
+            ),
+            &format!(
+                "...onPullRequest{{viewerDidAuthorstateisDraftheadRefOidheadRef{{idnametarget{{oid}}refUpdateRule{{allowsDeletions}}rules(first:100){{nodes{{type}}}}}}headRepository{{defaultBranchRef{{name}}}}bodycreatedAttimelineItems(last:25,itemTypes:[{}]){{...PullRequestTimelinePage}}",
+                compact(PULL_REQUEST_TIMELINE_TYPES)
+            ),
+            "fragmentIssueTimelinePageonIssueTimelineItemsConnection{pageInfo{hasPreviousPagestartCursor}",
+            "fragmentPullRequestTimelinePageonPullRequestTimelineItemsConnection{pageInfo{hasPreviousPagestartCursor}",
             "...onIssueComment{idbodycreatedAturl}",
             "...onPullRequestReview{idbodycreatedAturlcomments(last:10){nodes{idbodycreatedAturl}}}",
             "...onReviewRequestedEvent{idcreatedAtrequestedReviewer{__typename...onUser{login}...onTeam{combinedSlug}}}",
@@ -1216,7 +1430,7 @@ mod tests {
         }
         assert_eq!(
             compact(DISCUSSION_ACTIVITY_FIELDS),
-            "fragmentDiscussionActivityFieldsonDiscussion{viewerDidAuthorbodycreatedAtcomments(last:10){pageInfo{hasPreviousPage}nodes{idbodycreatedAturlreplies(last:10){nodes{idbodycreatedAturl}}}}}"
+            "fragmentDiscussionActivityFieldsonDiscussion{viewerDidAuthorbodycreatedAtcomments(last:10){...DiscussionCommentPage}}fragmentDiscussionCommentPageonDiscussionCommentConnection{pageInfo{hasPreviousPagestartCursor}nodes{idbodycreatedAturlreplies(last:10){nodes{idbodycreatedAturl}}}}"
         );
     }
 
@@ -1240,8 +1454,18 @@ mod tests {
             .mount(&server)
             .await;
         mock_client(&server.uri())
-            .activity_batch(&SecretString::from("ghp_mock"), items)
+            .activity_batch(&SecretString::from("ghp_mock"), &never_read(items))
             .await
+    }
+
+    fn never_read<'a>(items: &[ActivityItem<'a>]) -> Vec<ActivityRead<'a>> {
+        items
+            .iter()
+            .map(|item| ActivityRead {
+                item: *item,
+                anchor: None,
+            })
+            .collect()
     }
 
     #[tokio::test]
@@ -1461,6 +1685,132 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_read_earlier_pages_until_the_window_reaches_the_anchor_or_the_page_limit() {
+        let comment = |day: i64| {
+            json!({"__typename": "IssueComment", "id": format!("IC_{day}"), "body": "b",
+                   "createdAt": format!("2026-11-{day:02}T00:00:00Z")})
+        };
+        // Page `cN` holds one comment on day 20 - N and always has an older page.
+        let earlier = move |request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let page: i64 = body["variables"]["c0"].as_str().unwrap()[1..]
+                .parse()
+                .unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({"data": {"t0": {"issueOrPullRequest": {
+                "__typename": "Issue", "timelineItems": {
+                    "pageInfo": {"hasPreviousPage": true, "startCursor": format!("c{}", page + 1)},
+                    "nodes": [comment(20 - page)]
+                }
+            }}}}))
+        };
+        // (name, anchor, earlier pages read, window start after the check)
+        let cases = [
+            (
+                "window already reaches the anchor",
+                Some("2026-11-20T00:00:00Z"),
+                0,
+                "2026-11-20T00:00:00Z",
+            ),
+            (
+                "anchor two pages back",
+                Some("2026-11-18T00:00:00Z"),
+                2,
+                "2026-11-18T00:00:00Z",
+            ),
+            (
+                "never read",
+                None,
+                MAX_EARLIER_PAGES,
+                "2026-11-16T00:00:00Z",
+            ),
+        ];
+        for (name, anchor, pages, window_start) in cases {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .and(body_partial_json(json!({"operationName": "ActivityBatch"})))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": {"t0": {"issueOrPullRequest": {
+                    "__typename": "Issue", "viewerDidAuthor": false, "state": "OPEN", "stateReason": null,
+                    "body": "b", "createdAt": "2026-11-01T00:00:00Z",
+                    "timelineItems": {
+                        "pageInfo": {"hasPreviousPage": true, "startCursor": "c1"},
+                        "nodes": [comment(20), comment(21)]
+                    }
+                }}}})))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .and(body_partial_json(json!({"operationName": "ActivityPages"})))
+                .respond_with(earlier)
+                .expect(pages as u64)
+                .mount(&server)
+                .await;
+
+            let results = mock_client(&server.uri())
+                .activity_batch(
+                    &SecretString::from("ghp_mock"),
+                    &[ActivityRead {
+                        item: item("o", 1, ActivityKind::IssueOrPullRequest),
+                        anchor,
+                    }],
+                )
+                .await
+                .unwrap();
+
+            let facts = results[0].as_ref().unwrap();
+            assert_eq!(facts.window_start.as_deref(), Some(window_start), "{name}");
+            // The opening post, the first window, and one comment per earlier page.
+            assert_eq!(facts.events.len(), 3 + pages, "{name}");
+            server.verify().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn should_read_the_earlier_comments_and_replies_of_a_discussion() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "ActivityBatch"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": {"t0": {"discussion": {
+                "viewerDidAuthor": false, "body": "b", "createdAt": "2026-11-01T00:00:00Z",
+                "comments": {
+                    "pageInfo": {"hasPreviousPage": true, "startCursor": "c1"},
+                    "nodes": [{"id": "DC_3", "body": "b", "createdAt": "2026-11-03T00:00:00Z", "replies": {"nodes": []}}]
+                }
+            }}}})))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "ActivityPages", "variables": {"c0": "c1"}})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": {"t0": {"discussion": {
+                "comments": {
+                    "pageInfo": {"hasPreviousPage": false, "startCursor": "c2"},
+                    "nodes": [{"id": "DC_2", "body": "b", "createdAt": "2026-11-02T00:00:00Z", "replies": {"nodes": [
+                        {"id": "DR_1", "body": "hey @mockuser", "createdAt": "2026-11-02T01:00:00Z"}
+                    ]}}]
+                }
+            }}}})))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let results = mock_client(&server.uri())
+            .activity_batch(
+                &SecretString::from("ghp_mock"),
+                &never_read(&[item("o", 1, ActivityKind::Discussion)]),
+            )
+            .await
+            .unwrap();
+
+        let facts = results[0].as_ref().unwrap();
+        let ids: Vec<&str> = facts.events.iter().map(ActivityEvent::id).collect();
+        assert_eq!(ids, ["post", "DC_3", "DC_2", "DR_1"]);
+        assert_eq!(facts.window_start, None);
+    }
+
+    #[tokio::test]
     async fn should_fail_a_thread_whose_timeline_node_has_no_id() {
         let results = batch_with(
             json!({"data": {"t0": {"issueOrPullRequest": {
@@ -1565,7 +1915,7 @@ mod tests {
                 client
                     .activity_batch(
                         &SecretString::from("ghp_mock"),
-                        &[item("o", 1, ActivityKind::IssueOrPullRequest)],
+                        &never_read(&[item("o", 1, ActivityKind::IssueOrPullRequest)]),
                     )
                     .await
                     .unwrap();
