@@ -1231,7 +1231,9 @@ mod tests {
     use crate::db::auto_done_rules;
     use crate::dto::{Account, AlertScope, AttentionCategory, AuthMethod, AutoDoneRule};
     use crate::github::test_support::mock_config;
-    use crate::github::test_support::{AliasAnswer, BatchResponder, batch_numbers, mock_client};
+    use crate::github::test_support::{
+        AliasAnswer, BatchResponder, batch_numbers, head_ref_json, mock_client, set_head_branch,
+    };
     use rusqlite::{OptionalExtension, params};
     use serde_json::{Value, json};
     use std::collections::HashMap;
@@ -3496,9 +3498,9 @@ mod tests {
             .and(body_partial_json(json!({"operationName": "BranchBatch"})))
             .respond_with(BatchResponder {
                 answer: move |_| {
-                    AliasAnswer::Value(json!({"issueOrPullRequest": {
-                        "__typename": "PullRequest", "headRef": head_ref.clone()
-                    }}))
+                    let mut pull_request = json!({"__typename": "PullRequest"});
+                    set_head_branch(&mut pull_request, head_ref.clone());
+                    AliasAnswer::Value(json!({"issueOrPullRequest": pull_request}))
                 },
                 remaining: 4000,
             })
@@ -3524,7 +3526,7 @@ mod tests {
         let server = start_server().await;
         let harness = Harness::new(&server.uri());
         arrange_merged_pull_request(&server, &harness, true).await;
-        mount_branch_answer(&server, json!({"id": "REF_1"})).await;
+        mount_branch_answer(&server, head_ref_json()).await;
         let mut syncer = harness.syncer();
 
         tick(&mut syncer).await;

@@ -22,7 +22,7 @@ use crate::state::{ClosableDb, lock_db};
 /// writes (classification, anchors, fragments, state fields): at the next launch the active
 /// account's live threads are checked again and their CI links are looked up again. Stored
 /// conversations stay, because no check writes into one.
-pub const CHECK_VERSION: u32 = 2;
+pub const CHECK_VERSION: u32 = 3;
 /// Threads one round of a run takes from the queue.
 pub const ROUND_LIMIT: usize = 100;
 pub const MIN_BUDGET: i64 = 200;
@@ -260,6 +260,7 @@ fn store_facts(
             is_draft: facts.is_draft,
             close_reason: facts.close_reason,
             head_branch_exists: facts.head_branch_exists,
+            head_branch_deletable: facts.head_branch_deletable,
         },
         latest_comment_body: facts.latest_comment_body.clone(),
         first_new_fragment: classify::first_new_fragment(
@@ -296,6 +297,7 @@ fn store_state(
         is_draft: facts.is_draft,
         close_reason: facts.close_reason,
         head_branch_exists: facts.head_branch_exists,
+        head_branch_deletable: facts.head_branch_deletable,
     };
     match threads::store_state(conn, &thread.id, &state, &thread.updated_at) {
         // Marked Done and deleted while the request was in flight.
@@ -635,7 +637,10 @@ mod tests {
     use crate::db::action_queue::{self, Wanted};
     use crate::db::test_support::temp_db;
     use crate::dto::{CloseReason, SubjectState};
-    use crate::github::test_support::{AliasAnswer, BatchResponder, batch_numbers, mock_client};
+    use crate::github::test_support::{
+        AliasAnswer, BatchResponder, batch_numbers, head_ref_json, mock_client,
+        protected_head_ref_json, set_head_branch,
+    };
     use chrono::{DateTime, Utc};
     use serde_json::{Value, json};
     use wiremock::matchers::{body_partial_json, method, path};
@@ -753,7 +758,7 @@ mod tests {
             "timelineItems": {"nodes": nodes}
         });
         if typename == "PullRequest" {
-            subject["headRef"] = json!({"id": "REF_1"});
+            set_head_branch(&mut subject, head_ref_json());
         }
         subject
     }
@@ -1035,6 +1040,7 @@ mod tests {
                 is_draft: false,
                 close_reason: None,
                 head_branch_exists: Some(true),
+                head_branch_deletable: Some(true),
                 events: vec![
                     opening("opening"),
                     ActivityEvent::Comment {
@@ -1426,7 +1432,7 @@ mod tests {
         };
         let merged_pr = |head_ref: Value| {
             let mut pr = subject("PullRequest", true, "MERGED", Value::Null, json!([]));
-            pr["headRef"] = head_ref;
+            set_head_branch(&mut pr, head_ref);
             issue_response(pr, 4000)
         };
         let close_only = json!([{"__typename": "ClosedEvent", "id": "CE_1", "createdAt": "2026-11-15T00:00:00Z"}]);
@@ -1506,7 +1512,7 @@ mod tests {
                 "merged pull request with its branch still there",
                 &pr_row,
                 AutoDoneRule::YourPrMerged,
-                merged_pr(json!({"id": "REF_1"})),
+                merged_pr(head_ref_json()),
                 false,
                 Some("1"),
             ),
@@ -1534,6 +1540,56 @@ mod tests {
                 column(&db, "1", "CAST(head_branch_exists AS TEXT)").as_deref(),
                 head_branch_exists,
                 "{name}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_store_whether_a_merged_pull_requests_branch_may_be_deleted() {
+        let pr_row = Row {
+            subject_type: "PullRequest",
+            ..Row::issue("1", "2026-11-16T06:00:00Z")
+        };
+        // (name, head ref, stored head_branch_exists, stored head_branch_deletable)
+        let cases = [
+            ("deletable branch", head_ref_json(), "1", "1"),
+            ("protected branch", protected_head_ref_json(), "1", "0"),
+            ("gone branch", Value::Null, "0", "0"),
+        ];
+        for (name, head_ref, exists, deletable) in cases {
+            let mut merged = subject("PullRequest", true, "MERGED", Value::Null, json!([]));
+            set_head_branch(&mut merged, head_ref.clone());
+            let (_run, db) = run_one(&pr_row, "ActivityBatch", issue_response(merged, 4000)).await;
+            assert_eq!(
+                column(&db, "1", "CAST(head_branch_exists AS TEXT)").as_deref(),
+                Some(exists),
+                "activity check: {name}"
+            );
+            assert_eq!(
+                column(&db, "1", "CAST(head_branch_deletable AS TEXT)").as_deref(),
+                Some(deletable),
+                "activity check: {name}"
+            );
+
+            let server = MockServer::start().await;
+            let mut merged = state_subject("PullRequest", true, "MERGED", Value::Null, false);
+            set_head_branch(&mut merged, head_ref);
+            state_mock(move |_| state_answer(merged.clone()))
+                .mount(&server)
+                .await;
+            let (_dir, conn) = temp_db();
+            insert_read_issues(&conn, 1);
+            conn.execute(
+                "UPDATE thread SET subject_state = 'open', is_author = 1",
+                [],
+            )
+            .unwrap();
+            let db = shared_db(conn);
+            run_with(&server, &db).await;
+            assert_eq!(
+                column(&db, "t01", "CAST(head_branch_deletable AS TEXT)").as_deref(),
+                Some(deletable),
+                "state check: {name}"
             );
         }
     }
@@ -2750,6 +2806,7 @@ mod tests {
             close_reason: None,
             is_draft: false,
             head_branch_exists: None,
+            head_branch_deletable: None,
         };
 
         let changed = store_state(&conn, &thread_ref(SubjectType::Issue, Some(7)), &facts).unwrap();

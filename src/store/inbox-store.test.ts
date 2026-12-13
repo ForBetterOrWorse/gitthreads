@@ -52,6 +52,7 @@ function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
     unsubscribed: false,
     isDone: false,
     newSince: null,
+    branchDeletable: false,
     ...overrides,
   };
 }

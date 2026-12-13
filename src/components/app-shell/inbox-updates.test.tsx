@@ -31,6 +31,7 @@ function thread(id: string, title: string): Thread {
     unsubscribed: false,
     isDone: false,
     newSince: null,
+    branchDeletable: false,
   };
 }
 

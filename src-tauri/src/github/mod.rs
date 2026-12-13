@@ -1,4 +1,5 @@
 pub mod graphql;
+pub mod head_branch;
 pub mod limits;
 pub mod notification;
 pub mod rest;
@@ -302,6 +303,30 @@ pub(crate) fn body_message(body: &str) -> String {
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
+
+    /// A head branch that can be deleted: it points at the pull request's head commit, which the
+    /// pull request from `set_head_branch` also names, and no rule protects it.
+    pub fn head_ref_json() -> serde_json::Value {
+        serde_json::json!({
+            "id": "REF_1", "name": "feature", "target": {"oid": "abc"},
+            "refUpdateRule": null, "rules": {"nodes": []}
+        })
+    }
+
+    /// `head_ref_json` with a ruleset that forbids deleting the branch.
+    pub fn protected_head_ref_json() -> serde_json::Value {
+        let mut head_ref = head_ref_json();
+        head_ref["rules"] = serde_json::json!({"nodes": [{"type": "DELETION"}]});
+        head_ref
+    }
+
+    /// Sets the head branch fields a pull request answer carries on `pull_request`, with
+    /// `head_ref` as the branch (`null` once the branch is deleted).
+    pub fn set_head_branch(pull_request: &mut serde_json::Value, head_ref: serde_json::Value) {
+        pull_request["headRefOid"] = serde_json::json!("abc");
+        pull_request["headRef"] = head_ref;
+        pull_request["headRepository"] = serde_json::json!({"defaultBranchRef": {"name": "main"}});
+    }
 
     pub fn mock_config(uri: &str) -> Config {
         Config {

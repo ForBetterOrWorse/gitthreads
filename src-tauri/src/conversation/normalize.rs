@@ -15,13 +15,14 @@ use crate::dto::{
     LinkedSubjectKind, LockReason, Minimized,
 };
 use crate::github::graphql::close_reason;
+use crate::github::head_branch::{HeadBranchFacts, HeadRef};
 
 const GITHUB_PREFIX: &str = "https://github.com/";
 /// The review comment count the query fetches. A review with more shows "More on GitHub".
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 8;
+pub const CONVERSATION_FORMAT: i64 = 9;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -376,19 +377,6 @@ pub struct RawIssue {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RawHeadRef {
-    pub id: String,
-    pub name: String,
-    pub target: Option<RawTarget>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct RawTarget {
-    pub oid: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct RawHeadRepository {
     pub name_with_owner: String,
     pub default_branch_ref: Option<RawBranchName>,
@@ -421,7 +409,7 @@ pub struct RawPullRequest {
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
     pub head_ref_oid: Option<String>,
-    pub head_ref: Option<RawHeadRef>,
+    pub head_ref: Option<HeadRef>,
     pub head_repository: Option<RawHeadRepository>,
     pub timeline_items: Timeline,
 }
@@ -1231,26 +1219,23 @@ pub fn normalize_issue(meta: &ThreadMeta, issue: RawIssue) -> Conversation {
     }
 }
 
-/// The head branch is deletable only when the pull request is merged, the branch still exists,
-/// no commit landed after the merge (the branch tip equals `headRefOid`), and it is not the head
-/// repository's default branch.
+/// The head branch of a merged pull request, when `HeadBranchFacts::check` says it can be
+/// deleted.
 fn branch(pull_request: &RawPullRequest) -> Option<ConversationBranch> {
     if !pull_request.merged {
         return None;
     }
-    let head_ref = pull_request.head_ref.as_ref()?;
-    let tip = head_ref.target.as_ref()?.oid.as_str();
-    if pull_request.head_ref_oid.as_deref() != Some(tip) {
-        return None;
-    }
     let repository = pull_request.head_repository.as_ref()?;
-    let default_branch = repository
-        .default_branch_ref
-        .as_ref()
-        .map(|branch| branch.name.as_str());
-    if default_branch == Some(head_ref.name.as_str()) {
-        return None;
+    let head_ref = HeadBranchFacts {
+        head_ref_oid: pull_request.head_ref_oid.as_deref(),
+        head_ref: pull_request.head_ref.as_ref(),
+        default_branch: repository
+            .default_branch_ref
+            .as_ref()
+            .map(|branch| branch.name.as_str()),
     }
+    .check()
+    .ok()?;
     Some(ConversationBranch {
         name: head_ref.name.clone(),
         ref_id: head_ref.id.clone(),
@@ -1673,6 +1658,20 @@ mod tests {
             ),
             ("not merged", json!({"state": "OPEN", "merged": false})),
             ("no head repository", json!({"headRepository": null})),
+            (
+                "branch protection forbids deletion",
+                json!({"headRef": {
+                    "id": "REF_1", "name": "fix-it", "target": {"oid": "abc123"},
+                    "refUpdateRule": {"allowsDeletions": false},
+                }}),
+            ),
+            (
+                "a ruleset forbids deletion",
+                json!({"headRef": {
+                    "id": "REF_1", "name": "fix-it", "target": {"oid": "abc123"},
+                    "rules": {"nodes": [{"type": "DELETION"}]},
+                }}),
+            ),
         ];
         for (label, overrides) in cases {
             let conversation = normalize_pull_request(&meta(), pull_request(overrides, vec![]));

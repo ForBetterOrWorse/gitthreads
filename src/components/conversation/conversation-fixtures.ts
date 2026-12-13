@@ -26,6 +26,7 @@ export function makeThread(overrides: Partial<Thread> = {}): Thread {
     unsubscribed: false,
     isDone: false,
     newSince: null,
+    branchDeletable: false,
     ...overrides,
   };
 }

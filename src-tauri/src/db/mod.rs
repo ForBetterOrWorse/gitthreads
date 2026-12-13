@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
-pub const SCHEMA_VERSION: i32 = 7;
+pub const SCHEMA_VERSION: i32 = 8;
 
 const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0001_initial.sql"),
@@ -21,6 +21,7 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0005_ci_run_match.sql"),
     include_str!("migrations/0006_inbox_indexes.sql"),
     include_str!("migrations/0007_auto_done.sql"),
+    include_str!("migrations/0008_head_branch_deletable.sql"),
 ];
 
 /// Why opening the app's database failed.
