@@ -30,6 +30,8 @@ export interface MockUser {
 export interface MockAuthor {
   login: string;
   avatarUrl: string;
+  /** Set on a bot account. GraphQL reports its `__typename` as `Bot`, and REST adds a `[bot]` suffix to its login. */
+  isBot?: true;
 }
 
 export interface MockComment {
@@ -754,6 +756,7 @@ interface CiThread {
 
 const BASE_TIME_MS = Date.UTC(2026, 10, 16, 12, 0, 0);
 const SECOND_MS = 1000;
+const HOUR_MS = 60 * 60 * SECOND_MS;
 const MINUTE_MS = 60 * SECOND_MS;
 const DAY_MINUTES = 24 * 60;
 const UNREAD_PROBABILITY = 0.6;
@@ -1180,7 +1183,7 @@ function nextNumber(ctx: Context, repo: Repository): number {
 }
 
 function toAuthor(user: MockAuthor): MockAuthor {
-  return { login: user.login, avatarUrl: user.avatarUrl };
+  return { login: user.login, avatarUrl: user.avatarUrl, ...(user.isBot && { isBot: user.isBot }) };
 }
 
 function pickOther(ctx: Context): MockAuthor {
@@ -3136,13 +3139,194 @@ function buildErrorCases(org: SimpleUser, self: MockAuthor, other: MockAuthor): 
   return { repo, threads };
 }
 
+function compareThreads(a: MockThread, b: MockThread): number {
+  return b.notification.updated_at.localeCompare(a.notification.updated_at) || a.notification.id.localeCompare(b.notification.id);
+}
+
+/** Bot accounts, by their GraphQL login (REST adds a `[bot]` suffix). */
+type BotLogin = 'dependabot' | 'renovate' | 'github-actions' | 'codecov';
+const BOT_THREAD_ID_BASE = 1_950_000_000;
+const BOT_RELEASE_ID = 700_000_001;
+
+function botAuthor(login: BotLogin): MockAuthor {
+  return { login, avatarUrl: mockAvatarUrl(login), isBot: true };
+}
+
+interface BotPullRequestPlan {
+  repo: string;
+  title: string;
+  author: BotLogin;
+  outcome: 'open' | 'merged' | 'closed';
+  unread: boolean;
+  hoursAgo: number;
+  comment?: { author: BotLogin; text: string };
+}
+
+const botPullRequestPlans: readonly BotPullRequestPlan[] = [
+  { repo: 'mock-org/web-app', title: 'Bump vite from 5.4.1 to 5.4.2', author: 'dependabot', outcome: 'open', unread: true, hoursAgo: 3, comment: { author: 'github-actions', text: 'All checks passed. Preview deployed to the staging environment.' } },
+  { repo: 'mock-org/api-server', title: 'Update dependency typescript to v5.6.3', author: 'renovate', outcome: 'merged', unread: true, hoursAgo: 9 },
+  { repo: 'mock-org/design-system', title: 'Bump eslint from 9.9.0 to 9.10.0', author: 'dependabot', outcome: 'closed', unread: false, hoursAgo: 30, comment: { author: 'dependabot', text: 'Superseded by a newer version of eslint. This pull request is closed.' } },
+  { repo: '{login}/side-project', title: 'ci: pin GitHub Actions to commit SHAs', author: 'github-actions', outcome: 'open', unread: true, hoursAgo: 15 },
+];
+
+function buildBotPullRequest(ctx: Context, plan: BotPullRequestPlan, index: number): MockThread {
+  const fullName = plan.repo.replace('{login}', ctx.login);
+  const repo = ctx.repos.find((candidate) => candidate.full_name === fullName);
+  if (!repo) {
+    throw new Error(`The generated repositories have no ${fullName}`);
+  }
+  const number = nextNumber(ctx, repo);
+  const author = botAuthor(plan.author);
+  const updatedMs = BASE_TIME_MS - plan.hoursAgo * HOUR_MS;
+  const createdMs = updatedMs - 6 * HOUR_MS;
+  const maintainer = otherUserLogins[0];
+  const items: MockTimelineItem[] = [];
+  if (plan.comment) {
+    items.push({ type: 'comment', ...buildComment(ctx, paragraph(plan.comment.text), updatedMs - HOUR_MS, botAuthor(plan.comment.author)) });
+  }
+  if (plan.outcome === 'merged') {
+    const mergedAt = toIso(updatedMs);
+    const merged: MockStateEvent = { id: nextId(ctx, 'EV'), event: 'merged', actor: maintainer, createdAt: mergedAt };
+    items.push({ type: 'event', ...merged }, { type: 'event', id: `${merged.id}-closed`, event: 'closed', actor: maintainer, stateReason: 'COMPLETED', createdAt: mergedAt });
+  } else if (plan.outcome === 'closed') {
+    items.push({ type: 'event', id: nextId(ctx, 'EV'), event: 'closed', actor: author.login, stateReason: 'COMPLETED', createdAt: toIso(updatedMs) });
+  }
+  const { body, bodyHtml } = paragraph(`Automated update opened by ${plan.author}: ${plan.title}.`);
+  const headRefName = `${plan.author}/${number}-${plan.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-$/, '')}`;
+  const headRefOid = hex40(createRandom(number));
+  const subjectUrl = `${apiUrl(repo)}/pulls/${number}`;
+  const id = String(BOT_THREAD_ID_BASE + index);
+  const url = `https://api.github.com/notifications/threads/${id}`;
+  const merged = plan.outcome === 'merged';
+  return {
+    notification: {
+      id,
+      repository: repo,
+      subject: { title: plan.title, url: subjectUrl, latest_comment_url: subjectUrl, type: 'PullRequest' },
+      reason: 'subscribed',
+      unread: plan.unread,
+      updated_at: toIso(updatedMs),
+      last_read_at: plan.unread ? null : toIso(updatedMs),
+      url,
+      subscription_url: `${url}/subscription`,
+    },
+    conversation: {
+      kind: 'pullRequest',
+      title: plan.title,
+      number,
+      state: merged ? 'MERGED' : plan.outcome === 'closed' ? 'CLOSED' : 'OPEN',
+      isDraft: false,
+      merged,
+      htmlUrl: `${repo.html_url}/pull/${number}`,
+      body,
+      bodyHtml,
+      author,
+      createdAt: toIso(createdMs),
+      headRefName,
+      headRefOid,
+      headRef: merged ? null : { id: nextId(ctx, 'REF'), name: headRefName, target: { oid: headRefOid }, refUpdateRule: null, rules: [] },
+      headRepository: { nameWithOwner: repo.full_name, defaultBranchRef: { name: 'main' } },
+      timeline: items,
+      checks: {
+        state: 'SUCCESS',
+        contexts: ['lint', 'test-webview'].map((name, jobIndex) => ({
+          __typename: 'CheckRun',
+          name,
+          status: 'COMPLETED',
+          conclusion: 'SUCCESS',
+          startedAt: toIso(createdMs),
+          completedAt: toIso(createdMs + 4 * MINUTE_MS),
+          detailsUrl: `${repo.html_url}/actions/runs/${BOT_THREAD_ID_BASE + index}/job/${jobIndex + 1}`,
+          isRequired: false,
+          workflow: { name: 'CI', event: 'pull_request' },
+          appName: 'GitHub Actions',
+        })),
+      },
+    },
+    latestCommentBody: plan.comment?.text ?? null,
+  };
+}
+
+function buildBotRelease(ctx: Context, index: number): MockThread {
+  const fullName = `${ctx.login}/side-project`;
+  const repo = ctx.repos.find((candidate) => candidate.full_name === fullName);
+  if (!repo) {
+    throw new Error(`The generated repositories have no ${fullName}`);
+  }
+  const tagName = 'v1.9.0';
+  const name = `${tagName} - Automated release`;
+  const id = String(BOT_THREAD_ID_BASE + index);
+  const url = `https://api.github.com/notifications/threads/${id}`;
+  const updatedMs = BASE_TIME_MS - 20 * HOUR_MS;
+  return {
+    notification: {
+      id,
+      repository: repo,
+      subject: { title: name, url: `${apiUrl(repo)}/releases/${BOT_RELEASE_ID}`, latest_comment_url: null, type: 'Release' },
+      reason: 'subscribed',
+      unread: true,
+      updated_at: toIso(updatedMs),
+      last_read_at: null,
+      url,
+      subscription_url: `${url}/subscription`,
+    },
+    conversation: {
+      kind: 'release',
+      title: name,
+      id: BOT_RELEASE_ID,
+      name,
+      tagName,
+      htmlUrl: `${repo.html_url}/releases/tag/${tagName}`,
+      bodyHtml: paragraphHtml('Published by the release workflow.'),
+      author: botAuthor('github-actions'),
+      publishedAt: toIso(updatedMs),
+      draft: false,
+      prerelease: false,
+    },
+    latestCommentBody: null,
+  };
+}
+
+const botCommentTexts: Record<'github-actions' | 'codecov', string[]> = {
+  'github-actions': ['This has been automatically marked as stale because it has had no recent activity.', 'Benchmark results are in. No significant change compared with main.'],
+  codecov: ['Coverage is 87.2% and stays the same. All modified lines are covered by tests.'],
+};
+
+/**
+ * Appends bot-opened pull requests and a bot-published release, and puts a bot comment after an early comment of three human threads.
+ * It draws nothing from the seeded streams, so every earlier thread keeps its ids and values. Run it before the error cases.
+ */
+function addBotActivity(ctx: Context, threads: MockThread[]) {
+  const commentPlans: { kind: 'pullRequest' | 'issue'; author: 'github-actions' | 'codecov'; text: string }[] = [
+    { kind: 'pullRequest', author: 'github-actions', text: botCommentTexts['github-actions'][1] },
+    { kind: 'pullRequest', author: 'codecov', text: botCommentTexts.codecov[0] },
+    { kind: 'issue', author: 'github-actions', text: botCommentTexts['github-actions'][0] },
+  ];
+  /** The position after the first comment or review that has a later comment or review and a gap of over a second before the next item, or 0. */
+  const slotAfterComment = (timeline: MockTimelineItem[]) => timeline.findIndex((item, index) => (item.type === 'comment' || item.type === 'review') && timeline.slice(index + 1).some(({ type }) => type === 'comment' || type === 'review') && Date.parse(item.createdAt) + SECOND_MS < Date.parse(timeline[index + 1].createdAt)) + 1;
+  for (const plan of commentPlans) {
+    // A small inbox may have no thread to carry the comment.
+    const target = threads.find(({ conversation }) => conversation.kind === plan.kind && !conversation.author.isBot && !('timeline' in conversation && conversation.timeline.some((item) => item.type === 'comment' && item.author.isBot)) && 'timeline' in conversation && slotAfterComment(conversation.timeline) > 0);
+    if (target?.conversation.kind !== 'pullRequest' && target?.conversation.kind !== 'issue') {
+      continue;
+    }
+    const { timeline } = target.conversation;
+    const slot = slotAfterComment(timeline);
+    const createdAtMs = Date.parse(timeline[slot - 1].createdAt) + SECOND_MS;
+    timeline.splice(slot, 0, { type: 'comment', ...buildComment(ctx, paragraph(plan.text), createdAtMs, botAuthor(plan.author)) });
+  }
+  const added = [...botPullRequestPlans.map((plan, index) => buildBotPullRequest(ctx, plan, index)), buildBotRelease(ctx, botPullRequestPlans.length)];
+  threads.push(...added);
+  threads.sort(compareThreads);
+}
+
 export function generateInbox({ seed = 1, threadCount = 200, login, userId, teams = ['mock-org/frontend', 'mock-org/backend', 'mock-org/platform'], errorCases: withErrorCases = false }: GenerateInboxOptions): MockInbox {
   const r = createRandom(seed);
   const repos = buildRepositories(r, login);
   const users = otherUserLogins.map((name) => buildUser(name, r.int(1_000_000, 9_999_999)));
   const ctx: Context = { r, login, teams, repos, users, numbers: new Map(), releases: new Map(), idCounter: 0, ciThreads: [] };
 
-  const threads = Array.from({ length: threadCount }, (_, index) => buildThread(ctx, index)).sort((a, b) => b.notification.updated_at.localeCompare(a.notification.updated_at) || a.notification.id.localeCompare(b.notification.id));
+  const threads = Array.from({ length: threadCount }, (_, index) => buildThread(ctx, index)).sort(compareThreads);
   addPullRequestActivity(createRandom(seed + PULL_REQUEST_ACTIVITY_SEED_OFFSET), ctx, threads);
   addConversationEvents(createRandom(seed + CONVERSATION_EVENTS_SEED_OFFSET), threads);
   addReferences(createRandom(seed + REFERENCES_SEED_OFFSET), threads);
@@ -3159,6 +3343,10 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
 
   const { workflowRuns, workflowJobs } = buildWorkflowRuns(createRandom(seed + WORKFLOW_RUN_SEED_OFFSET), ctx, threads);
   linkRunsToPullRequests(ctx, threads, workflowRuns);
+  // An empty inbox stays empty.
+  if (threadCount > 0) {
+    addBotActivity(ctx, threads);
+  }
 
   // Added last: the seeded passes walk `threads` and `ctx.repos` and draw as they go, so a case placed earlier would change the
   // generated threads, and a pass run after would change the fixed cases.

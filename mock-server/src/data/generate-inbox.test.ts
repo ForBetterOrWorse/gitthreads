@@ -37,7 +37,7 @@ describe('generateInbox', () => {
     it('should leave every generated thread, repository, and workflow run as the inbox without them', () => {
       const without = inboxFor({ seed: 1, threadCount: THREAD_COUNT });
 
-      expect(withCases.threads.slice(0, THREAD_COUNT)).toEqual(without.threads);
+      expect(withCases.threads.slice(0, without.threads.length)).toEqual(without.threads);
       expect(withCases.repos.slice(0, -1)).toEqual(without.repos);
       expect(withCases.workflowRuns).toEqual(without.workflowRuns);
       expect(withCases.workflowJobs).toEqual(without.workflowJobs);
@@ -100,7 +100,8 @@ describe('generateInbox', () => {
   });
 
   it('should return the requested number of threads', () => {
-    expect(inboxFor({ threadCount: 1000 }).threads).toHaveLength(1000);
+    // The 1000 generated threads plus the 5 bot threads appended to a non-empty inbox.
+    expect(inboxFor({ threadCount: 1000 }).threads).toHaveLength(1005);
   });
 
   it('should give every thread a unique id used by exactly one notification', () => {
