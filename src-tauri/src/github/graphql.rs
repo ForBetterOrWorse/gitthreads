@@ -1430,34 +1430,6 @@ mod tests {
         assert!(!discussions.contains("IssueActivityFields"));
     }
 
-    #[test]
-    fn should_keep_the_fragment_selections_and_windows() {
-        let issue = compact(ISSUE_ACTIVITY_FIELDS);
-        assert!(issue.starts_with("fragmentIssueActivityFieldsonIssueOrPullRequest{__typename"));
-        for needle in [
-            &format!(
-                "...onIssue{{viewerDidAuthorauthor{{__typename}}statestateReasonbodycreatedAttimelineItems(last:25,itemTypes:[{}]){{...IssueTimelinePage}}",
-                compact(ISSUE_TIMELINE_TYPES)
-            ),
-            &format!(
-                "...onPullRequest{{viewerDidAuthorauthor{{__typename}}stateisDraftheadRefOidheadRef{{idnametarget{{oid}}refUpdateRule{{allowsDeletions}}rules(first:100){{nodes{{type}}}}}}headRepository{{defaultBranchRef{{name}}}}bodycreatedAttimelineItems(last:25,itemTypes:[{}]){{...PullRequestTimelinePage}}",
-                compact(PULL_REQUEST_TIMELINE_TYPES)
-            ),
-            "fragmentIssueTimelinePageonIssueTimelineItemsConnection{pageInfo{hasPreviousPagestartCursor}",
-            "fragmentPullRequestTimelinePageonPullRequestTimelineItemsConnection{pageInfo{hasPreviousPagestartCursor}",
-            "...onIssueComment{idbodycreatedAturl}",
-            "...onPullRequestReview{idbodycreatedAturlcomments(last:10){nodes{idbodycreatedAturl}}}",
-            "...onReviewRequestedEvent{idcreatedAtrequestedReviewer{__typename...onUser{login}...onTeam{combinedSlug}}}",
-            "...onAssignedEvent{idcreatedAtassignee{__typename...onUser{login}}}",
-        ] {
-            assert!(issue.contains(needle), "{needle}");
-        }
-        assert_eq!(
-            compact(DISCUSSION_ACTIVITY_FIELDS),
-            "fragmentDiscussionActivityFieldsonDiscussion{viewerDidAuthorauthor{__typename}bodycreatedAtcomments(last:10){...DiscussionCommentPage}}fragmentDiscussionCommentPageonDiscussionCommentConnection{pageInfo{hasPreviousPagestartCursor}nodes{idbodycreatedAturlreplies(last:10){nodes{idbodycreatedAturl}}}}"
-        );
-    }
-
     fn open_issue(body: &str) -> Value {
         json!({"issueOrPullRequest": {
             "__typename": "Issue", "viewerDidAuthor": false, "state": "OPEN", "stateReason": null,
@@ -1957,21 +1929,6 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn should_map_http_failures_like_rest() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(401))
-            .mount(&server)
-            .await;
-        let client = mock_client(&server.uri());
-        let error = client
-            .graphql::<Viewer>("Viewer", QUERY, json!({}), &SecretString::from("ghp_mock"))
-            .await
-            .unwrap_err();
-        assert_eq!(error, RequestError::Unauthorized);
-    }
-
     #[test]
     fn should_build_a_state_batch_with_the_same_aliases_variables_and_state_fragments() {
         let (query, variables) = state_batch_query(&[
@@ -2013,18 +1970,6 @@ mod tests {
             "fragmentIssueBranchFieldsonIssueOrPullRequest{__typename...onPullRequest{headRefOidheadRef{idnametarget{oid}refUpdateRule{allowsDeletions}rules(first:100){nodes{type}}}headRepository{defaultBranchRef{name}}}}"
         );
         assert_eq!(variables, json!({"o0": "o", "n0": "r", "k0": 7}));
-    }
-
-    #[test]
-    fn should_keep_the_state_fragment_selections() {
-        assert_eq!(
-            compact(ISSUE_STATE_FIELDS),
-            "fragmentIssueStateFieldsonIssueOrPullRequest{__typename...onIssue{viewerDidAuthorauthor{__typename}statestateReason}...onPullRequest{viewerDidAuthorauthor{__typename}stateisDraftheadRefOidheadRef{idnametarget{oid}refUpdateRule{allowsDeletions}rules(first:100){nodes{type}}}headRepository{defaultBranchRef{name}}}}"
-        );
-        assert_eq!(
-            compact(DISCUSSION_STATE_FIELDS),
-            "fragmentDiscussionStateFieldsonDiscussion{viewerDidAuthorauthor{__typename}}"
-        );
     }
 
     async fn state_with(

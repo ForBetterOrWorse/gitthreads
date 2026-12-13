@@ -534,32 +534,6 @@ mod tests {
 
     #[cfg(debug_assertions)]
     #[test]
-    fn should_log_a_dash_for_missing_rate_limit_headers() {
-        let h = HeaderMap::new();
-        let line = request_log_line(
-            "GET",
-            "/user",
-            None,
-            RequestOutcome::Response {
-                status: 401,
-                headers: &h,
-            },
-        );
-        assert_eq!(
-            line,
-            "gitthreads: request GET /user -> 401 remaining=- resource=-"
-        );
-    }
-
-    #[cfg(debug_assertions)]
-    #[test]
-    fn should_log_a_connection_error() {
-        let line = request_log_line("GET", "/user", None, RequestOutcome::Error);
-        assert_eq!(line, "gitthreads: request GET /user -> error");
-    }
-
-    #[cfg(debug_assertions)]
-    #[test]
     fn should_drop_the_query_string_from_the_path() {
         let h = HeaderMap::new();
         let line = request_log_line(

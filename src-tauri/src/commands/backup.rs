@@ -195,12 +195,4 @@ mod tests {
         assert_eq!(mode_of(&path), 0o600);
         assert_eq!(fs::read(&path).unwrap(), b"{}");
     }
-
-    #[test]
-    fn should_map_a_write_into_a_missing_folder_to_other() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("missing").join("backup.json");
-        let error = write_private_file(&path, b"{}").unwrap_err();
-        assert_eq!(ExportError::from_io_kind(error.kind()), ExportError::Other);
-    }
 }

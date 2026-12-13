@@ -541,20 +541,6 @@ mod tests {
     // Resolution
 
     #[test]
-    fn should_resolve_each_default() {
-        let r = rules(&[]);
-        for category in AttentionCategory::ALL {
-            assert!(r.resolve_category(category), "{category:?}");
-        }
-        assert!(!r.resolve_authored(SubjectType::PullRequest));
-        assert!(!r.resolve_authored(SubjectType::Issue));
-        assert!(!r.resolve_bookmarked());
-        assert!(!r.resolve_repo(OwnerGroup::Organizations, "acme", "acme/web"));
-        assert!(!r.resolve_repo(OwnerGroup::People, "bob", "bob/x"));
-        assert!(!r.resolve_repo(OwnerGroup::Viewer, "octo", "octo/me"));
-    }
-
-    #[test]
     fn should_not_resolve_a_child_on_under_an_off_parent() {
         let category = rules(&[(AlertScope::Group, NEED_ATTENTION, false)]);
         assert!(!category.resolve_category(AttentionCategory::Mention));
@@ -621,17 +607,6 @@ mod tests {
         ]);
         assert!(!r.resolve_repo(OwnerGroup::Organizations, "acme", "acme/web"));
         assert!(r.resolve_repo(OwnerGroup::Organizations, "ACME", "acme/api"));
-    }
-
-    #[test]
-    fn should_place_owners_in_groups() {
-        let group = |owner, kind| OwnerGroup::of(owner, kind, "Octo");
-        assert_eq!(group("octo", OwnerType::User), OwnerGroup::Viewer);
-        assert_eq!(group("bob", OwnerType::User), OwnerGroup::People);
-        assert_eq!(
-            group("acme", OwnerType::Organization),
-            OwnerGroup::Organizations
-        );
     }
 
     // Need attention

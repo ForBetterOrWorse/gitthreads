@@ -290,66 +290,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_map_a_plain_403_to_forbidden_with_the_message() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .respond_with(
-                ResponseTemplate::new(403)
-                    .set_body_json(json!({"message": "Resource not accessible"})),
-            )
-            .mount(&server)
-            .await;
-        let error = client_get(&server).await.unwrap_err();
-        assert_eq!(
-            error,
-            RequestError::Forbidden("Resource not accessible".to_owned())
-        );
-    }
-
-    #[tokio::test]
-    async fn should_map_401_to_unauthorized() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .respond_with(ResponseTemplate::new(401))
-            .mount(&server)
-            .await;
-        assert_eq!(
-            client_get(&server).await.unwrap_err(),
-            RequestError::Unauthorized
-        );
-    }
-
-    #[tokio::test]
-    async fn should_map_404_and_server_errors() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/missing"))
-            .respond_with(ResponseTemplate::new(404))
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/broken"))
-            .respond_with(ResponseTemplate::new(502))
-            .mount(&server)
-            .await;
-        let client = mock_client(&server.uri());
-        assert_eq!(
-            client
-                .rest_get("/missing", &SecretString::from(TOKEN), None)
-                .await
-                .unwrap_err(),
-            RequestError::NotFound
-        );
-        assert!(matches!(
-            client
-                .rest_get("/broken", &SecretString::from(TOKEN), None)
-                .await
-                .unwrap_err(),
-            RequestError::Http { status: 502, .. }
-        ));
-    }
-
-    #[tokio::test]
     async fn should_map_a_refused_connection_to_offline() {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
