@@ -57,7 +57,7 @@ describe('AppBanners', () => {
   ])('should show only the matching banners for $name', ({ session: current, sync: status, hold, shown }) => {
     useSyncStore.setState({ rateLimitResumeAt: hold ?? null });
     useSyncStore.setState({ syncStatus: status });
-    render(<AppBanners session={current} onNoExpiryDismissed={() => {}} />);
+    render(<AppBanners session={current} onBannerDismissed={() => {}} />);
 
     const visible = [OFFLINE, RATE_LIMITED, EXPIRING, EXPIRED, NO_EXPIRY].filter((text) => screen.queryByText(text) !== null);
 
@@ -67,7 +67,7 @@ describe('AppBanners', () => {
   describe('first sync', () => {
     const FIRST_SYNC = /Loading your inbox from GitHub/;
     const announcer = vi.fn();
-    const props = { session, onNoExpiryDismissed: () => {} };
+    const props = { session, onBannerDismissed: () => {} };
     const syncing = (lastUpdatedAt: string | null): SyncStatus => ({ state: 'syncing', lastUpdatedAt });
 
     const showAfterDelay = () => act(() => vi.advanceTimersByTime(1000));
@@ -146,7 +146,7 @@ describe('AppBanners', () => {
 
   describe('sync failures', () => {
     const SIGN_IN = "Couldn't read your GitHub sign-in. Press Try again, then choose Always Allow when macOS asks.";
-    const props = { session, onNoExpiryDismissed: () => {} };
+    const props = { session, onBannerDismissed: () => {} };
     const LAST_UPDATED = '2026-06-01T11:00:00Z';
     const status = (state: SyncStatus['state'], lastUpdatedAt: string | null = LAST_UPDATED): SyncStatus => {
       if (state === 'failing') {
@@ -225,14 +225,14 @@ describe('AppBanners', () => {
   it('should show the formatted resume time in the rate limited banner', () => {
     useSyncStore.setState({ rateLimitResumeAt: '2026-06-01T15:30:00Z' });
     useSyncStore.setState({ syncStatus: sync('idle') });
-    render(<AppBanners session={session} onNoExpiryDismissed={() => {}} />);
+    render(<AppBanners session={session} onBannerDismissed={() => {}} />);
 
     expect(screen.getByText(`GitHub's rate limit was reached. You don't need to do anything. GitThreads will try again at ${formatTime('2026-06-01T15:30:00Z')}.`)).toBeInTheDocument();
   });
 
   it('should list the offline or rate limited banner before the token banner', () => {
     useSyncStore.setState({ syncStatus: sync('offline') });
-    render(<AppBanners session={{ ...session, tokenExpiresAt: inDays(3) }} onNoExpiryDismissed={() => {}} />);
+    render(<AppBanners session={{ ...session, tokenExpiresAt: inDays(3) }} onBannerDismissed={() => {}} />);
 
     const offline = screen.getByText(OFFLINE);
     const expiring = screen.getByText(EXPIRING);
@@ -243,10 +243,10 @@ describe('AppBanners', () => {
   it('should only offer Replace token when a handler is given', () => {
     const expiring = { ...session, tokenExpiresAt: inDays(3) };
     useSyncStore.setState({ syncStatus: sync('idle') });
-    const { rerender } = render(<AppBanners session={expiring} onNoExpiryDismissed={() => {}} />);
+    const { rerender } = render(<AppBanners session={expiring} onBannerDismissed={() => {}} />);
     expect(screen.queryAllByRole('button', { name: 'Replace token' })).toHaveLength(0);
 
-    rerender(<AppBanners session={expiring} onReplaceToken={() => {}} onNoExpiryDismissed={() => {}} />);
+    rerender(<AppBanners session={expiring} onReplaceToken={() => {}} onBannerDismissed={() => {}} />);
 
     expect(screen.getAllByRole('button', { name: 'Replace token' })[0]).toBeInTheDocument();
   });
@@ -256,12 +256,12 @@ describe('AppBanners', () => {
     const onDismissed = vi.fn();
     const noExpiry = { ...session, tokenExpiresAt: null };
     useSyncStore.setState({ syncStatus: sync('idle') });
-    const view = render(<AppBanners session={noExpiry} onNoExpiryDismissed={onDismissed} />);
+    const view = render(<AppBanners session={noExpiry} onBannerDismissed={onDismissed} />);
 
     await user.click(screen.getByRole('button', { name: 'Dismiss banner' }));
     view.unmount();
     useSyncStore.setState({ syncStatus: sync('idle') });
-    render(<AppBanners session={noExpiry} onNoExpiryDismissed={onDismissed} />);
+    render(<AppBanners session={noExpiry} onBannerDismissed={onDismissed} />);
 
     expect(onDismissed).toHaveBeenCalledOnce();
     expect(screen.queryByText(NO_EXPIRY)).not.toBeInTheDocument();
@@ -271,11 +271,11 @@ describe('AppBanners', () => {
     const user = userEvent.setup();
     const noExpiry = { ...session, tokenExpiresAt: null };
     useSyncStore.setState({ syncStatus: sync('idle') });
-    const { rerender } = render(<AppBanners session={noExpiry} onNoExpiryDismissed={() => {}} />);
+    const { rerender } = render(<AppBanners session={noExpiry} onBannerDismissed={() => {}} />);
     await user.click(screen.getByRole('button', { name: 'Dismiss banner' }));
 
     localStorage.removeItem(NO_EXPIRY_DISMISSED_KEY);
-    rerender(<AppBanners session={{ ...noExpiry }} onNoExpiryDismissed={() => {}} />);
+    rerender(<AppBanners session={{ ...noExpiry }} onBannerDismissed={() => {}} />);
 
     expect(screen.getByText(NO_EXPIRY)).toBeInTheDocument();
   });
@@ -286,7 +286,7 @@ describe('AppBanners', () => {
     });
 
     useSyncStore.setState({ syncStatus: sync('idle') });
-    render(<AppBanners session={{ ...session, tokenExpiresAt: null }} onNoExpiryDismissed={() => {}} />);
+    render(<AppBanners session={{ ...session, tokenExpiresAt: null }} onBannerDismissed={() => {}} />);
 
     expect(screen.getByText(NO_EXPIRY)).toBeInTheDocument();
   });
@@ -301,7 +301,7 @@ describe('AppBanners', () => {
     installTauriMocks({ sign_out: signOut });
     useSessionStore.setState({ signOutError: { kind } });
     useSyncStore.setState({ syncStatus: sync('idle') });
-    render(<AppBanners session={session} onNoExpiryDismissed={() => {}} />);
+    render(<AppBanners session={session} onBannerDismissed={() => {}} />);
 
     expect(screen.getByText(text)).toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: 'Try again' })[0]);
@@ -316,7 +316,7 @@ describe('AppBanners', () => {
     const NOTHING: QueueFailing = { kinds: [], autoDone: false, retryAt: SECOND };
     const text = (retryAt: string) => `Couldn't mark threads as done. You don't need to do anything. GitThreads will try again at ${formatTime(retryAt)}.`;
     const announcer = vi.fn();
-    const props = { session, onNoExpiryDismissed: () => {} };
+    const props = { session, onBannerDismissed: () => {} };
 
     beforeEach(() => {
       announcer.mockClear();

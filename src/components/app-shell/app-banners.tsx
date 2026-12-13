@@ -11,6 +11,8 @@ import { signOutErrorText } from '../sign-in/sign-out-error-text';
 import { describeQueueFailing, describeSyncFailure } from '../feedback/github-errors';
 import { announce } from '../live-region/announce';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
+import { focusPane } from '../../hooks/focus-pane';
+import { ActionFailureBanner } from './action-failure-banner';
 import styles from './app-banners.module.css';
 import { BannerSlot } from './banner-slot';
 import { DeleteMergedBranchesEndBanner } from './delete-merged-branches-end-banner';
@@ -27,7 +29,7 @@ type AppBannersProps = {
   /** Without it, the Replace token button does not render. Receives the button so focus can return to it. */
   onReplaceToken?: (trigger: HTMLElement) => void;
   /** Called after a dismissible banner that has no control left to hold focus is dismissed: the no-expiration banner or the Delete merged branches banner. */
-  onNoExpiryDismissed: () => void;
+  onBannerDismissed: () => void;
 };
 
 function readDismissed(): boolean {
@@ -62,7 +64,7 @@ function connectionNotice(offline: boolean, rateLimitResumeAt: string | null): C
   return null;
 }
 
-export function AppBanners({ session, onReplaceToken, onNoExpiryDismissed }: AppBannersProps) {
+export function AppBanners({ session, onReplaceToken, onBannerDismissed }: AppBannersProps) {
   // Primitives only, so a check that finishes with nothing new does not render the banners again.
   const statusKnown = useSyncStore((store) => store.syncStatus !== null);
   const offline = useSyncStore((store) => store.syncStatus?.state === 'offline');
@@ -80,7 +82,7 @@ export function AppBanners({ session, onReplaceToken, onNoExpiryDismissed }: App
   function handleDismiss() {
     writeDismissed();
     setDismissed(true);
-    onNoExpiryDismissed();
+    onBannerDismissed();
   }
 
   // Offline and a rate limit are other states of the same sync, so they never show beside these.
@@ -180,7 +182,9 @@ export function AppBanners({ session, onReplaceToken, onNoExpiryDismissed }: App
           </Banner>
         ) : null}
       </BannerSlot>
-      <DeleteMergedBranchesEndBanner onDismissed={onNoExpiryDismissed} />
+      {/* The press came from the list or the pane, so dismissing returns to the list. */}
+      <ActionFailureBanner onDismiss={() => focusPane('list')} />
+      <DeleteMergedBranchesEndBanner onDismissed={onBannerDismissed} />
       <BannerSlot>
         {signOutText ? (
           <Banner title="Couldn't sign out" hideTitle variant="critical" flush primaryAction={<Banner.PrimaryAction onClick={() => void signOut()}>Try again</Banner.PrimaryAction>}>

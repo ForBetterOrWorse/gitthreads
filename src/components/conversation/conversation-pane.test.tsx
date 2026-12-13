@@ -752,6 +752,26 @@ describe('ConversationPane', () => {
     const conversation = makeConversation({ items: [comment('c0', '2026-05-30T12:00:00Z', 'Seen'), comment('c1', '2026-06-02T12:00:00Z', 'Fresh')] });
     const loaded = makeThread({ unread: true, updatedAt: '2026-06-02T12:00:00Z', newSince: '2026-06-01T12:00:00Z' });
 
+    it('should show only the new updates banner over a failed refresh, and the error once the fetch after Load fails too', async () => {
+      const user = userEvent.setup();
+      const fetchConversation = vi.fn(() => Promise.reject({ kind: 'other', message: 'boom' } satisfies ConversationError));
+      installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: fetchConversation, mark_read: () => ({ threads: [], removedThreadIds: [] }) });
+      useInboxStore.setState({ incoming: [loaded] });
+      open([makeThread({ unread: true })]);
+      render(<ConversationPane />);
+
+      await vi.waitFor(() => expect(fetchConversation).toHaveBeenCalledOnce());
+      // Lets the rejected fetch reach the pane before checking what it shows.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(screen.getByRole('region', { name: 'This thread has new updates' })).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: "Couldn't refresh this conversation." })).not.toBeInTheDocument();
+
+      await user.click(screen.getAllByRole('button', { name: 'Load' })[0]);
+
+      expect(await screen.findByRole('region', { name: "Couldn't refresh this conversation." })).toBeInTheDocument();
+      expect(fetchConversation).toHaveBeenCalledTimes(2);
+    });
+
     it('should leave an unread thread unread on open and mark it read once Load brings in the activity', async () => {
       const user = userEvent.setup();
       const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));

@@ -15,7 +15,6 @@ import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
 import { announce } from '../live-region/announce';
 import styles from './thread-list.module.css';
 import type { BulkActionKind } from './bulk-action-bar';
-import { FailureBanner } from './failure-banner';
 import { FilterMenu } from './filter-menu';
 import { SearchBox } from './search-box';
 import { HEADER_HEIGHT, SectionHeader } from './section-header';
@@ -398,7 +397,6 @@ export function ThreadList() {
 
   return (
     <div className={styles.list}>
-      <FailureBanner onDismiss={focusList} />
       <SearchBox onExit={focusList} trailing={<FilterMenu authoredSubject={nav.kind === 'authored' ? nav.subject : null} filters={filters} onFiltersChange={(value) => useViewStore.getState().setFilters(value)} />} />
       <ThreadListToolbar
         count={count}

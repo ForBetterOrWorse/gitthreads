@@ -329,6 +329,8 @@ type InboxState = {
   loaded: boolean;
   /** The newest snapshot while the window is focused and a sync's changes are held back, else `null`. */
   incoming: Thread[] | null;
+  /** Counts holds: goes up when `incoming` fills after being empty, and stays while later syncs replace it, so it names one stretch of held changes. */
+  holdId: number;
   /** The new notifications already announced, so the same items never announce twice. Emptied whenever `incoming` clears. */
   announcedNew: Set<string>;
   /** The keys of the new notifications in `incoming` (unread Inbox list items that are absent from `threads` or have newer activity), in Inbox order. */
@@ -371,6 +373,7 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
   threads: [],
   loaded: false,
   incoming: null,
+  holdId: 0,
   announcedNew: new Set(),
   newItemKeys: () => {
     const { threads, incoming } = get();
@@ -485,7 +488,7 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
         set({ threads: incoming, incoming: null, announcedNew: new Set() });
         return;
       }
-      set({ incoming });
+      set((state) => ({ incoming, holdId: state.incoming === null ? state.holdId + 1 : state.holdId }));
       const found = [...heldNewItems(get().threads, incoming).versions.values()];
       if (found.some((version) => !get().announcedNew.has(version))) {
         set({ announcedNew: new Set(found) });

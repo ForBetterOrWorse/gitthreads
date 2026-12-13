@@ -11,6 +11,10 @@
   padding: var(--base-size-16);
 }
 
+.errorBox {
+  margin-block-end: var(--stack-gap-normal);
+}
+
 .empty {
   flex: 1;
   min-block-size: 0;

@@ -125,7 +125,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
 
   return (
     <div className={styles.shell}>
-      <AppBanners session={session} onReplaceToken={onReplaceToken} onNoExpiryDismissed={() => refreshRef.current?.focus()} />
+      <AppBanners session={session} onReplaceToken={onReplaceToken} onBannerDismissed={() => refreshRef.current?.focus()} />
       <Group className={styles.group} orientation="horizontal" defaultLayout={mainLayout.defaultLayout} onLayoutChanged={mainLayout.onLayoutChanged}>
         <Panel id="nav" defaultSize="20%" minSize="12rem" maxSize="40%">
           <div className={styles.nav}>

@@ -88,10 +88,10 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
           { authMethod, contentShown: true, savedCopy, autoRetryAt: null, retriesUsedUp: false, canUseToken: onUseToken !== undefined, statedAbove: statedByApp }
         )
       : null;
-  const paneError = conversation === null ? null : (entry ?? prChecksEntry);
-  // The load error comes first. New updates show once it clears.
-  const shownNewUpdates = paneError === null && hasNewUpdates;
-  // PR checks render only while the pane banner isn't about the pull request, so a pane banner above them is the refresh's.
+  // The pane shows one message at a time. New updates already say the copy on screen isn't current, and loading them fetches again,
+  // so they hide the error, which shows again if that fetch fails too.
+  const paneError = conversation === null || hasNewUpdates ? null : (entry ?? prChecksEntry);
+  // PR checks render only while the error box isn't about the pull request, so an error box above them is the refresh's.
   const statedAboveChecks = paneError !== null && error !== null ? [...statedByApp, error] : statedByApp;
 
   // An error nobody asked for is announced once. After the reader's Try again, the focus move to the new message reads it instead.
@@ -232,10 +232,10 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
 
   return (
     <div className={styles.pane}>
-      <MessageBanner placement="pane" message={paneError === null ? null : messageFor(paneError)} />
-      <NewUpdatesBanner threadId={thread.id} shown={shownNewUpdates} />
+      <NewUpdatesBanner threadId={thread.id} shown={hasNewUpdates} />
       <ConversationHeader thread={thread} attention={item?.attention} conversation={conversation} unavailableReason={unavailableReason} />
       <div ref={bodyRef} tabIndex={-1} className={styles.body}>
+        <MessageBanner className={styles.errorBox} message={paneError === null ? null : messageFor(paneError)} />
         {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} expansion={expansion} unavailableReason={unavailableReason} />}
         <DeleteBranchBanner threadId={thread.id} conversation={conversation} unavailableReason={unavailableReason} />
         {body}

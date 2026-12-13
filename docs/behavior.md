@@ -128,7 +128,7 @@ When the checks can't load, the cause decides what shows (the general rules are 
 
 - A server error shows a message in the section's place. The app fetches again on its own on the schedule below.
 - A rate limit shows in the app banner, and the section shows only that its checks couldn't load. The app fetches again on its own when the limit allows, and the banner stays until that retry is answered.
-- When the pane banner above already gives the section's reason, the section shows only that its checks couldn't load, in a muted box. Under a banner with another reason, it is a warning, not red.
+- When the error box above already gives the section's reason, the section shows only that its checks couldn't load, in a muted box. Under a banner with another reason, it is a warning, not red.
 - Offline, the section waits and fetches again when the app reconnects.
 - Lost access to the repository, an organization that hasn't approved the app, or a deleted pull request describes the whole pull request, not its checks. The section disappears, and the conversation pane shows the error above the saved conversation. The checks request is the first to learn this, because a current saved copy sends no request on open.
 

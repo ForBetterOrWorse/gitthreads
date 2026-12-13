@@ -111,6 +111,39 @@ describe('runTriageAction', () => {
       expect(useViewStore.getState().failure).toMatchObject({ message, blocked: true, action: { label: 'Load updates' } });
     });
 
+    it.each([
+      ['done', ['a']],
+      ['read', ['a:security-alert']],
+    ] as const)('should refuse %s on %j in the pane when only the open thread is targeted', (kind, keys) => {
+      installTauriMocks(commands());
+      useViewStore.getState().setOpenId('a');
+
+      runTriageAction(kind, [...keys]);
+
+      expect(useViewStore.getState().newUpdatesRefusal).toMatchObject({ threadId: 'a', holdId: useInboxStore.getState().holdId });
+      expect(useViewStore.getState().failure).toBeNull();
+    });
+
+    it('should refuse in an app banner when the targets include a thread that is not open', () => {
+      installTauriMocks(commands());
+      useViewStore.getState().setOpenId('a');
+
+      runTriageAction('done', ['b', 'a']);
+
+      expect(useViewStore.getState().failure).toMatchObject({ message: "Can't mark as done because some of these threads have new updates.", blocked: true });
+      expect(useViewStore.getState().newUpdatesRefusal).toBeNull();
+    });
+
+    it('should end the pane refusal when another thread opens', () => {
+      installTauriMocks(commands());
+      useViewStore.getState().setOpenId('a');
+      runTriageAction('done', ['a']);
+
+      useViewStore.getState().setOpenId('b');
+
+      expect(useViewStore.getState().newUpdatesRefusal).toBeNull();
+    });
+
     it('should load the held items and select Inbox from the banner action', () => {
       installTauriMocks(commands());
       runTriageAction('done', ['a']);

@@ -385,24 +385,25 @@ export function describeSyncFailure(kind: SyncFailureKind, context: { retryAt: s
 /** "items" when the action targets attention items (a Need attention view), "threads" otherwise. */
 export type Noun = 'items' | 'threads';
 
-/** The user's own action could not be saved on this computer. */
+/** The user's own action could not be saved on the user's computer. A full disk is the realistic cause. */
 export function describeLocalFailure(kind: TriageKind, noun: Noun): string {
-  switch (kind) {
-    case 'done':
-      return `Couldn't mark ${noun} as done. Try again later.`;
-    case 'read':
-      return `Couldn't mark ${noun} as read. Try again later.`;
-    case 'unread':
-      return `Couldn't mark ${noun} as unread. Try again later.`;
-    case 'unsubscribe':
-      return `Couldn't unsubscribe from ${noun}. Try again later.`;
-    case 'subscribe':
-      return `Couldn't subscribe to ${noun}. Try again later.`;
-    case 'bookmark':
-      return `Couldn't bookmark ${noun}. Try again later.`;
-    case 'unbookmark':
-      return "Couldn't remove the bookmarks. Try again later.";
-  }
+  return `${LOCAL_FAILURES[kind](noun)} Free up disk space on your computer, then try again.`;
+}
+
+const LOCAL_FAILURES: Record<TriageKind, (noun: Noun) => string> = {
+  done: (noun) => `Couldn't mark ${noun} as done.`,
+  read: (noun) => `Couldn't mark ${noun} as read.`,
+  unread: (noun) => `Couldn't mark ${noun} as unread.`,
+  unsubscribe: (noun) => `Couldn't unsubscribe from ${noun}.`,
+  subscribe: (noun) => `Couldn't subscribe to ${noun}.`,
+  bookmark: (noun) => `Couldn't bookmark ${noun}.`,
+  unbookmark: () => "Couldn't remove the bookmarks.",
+};
+
+/** Done or Read refused because GitHub would also mark activity a held sync brought and the user hasn't seen. */
+export function describeNewUpdatesRefusal(kind: 'done' | 'read', threadCount: number): string {
+  const verb = kind === 'done' ? 'mark as done' : 'mark as read';
+  return threadCount === 1 ? `Can't ${verb} because this thread has new updates.` : `Can't ${verb} because some of these threads have new updates.`;
 }
 
 /** What a failing queued change would have done, after "Couldn't". Unread and the bookmarks never reach GitHub, so they never fail in the queue. */

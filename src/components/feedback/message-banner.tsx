@@ -8,32 +8,31 @@ import styles from './message-banner.module.css';
 type MessageBannerProps = {
   /** `null` while nothing should show. */
   message: Message | null;
-  /** `pane` is flush at the top edge of one pane and about that pane's content. `section` is a bordered box in place of one section's content, about that section only. */
-  placement: 'pane' | 'section';
+  /** Extra class for the outer element, such as spacing below the box. */
+  className?: string;
   /** Lets a control point at the banner with `aria-describedby`. */
   id?: string;
   /** The banner takes focus programmatically, so a caller can move focus to it. */
   ref?: Ref<HTMLElement>;
 };
 
-/** A message as a banner whose box shows its scope: one pane, or one section within it. */
-export function MessageBanner({ message, placement, id, ref }: MessageBannerProps) {
+/** A message as a bordered banner whose box marks what it covers: one section, or the content below it. */
+export function MessageBanner({ message, className, id, ref }: MessageBannerProps) {
   if (message === null) {
-    return <BannerSlot>{null}</BannerSlot>;
+    return <BannerSlot className={className}>{null}</BannerSlot>;
   }
   const { variant } = message;
-  return <BannerSlot>{variant === 'muted' ? <MutedBox message={message} id={id} ref={ref} /> : <MessageAsBanner message={message} variant={variant} placement={placement} id={id} ref={ref} />}</BannerSlot>;
+  return <BannerSlot className={className}>{variant === 'muted' ? <MutedBox message={message} id={id} ref={ref} /> : <MessageAsBanner message={message} variant={variant} id={id} ref={ref} />}</BannerSlot>;
 }
 
-type MessageAsBannerProps = { message: Message; variant: Exclude<Message['variant'], 'muted'>; placement: MessageBannerProps['placement']; id?: string; ref?: Ref<HTMLElement> };
+type MessageAsBannerProps = { message: Message; variant: Exclude<Message['variant'], 'muted'>; id?: string; ref?: Ref<HTMLElement> };
 
-function MessageAsBanner({ message, variant, placement, id, ref }: MessageAsBannerProps) {
+function MessageAsBanner({ message, variant, id, ref }: MessageAsBannerProps) {
   return (
     <Banner
       id={id}
       ref={ref}
       tabIndex={-1}
-      flush={placement === 'pane'}
       title={message.title}
       hideTitle={message.hideTitle}
       variant={variant}

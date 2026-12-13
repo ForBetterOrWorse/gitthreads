@@ -94,7 +94,7 @@ function OpenDialog() {
   return (
     <Dialog role={confirming === null ? 'dialog' : 'alertdialog'} title={confirming === null ? DELETE_MERGED_BRANCHES_LABEL : CONFIRM_TITLE} width={counts.refused.length > 0 ? 'xlarge' : 'large'} onClose={closeDialog} footerButtons={footerButtons}>
       <Stack gap="condensed">
-        <MessageBanner message={banner} placement="section" id={bannerId} />
+        <MessageBanner message={banner} id={bannerId} />
         <Text as="p" size="medium" className={styles.line}>
           {CONFIRM_SCOPE_BEFORE}
           <strong>{CONFIRM_SCOPE_EMPHASIS}</strong>

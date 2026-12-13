@@ -221,7 +221,7 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
 
   let content;
   if (entry !== null) {
-    content = <MessageBanner ref={messageRef} placement="section" message={{ title: entry.title, description: entry.description, variant: entry.variant, icon: entry.icon, action: entry.action === null ? undefined : toAction(entry.action) }} />;
+    content = <MessageBanner ref={messageRef} message={{ title: entry.title, description: entry.description, variant: entry.variant, icon: entry.icon, action: entry.action === null ? undefined : toAction(entry.action) }} />;
   } else if (loading || data === null) {
     content = (
       <div role="status">
