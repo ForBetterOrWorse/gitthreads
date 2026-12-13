@@ -66,7 +66,7 @@ Filters narrow the open list, so the user can work through one kind of thread at
 - **Author is its own group, not a choice in Type.** Choices in one group widen the list, so Bots inside Type would turn Pull requests with Bots into every pull request plus every bot thread. As its own group, the same choice shows only pull requests a bot opened.
 - **An attention item filters by its thread's type, status, and author, and by its own read state.** A thread can be read while one of its attention items is not.
 - **Opening another list or pressing Clear filters clears the type, status, and author filters, and the read state stays.** A type or author picked in Inbox would otherwise empty Your issues, where the Type and Author groups are hidden. Unread is a reading mode the user keeps across lists, as in an email app.
-- **With keyboard shortcuts on, Shift+S opens the menu.** Options have no keys of their own, and the arrow keys move through them as in any menu.
+- **With keyboard shortcuts on, Shift+S opens the menu.** Options have no keys of their own.
 - **Counts ignore filters.** A badge counts the list, not the current view of it.
 
 Known gap: a bot is a GitHub App account, such as Dependabot or Renovate. A machine user, a normal account run by a script, is a person to GitHub, so its threads count as People.
