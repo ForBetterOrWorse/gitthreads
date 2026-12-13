@@ -1,4 +1,4 @@
-import { BellIcon, CheckCircleIcon, DependabotIcon, DotFillIcon, DotIcon, FilterIcon, GitMergeIcon, GitPullRequestDraftIcon, GitPullRequestIcon, IssueClosedIcon, IssueOpenedIcon, PersonIcon, XCircleIcon, type Icon } from '@primer/octicons-react';
+import { BellIcon, CheckCircleIcon, DotFillIcon, DotIcon, FilterIcon, GitMergeIcon, GitPullRequestDraftIcon, GitPullRequestIcon, HubotIcon, IssueClosedIcon, IssueOpenedIcon, PersonIcon, XCircleIcon, type Icon } from '@primer/octicons-react';
 import { ActionList, ActionMenu, IconButton, Text } from '@primer/react';
 import { KeybindingHint } from '@primer/react/experimental';
 import { type SyntheticEvent } from 'react';
@@ -26,7 +26,7 @@ const OPTIONS: FilterOption[] = [
   { group: 'statuses', value: 'completed', label: 'Completed', icon: IssueClosedIcon, tone: 'done' },
   { group: 'statuses', value: 'closed', label: 'Closed', icon: XCircleIcon, tone: 'closed' },
   { group: 'authors', value: 'people', label: 'People', icon: PersonIcon, tone: 'muted' },
-  { group: 'authors', value: 'bot', label: 'Bots', icon: DependabotIcon, tone: 'muted' },
+  { group: 'authors', value: 'bot', label: 'Bots', icon: HubotIcon, tone: 'muted' },
   { group: 'readStates', value: 'read', label: 'Read', icon: DotIcon, tone: 'accent' },
   { group: 'readStates', value: 'unread', label: 'Unread', icon: DotFillIcon, tone: 'accent' },
 ];
