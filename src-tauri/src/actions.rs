@@ -30,7 +30,8 @@ use crate::auth::refresh::{
 use crate::db::action_queue::{self, FAILING_AFTER, Origin, QueueEntry, Wanted};
 use crate::db::{account, threads};
 use crate::dto::{
-    ActionOutcome, InboxChangeSource, InboxChanged, QueueFailing, SyncState, SyncStatus, TriageKind,
+    ActionOutcome, InboxChangeSource, InboxChanged, QueueFailing, SendQueuedResult, SyncState,
+    SyncStatus, TriageKind, UnsentCause,
 };
 use crate::error::AppError;
 use crate::github::GitHubClient;
@@ -505,20 +506,21 @@ impl QueueHandle {
 
     /// Sends everything queued now and waits at most `timeout` for the worker to finish or stop.
     /// Returns how many entries are left, which includes held entries and, after a timeout, the
-    /// request in flight.
-    pub async fn send_all(&self, timeout: Duration) -> Result<u32, AppError> {
+    /// request in flight, and why they are left.
+    pub async fn send_all(&self, timeout: Duration) -> Result<SendQueuedResult, AppError> {
         self.send_all_now()?;
         match tokio::time::timeout(timeout, self.settled()).await {
-            Ok(remaining) => remaining,
-            Err(_elapsed) => queued_count(&self.db),
+            Ok(settled) => settled,
+            Err(_elapsed) => Ok(unsent(queued_count(&self.db)?, UnsentCause::GithubTrouble)),
         }
     }
 
     /// After `send_all_now`: resolves when the queue is empty, the worker is paused, only held
-    /// entries are left, or the worker stopped, and returns how many entries are left. A pause
-    /// other than a rate limit, or a hold, that was published before the call is stale, because
-    /// the wake makes the worker try again; a rate limit holds until its resume time either way.
-    pub async fn settled(&self) -> Result<u32, AppError> {
+    /// entries are left, or the worker stopped, and returns how many entries are left and why. A
+    /// pause other than a rate limit, or a hold, that was published before the call is stale,
+    /// because the wake makes the worker try again; a rate limit holds until its resume time
+    /// either way.
+    pub async fn settled(&self) -> Result<SendQueuedResult, AppError> {
         let mut state = self.state.clone();
         let mut fresh = match *state.borrow_and_update() {
             WorkerState::Running => true,
@@ -526,19 +528,40 @@ impl QueueHandle {
             WorkerState::Held => false,
         };
         loop {
-            let waiting = fresh
-                && matches!(
-                    *state.borrow_and_update(),
-                    WorkerState::Paused(_) | WorkerState::Held
-                );
+            let current = *state.borrow_and_update();
+            let waiting = fresh && !matches!(current, WorkerState::Running);
             let remaining = queued_count(&self.db)?;
-            if waiting || remaining == 0 {
-                return Ok(remaining);
+            if remaining == 0 {
+                return Ok(SendQueuedResult {
+                    remaining,
+                    cause: None,
+                });
+            }
+            if waiting {
+                return Ok(unsent(remaining, cause_of(current)));
             }
             if state.changed().await.is_err() {
-                return Ok(remaining);
+                return Ok(unsent(remaining, UnsentCause::GithubTrouble));
             }
             fresh = true;
+        }
+    }
+}
+
+fn unsent(remaining: u32, cause: UnsentCause) -> SendQueuedResult {
+    SendQueuedResult {
+        remaining,
+        cause: Some(cause),
+    }
+}
+
+fn cause_of(state: WorkerState) -> UnsentCause {
+    match state {
+        WorkerState::Paused(Pause::Offline) => UnsentCause::Offline,
+        WorkerState::Paused(Pause::RateLimited) => UnsentCause::RateLimited,
+        WorkerState::Paused(Pause::SignIn) => UnsentCause::SignIn,
+        WorkerState::Paused(Pause::Storage) | WorkerState::Held | WorkerState::Running => {
+            UnsentCause::GithubTrouble
         }
     }
 }
@@ -2380,6 +2403,7 @@ mod tests {
             .await
             .expect("the queue did not settle")
             .unwrap()
+            .remaining
     }
 
     #[tokio::test]
@@ -2478,9 +2502,9 @@ mod tests {
         let handle = queue.handle();
         h.queue(NetworkAction::MarkRead, &["t1", "t2", "t3"]);
 
-        let remaining = handle.send_all(Duration::from_secs(5)).await.unwrap();
+        let result = handle.send_all(Duration::from_secs(5)).await.unwrap();
 
-        assert_eq!(remaining, 0);
+        assert_eq!((result.remaining, result.cause), (0, None));
         assert_eq!(h.request_count().await, 3);
         assert!(h.queued().is_empty());
         queue.stop();
@@ -2495,9 +2519,12 @@ mod tests {
         h.queue(NetworkAction::MarkRead, &["t1", "t2"]);
 
         let started = std::time::Instant::now();
-        let remaining = handle.send_all(Duration::from_secs(30)).await.unwrap();
+        let result = handle.send_all(Duration::from_secs(30)).await.unwrap();
 
-        assert_eq!(remaining, 2);
+        assert_eq!(
+            (result.remaining, result.cause),
+            (2, Some(UnsentCause::Offline))
+        );
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(h.request_count().await, 0);
         queue.stop();
@@ -2517,11 +2544,65 @@ mod tests {
         h.queue(NetworkAction::MarkRead, &["t1", "t2"]);
 
         let started = std::time::Instant::now();
-        let remaining = handle.send_all(Duration::from_secs(30)).await.unwrap();
+        let result = handle.send_all(Duration::from_secs(30)).await.unwrap();
 
-        assert_eq!(remaining, 1);
+        assert_eq!(
+            (result.remaining, result.cause),
+            (1, Some(UnsentCause::GithubTrouble))
+        );
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(h.request_count().await, 2);
+        queue.stop();
+    }
+
+    struct NeverWakes;
+
+    impl Sleeper for NeverWakes {
+        fn sleep(&self, _duration: Duration) -> SleepFuture {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[tokio::test]
+    async fn should_return_the_rate_limit_as_the_cause_on_send_all() {
+        let h = Harness::new(&["t1", "t2"]).await;
+        h.respond(
+            "PATCH",
+            ResponseTemplate::new(429).insert_header("retry-after", "600"),
+        )
+        .await;
+        let mut shared = h.shared.clone();
+        shared.sleeper = Arc::new(NeverWakes);
+        let queue = ActionQueue::spawn_with(shared, |worker| {
+            JoinHandle::Tokio(tokio::spawn(worker.run()))
+        });
+        let handle = queue.handle();
+        h.queue(NetworkAction::MarkRead, &["t1", "t2"]);
+
+        let result = handle.send_all(Duration::from_secs(30)).await.unwrap();
+
+        assert_eq!(
+            (result.remaining, result.cause),
+            (2, Some(UnsentCause::RateLimited))
+        );
+        queue.stop();
+    }
+
+    #[tokio::test]
+    async fn should_return_the_unreadable_sign_in_as_the_cause_on_send_all() {
+        let h = Harness::new(&["t1"]).await;
+        h.shared.status.lock().unwrap().state = SyncState::SignInUnreadable;
+        let queue = spawn_queue(&h);
+        let handle = queue.handle();
+        h.queue(NetworkAction::MarkRead, &["t1"]);
+
+        let result = handle.send_all(Duration::from_secs(30)).await.unwrap();
+
+        assert_eq!(
+            (result.remaining, result.cause),
+            (1, Some(UnsentCause::SignIn))
+        );
+        assert_eq!(h.request_count().await, 0);
         queue.stop();
     }
 
@@ -2538,9 +2619,12 @@ mod tests {
         h.queue(NetworkAction::MarkRead, &["t1", "t2"]);
 
         let started = std::time::Instant::now();
-        let remaining = handle.send_all(Duration::from_millis(300)).await.unwrap();
+        let result = handle.send_all(Duration::from_millis(300)).await.unwrap();
 
-        assert_eq!(remaining, 2);
+        assert_eq!(
+            (result.remaining, result.cause),
+            (2, Some(UnsentCause::GithubTrouble))
+        );
         assert!(started.elapsed() < Duration::from_secs(5));
         queue.stop();
     }

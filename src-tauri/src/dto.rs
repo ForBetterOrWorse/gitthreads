@@ -634,12 +634,28 @@ pub struct QueueFailing {
     pub retry_at: Option<String>,
 }
 
-/// The result of `send_queued_actions`: the entries still queued.
+/// Why queued changes were not sent when `send_queued_actions` returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum UnsentCause {
+    Offline,
+    RateLimited,
+    /// The saved sign-in could not be read. A rejected token ends the session instead.
+    SignIn,
+    /// GitHub refused the changes or did not answer in time, the worker stopped, or a local write
+    /// failed.
+    GithubTrouble,
+}
+
+/// The result of `send_queued_actions`: the entries still queued, and why they were not sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct SendQueuedResult {
     pub remaining: u32,
+    /// `None` when nothing is left.
+    pub cause: Option<UnsentCause>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

@@ -8,6 +8,7 @@ import type { QueueFailing } from '../../ipc/bindings/QueueFailing';
 import type { SignInError } from '../../ipc/bindings/SignInError';
 import type { SubjectType } from '../../ipc/bindings/SubjectType';
 import type { TriageKind } from '../../ipc/bindings/TriageKind';
+import type { UnsentCause } from '../../ipc/bindings/UnsentCause';
 import { formatTime } from '../app-shell/format-time';
 import type { Message } from './message';
 
@@ -302,6 +303,21 @@ export function describeDeleteMergedBranches(situation: DeleteMergedBranchesSitu
       return line('Stopped', "Couldn't finish deleting merged branches. GitHub is having trouble.");
     case 'signInUnreadable':
       return line('Sign-in unreadable', "Couldn't read your GitHub sign-in. To try again, press Delete merged branches and choose Always Allow when macOS asks.");
+  }
+}
+
+/** What the Sign out dialog says at its top when the queued changes could not be sent: the cause line, then what signing out now costs. A rate limit's time is the one the app banner shows, so the caller passes it from the shared selector. */
+export function describeUnsentChanges(cause: UnsentCause, rateLimitResumeAt: string | null): { title: string; lines: [string, string] } {
+  const consequence = 'If you sign out now, your unsent changes will be lost.';
+  switch (cause) {
+    case 'offline':
+      return { title: 'Offline', lines: ["Can't send your recent changes while you're offline.", consequence] };
+    case 'rateLimited':
+      return { title: 'Rate limited', lines: [`Can't send your recent changes while GitHub's rate limit is reached.${rateLimitResumeAt === null ? '' : ` You can send them after ${formatTime(rateLimitResumeAt)}.`}`, consequence] };
+    case 'signIn':
+      return { title: 'Sign-in unreadable', lines: ["Couldn't read your GitHub sign-in. Press Try again, then choose Always Allow when macOS asks.", consequence] };
+    case 'githubTrouble':
+      return { title: 'Changes not sent', lines: ["Couldn't send some changes to GitHub.", consequence] };
   }
 }
 

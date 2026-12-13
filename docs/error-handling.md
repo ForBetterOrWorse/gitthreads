@@ -63,6 +63,16 @@ On the sign-in screen, a failure about GitHub or the connection shows as a banne
 
 Settings › Replace token sits under the app's own banners, so it is unavailable offline and during a rate limit before any press, like the other buttons that need GitHub. A server error shows between the field and the button.
 
+## Sign-out
+
+Signing out deletes the changes still queued, so the Sign out dialog first sends them. When some can't be sent, a warning banner at the top of the dialog states why, then says that signing out now loses them. The dialog stays open: Sign out anyway goes ahead, and Try again sends again. Try again is never the green action, because a way out of an error isn't what the dialog exists for.
+
+- **Offline or a rate limit:** Try again is unavailable until the app is back online or the reset time the app banner shows passes. The dialog doesn't resend on its own; Try again becomes usable.
+- **A sign-in the app can't read:** the macOS Keychain copy, with Try again working at once.
+- **Anything else** (a server error, a refusal the queue keeps retrying, a full disk, or the 10-second wait running out): "Couldn't send some changes to GitHub.", with Try again working at once.
+
+The queue reports why it stopped, and the dialog takes the cause from it, so the banner always matches what held the changes back.
+
 ## Settings switches
 
 The Auto-done and Desktop alerts switches save to the local database when pressed. A switch moves only after its save works. When a save fails, the switch stays as it was and an error message under that switch says to free up disk space, since a full disk is the realistic cause. Pressing the switch again is the retry, so the message has no button, and it goes when a later save of that switch works. When loading these settings fails, the page stays blank: only a damaged database causes it, and that breaks the whole app, so a message here would not help.
@@ -84,22 +94,16 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 
 ## Where failures show
 
-| Work                                       | Started by | Retry                                                                                                   | What the user sees                                                                 |
-| ------------------------------------------ | ---------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Inbox sync                                 | App        | Offline: 30 s and on reconnect. Rate limit: at reset. Other: up to 5 min. Unreadable sign-in: Try again | App banner for offline, a rate limit, a failing sync, or an unreadable sign-in     |
-| Activity, state, and branch checks         | App        | Next tick, or 15 min for the branch check                                                               | Nothing. A thread that keeps failing is marked checked with no items               |
-| CI links, team fetch, update check, alerts | App        | Next tick or check                                                                                      | Nothing                                                                            |
-| Auto-done Done, read on open               | App        | After each good sync, with no limit                                                                     | App banner after three failed sends. Auto-done's thread lists again                |
-| Conversation and PR checks                 | Open       | Six automatic, or Try again three times                                                                 | Error in place of the content, or a warning above it                               |
-| Triage actions                             | User       | After each good sync, with no limit                                                                     | App banner after three failed sends. A local save failure shows in the list        |
-| Delete branch                              | User       | Button, at most three presses                                                                           | Box in place of the prompt                                                         |
-| Delete merged branches                     | User       | Button, after a wait for a server error                                                                 | Progress on the button, results in the dialog, an app banner when it ends closed   |
-| Replace token, backup, erase data          | User       | Button                                                                                                  | Beside the control                                                                 |
-| Sign-in screen                             | User       | Button                                                                                                  | Banner at the top of the screen, or beside the field for a token problem           |
-| Sign-out                                   | User       | Try again                                                                                               | App banner, because the account menu has closed and leaves no control to anchor to |
-
-## Known gaps
-
-Places where the app departs from the rules above, or where no rule decides yet:
-
-- The sign-out dialog's Try again is green.
+| Work                                       | Started by | Retry                                                                                                   | What the user sees                                                               |
+| ------------------------------------------ | ---------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Inbox sync                                 | App        | Offline: 30 s and on reconnect. Rate limit: at reset. Other: up to 5 min. Unreadable sign-in: Try again | App banner for offline, a rate limit, a failing sync, or an unreadable sign-in   |
+| Activity, state, and branch checks         | App        | Next tick, or 15 min for the branch check                                                               | Nothing. A thread that keeps failing is marked checked with no items             |
+| CI links, team fetch, update check, alerts | App        | Next tick or check                                                                                      | Nothing                                                                          |
+| Auto-done Done, read on open               | App        | After each good sync, with no limit                                                                     | App banner after three failed sends. Auto-done's thread lists again              |
+| Conversation and PR checks                 | Open       | Six automatic, or Try again three times                                                                 | Error in place of the content, or a warning above it                             |
+| Triage actions                             | User       | After each good sync, with no limit                                                                     | App banner after three failed sends. A local save failure shows in the list      |
+| Delete branch                              | User       | Button, at most three presses                                                                           | Box in place of the prompt                                                       |
+| Delete merged branches                     | User       | Button, after a wait for a server error                                                                 | Progress on the button, results in the dialog, an app banner when it ends closed |
+| Replace token, backup, erase data          | User       | Button                                                                                                  | Beside the control                                                               |
+| Sign-in screen                             | User       | Button                                                                                                  | Banner at the top of the screen, or beside the field for a token problem         |
+| Sign-out                                   | User       | Try again                                                                                               | Banner at the top of the Sign out dialog                                         |
