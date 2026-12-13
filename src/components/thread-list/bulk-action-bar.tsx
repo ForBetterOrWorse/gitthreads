@@ -1,9 +1,9 @@
-import { BellIcon, BellSlashIcon, BookmarkIcon, CheckIcon, DotFillIcon, KebabHorizontalIcon, LinkExternalIcon, ReadIcon, type Icon } from '@primer/octicons-react';
+import { BellIcon, BellSlashIcon, BookmarkIcon, CheckIcon, DotFillIcon, KebabHorizontalIcon, ReadIcon, type Icon } from '@primer/octicons-react';
 import { ActionBar, ActionList, ActionMenu, IconButton, Stack } from '@primer/react';
-import { KeybindingHint } from '@primer/react/experimental';
 import { reasonFor } from '../../inbox/github-availability';
 import type { TriageKind } from '../../store/inbox-store';
 import { usePreferencesStore } from '../../store/preferences-store';
+import { ActionMenuItem, OpenOnGithubMenuItem } from './action-menu-items';
 import { SHORTCUT_KEYS } from './row-actions';
 import styles from './bulk-action-bar.module.css';
 
@@ -63,30 +63,10 @@ export function BulkActionBar({ onAction, onOpen, unavailableReason = null }: Bu
         </ActionMenu.Anchor>
         <ActionMenu.Overlay align="end" width="small">
           <ActionList>
-            {MENU_ACTIONS.map(({ kind, label, icon: Icon }) => (
-              <ActionList.Item key={kind} className={styles.menuItem} inactiveText={reasonFor(kind, unavailableReason) ?? undefined} onSelect={() => onAction(kind)}>
-                <ActionList.LeadingVisual>
-                  <Icon />
-                </ActionList.LeadingVisual>
-                {label}
-                {singleKeyShortcuts ? (
-                  <ActionList.TrailingVisual>
-                    <KeybindingHint keys={SHORTCUT_KEYS[kind]} />
-                  </ActionList.TrailingVisual>
-                ) : null}
-              </ActionList.Item>
+            {MENU_ACTIONS.map(({ kind, label, icon }) => (
+              <ActionMenuItem key={kind} label={label} icon={icon} shortcut={SHORTCUT_KEYS[kind]} reason={reasonFor(kind, unavailableReason)} onSelect={() => onAction(kind)} />
             ))}
-            <ActionList.Item onSelect={onOpen}>
-              <ActionList.LeadingVisual>
-                <LinkExternalIcon />
-              </ActionList.LeadingVisual>
-              Open on GitHub
-              {singleKeyShortcuts ? (
-                <ActionList.TrailingVisual>
-                  <KeybindingHint keys="o" />
-                </ActionList.TrailingVisual>
-              ) : null}
-            </ActionList.Item>
+            <OpenOnGithubMenuItem onSelect={onOpen} />
           </ActionList>
         </ActionMenu.Overlay>
       </ActionMenu>

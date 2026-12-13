@@ -128,7 +128,7 @@ When the checks can't load, the cause decides what shows (the general rules are 
 
 - A server error shows a message in the section's place. The app fetches again on its own on the schedule below.
 - A rate limit shows in the app banner, and the section shows only that its checks couldn't load. The app fetches again on its own when the limit allows, and the banner stays until that retry is answered.
-- When the pane banner above already gives the section's reason, the section shows only that its checks couldn't load, in a muted box. Under a banner with another reason, it is a warning, not red.
+- When the error box above already gives the section's reason, the section shows only that its checks couldn't load, in a muted box. Under a banner with another reason, it is a warning, not red.
 - Offline, the section waits and fetches again when the app reconnects.
 - Lost access to the repository, an organization that hasn't approved the app, or a deleted pull request describes the whole pull request, not its checks. The section disappears, and the conversation pane shows the error above the saved conversation. The checks request is the first to learn this, because a current saved copy sends no request on open.
 
@@ -146,7 +146,7 @@ Known gaps:
 
 - CI notifications reach the app only when the user has "On GitHub" turned on for Actions in GitHub's notification settings.
 - A CI title in any other form shows the generic "not available" pane.
-- Open on GitHub for a CI notification (the header icon, the list row action, and the keyboard shortcut) opens the repository's Actions page, not the matched workflow run, because the link is built from the notification, which names no run. The button in the pane opens the run.
+- Open on GitHub for a CI notification (the header icon, the row's More actions menu, and the keyboard shortcut) opens the repository's Actions page, not the matched workflow run, because the link is built from the notification, which names no run. The button in the pane opens the run.
 - A re-run after the notification, a notification delivered late, a renamed workflow, or a scheduled run triggered by someone else shows the fallback.
 
 ## When GitHub can't be reached

@@ -1,6 +1,7 @@
 import { Banner } from '@primer/react';
 import { focusPane } from '../../hooks/focus-pane';
 import { useInboxStore } from '../../store/inbox-store';
+import { useViewStore } from '../../store/view-store';
 import { BannerSlot } from '../app-shell/banner-slot';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 
@@ -13,9 +14,17 @@ type NewUpdatesBannerProps = {
   shown: boolean;
 };
 
-/** Offers to load the open thread's new updates. Loading keeps the thread open. */
+/**
+ * Offers to load the open thread's new updates. Loading keeps the thread open. When the user's Done or Read on this thread was refused
+ * because of these updates, the banner turns into that warning, so the pane still shows one message about them.
+ */
 export function NewUpdatesBanner({ threadId, shown }: NewUpdatesBannerProps) {
+  const holdId = useInboxStore((state) => state.holdId);
+  const refusal = useViewStore((state) => state.newUpdatesRefusal);
+  const refused = shown && refusal !== null && refusal.threadId === threadId && refusal.holdId === holdId ? refusal : null;
   useAnnounceOnShow(shown ? TITLE : null, { key: threadId });
+  // Each refusal is a new object, so pressing Done again announces again.
+  useAnnounceOnShow(refused?.message ?? null, { key: refused });
 
   function handleLoad() {
     useInboxStore.getState().showHeld();
@@ -23,5 +32,16 @@ export function NewUpdatesBanner({ threadId, shown }: NewUpdatesBannerProps) {
     focusPane('conversation');
   }
 
-  return <BannerSlot>{shown ? <Banner title={TITLE} variant="info" flush primaryAction={<Banner.PrimaryAction onClick={handleLoad}>Load</Banner.PrimaryAction>} /> : null}</BannerSlot>;
+  const load = <Banner.PrimaryAction onClick={handleLoad}>Load</Banner.PrimaryAction>;
+  let banner = null;
+  if (refused !== null) {
+    banner = (
+      <Banner title="Action not available" hideTitle variant="warning" flush primaryAction={load}>
+        <Banner.Description>{refused.message}</Banner.Description>
+      </Banner>
+    );
+  } else if (shown) {
+    banner = <Banner title={TITLE} variant="info" flush primaryAction={load} />;
+  }
+  return <BannerSlot>{banner}</BannerSlot>;
 }

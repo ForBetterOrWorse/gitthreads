@@ -838,13 +838,11 @@ describe('ThreadList', () => {
       await settled();
     });
 
-    it('should restore the row, show the failure banner, and announce it when the command fails', async () => {
+    it('should restore the row and report the failure when the command fails', async () => {
       const user = userEvent.setup();
-      const messages: string[] = [];
-      setAnnouncer((message) => messages.push(message));
       installTauriMocks({
         mark_done: () => {
-          throw new Error('GitHub said no');
+          throw new Error('disk full');
         },
       });
       useInboxStore.setState({ threads: plain(2) });
@@ -852,68 +850,8 @@ describe('ThreadList', () => {
 
       await user.click(rowButton('Thread 0', 'Mark as done'));
 
-      expect(await screen.findByText("Couldn't mark threads as done. Try again later.")).toBeInTheDocument();
+      await vi.waitFor(() => expect(useViewStore.getState().failure).toEqual({ message: "Couldn't mark threads as done. Free up disk space on your computer, then try again." }));
       expect(row('Thread 0')).toBeInTheDocument();
-      expect(messages).toContain("Couldn't mark threads as done. Try again later.");
-      setAnnouncer(null);
-    });
-
-    it('should announce a second failure with the same text again', async () => {
-      const user = userEvent.setup();
-      const messages: string[] = [];
-      setAnnouncer((message) => messages.push(message));
-      installTauriMocks({
-        mark_done: () => {
-          throw new Error('GitHub said no');
-        },
-      });
-      useInboxStore.setState({ threads: plain(2) });
-      render(<ThreadList />);
-
-      await user.click(rowButton('Thread 0', 'Mark as done'));
-      await screen.findByText("Couldn't mark threads as done. Try again later.");
-      await user.click(rowButton('Thread 1', 'Mark as done'));
-
-      await vi.waitFor(() => expect(messages.filter((message) => message === "Couldn't mark threads as done. Try again later.")).toHaveLength(2));
-      setAnnouncer(null);
-    });
-
-    it('should replace the failure banner text with the newest failure', async () => {
-      const user = userEvent.setup();
-      installTauriMocks({
-        mark_done: () => {
-          throw new Error('GitHub said no');
-        },
-        mark_read: () => {
-          throw new Error('GitHub said no');
-        },
-      });
-      useInboxStore.setState({ threads: plain(2) });
-      render(<ThreadList />);
-
-      await user.click(rowButton('Thread 0', 'Mark as done'));
-      await screen.findByText("Couldn't mark threads as done. Try again later.");
-      await user.click(rowButton('Thread 1', 'Mark as read'));
-
-      expect(await screen.findByText("Couldn't mark threads as read. Try again later.")).toBeInTheDocument();
-      expect(screen.queryByText("Couldn't mark threads as done. Try again later.")).not.toBeInTheDocument();
-    });
-
-    it('should clear the failure and return focus to the list when the banner is dismissed', async () => {
-      const user = userEvent.setup();
-      installTauriMocks({
-        mark_done: () => {
-          throw new Error('GitHub said no');
-        },
-      });
-      useInboxStore.setState({ threads: plain(2) });
-      render(<ThreadList />);
-      await user.click(rowButton('Thread 0', 'Mark as done'));
-
-      await user.click(await screen.findByRole('button', { name: 'Dismiss banner' }));
-
-      expect(useViewStore.getState().failure).toBeNull();
-      expect(activeRow()).toBeInTheDocument();
     });
 
     it('should act in bulk only on selected threads that the current filter shows', async () => {

@@ -58,7 +58,6 @@ export type CommandTable = {
   delete_merged_branches: { args: { threadIds: string[] }; result: DeleteBranchesSummary };
   open_link: { args: { url: string }; result: void };
   open_on_github: { args: { threadId: string; target: LinkTarget }; result: void };
-  thread_link: { args: { threadId: string; target: LinkTarget }; result: string };
   get_alert_rules: { args: undefined; result: AlertRule[] };
   set_alert_rule: { args: { scope: AlertScope; key: string; enabled: boolean }; result: void };
   get_auto_done_rules: { args: undefined; result: AutoDoneSetting[] };
@@ -86,7 +85,9 @@ const SIGN_IN_ERROR_KIND_RECORD: Record<SignInError['kind'], true> = {
   sameToken: true,
   missingScopes: true,
   extraScopes: true,
-  network: true,
+  offline: true,
+  rateLimited: true,
+  serverError: true,
   storage: true,
   otherAccount: true,
 };
@@ -109,7 +110,9 @@ const DEVICE_SIGN_IN_FAILURE_KIND_RECORD: Record<DeviceSignInFailure['kind'], tr
   denied: true,
   expired: true,
   disabled: true,
-  network: true,
+  offline: true,
+  rateLimited: true,
+  serverError: true,
   storage: true,
   otherAccount: true,
   scopeMismatch: true,
@@ -153,9 +156,7 @@ function isDeleteBranchFailure(value: unknown): value is DeleteBranchFailure {
   }
   switch (value.kind) {
     case 'refused':
-      return 'reason' in value && typeof value.reason === 'string';
-    case 'githubDenied':
-      return 'message' in value && typeof value.message === 'string';
+      return 'reason' in value && typeof value.reason === 'object' && value.reason !== null && 'kind' in value.reason && typeof value.reason.kind === 'string';
     case 'request':
       return 'error' in value && isConversationError(value.error);
     default:
@@ -291,11 +292,6 @@ export function setBookmarked(ids: string[], bookmarked: boolean): Promise<Actio
 /** Rejects with the error message string. */
 export function openOnGithub(threadId: string, target: LinkTarget): Promise<void> {
   return call('open_on_github', { threadId, target });
-}
-
-/** The github.com address `openOnGithub` opens, for copying when the browser will not open. Rejects with the error message string. */
-export function getThreadLink(threadId: string, target: LinkTarget): Promise<string> {
-  return call('thread_link', { threadId, target });
 }
 
 /** Reads SQLite only. Resolves `null` when nothing is stored. Rejects with the error message string. */

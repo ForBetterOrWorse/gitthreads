@@ -11,6 +11,7 @@ import { useSessionStore } from '../../store/session-store';
 import type { AlertPage } from '../../store/view-store';
 import { ATTENTION_ICONS, OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
 import styles from './rule-settings.module.css';
+import { SettingSaveError } from './setting-save-error';
 
 export type RuleNode = {
   scope: AlertScope;
@@ -34,6 +35,7 @@ export type RuleWording = {
 };
 
 type IsOn = (scope: AlertScope, key: string) => boolean;
+type HasFailed = (scope: AlertScope, key: string) => boolean;
 
 function ownerNode(owner: OwnerNode, square: boolean): RuleNode {
   return {
@@ -103,14 +105,17 @@ type RuleRowProps = {
   /** Label ids of the rows above, so a repo switch reads as "acme frontend". */
   parentLabelIds: string[];
   isOn: IsOn;
+  hasFailed?: HasFailed;
   onChange: (ancestors: RuleNode[], node: RuleNode, enabled: boolean) => void;
 };
 
-function RuleRow({ node, ancestors, parentLabelIds, isOn, onChange }: RuleRowProps) {
+function RuleRow({ node, ancestors, parentLabelIds, isOn, hasFailed, onChange }: RuleRowProps) {
   const labelId = useId();
   const captionId = useId();
+  const errorId = useId();
   const isBlock = node.scope === 'group' || node.scope === 'owner';
   const checked = isOn(node.scope, node.key);
+  const failed = hasFailed?.(node.scope, node.key) ?? false;
   const labelIds = node.scope === 'repo' ? [...parentLabelIds, labelId] : [labelId];
   // Owners sit level with their group switch, each as its own block, as groups do in the inbox sidebar.
   const childrenAreBlocks = node.children.some((child) => child.scope === 'owner');
@@ -125,19 +130,26 @@ function RuleRow({ node, ancestors, parentLabelIds, isOn, onChange }: RuleRowPro
               {node.name}
             </Text>
           </Stack>
-          <ToggleSwitch aria-labelledby={labelIds.join(' ')} aria-describedby={node.caption ? captionId : undefined} size="small" checked={checked} onChange={(next) => onChange(ancestors, node, next)} />
+          <ToggleSwitch
+            aria-labelledby={labelIds.join(' ')}
+            aria-describedby={failed ? (node.caption ? `${captionId} ${errorId}` : errorId) : node.caption ? captionId : undefined}
+            size="small"
+            checked={checked}
+            onChange={(next) => onChange(ancestors, node, next)}
+          />
         </Stack>
         {node.caption ? (
           <Text id={captionId} size="small" className={styles.caption}>
             {node.caption}
           </Text>
         ) : null}
+        {hasFailed ? <SettingSaveError id={errorId} failed={failed} /> : null}
       </Stack>
       {node.children.length > 0 ? (
         <div className={styles.reveal} data-open={checked} inert={!checked} aria-hidden={!checked}>
           <ul className={childrenAreBlocks ? styles.blocks : styles.children}>
             {node.children.map((child) => (
-              <RuleRow key={ruleId(child.scope, child.key)} node={child} ancestors={[...ancestors, node]} parentLabelIds={[labelId]} isOn={isOn} onChange={onChange} />
+              <RuleRow key={ruleId(child.scope, child.key)} node={child} ancestors={[...ancestors, node]} parentLabelIds={[labelId]} isOn={isOn} hasFailed={hasFailed} onChange={onChange} />
             ))}
           </ul>
         </div>
@@ -165,11 +177,12 @@ function EmptyGroup({ page }: { page: keyof typeof EMPTY_GROUPS }) {
 type RuleSettingsProps = {
   page: AlertPage;
   isOn: IsOn;
+  hasFailed?: HasFailed;
   onChange: (writes: RuleWrite[]) => void | Promise<void>;
   wording: RuleWording;
 };
 
-export function RuleSettings({ page, isOn, onChange, wording }: RuleSettingsProps) {
+export function RuleSettings({ page, isOn, hasFailed, onChange, wording }: RuleSettingsProps) {
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
   const accountLogin = useSessionStore((state) => state.session?.account?.login);
@@ -179,7 +192,7 @@ export function RuleSettings({ page, isOn, onChange, wording }: RuleSettingsProp
     <div>
       <ul className={styles.list}>
         {tree.map((node) => (
-          <RuleRow key={ruleId(node.scope, node.key)} node={node} ancestors={[]} parentLabelIds={[]} isOn={isOn} onChange={(ancestors, changed, next) => void onChange(writesFor(isOn, ancestors, changed, next))} />
+          <RuleRow key={ruleId(node.scope, node.key)} node={node} ancestors={[]} parentLabelIds={[]} isOn={isOn} hasFailed={hasFailed} onChange={(ancestors, changed, next) => void onChange(writesFor(isOn, ancestors, changed, next))} />
         ))}
       </ul>
       {page !== 'priority' && tree[0].children.length === 0 ? <EmptyGroup page={page} /> : null}

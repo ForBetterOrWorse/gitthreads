@@ -1,6 +1,7 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { AlertClicked } from './bindings/AlertClicked';
 import type { AppUpdate } from './bindings/AppUpdate';
+import type { DeleteBranchProgress } from './bindings/DeleteBranchProgress';
 import type { DeviceSignInFailed } from './bindings/DeviceSignInFailed';
 import type { InboxChanged } from './bindings/InboxChanged';
 import type { QueueFailing } from './bindings/QueueFailing';
@@ -12,6 +13,7 @@ import type { WindowVisibility } from './bindings/WindowVisibility';
 export type EventTable = {
   'inbox-changed': InboxChanged;
   'queue-failing': QueueFailing;
+  'delete-branches-progress': DeleteBranchProgress;
   'alert-clicked': AlertClicked;
   'sync-status': SyncStatus;
   'rate-limit-hold': RateLimitHold;
@@ -33,6 +35,10 @@ export function onInboxChanged(callback: (payload: InboxChanged) => void): Promi
 
 export function onQueueFailing(callback: (payload: QueueFailing) => void): Promise<UnlistenFn> {
   return subscribe('queue-failing', callback);
+}
+
+export function onDeleteBranchesProgress(callback: (payload: DeleteBranchProgress) => void): Promise<UnlistenFn> {
+  return subscribe('delete-branches-progress', callback);
 }
 
 export function onAlertClicked(callback: (payload: AlertClicked) => void): Promise<UnlistenFn> {

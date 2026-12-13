@@ -16,7 +16,9 @@ pub const DEVICE_SIGN_IN_FAILED_EVENT: &str = "device-sign-in-failed";
 
 fn failure_for(error: SignInError) -> DeviceSignInFailure {
     match error {
-        SignInError::Network { .. } => DeviceSignInFailure::Network,
+        SignInError::Offline => DeviceSignInFailure::Offline,
+        SignInError::RateLimited { resume_at } => DeviceSignInFailure::RateLimited { resume_at },
+        SignInError::ServerError => DeviceSignInFailure::ServerError,
         SignInError::Storage { cause } => DeviceSignInFailure::Storage { cause },
         SignInError::OtherAccount {
             signed_in,
@@ -146,5 +148,25 @@ mod tests {
         ] {
             assert_eq!(failure_for(error), DeviceSignInFailure::ScopeMismatch);
         }
+    }
+
+    #[test]
+    fn should_tell_offline_a_rate_limit_and_a_server_error_apart() {
+        assert_eq!(
+            failure_for(SignInError::Offline),
+            DeviceSignInFailure::Offline
+        );
+        assert_eq!(
+            failure_for(SignInError::RateLimited {
+                resume_at: "2026-12-13T15:42:00Z".to_owned()
+            }),
+            DeviceSignInFailure::RateLimited {
+                resume_at: "2026-12-13T15:42:00Z".to_owned()
+            }
+        );
+        assert_eq!(
+            failure_for(SignInError::ServerError),
+            DeviceSignInFailure::ServerError
+        );
     }
 }

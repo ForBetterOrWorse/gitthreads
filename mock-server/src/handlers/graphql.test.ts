@@ -1057,7 +1057,7 @@ describe('auth and scenarios', () => {
 });
 
 describe('error-case threads', () => {
-  type Kind = 'serverError' | 'rateLimited' | 'forbidden' | 'notFound' | 'restricted' | 'branchProtected';
+  type Kind = 'serverError' | 'rateLimited' | 'forbidden' | 'notFound' | 'restricted' | 'branchProtected' | 'httpError';
   type FailingOperation = 'IssueConversation' | 'PullRequestConversation' | 'DiscussionConversation' | 'CommitConversation' | 'PullRequestChecks' | 'DeleteRef';
 
   const cases: [title: string, operation: FailingOperation, kind: Kind][] = [
@@ -1079,6 +1079,8 @@ describe('error-case threads', () => {
     ['Delete branch: branch protection', 'DeleteRef', 'branchProtected'],
     ['Delete branch: access denied', 'DeleteRef', 'forbidden'],
     ['Delete branch: branch already deleted', 'DeleteRef', 'notFound'],
+    ["Delete branch: org hasn't approved", 'DeleteRef', 'restricted'],
+    ['Delete branch: other HTTP error', 'DeleteRef', 'httpError'],
   ];
 
   const paths: Record<FailingOperation, string[]> = {
@@ -1126,6 +1128,8 @@ describe('error-case threads', () => {
         return failed({ type: 'NOT_FOUND', message: expect.any(String) });
       case 'restricted':
         return failed({ type: 'FORBIDDEN', message: expect.stringContaining('the `mock-org` organization has enabled OAuth App access restrictions') });
+      case 'httpError':
+        return { status: 422, body: { message: 'Validation Failed' } };
       case 'branchProtected':
         return failed({ message: 'Cannot delete this branch: it is protected by a branch protection rule.' });
     }
@@ -1204,6 +1208,17 @@ describe('error-case threads', () => {
     expect(retry.body.errors?.[0].message).toBe('Cannot delete this branch: it is protected by a branch protection rule.');
     expect(conversation.kind === 'pullRequest' && conversation.headRef?.id).toBe(refId);
     expect(state.accounts.mainuser.version).toBe(version);
+  });
+
+  it('should delete the branch of a deletable case, so a bulk run can work through them', async () => {
+    const state = createState();
+    const { conversation } = errorCase(state, 'Delete branch: merged pull request 1');
+    const refId = conversation.kind === 'pullRequest' ? conversation.headRef?.id : null;
+
+    const { body } = await run(state, 'DeleteRef', { refId });
+
+    expect(body.errors).toBeUndefined();
+    expect(conversation.kind === 'pullRequest' && conversation.headRef).toBeNull();
   });
 
   describe('refresh cases', () => {

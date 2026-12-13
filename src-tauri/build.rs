@@ -27,7 +27,6 @@ const APP_COMMANDS: &[&str] = &[
     "delete_merged_branches",
     "open_link",
     "open_on_github",
-    "thread_link",
     "get_alert_rules",
     "set_alert_rule",
     "get_auto_done_rules",

@@ -174,7 +174,7 @@ Commands are wrapped in `src/ipc/commands.ts`, where `CommandTable` maps each co
 | Inbox and sync      | `get_inbox`, `refresh_inbox`, `check_now`                                                                                                         |
 | Triage              | `mark_read`, `mark_unread`, `mark_done`, `unsubscribe`, `subscribe`, `set_bookmarked`, `set_attention_read`, `clear_attention`                    |
 | Action queue        | `queued_action_count`, `send_queued_actions`                                                                                                      |
-| Links               | `open_link`, `open_on_github`, `thread_link`                                                                                                      |
+| Links               | `open_link`, `open_on_github`                                                                                                                     |
 | Conversations       | `get_cached_conversation`, `fetch_conversation`, `fetch_pr_checks`, `delete_branch`, `delete_merged_branches`                                     |
 | Settings and backup | `get_alert_rules`, `set_alert_rule`, `get_auto_done_rules`, `set_auto_done_rule`, `export_data`, `import_data`                                    |
 | Window              | `first_screen_rendered`, `quit_app`                                                                                                               |
@@ -285,7 +285,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
 
 ## Links (`links.rs`, `commands/links.rs`)
 
-`links::thread_html_url` builds a thread's GitHub page from stored fields. `open_on_github` and `thread_link` add a URL fragment: the first new event's for a thread opened from its divider (only when it was computed for the current anchor), or the item's earliest event for an attention item (`docs/adr/2026-11-26-open-at-event-anchors.md`). `links::event_fragment` accepts only GitHub's known comment and review fragment shapes. A URL must have host `github.com`, otherwise `AppError::ForeignLink`.
+`links::thread_html_url` builds a thread's GitHub page from stored fields. `open_on_github` adds a URL fragment: the first new event's for a thread opened from its divider (only when it was computed for the current anchor), or the item's earliest event for an attention item (`docs/adr/2026-11-26-open-at-event-anchors.md`). `links::event_fragment` accepts only GitHub's known comment and review fragment shapes. A URL must have host `github.com`, otherwise `AppError::ForeignLink`.
 
 ## Conversations (`conversation/`)
 
@@ -393,7 +393,7 @@ The sidebar is built on Primer's `TreeView` (`docs/adr/2026-11-28-sidebar-tree-n
 
 ### Keyboard and focus
 
-`src/hooks/use-keyboard-shortcuts.ts` installs two `document` listeners. The capture-phase one owns the pane keys (Cmd or Ctrl with `1` to `3`, which also work from the search field) and the single keys that work from anywhere (`/`, Shift+S, `?`), because Primer's `TreeView` type-ahead stops every printable key on a focused tree item. While the Filter menu is open, `FilterMenu` handles its number keys in the capture phase, because Primer's menu type-ahead stops every letter and digit. The bubble-phase one owns `Escape` and the letter keys, and skips default-prevented events, so tree type-ahead keeps working. Single-key shortcuts are off by default. Focus the app moves goes through `focusWithRing` (`src/hooks/focus-pane.ts`), because WebKit draws no focus ring for script focus after a mouse click (`docs/platform-notes.md`, "Keyboard").
+`src/hooks/use-keyboard-shortcuts.ts` installs two `document` listeners. The capture-phase one owns the pane keys (Cmd or Ctrl with `1` to `3`, which also work from the search field) and the single keys that work from anywhere (`/`, Shift+S, `?`), because Primer's `TreeView` type-ahead stops every printable key on a focused tree item. While the Filter menu is open, `FilterMenu` handles its number keys in the capture phase, because Primer's menu type-ahead stops every letter and digit. The bubble-phase one owns `Escape` and the letter keys, and skips default-prevented events, so tree type-ahead keeps working. The letter keys act on the selection, else the highlighted row, else the open thread. While focus is in the conversation pane, they act on the open thread only, so a key does what the pane header's button with that key hint does. Single-key shortcuts are off by default. Focus the app moves goes through `focusWithRing` (`src/hooks/focus-pane.ts`), because WebKit draws no focus ring for script focus after a mouse click (`docs/platform-notes.md`, "Keyboard").
 
 ### Screen reader announcements
 

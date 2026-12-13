@@ -68,14 +68,12 @@ describe('AboutSettings', () => {
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
 
-  it('should show a link to copy when the bug report page does not open', async () => {
+  it('should open the bug report page in the browser', async () => {
     const user = userEvent.setup();
-    vi.mocked(openLink).mockRejectedValue('no browser');
     render(<AboutSettings />);
 
     await user.click(screen.getByRole('button', { name: 'Report a bug' }));
 
     expect(openLink).toHaveBeenCalledWith(NEW_ISSUE_URL);
-    expect(await screen.findByTestId('fallback-link')).toHaveTextContent(NEW_ISSUE_URL);
   });
 });

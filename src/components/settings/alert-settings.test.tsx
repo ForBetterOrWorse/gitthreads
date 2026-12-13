@@ -5,6 +5,7 @@ import type { AlertRule } from '../../ipc/bindings/AlertRule';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
+import { SETTING_SAVE_FAILED } from '../feedback/github-errors';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { AlertSettings } from './alert-settings';
 
@@ -219,5 +220,35 @@ describe('AlertSettings', () => {
     // jsdom computes an empty description for a Primer ToggleSwitch, so check the reference itself.
     const describedBy = toggle.getAttribute('aria-describedby')?.split(' ') ?? [];
     expect(captions.some((caption) => describedBy.includes(caption.id))).toBe(true);
+  });
+
+  it('should show a message under a switch that fails to save, keep the switch as it was, and clear the message after a later save works', async () => {
+    let failing = true;
+    installTauriMocks({
+      get_alert_rules: () => STORED_RULES,
+      set_alert_rule: (args) => {
+        if (failing) {
+          throw new Error('disk full');
+        }
+        saved.push(args);
+      },
+    });
+    const user = userEvent.setup();
+    render(<AlertSettings page="priority" />);
+
+    const toggle = await screen.findByRole('button', { name: 'Your PRs' });
+    await user.click(toggle);
+
+    const message = await screen.findByText(SETTING_SAVE_FAILED);
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(toggle).toHaveAccessibleDescription(expect.stringContaining(SETTING_SAVE_FAILED));
+    expect(screen.getAllByText(SETTING_SAVE_FAILED)).toHaveLength(1);
+
+    failing = false;
+    await user.click(toggle);
+
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'true'));
+    expect(message).not.toBeInTheDocument();
+    expect(saved).toEqual([{ scope: 'group', key: 'your-prs', enabled: true }]);
   });
 });

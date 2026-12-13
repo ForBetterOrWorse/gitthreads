@@ -1,0 +1,25 @@
+.ring {
+  display: block;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+}
+
+.track {
+  fill: var(--bgColor-neutral-muted);
+  stroke: var(--borderColor-default);
+  stroke-width: 1px;
+}
+
+.fill {
+  fill: none;
+  stroke: var(--bgColor-accent-emphasis);
+  stroke-width: 9.5px;
+  transform: rotate(-90deg);
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fill {
+    transition: stroke-dasharray var(--motion-duration-short) var(--motion-easing-linear);
+  }
+}

@@ -116,8 +116,8 @@ describe('describeDeleteBranchFailure', () => {
   const USED_UP = { nextTryAt: null, usedUp: true };
 
   it.each<[string, DeleteBranchFailure, string[] | null]>([
-    ['refused', { kind: 'refused', reason: 'The pull request is not merged.' }, ['viewPullRequest']],
-    ['githubDenied', { kind: 'githubDenied', message: 'Cannot delete a protected branch.' }, ['viewPullRequest']],
+    ['refused', { kind: 'refused', reason: { kind: 'notMerged' } }, ['viewPullRequest']],
+    ['githubDenied', { kind: 'refused', reason: { kind: 'githubDenied', message: 'Cannot delete a protected branch.' } }, ['viewPullRequest']],
     ['offline', request(OFFLINE), ['viewPullRequest', 'deleteAgain']],
     ['rateLimited', request(RATE_LIMITED), ['viewPullRequest', 'deleteAgain']],
     ['serverError', request(SERVER_ERROR), ['viewPullRequest', 'deleteAgain']],
@@ -146,9 +146,14 @@ describe('describeDeleteBranchFailure', () => {
     expect(describeDeleteBranchFailure(request(SERVER_ERROR), { nextTryAt: null, usedUp: true })?.description).toBe('GitHub had a problem.');
   });
 
-  it('should show a refusal and GitHub denial as written', () => {
-    expect(describeDeleteBranchFailure({ kind: 'refused', reason: 'Reason text.' }, READY)?.description).toBe('Reason text.');
-    expect(describeDeleteBranchFailure({ kind: 'githubDenied', message: 'Denied text.' }, READY)?.description).toBe('Denied text.');
+  it('should show GitHub denial as written', () => {
+    expect(describeDeleteBranchFailure({ kind: 'refused', reason: { kind: 'githubDenied', message: 'Denied text.' } }, READY)?.description).toBe('Denied text.');
+  });
+
+  it('should name the organization that blocks the app, when GitHub named one', () => {
+    const description = (org: string | null) => describeDeleteBranchFailure({ kind: 'refused', reason: { kind: 'orgBlocked', org } }, READY)?.description;
+    expect(description('acme-org')).toBe("acme-org hasn't approved GitThreads. You can delete the branch on GitHub.");
+    expect(description(null)).toBe("The organization hasn't approved GitThreads. You can delete the branch on GitHub.");
   });
 });
 

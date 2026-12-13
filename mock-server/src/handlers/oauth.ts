@@ -120,7 +120,7 @@ function pollAnswer(state: MockState, outcome: DeviceOutcome, account: AccountNa
     case 'expire':
       return done(oauthError('expired_token', 'The device_code has expired.'));
     case 'disabled':
-    case 'network':
+    case 'server-error':
     case 'other':
       // These fail when the code is requested, so a code never reaches a poll.
       return done(oauthError('bad_verification_code', 'The device_code provided is not valid.'));
@@ -132,7 +132,7 @@ function codeRequestFailure(outcome: DeviceOutcome): Response | undefined {
   switch (outcome) {
     case 'disabled':
       return oauthError('device_flow_disabled', 'Device Flow must be explicitly enabled for this App.');
-    case 'network':
+    case 'server-error':
       return new HttpResponse(null, { status: 503 });
     case 'other':
       return oauthError('unexpected_error', 'The mock server answers with an error the app does not know.');

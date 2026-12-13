@@ -27,6 +27,7 @@ export function AlertIntro() {
 
 export function AlertSettings({ page }: { page: AlertPage }) {
   const [rules, setRules] = useState<AlertRule[] | null>(null);
+  const [failedIds, setFailedIds] = useState<ReadonlySet<string>>(new Set());
   const enabled = useMemo(() => new Map((rules ?? []).map((rule) => [ruleId(rule.scope, rule.key), rule.enabled])), [rules]);
   // Rust lists every group and category rule. A missing owner or repo rule means On.
   const isOn = useCallback((scope: AlertScope, key: string) => enabled.get(ruleId(scope, key)) ?? true, [enabled]);
@@ -44,7 +45,19 @@ export function AlertSettings({ page }: { page: AlertPage }) {
   }, []);
 
   async function change(writes: RuleWrite[]) {
-    await Promise.all(writes.map((write) => setAlertRule(write.node.scope, write.node.key, write.enabled)));
+    // The first write is the switch the user pressed. Its row shows the message.
+    const pressed = ruleId(writes[0].node.scope, writes[0].node.key);
+    try {
+      await Promise.all(writes.map((write) => setAlertRule(write.node.scope, write.node.key, write.enabled)));
+    } catch {
+      setFailedIds((current) => new Set(current).add(pressed));
+      return;
+    }
+    setFailedIds((current) => {
+      const next = new Set(current);
+      next.delete(pressed);
+      return next;
+    });
     const written = new Set(writes.map((write) => ruleId(write.node.scope, write.node.key)));
     setRules((current) => [...(current ?? []).filter((rule) => !written.has(ruleId(rule.scope, rule.key))), ...writes.map((write) => ({ scope: write.node.scope, key: write.node.key, enabled: write.enabled }))]);
   }
@@ -53,5 +66,5 @@ export function AlertSettings({ page }: { page: AlertPage }) {
     return null;
   }
 
-  return <RuleSettings page={page} isOn={isOn} onChange={change} wording={WORDING} />;
+  return <RuleSettings page={page} isOn={isOn} hasFailed={(scope, key) => failedIds.has(ruleId(scope, key))} onChange={change} wording={WORDING} />;
 }

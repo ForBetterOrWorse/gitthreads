@@ -43,7 +43,7 @@ function open(threads: Thread[], id: string | null = threads[0]?.id ?? null) {
 describe('ConversationPane', () => {
   beforeEach(() => {
     useInboxStore.setState({ threads: [], incoming: null, pending: new Map() });
-    useViewStore.setState({ nav: { kind: 'bookmarked' }, scope: 'view', query: '', openId: null, selection: new Set(), failure: null, linkFailure: null, dividerSince: null });
+    useViewStore.setState({ nav: { kind: 'bookmarked' }, scope: 'view', query: '', openId: null, selection: new Set(), failure: null, dividerSince: null });
     useSyncStore.setState({ syncStatus: idle, rateLimitResumeAt: null });
     useSessionStore.setState({ session: null });
   });
@@ -59,27 +59,6 @@ describe('ConversationPane', () => {
     render(<ConversationPane />);
 
     expect(screen.getByRole('heading', { name: 'Select an item to read it' })).toBeInTheDocument();
-  });
-
-  it('should show the link failure banner when nothing is open', async () => {
-    render(<ConversationPane />);
-
-    act(() => useViewStore.getState().setLinkFailure({ address: 'https://github.com/acme/frontend/issues/7' }));
-
-    expect(await screen.findByRole('region', { name: "Couldn't open the link." })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Select a thread to read it' })).toBeInTheDocument();
-  });
-
-  it('should show the link failure banner above the header of the open thread', async () => {
-    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => new Promise<Conversation>(() => undefined) });
-    open([makeThread()]);
-    render(<ConversationPane />);
-
-    act(() => useViewStore.getState().setLinkFailure({ address: 'https://github.com/acme/frontend/issues/42' }));
-
-    const banner = await screen.findByRole('region', { name: "Couldn't open the link." });
-    const heading = screen.getByRole('heading', { name: 'Fix the flaky test #42' });
-    expect(banner.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('should show the header and a loading skeleton while no cache exists', () => {
@@ -167,26 +146,6 @@ describe('ConversationPane', () => {
     expect(await screen.findByText('Open')).toBeInTheDocument();
     await act(async () => undefined);
     expect(screen.queryByRole('region', { name: /Couldn't (load|refresh)|offline/ })).not.toBeInTheDocument();
-  });
-
-  it('should show one banner at a time: the link failure, then the lost-access error, then new updates', async () => {
-    const user = userEvent.setup();
-    const refreshed = deferred<Conversation>();
-    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => refreshed.promise });
-    useInboxStore.setState({ incoming: [makeThread({ unread: true, updatedAt: '2026-06-02T12:00:00Z', newSince: '2026-06-01T12:00:00Z' })] });
-    useViewStore.setState({ linkFailure: { address: null } });
-    open([makeThread({ unread: true })]);
-    render(<ConversationPane />);
-    await screen.findByRole('region', { name: "Couldn't open the link." });
-
-    await act(async () => refreshed.reject({ kind: 'forbidden' } satisfies ConversationError));
-
-    expect(screen.queryByRole('region', { name: 'You may have lost access to this pull request.' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'This thread has new updates' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Dismiss banner' }));
-
-    expect(await screen.findByRole('region', { name: 'You may have lost access to this pull request.' })).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'This thread has new updates' })).not.toBeInTheDocument();
   });
 
   it.each([
@@ -792,6 +751,26 @@ describe('ConversationPane', () => {
   describe('with new updates held', () => {
     const conversation = makeConversation({ items: [comment('c0', '2026-05-30T12:00:00Z', 'Seen'), comment('c1', '2026-06-02T12:00:00Z', 'Fresh')] });
     const loaded = makeThread({ unread: true, updatedAt: '2026-06-02T12:00:00Z', newSince: '2026-06-01T12:00:00Z' });
+
+    it('should show only the new updates banner over a failed refresh, and the error once the fetch after Load fails too', async () => {
+      const user = userEvent.setup();
+      const fetchConversation = vi.fn(() => Promise.reject({ kind: 'other', message: 'boom' } satisfies ConversationError));
+      installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: fetchConversation, mark_read: () => ({ threads: [], removedThreadIds: [] }) });
+      useInboxStore.setState({ incoming: [loaded] });
+      open([makeThread({ unread: true })]);
+      render(<ConversationPane />);
+
+      await vi.waitFor(() => expect(fetchConversation).toHaveBeenCalledOnce());
+      // Lets the rejected fetch reach the pane before checking what it shows.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(screen.getByRole('region', { name: 'This thread has new updates' })).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: "Couldn't refresh this conversation." })).not.toBeInTheDocument();
+
+      await user.click(screen.getAllByRole('button', { name: 'Load' })[0]);
+
+      expect(await screen.findByRole('region', { name: "Couldn't refresh this conversation." })).toBeInTheDocument();
+      expect(fetchConversation).toHaveBeenCalledTimes(2);
+    });
 
     it('should leave an unread thread unread on open and mark it read once Load brings in the activity', async () => {
       const user = userEvent.setup();

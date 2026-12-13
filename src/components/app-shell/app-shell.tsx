@@ -10,6 +10,7 @@ import { useWindowFocusStore } from '../../store/window-focus-store';
 import { useWindowVisibilityStore } from '../../store/window-visibility-store';
 import { ConversationPane } from '../conversation/conversation-pane';
 import { NavTree } from '../nav-tree/nav-tree';
+import { DeleteMergedBranchesDialog } from '../thread-list/delete-merged-branches';
 import { ThreadList } from '../thread-list/thread-list';
 import { AppBanners } from './app-banners';
 import { InboxUpdates } from './inbox-updates';
@@ -124,7 +125,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
 
   return (
     <div className={styles.shell}>
-      <AppBanners session={session} onReplaceToken={onReplaceToken} onNoExpiryDismissed={() => refreshRef.current?.focus()} />
+      <AppBanners session={session} onReplaceToken={onReplaceToken} onBannerDismissed={() => refreshRef.current?.focus()} />
       <Group className={styles.group} orientation="horizontal" defaultLayout={mainLayout.defaultLayout} onLayoutChanged={mainLayout.onLayoutChanged}>
         <Panel id="nav" defaultSize="20%" minSize="12rem" maxSize="40%">
           <div className={styles.nav}>
@@ -139,6 +140,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
           <main className={styles.main}>{threadsAndConversation}</main>
         </Panel>
       </Group>
+      <DeleteMergedBranchesDialog />
     </div>
   );
 }

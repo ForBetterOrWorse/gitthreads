@@ -6,34 +6,13 @@ import { makeThread } from './conversation-fixtures';
 import { openItemOnGithub, openItemsOnGithub } from './open-on-github';
 
 describe('openItemOnGithub', () => {
-  beforeEach(() => {
-    useViewStore.setState({ linkFailure: null });
-  });
-
-  it('should leave the view alone when the page opens', async () => {
+  it('should open the thread page', async () => {
     const openOnGithub = vi.fn();
     installTauriMocks({ open_on_github: openOnGithub });
 
     openItemOnGithub('t1');
 
     await vi.waitFor(() => expect(openOnGithub).toHaveBeenCalledWith({ threadId: 't1', target: { kind: 'thread', newSince: null } }));
-    expect(useViewStore.getState().linkFailure).toBeNull();
-  });
-
-  it('should offer the thread link to copy when the browser will not open', async () => {
-    installTauriMocks({ open_on_github: () => Promise.reject('no browser'), thread_link: () => 'https://github.com/acme/frontend/issues/7' });
-
-    openItemOnGithub('t1');
-
-    await vi.waitFor(() => expect(useViewStore.getState().linkFailure).toEqual({ address: 'https://github.com/acme/frontend/issues/7' }));
-  });
-
-  it('should show a banner without an address when the thread has no link either', async () => {
-    installTauriMocks({ open_on_github: () => Promise.reject('no browser'), thread_link: () => Promise.reject('the thread has no GitHub page to open') });
-
-    openItemOnGithub('t1');
-
-    await vi.waitFor(() => expect(useViewStore.getState().linkFailure).toEqual({ address: null }));
   });
 });
 
@@ -41,7 +20,7 @@ describe('the anchor sent with the link', () => {
   const since = '2026-06-01T10:00:00Z';
 
   beforeEach(() => {
-    useViewStore.setState({ linkFailure: null, dividerSince: null });
+    useViewStore.setState({ dividerSince: null });
     useInboxStore.setState({ threads: [], pending: new Map() });
   });
 
@@ -90,21 +69,11 @@ describe('the anchor sent with the link', () => {
 
     expect(await openedWith('t1:approval-requested')).toHaveBeenCalledWith({ threadId: 't1', target: { kind: 'thread', newSince: since } });
   });
-
-  it('should send the same anchor to thread_link when the browser will not open', async () => {
-    const threadLink = vi.fn(() => 'https://github.com/acme/frontend/issues/7');
-    installTauriMocks({ open_on_github: () => Promise.reject('no browser'), thread_link: threadLink });
-    useViewStore.setState({ dividerSince: { threadId: 't1', since } });
-
-    openItemOnGithub('t1');
-
-    await vi.waitFor(() => expect(threadLink).toHaveBeenCalledWith({ threadId: 't1', target: { kind: 'thread', newSince: since } }));
-  });
 });
 
 describe('openItemsOnGithub', () => {
   beforeEach(() => {
-    useViewStore.setState({ linkFailure: null, dividerSince: null });
+    useViewStore.setState({ dividerSince: null });
     useInboxStore.setState({ threads: [], pending: new Map() });
   });
 
@@ -117,7 +86,6 @@ describe('openItemsOnGithub', () => {
     await vi.waitFor(() => expect(openOnGithub).toHaveBeenCalledTimes(2));
     expect(openOnGithub).toHaveBeenCalledWith({ threadId: 't1', target: { kind: 'thread', newSince: null } });
     expect(openOnGithub).toHaveBeenCalledWith({ threadId: 't2', target: { kind: 'thread', newSince: null } });
-    expect(useViewStore.getState().linkFailure).toBeNull();
   });
 
   it('should open an event item and its thread separately', async () => {
@@ -129,13 +97,5 @@ describe('openItemsOnGithub', () => {
     await vi.waitFor(() => expect(openOnGithub).toHaveBeenCalledTimes(2));
     expect(openOnGithub).toHaveBeenCalledWith({ threadId: 't1', target: { kind: 'item', category: 'mention' } });
     expect(openOnGithub).toHaveBeenCalledWith({ threadId: 't1', target: { kind: 'thread', newSince: null } });
-  });
-
-  it('should show a banner without an address when any item fails to open', async () => {
-    installTauriMocks({ open_on_github: ({ threadId }: { threadId: string }) => (threadId === 't2' ? Promise.reject('no browser') : undefined) });
-
-    openItemsOnGithub(['t1', 't2']);
-
-    await vi.waitFor(() => expect(useViewStore.getState().linkFailure).toEqual({ address: null }));
   });
 });

@@ -6,7 +6,6 @@ import type { DeleteBranchError } from '../../ipc/bindings/DeleteBranchError';
 import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
 import { readBudget } from '../../hooks/retry-budget';
 import { useSyncStore } from '../../store/sync-store';
-import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { LiveRegion } from '../live-region/live-region';
 import { makeConversation } from './conversation-fixtures';
@@ -33,7 +32,6 @@ function renderBanner(overrides: { conversation?: typeof merged | null; unavaila
 
 describe('DeleteBranchBanner', () => {
   beforeEach(() => {
-    useViewStore.setState({ linkFailure: null });
     useSyncStore.setState({ syncStatus: null });
   });
 
@@ -66,7 +64,7 @@ describe('DeleteBranchBanner', () => {
   it('should show the reason and a link that opens the pull request when deleting fails', async () => {
     const user = userEvent.setup();
     const reason = 'Resource not accessible by personal access token';
-    const failure: DeleteBranchError = { failure: { kind: 'githubDenied', message: reason }, pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
+    const failure: DeleteBranchError = { failure: { kind: 'refused', reason: { kind: 'githubDenied', message: reason } }, pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
     const openLink = vi.fn();
     installTauriMocks({ delete_branch: () => Promise.reject(failure), open_link: openLink });
     renderBanner();
@@ -78,20 +76,21 @@ describe('DeleteBranchBanner', () => {
     expect(region).toHaveFocus();
     expect(region).toHaveAccessibleDescription(reason);
     expect(screen.queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
-    await user.click(screen.getAllByRole('button', { name: 'View pull request on GitHub' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Open on GitHub' })[0]);
     expect(openLink).toHaveBeenCalledExactlyOnceWith({ url: failure.pullRequestUrl });
   });
 
-  it('should offer the pull request link to copy when it cannot open', async () => {
+  it('should name the organization that blocks the app, with Open on GitHub and no retry', async () => {
     const user = userEvent.setup();
-    const failure: DeleteBranchError = { failure: { kind: 'refused', reason: 'The branch no longer exists.' }, pullRequestUrl: 'https://github.com/acme/frontend/pull/42' };
-    installTauriMocks({ delete_branch: () => Promise.reject(failure), open_link: () => Promise.reject('no browser') });
+    installTauriMocks({ delete_branch: () => Promise.reject(failureOf({ kind: 'refused', reason: { kind: 'orgBlocked', org: 'acme-org' } })) });
     renderBanner();
+
     await user.click(screen.getAllByRole('button', { name: 'Delete branch fix/flaky-test' })[0]);
 
-    await user.click((await screen.findAllByRole('button', { name: 'View pull request on GitHub' }))[0]);
-
-    await vi.waitFor(() => expect(useViewStore.getState().linkFailure).toEqual({ address: failure.pullRequestUrl }));
+    const region = await screen.findByRole('region', { name: "Couldn't delete the branch." });
+    expect(region).toHaveAccessibleDescription("acme-org hasn't approved GitThreads. You can delete the branch on GitHub.");
+    expect(within(region).getByRole('button', { name: 'Open on GitHub' })).toBeInTheDocument();
+    expect(within(region).queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
   });
 
   it('should offer Delete branch again after an unknown failure, and delete on the second try', async () => {
@@ -221,7 +220,7 @@ describe('DeleteBranchBanner', () => {
       expect(button).not.toHaveAttribute('aria-disabled', 'true');
     });
 
-    it('should leave only View pull request on GitHub after the third failure', async () => {
+    it('should leave only Open on GitHub after the third failure', async () => {
       const command = vi.fn(() => Promise.reject(failureOf({ kind: 'request', error: { kind: 'serverError' } })));
       installTauriMocks({ delete_branch: command });
       renderBanner();
@@ -238,7 +237,7 @@ describe('DeleteBranchBanner', () => {
 
       expect(command).toHaveBeenCalledTimes(3);
       expect(within(failureRegion()).queryByRole('button', { name: 'Delete branch' })).not.toBeInTheDocument();
-      expect(within(failureRegion()).getByRole('button', { name: 'View pull request on GitHub' })).toBeInTheDocument();
+      expect(within(failureRegion()).getByRole('button', { name: 'Open on GitHub' })).toBeInTheDocument();
     });
   });
 

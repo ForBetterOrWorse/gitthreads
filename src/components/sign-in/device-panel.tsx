@@ -1,5 +1,5 @@
 import { CheckIcon, CopyIcon } from '@primer/octicons-react';
-import { Banner, Button, IconButton, Spinner, Stack } from '@primer/react';
+import { Banner, Button, IconButton, Spinner, Stack, Tooltip } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
 import { useEffect, useRef, useState } from 'react';
 import type { DeviceCode } from '../../ipc/bindings/DeviceCode';
@@ -7,11 +7,11 @@ import type { DeviceSignInFailure } from '../../ipc/bindings/DeviceSignInFailure
 import { cancelDeviceSignIn, isDeviceSignInFailure, openLink, startDeviceSignIn } from '../../ipc/commands';
 import { onDeviceSignInFailed } from '../../ipc/events';
 import { BannerSlot } from '../app-shell/banner-slot';
+import { isSignInProblem, type SignInProblem } from '../feedback/github-errors';
 import { ExternalButton } from '../external-button';
 import { announce } from '../live-region/announce';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { Link } from '../link';
-import { OpenLinkFallback } from './open-link-fallback';
 import { OtherAccountBanner, otherAccountText } from './other-account-banner';
 import { storageText } from './storage-text';
 import styles from './device-panel.module.css';
@@ -19,16 +19,23 @@ import styles from './device-panel.module.css';
 const COPIED_RESET_MS = 2000;
 const PHISHING_WARNING = 'Only enter this code on github.com/login/device, and only if you started this sign-in in GitThreads.';
 
-type Phase = { kind: 'idle' } | { kind: 'starting' } | { kind: 'waiting'; code: DeviceCode } | { kind: 'failed'; failure: DeviceSignInFailure };
+/** The endings the panel shows itself. Offline, a rate limit, and a server error go to the screen's banner. */
+type PanelFailure = Exclude<DeviceSignInFailure, SignInProblem>;
+
+type Phase = { kind: 'idle' } | { kind: 'starting' } | { kind: 'waiting'; code: DeviceCode } | { kind: 'failed'; failure: PanelFailure };
 
 type DevicePanelProps = {
   /** Shows the token panel instead. The panel unmounts, which cancels a flow in progress. */
   onUseToken: () => void;
   /** Called with true while a code is showing and with false otherwise. */
   onWaitingChange?: (waiting: boolean) => void;
+  /** Called with the failure when GitHub can't be reached, rate limits the app, or has trouble, and with null when a new attempt starts. */
+  onProblem: (problem: SignInProblem | null) => void;
+  /** Why starting is unavailable (a rate limit). While set, the button is unavailable and shows the reason in a tooltip. */
+  unavailableReason?: string | null;
 };
 
-function failureText(failure: DeviceSignInFailure): string {
+function failureText(failure: PanelFailure): string {
   switch (failure.kind) {
     case 'denied':
       return 'Sign-in failed. Try again.';
@@ -36,8 +43,6 @@ function failureText(failure: DeviceSignInFailure): string {
       return 'The code expired. Try again.';
     case 'disabled':
       return 'Sign in with GitHub is currently unavailable. Check back later.';
-    case 'network':
-      return "Couldn't reach GitHub. Check your connection and try again.";
     case 'storage':
       return storageText(failure.cause);
     case 'otherAccount':
@@ -53,10 +58,9 @@ function spokenCode(userCode: string): string {
   return userCode.split('').join(' ');
 }
 
-export function DevicePanel({ onUseToken, onWaitingChange }: DevicePanelProps) {
+export function DevicePanel({ onUseToken, onWaitingChange, onProblem, unavailableReason = null }: DevicePanelProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const [copied, setCopied] = useState(false);
-  const [openFailed, setOpenFailed] = useState(false);
   const startRef = useRef<HTMLButtonElement>(null);
   const openRef = useRef<HTMLButtonElement>(null);
   const previousKind = useRef(phase.kind);
@@ -113,16 +117,28 @@ export function DevicePanel({ onUseToken, onWaitingChange }: DevicePanelProps) {
         return;
       }
       flowActive.current = false;
-      setPhase({ kind: 'failed', failure: reason });
+      endWith(reason);
     }).catch(() => null);
     return () => {
       void unlisten.then((stop) => stop?.());
     };
   }, []);
 
+  function endWith(reason: DeviceSignInFailure) {
+    if (isSignInProblem(reason)) {
+      onProblem(reason);
+      setPhase({ kind: 'idle' });
+    } else {
+      setPhase({ kind: 'failed', failure: reason });
+    }
+  }
+
   async function handleStart() {
+    if (unavailableReason !== null) {
+      return;
+    }
+    onProblem(null);
     flowActive.current = true;
-    setOpenFailed(false);
     setPhase({ kind: 'starting' });
     try {
       const code = await startDeviceSignIn();
@@ -138,8 +154,7 @@ export function DevicePanel({ onUseToken, onWaitingChange }: DevicePanelProps) {
       if (!mounted.current) {
         return;
       }
-      const startFailure: DeviceSignInFailure = isDeviceSignInFailure(reason) ? reason : { kind: 'other' };
-      setPhase({ kind: 'failed', failure: startFailure });
+      endWith(isDeviceSignInFailure(reason) ? reason : { kind: 'other' });
     }
   }
 
@@ -160,7 +175,7 @@ export function DevicePanel({ onUseToken, onWaitingChange }: DevicePanelProps) {
   }
 
   function handleOpen(verificationUri: string) {
-    openLink(verificationUri).catch(() => setOpenFailed(true));
+    void openLink(verificationUri);
   }
 
   const tokenLink = (
@@ -180,14 +195,9 @@ export function DevicePanel({ onUseToken, onWaitingChange }: DevicePanelProps) {
           </p>
           <IconButton variant="invisible" className={copied ? styles.copied : undefined} icon={copied ? CheckIcon : CopyIcon} aria-label={copied ? 'Copied' : 'Copy code'} onClick={() => handleCopy(code.userCode)} />
         </div>
-        <BannerSlot>
-          {openFailed ? null : (
-            <ExternalButton ref={openRef} variant="primary" onClick={() => handleOpen(code.verificationUri)}>
-              Open GitHub
-            </ExternalButton>
-          )}
-        </BannerSlot>
-        <BannerSlot className={styles.banner}>{openFailed ? <OpenLinkFallback address={code.verificationUri} /> : null}</BannerSlot>
+        <ExternalButton ref={openRef} variant="primary" onClick={() => handleOpen(code.verificationUri)}>
+          Open GitHub
+        </ExternalButton>
         <Banner className={styles.banner} title="Check the address before you enter the code" variant="warning" hideTitle>
           <Banner.Description>{PHISHING_WARNING}</Banner.Description>
         </Banner>
@@ -203,15 +213,16 @@ export function DevicePanel({ onUseToken, onWaitingChange }: DevicePanelProps) {
   }
 
   const canRetry = failure?.kind !== 'disabled';
+  const startButton = (
+    <Button ref={startRef} variant="primary" size="large" loading={phase.kind === 'starting'} aria-disabled={unavailableReason !== null} onClick={handleStart}>
+      Sign in with GitHub
+    </Button>
+  );
 
   return (
     <Stack gap="normal" align="center" className={styles.panel}>
       <BannerSlot>{failure?.kind === 'otherAccount' ? <OtherAccountBanner signedIn={failure.signedIn} attempted={failure.attempted} /> : failure ? <InlineMessage variant="critical">{failureText(failure)}</InlineMessage> : null}</BannerSlot>
-      {canRetry ? (
-        <Button ref={startRef} variant="primary" size="large" loading={phase.kind === 'starting'} onClick={handleStart}>
-          Sign in with GitHub
-        </Button>
-      ) : null}
+      {canRetry ? unavailableReason === null ? startButton : <Tooltip text={unavailableReason}>{startButton}</Tooltip> : null}
       <span className={styles.hint}>or</span>
       {tokenLink}
     </Stack>

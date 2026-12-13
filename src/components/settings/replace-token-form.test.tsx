@@ -110,6 +110,20 @@ describe('ReplaceTokenForm', () => {
     expect((await screen.findAllByText("The token you used is for hubot, and you're signed in as octocat. To switch accounts, sign out first.")).length).toBeGreaterThan(0);
   });
 
+  it('should show the Replace token server message when GitHub is having trouble', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({
+      validate_token: () => {
+        throw { kind: 'serverError' };
+      },
+    });
+    render(<Harness />);
+
+    await openAndSubmit(user);
+
+    expect((await screen.findAllByText("Couldn't replace the token. GitHub is having trouble. Try again in a few minutes.")).length).toBeGreaterThan(0);
+  });
+
   it.each([
     ['validate_token', { kind: 'invalid' }, "Couldn't sign in with this token. Check that you copied all of it and that it hasn't expired."],
     ['validate_token', { kind: 'sameToken' }, "This is the token you're already signed in with. Paste a new token."],

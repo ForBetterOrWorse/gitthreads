@@ -37,7 +37,6 @@
     "allow-delete-merged-branches",
     "allow-open-link",
     "allow-open-on-github",
-    "allow-thread-link",
     "allow-get-alert-rules",
     "allow-set-alert-rule",
     "allow-get-auto-done-rules",

@@ -4,6 +4,7 @@ import type { SignOutError } from '../../ipc/bindings/SignOutError';
 import { isSignOutError } from '../../ipc/commands';
 import { useSessionStore } from '../../store/session-store';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
+import styles from './erase-data-dialog.module.css';
 
 type EraseDataDialogProps = {
   onClose: () => void;
@@ -59,8 +60,12 @@ export function EraseDataDialog({ onClose }: EraseDataDialogProps) {
             <Banner.Description>{errorText}</Banner.Description>
           </Banner>
         ) : null}
-        <Text as="p">GitThreads erases this account&apos;s data from this computer, including its inbox and settings, then signs you out. Your notifications on GitHub aren&apos;t affected.</Text>
-        <Text as="p">To keep a copy of this account&apos;s data, export a backup first.</Text>
+        <Text as="p" size="medium" className={styles.line}>
+          GitThreads erases this account&apos;s data from this computer, including its inbox and settings, then signs you out. Your notifications on GitHub aren&apos;t affected.
+        </Text>
+        <Text as="p" size="medium" className={styles.line}>
+          To keep a copy of this account&apos;s data, export a backup first.
+        </Text>
       </Stack>
     </Dialog>
   );

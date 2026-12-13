@@ -110,12 +110,12 @@ describe('commands', () => {
 
   it('should recognize delete branch errors with isDeleteBranchError', () => {
     const pullRequestUrl = 'https://github.com/o/r/pull/1';
-    expect(isDeleteBranchError({ failure: { kind: 'refused', reason: 'No' }, pullRequestUrl })).toBe(true);
-    expect(isDeleteBranchError({ failure: { kind: 'githubDenied', message: 'Protected' }, pullRequestUrl })).toBe(true);
+    expect(isDeleteBranchError({ failure: { kind: 'refused', reason: { kind: 'notMerged' } }, pullRequestUrl })).toBe(true);
+    expect(isDeleteBranchError({ failure: { kind: 'refused', reason: { kind: 'githubDenied', message: 'Protected' } }, pullRequestUrl })).toBe(true);
     expect(isDeleteBranchError({ failure: { kind: 'request', error: { kind: 'sessionEnded' } }, pullRequestUrl })).toBe(true);
-    expect(isDeleteBranchError({ failure: { kind: 'refused', reason: 'No' } })).toBe(false);
+    expect(isDeleteBranchError({ failure: { kind: 'refused', reason: { kind: 'notMerged' } } })).toBe(false);
+    expect(isDeleteBranchError({ failure: { kind: 'refused', reason: 'No' }, pullRequestUrl })).toBe(false);
     expect(isDeleteBranchError({ failure: { kind: 'refused' }, pullRequestUrl })).toBe(false);
-    expect(isDeleteBranchError({ failure: { kind: 'githubDenied' }, pullRequestUrl })).toBe(false);
     expect(isDeleteBranchError({ failure: { kind: 'request', error: { kind: 'invalid' } }, pullRequestUrl })).toBe(false);
     expect(isDeleteBranchError({ failure: { kind: 'unknown' }, pullRequestUrl })).toBe(false);
     expect(isDeleteBranchError({ reason: 'No', pullRequestUrl })).toBe(false);

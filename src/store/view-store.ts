@@ -23,8 +23,11 @@ export const NO_FILTERS: ListFilters = { types: [], statuses: [], readStates: []
  */
 export type Failure = { message: string; blocked?: true; action?: { label: string; onAction: () => void } };
 
-/** A link the browser would not open. `address` is `null` when the link is unknown. Each failure is a new object. */
-export type LinkFailure = { address: string | null };
+/**
+ * Done or Read on the open thread alone, refused because it has new updates. The pane's new-updates banner says it in place of its usual text.
+ * `holdId` is the inbox store's hold it was refused in, so updates held after those were shown start without it.
+ */
+export type NewUpdatesRefusal = { threadId: string; holdId: number; message: string };
 
 /** The Desktop alerts pages, one per part of the inbox sidebar. */
 export type AlertPage = 'priority' | 'viewer' | 'organizations' | 'people';
@@ -45,7 +48,7 @@ type ViewState = {
   /** Tree item ids of the expanded sidebar parents: `attention` (Need attention) and `owner:<login>`. */
   expandedNavParents: Set<string>;
   failure: Failure | null;
-  linkFailure: LinkFailure | null;
+  newUpdatesRefusal: NewUpdatesRefusal | null;
   /** The open thread's unread anchor, captured when it opened and before marking it read. `since` is `null` when the thread had nothing new. Open on GitHub sends it so the page opens at the first new event. */
   dividerSince: { threadId: string; since: string | null } | null;
   /** Shows the Settings page. Without a section it keeps the one last shown. */
@@ -64,7 +67,7 @@ type ViewState = {
   setOpenId: (openId: string | null) => void;
   setNavParentExpanded: (id: string, expanded: boolean) => void;
   setFailure: (failure: Failure | null) => void;
-  setLinkFailure: (linkFailure: LinkFailure | null) => void;
+  setNewUpdatesRefusal: (refusal: NewUpdatesRefusal | null) => void;
   setDividerSince: (dividerSince: { threadId: string; since: string | null } | null) => void;
 };
 
@@ -80,7 +83,7 @@ export const useViewStore = create<ViewState>()((set) => ({
   openId: null,
   expandedNavParents: new Set(),
   failure: null,
-  linkFailure: null,
+  newUpdatesRefusal: null,
   dividerSince: null,
   openSettings: (section) => set((state) => ({ screen: 'settings', settingsSection: section ?? state.settingsSection })),
   closeSettings: () => set({ screen: 'inbox' }),
@@ -90,7 +93,8 @@ export const useViewStore = create<ViewState>()((set) => ({
   setScope: (scope) => set({ scope }),
   setSelection: (selection) => set({ selection }),
   setFocusedId: (focusedId) => set({ focusedId }),
-  setOpenId: (openId) => set({ openId }),
+  // Leaving the thread ends its refusal, so the banner is blue again when the thread opens later.
+  setOpenId: (openId) => set((state) => ({ openId, newUpdatesRefusal: state.openId === openId ? state.newUpdatesRefusal : null })),
   setNavParentExpanded: (id, expanded) =>
     set((state) => {
       const expandedNavParents = new Set(state.expandedNavParents);
@@ -102,6 +106,6 @@ export const useViewStore = create<ViewState>()((set) => ({
       return { expandedNavParents };
     }),
   setFailure: (failure) => set({ failure }),
-  setLinkFailure: (linkFailure) => set({ linkFailure }),
+  setNewUpdatesRefusal: (newUpdatesRefusal) => set({ newUpdatesRefusal }),
   setDividerSince: (dividerSince) => set({ dividerSince }),
 }));

@@ -1,3 +1,4 @@
+import { describeNewUpdatesRefusal } from '../components/feedback/github-errors';
 import { applyPending, useInboxStore, type TriageKind, type TriageOptions } from '../store/inbox-store';
 import { useViewStore } from '../store/view-store';
 import { unavailableReasonNow } from './github-availability';
@@ -17,10 +18,9 @@ export function currentItems(): ListItem[] {
  * item wait while the thread has new updates (unread held changes). Item-scoped Done and Read touch only the shown events and stay allowed,
  * and so does a thread whose held change the user already read.
  */
-const BLOCKED_VERBS: Partial<Record<TriageKind, string>> = {
-  done: 'mark as done',
-  read: 'mark as read',
-};
+function refusedKind(kind: TriageKind): 'done' | 'read' | null {
+  return kind === 'done' || kind === 'read' ? kind : null;
+}
 
 /** True when a target is a thread or a whole-thread item of a thread with new updates. */
 function targetsThreadWithNewUpdates(targetKeys: string[]): boolean {
@@ -31,9 +31,21 @@ function targetsThreadWithNewUpdates(targetKeys: string[]): boolean {
   });
 }
 
-function blockedMessage(verb: string, targetKeys: string[]): string {
-  const threadCount = new Set(targetKeys.map((key) => parseItemKey(key).threadId)).size;
-  return threadCount === 1 ? `Can't ${verb} because this thread has new updates.` : `Can't ${verb} because some of these threads have new updates.`;
+/**
+ * A refusal about the open thread alone shows in the pane's new-updates banner, which already names the cause, so the window shows one
+ * message about it. A refusal about any other thread shows in an app banner, since its row shows nothing about held updates and the press
+ * may come from a row button that disappears or a key.
+ */
+function refuse(kind: 'done' | 'read', targetKeys: string[]) {
+  const threadIds = new Set(targetKeys.map((key) => parseItemKey(key).threadId));
+  const message = describeNewUpdatesRefusal(kind, threadIds.size);
+  const view = useViewStore.getState();
+  const openThreadId = view.openId === null ? null : parseItemKey(view.openId).threadId;
+  if (openThreadId !== null && threadIds.size === 1 && threadIds.has(openThreadId)) {
+    view.setNewUpdatesRefusal({ threadId: openThreadId, holdId: useInboxStore.getState().holdId, message });
+  } else {
+    view.setFailure({ message, blocked: true, action: { label: 'Load updates', onAction: loadHeldItems } });
+  }
 }
 
 /**
@@ -47,9 +59,9 @@ export function runTriageAction(kind: TriageKind, targetKeys: string[], options?
   if (unavailableReasonNow(kind) !== null || targetKeys.length === 0) {
     return;
   }
-  const blockedVerb = BLOCKED_VERBS[kind];
-  if (blockedVerb !== undefined && targetsThreadWithNewUpdates(targetKeys)) {
-    useViewStore.getState().setFailure({ message: blockedMessage(blockedVerb, targetKeys), blocked: true, action: { label: 'Load updates', onAction: loadHeldItems } });
+  const refused = refusedKind(kind);
+  if (refused !== null && targetsThreadWithNewUpdates(targetKeys)) {
+    refuse(refused, targetKeys);
     return;
   }
   // The optimistic change is written before this call returns.

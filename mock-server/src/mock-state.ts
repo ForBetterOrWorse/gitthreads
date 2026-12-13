@@ -6,7 +6,7 @@ export const scenarios = ['none', 'rate-limited', 'server-error', 'empty', 'slow
 export type Scenario = (typeof scenarios)[number];
 
 /** What the next device-flow code does once the app polls it. */
-export const deviceOutcomes = ['approve', 'pending-then-approve', 'slow-down', 'deny', 'expire', 'hold', 'disabled', 'network', 'other'] as const;
+export const deviceOutcomes = ['approve', 'pending-then-approve', 'slow-down', 'deny', 'expire', 'hold', 'disabled', 'server-error', 'other'] as const;
 
 export type DeviceOutcome = (typeof deviceOutcomes)[number];
 

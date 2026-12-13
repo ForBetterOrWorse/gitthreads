@@ -19,6 +19,11 @@ alreadyGone: Array<string>,
  */
 refused: Array<RefusedBranch>, 
 /**
+ * Pull requests whose thread left the inbox during the run. They have no result and are not
+ * part of the run's total.
+ */
+skipped: Array<string>, 
+/**
  * The error that ended the run early, which every further request would hit too. `None` when
  * the run went through every id.
  */

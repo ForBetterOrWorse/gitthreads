@@ -64,9 +64,12 @@ function actions() {
 function Harness() {
   useKeyboardShortcuts({ onShowShortcuts });
   return (
-    <section id="thread-list">
-      <ThreadList />
-    </section>
+    <>
+      <section id="thread-list">
+        <ThreadList />
+      </section>
+      <section id="conversation-pane" tabIndex={-1} aria-label="Conversation" />
+    </>
   );
 }
 
@@ -214,6 +217,23 @@ describe('useKeyboardShortcuts', () => {
     await user.keyboard('e');
 
     expect(actions()).toEqual([['done', ['b']]]);
+  });
+
+  it.each([
+    { keys: 'e', expected: [['done', ['a']]], opened: [] },
+    { keys: 'o', expected: [], opened: ['a'] },
+  ])('should act with $keys on the open thread, not the highlighted row or the selection, while focus is in the conversation pane', async ({ keys, expected, opened }) => {
+    const user = userEvent.setup();
+    const openOnGithub = vi.fn();
+    installTauriMocks({ open_on_github: openOnGithub });
+    useViewStore.setState({ openId: 'a', focusedId: 'b', selection: new Set(['b']) });
+    render(<Harness />);
+    act(() => screen.getByRole('region', { name: 'Conversation' }).focus());
+
+    await user.keyboard(keys);
+
+    expect(actions()).toEqual(expected);
+    expect(openOnGithub.mock.calls.map(([args]) => args.threadId)).toEqual(opened);
   });
 
   it('should ignore an open thread that is not in the list', async () => {

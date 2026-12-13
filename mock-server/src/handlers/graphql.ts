@@ -66,6 +66,8 @@ function failureResponse(kind: MockFailureKind, path: string[], repo: string, ex
       return failed({ type: 'NOT_FOUND', path, message: `Could not resolve to a node at ${path.join('.')}.` });
     case 'restricted':
       return failed({ type: 'FORBIDDEN', path, message: RESTRICTION_MESSAGE(repo.split('/')[0]) });
+    case 'httpError':
+      return Response.json({ message: 'Validation Failed' }, { status: 422 });
     case 'branchProtected':
       // GitHub's own wording for this refusal is not on record; the app shows whatever message it gets.
       return failed({ path, message: 'Cannot delete this branch: it is protected by a branch protection rule.' });

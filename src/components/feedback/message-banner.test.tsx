@@ -8,7 +8,6 @@ function showBanner() {
   const onClick = vi.fn();
   render(
     <MessageBanner
-      placement="pane"
       message={{
         title: 'GitHub is unavailable',
         description: 'GitHub had a problem.',

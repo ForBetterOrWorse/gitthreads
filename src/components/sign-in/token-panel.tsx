@@ -5,10 +5,10 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import type { SignInError } from '../../ipc/bindings/SignInError';
 import { openLink } from '../../ipc/commands';
 import { BannerSlot } from '../app-shell/banner-slot';
+import { describeSignInProblem, type SignInPurpose } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { Link } from '../link';
 import { NEW_TOKEN_URL } from './new-token-url';
-import { OpenLinkFallback } from './open-link-fallback';
 import { OtherAccountBanner, otherAccountText } from './other-account-banner';
 import { ScopeIllustration } from './scope-illustration';
 import { storageText } from './storage-text';
@@ -36,13 +36,15 @@ type TokenPanelProps = {
   offerSignOut?: boolean;
   /** Why submitting is unavailable (offline or a rate limit). While set, the button is unavailable and shows the reason in a tooltip. */
   unavailableReason?: string | null;
+  /** Which action the panel serves. It words the message for a GitHub server error. */
+  purpose?: SignInPurpose;
 };
 
 function refusalText(signedIn: string, attempted: string, offerSignOut: boolean): string {
   return offerSignOut ? otherAccountText(signedIn, attempted) : `The token you used is for ${attempted}, and you're signed in as ${signedIn}. To switch accounts, sign out first.`;
 }
 
-function errorText(error: SignInError, offerSignOut: boolean): string {
+function errorText(error: SignInError, offerSignOut: boolean, purpose: SignInPurpose): string {
   switch (error.kind) {
     case 'invalid':
       return "Couldn't sign in with this token. Check that you copied all of it and that it hasn't expired.";
@@ -54,9 +56,10 @@ function errorText(error: SignInError, offerSignOut: boolean): string {
       return `${MISSING_LEAD} ${error.missing.join(', ')}. ${MISSING_FIX}`;
     case 'extraScopes':
       return `${EXTRA_LEAD} ${error.extra.join(', ')}. ${EXTRA_FIX_START} ${NEEDED_SCOPES.slice(0, -1).join(', ')}, and ${NEEDED_SCOPES[NEEDED_SCOPES.length - 1]} ${EXTRA_FIX_END}`;
-    case 'network':
-      // The Rust core sends a complete sentence, or GitHub's own message.
-      return error.message;
+    case 'offline':
+    case 'rateLimited':
+    case 'serverError':
+      return describeSignInProblem(error, purpose).text;
     case 'storage':
       return storageText(error.cause);
     case 'otherAccount':
@@ -79,7 +82,7 @@ function scopeList(scopes: string[], lastSeparator = ', '): ReactNode {
   ));
 }
 
-function errorContent(error: SignInError): ReactNode {
+function errorContent(error: SignInError, purpose: SignInPurpose): ReactNode {
   switch (error.kind) {
     case 'missingScopes':
       return (
@@ -94,7 +97,7 @@ function errorContent(error: SignInError): ReactNode {
         </>
       );
     default:
-      return errorText(error, false);
+      return errorText(error, false, purpose);
   }
 }
 
@@ -112,12 +115,11 @@ function Disclosure({ summary, children }: { summary: string; children: ReactNod
   );
 }
 
-export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', successText, mockTokens, offerSignOut = false, unavailableReason = null }: TokenPanelProps) {
+export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', successText, mockTokens, offerSignOut = false, unavailableReason = null, purpose = 'signIn' }: TokenPanelProps) {
   const [token, setToken] = useState('');
   // A new object per success, so a second replacement is announced again.
   const [success, setSuccess] = useState<{ text: string } | null>(null);
   const [revealed, setRevealed] = useState(false);
-  const [openFailed, setOpenFailed] = useState(false);
   const stepsId = useId();
   const scopeStepsId = useId();
   const moreStepsId = useId();
@@ -135,7 +137,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
   }, [tokenError]);
 
   // Any other failure shows above the button, where focus is not, so it is announced.
-  useAnnounceOnShow(submitError ? errorText(submitError, offerSignOut) : null, { key: submitError });
+  useAnnounceOnShow(submitError ? errorText(submitError, offerSignOut, purpose) : null, { key: submitError });
   useAnnounceOnShow(success?.text ?? null, { key: success });
 
   async function handleSubmit(event: FormEvent) {
@@ -156,7 +158,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
   }
 
   function handleOpenLink() {
-    openLink(NEW_TOKEN_URL).catch(() => setOpenFailed(true));
+    void openLink(NEW_TOKEN_URL);
   }
 
   const describedBy = [stepsId, scopeStepsId, moreStepsId, mockTokens ? mockHintId : null, tokenError ? errorId : null].filter(Boolean).join(' ');
@@ -173,14 +175,10 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
         <ol id={stepsId} className={styles.steps}>
           <li>
             Go to{' '}
-            {openFailed ? (
-              <>GitHub&apos;s classic token page</>
-            ) : (
-              <Link underline as="button" type="button" onClick={handleOpenLink}>
-                GitHub&apos;s classic token page
-              </Link>
-            )}
-            .<BannerSlot className={styles.fallback}>{openFailed ? <OpenLinkFallback address={NEW_TOKEN_URL} /> : null}</BannerSlot>
+            <Link underline as="button" type="button" onClick={handleOpenLink}>
+              GitHub&apos;s classic token page
+            </Link>
+            .
           </li>
         </ol>
         <Disclosure summary="Why a personal access token?">
@@ -215,8 +213,8 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
           <li>Paste the token below.</li>
         </ol>
       </Stack>
-      {/* Room for a one-line status stays reserved under the field, so the button does not move when it shows. */}
-      <FormControl className={tokenError || success ? undefined : styles.reserveStatus}>
+      {/* Room for a one-line status stays reserved under the field, so the button does not move when it shows. A message above the button takes that room instead. */}
+      <FormControl className={tokenError || success || submitError ? undefined : styles.reserveStatus}>
         <FormControl.Label>Personal access token</FormControl.Label>
         <TextInput
           ref={tokenRef}
@@ -243,7 +241,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
         ) : null}
         {tokenError ? (
           <FormControl.Validation variant="error" id={errorId}>
-            {errorContent(tokenError)}
+            {errorContent(tokenError, purpose)}
           </FormControl.Validation>
         ) : success ? (
           <FormControl.Validation variant="success">{success.text}</FormControl.Validation>
@@ -253,7 +251,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
         {submitError?.kind === 'otherAccount' && offerSignOut ? (
           <OtherAccountBanner signedIn={submitError.signedIn} attempted={submitError.attempted} />
         ) : submitError ? (
-          <InlineMessage variant="critical">{errorText(submitError, offerSignOut)}</InlineMessage>
+          <InlineMessage variant={submitError.kind === 'rateLimited' ? 'warning' : 'critical'}>{errorText(submitError, offerSignOut, purpose)}</InlineMessage>
         ) : null}
       </BannerSlot>
       <Stack direction="horizontal" justify="end" gap="none">

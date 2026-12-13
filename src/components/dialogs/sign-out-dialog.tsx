@@ -1,12 +1,16 @@
-import { Dialog, Spinner, Stack } from '@primer/react';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { Banner, Dialog, Spinner, Stack, Text, type DialogButtonProps } from '@primer/react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
+import type { UnsentCause } from '../../ipc/bindings/UnsentCause';
 import { sendQueuedActions } from '../../ipc/commands';
 import { useSessionStore } from '../../store/session-store';
+import { useSyncStore } from '../../store/sync-store';
+import { describeUnsentChanges } from '../feedback/github-errors';
+import styles from './sign-out-dialog.module.css';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 
 const SEND_TIMEOUT_MS = 10_000;
 const SENDING_TEXT = 'Sending your recent changes to GitHub before signing out.';
-const UNSENT_TEXT = "Couldn't send some changes to GitHub. If you sign out now, GitHub won't get them.";
 
 type SignOutDialogProps = {
   /** Called when the user cancels, and after a sign-out attempt that left the app signed in. */
@@ -16,9 +20,14 @@ type SignOutDialogProps = {
 export function SignOutDialog({ onClose }: SignOutDialogProps) {
   const signOut = useSessionStore((state) => state.signOut);
   const [attempt, setAttempt] = useState(0);
-  const [unsent, setUnsent] = useState(false);
+  const [unsent, setUnsent] = useState<UnsentCause | null>(null);
+  const offline = useSyncStore((state) => state.syncStatus?.state === 'offline');
+  const rateLimitResumeAt = useShownRateLimit();
+  const bannerId = useId();
   const signingOutRef = useRef(false);
-  useAnnounceOnShow(unsent ? UNSENT_TEXT : SENDING_TEXT, { key: `${attempt}:${unsent}` });
+  const unsentMessage = unsent === null ? null : describeUnsentChanges(unsent, rateLimitResumeAt);
+  const tryAgainBlocked = (unsent === 'offline' && offline) || (unsent === 'rateLimited' && rateLimitResumeAt !== null);
+  useAnnounceOnShow(unsentMessage === null ? SENDING_TEXT : unsentMessage.lines.join(' '), { key: `${attempt}:${unsent !== null}` });
 
   async function handleSignOut() {
     if (signingOutRef.current) {
@@ -30,20 +39,20 @@ export function SignOutDialog({ onClose }: SignOutDialogProps) {
     onClose();
   }
 
-  const onSendSettled = useEffectEvent((remaining: number) => {
-    if (remaining === 0) {
+  const onSendSettled = useEffectEvent((cause: UnsentCause | null) => {
+    if (cause === null) {
       void handleSignOut();
     } else {
-      setUnsent(true);
+      setUnsent(cause);
     }
   });
 
   useEffect(() => {
     // The dialog unmounts on cancel, which marks this send as stale so a late result cannot sign out.
     let stale = false;
-    void sendQueuedActions(SEND_TIMEOUT_MS).then(({ remaining }) => {
+    void sendQueuedActions(SEND_TIMEOUT_MS).then(({ cause }) => {
       if (!stale) {
-        onSendSettled(remaining);
+        onSendSettled(cause);
       }
     });
     return () => {
@@ -52,30 +61,39 @@ export function SignOutDialog({ onClose }: SignOutDialogProps) {
   }, [attempt]);
 
   function handleTryAgain() {
-    setUnsent(false);
+    if (tryAgainBlocked) {
+      return;
+    }
+    setUnsent(null);
     setAttempt((value) => value + 1);
   }
 
+  const footerButtons: DialogButtonProps[] =
+    unsent === null
+      ? [{ buttonType: 'default', content: 'Cancel', autoFocus: true, onClick: onClose }]
+      : [
+          { buttonType: 'danger', content: 'Sign out anyway', onClick: () => void handleSignOut() },
+          { buttonType: 'default', content: 'Try again', autoFocus: true, 'aria-disabled': tryAgainBlocked, 'aria-describedby': tryAgainBlocked ? bannerId : undefined, onClick: handleTryAgain },
+        ];
+
   return (
-    <Dialog
-      title="Sign out"
-      width="large"
-      onClose={onClose}
-      footerButtons={
-        unsent
-          ? [
-              { buttonType: 'danger', content: 'Sign out anyway', onClick: () => void handleSignOut() },
-              { buttonType: 'primary', content: 'Try again', autoFocus: true, onClick: handleTryAgain },
-            ]
-          : [{ buttonType: 'default', content: 'Cancel', autoFocus: true, onClick: onClose }]
-      }
-    >
-      {unsent ? (
-        UNSENT_TEXT
+    <Dialog title="Sign out" width="large" onClose={onClose} footerButtons={footerButtons}>
+      {unsentMessage !== null ? (
+        <Banner id={bannerId} variant="warning" title={unsentMessage.title} hideTitle>
+          <Banner.Description>
+            <Stack gap="condensed">
+              {unsentMessage.lines.map((line) => (
+                <Text key={line} as="p" size="medium" className={styles.line}>
+                  {line}
+                </Text>
+              ))}
+            </Stack>
+          </Banner.Description>
+        </Banner>
       ) : (
         <Stack direction="horizontal" align="center" gap="condensed">
           <Spinner size="small" srText={null} />
-          <span>{SENDING_TEXT}</span>
+          <Text size="medium">{SENDING_TEXT}</Text>
         </Stack>
       )}
     </Dialog>

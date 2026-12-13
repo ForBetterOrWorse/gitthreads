@@ -1,14 +1,18 @@
 import { Banner } from '@primer/react';
 import { useViewStore } from '../../store/view-store';
-import { BannerSlot } from '../app-shell/banner-slot';
+import { BannerSlot } from './banner-slot';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 
-type FailureBannerProps = {
-  /** Called after the banner is dismissed or its action runs, to return focus to the list. */
+type ActionFailureBannerProps = {
+  /** Called after the banner is dismissed, to move focus off the leaving button. */
   onDismiss: () => void;
 };
 
-export function FailureBanner({ onDismiss }: FailureBannerProps) {
+/**
+ * The result of a triage press that no control can hold: the press may come from a row button that disappears, the bulk bar, or a key.
+ * A local save failure (a full disk) and Done or Read refused on a thread that isn't open because it has new updates.
+ */
+export function ActionFailureBanner({ onDismiss }: ActionFailureBannerProps) {
   const failure = useViewStore((state) => state.failure);
 
   function handleDismiss() {
@@ -35,8 +39,9 @@ export function FailureBanner({ onDismiss }: FailureBannerProps) {
             action ? (
               <Banner.PrimaryAction
                 onClick={() => {
+                  // The action moves focus itself, such as to the first loaded item.
+                  useViewStore.getState().setFailure(null);
                   action.onAction();
-                  handleDismiss();
                 }}
               >
                 {action.label}

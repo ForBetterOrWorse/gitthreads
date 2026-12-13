@@ -335,7 +335,6 @@ pub(crate) mod test_support {
             oauth_url: uri.to_owned(),
             oauth_client_id: "mock-client-id".to_owned(),
             mock_mode: true,
-            mock_open_link_fails: false,
             keychain_service: "test".to_owned(),
             accounts_dir_name: "accounts".to_owned(),
             active_account_file_name: "active-account".to_owned(),

@@ -4,6 +4,7 @@ import type { AutoDoneRule } from '../../ipc/bindings/AutoDoneRule';
 import type { AutoDoneSetting } from '../../ipc/bindings/AutoDoneSetting';
 import { getAutoDoneRules, setAutoDoneRule } from '../../ipc/commands';
 import styles from './auto-done-settings.module.css';
+import { SettingSaveError } from './setting-save-error';
 
 type RuleRow = { rule: AutoDoneRule; label: string; caption?: string };
 
@@ -39,11 +40,12 @@ export function AutoDoneIntro() {
   );
 }
 
-type AutoDoneRowProps = RuleRow & { headingId: string; checked: boolean; onChange: (rule: AutoDoneRule, enabled: boolean) => void };
+type AutoDoneRowProps = RuleRow & { headingId: string; checked: boolean; failed: boolean; onChange: (rule: AutoDoneRule, enabled: boolean) => void };
 
-function AutoDoneRow({ rule, label, caption, headingId, checked, onChange }: AutoDoneRowProps) {
+function AutoDoneRow({ rule, label, caption, headingId, checked, failed, onChange }: AutoDoneRowProps) {
   const labelId = useId();
   const captionId = useId();
+  const errorId = useId();
 
   return (
     <li className={styles.row}>
@@ -52,19 +54,26 @@ function AutoDoneRow({ rule, label, caption, headingId, checked, onChange }: Aut
           <Text id={labelId} size="medium">
             {label}
           </Text>
-          <ToggleSwitch aria-labelledby={`${headingId} ${labelId}`} aria-describedby={caption ? captionId : undefined} size="small" checked={checked} onChange={(next) => onChange(rule, next)} />
+          <ToggleSwitch
+            aria-labelledby={`${headingId} ${labelId}`}
+            aria-describedby={failed ? (caption ? `${captionId} ${errorId}` : errorId) : caption ? captionId : undefined}
+            size="small"
+            checked={checked}
+            onChange={(next) => onChange(rule, next)}
+          />
         </Stack>
         {caption ? (
           <Text id={captionId} size="small" className={styles.caption}>
             {caption}
           </Text>
         ) : null}
+        <SettingSaveError id={errorId} failed={failed} />
       </Stack>
     </li>
   );
 }
 
-function AutoDoneGroup({ heading, rows, isOn, onChange }: { heading: string; rows: RuleRow[]; isOn: (rule: AutoDoneRule) => boolean; onChange: (rule: AutoDoneRule, enabled: boolean) => void }) {
+function AutoDoneGroup({ heading, rows, isOn, hasFailed, onChange }: { heading: string; rows: RuleRow[]; isOn: (rule: AutoDoneRule) => boolean; hasFailed: (rule: AutoDoneRule) => boolean; onChange: (rule: AutoDoneRule, enabled: boolean) => void }) {
   const headingId = useId();
 
   return (
@@ -74,7 +83,7 @@ function AutoDoneGroup({ heading, rows, isOn, onChange }: { heading: string; row
       </Heading>
       <ul className={styles.list}>
         {rows.map((row) => (
-          <AutoDoneRow key={row.rule} {...row} headingId={headingId} checked={isOn(row.rule)} onChange={onChange} />
+          <AutoDoneRow key={row.rule} {...row} headingId={headingId} checked={isOn(row.rule)} failed={hasFailed(row.rule)} onChange={onChange} />
         ))}
       </ul>
     </Stack>
@@ -83,6 +92,7 @@ function AutoDoneGroup({ heading, rows, isOn, onChange }: { heading: string; row
 
 export function AutoDoneSettings() {
   const [settings, setSettings] = useState<AutoDoneSetting[] | null>(null);
+  const [failedRules, setFailedRules] = useState<ReadonlySet<AutoDoneRule>>(new Set());
 
   useEffect(() => {
     let active = true;
@@ -97,7 +107,17 @@ export function AutoDoneSettings() {
   }, []);
 
   async function change(rule: AutoDoneRule, enabled: boolean) {
-    await setAutoDoneRule(rule, enabled);
+    try {
+      await setAutoDoneRule(rule, enabled);
+    } catch {
+      setFailedRules((current) => new Set(current).add(rule));
+      return;
+    }
+    setFailedRules((current) => {
+      const next = new Set(current);
+      next.delete(rule);
+      return next;
+    });
     setSettings((current) => {
       if (current === null) {
         throw new Error('The switches render only after the settings load.');
@@ -115,7 +135,7 @@ export function AutoDoneSettings() {
   return (
     <Stack gap="spacious">
       {GROUPS.map((group) => (
-        <AutoDoneGroup key={group.heading} {...group} isOn={isOn} onChange={(rule, enabled) => void change(rule, enabled)} />
+        <AutoDoneGroup key={group.heading} {...group} isOn={isOn} hasFailed={(rule) => failedRules.has(rule)} onChange={(rule, enabled) => void change(rule, enabled)} />
       ))}
     </Stack>
   );

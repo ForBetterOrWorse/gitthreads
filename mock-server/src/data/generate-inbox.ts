@@ -582,7 +582,7 @@ export interface MockNoConversation {
 export type MockConversation = MockIssueConversation | MockPullRequestConversation | MockDiscussionConversation | MockCommitConversation | MockReleaseConversation | MockNoConversation;
 
 /** How a failing request fails. Each kind is a response GitHub gives. */
-export type MockFailureKind = 'serverError' | 'rateLimited' | 'forbidden' | 'notFound' | 'restricted' | 'branchProtected';
+export type MockFailureKind = 'serverError' | 'rateLimited' | 'forbidden' | 'notFound' | 'restricted' | 'branchProtected' | 'httpError';
 
 /**
  * The request of a thread that fails: `conversation` is the conversation request of its type (the GraphQL query, or the REST
@@ -2862,6 +2862,8 @@ interface ErrorCase {
   /** A merged pull request whose branch a rule forbids deleting, so the app never offers to delete it. */
   protection?: MockBranchProtection;
   unreadableReference?: true;
+  /** A merged pull request by the user whose branch deletes without trouble, so a bulk run has pull requests to work through. */
+  deletable?: true;
 }
 
 /** The workflow run branch of the CI run case. The workflow runs request names it, which is how the mock finds the case. */
@@ -2869,6 +2871,12 @@ export const ERROR_CASE_CI_BRANCH = 'error-case-ci';
 
 const notFound = (operation: MockFailureOperation): MockFailure => ({ operation, kind: 'notFound' });
 const refresh = (kind: MockFailureKind): MockFailure => ({ operation: 'conversation', kind, timing: 'afterRefresh' });
+
+/** How many merged pull requests with a deletable branch the error cases hold, enough to watch a bulk run's progress. */
+const DELETABLE_CASE_COUNT = 8;
+
+/** How many extra merged pull requests whose `deleteRef` is refused by branch protection, so a run's Not deleted list has several rows. */
+const PROTECTED_AT_DELETE_CASE_COUNT = 5;
 
 /** In the order of their place in the inbox, newest first, so each group sits together. Each title names the request that fails and how. */
 const errorCases: readonly ErrorCase[] = [
@@ -2903,6 +2911,15 @@ const errorCases: readonly ErrorCase[] = [
   { number: 28, title: 'Conversation: cross-reference from a private repository', type: 'PullRequest', unreadableReference: true },
   { number: 29, title: 'Delete branch: protected by a branch protection rule', type: 'PullRequest', protection: 'branchProtection' },
   { number: 30, title: 'Delete branch: protected by a ruleset', type: 'PullRequest', protection: 'ruleset' },
+  { number: 31, title: "Delete branch: org hasn't approved", type: 'PullRequest', failure: { operation: 'deleteRef', kind: 'restricted' } },
+  { number: 32, title: 'Delete branch: other HTTP error', type: 'PullRequest', failure: { operation: 'deleteRef', kind: 'httpError' } },
+  ...Array.from({ length: DELETABLE_CASE_COUNT }, (_, index): ErrorCase => ({ number: 33 + index, title: `Delete branch: merged pull request ${index + 1}`, type: 'PullRequest', deletable: true })),
+  ...Array.from({ length: PROTECTED_AT_DELETE_CASE_COUNT }, (_, index): ErrorCase => ({
+    number: 33 + DELETABLE_CASE_COUNT + index,
+    title: `Delete branch: branch protection ${index + 2}`,
+    type: 'PullRequest',
+    failure: { operation: 'deleteRef', kind: 'branchProtected' },
+  })),
 ];
 
 /** Outside the range of drawn repository ids, so it never matches a generated one. */
@@ -2922,7 +2939,10 @@ const protectionDescriptions: Record<MockBranchProtection, string> = {
   ruleset: "A ruleset forbids deleting this merged pull request's branch, so the app offers no Delete branch.",
 };
 
-function errorCaseDescription({ failure, branchChange, protection, unreadableReference }: ErrorCase): string {
+function errorCaseDescription({ failure, branchChange, protection, unreadableReference, deletable }: ErrorCase): string {
+  if (deletable) {
+    return 'A merged pull request whose head branch can be deleted. Deleting it works, and a mock reset brings the branch back.';
+  }
   if (protection) {
     return protectionDescriptions[protection];
   }
@@ -2963,8 +2983,8 @@ function referenceComment(position: string, author: MockAuthor, createdAt: strin
 
 /** The pull request of a case. A Delete branch case is merged, by the user, with a head branch that still exists and is not the default branch: when the app offers Delete branch. */
 function errorCasePullRequest(errorCase: ErrorCase, { repo, self, other, createdAt, description }: ErrorCaseContext): MockPullRequestConversation {
-  const { number, title, failure, branchChange, protection, unreadableReference } = errorCase;
-  const merged = failure?.operation === 'deleteRef' || branchChange !== undefined || protection !== undefined;
+  const { number, title, failure, branchChange, protection, unreadableReference, deletable } = errorCase;
+  const merged = failure?.operation === 'deleteRef' || branchChange !== undefined || protection !== undefined || deletable === true;
   const headRefName = `fix/error-case-${number}`;
   const headRefOid = String(number).padStart(40, '0');
   return {
@@ -3048,11 +3068,11 @@ function errorCaseSubject(errorCase: ErrorCase, context: ErrorCaseContext): { co
   }
 }
 
-function errorCaseReason({ type, failure, branchChange, protection }: ErrorCase): string {
+function errorCaseReason({ type, failure, branchChange, protection, deletable }: ErrorCase): string {
   if (type === 'CheckSuite') {
     return 'ci_activity';
   }
-  return failure?.operation === 'deleteRef' || branchChange !== undefined || protection !== undefined ? 'author' : 'subscribed';
+  return failure?.operation === 'deleteRef' || branchChange !== undefined || protection !== undefined || deletable === true ? 'author' : 'subscribed';
 }
 
 /**

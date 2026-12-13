@@ -188,7 +188,7 @@ pub async fn queued_action_count(app: AppHandle) -> Result<u32, AppError> {
 }
 
 /// Sends every queued action now and waits up to `timeout_ms` for the worker to finish or stop
-/// (offline, signed-in state rejected, rate limit). Resolves with the entries left. It takes no
+/// (offline, signed-in state unreadable, rate limit). Resolves with the entries left and why. It takes no
 /// session or credential lock, because the worker needs `fresh_access_token` to send.
 #[tauri::command]
 pub async fn send_queued_actions(
@@ -196,12 +196,14 @@ pub async fn send_queued_actions(
     timeout_ms: u32,
 ) -> Result<SendQueuedResult, AppError> {
     let Some(queue) = app.state::<AppState>().action_queue() else {
-        return Ok(SendQueuedResult { remaining: 0 });
+        return Ok(SendQueuedResult {
+            remaining: 0,
+            cause: None,
+        });
     };
-    let remaining = queue
+    queue
         .send_all(Duration::from_millis(u64::from(timeout_ms)))
-        .await?;
-    Ok(SendQueuedResult { remaining })
+        .await
 }
 
 #[cfg(test)]

@@ -1,10 +1,14 @@
-import { AlertIcon } from '@primer/octicons-react';
+import { AlertIcon, CheckCircleIcon, InfoIcon } from '@primer/octicons-react';
 import type { AuthMethod } from '../../ipc/bindings/AuthMethod';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
+import type { BranchRefusal } from '../../ipc/bindings/BranchRefusal';
+import type { DeviceSignInFailure } from '../../ipc/bindings/DeviceSignInFailure';
 import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
 import type { QueueFailing } from '../../ipc/bindings/QueueFailing';
+import type { SignInError } from '../../ipc/bindings/SignInError';
 import type { SubjectType } from '../../ipc/bindings/SubjectType';
 import type { TriageKind } from '../../ipc/bindings/TriageKind';
+import type { UnsentCause } from '../../ipc/bindings/UnsentCause';
 import { formatTime } from '../app-shell/format-time';
 import type { Message } from './message';
 
@@ -217,11 +221,33 @@ const DELETE_BRANCH_TITLE = "Couldn't delete the branch.";
 export function describeDeleteBranchFailure(failure: DeleteBranchFailure, wait: DeleteBranchWait): DeleteBranchEntry | null {
   switch (failure.kind) {
     case 'refused':
-      return { title: DELETE_BRANCH_TITLE, description: failure.reason, actions: ['viewPullRequest'] };
-    case 'githubDenied':
-      return { title: DELETE_BRANCH_TITLE, description: failure.message, actions: ['viewPullRequest'] };
+      return { title: DELETE_BRANCH_TITLE, description: describeBranchRefusal(failure.reason), actions: ['viewPullRequest'] };
     case 'request':
       return describeRequestFailure(failure.error, wait);
+  }
+}
+
+/** Why a branch stays, as a sentence. GitHub's own message passes through for a denial, because it names the rule that blocked the delete. */
+export function describeBranchRefusal(reason: BranchRefusal): string {
+  switch (reason.kind) {
+    case 'notAPullRequest':
+      return "This thread isn't a pull request.";
+    case 'notMerged':
+      return "The pull request isn't merged.";
+    case 'branchGone':
+      return 'The branch no longer exists.';
+    case 'newCommits':
+      return 'New commits were pushed after the merge.';
+    case 'defaultBranch':
+      return "It's the repository's default branch.";
+    case 'protected':
+      return 'A branch protection rule or ruleset forbids deleting it.';
+    case 'noPullRequest':
+      return "The pull request wasn't found.";
+    case 'orgBlocked':
+      return `${reason.org ?? 'The organization'} hasn't approved GitThreads. You can delete the branch on GitHub.`;
+    case 'githubDenied':
+      return reason.message;
   }
 }
 
@@ -254,26 +280,75 @@ function describeRequestFailure(error: ConversationError, wait: DeleteBranchWait
   }
 }
 
-/**
- * Why a bulk branch deletion stopped, shown beside the Delete merged branches button, which is the retry.
- * `null` for a session that ended, which the sign-in screen answers. Only offline, a rate limit, and an ended session stop a run.
- */
-export function describeDeleteMergedBranchesStop(error: ConversationError): string | null {
-  switch (error.kind) {
-    case 'sessionEnded':
-      return null;
+/** What the Delete merged branches dialog says at its top, or in the middle of a run. */
+export type DeleteMergedBranchesSituation =
+  { kind: 'offline' } | { kind: 'rateLimited'; resumeAt: string } | { kind: 'running' } | { kind: 'allDeleted'; count: number } | { kind: 'someNotDeleted'; count: number } | { kind: 'serverError' } | { kind: 'signInUnreadable' };
+
+/** The banner at the top of the Delete merged branches dialog. A rate limit's time is the one the app banner shows, so the caller passes it from the shared selector. */
+export function describeDeleteMergedBranches(situation: DeleteMergedBranchesSituation): Message {
+  const icons = { warning: AlertIcon, info: InfoIcon, success: CheckCircleIcon };
+  const line = (title: string, description: string, variant: keyof typeof icons = 'warning'): Message => ({ title, description, variant, icon: icons[variant], hideTitle: true });
+  switch (situation.kind) {
     case 'offline':
-      return "Couldn't reach GitHub. You can delete the branches once you're back online.";
+      return line('Offline', "Can't delete branches while you're offline. Check your connection.");
     case 'rateLimited':
-      return `${RATE_LIMIT_PROBLEM} You can delete the branches after ${formatTime(error.resumeAt)}.`;
-    case 'gone':
-    case 'notFound':
-    case 'forbidden':
-    case 'restricted':
+      return line('Rate limited', `Can't delete branches while GitHub's rate limit is reached. You can delete them after ${formatTime(situation.resumeAt)}.`);
+    case 'running':
+      return line('Deleting', 'Deleting merged branches…', 'info');
+    case 'allDeleted':
+      return line('Deleted', `Deleted ${situation.count} merged ${situation.count === 1 ? 'branch' : 'branches'}.`, 'success');
+    case 'someNotDeleted':
+      return line('Not all deleted', `Couldn't delete ${situation.count} merged ${situation.count === 1 ? 'branch' : 'branches'}.`);
     case 'serverError':
+      return line('Stopped', "Couldn't finish deleting merged branches. GitHub is having trouble.");
     case 'signInUnreadable':
-    case 'other':
-      throw new Error(`A bulk branch deletion never stops on a ${error.kind} request failure.`);
+      return line('Sign-in unreadable', "Couldn't read your GitHub sign-in. To try again, press Delete merged branches and choose Always Allow when macOS asks.");
+  }
+}
+
+/** What the Sign out dialog says at its top when the queued changes could not be sent: the cause line, then what signing out now costs. A rate limit's time is the one the app banner shows, so the caller passes it from the shared selector. */
+export function describeUnsentChanges(cause: UnsentCause, rateLimitResumeAt: string | null): { title: string; lines: [string, string] } {
+  const consequence = 'If you sign out now, your unsent changes will be lost.';
+  switch (cause) {
+    case 'offline':
+      return { title: 'Offline', lines: ["Can't send your recent changes while you're offline.", consequence] };
+    case 'rateLimited':
+      return { title: 'Rate limited', lines: [`Can't send your recent changes while GitHub's rate limit is reached.${rateLimitResumeAt === null ? '' : ` You can send them after ${formatTime(rateLimitResumeAt)}.`}`, consequence] };
+    case 'signIn':
+      return { title: 'Sign-in unreadable', lines: ["Couldn't read your GitHub sign-in. Press Try again, then choose Always Allow when macOS asks.", consequence] };
+    case 'githubTrouble':
+      return { title: 'Changes not sent', lines: ["Couldn't send some changes to GitHub.", consequence] };
+  }
+}
+
+export const DELETE_MERGED_BRANCHES_STARTED = 'Deleting merged branches.';
+
+/** What a screen reader hears when a run ends, or `null` when another screen answers (the sign-in screen for a session that ended). */
+export function describeDeleteMergedBranchesEnd(end: { kind: 'allDeleted'; deleted: number } | { kind: 'someNotDeleted'; notDeleted: number } | { kind: 'stopped'; stop: ConversationError }): string | null {
+  switch (end.kind) {
+    case 'allDeleted':
+      return `Deleted ${end.deleted} merged ${end.deleted === 1 ? 'branch' : 'branches'}.`;
+    case 'someNotDeleted':
+      return `Couldn't delete ${end.notDeleted} merged ${end.notDeleted === 1 ? 'branch' : 'branches'}.`;
+    case 'stopped':
+      switch (end.stop.kind) {
+        case 'sessionEnded':
+          return null;
+        case 'offline':
+          return "Couldn't finish deleting merged branches. You're offline.";
+        case 'rateLimited':
+          return "Couldn't finish deleting merged branches. GitHub's rate limit is reached.";
+        case 'serverError':
+        case 'other':
+          return "Couldn't finish deleting merged branches. GitHub is having trouble.";
+        case 'signInUnreadable':
+          return "Couldn't read your GitHub sign-in.";
+        case 'gone':
+        case 'notFound':
+        case 'forbidden':
+        case 'restricted':
+          throw new Error(`A bulk branch deletion never stops on a ${end.stop.kind} request failure.`);
+      }
   }
 }
 
@@ -310,24 +385,25 @@ export function describeSyncFailure(kind: SyncFailureKind, context: { retryAt: s
 /** "items" when the action targets attention items (a Need attention view), "threads" otherwise. */
 export type Noun = 'items' | 'threads';
 
-/** The user's own action could not be saved on this computer. */
+/** The user's own action could not be saved on the user's computer. A full disk is the realistic cause. */
 export function describeLocalFailure(kind: TriageKind, noun: Noun): string {
-  switch (kind) {
-    case 'done':
-      return `Couldn't mark ${noun} as done. Try again later.`;
-    case 'read':
-      return `Couldn't mark ${noun} as read. Try again later.`;
-    case 'unread':
-      return `Couldn't mark ${noun} as unread. Try again later.`;
-    case 'unsubscribe':
-      return `Couldn't unsubscribe from ${noun}. Try again later.`;
-    case 'subscribe':
-      return `Couldn't subscribe to ${noun}. Try again later.`;
-    case 'bookmark':
-      return `Couldn't bookmark ${noun}. Try again later.`;
-    case 'unbookmark':
-      return "Couldn't remove the bookmarks. Try again later.";
-  }
+  return `${LOCAL_FAILURES[kind](noun)} Free up disk space on your computer, then try again.`;
+}
+
+const LOCAL_FAILURES: Record<TriageKind, (noun: Noun) => string> = {
+  done: (noun) => `Couldn't mark ${noun} as done.`,
+  read: (noun) => `Couldn't mark ${noun} as read.`,
+  unread: (noun) => `Couldn't mark ${noun} as unread.`,
+  unsubscribe: (noun) => `Couldn't unsubscribe from ${noun}.`,
+  subscribe: (noun) => `Couldn't subscribe to ${noun}.`,
+  bookmark: (noun) => `Couldn't bookmark ${noun}.`,
+  unbookmark: () => "Couldn't remove the bookmarks.",
+};
+
+/** Done or Read refused because GitHub would also mark activity a held sync brought and the user hasn't seen. */
+export function describeNewUpdatesRefusal(kind: 'done' | 'read', threadCount: number): string {
+  const verb = kind === 'done' ? 'mark as done' : 'mark as read';
+  return threadCount === 1 ? `Can't ${verb} because this thread has new updates.` : `Can't ${verb} because some of these threads have new updates.`;
 }
 
 /** What a failing queued change would have done, after "Couldn't". Unread and the bookmarks never reach GitHub, so they never fail in the queue. */
@@ -386,3 +462,33 @@ export function describeUnavailable(offline: boolean, rateLimitResumeAt: string 
   }
   return rateLimitResumeAt === null ? null : `Unavailable until ${formatTime(rateLimitResumeAt)}`;
 }
+
+/** What a failed sign-in request says when the cause is GitHub or the connection, not the token. */
+export type SignInProblem = { kind: 'offline' } | { kind: 'rateLimited'; resumeAt: string } | { kind: 'serverError' };
+
+/** `replaceToken` is Replace token in Settings. It words the server error for that action. */
+export type SignInPurpose = 'signIn' | 'replaceToken';
+
+/** Narrows a sign-in failure to the three kinds that are about GitHub or the connection, not the token. */
+export function isSignInProblem<T extends SignInError | DeviceSignInFailure>(failure: T): failure is Extract<T, SignInProblem> {
+  return failure.kind === 'offline' || failure.kind === 'rateLimited' || failure.kind === 'serverError';
+}
+
+/** The sign-in screen has no sync and no app banner, so a banner at the top of the screen states each reason itself. A rate limit is a warning because the buttons wait it out. */
+export function describeSignInProblem(problem: SignInProblem, purpose: SignInPurpose = 'signIn'): { title: string; text: string; variant: 'warning' | 'critical' } {
+  switch (problem.kind) {
+    case 'offline':
+      return { title: "Can't reach GitHub", text: "Couldn't reach GitHub. Check your connection and try again.", variant: 'warning' };
+    case 'rateLimited':
+      return { title: 'Rate limited', text: `Can't sign in while GitHub's rate limit is reached. You can sign in after ${formatTime(problem.resumeAt)}.`, variant: 'warning' };
+    case 'serverError':
+      return {
+        title: 'GitHub is having trouble',
+        text: purpose === 'replaceToken' ? "Couldn't replace the token. GitHub is having trouble. Try again in a few minutes." : "Couldn't sign in. GitHub is having trouble. Try again in a few minutes.",
+        variant: 'critical',
+      };
+  }
+}
+
+/** Shown under a settings switch when saving it fails. The only cause is the local database refusing a write, such as a full disk. */
+export const SETTING_SAVE_FAILED = "Couldn't save this setting. Free up disk space on your computer, then try the switch again.";

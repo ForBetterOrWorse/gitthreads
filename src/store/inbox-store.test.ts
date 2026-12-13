@@ -148,6 +148,25 @@ describe('inbox store', () => {
       expect(useInboxStore.getState().hasNewUpdates('b')).toBe(false);
     });
 
+    it('should keep one hold id while later syncs replace the held changes, and start another after they are shown', async () => {
+      let next = [makeThread('a', { updatedAt: '2026-02-01T00:00:00Z' }), makeThread('b')];
+      await start(() => next);
+      const before = useInboxStore.getState().holdId;
+
+      await emitSync();
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(next));
+      next = [makeThread('a', { updatedAt: '2026-02-02T00:00:00Z' }), makeThread('b')];
+      await emitSync();
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(next));
+      expect(useInboxStore.getState().holdId).toBe(before + 1);
+
+      useInboxStore.getState().showHeld();
+      next = [makeThread('a', { updatedAt: '2026-02-03T00:00:00Z' }), makeThread('b')];
+      await emitSync();
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(next));
+      expect(useInboxStore.getState().holdId).toBe(before + 2);
+    });
+
     it('should hold a thread that returns to the list, such as a failing auto-done, until the held changes are shown', async () => {
       const returning = [makeThread('a'), makeThread('b'), makeThread('c')];
       await start(() => returning);
@@ -408,7 +427,7 @@ describe('inbox store', () => {
       await useInboxStore.getState().applyAction('bookmark', ['a']);
 
       expect(useInboxStore.getState().visibleThreads()[0].bookmarked).toBe(false);
-      expect(useViewStore.getState().failure).toEqual({ message: "Couldn't bookmark threads. Try again later." });
+      expect(useViewStore.getState().failure).toEqual({ message: "Couldn't bookmark threads. Free up disk space on your computer, then try again." });
     });
 
     it('should keep pending edits for threads still in flight when inbox-changed reloads the snapshot', async () => {
@@ -595,7 +614,7 @@ describe('inbox store', () => {
         ['mention', true],
         ['review-requested', true],
       ]);
-      expect(useViewStore.getState().failure).toEqual({ message: "Couldn't mark items as read. Try again later." });
+      expect(useViewStore.getState().failure).toEqual({ message: "Couldn't mark items as read. Free up disk space on your computer, then try again." });
     });
 
     describe('with a held event in the item', () => {

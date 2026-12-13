@@ -15,6 +15,7 @@ import { useViewStore } from '../store/view-store';
 import { focusPane, type Pane } from './focus-pane';
 import { isEditableElement } from './is-editable-element';
 
+const CONVERSATION_PANE_SELECTOR = '#conversation-pane';
 const SEARCH_FIELD_SELECTOR = 'input[aria-label="Search titles and numbers"]';
 // Dialogs and menus handle their own keys.
 const OWN_KEYS_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"]';
@@ -62,14 +63,22 @@ function isShortcutEvent(event: KeyboardEvent): boolean {
   return !isEditableElement(target) && target?.closest(OWN_KEYS_SELECTOR) == null;
 }
 
-function targetItem(): ListItem | null {
+/**
+ * The item a key acts on. While focus is in the conversation pane, that is the open thread, which the pane's header buttons act on.
+ * Elsewhere it is the highlighted row, else the open thread.
+ */
+function targetItem(inConversation: boolean): ListItem | null {
   const { focusedId, openId } = useViewStore.getState();
-  const key = focusedId ?? openId;
+  const key = inConversation ? openId : (focusedId ?? openId);
   return currentItems().find((item) => item.key === key) ?? null;
 }
 
-/** The keys of the selected items in list order, or the target item's key when nothing is selected. */
-function triageTargetKeys(): string[] {
+/** The keys of the selected items in list order, or the target item's key when nothing is selected. In the conversation pane, only the open thread's key. */
+function triageTargetKeys(inConversation: boolean): string[] {
+  if (inConversation) {
+    const item = targetItem(true);
+    return item === null ? [] : [item.key];
+  }
   const { selection } = useViewStore.getState();
   const selected = currentItems()
     .filter((item) => selection.has(item.key))
@@ -77,7 +86,7 @@ function triageTargetKeys(): string[] {
   if (selected.length > 0) {
     return selected;
   }
-  const item = targetItem();
+  const item = targetItem(false);
   return item === null ? [] : [item.key];
 }
 
@@ -162,10 +171,11 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
       if (!usePreferencesStore.getState().singleKeyShortcuts) {
         return;
       }
+      const inConversation = event.target instanceof Element && event.target.closest(CONVERSATION_PANE_SELECTOR) !== null;
       // Caps Lock turns a plain `r` into `'R'`, so the letter picks the action and Shift alone picks the direction.
       const key = event.key.toLowerCase();
       if (TRIAGE_KEYS.has(key)) {
-        const keys = triageTargetKeys();
+        const keys = triageTargetKeys(inConversation);
         if (keys.length === 0) {
           return;
         }
@@ -186,13 +196,13 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
         }
         return;
       }
-      const item = targetItem();
+      const item = targetItem(inConversation);
       if (item === null) {
         return;
       }
       switch (key) {
         case 'o':
-          openItemsOnGithub(triageTargetKeys());
+          openItemsOnGithub(triageTargetKeys(inConversation));
           break;
         case 'x':
           toggleSelection(item);
