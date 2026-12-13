@@ -3165,7 +3165,15 @@ interface BotPullRequestPlan {
 const botPullRequestPlans: readonly BotPullRequestPlan[] = [
   { repo: 'mock-org/web-app', title: 'Bump vite from 5.4.1 to 5.4.2', author: 'dependabot', outcome: 'open', unread: true, hoursAgo: 3, comment: { author: 'github-actions', text: 'All checks passed. Preview deployed to the staging environment.' } },
   { repo: 'mock-org/api-server', title: 'Update dependency typescript to v5.6.3', author: 'renovate', outcome: 'merged', unread: true, hoursAgo: 9 },
-  { repo: 'mock-org/design-system', title: 'Bump eslint from 9.9.0 to 9.10.0', author: 'dependabot', outcome: 'closed', unread: false, hoursAgo: 30, comment: { author: 'dependabot', text: 'Superseded by a newer version of eslint. This pull request is closed.' } },
+  {
+    repo: 'mock-org/design-system',
+    title: 'Bump eslint from 9.9.0 to 9.10.0',
+    author: 'dependabot',
+    outcome: 'closed',
+    unread: false,
+    hoursAgo: 30,
+    comment: { author: 'dependabot', text: 'Superseded by a newer version of eslint. This pull request is closed.' },
+  },
   { repo: '{login}/side-project', title: 'ci: pin GitHub Actions to commit SHAs', author: 'github-actions', outcome: 'open', unread: true, hoursAgo: 15 },
 ];
 
@@ -3192,7 +3200,10 @@ function buildBotPullRequest(ctx: Context, plan: BotPullRequestPlan, index: numb
     items.push({ type: 'event', id: nextId(ctx, 'EV'), event: 'closed', actor: author.login, stateReason: 'COMPLETED', createdAt: toIso(updatedMs) });
   }
   const { body, bodyHtml } = paragraph(`Automated update opened by ${plan.author}: ${plan.title}.`);
-  const headRefName = `${plan.author}/${number}-${plan.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-$/, '')}`;
+  const headRefName = `${plan.author}/${number}-${plan.title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/-$/, '')}`;
   const headRefOid = hex40(createRandom(number));
   const subjectUrl = `${apiUrl(repo)}/pulls/${number}`;
   const id = String(BOT_THREAD_ID_BASE + index);
@@ -3303,10 +3314,20 @@ function addBotActivity(ctx: Context, threads: MockThread[]) {
     { kind: 'issue', author: 'github-actions', text: botCommentTexts['github-actions'][0] },
   ];
   /** The position after the first comment or review that has a later comment or review and a gap of over a second before the next item, or 0. */
-  const slotAfterComment = (timeline: MockTimelineItem[]) => timeline.findIndex((item, index) => (item.type === 'comment' || item.type === 'review') && timeline.slice(index + 1).some(({ type }) => type === 'comment' || type === 'review') && Date.parse(item.createdAt) + SECOND_MS < Date.parse(timeline[index + 1].createdAt)) + 1;
+  const slotAfterComment = (timeline: MockTimelineItem[]) =>
+    timeline.findIndex(
+      (item, index) => (item.type === 'comment' || item.type === 'review') && timeline.slice(index + 1).some(({ type }) => type === 'comment' || type === 'review') && Date.parse(item.createdAt) + SECOND_MS < Date.parse(timeline[index + 1].createdAt)
+    ) + 1;
   for (const plan of commentPlans) {
     // A small inbox may have no thread to carry the comment.
-    const target = threads.find(({ conversation }) => conversation.kind === plan.kind && !conversation.author.isBot && !('timeline' in conversation && conversation.timeline.some((item) => item.type === 'comment' && item.author.isBot)) && 'timeline' in conversation && slotAfterComment(conversation.timeline) > 0);
+    const target = threads.find(
+      ({ conversation }) =>
+        conversation.kind === plan.kind &&
+        !conversation.author.isBot &&
+        !('timeline' in conversation && conversation.timeline.some((item) => item.type === 'comment' && item.author.isBot)) &&
+        'timeline' in conversation &&
+        slotAfterComment(conversation.timeline) > 0
+    );
     if (target?.conversation.kind !== 'pullRequest' && target?.conversation.kind !== 'issue') {
       continue;
     }
