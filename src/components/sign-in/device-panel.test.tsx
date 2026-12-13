@@ -173,7 +173,7 @@ describe('DevicePanel', () => {
 
     await act(async () => emitMockEvent('device-sign-in-failed', { reason: failure }));
 
-    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(await screen.findByText(message, { selector: ':not([aria-live])' })).toBeInTheDocument();
     expect(screen.queryByTestId('device-code')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toHaveFocus();
     expect(screen.getByRole('button', { name: 'Use a personal access token' })).toBeInTheDocument();
@@ -198,7 +198,7 @@ describe('DevicePanel', () => {
 
     await act(async () => emitMockEvent('device-sign-in-failed', { reason: { kind: 'disabled' } }));
 
-    expect(await screen.findByText('Sign in with GitHub is currently unavailable. Check back later.')).toBeInTheDocument();
+    expect(await screen.findByText('Sign in with GitHub is currently unavailable. Check back later.', { selector: ':not([aria-live])' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sign in with GitHub' })).not.toBeInTheDocument();
     expect(screen.getByText('or')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Use a personal access token' })).toBeInTheDocument();
@@ -294,6 +294,6 @@ describe('DevicePanel', () => {
 
     await user.click(screen.getByRole('button', { name: 'Sign in with GitHub' }));
 
-    expect(await screen.findByText('Something went wrong while signing in with GitHub. Try again later.')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong while signing in with GitHub. Try again later.', { selector: ':not([aria-live])' })).toBeInTheDocument();
   });
 });
