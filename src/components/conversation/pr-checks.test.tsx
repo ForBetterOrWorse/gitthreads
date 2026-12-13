@@ -104,7 +104,8 @@ describe('PrChecks', () => {
   });
 
   describe('when the checks fail to load', () => {
-    const resumeAt = '2026-06-01T12:30:00Z';
+    // A reset already past retries at once and swaps the message for the loading state mid-test, so it stays ahead of the real clock.
+    const resumeAt = new Date(Date.now() + 60 * 60_000).toISOString();
     const cases: { name: string; error: ConversationError; title: string; action: 'Try again' | 'Open on GitHub' | null }[] = [
       { name: 'offline', error: { kind: 'offline' }, title: "PR checks aren't loaded yet.", action: null },
       { name: 'other', error: { kind: 'other', message: 'GitHub rejected the token' }, title: TITLE, action: 'Try again' },
