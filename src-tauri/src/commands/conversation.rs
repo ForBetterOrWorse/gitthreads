@@ -1,13 +1,15 @@
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
+use crate::alerts;
 use crate::conversation::fetch::{self, ConversationFetches, FetchEnv};
 use crate::conversation::{checks, delete_branch};
 use crate::dto::{
-    Conversation, ConversationAnswer, ConversationError, DeleteBranchError, PullRequestChecks,
+    Conversation, ConversationAnswer, ConversationError, DeleteBranchError, InboxChanged,
+    PullRequestChecks,
 };
 use crate::error::AppError;
 use crate::state::AppState;
-use crate::sync::poller::TokioSleeper;
+use crate::sync::poller::{INBOX_CHANGED_EVENT, TokioSleeper};
 
 /// The stored conversation. Reads SQLite only.
 #[tauri::command]
@@ -58,7 +60,8 @@ pub async fn fetch_pr_checks(
     checks::fetch_pr_checks(&env, &thread_id).await
 }
 
-/// Deletes a merged pull request's head branch after re-checking it against GitHub.
+/// Deletes a merged pull request's head branch after re-checking it against GitHub. When that
+/// makes auto-done queue the pull request as Done, the list drops it at once.
 #[tauri::command]
 pub async fn delete_branch(app: AppHandle, thread_id: String) -> Result<(), DeleteBranchError> {
     let state = app.state::<AppState>();
@@ -68,5 +71,10 @@ pub async fn delete_branch(app: AppHandle, thread_id: String) -> Result<(), Dele
         db: &state.db,
         sleeper: &TokioSleeper,
     };
-    delete_branch::delete_branch(&env, &thread_id).await
+    if delete_branch::delete_branch(&env, &thread_id).await? {
+        state.notify_action_queue();
+        alerts::refresh_badge(&app);
+        let _ = app.emit(INBOX_CHANGED_EVENT, InboxChanged::from_user_action());
+    }
+    Ok(())
 }

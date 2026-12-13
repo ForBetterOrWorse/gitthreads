@@ -13,6 +13,7 @@ import {
   discussionStateShape,
   issueActivityShape,
   issueShape,
+  issueBranchShape,
   issueStateShape,
   pullRequestChecksShape,
   pullRequestHeadShape,
@@ -294,7 +295,7 @@ interface ActivityAlias {
 
 const ACTIVITY_ALIAS = /\b(t(\d+))\s*:\s*repository\s*\(\s*owner\s*:\s*\$o\2\s*,\s*name\s*:\s*\$n\2\s*\)\s*\{\s*(issueOrPullRequest|discussion)\s*\(\s*number\s*:\s*\$k\2\s*\)/g;
 
-/** The aliases of an `ActivityBatch` or `StateBatch` query, each with the owner, name, and number of its variables. */
+/** The aliases of an `ActivityBatch`, `StateBatch`, or `BranchBatch` query, each with the owner, name, and number of its variables. */
 function activityAliases(query: string, variables: GraphQLVariables): ActivityAlias[] {
   return [...query.matchAll(ACTIVITY_ALIAS)].map(([, alias, index, field]) => ({
     alias,
@@ -311,6 +312,12 @@ interface BatchShapes {
 
 const ACTIVITY_SHAPES: BatchShapes = { issue: issueActivityShape, discussion: discussionActivityShape };
 const STATE_SHAPES: BatchShapes = { issue: issueStateShape, discussion: discussionStateShape };
+const BRANCH_SHAPES: BatchShapes = {
+  issue: issueBranchShape,
+  discussion: () => {
+    throw new Error('BranchBatch never asks for a discussion');
+  },
+};
 
 function resolveActivity(inbox: MockInbox, { field, variables }: ActivityAlias, shapes: BatchShapes): Outcome {
   const ref: ActivityRef = { owner: String(variables.owner), name: String(variables.name), number: Number(variables.number) };
@@ -328,7 +335,7 @@ function resolveActivity(inbox: MockInbox, { field, variables }: ActivityAlias, 
   return { value: shapes.issue(conversation, inbox.user.login, ref) };
 }
 
-/** Answers every alias of an `ActivityBatch` or `StateBatch` query. A failed alias is null or holds a null field, with its error under the alias path. */
+/** Answers every alias of an `ActivityBatch`, `StateBatch`, or `BranchBatch` query. A failed alias is null or holds a null field, with its error under the alias path. */
 function batchAnswer(state: MockState, inbox: MockInbox, query: string, variables: GraphQLVariables, shapes: BatchShapes): { data: Record<string, unknown>; errors: GraphqlError[] } {
   const forbiddenRepo = state.scenario === 'forbidden-repo' ? findForbiddenRepo(inbox) : null;
   const data: Record<string, unknown> = {};
@@ -471,7 +478,7 @@ export function createGraphqlHandlers(state: MockState, { sleep = defaultSleep }
     });
   }
 
-  const batches = [registerBatch('ActivityBatch', ACTIVITY_SHAPES), registerBatch('StateBatch', STATE_SHAPES)];
+  const batches = [registerBatch('ActivityBatch', ACTIVITY_SHAPES), registerBatch('StateBatch', STATE_SHAPES), registerBatch('BranchBatch', BRANCH_SHAPES)];
 
   return [...[...repositoryOperations, findDiscussion, deleteRef].map(handle), ...batches];
 }

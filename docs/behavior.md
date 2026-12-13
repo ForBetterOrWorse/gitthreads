@@ -21,6 +21,7 @@ GitThreads reads the same notification threads as GitHub's web inbox. The GitHub
 | Read state                               | One per thread.                                                                                                                                  | One per thread, and one per Need attention item of an event category.                                                                                                                                                                                                                                                                                                                                                              |
 | Mark as unread                           | Changes the thread on GitHub.                                                                                                                    | Changes the thread in GitThreads only. GitHub's API has no call for it.                                                                                                                                                                                                                                                                                                                                                            |
 | Done on a thread                         | Removes it from the inbox until new activity brings it back.                                                                                     | Marks it Done on GitHub and removes it from GitThreads until new activity brings it back, as on GitHub. Done on github.com removes it from GitThreads too.                                                                                                                                                                                                                                                                         |
+| Closed and merged threads                | Stay in the inbox until the user marks them Done.                                                                                                | Auto-done can mark a closed or merged pull request or issue Done for the user, by switches in Settings. Every switch starts Off.                                                                                                                                                                                                                                                                                                   |
 | Done on a Need attention item            | No such item.                                                                                                                                    | Clears the item in GitThreads only. The thread stays in its home list.                                                                                                                                                                                                                                                                                                                                                             |
 | Unread count                             | Unread threads.                                                                                                                                  | Unread list items. A thread with an unread mention counts twice.                                                                                                                                                                                                                                                                                                                                                                   |
 | Keeping a thread                         | Save puts a notification in Saved. GitHub stores the saved state with the account.                                                               | Bookmark puts a thread in Bookmarked. GitThreads stores bookmarks on the user's computer and does not read or change GitHub's Saved.                                                                                                                                                                                                                                                                                               |
@@ -188,6 +189,40 @@ The app learns Done from GitHub's done listing (its list of done threads), not f
 - Done on github.com can take up to an hour to reach the app. Done doesn't change a thread's update time, so a thread last updated long ago sits deep in the done listing, and the app reads past its first page only in the hourly walk or at launch.
 - A done thread comes back on new activity only if GitHub's API takes it out of the done listing, as the web inbox does. That API behavior is assumed, not confirmed.
 
+## Auto-done
+
+A closed issue the user opened, or a pull request the user only follows, shouldn't take attention just because it closed. In Settings, Auto-done, the user turns on switches, and the app marks a matching thread Done on GitHub when it closes or merges. The thread leaves both the app and GitHub's inbox, as with a manual Done. Every switch starts Off.
+
+The six switches are grouped by relationship and outcome. **Yours** is the threads the user opened, and **Others** is every thread the user didn't open. Each group has Pull requests merged, Pull requests closed (closed without merging), and Issues closed (any close reason). Discussions and other subjects have no switch. There is no group for "pull requests I took part in", because GitHub's notification `reason` keeps only the last reason by priority, so taking part and watching can't be told apart from stored data.
+
+A thread is marked Done when all of these hold:
+
+- It is a pull request or an issue, and the switch for its group and outcome is On. An open or unchecked thread and a draft never match.
+- It has new activity since the switch was turned on (see below).
+- No uncleared "Mentioned you" item exists on it. Team mentions, review requests, and assignments don't block it.
+- It isn't already Done or queued as Done.
+- For Yours, Pull requests merged only, the head branch is known to be deleted (see below).
+
+A bookmark doesn't block it. A bookmarked thread marked Done stays in Bookmarked, as with a manual Done.
+
+The app evaluates the rule right after a full activity check is stored, after the branch check finds a branch gone, and after the user's own Delete branch succeeds. A state-only check never triggers it, because that thread has no new activity. The app queues the Done like any other (see "Read, unread, and Done"), so the thread leaves the list and the badge at once and raises no desktop alert.
+
+- **It marks Done and doesn't unsubscribe.** Done costs one request only for a thread that later gets a comment, and a reopened issue stays visible. Unsubscribing would cost a request for every thread and keep a reopened issue silent. The price is that GitHub's own notifications still fire (`docs/adr/2026-12-10-auto-done-by-redone.md`).
+- **Only new activity counts, and turning a switch On sweeps nothing.** A sweep would spend a burst of requests and take threads out of the list the user didn't expect to lose. The user can clear older closed threads with the Filter menu and a bulk Done. A closed thread from before turn-on that gets a new comment afterward does qualify. The same holds after an import: a backup turns its switches On at import time.
+- **The user's own Delete branch counts as new activity.** GitHub doesn't update a pull request when its branch is deleted, and pressing the button shows the user is finished with the pull request.
+- **The user's own merged pull request waits for its branch.** A merged pull request whose branch still exists is unfinished work, and Your PRs is where Delete branch lives. So Yours, Pull requests merged marks it Done only once the branch is gone, however it was deleted. Others has no such wait, because the user rarely owns the branches of other people's pull requests.
+- **The app checks for deleted branches on a timer.** GitHub sends no notification when a branch is deleted. While Yours, Pull requests merged is On and a listed merged pull request of the user's still has its branch, the app asks GitHub about those branches in one batched request, at most every 15 minutes. It skips the check when the request budget is low. A branch deleted with the app's own Delete branch is known at once. The app doesn't use `git ls-remote`: it keeps no clones, a private repository would need the token handed to a git process, and it costs a call per repository.
+
+### Known gaps
+
+- GitHub's email and mobile notifications still fire for later comments on a thread the app marked Done.
+- The thread shows on github.com until the app's next poll sends Done.
+- The full check reads the last 25 timeline items. A mention outside that window is missed, and the thread is marked Done anyway.
+- A thread whose check waits on the request budget shows in the list until its check runs.
+- A branch deleted on github.com takes up to 15 minutes to take its pull request out of Your PRs.
+- A user's merged pull request from before the switch was turned On stays in Your PRs after its branch is deleted on github.com, until new activity. The app's own Delete branch isn't affected.
+- When GitHub refuses an auto-done Done, the row comes back and the "Couldn't mark threads as done" banner shows, for a thread the user never touched.
+
 ## New notifications
 
 While the window is focused, a sync never moves what the user is reading. The app holds every change a sync brings and shows a "new notifications" button with the count of unread list items that have new activity. Loading shows all held changes at once. Held changes the user already read, such as a thread read on github.com, wait without being counted.
@@ -238,12 +273,13 @@ When a newer GitThreads saved the local data, the app opens on an out-of-date sc
 
 ## Data
 
-Export saves a backup of the signed-in account's user-owned data: threads, bookmarks, read and cleared state, alert settings, theme, and the keyboard shortcuts setting. It holds no token and no cached conversations. Import merges a backup into the local data and deletes nothing:
+Export saves a backup of the signed-in account's user-owned data: threads, bookmarks, read and cleared state, alert settings, Auto-done switches, theme, and the keyboard shortcuts setting. It holds no token and no cached conversations. Import merges a backup into the local data and deletes nothing:
 
 - A bookmark in either place stays a bookmark.
 - For a thread's read state, Mark as unread, Done, and unsubscribe, the side with newer activity wins, and the local data wins a tie.
 - An event read or cleared in either place stays that way.
 - The backup's alert settings, theme, and shortcuts setting replace the local ones.
+- The backup's Auto-done switches turn On at import time, so an import never sweeps older threads.
 
 A backup made for another account is refused.
 

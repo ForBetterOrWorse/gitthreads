@@ -5,4 +5,4 @@
  * whose first sync since sign-in has not finished, and `Refresh` is the sync a Refresh press started;
  * the UI applies both at once instead of holding them.
  */
-export type InboxChangeSource = "sync" | "firstSync" | "refresh" | "import";
+export type InboxChangeSource = "sync" | "firstSync" | "refresh" | "import" | "userAction";

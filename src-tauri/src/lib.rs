@@ -239,6 +239,8 @@ pub fn run() {
             commands::links::thread_link,
             commands::settings::get_alert_rules,
             commands::settings::set_alert_rule,
+            commands::settings::get_auto_done_rules,
+            commands::settings::set_auto_done_rule,
             commands::backup::export_data,
             commands::backup::import_data,
             commands::window::first_screen_rendered,

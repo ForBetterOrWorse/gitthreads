@@ -1,0 +1,57 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { AutoDoneRule } from '../../ipc/bindings/AutoDoneRule';
+import type { AutoDoneSetting } from '../../ipc/bindings/AutoDoneSetting';
+import { installTauriMocks } from '../../test/tauri-mocks';
+import { AutoDoneSettings } from './auto-done-settings';
+
+const RULES: AutoDoneRule[] = ['your-pr-merged', 'your-pr-closed', 'your-issue-closed', 'other-pr-merged', 'other-pr-closed', 'other-issue-closed'];
+
+describe('AutoDoneSettings', () => {
+  let stored: AutoDoneSetting[];
+  let saved: { rule: string; enabled: boolean }[];
+
+  beforeEach(() => {
+    saved = [];
+    stored = RULES.map((rule) => ({ rule, enabled: false }));
+    installTauriMocks({
+      get_auto_done_rules: () => stored,
+      set_auto_done_rule: (args) => {
+        saved.push(args);
+      },
+    });
+  });
+
+  it.each([
+    { rule: 'your-pr-merged', name: 'Yours Pull requests merged' },
+    { rule: 'your-pr-closed', name: 'Yours Pull requests closed' },
+    { rule: 'your-issue-closed', name: 'Yours Issues closed' },
+    { rule: 'other-pr-merged', name: 'Others Pull requests merged' },
+    { rule: 'other-pr-closed', name: 'Others Pull requests closed' },
+    { rule: 'other-issue-closed', name: 'Others Issues closed' },
+  ])('should save $rule as on and show its switch checked', async ({ rule, name }) => {
+    const user = userEvent.setup();
+    render(<AutoDoneSettings />);
+
+    const toggle = await screen.findByRole('button', { name });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await user.click(toggle);
+
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'true'));
+    expect(saved).toEqual([{ rule, enabled: true }]);
+  });
+
+  it('should save a switch that is on as off', async () => {
+    stored = RULES.map((rule) => ({ rule, enabled: rule === 'other-pr-closed' }));
+    const user = userEvent.setup();
+    render(<AutoDoneSettings />);
+
+    const toggle = await screen.findByRole('button', { name: 'Others Pull requests closed' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await user.click(toggle);
+
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'false'));
+    expect(saved).toEqual([{ rule: 'other-pr-closed', enabled: false }]);
+  });
+});

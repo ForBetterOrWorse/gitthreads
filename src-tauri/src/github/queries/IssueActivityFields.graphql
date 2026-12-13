@@ -35,6 +35,9 @@ fragment IssueActivityFields on IssueOrPullRequest {
     viewerDidAuthor
     state
     isDraft
+    headRef {
+      id
+    }
     body
     createdAt
     timelineItems(last: 25, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) {

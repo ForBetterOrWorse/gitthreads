@@ -687,7 +687,7 @@ export function issueActivityShape(conversation: MockIssueConversation | MockPul
     __typename: pullRequest ? 'PullRequest' : 'Issue',
     viewerDidAuthor: conversation.author.login === login,
     state: conversation.state,
-    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft }),
+    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, headRef: conversation.headRef && { id: conversation.headRef.id } }),
     body: conversation.body,
     createdAt: conversation.createdAt,
     timelineItems: { pageInfo: { hasPreviousPage: items.length > ACTIVITY_TIMELINE_ITEMS }, nodes },
@@ -723,7 +723,15 @@ export function issueStateShape(conversation: MockIssueConversation | MockPullRe
     __typename: conversation.kind === 'pullRequest' ? 'PullRequest' : 'Issue',
     viewerDidAuthor: conversation.author.login === login,
     state: conversation.state,
-    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft }),
+    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, headRef: conversation.headRef && { id: conversation.headRef.id } }),
+  };
+}
+
+/** `issueOrPullRequest` for a `BranchBatch` alias: the fields of `IssueBranchFields`. Only a pull request has a head branch. */
+export function issueBranchShape(conversation: MockIssueConversation | MockPullRequestConversation) {
+  return {
+    __typename: conversation.kind === 'pullRequest' ? 'PullRequest' : 'Issue',
+    ...(conversation.kind === 'pullRequest' ? { headRef: conversation.headRef && { id: conversation.headRef.id } } : {}),
   };
 }
 

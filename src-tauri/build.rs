@@ -29,6 +29,8 @@ const APP_COMMANDS: &[&str] = &[
     "thread_link",
     "get_alert_rules",
     "set_alert_rule",
+    "get_auto_done_rules",
+    "set_auto_done_rule",
     "export_data",
     "import_data",
     "first_screen_rendered",

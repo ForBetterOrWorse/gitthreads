@@ -137,6 +137,8 @@ pub struct ActivityFacts {
     /// A draft pull request. False for everything else.
     pub is_draft: bool,
     pub close_reason: Option<CloseReason>,
+    /// Whether a merged pull request's head branch still exists. `None` for everything else.
+    pub head_branch_exists: Option<bool>,
     pub events: Vec<ActivityEvent>,
     /// Set only when GitHub has top-level items older than the ones fetched: the `created_at` of the
     /// oldest top-level item fetched. Events before it are unknown.

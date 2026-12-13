@@ -226,13 +226,14 @@ fn grouped_for_ui(
     Ok(by_thread)
 }
 
-/// Every uncleared event, for comparing two ticks.
+/// Every uncleared event of a thread not queued as Done, for comparing two ticks.
 pub fn alert_keys(conn: &Connection) -> rusqlite::Result<Vec<AttentionEventKey>> {
     let mut stmt = conn.prepare(
-        "SELECT thread_id, event_id, category, created_at
-         FROM attention_event
-         WHERE cleared = 0
-         ORDER BY thread_id, event_id",
+        "SELECT e.thread_id, e.event_id, e.category, e.created_at
+         FROM attention_event e
+         LEFT JOIN action_queue q ON q.thread_id = e.thread_id
+         WHERE e.cleared = 0 AND q.want_done IS NULL
+         ORDER BY e.thread_id, e.event_id",
     )?;
     stmt.query_map([], |row| {
         Ok(AttentionEventKey {

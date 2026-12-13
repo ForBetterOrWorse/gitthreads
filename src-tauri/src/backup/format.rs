@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use ts_rs::TS;
 
-use crate::dto::{AlertScope, AttentionCategory, CloseReason, SubjectState, SubjectType};
+use crate::dto::{
+    AlertScope, AttentionCategory, AutoDoneRule, CloseReason, SubjectState, SubjectType,
+};
 
 pub const BACKUP_FORMAT: &str = "gitthreads-backup";
 pub const BACKUP_VERSION: u32 = 2;
@@ -53,6 +55,9 @@ pub struct BackupAccount {
     pub login: String,
     pub avatar_url: String,
     pub alert_rules: Vec<BackupAlertRule>,
+    /// Export writes all six rules. A backup without the field leaves the local rules alone.
+    #[serde(default)]
+    pub auto_done_rules: Vec<BackupAutoDoneRule>,
     pub threads: Vec<BackupThread>,
     pub attention_events: Vec<BackupAttentionEvent>,
 }
@@ -65,9 +70,16 @@ pub struct BackupAlertRule {
     pub enabled: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupAutoDoneRule {
+    pub rule: AutoDoneRule,
+    pub enabled: bool,
+}
+
 /// Every `thread` column except `latest_comment_body`, `checked_for`, `first_new_fragment`,
-/// `first_new_anchor`, `ci_pr_number`, `ci_pr_checked_for`, and the `ci_run_*` match columns,
-/// which the next sync rebuilds.
+/// `first_new_anchor`, `ci_pr_number`, `ci_pr_checked_for`, `head_branch_exists`, and the
+/// `ci_run_*` match columns, which the next sync rebuilds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupThread {

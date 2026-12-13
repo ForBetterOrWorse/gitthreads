@@ -9,7 +9,7 @@ Source of truth (read before changing behavior):
 - `docs/architecture.md`: module map, data model, commands, events, sync, and the token security boundary.
 - `docs/development.md`: setup, scripts, checks before a commit, local data and how to reset it, the mock server.
 - `docs/releasing.md`: release batching, the release workflow, and its keys.
-- `docs/adr/`: why a behavior is the way it is. Before changing a behavior, read the ADRs that cover it and are not `superseded`. Add one when a decision has alternatives a future reader would reconsider; `docs/adr/README.md` says how.
+- `docs/adr/`: why key decisions were made. Before changing a behavior, read the ADRs that cover it and are not `superseded`. `docs/adr/README.md` says when to add one and how.
 
 ## Conventions
 

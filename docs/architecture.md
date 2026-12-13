@@ -102,6 +102,7 @@ The database is SQLite through `rusqlite` (bundled), and the code is in `src-tau
 | `attention_event` | `thread_id, event_id` | One row per event aimed at the user, with `category`, `read`, `cleared`, and the GitHub URL `fragment`. Cascades from `thread`                                             |
 | `action_queue`    | `thread_id`           | One row per thread with a triage change GitHub has not received (see "Actions"). No foreign key, because a sync can delete and recreate the thread row                     |
 | `alert_rule`      | `scope, key`          | One row per sidebar node whose alert switch the user changed                                                                                                               |
+| `auto_done_rule`  | `rule`                | One row per Auto-done switch that is On, with `enabled_at`, the time it was turned on. No row means Off. Backups carry it                                                  |
 | `conversation`    | `thread_id`           | The cached `Conversation` DTO as JSON, with the `updated_at` it was fetched for and the normalizer `format` it was written in. Cascades from `thread`                      |
 
 ### Migrations
@@ -161,6 +162,8 @@ The two sign-in methods are decided in `docs/adr/2026-11-17-sign-in-methods.md`,
 - **Sign-out** (`session::sign_out`). Stops sync, then in one transaction resets `first_sync_done`, drops the action queue, and deletes the credential, committing only when the delete succeeded. A refused delete (the user denied the credential store's prompt) rolls back and leaves the user signed in (`SignOutError::CredentialAccess`). Then it closes the database and clears the pointer. The account folder and its webview store stay, so signing back in finds everything (`docs/adr/2026-11-26-local-data-retention.md`).
 - **Erase account data** (`session::erase_account_data`). Erases only the account the session holds. The command takes no arguments, so a page cannot name another account. It writes `erase-pending`, deletes the credential, closes the database, and clears the pointer, without reading the database, so a damaged one is erased too. On Windows and Linux it also clears the current webview's browsing data before the window leaves the account's store (`window::clear_content_data`), because Linux keeps a data folder's web context in memory until the app quits (`docs/platform-notes.md`, "Windows and Linux"). A spawned task then waits for the old webview to be released, removes its store (`window::remove_store`), and deletes the folder. Any failed step leaves the marker, which keeps the account signed out until the next launch finishes the erase.
 
+The `thread.head_branch_exists` column is `1` or `0` for a merged pull request once a check has read its head branch, and `NULL` otherwise. It is derived data and has no backup entry.
+
 ## Commands and events
 
 Commands are wrapped in `src/ipc/commands.ts`, where `CommandTable` maps each command name to its arguments and result. Events are wrapped in `src/ipc/events.ts`. Tauri rejects with the serialized Rust error, so a typed error such as `SignInError` arrives as a plain tagged object. The wrappers do not catch it.
@@ -173,21 +176,21 @@ Commands are wrapped in `src/ipc/commands.ts`, where `CommandTable` maps each co
 | Action queue        | `queued_action_count`, `send_queued_actions`                                                                                                      |
 | Links               | `open_link`, `open_on_github`, `thread_link`                                                                                                      |
 | Conversations       | `get_cached_conversation`, `fetch_conversation`, `fetch_pr_checks`, `delete_branch`                                                               |
-| Settings and backup | `get_alert_rules`, `set_alert_rule`, `export_data`, `import_data`                                                                                 |
+| Settings and backup | `get_alert_rules`, `set_alert_rule`, `get_auto_done_rules`, `set_auto_done_rule`, `export_data`, `import_data`                                    |
 | Window              | `first_screen_rendered`, `quit_app`                                                                                                               |
 | App updates         | `get_app_update`, `download_app_update`, `restart_to_update`                                                                                      |
 
-| Event                   | Payload              | Sent when                                                             |
-| ----------------------- | -------------------- | --------------------------------------------------------------------- |
-| `inbox-changed`         | `InboxChanged`       | A sync or an import changed stored data (see "Held changes")          |
-| `actions-failed`        | `ActionsFailed`      | GitHub refused a queued action; carries the reverted rows             |
-| `sync-status`           | `SyncStatus`         | The poller's state changed                                            |
-| `rate-limit-hold`       | `RateLimitHold`      | The rate-limit gate's latest resume time changed                      |
-| `session-changed`       | `Session`            | Sign-in, sign-out, erase, a token turning invalid, a new token expiry |
-| `device-sign-in-failed` | `DeviceSignInFailed` | The device flow ended without signing in                              |
-| `alert-clicked`         | `AlertClicked`       | The user clicked a desktop alert                                      |
-| `app-update-changed`    | `AppUpdate`          | A new version finished downloading and is ready to install            |
-| `window-visibility`     | `WindowVisibility`   | The app hid the main window (close to tray) or showed it again        |
+| Event                   | Payload              | Sent when                                                                                       |
+| ----------------------- | -------------------- | ----------------------------------------------------------------------------------------------- |
+| `inbox-changed`         | `InboxChanged`       | A sync, an import, or a Delete branch that queued Done changed stored data (see "Held changes") |
+| `actions-failed`        | `ActionsFailed`      | GitHub refused a queued action; carries the reverted rows                                       |
+| `sync-status`           | `SyncStatus`         | The poller's state changed                                                                      |
+| `rate-limit-hold`       | `RateLimitHold`      | The rate-limit gate's latest resume time changed                                                |
+| `session-changed`       | `Session`            | Sign-in, sign-out, erase, a token turning invalid, a new token expiry                           |
+| `device-sign-in-failed` | `DeviceSignInFailed` | The device flow ended without signing in                                                        |
+| `alert-clicked`         | `AlertClicked`       | The user clicked a desktop alert                                                                |
+| `app-update-changed`    | `AppUpdate`          | A new version finished downloading and is ready to install                                      |
+| `window-visibility`     | `WindowVisibility`   | The app hid the main window (close to tray) or showed it again                                  |
 
 ### Bindings
 
@@ -243,6 +246,7 @@ A notification says nothing about mentions, review requests, assignments, or the
 - **Storing.** `store_facts` keeps the events created after the anchor (`classify::keep_after`), categorizes them (`classify::categorize`), inserts new ones (existing events keep their read and cleared flags), and records the first new event's URL fragment for Open on GitHub. Both stores write `checked_for`. A per-thread error (`NotFound`, `Forbidden`, an unreadable result) marks the thread checked and moves on. Offline, rate limits, and `401` end the run, and unchecked threads stay queued.
 - **Failed batches.** A server error or an untyped GraphQL error on a whole request (how GitHub reports a query that timed out) says nothing about any one thread, so the app sends the same threads again in smaller pieces: 100 → 10 → 5 → 1. A thread whose own request still fails ends the run and stays queued. After 3 such failures at the same `updated_at` it is marked checked. The poller counts these per sync session (`CheckFailures`), so a restart or an account switch tries the thread again (`docs/adr/2026-12-07-split-failed-batches.md`).
 - **CI links** (`sync/ci_links.rs`). A not-found, forbidden, unreadable, or any other `4xx` answer concerns only that thread's branch, so the app records the thread as looked up with no link and moves on. A server error ends the run, and the thread is retried on the next tick (`docs/adr/2026-12-07-split-failed-batches.md`).
+- **Auto-done.** Right after `store_facts` stores a full check's events, in the same transaction, `auto_done::apply` reads the thread's facts and queues it as Done through `action_queue::set_wanted` when `should_mark_done` says so. A state check never calls it. `should_mark_done` is a pure function of `AutoDoneFacts`, the On switches with their `enabled_at`, and a `Trigger`. `Trigger::Sync` needs the thread's `updated_at` to be later than the switch's `enabled_at`. `Trigger::UserAction` counts as new activity itself. `matching_rule` picks the one switch for a pull request or issue by state and `is_author`. Yours, Pull requests merged also needs `head_branch_exists = 0`. An uncleared `mention` event blocks it. The full and state checks read `headRef { id }` and store the answer in `head_branch_exists`. The decision is `docs/adr/2026-12-10-auto-done-by-redone.md`.
 - **Version.** Any change to what a check writes (classification, anchors, fragments, state fields) bumps `CHECK_VERSION`, which makes the next launch recheck every live thread and look up its CI link again. Conversations keep their own `CONVERSATION_FORMAT` (`docs/adr/2026-12-07-narrow-requeues.md`).
 - **Limits.** A full check reads:
   - The last 25 timeline items.
@@ -252,6 +256,15 @@ A notification says nothing about mentions, review requests, assignments, or the
   Events outside that window are missed. User-facing consequences are under "Known gaps" in `docs/behavior.md`.
 
 - **Cost.** Predicted from GitHub's point formula: at most 3 points per full batch of 10 and 1 point per state batch of 100. The live values are unmeasured.
+
+### Branch check (`sync/branch_check.rs`)
+
+GitHub sends no notification when a branch is deleted, so the poller asks. After the activity checks, `Syncer::check_branches` runs at most once per `CHECK_INTERVAL` (15 minutes, kept from the moment a request goes out, so a failing GitHub isn't asked every tick). `candidates` returns the user's merged pull requests that are not Done or queued as Done and whose `head_branch_exists` is `1`. It returns none while Yours, Pull requests merged is Off, so the app then sends no request.
+
+- **Request.** `BranchBatch`, one GraphQL request per `STATE_CHUNK` (100) pull requests. With a few merged pull requests listed, that is about 4 requests an hour.
+- **Budget.** The run ends when `graphql_remaining()` is below `MIN_BUDGET`, or when a request fails.
+- **Storing.** For a branch GitHub reports gone, one transaction per response sets `head_branch_exists = 0` and calls `auto_done::apply` with `Trigger::Sync`. A pull request GitHub can't read, and one whose branch exists, stay as they are.
+- **No `git ls-remote`.** The app keeps no clones, a private repository would need the token handed to a git process, and it would cost a call per repository.
 
 ### Classification (`classify/attention.rs`)
 
@@ -266,6 +279,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
 - **Worker.** One task per session. It sends one request at a time, at least `REQUEST_SPACING` (1 s) apart, each due 1 s after the thread's last change. Time comes from an injected `Clock` and `Sleeper`. After a success it writes the local result and rebases the entry; a change made during the request stays queued.
 - **Refusals.** A `4xx` or `5xx` deletes the entry (which reverts the overlay) and emits `actions-failed` with the reverted rows. Reasons carry fixed text, never a response body.
 - **Pauses.** Offline, a sign-in problem, a rate limit, or a database failure pauses the worker with every entry kept. Nothing fails.
+- **Auto-done.** The sync queues Done with the same `set_wanted` a manual Done uses, so the worker, refusals, and sync guard below apply unchanged. A refused auto-done Done reverts the row and emits `actions-failed` like any other.
 - **Sync guard.** A poll whose fetch started before a Done was sent can carry newer activity for the thread and revive it. So the poller skips ids queued as Done and ids whose Done succeeded in the last `PENDING_DONE_GRACE` (30 s, longer than the HTTP timeout), re-reading both under the database lock for each page it applies. The next done listing would hide such a thread again anyway.
 - **Sign-out.** `send_queued_actions(timeoutMs)` makes everything due and waits for the queue to empty, so `SignOutDialog` can flush before signing out.
 
@@ -295,7 +309,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
   - `describeGithubError` (`github-errors.ts`) is the error catalog. From the error, the target, the subject type, what content shows, and the reasons banners above already state (`statedAbove`), it returns the copy, variant, icon, and action id, or `null` for errors the app handles elsewhere. `describeDeleteBranchFailure` does the same for Delete branch.
   - `useGithubFetch` (`use-github-fetch.ts`) holds the retry rules for every read. It registers a rate-limited read in `sync-store`'s `rateLimitWaiters`, so the app banner stays up while a retry is limited again (`docs/adr/2026-12-05-error-banner-scope.md`).
   - The retry budget (`retry-budget.ts`) is a module-level store keyed by fetch name and key, such as `conversation:<thread id>`, so a count survives switching threads, and a remount sends no request while the budget waits. `fetchStep` and `deleteBranchStep` pick each wait, and a rate limit retries at the gate's resume time (`docs/adr/2026-12-05-retry-limits.md`, `docs/adr/2026-12-05-server-error-retries.md`).
-- **Delete branch** (`delete_branch.rs`). Refetches the pull request's head with the small `PullRequestHead` query, never the cache, and runs `DeleteRef` only when the PR is merged, the head branch still points at the PR's head commit, and it is not the default branch. `DeleteBranchFailure` separates the app's own refusal (`refused`), GitHub's refusal (`githubDenied`, such as branch protection), and a failed request carrying a `ConversationError`. `DeleteBranchBanner` keeps the failure in the retry budget's `detail`, so it shows again when the thread is reopened.
+- **Delete branch** (`delete_branch.rs`). Refetches the pull request's head with the small `PullRequestHead` query, never the cache, and runs `DeleteRef` only when the PR is merged, the head branch still points at the PR's head commit, and it is not the default branch. `DeleteBranchFailure` separates the app's own refusal (`refused`), GitHub's refusal (`githubDenied`, such as branch protection), and a failed request carrying a `ConversationError`. `DeleteBranchBanner` keeps the failure in the retry budget's `detail`, so it shows again when the thread is reopened. After `DeleteRef` succeeds, `queue_after_delete` sets `head_branch_exists = 0` and calls `auto_done::apply` with `Trigger::UserAction` in one transaction. The command then returns whether it queued a Done. When it did, the command wakes the action queue, refreshes the badge, and emits `inbox-changed` with source `userAction`, which the list applies at once.
 
 ## Backup (`backup/`, `commands/backup.rs`)
 
@@ -332,6 +346,7 @@ Rust sends every alert, so Rust owns the rules. What alerts and the defaults are
 - **Rules.** `alert_rule (scope, key, enabled)` with `scope` one of `group`, `category`, `owner`, `repo`. A node alerts only when it and every node above it are On. `alert_rules::list` fills in defaults for missing rows.
 - **Baseline.** Just before a unit's first write that can change an alert (a listing or done page, or an activity check), the poller captures thread rows, uncleared event keys, and the `last_success_at` the unit started with. A failed unit keeps the baseline for the next one. After a successful unit that flushed a change, `alerts::new_alert_items` compares before and after; a unit that wrote nothing reads neither, so a quiet poll costs no database scan. A new write path that can raise an alert must capture the baseline first (`Syncer::capture_baseline`), or its alerts are lost. The first sync after sign-in raises none.
 - **Home list.** `alerts::home_of` mirrors `homeOf` in `src/inbox/home-of.ts`, so an alert follows the same list the sidebar puts the thread in.
+- **Queued Done.** `threads::alert_rows` and `attention_events::alert_keys` leave out a thread with a queued Done (`action_queue.want_done` set), so an auto-done thread raises no desktop alert. A manual Done still in the queue is left out the same way.
 - **Posting.** Up to 3 alerts per tick, else one summary alert. Alert data holds ids only (`threadId`, `category`, `accountId`), never a title or URL.
 - **Clicks.** The click handler is registered in `setup` before sync starts, because the plugin tracks only alerts shown after a handler exists. A click shows the window and emits `alert-clicked`. `click_target` turns anything but a valid alert of the active account into the summary target, and `handleAlertClick` (`src/inbox/handle-alert-click.ts`) opens the item's list or Inbox.
 
@@ -351,7 +366,7 @@ Zustand stores in `src/store/`. Components read them through hooks.
 
 The list must not move while the user reads it. So `inbox-store` keeps two snapshots: `threads` (what the screen shows) and `incoming` (the newest data, while held).
 
-- On `inbox-changed` the store refetches with `get_inbox`. It shows the result at once when the window is not focused or the source is `firstSync`, `refresh`, or `import`; otherwise it only sets `incoming`.
+- On `inbox-changed` the store refetches with `get_inbox`. It shows the result at once when the window is not focused or the source is `firstSync`, `refresh`, `import`, or `userAction`; otherwise it only sets `incoming`.
 - `newItems(shown, incoming)` decides which held items are new notifications: unread items with activity the screen lacks. It drives the footer button, the announcement, and the blocked actions. Why the app holds changes, and what it blocks, is in `docs/behavior.md` ("New notifications").
 - `loadHeldItems` (`src/inbox/load-held-items.ts`) and the conversation pane's Load button call `showHeld()`.
 

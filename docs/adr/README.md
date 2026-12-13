@@ -1,10 +1,6 @@
 # Architecture decision records
 
-Each ADR records why a behavior is the way it is, as decided on the date in its filename. The reference docs (`docs/behavior.md`, `docs/architecture.md`) say what the app does now, and the section that describes a decided behavior names its ADR.
-
-## When to add one
-
-Add an ADR when a decision has alternatives a future reader would reconsider.
+An ADR keeps the reason for a decision that a future reader would otherwise undo or repeat: one that is costly to reverse, or one forced by a constraint outside the app.
 
 ## Writing one
 

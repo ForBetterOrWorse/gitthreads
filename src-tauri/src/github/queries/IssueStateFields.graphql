@@ -9,5 +9,8 @@ fragment IssueStateFields on IssueOrPullRequest {
     viewerDidAuthor
     state
     isDraft
+    headRef {
+      id
+    }
   }
 }

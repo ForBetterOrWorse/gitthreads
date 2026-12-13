@@ -1,0 +1,23 @@
+.intro {
+  margin: 0;
+}
+
+.list {
+  margin: 0;
+  padding: 0 var(--base-size-8);
+  list-style: none;
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+}
+
+.row {
+  padding: var(--stack-padding-normal) var(--base-size-8);
+}
+
+.row + .row {
+  border-block-start: 1px solid var(--borderColor-muted);
+}
+
+.caption {
+  color: var(--fgColor-muted);
+}

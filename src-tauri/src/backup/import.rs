@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use rusqlite::{ErrorCode, OptionalExtension, Transaction, params};
 use serde_json::{Value, error::Category};
 
@@ -6,7 +7,7 @@ use super::format::{
     BackupThread, ImportSummary,
 };
 use crate::db::threads::is_newer;
-use crate::db::{account, alert_rules};
+use crate::db::{account, alert_rules, auto_done_rules};
 use crate::dto::OwnerType;
 
 const GITHUB_PREFIX: &str = "https://github.com/";
@@ -109,7 +110,12 @@ fn map_db(error: rusqlite::Error) -> BackupError {
 
 /// Merges a validated backup into the database inside the caller's transaction. The caller rolls
 /// back when this returns an error. A backup made for another account is refused before any write.
-pub fn merge(tx: &Transaction, backup: &Backup) -> Result<ImportSummary, BackupError> {
+/// A rule the backup turns on gets `now` as its start time, so an import never sweeps old threads.
+pub fn merge(
+    tx: &Transaction,
+    backup: &Backup,
+    now: DateTime<Utc>,
+) -> Result<ImportSummary, BackupError> {
     let signed_in = account::get(tx)
         .map_err(map_db)?
         .expect("an open account database holds its account row")
@@ -120,16 +126,23 @@ pub fn merge(tx: &Transaction, backup: &Backup) -> Result<ImportSummary, BackupE
         });
     }
     for account in &backup.accounts {
-        merge_account(tx, account).map_err(map_db)?;
+        merge_account(tx, account, now).map_err(map_db)?;
     }
     Ok(ImportSummary {
         preferences: backup.preferences.clone(),
     })
 }
 
-fn merge_account(tx: &Transaction, account: &BackupAccount) -> rusqlite::Result<()> {
+fn merge_account(
+    tx: &Transaction,
+    account: &BackupAccount,
+    now: DateTime<Utc>,
+) -> rusqlite::Result<()> {
     for rule in &account.alert_rules {
         alert_rules::set(tx, rule.scope, &rule.key, rule.enabled)?;
+    }
+    for rule in &account.auto_done_rules {
+        auto_done_rules::set(tx, rule.rule, rule.enabled, now)?;
     }
     for thread in &account.threads {
         merge_thread(tx, thread)?;
@@ -240,7 +253,7 @@ mod tests {
     use crate::backup::export::build;
     use crate::backup::format::ColorMode;
     use crate::db::test_support::temp_db;
-    use crate::dto::Account;
+    use crate::dto::{Account, AutoDoneRule};
 
     const RULES: UrlRules = UrlRules {
         allow_data_svg_avatars: false,
@@ -305,7 +318,21 @@ mod tests {
             .unwrap();
         alert_rules::set(&conn, crate::dto::AlertScope::Group, "your-prs", true).unwrap();
         alert_rules::set(&conn, crate::dto::AlertScope::Repo, "octo/repo", false).unwrap();
+        auto_done_rules::set(&conn, AutoDoneRule::YourPrMerged, true, now()).unwrap();
+        auto_done_rules::set(&conn, AutoDoneRule::OtherIssueClosed, true, now()).unwrap();
         (dir, conn)
+    }
+
+    fn now() -> DateTime<Utc> {
+        "2026-02-03T04:05:06Z".parse().unwrap()
+    }
+
+    fn rules_on(conn: &Connection) -> Vec<AutoDoneRule> {
+        auto_done_rules::list(conn)
+            .unwrap()
+            .into_iter()
+            .map(|row| row.rule)
+            .collect()
     }
 
     fn export_bytes(conn: &Connection, prefs: BackupPreferences) -> Vec<u8> {
@@ -314,7 +341,7 @@ mod tests {
 
     fn merge_into(conn: &mut Connection, backup: &Backup) -> Result<ImportSummary, BackupError> {
         let tx = conn.transaction().unwrap();
-        let summary = merge(&tx, backup)?;
+        let summary = merge(&tx, backup, now())?;
         tx.commit().unwrap();
         Ok(summary)
     }
@@ -513,6 +540,73 @@ mod tests {
         assert_eq!(enabled("your-prs"), Some(true));
         assert_eq!(enabled("octo/repo"), Some(false));
         assert_eq!(enabled("local-only"), Some(false));
+    }
+
+    #[test]
+    fn should_round_trip_auto_done_rules_including_turning_one_off() {
+        let (_a, source) = populated();
+        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
+        assert_eq!(backup.accounts[0].auto_done_rules.len(), 6);
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+        auto_done_rules::set(&target, AutoDoneRule::YourPrMerged, false, now()).unwrap();
+        auto_done_rules::set(&target, AutoDoneRule::OtherPrClosed, true, now()).unwrap();
+
+        merge_into(&mut target, &backup).unwrap();
+
+        // Listed in rule-name order.
+        assert_eq!(
+            rules_on(&target),
+            [AutoDoneRule::OtherIssueClosed, AutoDoneRule::YourPrMerged]
+        );
+    }
+
+    #[test]
+    fn should_start_an_imported_rule_at_the_import_time_and_keep_a_local_one() {
+        let (_a, source) = populated();
+        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+        let earlier: DateTime<Utc> = "2026-01-01T00:00:00Z".parse().unwrap();
+        auto_done_rules::set(&target, AutoDoneRule::YourPrMerged, true, earlier).unwrap();
+
+        merge_into(&mut target, &backup).unwrap();
+
+        let rows = auto_done_rules::list(&target).unwrap();
+        let enabled_at = |rule| {
+            rows.iter()
+                .find(|r| r.rule == rule)
+                .unwrap()
+                .enabled_at
+                .clone()
+        };
+        assert_eq!(
+            enabled_at(AutoDoneRule::YourPrMerged),
+            "2026-01-01T00:00:00Z"
+        );
+        assert_eq!(
+            enabled_at(AutoDoneRule::OtherIssueClosed),
+            "2026-02-03T04:05:06Z"
+        );
+    }
+
+    #[test]
+    fn should_keep_local_auto_done_rules_when_the_backup_has_none() {
+        let (_a, source) = populated();
+        let mut value = value_of(&source);
+        value["accounts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("autoDoneRules")
+            .unwrap();
+        let backup = validate_value(&value).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+        auto_done_rules::set(&target, AutoDoneRule::OtherPrMerged, true, now()).unwrap();
+
+        merge_into(&mut target, &backup).unwrap();
+
+        assert_eq!(rules_on(&target), [AutoDoneRule::OtherPrMerged]);
     }
 
     #[test]
@@ -723,7 +817,7 @@ mod tests {
         add_account(&target, 1, "octo");
 
         let tx = target.transaction().unwrap();
-        let result = merge(&tx, &backup);
+        let result = merge(&tx, &backup, now());
         drop(tx);
 
         assert_eq!(result, Err(BackupError::Damaged));
