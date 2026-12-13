@@ -63,6 +63,10 @@ On the sign-in screen, a failure about GitHub or the connection shows as a banne
 
 Settings › Replace token sits under the app's own banners, so it is unavailable offline and during a rate limit before any press, like the other buttons that need GitHub. A server error shows between the field and the button.
 
+## Settings switches
+
+The Auto-done and Desktop alerts switches save to the local database when pressed. A switch moves only after its save works. When a save fails, the switch stays as it was and an error message under that switch says to free up disk space, since a full disk is the realistic cause. Pressing the switch again is the retry, so the message has no button, and it goes when a later save of that switch works. When loading these settings fails, the page stays blank: only a damaged database causes it, and that breaks the whole app, so a message here would not help.
+
 ## Queued actions
 
 **Which triage actions work offline or during a rate limit.** Bookmark, Remove bookmark, and Mark as unread never reach GitHub, so they always work. Mark as done, Mark as read, Subscribe, and Unsubscribe are unavailable (`aria-disabled`, with "Unavailable offline" or "Unavailable until 3:42 PM" in the tooltip), and so are Refresh, Delete branch, and Replace token. Done and Read cover the whole GitHub thread. While the app can't see new activity, a Done sent later could hide a comment the user never saw. Changes queued before the pause still send afterward. The same gate applies to keyboard shortcuts, which announce the reason. A thread opened while GitHub can't be reached is marked read after the first good sync once it can, if the thread is still open. Waiting for that sync lets activity that arrived meanwhile reach the inbox first, so the read never covers a comment the user hasn't seen. One rate limit time, the one the app banner shows, feeds the banner, the gate, every tooltip, and Refresh.
@@ -99,4 +103,3 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 Places where the app departs from the rules above, or where no rule decides yet:
 
 - The sign-out dialog's Try again is green.
-- The Auto-done and Desktop alerts switches say nothing when a save fails, and the page is blank when loading fails.

@@ -472,3 +472,6 @@ export function describeSignInProblem(problem: SignInProblem, purpose: SignInPur
       };
   }
 }
+
+/** Shown under a settings switch when saving it fails. The only cause is the local database refusing a write, such as a full disk. */
+export const SETTING_SAVE_FAILED = "Couldn't save this setting. Free up disk space on your computer, then try the switch again.";
