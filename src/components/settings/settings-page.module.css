@@ -3,6 +3,15 @@
   outline-offset: var(--base-size-4);
 }
 
+/*
+ * Primer stretches the sticky pane to the full height of the row, capped at the viewport height.
+ * Near the end of the page the row's bottom edge then pushes the pane up, and the nav scrolls out
+ * of view. Sized to the nav instead, the pane stays at the top until the page ends.
+ */
+.pane {
+  align-self: flex-start;
+}
+
 /* Caps line length for reading while keeping each label near its control. */
 .section {
   max-inline-size: 40rem;
