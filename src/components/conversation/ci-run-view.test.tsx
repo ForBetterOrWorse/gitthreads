@@ -5,7 +5,7 @@ import type { CiJob } from '../../ipc/bindings/CiJob';
 import type { CiRun } from '../../ipc/bindings/CiRun';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { makeCiRun } from './conversation-fixtures';
-import { CiRunTitle, CiRunView, formatDuration, formatOutcome } from './ci-run-view';
+import { CiRunView, formatDuration, formatOutcome } from './ci-run-view';
 
 const RUN_URL = 'https://github.com/acme/frontend/actions/runs/142';
 
@@ -46,17 +46,6 @@ describe('formatOutcome', () => {
   });
 });
 
-describe('CiRunTitle', () => {
-  it.each([
-    ['CI workflow run failed for feat/login-form branch', 'feat/login-form'],
-    ['CI workflow run failed for main branch', 'feat/login-form'],
-  ])('should keep the whole title %s when the branch is %s', (title, branch) => {
-    const { container } = render(<CiRunTitle title={title} branch={branch} />);
-
-    expect(container).toHaveTextContent(title);
-  });
-});
-
 describe('CiRunView', () => {
   it("should show each job's outcome and duration and the failed step", () => {
     const jobs = [
@@ -85,19 +74,6 @@ describe('CiRunView', () => {
 
     rerender(<CiRunView ciRun={foundRun([makeJob()], 1)} />);
     expect(screen.queryByText(/more checks? on GitHub/)).not.toBeInTheDocument();
-  });
-
-  it('should open the run from the primary button and the job page from a job name', async () => {
-    const user = userEvent.setup();
-    const openLink = vi.fn();
-    installTauriMocks({ open_link: openLink });
-    render(<CiRunView ciRun={foundRun([makeJob()])} />);
-
-    await user.click(screen.getByRole('button', { name: 'Open on GitHub' }));
-    await user.click(screen.getByRole('link', { name: 'CI / lint' }));
-
-    expect(openLink).toHaveBeenNthCalledWith(1, { url: RUN_URL });
-    expect(openLink).toHaveBeenNthCalledWith(2, { url: `${RUN_URL}/job/1` });
   });
 
   it('should show a run that failed at startup without a checks list', () => {

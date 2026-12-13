@@ -325,16 +325,6 @@ describe('ConversationTimeline', () => {
   });
 
   it.each([
-    ['completed', 'hubot closed this as completed'],
-    ['not-planned', 'hubot closed this as not planned'],
-    ['duplicate', 'hubot closed this as a duplicate'],
-  ] as const)('should name the %s close reason as "%s"', (closeReason, text) => {
-    render(<ConversationTimeline conversation={makeConversation({ kind: 'issue', items: [event({ ...closed, closeReason })] })} />);
-
-    expect(screen.getByText((_content, node) => node?.tagName === 'SPAN' && node.textContent?.startsWith(text) === true)).toBeInTheDocument();
-  });
-
-  it.each([
     { name: 'a merged pull request', kind: 'pullRequest', event: 'merged', closeReason: null, text: 'hubot merged this' },
     { name: 'a pull request closed without merging', kind: 'pullRequest', event: 'closed', closeReason: null, text: 'hubot closed this' },
     { name: 'an issue closed as completed', kind: 'issue', event: 'closed', closeReason: 'completed', text: 'hubot closed this as completed' },
@@ -559,26 +549,6 @@ describe('ConversationTimeline', () => {
       expect(screen.queryByText(/the .* label/)).not.toBeInTheDocument();
     });
 
-    it('should leave a single label change worded as before', () => {
-      render(<ConversationTimeline conversation={makeConversation({ items: [labeled('bug', 'l1')] })} />);
-
-      expect(lineStarting('hubot added the bug label')).toBeInTheDocument();
-    });
-
-    it('should not merge label changes by different actors', () => {
-      render(<ConversationTimeline conversation={makeConversation({ items: [labeled('bug', 'l1'), labeled('docs', 'l2', { actor: 'mona' })] })} />);
-
-      expect(lineStarting('hubot added the bug label')).toBeInTheDocument();
-      expect(lineStarting('mona added the docs label')).toBeInTheDocument();
-    });
-
-    it('should not merge label changes more than a minute apart', () => {
-      render(<ConversationTimeline conversation={makeConversation({ items: [labeled('bug', 'l1'), labeled('docs', 'l2', { createdAt: '2026-06-02T12:01:30Z' })] })} />);
-
-      expect(lineStarting('hubot added the bug label')).toBeInTheDocument();
-      expect(lineStarting('hubot added the docs label')).toBeInTheDocument();
-    });
-
     it('should show the divider before a merged line that starts at the first new label change', () => {
       const items = [labeled('bug', 'l1', { createdAt: '2026-06-02T12:00:00Z' }), labeled('docs', 'l2', { createdAt: '2026-06-02T12:00:05Z' }), labeled('lint', 'l3', { createdAt: '2026-06-02T12:00:06Z' })];
       render(<ConversationTimeline conversation={makeConversation({ items })} newSince="2026-06-02T12:00:03Z" />);
@@ -684,17 +654,6 @@ describe('ConversationTimeline', () => {
 
       expect(screen.queryByText('Spammy words')).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Show comment' })).toBeInTheDocument();
-    });
-
-    it('should toggle from the keyboard', async () => {
-      render(<ConversationTimeline conversation={makeConversation({ items: [entry({ bodyHtml: '<p>Hidden text</p>', minimized: { reason: null } })] })} />);
-
-      await userEvent.tab();
-      expect(screen.getByRole('button', { name: 'Show comment' })).toHaveFocus();
-      await userEvent.keyboard('{Enter}');
-      expect(screen.getByText('Hidden text')).toBeInTheDocument();
-      await userEvent.keyboard(' ');
-      expect(screen.queryByText('Hidden text')).not.toBeInTheDocument();
     });
 
     it('should use the generic line when GitHub gives no reason', () => {

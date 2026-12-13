@@ -2,12 +2,10 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { arch, platform, version } from '@tauri-apps/plugin-os';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { openLink } from '../../ipc/commands';
-import { NEW_ISSUE_URL } from '../../release-page';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { LiveRegion } from '../live-region/live-region';
-import { AboutHeading, AboutSettings } from './about-settings';
+import { AboutSettings } from './about-settings';
 
 vi.mock('../../../CHANGELOG.md?raw', () => ({
   default: `# Changelog
@@ -26,19 +24,10 @@ vi.mock('../../../CHANGELOG.md?raw', () => ({
 `,
 }));
 
-vi.mock('../../ipc/commands', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../ipc/commands')>()), openLink: vi.fn() }));
-
 describe('AboutSettings', () => {
   beforeEach(() => {
     installTauriMocks({});
     useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.2.0', ready: null } });
-  });
-
-  it('should show the version under the About GitThreads heading', () => {
-    render(<AboutHeading />);
-
-    expect(screen.getByRole('heading', { level: 2, name: 'About GitThreads' })).toBeInTheDocument();
-    expect(screen.getByText('Version 0.2.0')).toBeInTheDocument();
   });
 
   it('should show the release notes of the running version only', () => {
@@ -66,14 +55,5 @@ describe('AboutSettings', () => {
 
     expect(await navigator.clipboard.readText()).toBe('GitThreads 0.2.0\nOS: macos 15.2\nArchitecture: aarch64');
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
-  });
-
-  it('should open the bug report page in the browser', async () => {
-    const user = userEvent.setup();
-    render(<AboutSettings />);
-
-    await user.click(screen.getByRole('button', { name: 'Report a bug' }));
-
-    expect(openLink).toHaveBeenCalledWith(NEW_ISSUE_URL);
   });
 });

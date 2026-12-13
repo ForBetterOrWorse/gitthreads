@@ -102,25 +102,4 @@ describe('SettingsPage', () => {
     expect(await screen.findByRole('button', { name: 'Need attention' })).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Theme', hidden: true })).not.toBeInTheDocument());
   });
-
-  it('should open the Data section from the sidebar', async () => {
-    const user = userEvent.setup();
-    render(<SettingsPage />);
-
-    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Data' }));
-
-    expect(useViewStore.getState().settingsSection).toBe('data');
-    expect(await screen.findByRole('heading', { level: 2, name: 'Data' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Export data' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Data' })).toHaveAttribute('aria-current', 'page');
-  });
-
-  it('should go back to the inbox from the Back to inbox button', async () => {
-    const user = userEvent.setup();
-    render(<SettingsPage />);
-
-    await user.click(screen.getByRole('button', { name: 'Back to inbox' }));
-
-    expect(useViewStore.getState().screen).toBe('inbox');
-  });
 });

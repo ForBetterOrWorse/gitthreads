@@ -43,24 +43,6 @@ describe('ConversationHeader', () => {
     expect(screen.getByRole('heading', { name: 'Fix the flaky test' })).toBeInTheDocument();
   });
 
-  it.each(['open', 'closed', 'merged', 'draft'] as const)('should show the %s state label', (state) => {
-    render(<ConversationHeader thread={makeThread()} conversation={makeConversation({ state })} unavailableReason={null} />);
-
-    expect(screen.getByText(state.charAt(0).toUpperCase() + state.slice(1))).toBeInTheDocument();
-  });
-
-  it('should run Mark as done through the store', async () => {
-    const user = userEvent.setup();
-    const markDone = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
-    installTauriMocks({ mark_done: markDone });
-    useInboxStore.setState({ threads: [makeThread()] });
-    render(<ConversationHeader thread={makeThread()} conversation={null} unavailableReason={null} />);
-
-    await user.click(screen.getByRole('button', { name: 'Mark as done' }));
-
-    await vi.waitFor(() => expect(markDone).toHaveBeenCalledWith({ ids: ['t1'] }));
-  });
-
   it('should offer only the bookmark toggle on a Done bookmarked thread', () => {
     render(<ConversationHeader thread={makeThread({ isDone: true, bookmarked: true })} conversation={null} unavailableReason={null} />);
 

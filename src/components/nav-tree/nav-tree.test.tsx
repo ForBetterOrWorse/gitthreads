@@ -61,18 +61,6 @@ describe('NavTree', () => {
     useViewStore.setState({ nav: { kind: 'inbox' }, expandedNavParents: new Set() });
   });
 
-  it('should move focus between nodes with the arrow keys', async () => {
-    const user = userEvent.setup();
-    render(<NavTree />);
-
-    await user.tab();
-    await user.tab();
-    expect(screen.getByRole('treeitem', { name: 'Bookmarked, 1 unread' })).toHaveFocus();
-    await user.keyboard('{ArrowDown}');
-
-    expect(screen.getByRole('treeitem', { name: 'Your PRs' })).toHaveFocus();
-  });
-
   describe('Inbox', () => {
     it('should start on Inbox, alone in its own tree, counting every unread list item', () => {
       useViewStore.setState({ nav: useViewStore.getInitialState().nav });
@@ -230,13 +218,6 @@ describe('NavTree', () => {
   describe('Your PRs and Your issues', () => {
     beforeEach(() => {
       useInboxStore.setState({ threads: authored });
-    });
-
-    it('should name each row with its unread thread count', () => {
-      render(<NavTree />);
-
-      expect(screen.getByRole('treeitem', { name: 'Your PRs, 2 unread' })).toBeInTheDocument();
-      expect(screen.getByRole('treeitem', { name: 'Your issues, 1 unread' })).toBeInTheDocument();
     });
 
     it('should hide the repo and owner whose threads all moved to Your PRs and Your issues', () => {

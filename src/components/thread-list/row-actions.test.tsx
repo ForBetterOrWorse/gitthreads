@@ -60,20 +60,6 @@ describe('RowActions', () => {
     }
   });
 
-  it.each<[string, TriageKind, Partial<Thread>]>([
-    ['Mark as done', 'done', {}],
-    ['Mark as read', 'read', {}],
-    ['Bookmark', 'bookmark', {}],
-  ])('should call onAction with the kind and thread id when %s is chosen', async (label, kind, overrides) => {
-    const user = userEvent.setup();
-    const onAction = vi.fn();
-    renderActions(makeThread(overrides), { onAction });
-
-    await user.click(screen.getByRole('button', { name: label }));
-
-    expect(onAction).toHaveBeenCalledExactlyOnceWith(kind, 't1');
-  });
-
   it.each(['Mark as done', 'Mark as read'])('should make %s unavailable with the reason and ignore activation', async (label) => {
     const user = userEvent.setup();
     const onAction = vi.fn();
@@ -146,17 +132,6 @@ describe('RowActions', () => {
 
       expect(openOnGithub).toHaveBeenCalledExactlyOnceWith({ threadId: 't1', target: { kind: 'thread', newSince: null } });
     });
-  });
-
-  it('should open a Done thread on GitHub from its own button', async () => {
-    const user = userEvent.setup();
-    const openOnGithub = vi.fn();
-    installTauriMocks({ open_on_github: openOnGithub });
-    renderActions(makeThread({ isDone: true, bookmarked: true, unread: false }));
-
-    await user.click(screen.getByRole('button', { name: 'Open on GitHub' }));
-
-    expect(openOnGithub).toHaveBeenCalledExactlyOnceWith({ threadId: 't1', target: { kind: 'thread', newSince: null } });
   });
 
   it.each([

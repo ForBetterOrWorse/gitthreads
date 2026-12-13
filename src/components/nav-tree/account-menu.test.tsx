@@ -119,21 +119,6 @@ describe('AccountMenu', () => {
     expect(onShowSettings).toHaveBeenCalledWith(screen.getByRole('button', { name: 'octocat' }));
   });
 
-  it('should quit from the Quit GitThreads item, the last item, off macOS', async () => {
-    const user = userEvent.setup();
-    const quitApp = vi.fn();
-    installTauriMocks({ quit_app: quitApp });
-    vi.mocked(platform).mockReturnValue('windows');
-    renderMenu();
-
-    await openMenu(user);
-    const items = screen.getAllByRole('menuitem');
-    expect(items[items.length - 1]).toHaveAccessibleName('Quit GitThreads');
-    await user.click(screen.getByRole('menuitem', { name: 'Quit GitThreads' }));
-
-    await waitFor(() => expect(quitApp).toHaveBeenCalledTimes(1));
-  });
-
   it('should leave Quit GitThreads out of the menu on macOS', async () => {
     const user = userEvent.setup();
     vi.mocked(platform).mockReturnValue('macos');

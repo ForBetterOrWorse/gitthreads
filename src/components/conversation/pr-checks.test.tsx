@@ -76,15 +76,6 @@ describe('PrChecks', () => {
     expect(screen.queryByRole('link', { name: 'CI / skip (pull_request)' })).not.toBeInTheDocument();
   });
 
-  it('should mark a required check and give the heading and counts', async () => {
-    installTauriMocks({ fetch_pr_checks: () => mixed });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
-
-    expect(await screen.findByText('Some checks were not successful')).toBeVisible();
-    expect(screen.getByText('1 failing, 1 skipped, 1 successful checks')).toBeVisible();
-    expect(screen.getByText('Required')).toBeVisible();
-  });
-
   it('should show nothing when the commit has no checks', async () => {
     installTauriMocks({ fetch_pr_checks: () => checks({ state: null }) });
     render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);

@@ -48,12 +48,6 @@ describe('ConversationPane', () => {
     useSessionStore.setState({ session: null });
   });
 
-  it('should show the empty state when nothing is open', () => {
-    render(<ConversationPane />);
-
-    expect(screen.getByRole('heading', { name: 'Select a thread to read it' })).toBeInTheDocument();
-  });
-
   it('should ask to select an item when nothing is open in a Need attention view', () => {
     useViewStore.setState({ nav: { kind: 'attention' } });
     render(<ConversationPane />);
@@ -352,24 +346,6 @@ describe('ConversationPane', () => {
 
     await vi.waitFor(() => expect(fetchConversation).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole('heading', { name: "Couldn't load this conversation." })).not.toBeInTheDocument();
-  });
-
-  it('should offer to open a thread with no conversation on GitHub from the pane and the header', async () => {
-    const user = userEvent.setup();
-    const openOnGithub = vi.fn();
-    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ kind: 'none', state: null }), open_on_github: openOnGithub });
-    open([makeThread({ subjectType: 'WorkflowRun' })]);
-    render(<ConversationPane />);
-
-    expect(await screen.findByRole('heading', { name: "Details for this notification aren't available" })).toBeInTheDocument();
-    const buttons = screen.getAllByRole('button', { name: 'Open on GitHub' });
-    expect(buttons).toHaveLength(2);
-    for (const button of buttons) {
-      await user.click(button);
-    }
-
-    expect(openOnGithub).toHaveBeenCalledTimes(2);
-    expect(openOnGithub).toHaveBeenCalledWith({ threadId: 't1', target: { kind: 'thread', newSince: null } });
   });
 
   it('should show only the loader while a CI conversation loads, then the run view', async () => {

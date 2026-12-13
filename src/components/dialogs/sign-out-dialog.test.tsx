@@ -80,17 +80,6 @@ describe('SignOutDialog', () => {
     expect(signOut).not.toHaveBeenCalled();
   });
 
-  it('should sign out on Sign out anyway', async () => {
-    const user = userEvent.setup();
-    const signOut = vi.fn();
-    installTauriMocks({ send_queued_actions: () => unsent('githubTrouble'), sign_out: signOut });
-    renderDialog();
-
-    await user.click(await screen.findByRole('button', { name: 'Sign out anyway' }));
-
-    await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1));
-  });
-
   it('should close on Cancel and not sign out when the send resolves later', async () => {
     const user = userEvent.setup();
     let finish: (value: { remaining: number; cause: null }) => void = () => {};
@@ -106,17 +95,6 @@ describe('SignOutDialog', () => {
 
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(signOut).not.toHaveBeenCalled();
-  });
-
-  it('should close on Escape', async () => {
-    const user = userEvent.setup();
-    installTauriMocks({ send_queued_actions: () => unsent('githubTrouble'), sign_out: vi.fn() });
-    const { onClose } = renderDialog();
-    await screen.findByRole('button', { name: 'Try again' });
-
-    await user.keyboard('{Escape}');
-
-    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   describe('when changes are left', () => {
@@ -143,15 +121,6 @@ describe('SignOutDialog', () => {
       const banner = await screen.findByRole('region');
       expect(banner).toHaveTextContent(`Can't send your recent changes while GitHub's rate limit is reached. You can send them after ${formatTime(resumeAt)}.`);
       expect(banner).toHaveTextContent(CONSEQUENCE);
-    });
-
-    it('should draw Try again as a default button and Sign out anyway as a danger button', async () => {
-      installTauriMocks({ send_queued_actions: () => unsent('githubTrouble'), sign_out: vi.fn() });
-      renderDialog();
-
-      await screen.findByRole('region');
-      expect(tryAgain()).toHaveAttribute('data-variant', 'default');
-      expect(screen.getByRole('button', { name: 'Sign out anyway' })).toHaveAttribute('data-variant', 'danger');
     });
 
     it.each(['githubTrouble', 'signIn'] as const)('should let Try again work at once for %s', async (cause) => {

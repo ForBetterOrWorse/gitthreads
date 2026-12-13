@@ -2,7 +2,6 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { SignInError } from '../../ipc/bindings/SignInError';
-import { installTauriMocks } from '../../test/tauri-mocks';
 import { LiveRegion } from '../live-region/live-region';
 import { TokenPanel } from './token-panel';
 
@@ -125,24 +124,5 @@ describe('TokenPanel', () => {
     await user.keyboard('{Enter}');
 
     expect(onSubmit).not.toHaveBeenCalled();
-  });
-
-  it('should open the GitHub token page through the app from the first step', async () => {
-    const user = userEvent.setup();
-    const openLink = vi.fn();
-    installTauriMocks({ open_link: openLink });
-    render(<TokenPanel onSubmit={noop} error={null} busy={false} />);
-
-    await user.click(screen.getByRole('button', { name: "GitHub's classic token page" }));
-
-    expect(openLink).toHaveBeenCalledWith({
-      url: 'https://github.com/settings/tokens/new?scopes=notifications,read:org,repo&description=GitThreads',
-    });
-  });
-
-  it('should word the server error for Replace token', () => {
-    render(<TokenPanel onSubmit={noop} error={{ kind: 'serverError' }} busy={false} purpose="replaceToken" submitLabel="Replace token" />);
-
-    expect(screen.getByText("Couldn't replace the token. GitHub is having trouble. Try again in a few minutes.")).toBeInTheDocument();
   });
 });

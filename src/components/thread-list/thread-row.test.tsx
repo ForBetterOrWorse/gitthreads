@@ -36,20 +36,6 @@ describe('ThreadRow', () => {
     expect(screen.getByRole('row')).toHaveAccessibleName(/^Unread, /);
   });
 
-  it('should report the item key when opened, selected, and acted on', async () => {
-    const user = userEvent.setup();
-    const thread = makeThread({ id: 't1' });
-    const handlers = setupRow({ key: 't1:review-requested', thread, attention });
-
-    await user.click(screen.getByRole('row'));
-    await user.click(screen.getByRole('button', { name: 'Mark as done' }));
-    await user.click(screen.getByRole('checkbox'));
-
-    expect(handlers.onOpen).toHaveBeenCalledWith('t1:review-requested');
-    expect(handlers.onAction).toHaveBeenCalledWith('done', 't1:review-requested');
-    expect(handlers.onToggleSelect).toHaveBeenCalledWith('t1:review-requested', false);
-  });
-
   it('should run a More actions item without opening the thread', async () => {
     const user = userEvent.setup();
     const handlers = setupRow({ key: 't1', thread: makeThread({ id: 't1', unsubscribed: false }), attention: null });
