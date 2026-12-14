@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { Stack } from '@primer/react';
 import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
 import { checkNow } from '../../ipc/commands';
+import { useChangelogStore } from '../../store/changelog-store';
 import { useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
 import { useQueueFailingStore } from '../../store/queue-failing-store';
@@ -54,6 +55,11 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
     const unlistenSync = useSyncStore.getState().subscribe();
     const unlistenInbox = useInboxStore.getState().subscribe();
     const unlistenQueue = useQueueFailingStore.getState().subscribe();
+    const unlistenChangelog = useChangelogStore.getState().subscribe();
+    void useChangelogStore
+      .getState()
+      .load()
+      .catch(() => undefined);
     void useInboxStore
       .getState()
       .load()
@@ -66,6 +72,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
       void unlistenSync.then((stop) => stop());
       void unlistenInbox.then((stop) => stop());
       void unlistenQueue.then((stop) => stop());
+      void unlistenChangelog.then((stop) => stop());
     };
   }, []);
 

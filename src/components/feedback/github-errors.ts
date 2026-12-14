@@ -383,7 +383,7 @@ export function describeSyncFailure(kind: SyncFailureKind, context: { retryAt: s
 }
 
 /** "items" when the action targets attention items (a Need attention view), "threads" otherwise. */
-export type Noun = 'items' | 'threads';
+export type Noun = 'items' | 'threads' | 'posts';
 
 /** The user's own action could not be saved on the user's computer. A full disk is the realistic cause. */
 export function describeLocalFailure(kind: TriageKind, noun: Noun): string {

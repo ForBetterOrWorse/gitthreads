@@ -36,4 +36,18 @@ describe('view store', () => {
     expect(useViewStore.getState().screen).toBe('settings');
     expect(useViewStore.getState().settingsSection).toBe('alerts-people');
   });
+
+  it('should clear the kind filter and selection but keep the read state filter and query when the changelog product changes', () => {
+    useViewStore.getState().setChangelogQuery('actions');
+    useViewStore.getState().setChangelogFilters({ readStates: ['unread'], kinds: ['release'] });
+    useViewStore.getState().setChangelogSelection(new Set(['p1']));
+
+    useViewStore.getState().setChangelogProduct('Copilot');
+
+    const { changelog } = useViewStore.getState();
+    expect(changelog.product).toBe('Copilot');
+    expect(changelog.filters).toEqual({ readStates: ['unread'], kinds: [] });
+    expect(changelog.selection.size).toBe(0);
+    expect(changelog.query).toBe('actions');
+  });
 });
