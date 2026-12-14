@@ -1,4 +1,5 @@
 use chrono::Utc;
+use rusqlite::Connection;
 use tauri::{AppHandle, Manager};
 
 use crate::actions::in_account;
@@ -7,7 +8,7 @@ use crate::db::alert_rules::{self, GROUP_KEYS};
 use crate::db::{auto_done_bots, auto_done_rules};
 use crate::dto::{
     AlertRule, AlertScope, AttentionCategory, AutoDoneBot, AutoDoneRule, AutoDoneSetting,
-    BotLookup, validate_bot_login,
+    BotLookup, KnownBot, validate_bot_login,
 };
 use crate::error::AppError;
 use crate::github::bots;
@@ -135,16 +136,26 @@ pub async fn set_auto_done_bot_rule(
     })
 }
 
-/// The bots that opened any stored thread, as normalized logins in order.
+/// The bots that opened any stored thread, each with its avatar, in login order. A bot whose
+/// threads have not been rechecked yet has an empty avatar.
 #[tauri::command]
-pub async fn known_bots(app: AppHandle) -> Result<Vec<String>, AppError> {
-    in_account(&app.state::<AppState>().db, |conn| {
-        conn.prepare(
-            "SELECT DISTINCT bot_login FROM thread WHERE bot_login IS NOT NULL ORDER BY bot_login",
-        )?
-        .query_map([], |row| row.get(0))?
-        .collect()
-    })
+pub async fn known_bots(app: AppHandle) -> Result<Vec<KnownBot>, AppError> {
+    in_account(&app.state::<AppState>().db, read_known_bots)
+}
+
+fn read_known_bots(conn: &Connection) -> rusqlite::Result<Vec<KnownBot>> {
+    // One login is one GitHub account, so any of its threads has the right avatar.
+    conn.prepare(
+        "SELECT bot_login, MAX(bot_avatar_url) FROM thread
+         WHERE bot_login IS NOT NULL GROUP BY bot_login ORDER BY bot_login",
+    )?
+    .query_map([], |row| {
+        Ok(KnownBot {
+            login: row.get(0)?,
+            avatar_url: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+        })
+    })?
+    .collect()
 }
 
 /// Asks GitHub whether the login is a bot account. Every failure to ask is `Unavailable`.
@@ -276,5 +287,39 @@ mod tests {
             write_alert_rules(&db, &[rule(AlertScope::Owner, "acme", true)]),
             Err(AppError::SignedOut)
         ));
+    }
+
+    #[test]
+    fn should_return_each_known_bot_with_its_avatar() {
+        let (_dir, conn) = temp_db();
+        for (id, bot, avatar) in [
+            ("1", "renovate", "https://avatars/renovate"),
+            ("2", "dependabot", "https://avatars/dependabot"),
+            ("3", "renovate", "https://avatars/renovate"),
+        ] {
+            conn.execute(
+                "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                    repo_html_url, subject_type, subject_title, reason, unread_remote,
+                    updated_at, bot_login, bot_avatar_url)
+                 VALUES (?1, 'acme/web', 'acme', 'web', 0, 'https://github.com/acme/web',
+                    'PullRequest', 'Title', 'author', 0, '2026-11-16T06:00:00Z', ?2, ?3)",
+                rusqlite::params![id, bot, avatar],
+            )
+            .unwrap();
+        }
+        let bots = read_known_bots(&conn).unwrap();
+        assert_eq!(
+            bots,
+            vec![
+                KnownBot {
+                    login: "dependabot".to_owned(),
+                    avatar_url: "https://avatars/dependabot".to_owned(),
+                },
+                KnownBot {
+                    login: "renovate".to_owned(),
+                    avatar_url: "https://avatars/renovate".to_owned(),
+                },
+            ]
+        );
     }
 }
