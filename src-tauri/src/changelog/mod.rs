@@ -1,5 +1,7 @@
 //! GitHub's public changelog: parsing its RSS feed into posts with sanitized bodies.
 
+pub mod check;
+pub mod fetch;
 pub mod parse;
 pub mod sanitize;
 

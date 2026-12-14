@@ -44,6 +44,15 @@ pub fn upsert_posts(tx: &Transaction, posts: &[FeedPost]) -> rusqlite::Result<us
     Ok(inserted)
 }
 
+/// Whether no post is stored.
+pub fn is_empty(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM changelog_post)",
+        [],
+        |row| row.get(0),
+    )
+}
+
 /// Which of the guids are already stored.
 pub fn known_guids(conn: &Connection, guids: &[&str]) -> rusqlite::Result<HashSet<String>> {
     let mut stmt = conn.prepare("SELECT 1 FROM changelog_post WHERE guid = ?1")?;

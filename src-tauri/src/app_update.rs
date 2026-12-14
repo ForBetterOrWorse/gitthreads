@@ -306,7 +306,7 @@ pub async fn run<S: VersionSource>(
                 failure.log();
             }
         }
-        wait_until_next_check(started, &clock, &sleeper).await;
+        wait_until_next_check(started, CHECK_INTERVAL, &clock, &sleeper).await;
     }
 }
 
@@ -392,7 +392,13 @@ async fn check_once<S: VersionSource>(
     Ok(CheckOutcome::Ready)
 }
 
-async fn wait_until_next_check(started: DateTime<Utc>, clock: &impl Clock, sleeper: &impl Sleeper) {
+/// Waits until `interval` has passed since `started` by the wall clock.
+pub(crate) async fn wait_until_next_check(
+    started: DateTime<Utc>,
+    interval: Duration,
+    clock: &impl Clock,
+    sleeper: &impl Sleeper,
+) {
     loop {
         // A clock set back counts as no time passed.
         let elapsed = clock
@@ -400,12 +406,10 @@ async fn wait_until_next_check(started: DateTime<Utc>, clock: &impl Clock, sleep
             .signed_duration_since(started)
             .to_std()
             .unwrap_or(Duration::ZERO);
-        if elapsed >= CHECK_INTERVAL {
+        if elapsed >= interval {
             return;
         }
-        sleeper
-            .sleep((CHECK_INTERVAL - elapsed).min(WAIT_STEP))
-            .await;
+        sleeper.sleep((interval - elapsed).min(WAIT_STEP)).await;
     }
 }
 
