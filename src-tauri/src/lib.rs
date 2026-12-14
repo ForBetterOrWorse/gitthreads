@@ -3,6 +3,7 @@ pub mod alerts;
 pub mod app_update;
 pub mod auth;
 pub mod backup;
+pub mod changelog;
 pub mod classify;
 pub mod commands;
 pub mod config;

@@ -44,6 +44,7 @@ keyring = "4"
 tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
 ts-rs = "12"
 ammonia = "4"
+rss = { version = "2.1.2", default-features = false }
 rmcp = { version = "3.10", default-features = false, features = ["server", "macros", "transport-io"] }
 schemars = "1"
 dirs = "7"
