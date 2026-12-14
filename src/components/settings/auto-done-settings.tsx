@@ -1,4 +1,5 @@
-import { Button, Heading, Stack, Text, ToggleSwitch } from '@primer/react';
+import { TrashIcon } from '@primer/octicons-react';
+import { Button, Heading, IconButton, Stack, Text, ToggleSwitch } from '@primer/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AutoDonePage } from '../../store/view-store';
@@ -42,7 +43,7 @@ const GROUPS: Record<AutoDonePage, { heading: string; caption?: string; rows: Ru
     ],
   },
   people: { heading: 'Opened by other people', rows: rowsFor('other') },
-  bots: { heading: 'Opened by bots', caption: 'Applies to every bot that has no custom rule below.', rows: rowsFor('bot') },
+  bots: { heading: 'Default', caption: 'Applies to every bot that has no custom rule.', rows: rowsFor('bot') },
 };
 
 export function AutoDoneIntro() {
@@ -93,6 +94,7 @@ function AutoDoneRow({ rule, label, caption, headingId, checked, failed, onChang
 
 type AutoDoneGroupProps = {
   heading: string;
+  level?: 'h3' | 'h4';
   caption?: string;
   action?: ReactNode;
   rows: RuleRow[];
@@ -101,14 +103,14 @@ type AutoDoneGroupProps = {
   onChange: (rule: AutoDoneRule, enabled: boolean) => void;
 };
 
-function AutoDoneGroup({ heading, caption, action, rows, isOn, hasFailed, onChange }: AutoDoneGroupProps) {
+function AutoDoneGroup({ heading, level = 'h3', caption, action, rows, isOn, hasFailed, onChange }: AutoDoneGroupProps) {
   const headingId = useId();
 
   return (
     <Stack gap="condensed">
       <Stack gap="none">
         <Stack direction="horizontal" align="center" justify="space-between" gap="condensed">
-          <Heading as="h3" variant="small" id={headingId}>
+          <Heading as={level} variant="small" id={headingId} className={level === 'h4' ? styles.subheading : undefined}>
             {heading}
           </Heading>
           {action}
@@ -135,11 +137,8 @@ function BotSection({ bot, removeFailed, hasFailed, onChange, onRemove }: { bot:
     <Stack gap="condensed">
       <AutoDoneGroup
         heading={bot.login}
-        action={
-          <Button size="small" aria-label={`Remove ${bot.login}`} aria-describedby={removeFailed ? errorId : undefined} onClick={onRemove}>
-            Remove
-          </Button>
-        }
+        level="h4"
+        action={<IconButton size="small" icon={TrashIcon} aria-label={`Remove ${bot.login}`} aria-describedby={removeFailed ? errorId : undefined} onClick={onRemove} />}
         rows={rowsFor('bot')}
         isOn={(rule) => bot.rules.some((setting) => setting.rule === rule && setting.enabled)}
         hasFailed={hasFailed}
@@ -264,7 +263,15 @@ export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
     <Stack gap="spacious">
       <AutoDoneGroup {...GROUPS[page]} isOn={isOn} hasFailed={(rule) => failed.has(rule)} onChange={(rule, enabled) => void change(rule, enabled)} />
       {page === 'bots' ? (
-        <>
+        <Stack gap="normal">
+          <Stack gap="none">
+            <Heading as="h3" variant="small">
+              Custom rules
+            </Heading>
+            <Text as="p" size="small" className={styles.caption}>
+              Each bot you add here uses its own switches instead of the default switches.
+            </Text>
+          </Stack>
           {bots.map((bot) => (
             <BotSection
               key={bot.login}
@@ -291,7 +298,7 @@ export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
               </Button>
             </div>
           )}
-        </>
+        </Stack>
       ) : null}
     </Stack>
   );

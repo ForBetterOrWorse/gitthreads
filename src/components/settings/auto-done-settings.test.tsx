@@ -185,7 +185,7 @@ describe('AutoDoneSettings', () => {
       expect(screen.getByText("No bot named 'ab' on GitHub.")).toBeInTheDocument();
     });
 
-    it("should start a new bot's section with the Opened by bots switches", async () => {
+    it("should start a new bot's section with the Default switches", async () => {
       const user = setup();
       render(<AutoDoneSettings page="bots" />);
 
@@ -212,6 +212,21 @@ describe('AutoDoneSettings', () => {
       await user.click(row);
 
       expect(await screen.findByRole('heading', { name: 'renovate' })).toBeInTheDocument();
+    });
+
+    it('should not say a typed name is missing while the menu suggests a known bot that starts with it', async () => {
+      installBotMocks(['renovate']);
+      const user = setup();
+      render(<AutoDoneSettings page="bots" />);
+
+      await user.type(await openField(user), 'reno');
+      await vi.advanceTimersByTimeAsync(400);
+      await waitFor(() => expect(lookups).toHaveLength(1));
+      lookups[0].resolve({ kind: 'notFound' });
+
+      expect(await screen.findByRole('option', { name: 'renovate' })).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: "Add 'reno'" })).toBeInTheDocument();
+      expect(screen.queryByText("No bot named 'reno' on GitHub.")).not.toBeInTheDocument();
     });
 
     it('should explain an invalid name to screen readers, offer no Add, and skip the lookup', async () => {

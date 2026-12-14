@@ -71,6 +71,11 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
 
   const foundLogin = result?.kind === 'found' ? result.login : null;
   const foundAvatarUrl = result?.kind === 'found' ? result.avatarUrl : null;
+  const logins = known.filter((login) => !listed.includes(login) && login.startsWith(name));
+  if (foundLogin !== null && !logins.includes(foundLogin)) {
+    logins.push(foundLogin);
+  }
+  // A name row already answers the typing, so a lookup that found nothing or failed adds only noise beside it.
   const statusMessage = invalid
     ? BOT_NAME_INVALID
     : isListed
@@ -79,15 +84,13 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
         ? null
         : result.kind === 'found'
           ? `Found '${result.login}' on GitHub.`
-          : result.kind === 'notFound'
-            ? describeBotNotFound(lookupName)
-            : BOT_LOOKUP_UNAVAILABLE;
+          : logins.length > 0
+            ? null
+            : result.kind === 'notFound'
+              ? describeBotNotFound(lookupName)
+              : BOT_LOOKUP_UNAVAILABLE;
   useAnnounceOnShow(statusMessage);
 
-  const logins = known.filter((login) => !listed.includes(login) && login.startsWith(name));
-  if (foundLogin !== null && !logins.includes(foundLogin)) {
-    logins.push(foundLogin);
-  }
   const items: AutocompleteMenuProps['items'] = logins.sort().map((login) => ({
     id: login,
     text: login,
