@@ -1,6 +1,7 @@
 import { Button, Heading, Stack, Text, ToggleSwitch } from '@primer/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import type { AutoDonePage } from '../../store/view-store';
 import type { AutoDoneBot } from '../../ipc/bindings/AutoDoneBot';
 import type { AutoDoneRule } from '../../ipc/bindings/AutoDoneRule';
 import type { AutoDoneSetting } from '../../ipc/bindings/AutoDoneSetting';
@@ -31,8 +32,8 @@ function rowsFor(prefix: 'other' | 'bot'): RuleRow[] {
   }));
 }
 
-const GROUPS: { heading: string; caption?: string; rows: RuleRow[] }[] = [
-  {
+const GROUPS: Record<AutoDonePage, { heading: string; caption?: string; rows: RuleRow[] }> = {
+  you: {
     heading: 'Opened by you',
     rows: [
       { rule: 'your-pr-merged', label: 'Pull requests merged', caption: 'Merged pull requests are marked as done after their branch is deleted.' },
@@ -40,9 +41,9 @@ const GROUPS: { heading: string; caption?: string; rows: RuleRow[] }[] = [
       { rule: 'your-issue-closed', label: 'Issues closed' },
     ],
   },
-  { heading: 'Opened by other people', rows: rowsFor('other') },
-  { heading: 'Opened by bots', caption: 'A bot you add below uses its own switches instead of these.', rows: rowsFor('bot') },
-];
+  people: { heading: 'Opened by other people', rows: rowsFor('other') },
+  bots: { heading: 'Opened by bots', caption: 'Applies to every bot that has no custom rule below.', rows: rowsFor('bot') },
+};
 
 export function AutoDoneIntro() {
   return (
@@ -162,11 +163,14 @@ function withoutKey(current: ReadonlySet<string>, key: string): Set<string> {
   return next;
 }
 
-export function AutoDoneSettings() {
+export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
   const [settings, setSettings] = useState<AutoDoneSetting[] | null>(null);
   const [bots, setBots] = useState<AutoDoneBot[] | null>(null);
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
+  const [adding, setAdding] = useState(false);
   const addInput = useRef<HTMLInputElement | null>(null);
+  const addButton = useRef<HTMLButtonElement | null>(null);
+  const wasAdding = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -218,6 +222,7 @@ export function AutoDoneSettings() {
     }
     markResult('add', true);
     announce(`Added ${login}.`);
+    setAdding(false);
     return true;
   }
 
@@ -232,8 +237,22 @@ export function AutoDoneSettings() {
     markResult(key, true);
     setBots((current) => loaded(current).filter((bot) => bot.login !== login));
     announce(`Removed ${login}.`);
-    addInput.current?.focus();
+    (addButton.current ?? addInput.current)?.focus();
   }
+
+  function stopAdding() {
+    setAdding(false);
+  }
+
+  // The button and the field swap places, so focus follows the control the user just used.
+  useEffect(() => {
+    if (adding) {
+      addInput.current?.focus();
+    } else if (wasAdding.current) {
+      addButton.current?.focus();
+    }
+    wasAdding.current = adding;
+  }, [adding]);
 
   if (!settings || !bots) {
     return null;
@@ -243,20 +262,37 @@ export function AutoDoneSettings() {
 
   return (
     <Stack gap="spacious">
-      {GROUPS.map((group) => (
-        <AutoDoneGroup key={group.heading} {...group} isOn={isOn} hasFailed={(rule) => failed.has(rule)} onChange={(rule, enabled) => void change(rule, enabled)} />
-      ))}
-      {bots.map((bot) => (
-        <BotSection
-          key={bot.login}
-          bot={bot}
-          removeFailed={failed.has(`remove:${bot.login}`)}
-          hasFailed={(rule) => failed.has(`${bot.login}:${rule}`)}
-          onChange={(rule, enabled) => void changeBot(bot.login, rule, enabled)}
-          onRemove={() => void removeBot(bot.login)}
-        />
-      ))}
-      <AddBotField listed={bots.map((bot) => bot.login)} onAdd={addBot} failed={failed.has('add')} inputRef={addInput} />
+      <AutoDoneGroup {...GROUPS[page]} isOn={isOn} hasFailed={(rule) => failed.has(rule)} onChange={(rule, enabled) => void change(rule, enabled)} />
+      {page === 'bots' ? (
+        <>
+          {bots.map((bot) => (
+            <BotSection
+              key={bot.login}
+              bot={bot}
+              removeFailed={failed.has(`remove:${bot.login}`)}
+              hasFailed={(rule) => failed.has(`${bot.login}:${rule}`)}
+              onChange={(rule, enabled) => void changeBot(bot.login, rule, enabled)}
+              onRemove={() => void removeBot(bot.login)}
+            />
+          ))}
+          {adding ? (
+            <Stack gap="condensed">
+              <AddBotField listed={bots.map((bot) => bot.login)} onAdd={addBot} failed={failed.has('add')} inputRef={addInput} />
+              <div>
+                <Button size="small" onClick={stopAdding}>
+                  Cancel
+                </Button>
+              </div>
+            </Stack>
+          ) : (
+            <div>
+              <Button ref={addButton} onClick={() => setAdding(true)}>
+                Add custom rule
+              </Button>
+            </div>
+          )}
+        </>
+      ) : null}
     </Stack>
   );
 }

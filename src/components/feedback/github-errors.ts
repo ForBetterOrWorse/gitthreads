@@ -493,13 +493,13 @@ export function describeSignInProblem(problem: SignInProblem, purpose: SignInPur
 /** Shown under a settings switch when saving it fails. The only cause is the local database refusing a write, such as a full disk. */
 export const SETTING_SAVE_FAILED = "Couldn't save this setting. Free up disk space on your computer, then try the switch again.";
 
-/** Shown in the Add bot menu for a name that breaks GitHub's account name rule. The core rejects it with the same text. */
+/** Shown in the custom rule menu for a name that breaks GitHub's account name rule. The core rejects it with the same text. */
 export const BOT_NAME_INVALID = 'Use only letters, numbers, and hyphens.';
 
-/** Shown in the Add bot menu when the bot lookup couldn't reach GitHub. The name can still be added. */
+/** Shown in the custom rule menu when the bot lookup couldn't reach GitHub. The name can still be added. */
 export const BOT_LOOKUP_UNAVAILABLE = "Couldn't check this name on GitHub.";
 
-/** Shown in the Add bot menu when GitHub has no bot by that name. The name can still be added, since a private bot may be hidden from the user's token. */
+/** Shown in the custom rule menu when GitHub has no bot by that name. The name can still be added, since a private bot may be hidden from the user's token. */
 export function describeBotNotFound(login: string): string {
   return `No bot named '${login}' on GitHub.`;
 }

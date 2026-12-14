@@ -45,15 +45,15 @@ describe('AutoDoneSettings', () => {
   });
 
   it.each([
-    { rule: 'your-pr-merged', name: 'Opened by you Pull requests merged' },
-    { rule: 'your-pr-closed', name: 'Opened by you Pull requests closed' },
-    { rule: 'your-issue-closed', name: 'Opened by you Issues closed' },
-    { rule: 'other-pr-merged', name: 'Opened by other people Pull requests merged' },
-    { rule: 'other-pr-closed', name: 'Opened by other people Pull requests closed' },
-    { rule: 'other-issue-closed', name: 'Opened by other people Issues closed' },
-  ])('should save $rule as on and show its switch checked', async ({ rule, name }) => {
+    { page: 'you', rule: 'your-pr-merged', name: 'Opened by you Pull requests merged' },
+    { page: 'you', rule: 'your-pr-closed', name: 'Opened by you Pull requests closed' },
+    { page: 'you', rule: 'your-issue-closed', name: 'Opened by you Issues closed' },
+    { page: 'people', rule: 'other-pr-merged', name: 'Opened by other people Pull requests merged' },
+    { page: 'people', rule: 'other-pr-closed', name: 'Opened by other people Pull requests closed' },
+    { page: 'people', rule: 'other-issue-closed', name: 'Opened by other people Issues closed' },
+  ] as const)('should save $rule as on and show its switch checked', async ({ page, rule, name }) => {
     const user = userEvent.setup();
-    render(<AutoDoneSettings />);
+    render(<AutoDoneSettings page={page} />);
 
     const toggle = await screen.findByRole('button', { name });
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
@@ -66,7 +66,7 @@ describe('AutoDoneSettings', () => {
   it('should save a switch that is on as off', async () => {
     stored = RULES.map((rule) => ({ rule, enabled: rule === 'other-pr-closed' }));
     const user = userEvent.setup();
-    render(<AutoDoneSettings />);
+    render(<AutoDoneSettings page="people" />);
 
     const toggle = await screen.findByRole('button', { name: 'Opened by other people Pull requests closed' });
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
@@ -90,7 +90,7 @@ describe('AutoDoneSettings', () => {
       },
     });
     const user = userEvent.setup();
-    render(<AutoDoneSettings />);
+    render(<AutoDoneSettings page="you" />);
 
     const toggle = await screen.findByRole('button', { name: 'Opened by you Pull requests closed' });
     await user.click(toggle);
@@ -108,7 +108,7 @@ describe('AutoDoneSettings', () => {
     expect(saved).toEqual([{ rule: 'your-pr-closed', enabled: true }]);
   });
 
-  describe('Add bot', () => {
+  describe('Add custom rule', () => {
     let lookups: { login: string; resolve: (result: BotLookup) => void }[];
     let bots: AutoDoneBot[];
 
@@ -145,11 +145,16 @@ describe('AutoDoneSettings', () => {
       return userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     }
 
+    async function openField(user: ReturnType<typeof setup>) {
+      await user.click(await screen.findByRole('button', { name: 'Add custom rule' }));
+      return screen.findByRole('combobox', { name: 'Bot name' });
+    }
+
     it('should still offer to add a name that GitHub could not check', async () => {
       const user = setup();
-      render(<AutoDoneSettings />);
+      render(<AutoDoneSettings page="bots" />);
 
-      await user.type(await screen.findByRole('combobox', { name: 'Add bot' }), 'renovate');
+      await user.type(await openField(user), 'renovate');
       await vi.advanceTimersByTimeAsync(400);
       await waitFor(() => expect(lookups).toHaveLength(1));
       lookups[0].resolve({ kind: 'unavailable' });
@@ -162,9 +167,9 @@ describe('AutoDoneSettings', () => {
 
     it('should ignore a lookup result that arrives after the text changed', async () => {
       const user = setup();
-      render(<AutoDoneSettings />);
+      render(<AutoDoneSettings page="bots" />);
 
-      const input = await screen.findByRole('combobox', { name: 'Add bot' });
+      const input = await openField(user);
       await user.type(input, 'a');
       await vi.advanceTimersByTimeAsync(400);
       await waitFor(() => expect(lookups).toHaveLength(1));
@@ -182,23 +187,24 @@ describe('AutoDoneSettings', () => {
 
     it("should start a new bot's section with the Opened by bots switches", async () => {
       const user = setup();
-      render(<AutoDoneSettings />);
+      render(<AutoDoneSettings page="bots" />);
 
-      await user.type(await screen.findByRole('combobox', { name: 'Add bot' }), 'Renovate[bot]');
+      await user.type(await openField(user), 'Renovate[bot]');
       await user.click(await screen.findByRole('option', { name: "Add 'renovate'" }));
 
       expect(await screen.findByRole('button', { name: 'renovate Pull requests closed' })).toHaveAttribute('aria-pressed', 'true');
       expect(screen.getByRole('button', { name: 'renovate Pull requests merged' })).toHaveAttribute('aria-pressed', 'false');
-      expect(screen.getByRole('combobox', { name: 'Add bot' })).toHaveValue('');
+      expect(screen.queryByRole('combobox', { name: 'Bot name' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Add custom rule' })).toHaveFocus();
     });
 
     it('should explain an invalid name to screen readers, offer no Add, and skip the lookup', async () => {
       const user = setup();
-      render(<AutoDoneSettings />);
+      render(<AutoDoneSettings page="bots" />);
 
       const spoken: string[] = [];
       setAnnouncer((message) => spoken.push(message));
-      const input = await screen.findByRole('combobox', { name: 'Add bot' });
+      const input = await openField(user);
       await user.type(input, 'github_actions');
       await vi.advanceTimersByTimeAsync(1000);
 

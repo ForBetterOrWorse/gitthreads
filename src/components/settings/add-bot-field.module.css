@@ -1,0 +1,4 @@
+/* Nothing in this menu is ever selected, so the check-mark slot Primer reserves on every row only adds a gap at the start. */
+.overlay :global([data-component='ActionList.Selection']) {
+  display: none;
+}

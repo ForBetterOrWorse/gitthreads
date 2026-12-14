@@ -6,6 +6,7 @@ import type { BotLookup } from '../../ipc/bindings/BotLookup';
 import { knownBots, lookUpBot } from '../../ipc/commands';
 import { BOT_LOOKUP_UNAVAILABLE, BOT_NAME_INVALID, describeBotNotFound } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
+import styles from './add-bot-field.module.css';
 import { SettingSaveError } from './setting-save-error';
 
 const LOOKUP_DELAY_MS = 400;
@@ -104,7 +105,7 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
   return (
     <Stack gap="none">
       <FormControl>
-        <FormControl.Label id={labelId}>Add bot</FormControl.Label>
+        <FormControl.Label id={labelId}>Bot name</FormControl.Label>
         <Autocomplete>
           <Autocomplete.Input
             ref={inputRef}
@@ -115,7 +116,7 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
             aria-describedby={[invalid ? invalidId : null, failed ? errorId : null].filter(Boolean).join(' ') || undefined}
           />
           {hasMenu ? (
-            <Autocomplete.Overlay>
+            <Autocomplete.Overlay className={styles.overlay}>
               <Autocomplete.Menu
                 aria-labelledby={labelId}
                 items={items}

@@ -183,7 +183,7 @@ The app learns Done from GitHub's done listing (its list of done threads), not f
 
 ## Auto-done
 
-A closed issue the user opened, or a pull request the user only follows, shouldn't take attention just because it closed. In Settings, Auto-done, the user turns on switches, and the app marks a matching thread Done on GitHub when it closes or merges, or, for an opened switch, when it is new. The thread leaves both the app and GitHub's inbox, as with a manual Done. Every switch starts Off.
+A closed issue the user opened, or a pull request the user only follows, shouldn't take attention just because it closed. In Settings, Auto-done, the user turns on switches, on one page per group (By you, By other people, By bots), and the app marks a matching thread Done on GitHub when it closes or merges, or, for an opened switch, when it is new. The thread leaves both the app and GitHub's inbox, as with a manual Done. Every switch starts Off.
 
 The 13 switches are grouped by who opened the thread and by outcome. **Opened by you** is the threads the user opened, **Opened by other people** is the threads another person opened, and **Opened by bots** is the threads a GitHub App account opened, such as Dependabot. A bot's thread matches only Opened by bots, so the user can clear dependency bumps without clearing other people's work. Each group has Pull requests merged, Pull requests closed (closed without merging), and Issues closed (any close reason). Opened by other people and Opened by bots also have Pull requests opened and Issues opened, which are the opened switches (see below). Opened by you has no opened switches, because GitHub never notifies the user about a thread the user opened. Discussions and other subjects have no switch. There is no group for "pull requests I took part in", because GitHub's notification `reason` keeps only the last reason by priority, so taking part and watching can't be told apart from stored data.
 
@@ -229,7 +229,7 @@ The user can add a bot by name, such as `dependabot`, and give it its own five s
 - **A new bot starts as a copy.** It gets a copy of every Opened by bots switch that is On, each keeping the group switch's original turn-on time. A fresh time would stop the bot's switch from matching threads the group switch already covered. The old time can't sweep anything, because the group switch already applied. So adding a bot changes nothing until the user flips one of its switches.
 - **Removing a bot deletes its switches.** Its threads go back to Opened by bots.
 - **Bot names are normalized everywhere.** The app lowercases the name and drops a trailing `[bot]`, so `Dependabot[bot]` is `dependabot`. A typed name must then be non-empty and hold only ASCII letters, digits, and hyphens.
-- **The add box suggests bots from the user's own threads.** For a name it hasn't seen, it asks GitHub whether the account exists and is a bot. The answer is advice only. A negative or failed lookup shows a message, and the user can still add the typed name, because a private bot owned by an organization can be invisible to the user's token. A name that breaks the name rule shows the rule instead, with no lookup and no way to add it.
+- **The Add custom rule box suggests bots from the user's own threads.** For a name it hasn't seen, it asks GitHub whether the account exists and is a bot. The answer is advice only. A negative or failed lookup shows a message, and the user can still add the typed name, because a private bot owned by an organization can be invisible to the user's token. A name that breaks the name rule shows the rule instead, with no lookup and no way to add it.
 
 ### Known gaps
 
@@ -241,7 +241,7 @@ The user can add a bot by name, such as `dependabot`, and give it its own five s
 - A user's merged pull request from before the switch was turned On stays in Your PRs after its branch is deleted on github.com, until new activity. The app's own Delete branch isn't affected.
 - When a new thread's activity check doesn't fit in a tick, the thread lists, and can raise a desktop alert under a repository alert rule, until a later tick checks it. This happens when the request budget is low or many threads changed at once. Usually the poll, the activity checks, the inbox update, and the alerts run in one tick in that order, so a thread an opened switch hides in that tick never lists or alerts.
 - A thread hidden by an opened switch costs one Done request each time its opener pushes again, because the next check finds no person reply and marks it Done again.
-- A private bot owned by an organization can show as not found in the add box. It can still be added.
+- A private bot owned by an organization can show as not found in the Add custom rule box. It can still be added.
 - When GitHub fails to apply an auto-done Done, the thread lists again, raises no alert, and after three failed sends the notice says "Auto-done couldn't mark threads as done."
 
 ## New notifications
