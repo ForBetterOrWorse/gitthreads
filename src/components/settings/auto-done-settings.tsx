@@ -1,4 +1,4 @@
-import { TrashIcon } from '@primer/octicons-react';
+import { CheckIcon, TrashIcon } from '@primer/octicons-react';
 import { Banner, Button, Heading, IconButton, Label, Stack, Text, ToggleSwitch } from '@primer/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -158,7 +158,14 @@ function BotSection({
       <AutoDoneGroup
         heading={bot.login}
         level="h4"
-        tag={added ? <Label variant="success">{BOT_ADDED_TAG}</Label> : undefined}
+        tag={
+          added ? (
+            <Label variant="success" className={styles.addedTag}>
+              <CheckIcon size={12} />
+              {BOT_ADDED_TAG}
+            </Label>
+          ) : undefined
+        }
         action={<IconButton size="small" icon={TrashIcon} aria-label={`Remove ${bot.login}`} aria-describedby={removeFailed ? errorId : undefined} onClick={onRemove} />}
         rows={rowsFor('bot')}
         isOn={(rule) => bot.rules.some((setting) => setting.rule === rule && setting.enabled)}

@@ -27,3 +27,10 @@
 .subheading {
   font-size: var(--text-body-size-medium);
 }
+
+/* Primer's Label has no icon slot, so the icon and the text sit in a row. */
+.addedTag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+}
