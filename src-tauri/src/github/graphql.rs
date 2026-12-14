@@ -1000,6 +1000,10 @@ fn newest_comment_body(events: &[ActivityEvent]) -> Option<String> {
         .map(|(body, _)| body.clone())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is one field of the subject both callers read from different shapes"
+)]
 fn facts(
     is_author: bool,
     bot: Option<BotAuthor>,
