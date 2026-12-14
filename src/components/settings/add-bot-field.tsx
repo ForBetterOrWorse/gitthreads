@@ -1,4 +1,4 @@
-import { Autocomplete, FormControl, Spinner, Stack, VisuallyHidden } from '@primer/react';
+import { Autocomplete, Avatar, FormControl, Spinner, Stack, VisuallyHidden } from '@primer/react';
 import { useEffect, useId, useState } from 'react';
 import type { Ref } from 'react';
 import type { AutocompleteMenuProps } from '@primer/react';
@@ -70,6 +70,7 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
   }, [lookupName]);
 
   const foundLogin = result?.kind === 'found' ? result.login : null;
+  const foundAvatarUrl = result?.kind === 'found' ? result.avatarUrl : null;
   const statusMessage = invalid
     ? BOT_NAME_INVALID
     : isListed
@@ -87,7 +88,11 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
   if (foundLogin !== null && !logins.includes(foundLogin)) {
     logins.push(foundLogin);
   }
-  const items: AutocompleteMenuProps['items'] = logins.sort().map((login) => ({ id: login, text: login }));
+  const items: AutocompleteMenuProps['items'] = logins.sort().map((login) => ({
+    id: login,
+    text: login,
+    leadingVisual: login === foundLogin && foundAvatarUrl !== null ? () => <Avatar src={foundAvatarUrl} size={16} alt="" /> : undefined,
+  }));
   const checking = lookupName !== null && result === null;
   if ((statusMessage !== null && foundLogin === null) || checking) {
     items.push({ id: STATUS_ID, text: statusMessage ?? 'Checking GitHub…', disabled: true, leadingVisual: checking ? <Spinner size="small" /> : undefined });
@@ -129,9 +134,10 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
                   }
                 }}
                 addNewItem={
-                  name !== '' && !invalid && !isListed
+                  name !== '' && !invalid && !isListed && !logins.includes(name)
                     ? {
                         id: 'add-new',
+                        className: styles.addNew,
                         text: `Add '${name}'`,
                         handleAddItem: () => void add(name),
                       }

@@ -15,6 +15,7 @@ pub async fn look_up_bot(client: &GitHubClient, token: &SecretString, login: &st
 #[derive(serde::Deserialize)]
 struct Account {
     login: String,
+    avatar_url: String,
     #[serde(rename = "type")]
     kind: String,
 }
@@ -26,6 +27,7 @@ fn read_lookup(result: &Result<RestResponse, RequestError>) -> BotLookup {
         Ok(response) if response.status == 200 => match response.json::<Account>() {
             Ok(account) if account.kind == "Bot" => BotLookup::Found {
                 login: normalize_bot_login(&account.login),
+                avatar_url: account.avatar_url,
             },
             Ok(_) => BotLookup::NotFound,
             Err(_) => BotLookup::Unavailable,
@@ -51,16 +53,26 @@ mod tests {
 
     #[test]
     fn should_read_a_lookup_answer() {
-        let found = |login: &str| BotLookup::Found {
+        let found = |login: &str, avatar_url: &str| BotLookup::Found {
             login: login.to_owned(),
+            avatar_url: avatar_url.to_owned(),
         };
         let cases = [
             (
-                ok(200, r#"{"login":"Dependabot[bot]","type":"Bot"}"#),
-                found("dependabot"),
+                ok(
+                    200,
+                    r#"{"login":"Dependabot[bot]","avatar_url":"https://avatars.githubusercontent.com/in/29110?v=4","type":"Bot"}"#,
+                ),
+                found(
+                    "dependabot",
+                    "https://avatars.githubusercontent.com/in/29110?v=4",
+                ),
             ),
             (
-                ok(200, r#"{"login":"octocat","type":"User"}"#),
+                ok(
+                    200,
+                    r#"{"login":"octocat","avatar_url":"https://avatars.githubusercontent.com/u/583231?v=4","type":"User"}"#,
+                ),
                 BotLookup::NotFound,
             ),
             (Err(RequestError::NotFound), BotLookup::NotFound),

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { delay, http, HttpResponse, type RequestHandler } from 'msw';
 import type { AccountName } from '../accounts';
+import { mockAvatarUrl } from '../data/avatar';
 import type { MockNotification, MockThread } from '../data/generate-inbox';
 import type { MockState } from '../mock-state';
 import { authenticate, tokenKind } from './accepted-token';
@@ -188,7 +189,7 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
           return notFound();
         }
         const { lastModified } = state.accounts[account];
-        return HttpResponse.json({ login: `${name}[bot]`, type: 'Bot', html_url: `https://github.com/apps/${name}` }, { headers: rateLimitHeaders(lastModified) });
+        return HttpResponse.json({ login: `${name}[bot]`, avatar_url: mockAvatarUrl(name), type: 'Bot', html_url: `https://github.com/apps/${name}` }, { headers: rateLimitHeaders(lastModified) });
       })
     ),
 

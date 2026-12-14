@@ -179,7 +179,7 @@ describe('AutoDoneSettings', () => {
 
       lookups[1].resolve({ kind: 'notFound' });
       expect(await screen.findByText("No bot named 'ab' on GitHub.")).toBeInTheDocument();
-      lookups[0].resolve({ kind: 'found', login: 'a' });
+      lookups[0].resolve({ kind: 'found', login: 'a', avatarUrl: 'data:image/svg+xml,a' });
 
       await waitFor(() => expect(screen.queryByRole('option', { name: 'a' })).not.toBeInTheDocument());
       expect(screen.getByText("No bot named 'ab' on GitHub.")).toBeInTheDocument();
@@ -196,6 +196,22 @@ describe('AutoDoneSettings', () => {
       expect(screen.getByRole('button', { name: 'renovate Pull requests merged' })).toHaveAttribute('aria-pressed', 'false');
       expect(screen.queryByRole('combobox', { name: 'Bot name' })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Add custom rule' })).toHaveFocus();
+    });
+
+    it('should offer a found bot as the only row, and add it when chosen', async () => {
+      const user = setup();
+      render(<AutoDoneSettings page="bots" />);
+
+      await user.type(await openField(user), 'renovate');
+      await vi.advanceTimersByTimeAsync(400);
+      await waitFor(() => expect(lookups).toHaveLength(1));
+      lookups[0].resolve({ kind: 'found', login: 'renovate', avatarUrl: 'data:image/svg+xml,r' });
+
+      const row = await screen.findByRole('option', { name: 'renovate' });
+      expect(screen.getAllByRole('option')).toHaveLength(1);
+      await user.click(row);
+
+      expect(await screen.findByRole('heading', { name: 'renovate' })).toBeInTheDocument();
     });
 
     it('should explain an invalid name to screen readers, offer no Add, and skip the lookup', async () => {
