@@ -340,6 +340,7 @@ pub(crate) mod test_support {
             accounts_dir_name: "accounts".to_owned(),
             active_account_file_name: "active-account".to_owned(),
             update_endpoint: crate::config::UpdateEndpoint::Off,
+            changelog_feed_url: format!("{uri}/changelog/feed/"),
         }
     }
 
