@@ -257,11 +257,7 @@ pub struct AutoDoneBot {
 /// What GitHub says about a login the user typed in the custom rule box. `Unavailable` covers every
 /// failure to ask, so the box can say it could not check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub enum BotLookup {
     Found { login: String, avatar_url: String },

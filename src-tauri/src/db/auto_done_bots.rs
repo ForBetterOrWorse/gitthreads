@@ -12,10 +12,10 @@ pub struct AutoDoneBotRow {
     pub rules: Vec<(AutoDoneRule, String)>,
 }
 
-/// The listed bots in the order they were added. A switch with no row is Off.
+/// The listed bots in login order. A switch with no row is Off.
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<AutoDoneBotRow>> {
     let mut bots: Vec<AutoDoneBotRow> = conn
-        .prepare("SELECT login FROM auto_done_bot ORDER BY added_at, rowid")?
+        .prepare("SELECT login FROM auto_done_bot ORDER BY login")?
         .query_map([], |row| {
             Ok(AutoDoneBotRow {
                 login: row.get(0)?,
@@ -145,19 +145,6 @@ mod tests {
                 ],
             }]
         );
-    }
-
-    #[test]
-    fn should_list_bots_in_the_order_they_were_added() {
-        let (_dir, conn) = temp_db();
-        add(&conn, "renovate", at(1)).unwrap();
-        add(&conn, "dependabbot", at(2)).unwrap();
-        let logins: Vec<String> = list(&conn)
-            .unwrap()
-            .into_iter()
-            .map(|bot| bot.login)
-            .collect();
-        assert_eq!(logins, ["renovate", "dependabbot"]);
     }
 
     #[test]
