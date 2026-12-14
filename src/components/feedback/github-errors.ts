@@ -469,10 +469,10 @@ export function describeUnavailable(offline: boolean, rateLimitResumeAt: string 
  */
 export function describeSettingsConnection(offline: boolean, rateLimitResumeAt: string | null): { title: string; text: string } | null {
   if (offline) {
-    return { title: 'Offline', text: "You're offline. Some actions on this page need GitHub and won't work until you're back online." };
+    return { title: 'Offline', text: "You're offline. Check your internet connection. Some actions on this page need GitHub and will work when you're back online." };
   }
   if (rateLimitResumeAt !== null) {
-    return { title: 'Rate limited', text: `GitHub's rate limit was reached. Some actions on this page need GitHub and won't work until ${formatTime(rateLimitResumeAt)}.` };
+    return { title: 'Rate limited', text: `GitHub's rate limit was reached. You don't need to do anything. Some actions on this page need GitHub and will work again at ${formatTime(rateLimitResumeAt)}.` };
   }
   return null;
 }
