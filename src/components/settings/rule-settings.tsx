@@ -167,7 +167,7 @@ const EMPTY_GROUPS = {
 function EmptyGroup({ page }: { page: keyof typeof EMPTY_GROUPS }) {
   const { heading, description } = EMPTY_GROUPS[page];
   return (
-    <Blankslate border size="small">
+    <Blankslate size="small">
       <Blankslate.Heading as="h3">{heading}</Blankslate.Heading>
       <Blankslate.Description>{description}</Blankslate.Description>
     </Blankslate>
