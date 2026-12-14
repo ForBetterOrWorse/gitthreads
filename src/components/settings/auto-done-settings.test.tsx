@@ -116,7 +116,7 @@ describe('AutoDoneSettings', () => {
       installTauriMocks({
         get_auto_done_rules: () => stored,
         get_auto_done_bots: () => bots,
-        known_bots: () => known,
+        known_bots: () => known.map((login) => ({ login, avatarUrl: '' })),
         look_up_bot: ({ login }) => {
           lookups.push({ login, resolve: () => undefined });
           return new Promise<BotLookup>((resolve) => {

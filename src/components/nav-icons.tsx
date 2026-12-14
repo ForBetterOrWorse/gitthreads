@@ -1,4 +1,4 @@
-import { BookmarkIcon, CodeReviewIcon, EyeIcon, FlameIcon, GitPullRequestIcon, IssueOpenedIcon, MentionIcon, OrganizationIcon, PeopleIcon, PersonIcon, ShieldIcon } from '@primer/octicons-react';
+import { BookmarkIcon, CodeReviewIcon, EyeIcon, FlameIcon, GitPullRequestIcon, HubotIcon, IssueOpenedIcon, MentionIcon, OrganizationIcon, PeopleIcon, PersonIcon, ShieldIcon } from '@primer/octicons-react';
 import { Avatar } from '@primer/react';
 import { useState, type ReactNode } from 'react';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
@@ -21,11 +21,21 @@ export const PRIORITY_ICONS = {
   'your-issues': <IssueOpenedIcon />,
 } as const;
 
-/** The owner's logo, or a generic icon while there is no URL or when the image fails to load. */
-export function OwnerLogo({ avatarUrl, square }: { avatarUrl: string; square: boolean }) {
+/** The avatar, or the fallback icon while there is no URL or when the image fails to load. */
+function AvatarOrIcon({ avatarUrl, square, fallback }: { avatarUrl: string; square: boolean; fallback: ReactNode }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   if (avatarUrl === '' || failedUrl === avatarUrl) {
-    return square ? <OrganizationIcon /> : <PersonIcon />;
+    return fallback;
   }
   return <Avatar src={avatarUrl} size={16} square={square} alt="" onError={() => setFailedUrl(avatarUrl)} />;
+}
+
+/** The owner's logo: square for an organization, round for a person. */
+export function OwnerLogo({ avatarUrl, square }: { avatarUrl: string; square: boolean }) {
+  return <AvatarOrIcon avatarUrl={avatarUrl} square={square} fallback={square ? <OrganizationIcon /> : <PersonIcon />} />;
+}
+
+/** A bot's avatar, square because Primer draws non-human accounts square. */
+export function BotLogo({ avatarUrl }: { avatarUrl: string }) {
+  return <AvatarOrIcon avatarUrl={avatarUrl} square fallback={<HubotIcon />} />;
 }
