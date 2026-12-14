@@ -24,7 +24,7 @@ use crate::state::{ClosableDb, lock_db};
 /// writes (classification, anchors, fragments, state fields): at the next launch the active
 /// account's live threads are checked again and their CI links are looked up again. Stored
 /// conversations stay, because no check writes into one.
-pub const CHECK_VERSION: u32 = 5;
+pub const CHECK_VERSION: u32 = 6;
 /// Threads one round of a run takes from the queue.
 pub const ROUND_LIMIT: usize = 100;
 pub const MIN_BUDGET: i64 = 200;
@@ -258,13 +258,15 @@ fn store_facts(
     let activity = CheckedActivity {
         state: CheckedState {
             is_author: facts.is_author,
-            opened_by_bot: facts.opened_by_bot,
+            bot_login: facts.bot_login.clone(),
             subject_state: facts.state,
             is_draft: facts.is_draft,
             close_reason: facts.close_reason,
             head_branch_exists: facts.head_branch_exists,
             head_branch_deletable: facts.head_branch_deletable,
         },
+        opened_at: facts.opened_at().to_owned(),
+        has_person_reply: facts.has_person_reply(),
         latest_comment_body: facts.latest_comment_body.clone(),
         first_new_fragment: classify::first_new_fragment(
             &facts.events,
@@ -296,7 +298,7 @@ fn store_state(
 ) -> rusqlite::Result<bool> {
     let state = CheckedState {
         is_author: facts.is_author,
-        opened_by_bot: facts.opened_by_bot,
+        bot_login: facts.bot_login.clone(),
         subject_state: facts.state,
         is_draft: facts.is_draft,
         close_reason: facts.close_reason,
@@ -958,6 +960,7 @@ mod tests {
             body: body.to_owned(),
             created_at: OPENED_AT.to_owned(),
             url: None,
+            by_bot: false,
         }
     }
 
@@ -1072,7 +1075,7 @@ mod tests {
             facts,
             ActivityFacts {
                 is_author: true,
-                opened_by_bot: false,
+                bot_login: None,
                 state: Some(SubjectState::Merged),
                 is_draft: false,
                 close_reason: None,
@@ -1084,18 +1087,21 @@ mod tests {
                         id: "IC_2026-11-02T00:00:00Z".to_owned(),
                         body: "first".to_owned(),
                         created_at: at("2026-11-02T00:00:00Z"),
-                        url: None
+                        url: None,
+                        by_bot: false,
                     },
                     ActivityEvent::Review {
                         id: "PRR_1".to_owned(),
                         url: None,
-                        created_at: at("2026-11-03T00:00:00Z")
+                        created_at: at("2026-11-03T00:00:00Z"),
+                        by_bot: false,
                     },
                     ActivityEvent::Comment {
                         id: "PRRC_1".to_owned(),
                         body: "inline @mockuser".to_owned(),
                         created_at: at("2026-11-03T00:00:01Z"),
-                        url: None
+                        url: None,
+                        by_bot: false,
                     },
                     ActivityEvent::ReviewRequested {
                         id: "RRE_1".to_owned(),
@@ -2866,7 +2872,7 @@ mod tests {
         let (_dir, conn) = temp_db();
         let facts = StateFacts {
             is_author: true,
-            opened_by_bot: false,
+            bot_login: None,
             state: Some(SubjectState::Merged),
             close_reason: None,
             is_draft: false,

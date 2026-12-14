@@ -11,7 +11,7 @@ use super::limits::{Api, RequestError, classify, explicit_resume_at, fallback_re
 use super::{GitHubClient, body_message, read_response};
 use crate::classify::attention::is_after;
 use crate::classify::{ActivityEvent, ActivityFacts};
-use crate::dto::{CloseReason, SubjectState};
+use crate::dto::{CloseReason, SubjectState, normalize_bot_login};
 
 /// The page fragments of an issue's and a pull request's timeline, shared by the first read and the
 /// earlier pages.
@@ -344,7 +344,7 @@ fn alias_state(kind: ActivityKind, value: Value) -> Result<StateFacts, RequestEr
         })
         .map(|discussion| StateFacts {
             is_author: discussion.viewer_did_author,
-            opened_by_bot: is_bot(discussion.author.as_ref()),
+            bot_login: bot_login(discussion.author.as_ref()),
             state: None,
             close_reason: None,
             is_draft: false,
@@ -617,8 +617,8 @@ impl GitHubClient {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateFacts {
     pub is_author: bool,
-    /// Whether a bot (a GitHub App account) opened it.
-    pub opened_by_bot: bool,
+    /// The normalized login of the bot (a GitHub App account) that opened it.
+    pub bot_login: Option<String>,
     pub state: Option<SubjectState>,
     pub close_reason: Option<CloseReason>,
     /// True only while the state is open.
@@ -671,7 +671,7 @@ impl IssueState {
             issue_state(&self.state, self.state_reason.as_deref(), self.is_draft);
         StateFacts {
             is_author: self.viewer_did_author,
-            opened_by_bot: is_bot(self.author.as_ref()),
+            bot_login: bot_login(self.author.as_ref()),
             state,
             close_reason,
             is_draft,
@@ -693,14 +693,30 @@ struct DiscussionState {
     author: Option<Author>,
 }
 
-/// The account that opened a thread. Only its type is read.
+/// The account that opened a thread.
 #[derive(Debug, Deserialize)]
 struct Author {
     #[serde(rename = "__typename")]
     typename: String,
+    login: String,
 }
 
-fn is_bot(author: Option<&Author>) -> bool {
+/// The account that wrote a comment or review. Only its type is read.
+#[derive(Debug, Deserialize)]
+struct Commenter {
+    #[serde(rename = "__typename")]
+    typename: String,
+}
+
+/// The normalized login of a bot author, `None` for a person or a deleted account.
+fn bot_login(author: Option<&Author>) -> Option<String> {
+    author
+        .filter(|actor| actor.typename == "Bot")
+        .map(|actor| normalize_bot_login(&actor.login))
+}
+
+/// Whether a bot wrote the comment or review. A deleted account counts as a person.
+fn by_bot(author: Option<&Commenter>) -> bool {
     author.is_some_and(|actor| actor.typename == "Bot")
 }
 
@@ -805,6 +821,7 @@ struct BodyNode {
     #[serde(rename = "createdAt")]
     created_at: String,
     url: Option<String>,
+    author: Option<Commenter>,
 }
 
 impl BodyNode {
@@ -814,6 +831,7 @@ impl BodyNode {
             body: self.body,
             created_at: self.created_at,
             url: self.url,
+            by_bot: by_bot(self.author.as_ref()),
         }
     }
 }
@@ -836,6 +854,7 @@ struct TimelineNode {
     #[serde(rename = "createdAt")]
     created_at: String,
     url: Option<String>,
+    author: Option<Commenter>,
     comments: Option<Nodes<BodyNode>>,
     #[serde(rename = "requestedReviewer")]
     requested_reviewer: Option<Actor>,
@@ -865,17 +884,20 @@ impl TimelineNode {
                 created_at: self.created_at,
             }],
             _ => {
+                let by_bot = by_bot(self.author.as_ref());
                 let head = match self.body.filter(|body| !body.is_empty()) {
                     Some(body) => Some(ActivityEvent::Comment {
                         id: self.id,
                         body,
                         created_at: self.created_at,
                         url: self.url,
+                        by_bot,
                     }),
                     None if self.typename == "PullRequestReview" => Some(ActivityEvent::Review {
                         id: self.id,
                         url: self.url,
                         created_at: self.created_at,
+                        by_bot,
                     }),
                     None => None,
                 };
@@ -967,7 +989,7 @@ fn newest_comment_body(events: &[ActivityEvent]) -> Option<String> {
 
 fn facts(
     is_author: bool,
-    opened_by_bot: bool,
+    bot_login: Option<String>,
     state: Option<SubjectState>,
     is_draft: bool,
     close_reason: Option<CloseReason>,
@@ -978,7 +1000,7 @@ fn facts(
     let events: Vec<ActivityEvent> = std::iter::once(opening_post).chain(later).collect();
     ActivityFacts {
         is_author,
-        opened_by_bot,
+        bot_login,
         state,
         is_draft,
         close_reason,
@@ -1036,6 +1058,7 @@ fn discussion_events(comments: Vec<DiscussionComment>) -> Vec<ActivityEvent> {
                 body: comment.body,
                 created_at: comment.created_at,
                 url: comment.url,
+                by_bot: by_bot(comment.author.as_ref()),
             })
             .chain(replies.into_iter().map(BodyNode::into_event))
         })
@@ -1105,11 +1128,13 @@ impl IssueOrPullRequest {
         let head_branch_exists = head_branch_exists(state, subject.head.head_ref.is_some());
         let head_branch_deletable = head_branch_deletable(state, &subject.head);
         let timeline = window(subject.timeline_items, |node| &node.created_at);
+        let bot_login = bot_login(subject.author.as_ref());
         let opening_post = ActivityEvent::Comment {
             id: OPENING_POST_ID.to_owned(),
             body: subject.body,
             created_at: subject.created_at,
             url: None,
+            by_bot: bot_login.is_some(),
         };
         ReadFacts {
             facts: ActivityFacts {
@@ -1117,7 +1142,7 @@ impl IssueOrPullRequest {
                 head_branch_deletable,
                 ..facts(
                     subject.viewer_did_author,
-                    is_bot(subject.author.as_ref()),
+                    bot_login,
                     state,
                     is_draft,
                     close_reason,
@@ -1154,6 +1179,7 @@ struct DiscussionComment {
     #[serde(rename = "createdAt")]
     created_at: String,
     url: Option<String>,
+    author: Option<Commenter>,
     replies: Option<Nodes<BodyNode>>,
 }
 
@@ -1161,16 +1187,18 @@ impl DiscussionNode {
     fn into_facts(self) -> ReadFacts {
         let discussion = self;
         let comments = window(discussion.comments, |comment| &comment.created_at);
+        let bot_login = bot_login(discussion.author.as_ref());
         let opening_post = ActivityEvent::Comment {
             id: OPENING_POST_ID.to_owned(),
             body: discussion.body,
             created_at: discussion.created_at,
             url: None,
+            by_bot: bot_login.is_some(),
         };
         ReadFacts {
             facts: facts(
                 discussion.viewer_did_author,
-                is_bot(discussion.author.as_ref()),
+                bot_login,
                 None,
                 false,
                 None,
@@ -1611,6 +1639,7 @@ mod tests {
             id: "PRR_1".to_owned(),
             url: Some("https://github.com/o/r/pull/1#pullrequestreview-2".to_owned()),
             created_at: "2026-11-03T00:00:00Z".to_owned(),
+            by_bot: false,
         }));
         let anchor = Some("2026-11-02T12:00:00Z");
         assert_eq!(
@@ -1997,7 +2026,7 @@ mod tests {
     ) -> StateFacts {
         StateFacts {
             is_author,
-            opened_by_bot: false,
+            bot_login: None,
             state: Some(state),
             close_reason,
             is_draft,
@@ -2007,11 +2036,14 @@ mod tests {
     }
 
     #[test]
-    fn should_read_opened_by_bot_only_from_a_bot_author() {
+    fn should_read_a_normalized_bot_login_only_from_a_bot_author() {
         let cases = [
-            (json!({"__typename": "Bot"}), true),
-            (json!({"__typename": "User"}), false),
-            (Value::Null, false),
+            (
+                json!({"__typename": "Bot", "login": "Dependabot[bot]"}),
+                Some("dependabot"),
+            ),
+            (json!({"__typename": "User", "login": "octocat"}), None),
+            (Value::Null, None),
         ];
         for (author, expected) in cases {
             let issue = json!({
@@ -2020,7 +2052,37 @@ mod tests {
             let facts = serde_json::from_value::<IssueState>(issue)
                 .unwrap()
                 .into_facts();
-            assert_eq!(facts.opened_by_bot, expected, "{author}");
+            assert_eq!(facts.bot_login.as_deref(), expected, "{author}");
+        }
+    }
+
+    #[test]
+    fn should_mark_a_comment_or_review_by_its_author_type() {
+        let cases = [
+            (json!({"__typename": "Bot"}), true),
+            (json!({"__typename": "User"}), false),
+            (Value::Null, false),
+        ];
+        for (author, expected) in cases {
+            let comment = json!({
+                "__typename": "IssueComment", "id": "IC_1", "body": "hi",
+                "createdAt": "2026-11-20T10:00:00Z", "author": author,
+            });
+            let review = json!({
+                "__typename": "PullRequestReview", "id": "PRR_1", "body": "",
+                "createdAt": "2026-11-20T10:00:00Z", "author": author,
+            });
+            for node in [comment, review] {
+                let events = serde_json::from_value::<TimelineNode>(node)
+                    .unwrap()
+                    .into_events();
+                let by_bot = match &events[0] {
+                    ActivityEvent::Comment { by_bot, .. }
+                    | ActivityEvent::Review { by_bot, .. } => *by_bot,
+                    other => panic!("unexpected event {other:?}"),
+                };
+                assert_eq!(by_bot, expected, "{author}");
+            }
         }
     }
 
@@ -2113,7 +2175,7 @@ mod tests {
             outcomes[5],
             Ok(StateFacts {
                 is_author: true,
-                opened_by_bot: false,
+                bot_login: None,
                 state: None,
                 close_reason: None,
                 is_draft: false,
@@ -2154,11 +2216,13 @@ mod tests {
                 body: "Looks close".to_owned(),
                 created_at: "2026-11-20T10:00:00Z".to_owned(),
                 url: None,
+                by_bot: false,
             },
             ActivityEvent::Review {
                 id: "PRR_1".to_owned(),
                 url: Some("https://github.com/o/r/pull/1#pullrequestreview-2".to_owned()),
                 created_at: "2026-11-21T10:00:00Z".to_owned(),
+                by_bot: false,
             },
         ];
 

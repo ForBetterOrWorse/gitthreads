@@ -3,6 +3,26 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::error::AppError;
+
+/// A bot's login as the app stores and compares it: lowercase, without the `[bot]` suffix REST
+/// adds (`Dependabot[bot]` becomes `dependabot`).
+pub fn normalize_bot_login(login: &str) -> String {
+    let lower = login.to_lowercase();
+    lower.strip_suffix("[bot]").unwrap_or(&lower).to_owned()
+}
+
+/// The normalized login of a bot the user typed, which must follow GitHub's account name rule.
+pub fn validate_bot_login(input: &str) -> Result<String, AppError> {
+    let login = normalize_bot_login(input.trim());
+    let valid = !login.is_empty() && login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if valid {
+        Ok(login)
+    } else {
+        Err(AppError::InvalidBotLogin)
+    }
+}
+
 /// One Need attention category. Variants are in nav display order. The ids follow GitHub's
 /// notification reasons and inbox filters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
@@ -1855,6 +1875,29 @@ mod tests {
             assert_eq!(CloseReason::from_db(reason.as_str()), Ok(reason));
         }
         assert_eq!(OwnerType::from_db("organization"), Err(ParseEnumError));
+    }
+
+    #[test]
+    fn should_validate_a_bot_login() {
+        let cases = [
+            (" Dependabot[bot] ", Some("dependabot")),
+            ("renovate", Some("renovate")),
+            ("github-actions", Some("github-actions")),
+            ("", None),
+            ("   ", None),
+            ("[bot]", None),
+            ("my bot", None),
+            ("bot_1", None),
+            ("a/b", None),
+            ("dependabot[bot][bot]", None),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                validate_bot_login(input).ok().as_deref(),
+                expected,
+                "{input:?}"
+            );
+        }
     }
 
     #[test]

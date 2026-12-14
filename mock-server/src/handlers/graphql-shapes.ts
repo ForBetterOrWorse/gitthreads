@@ -71,8 +71,13 @@ function author(value: MockAuthor): { __typename: 'Bot' | 'User'; login: string;
   return { __typename: value.isBot ? 'Bot' : 'User', login: value.login, avatarUrl: value.avatarUrl };
 }
 
-/** The `author { __typename }` the state and activity checks select on the thread itself. */
-function authorKind(value: MockAuthor): { __typename: 'Bot' | 'User' } {
+/** The `author { __typename login }` the state and activity checks select on the thread itself. */
+function authorKind(value: MockAuthor): { __typename: 'Bot' | 'User'; login: string } {
+  return { __typename: value.isBot ? 'Bot' : 'User', login: value.login };
+}
+
+/** The `author { __typename }` the activity check selects on a comment or review. */
+function commenterKind(value: MockAuthor): { __typename: 'Bot' | 'User' } {
   return { __typename: value.isBot ? 'Bot' : 'User' };
 }
 
@@ -659,8 +664,8 @@ function baseUrl(ref: ActivityRef, segment: string): string {
   return `https://github.com/${ref.owner}/${ref.name}/${segment}/${ref.number}`;
 }
 
-function bodyAndTime(item: { id: string; body: string; createdAt: string }) {
-  return { id: item.id, body: item.body, createdAt: item.createdAt };
+function bodyAndTime(item: { id: string; body: string; createdAt: string; author: MockAuthor }) {
+  return { id: item.id, body: item.body, createdAt: item.createdAt, author: commenterKind(item.author) };
 }
 
 function activityNode(item: Exclude<MockTimelineItem, MockConversationOnlyItem>, position: number, pageUrl: string) {

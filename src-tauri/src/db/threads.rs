@@ -204,10 +204,11 @@ pub fn attention_anchor(conn: &Connection, id: &str) -> rusqlite::Result<Option<
 }
 
 /// The authorship and state a check found, already classified.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedState {
     pub is_author: bool,
-    pub opened_by_bot: bool,
+    /// The normalized login of the bot that opened the thread.
+    pub bot_login: Option<String>,
     pub subject_state: Option<SubjectState>,
     pub is_draft: bool,
     pub close_reason: Option<CloseReason>,
@@ -221,6 +222,11 @@ pub struct CheckedState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedActivity {
     pub state: CheckedState,
+    /// When the opening post was created.
+    pub opened_at: String,
+    /// Whether a person commented or reviewed after the opening post, or may have in items the
+    /// check did not read.
+    pub has_person_reply: bool,
     pub latest_comment_body: Option<String>,
     /// The URL fragment of the earliest new comment, and the attention anchor it was found for.
     pub first_new_fragment: Option<String>,
@@ -244,7 +250,7 @@ fn shown_fields_differ(
             state.subject_state.map(SubjectState::as_str),
             state.close_reason.map(CloseReason::as_str),
             state.is_draft,
-            state.opened_by_bot
+            state.bot_login.is_some()
         ],
         |row| row.get::<_, bool>(0),
     )
@@ -263,7 +269,8 @@ pub fn store_activity(
         "UPDATE thread SET is_author = ?2, subject_state = ?3, close_reason = ?4,
             is_draft = ?7, latest_comment_body = ?5, checked_for = ?6,
             first_new_fragment = ?8, first_new_anchor = ?9, head_branch_exists = ?10,
-            head_branch_deletable = ?11, opened_by_bot = ?12
+            head_branch_deletable = ?11, opened_by_bot = ?12, bot_login = ?13, opened_at = ?14,
+            has_person_reply = has_person_reply OR ?15
          WHERE id = ?1",
         params![
             id,
@@ -277,7 +284,10 @@ pub fn store_activity(
             activity.first_new_anchor,
             activity.state.head_branch_exists,
             activity.state.head_branch_deletable,
-            activity.state.opened_by_bot,
+            activity.state.bot_login.is_some(),
+            activity.state.bot_login,
+            activity.opened_at,
+            activity.has_person_reply,
         ],
     )?;
     Ok(changed)
@@ -296,7 +306,7 @@ pub fn store_state(
     conn.execute(
         "UPDATE thread SET is_author = ?2, subject_state = ?3, close_reason = ?4,
             is_draft = ?5, checked_for = ?6, head_branch_exists = ?7,
-            head_branch_deletable = ?8, opened_by_bot = ?9
+            head_branch_deletable = ?8, opened_by_bot = ?9, bot_login = ?10
          WHERE id = ?1",
         params![
             id,
@@ -307,7 +317,8 @@ pub fn store_state(
             checked_for,
             state.head_branch_exists,
             state.head_branch_deletable,
-            state.opened_by_bot,
+            state.bot_login.is_some(),
+            state.bot_login,
         ],
     )?;
     Ok(changed)
@@ -1710,13 +1721,15 @@ mod tests {
         let activity = CheckedActivity {
             state: CheckedState {
                 is_author: true,
-                opened_by_bot: false,
+                bot_login: None,
                 subject_state: Some(SubjectState::Open),
                 is_draft: false,
                 close_reason: None,
                 head_branch_exists: None,
                 head_branch_deletable: None,
             },
+            opened_at: "2026-11-15T00:00:00Z".to_owned(),
+            has_person_reply: false,
             latest_comment_body: Some("latest".to_owned()),
             first_new_fragment: None,
             first_new_anchor: None,
@@ -1726,17 +1739,17 @@ mod tests {
         let merged = CheckedActivity {
             state: CheckedState {
                 subject_state: Some(SubjectState::Merged),
-                ..activity.state
+                ..activity.state.clone()
             },
-            ..activity
+            ..activity.clone()
         };
         assert!(store_activity(&conn, "1", &merged, "2026-11-16T06:00:00Z").unwrap());
         let draft = CheckedActivity {
             state: CheckedState {
                 is_draft: true,
-                ..merged.state
+                ..merged.state.clone()
             },
-            ..merged
+            ..merged.clone()
         };
         assert!(store_activity(&conn, "1", &draft, "2026-11-16T06:00:00Z").unwrap());
         assert!(list_for_ui(&conn).unwrap()[0].is_draft);
@@ -1760,7 +1773,7 @@ mod tests {
         );
         let state = CheckedState {
             is_author: false,
-            opened_by_bot: false,
+            bot_login: None,
             subject_state: Some(SubjectState::Open),
             is_draft: false,
             close_reason: None,
@@ -1768,7 +1781,9 @@ mod tests {
             head_branch_deletable: None,
         };
         let found = CheckedActivity {
-            state,
+            state: state.clone(),
+            opened_at: "2026-11-09T00:00:00Z".to_owned(),
+            has_person_reply: false,
             latest_comment_body: None,
             first_new_fragment: Some("issuecomment-987".to_owned()),
             first_new_anchor: Some("2026-11-10T00:00:00Z".to_owned()),
@@ -1791,7 +1806,7 @@ mod tests {
 
         let none = CheckedActivity {
             first_new_fragment: None,
-            ..found
+            ..found.clone()
         };
         store_activity(&conn, "1", &none, "2026-11-16T08:00:00Z").unwrap();
         assert_eq!(
@@ -1801,7 +1816,7 @@ mod tests {
     }
 
     #[test]
-    fn should_store_opened_by_bot_and_report_a_change_when_only_it_differs() {
+    fn should_store_the_bot_login_and_report_a_change_when_only_it_differs() {
         let (_dir, mut conn) = temp_db();
         upsert(
             &mut conn,
@@ -1810,7 +1825,7 @@ mod tests {
         );
         let human = CheckedState {
             is_author: false,
-            opened_by_bot: false,
+            bot_login: None,
             subject_state: Some(SubjectState::Open),
             is_draft: false,
             close_reason: None,
@@ -1819,15 +1834,67 @@ mod tests {
         };
         store_state(&conn, "1", &human, "2026-11-16T06:00:00Z").unwrap();
         assert!(!column::<bool>(&conn, "1", "opened_by_bot"));
+        assert_eq!(column::<Option<String>>(&conn, "1", "bot_login"), None);
 
         let bot = CheckedState {
-            opened_by_bot: true,
+            bot_login: Some("dependabot".to_owned()),
             ..human
         };
         assert!(store_state(&conn, "1", &bot, "2026-11-16T07:00:00Z").unwrap());
         assert!(column::<bool>(&conn, "1", "opened_by_bot"));
+        assert_eq!(
+            column::<Option<String>>(&conn, "1", "bot_login").as_deref(),
+            Some("dependabot")
+        );
         assert!(list_for_ui(&conn).unwrap()[0].opened_by_bot);
         assert!(!store_state(&conn, "1", &bot, "2026-11-16T08:00:00Z").unwrap());
+    }
+
+    #[test]
+    fn should_keep_a_stored_person_reply_and_leave_it_alone_on_a_state_check() {
+        let (_dir, mut conn) = temp_db();
+        upsert(
+            &mut conn,
+            &notification("1", "2026-11-16T06:00:00Z", true),
+            None,
+        );
+        let state = CheckedState {
+            is_author: false,
+            bot_login: None,
+            subject_state: Some(SubjectState::Open),
+            is_draft: false,
+            close_reason: None,
+            head_branch_exists: None,
+            head_branch_deletable: None,
+        };
+        let replied = CheckedActivity {
+            state: state.clone(),
+            opened_at: "2026-11-09T00:00:00Z".to_owned(),
+            has_person_reply: true,
+            latest_comment_body: None,
+            first_new_fragment: None,
+            first_new_anchor: None,
+        };
+        store_activity(&conn, "1", &replied, "2026-11-16T06:00:00Z").unwrap();
+        assert!(column::<bool>(&conn, "1", "has_person_reply"));
+        assert_eq!(
+            column::<Option<String>>(&conn, "1", "opened_at").as_deref(),
+            Some("2026-11-09T00:00:00Z")
+        );
+
+        let later = CheckedActivity {
+            has_person_reply: false,
+            ..replied
+        };
+        store_activity(&conn, "1", &later, "2026-11-16T07:00:00Z").unwrap();
+        assert!(column::<bool>(&conn, "1", "has_person_reply"));
+
+        store_state(&conn, "1", &state, "2026-11-16T08:00:00Z").unwrap();
+        assert!(column::<bool>(&conn, "1", "has_person_reply"));
+        assert_eq!(
+            column::<Option<String>>(&conn, "1", "opened_at").as_deref(),
+            Some("2026-11-09T00:00:00Z")
+        );
     }
 
     #[test]

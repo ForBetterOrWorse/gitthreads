@@ -74,6 +74,8 @@ pub enum ActivityEvent {
         body: String,
         created_at: String,
         url: Option<String>,
+        /// Whether a bot wrote it.
+        by_bot: bool,
     },
     /// A review with an empty body. It has no text to categorize, but its `url` anchors a link at the
     /// review.
@@ -81,6 +83,7 @@ pub enum ActivityEvent {
         id: String,
         url: Option<String>,
         created_at: String,
+        by_bot: bool,
     },
     /// `user_login` is set when a user was requested and `team` (as `org/slug`) when a team was; both
     /// are `None` for a bot or other reviewer.
@@ -132,7 +135,8 @@ impl ActivityEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivityFacts {
     pub is_author: bool,
-    pub opened_by_bot: bool,
+    /// The normalized login of the bot that opened it.
+    pub bot_login: Option<String>,
     /// `None` for a discussion.
     pub state: Option<SubjectState>,
     /// A draft pull request. False for everything else.
@@ -148,6 +152,29 @@ pub struct ActivityFacts {
     pub window_start: Option<String>,
     /// The body of the newest comment, or of the opening post when there is none.
     pub latest_comment_body: Option<String>,
+}
+
+impl ActivityFacts {
+    /// When the opening post was created. The opening post is always the first event.
+    pub fn opened_at(&self) -> &str {
+        self.events
+            .first()
+            .expect("a check always reads the opening post")
+            .created_at()
+    }
+
+    /// Whether a person commented or reviewed after the opening post. Items older than the check's
+    /// window are unknown, so a person may have replied there.
+    pub fn has_person_reply(&self) -> bool {
+        self.window_start.is_some()
+            || self.events.iter().skip(1).any(|event| {
+                matches!(
+                    event,
+                    ActivityEvent::Comment { by_bot: false, .. }
+                        | ActivityEvent::Review { by_bot: false, .. }
+                )
+            })
+    }
 }
 
 pub(crate) fn is_after(candidate: &str, anchor: &str) -> bool {
@@ -277,6 +304,7 @@ mod tests {
             body: body.to_owned(),
             created_at: created_at.to_owned(),
             url: None,
+            by_bot: false,
         }
     }
 
@@ -286,6 +314,7 @@ mod tests {
             body: String::new(),
             created_at: created_at.to_owned(),
             url: Some(format!("https://github.com/o/r/issues/7#{fragment}")),
+            by_bot: false,
         }
     }
 
@@ -296,6 +325,7 @@ mod tests {
             id: format!("id-{fragment}"),
             url: Some(format!("https://github.com/o/r/pull/7#{fragment}")),
             created_at: created_at.to_owned(),
+            by_bot: false,
         }
     }
 
@@ -566,6 +596,7 @@ mod tests {
                 body: String::new(),
                 created_at: "2026-11-16T08:00:00Z".to_owned(),
                 url: Some("https://github.com/o/r/issues/7#top".to_owned()),
+                by_bot: false,
             },
         ];
         assert_eq!(first_new_fragment(&events, Some(ANCHOR), None), None);
@@ -590,5 +621,81 @@ mod tests {
                 "{start}"
             );
         }
+    }
+
+    fn facts_with(events: Vec<ActivityEvent>, window_start: Option<&str>) -> ActivityFacts {
+        ActivityFacts {
+            is_author: false,
+            bot_login: None,
+            state: None,
+            is_draft: false,
+            close_reason: None,
+            head_branch_exists: None,
+            head_branch_deletable: None,
+            events,
+            window_start: window_start.map(str::to_owned),
+            latest_comment_body: None,
+        }
+    }
+
+    #[test]
+    fn should_report_a_person_reply_after_the_opening_post() {
+        let by_bot = |event: ActivityEvent| match event {
+            ActivityEvent::Comment {
+                id,
+                body,
+                created_at,
+                url,
+                ..
+            } => ActivityEvent::Comment {
+                id,
+                body,
+                created_at,
+                url,
+                by_bot: true,
+            },
+            ActivityEvent::Review {
+                id,
+                url,
+                created_at,
+                ..
+            } => ActivityEvent::Review {
+                id,
+                url,
+                created_at,
+                by_bot: true,
+            },
+            other => other,
+        };
+        let opening = by_bot(comment_at("opening", "2026-11-16T05:00:00Z"));
+        let person = comment_at("thanks", "2026-11-16T06:00:00Z");
+        let person_review = bare_review("2026-11-16T07:00:00Z", "pullrequestreview-1");
+        let cases = [
+            (vec![opening.clone()], None, false),
+            (vec![opening.clone(), by_bot(person.clone())], None, false),
+            (
+                vec![opening.clone(), by_bot(person_review.clone())],
+                None,
+                false,
+            ),
+            (vec![opening.clone(), person.clone()], None, true),
+            (vec![opening.clone(), person_review], None, true),
+            (
+                vec![opening.clone(), by_bot(person)],
+                Some("2026-11-16T05:30:00Z"),
+                true,
+            ),
+        ];
+        for (events, window_start, expected) in cases {
+            let facts = facts_with(events, window_start);
+            assert_eq!(facts.has_person_reply(), expected, "{facts:?}");
+        }
+    }
+
+    #[test]
+    fn should_not_count_a_person_who_opened_the_thread_as_a_reply() {
+        let facts = facts_with(vec![comment_at("opening", "2026-11-16T05:00:00Z")], None);
+        assert!(!facts.has_person_reply());
+        assert_eq!(facts.opened_at(), "2026-11-16T05:00:00Z");
     }
 }

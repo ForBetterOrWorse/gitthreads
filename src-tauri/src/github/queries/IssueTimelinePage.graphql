@@ -10,6 +10,9 @@ fragment IssueTimelinePage on IssueTimelineItemsConnection {
       body
       createdAt
       url
+      author {
+        __typename
+      }
     }
     ... on AssignedEvent {
       id

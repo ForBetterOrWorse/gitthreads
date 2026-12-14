@@ -10,18 +10,27 @@ fragment PullRequestTimelinePage on PullRequestTimelineItemsConnection {
       body
       createdAt
       url
+      author {
+        __typename
+      }
     }
     ... on PullRequestReview {
       id
       body
       createdAt
       url
+      author {
+        __typename
+      }
       comments(last: 10) {
         nodes {
           id
           body
           createdAt
           url
+          author {
+            __typename
+          }
         }
       }
     }

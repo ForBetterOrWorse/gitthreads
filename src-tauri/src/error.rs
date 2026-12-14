@@ -26,6 +26,8 @@ pub enum AppError {
     SignedOut,
     #[error("the alert rule is not valid")]
     InvalidAlertRule,
+    #[error("Use only letters, numbers, and hyphens.")]
+    InvalidBotLogin,
     #[error("a whole-thread item is read through its thread")]
     WholeThreadAttention,
 }
