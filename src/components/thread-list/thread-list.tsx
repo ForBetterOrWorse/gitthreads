@@ -13,11 +13,12 @@ import { applyPending, useInboxStore, type TriageKind } from '../../store/inbox-
 import { useSyncStore } from '../../store/sync-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
 import styles from './thread-list.module.css';
-import type { BulkActionKind } from './bulk-action-bar';
+import { BulkActionBar, type BulkActionKind } from './bulk-action-bar';
 import { FilterMenu, inboxFilterGroups } from './filter-menu';
 import { SearchBox } from './search-box';
 import { HEADER_HEIGHT, SectionHeader } from './section-header';
 import { ThreadListToolbar } from './thread-list-toolbar';
+import { DeleteMergedBranchesButton } from './delete-merged-branches';
 import { deletableYourPrs, useDeleteMergedBranches } from './use-delete-merged-branches';
 import { ROW_HEIGHT, ThreadRow } from './thread-row';
 import { useAnnounceResults } from './use-announce-results';
@@ -56,7 +57,7 @@ function emptyHeading(nav: NavKey, noun: ListNoun): string {
 type EmptyListProps = { heading: string; action?: { label: string; onClick: () => void } };
 
 /** A way out of an empty list is never the action the view exists for, so it is a plain button, not `Blankslate.PrimaryAction`. */
-function EmptyList({ heading, action }: EmptyListProps) {
+export function EmptyList({ heading, action }: EmptyListProps) {
   return (
     <Stack justify="center" gap="none" className={styles.empty}>
       <Blankslate size="small">
@@ -342,11 +343,9 @@ export function ThreadList() {
         selectedCount={countInView(selection)}
         allSelected={allSelected}
         onToggleAll={handleToggleAll}
-        onBulkAction={handleBulkAction}
-        onBulkOpen={handleBulkOpen}
-        unavailableReason={unavailableReason}
         noun={noun}
-        mergedBranches={mergedBranches}
+        viewActions={<DeleteMergedBranchesButton action={mergedBranches} />}
+        bulkActions={<BulkActionBar onAction={handleBulkAction} onOpen={handleBulkOpen} unavailableReason={unavailableReason} />}
       />
       <div ref={scrollerRef} className={styles.scroller} data-testid="thread-list-scroller">
         {renderBody()}

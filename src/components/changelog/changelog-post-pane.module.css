@@ -1,0 +1,32 @@
+.pane {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+}
+
+.header {
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.meta {
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+}
+
+.body {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  padding: var(--base-size-16);
+}
+
+.body video {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
+.empty {
+  flex: 1;
+  min-block-size: 0;
+  padding: var(--base-size-16);
+}

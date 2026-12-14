@@ -86,7 +86,7 @@ const UNITS: { unit: Intl.RelativeTimeFormatUnit; seconds: number }[] = [
 ];
 
 /** Plain-text relative time for the row's accessible name. */
-function formatRelative(iso: string): string {
+export function formatRelative(iso: string): string {
   const elapsed = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
   const formatter = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
   for (const { unit, seconds } of UNITS) {
