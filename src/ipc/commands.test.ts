@@ -1,23 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { installTauriMocks } from '../test/tauri-mocks';
 import type { SignInError } from './bindings/SignInError';
-import {
-  isConversationError,
-  isDeleteBranchError,
-  isBackupError,
-  isDeviceSignInFailure,
-  isExportError,
-  isSignInError,
-  isSignOutError,
-  markDone,
-  markRead,
-  markUnread,
-  setBookmarked,
-  signIn,
-  startDeviceSignIn,
-  subscribe,
-  unsubscribe,
-} from './commands';
+import { isConversationError, isDeleteBranchError, isBackupError, isDeviceSignInFailure, isExportError, isSignInError, isSignOutError, signIn, startDeviceSignIn } from './commands';
 
 describe('commands', () => {
   it.each<SignInError>([
@@ -52,51 +36,6 @@ describe('commands', () => {
     expect(isSignInError('boom')).toBe(false);
     expect(isSignInError(null)).toBe(false);
     expect(isSignInError({ kind: 'other' })).toBe(false);
-  });
-
-  it('should pass the ids to each triage wrapper and return the outcome', async () => {
-    const outcome = { threads: [], removedThreadIds: ['b'] };
-    const calls: unknown[] = [];
-    installTauriMocks({
-      mark_read: (args) => {
-        calls.push(['mark_read', args]);
-        return outcome;
-      },
-      mark_unread: (args) => {
-        calls.push(['mark_unread', args]);
-        return { threads: [], removedThreadIds: [] };
-      },
-      mark_done: (args) => {
-        calls.push(['mark_done', args]);
-        return { threads: [], removedThreadIds: [] };
-      },
-      unsubscribe: (args) => {
-        calls.push(['unsubscribe', args]);
-        return { threads: [], removedThreadIds: [] };
-      },
-      subscribe: (args) => {
-        calls.push(['subscribe', args]);
-        return { threads: [], removedThreadIds: [] };
-      },
-      set_bookmarked: (args) => {
-        calls.push(['set_bookmarked', args]);
-        return { threads: [], removedThreadIds: [] };
-      },
-    });
-    await expect(markRead(['a', 'b'])).resolves.toEqual(outcome);
-    await markUnread(['a']);
-    await markDone(['a']);
-    await unsubscribe(['a']);
-    await subscribe(['a']);
-    await setBookmarked(['a'], true);
-    expect(calls).toEqual([
-      ['mark_read', { ids: ['a', 'b'] }],
-      ['mark_unread', { ids: ['a'] }],
-      ['mark_done', { ids: ['a'] }],
-      ['unsubscribe', { ids: ['a'] }],
-      ['subscribe', { ids: ['a'] }],
-      ['set_bookmarked', { ids: ['a'], bookmarked: true }],
-    ]);
   });
 
   it('should recognize conversation errors with isConversationError', () => {

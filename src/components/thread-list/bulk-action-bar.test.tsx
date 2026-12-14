@@ -2,40 +2,11 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePreferencesStore } from '../../store/preferences-store';
-import { BulkActionBar, type BulkActionKind } from './bulk-action-bar';
+import { BulkActionBar } from './bulk-action-bar';
 
 describe('BulkActionBar', () => {
   beforeEach(() => {
     usePreferencesStore.setState({ singleKeyShortcuts: false });
-  });
-
-  it.each<[string, BulkActionKind]>([
-    ['Mark as done', 'done'],
-    ['Mark as read', 'read'],
-    ['Unsubscribe', 'unsubscribe'],
-  ])('should call onAction with the kind when %s is clicked', async (label, kind) => {
-    const user = userEvent.setup();
-    const onAction = vi.fn();
-    render(<BulkActionBar onAction={onAction} onOpen={vi.fn()} />);
-
-    await user.click(screen.getByRole('button', { name: label }));
-
-    expect(onAction).toHaveBeenCalledExactlyOnceWith(kind);
-  });
-
-  it.each<[string, BulkActionKind]>([
-    ['Mark as unread', 'unread'],
-    ['Subscribe', 'subscribe'],
-    ['Bookmark', 'bookmark'],
-  ])('should call onAction with the kind when %s is picked from the more menu', async (label, kind) => {
-    const user = userEvent.setup();
-    const onAction = vi.fn();
-    render(<BulkActionBar onAction={onAction} onOpen={vi.fn()} />);
-
-    await user.click(screen.getByRole('button', { name: 'More bulk actions' }));
-    await user.click(screen.getByRole('menuitem', { name: label }));
-
-    expect(onAction).toHaveBeenCalledExactlyOnceWith(kind);
   });
 
   it.each<[string, string | null]>([

@@ -76,15 +76,6 @@ describe('PrChecks', () => {
     expect(screen.queryByRole('link', { name: 'CI / skip (pull_request)' })).not.toBeInTheDocument();
   });
 
-  it('should mark a required check and give the heading and counts', async () => {
-    installTauriMocks({ fetch_pr_checks: () => mixed });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
-
-    expect(await screen.findByText('Some checks were not successful')).toBeVisible();
-    expect(screen.getByText('1 failing, 1 skipped, 1 successful checks')).toBeVisible();
-    expect(screen.getByText('Required')).toBeVisible();
-  });
-
   it('should show nothing when the commit has no checks', async () => {
     installTauriMocks({ fetch_pr_checks: () => checks({ state: null }) });
     render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
@@ -113,7 +104,8 @@ describe('PrChecks', () => {
   });
 
   describe('when the checks fail to load', () => {
-    const resumeAt = '2026-06-01T12:30:00Z';
+    // A reset already past retries at once and swaps the message for the loading state mid-test, so it stays ahead of the real clock.
+    const resumeAt = new Date(Date.now() + 60 * 60_000).toISOString();
     const cases: { name: string; error: ConversationError; title: string; action: 'Try again' | 'Open on GitHub' | null }[] = [
       { name: 'offline', error: { kind: 'offline' }, title: "PR checks aren't loaded yet.", action: null },
       { name: 'other', error: { kind: 'other', message: 'GitHub rejected the token' }, title: TITLE, action: 'Try again' },

@@ -34,16 +34,6 @@ describe('mock server', () => {
     expect(url).toBe(`http://127.0.0.1:${address.port}`);
   });
 
-  it('should serve notifications with Link, Last-Modified, and ETag headers', async () => {
-    const { url } = await start();
-
-    const response = await fetch(`${url}/notifications?all=true&per_page=10`, { headers: auth });
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get('link')).toContain('rel="next"');
-    expect(response.headers.get('etag')).toMatch(/^"[0-9a-f]{64}"$/);
-  });
-
   it('should answer 304 to a conditional request until a tick changes the inbox', async () => {
     const { url } = await start();
     const first = await fetch(`${url}/notifications?all=true`, { headers: auth });

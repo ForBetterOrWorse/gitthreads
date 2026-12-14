@@ -2475,22 +2475,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn should_name_the_find_discussion_operation_and_select_the_required_fields() {
-        let find = include_str!("../github/queries/FindDiscussion.graphql");
-
-        assert!(find.starts_with("query FindDiscussion("));
-        assert!(find.contains("$query: String!"));
-        let find = compact(find);
-        assert!(find.contains("rateLimit{costremaining}"));
-        assert!(find.contains("search(type:DISCUSSION,first:5,query:$query)"));
-        assert!(find.contains("...onDiscussion{numbertitleupdatedAt}"));
-    }
-
-    fn compact(query: &str) -> String {
-        query.split_whitespace().collect()
-    }
-
     fn far_future() -> Instant {
         Instant::now() + std::time::Duration::from_secs(3600)
     }

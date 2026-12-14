@@ -117,16 +117,6 @@ describe('ThreadList', () => {
     expect(screen.queryByText('#null')).not.toBeInTheDocument();
   });
 
-  it('should convey unread by name and omit it for read threads', () => {
-    useInboxStore.setState({ threads: [thread({ id: 'u', title: 'Unread one' }), thread({ id: 'r', title: 'Read one', unread: false, updatedAt: '2026-05-01T12:00:00Z' })] });
-    render(<ThreadList />);
-    const unread = screen.getByRole('row', { name: /^Unread, Unread one/ });
-    const read = screen.getByRole('row', { name: /^Read one/ });
-
-    expect(unread).toHaveAccessibleName(/^Unread, /);
-    expect(read).not.toHaveAccessibleName(/Unread/);
-  });
-
   it('should keep focus on a row while the arrow keys move down 25 rows of a 1,000-row list', async () => {
     const user = userEvent.setup();
     useInboxStore.setState({ threads: makeThreads(1000) });

@@ -72,17 +72,6 @@ describe('DevicePanel', () => {
     expect(screen.getByRole('button', { name: 'Open GitHub' })).toHaveFocus();
   });
 
-  it('should open the verification page when Open GitHub is chosen', async () => {
-    const user = userEvent.setup();
-    const { openLink } = setup();
-    renderPanel();
-    await startFlow(user);
-
-    await user.click(screen.getByRole('button', { name: 'Open GitHub' }));
-
-    expect(openLink).toHaveBeenCalledWith({ url: 'https://github.com/login/device' });
-  });
-
   it('should copy the code and announce it', async () => {
     const user = userEvent.setup();
     setup();

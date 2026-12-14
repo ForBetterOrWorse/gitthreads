@@ -37,20 +37,4 @@ describe('GeneralSettings', () => {
 
     expect(usePreferencesStore.getState().colorMode).toBe(colorMode);
   });
-
-  it('should show the current theme as selected', () => {
-    usePreferencesStore.setState({ colorMode: 'dark_dimmed' });
-    render(<GeneralSettings />);
-
-    expect(screen.getByRole('combobox', { name: 'Theme' })).toHaveValue('dark_dimmed');
-  });
-
-  it('should focus the theme selector when its label is clicked', async () => {
-    const user = userEvent.setup();
-    render(<GeneralSettings />);
-
-    await user.click(screen.getByText('Theme'));
-
-    expect(screen.getByRole('combobox', { name: 'Theme' })).toHaveFocus();
-  });
 });

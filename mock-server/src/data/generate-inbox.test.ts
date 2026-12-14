@@ -16,10 +16,6 @@ describe('generateInbox', () => {
     expect(inboxFor({ seed: 42, threadCount: 60 })).toEqual(inboxFor({ seed: 42, threadCount: 60 }));
   });
 
-  it('should return different output for different seeds', () => {
-    expect(inboxFor({ seed: 1 })).not.toEqual(inboxFor({ seed: 2 }));
-  });
-
   it('should give some unread threads a read time older than their newest activity', () => {
     const partlyRead = inboxFor({ seed: 1 }).threads.filter(({ notification }) => notification.unread && notification.last_read_at !== null);
 

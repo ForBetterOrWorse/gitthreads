@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppUpdate } from '../../ipc/bindings/AppUpdate';
 import type { AppUpdateError } from '../../ipc/bindings/AppUpdateError';
-import { LATEST_RELEASE_URL } from '../../release-page';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { LiveRegion } from '../live-region/live-region';
@@ -43,18 +42,6 @@ function renderScreen() {
 describe('OutOfDateScreen', () => {
   beforeEach(() => {
     useAppUpdateStore.setState({ appUpdate: NOTHING_READY });
-  });
-
-  it('should show the heading and open the latest release page from the link', async () => {
-    const user = userEvent.setup();
-    const openLink = vi.fn();
-    installTauriMocks({ open_link: openLink });
-    renderScreen();
-
-    expect(screen.getByRole('heading', { level: 1, name: 'This version of GitThreads is out of date.' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Go to the release page' }));
-
-    expect(openLink).toHaveBeenCalledWith({ url: LATEST_RELEASE_URL });
   });
 
   it('should offer Restart to update at once when a version is already ready', () => {

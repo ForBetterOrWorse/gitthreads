@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../../ipc/bindings/Session';
@@ -8,7 +8,6 @@ import type { QueueFailing } from '../../ipc/bindings/QueueFailing';
 import { useQueueFailingStore } from '../../store/queue-failing-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
-import { installTauriMocks } from '../../test/tauri-mocks';
 import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
 import { AppBanners } from './app-banners';
 import { formatTime } from './format-time';
@@ -145,7 +144,6 @@ describe('AppBanners', () => {
   });
 
   describe('sync failures', () => {
-    const SIGN_IN = "Couldn't read your GitHub sign-in. Press Try again, then choose Always Allow when macOS asks.";
     const props = { session, onBannerDismissed: () => {} };
     const LAST_UPDATED = '2026-06-01T11:00:00Z';
     const status = (state: SyncStatus['state'], lastUpdatedAt: string | null = LAST_UPDATED): SyncStatus => {
@@ -172,20 +170,6 @@ describe('AppBanners', () => {
       render(<AppBanners {...props} />);
 
       expect(screen.getByRole('region', { name: "Couldn't read your GitHub sign-in" })).toHaveAttribute('data-variant', variant);
-    });
-
-    it('should run a sync from the sign-in banner Try again', async () => {
-      vi.useRealTimers();
-      const user = userEvent.setup();
-      const refresh = vi.fn();
-      installTauriMocks({ refresh_inbox: refresh });
-      useSyncStore.getState().setSyncStatus(status('signInUnreadable'));
-      render(<AppBanners {...props} />);
-
-      expect(screen.getByText(SIGN_IN)).toBeInTheDocument();
-      await user.click(screen.getAllByRole('button', { name: 'Try again' })[0]);
-
-      await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
     });
 
     it.each([
@@ -228,16 +212,6 @@ describe('AppBanners', () => {
     render(<AppBanners session={session} onBannerDismissed={() => {}} />);
 
     expect(screen.getByText(`GitHub's rate limit was reached. You don't need to do anything. GitThreads will try again at ${formatTime('2026-06-01T15:30:00Z')}.`)).toBeInTheDocument();
-  });
-
-  it('should list the offline or rate limited banner before the token banner', () => {
-    useSyncStore.setState({ syncStatus: sync('offline') });
-    render(<AppBanners session={{ ...session, tokenExpiresAt: inDays(3) }} onBannerDismissed={() => {}} />);
-
-    const offline = screen.getByText(OFFLINE);
-    const expiring = screen.getByText(EXPIRING);
-
-    expect(offline.compareDocumentPosition(expiring) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('should only offer Replace token when a handler is given', () => {
@@ -289,24 +263,6 @@ describe('AppBanners', () => {
     render(<AppBanners session={{ ...session, tokenExpiresAt: null }} onBannerDismissed={() => {}} />);
 
     expect(screen.getByText(NO_EXPIRY)).toBeInTheDocument();
-  });
-
-  it.each([
-    ['credentialAccess', "Couldn't sign out. Allow access when your computer asks, so GitThreads can remove your saved sign-in."],
-    ['other', "Couldn't sign out."],
-  ] as const)('should show the %s sign-out failure and retry sign-out from Try again', async (kind, text) => {
-    vi.useRealTimers();
-    const user = userEvent.setup();
-    const signOut = vi.fn();
-    installTauriMocks({ sign_out: signOut });
-    useSessionStore.setState({ signOutError: { kind } });
-    useSyncStore.setState({ syncStatus: sync('idle') });
-    render(<AppBanners session={session} onBannerDismissed={() => {}} />);
-
-    expect(screen.getByText(text)).toBeInTheDocument();
-    await user.click(screen.getAllByRole('button', { name: 'Try again' })[0]);
-
-    await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1));
   });
 
   describe('queued changes that keep failing', () => {

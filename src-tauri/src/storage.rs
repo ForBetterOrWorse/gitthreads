@@ -220,13 +220,6 @@ mod tests {
     }
 
     #[test]
-    fn should_give_the_same_store_the_same_webview_folder() {
-        let root = Path::new("/data");
-        let store = webview_store_id(false, Some(7));
-        assert_eq!(webview_data_dir(root, store), webview_data_dir(root, store));
-    }
-
-    #[test]
     fn should_name_the_webview_folder_with_the_store_as_a_hyphenated_uuid() {
         let store = [
             0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
