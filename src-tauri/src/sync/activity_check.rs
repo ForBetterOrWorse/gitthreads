@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::Utc;
@@ -10,9 +10,8 @@ use super::apply::SyncContext;
 use super::auto_done;
 use crate::classify::{self, ActivityFacts};
 use crate::db::attention_events::{self, NewAttentionEvent};
-use crate::db::auto_done_rules;
 use crate::db::threads::{self, CheckedActivity, CheckedState};
-use crate::dto::{AutoDoneRule, SubjectType};
+use crate::dto::SubjectType;
 use crate::github::GitHubClient;
 use crate::github::graphql::{
     ActivityItem, ActivityKind, ActivityRead, StateFacts, find_discussion_number,
@@ -565,10 +564,7 @@ impl Drain<'_> {
         let failures = &mut self.failures;
         let changed = with_db(db, stopped, |conn| {
             let tx = conn.transaction()?;
-            let enabled: HashMap<AutoDoneRule, String> = auto_done_rules::list(&tx)?
-                .into_iter()
-                .map(|rule| (rule.rule, rule.enabled_at))
-                .collect();
+            let switches = auto_done::AutoDoneSwitches::load(&tx)?;
             let mut changed = false;
             for ((thread, _), outcome) in piece.iter().zip(outcomes) {
                 changed |= match outcome {
@@ -579,11 +575,11 @@ impl Drain<'_> {
                             Stored::Found { changed } => {
                                 // Runs after the events are stored, so a mention found by this
                                 // check keeps the thread in the inbox.
-                                let queued = !enabled.is_empty()
+                                let queued = !switches.is_empty()
                                     && auto_done::apply(
                                         &tx,
                                         &thread.id,
-                                        &enabled,
+                                        &switches,
                                         auto_done::Trigger::Sync,
                                         Utc::now(),
                                     )?;
@@ -656,8 +652,9 @@ mod tests {
     use super::*;
     use crate::classify::ActivityEvent;
     use crate::db::action_queue::{self, Origin, Wanted};
+    use crate::db::auto_done_rules;
     use crate::db::test_support::temp_db;
-    use crate::dto::{CloseReason, SubjectState};
+    use crate::dto::{AutoDoneRule, CloseReason, SubjectState};
     use crate::github::test_support::{
         AliasAnswer, BatchResponder, batch_numbers, head_ref_json, mock_client,
         protected_head_ref_json, set_head_branch,
