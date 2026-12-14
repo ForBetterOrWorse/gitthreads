@@ -80,6 +80,21 @@ pub struct AttentionEventRef {
     pub created_at: String,
 }
 
+/// One stored GitHub changelog post, without its body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ChangelogPost {
+    pub guid: String,
+    pub title: String,
+    pub url: String,
+    /// RFC 3339, in UTC.
+    pub published_at: String,
+    pub kind: Option<String>,
+    pub products: Vec<String>,
+    pub read: bool,
+}
+
 /// One thread's uncleared attention events of one category.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
