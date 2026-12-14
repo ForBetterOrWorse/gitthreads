@@ -858,6 +858,17 @@ pub struct AppUpdate {
     pub ready: Option<ReadyUpdate>,
 }
 
+/// The stored changelog posts, newest first, with the last check of the running loop. `last_check`
+/// is empty before the first check and when signed out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct Changelog {
+    pub posts: Vec<ChangelogPost>,
+    pub has_unseen: bool,
+    pub last_check: Option<ChangelogCheck>,
+}
+
 /// The last changelog check, as RFC 3339 strings. `next_at` is when the next one runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

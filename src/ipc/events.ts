@@ -13,6 +13,7 @@ import type { WindowVisibility } from './bindings/WindowVisibility';
 export type EventTable = {
   'inbox-changed': InboxChanged;
   'queue-failing': QueueFailing;
+  'changelog-changed': null;
   'delete-branches-progress': DeleteBranchProgress;
   'alert-clicked': AlertClicked;
   'sync-status': SyncStatus;
@@ -31,6 +32,10 @@ function subscribe<N extends EventName>(name: N, callback: (payload: EventTable[
 
 export function onInboxChanged(callback: (payload: InboxChanged) => void): Promise<UnlistenFn> {
   return subscribe('inbox-changed', callback);
+}
+
+export function onChangelogChanged(callback: () => void): Promise<UnlistenFn> {
+  return subscribe('changelog-changed', () => callback());
 }
 
 export function onQueueFailing(callback: (payload: QueueFailing) => void): Promise<UnlistenFn> {
