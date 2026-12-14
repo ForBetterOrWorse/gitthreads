@@ -18,6 +18,7 @@ import { HEADER_HEIGHT, SectionHeader } from '../thread-list/section-header';
 import { EmptyList } from '../thread-list/thread-list';
 import listStyles from '../thread-list/thread-list.module.css';
 import { ThreadListToolbar } from '../thread-list/thread-list-toolbar';
+import { useAnnounceResults } from '../thread-list/use-announce-results';
 import { useListNavigation } from '../thread-list/use-list-navigation';
 import { useStartOfToday } from '../thread-list/use-start-of-today';
 import { ROW_HEIGHT } from '../thread-list/thread-row';
@@ -68,6 +69,8 @@ export function ChangelogList() {
       ),
     [items, today]
   );
+  // The changelog has no search scope, so the query always applies to the whole list.
+  useAnnounceResults(items.length, 'post', { nav: product, query, scope: 'view', filters });
   const focusedIndex = focusedId === null ? -1 : ids.indexOf(focusedId);
   const groups = useMemo(() => filterGroups(posts), [posts]);
 

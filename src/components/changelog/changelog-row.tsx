@@ -58,7 +58,7 @@ export function ChangelogRow({ post, index, offset, open, tabbable, selected, on
       data-unread={unread}
       data-selected={selected}
       tabIndex={tabIndex}
-      className={styles.row}
+      className={`${styles.row} ${styles.twoActions}`}
       style={position}
       onClick={handleClick}
       onFocus={() => onFocusRow(post.guid)}

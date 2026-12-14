@@ -2,6 +2,8 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { platform } from '@tauri-apps/plugin-os';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useChangelogStore } from '../../store/changelog-store';
+import { useViewStore } from '../../store/view-store';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
@@ -117,6 +119,22 @@ describe('AccountMenu', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
 
     expect(onShowSettings).toHaveBeenCalledWith(screen.getByRole('button', { name: 'octocat' }));
+  });
+
+  it('should tag the GitHub changelog item with New posts until the changelog is opened', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({ mark_changelog_seen: () => {} });
+    useChangelogStore.setState({ hasUnseen: true });
+    useViewStore.setState({ screen: 'inbox' });
+    renderMenu();
+
+    await openMenu(user);
+    expect(within(screen.getByRole('menuitem', { name: /GitHub changelog/ })).getByText('New posts')).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: /GitHub changelog/ }));
+
+    expect(useViewStore.getState().screen).toBe('changelog');
+    await openMenu(user);
+    expect(within(screen.getByRole('menuitem', { name: /GitHub changelog/ })).queryByText('New posts')).not.toBeInTheDocument();
   });
 
   it('should leave Quit GitThreads out of the menu on macOS', async () => {

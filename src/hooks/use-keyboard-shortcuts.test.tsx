@@ -3,9 +3,12 @@ import { platform } from '@tauri-apps/plugin-os';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ChangelogList } from '../components/changelog/changelog-list';
+import { ChangelogNav } from '../components/changelog/changelog-nav';
 import { ThreadList } from '../components/thread-list/thread-list';
 import { setAnnouncer } from '../components/live-region/announce';
 import type { Thread } from '../ipc/bindings/Thread';
+import { useChangelogStore } from '../store/changelog-store';
 import { useInboxStore, type TriageKind, type TriageOptions } from '../store/inbox-store';
 import { useSyncStore } from '../store/sync-store';
 import { usePreferencesStore } from '../store/preferences-store';
@@ -156,6 +159,71 @@ describe('useKeyboardShortcuts', () => {
     await user.keyboard(keys);
 
     expect(actions()).toEqual([[kind, [title === 'Alpha' ? 'a' : 'b']]]);
+  });
+
+  describe('on the changelog screen', () => {
+    const setRead = vi.fn();
+
+    function ChangelogHarness() {
+      useKeyboardShortcuts({ onShowShortcuts });
+      return (
+        <>
+          <nav data-pane="navigation">
+            <ChangelogNav />
+          </nav>
+          <section id="changelog-list" data-pane="list" tabIndex={-1} aria-label="Changelog posts">
+            <ChangelogList />
+          </section>
+          <section id="changelog-post-pane" data-pane="content" tabIndex={-1} aria-label="Changelog post" />
+        </>
+      );
+    }
+
+    beforeEach(() => {
+      setRead.mockReset();
+      installTauriMocks({ set_changelog_read: (args) => setRead(args) });
+      useChangelogStore.setState({
+        posts: [{ guid: 'p1', title: 'Runner update', url: 'https://github.blog/changelog/p1', publishedAt: new Date().toISOString(), kind: 'Improvement', products: ['Actions'], read: false }],
+        loaded: true,
+      });
+      useViewStore.setState({ screen: 'changelog' });
+      useViewStore.getState().setChangelogProduct(null);
+      useViewStore.getState().setChangelogSelection(new Set());
+      useViewStore.getState().setChangelogOpenId(null);
+    });
+
+    it('should mark the focused post as read with r', async () => {
+      const user = userEvent.setup();
+      render(<ChangelogHarness />);
+      act(() => screen.getByRole('row', { name: /Runner update/ }).focus());
+
+      await user.keyboard('r');
+
+      expect(setRead).toHaveBeenCalledWith({ guids: ['p1'], read: true });
+    });
+
+    it('should leave the inbox selection and its threads alone on e', async () => {
+      const user = userEvent.setup();
+      useViewStore.setState({ selection: new Set(['a']), focusedId: 'a', openId: 'a' });
+      render(<ChangelogHarness />);
+      act(() => screen.getByRole('row', { name: /Runner update/ }).focus());
+
+      await user.keyboard('e');
+
+      expect(actions()).toEqual([]);
+      expect(useViewStore.getState().selection).toEqual(new Set(['a']));
+    });
+
+    it('should focus the changelog tree on the primary modifier and 1', async () => {
+      const user = userEvent.setup();
+      vi.mocked(platform).mockReturnValue('macos');
+      render(<ChangelogHarness />);
+      act(() => screen.getByRole('row', { name: /Runner update/ }).focus());
+
+      await user.keyboard('{Meta>}1{/Meta}');
+
+      expect(screen.getByRole('treeitem', { name: /All updates/ })).toHaveFocus();
+    });
   });
 
   it.each(['e', 'r', 'b', 'm', 'x', '1', '/', '?'])('should ignore %s while Settings shows', async (key) => {

@@ -1,13 +1,17 @@
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect } from 'react';
 import { describeBlockedShortcut } from '../components/feedback/github-errors';
+import { selectPosts } from '../changelog/select-posts';
 import { announce } from '../components/live-region/announce';
 import { unavailableReasonNow } from '../inbox/github-availability';
 import { loadHeldItems } from '../inbox/load-held-items';
 import { currentItems, runTriageAction } from '../inbox/run-triage-action';
 import type { ListItem } from '../inbox/select-items';
+import { openLink } from '../ipc/commands';
+import type { ChangelogPost } from '../ipc/bindings/ChangelogPost';
 import { openItemsOnGithub } from '../components/conversation/open-on-github';
 import { FILTER_BUTTON_ID } from '../components/thread-list/filter-menu';
+import { useChangelogStore } from '../store/changelog-store';
 import { useInboxStore, type TriageKind } from '../store/inbox-store';
 import { usePreferencesStore } from '../store/preferences-store';
 import { useSyncStore } from '../store/sync-store';
@@ -16,6 +20,7 @@ import { focusPane, type Pane } from './focus-pane';
 import { isEditableElement } from './is-editable-element';
 
 const CONVERSATION_PANE_SELECTOR = '#conversation-pane';
+const CHANGELOG_POST_PANE_SELECTOR = '#changelog-post-pane';
 const SEARCH_FIELD_SELECTOR = 'input[aria-label="Search titles and numbers"]';
 // Dialogs and menus handle their own keys.
 const OWN_KEYS_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"]';
@@ -27,6 +32,12 @@ type UseKeyboardShortcutsOptions = {
 
 const PANE_KEYS: Record<string, Pane> = { '1': 'navigation', '2': 'list', '3': 'content' };
 
+/** The screens with a list these shortcuts work on. Settings has none. */
+function hasListShortcuts(): boolean {
+  const { screen } = useViewStore.getState();
+  return screen === 'inbox' || screen === 'changelog';
+}
+
 /**
  * Cmd+1 to Cmd+3 on macOS, Ctrl elsewhere. A modifier cannot be typed as text, so the keys also work from the search field.
  * Only dialogs and menus, which handle their own keys, keep them.
@@ -34,7 +45,7 @@ const PANE_KEYS: Record<string, Pane> = { '1': 'navigation', '2': 'list', '3': '
 function paneForEvent(event: KeyboardEvent): Pane | null {
   const isMac = platform() === 'macos';
   const primary = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  if (!primary || event.altKey || event.shiftKey || event.isComposing || useViewStore.getState().screen !== 'inbox') {
+  if (!primary || event.altKey || event.shiftKey || event.isComposing || !hasListShortcuts()) {
     return null;
   }
   const target = event.target instanceof Element ? event.target : null;
@@ -56,7 +67,7 @@ function clickOrFocus(selector: string, action: 'click' | 'focus'): boolean {
 const TRIAGE_KEYS: ReadonlySet<string> = new Set(['e', 'r', 'b', 'm']);
 
 function isShortcutEvent(event: KeyboardEvent): boolean {
-  if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || useViewStore.getState().screen !== 'inbox') {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || !hasListShortcuts()) {
     return false;
   }
   const target = event.target instanceof Element ? event.target : null;
@@ -126,6 +137,85 @@ function handleEscape(): boolean {
   return false;
 }
 
+/** The visible posts, in list order. */
+function currentPosts(): ChangelogPost[] {
+  return selectPosts(useChangelogStore.getState().posts, useViewStore.getState().changelog);
+}
+
+/** The posts a changelog key acts on: the selection, else the highlighted row, else the open post. In the content pane, only the open post. */
+function changelogTargets(inContent: boolean): ChangelogPost[] {
+  const { selection, focusedId, openId } = useViewStore.getState().changelog;
+  const posts = currentPosts();
+  if (inContent) {
+    return posts.filter((post) => post.guid === openId);
+  }
+  const selected = posts.filter((post) => selection.has(post.guid));
+  if (selected.length > 0) {
+    return selected;
+  }
+  return posts.filter((post) => post.guid === (focusedId ?? openId));
+}
+
+function toggleChangelogSelection(post: ChangelogPost) {
+  const view = useViewStore.getState();
+  const next = new Set(view.changelog.selection);
+  if (!next.delete(post.guid)) {
+    next.add(post.guid);
+  }
+  view.setChangelogSelection(next);
+  const count = currentPosts().filter((entry) => next.has(entry.guid)).length;
+  announce(count === 0 ? 'Selection cleared' : `${count} selected`);
+}
+
+/** The changelog's single keys. Triage, bookmark, mute, and new-items keys have no counterpart here, so they are absent. Each returns whether it acted. */
+const CHANGELOG_KEYS: Record<string, (targets: ChangelogPost[], shiftKey: boolean, inContent: boolean) => boolean> = {
+  r: (targets, shiftKey) => {
+    void useChangelogStore.getState().setRead(
+      targets.map((post) => post.guid),
+      !shiftKey
+    );
+    return true;
+  },
+  o: (targets) => {
+    for (const post of targets) {
+      void openLink(post.url);
+    }
+    return true;
+  },
+  x: (_targets, _shiftKey, inContent) => {
+    const post = changelogTargetRow(inContent);
+    if (post === null) {
+      return false;
+    }
+    toggleChangelogSelection(post);
+    return true;
+  },
+};
+
+/** The one post `x` toggles: the highlighted row, else the open post. */
+function changelogTargetRow(inContent: boolean): ChangelogPost | null {
+  const { focusedId, openId } = useViewStore.getState().changelog;
+  const key = inContent ? openId : (focusedId ?? openId);
+  return currentPosts().find((post) => post.guid === key) ?? null;
+}
+
+function handleChangelogKey(event: KeyboardEvent, inContent: boolean) {
+  const key = event.key.toLowerCase();
+  if (key === 'escape') {
+    const view = useViewStore.getState();
+    if (view.changelog.selection.size > 0) {
+      view.setChangelogSelection(new Set());
+      announce('Selection cleared');
+      event.preventDefault();
+    }
+    return;
+  }
+  const targets = changelogTargets(inContent);
+  if (targets.length > 0 && CHANGELOG_KEYS[key]?.(targets, event.shiftKey, inContent)) {
+    event.preventDefault();
+  }
+}
+
 /**
  * Escape, the pane keys, and the single-key triage, search, filter, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
  *
@@ -160,6 +250,13 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || !isShortcutEvent(event)) {
+        return;
+      }
+      if (useViewStore.getState().screen === 'changelog') {
+        // The inbox stays mounted behind this screen, so its keys must not reach the inbox's hidden selection or open thread.
+        if (event.key === 'Escape' || usePreferencesStore.getState().singleKeyShortcuts) {
+          handleChangelogKey(event, event.target instanceof Element && event.target.closest(CHANGELOG_POST_PANE_SELECTOR) !== null);
+        }
         return;
       }
       if (event.key === 'Escape') {

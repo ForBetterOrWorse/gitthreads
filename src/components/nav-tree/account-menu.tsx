@@ -1,12 +1,14 @@
 import { ActionList, ActionMenu, Avatar, Stack, VisuallyHidden } from '@primer/react';
-import { GearIcon, SignOutIcon, XCircleIcon } from '@primer/octicons-react';
+import { GearIcon, MegaphoneIcon, SignOutIcon, XCircleIcon } from '@primer/octicons-react';
 import { KeybindingHint } from '@primer/react/experimental';
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect, useRef, useState } from 'react';
 import type { Account } from '../../ipc/bindings/Account';
 import { queuedActionCount, quitApp } from '../../ipc/commands';
 import { usePreferencesStore } from '../../store/preferences-store';
+import { focusPane } from '../../hooks/focus-pane';
 import { useAppUpdateStore } from '../../store/app-update-store';
+import { useChangelogStore } from '../../store/changelog-store';
 import { useSessionStore } from '../../store/session-store';
 import { SignOutDialog } from '../dialogs/sign-out-dialog';
 import { UpdateDot } from '../update-dot/update-dot';
@@ -34,6 +36,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
   const triggerRef = useRef<HTMLButtonElement>(null);
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
   const signOut = useSessionStore((state) => state.signOut);
+  const hasUnseenChangelog = useChangelogStore((state) => state.hasUnseen);
   const versionReady = useAppUpdateStore((state) => state.appUpdate?.ready != null);
 
   const [signOutOpen, setSignOutOpen] = useState(false);
@@ -58,6 +61,12 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
     }
   }
 
+  function openChangelog() {
+    useChangelogStore.getState().open();
+    // The menu hands focus back to its trigger as it closes, which would leave focus on the inbox's footer.
+    requestAnimationFrame(() => focusPane('navigation'));
+  }
+
   return (
     <>
       <ActionMenu anchorRef={triggerRef}>
@@ -74,6 +83,13 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
         </ActionMenu.Button>
         <ActionMenu.Overlay side="outside-top" align="start">
           <ActionList>
+            <ActionList.Item onSelect={openChangelog}>
+              <ActionList.LeadingVisual>
+                <MegaphoneIcon />
+              </ActionList.LeadingVisual>
+              GitHub changelog
+              {hasUnseenChangelog ? <ActionList.Description variant="inline">New posts</ActionList.Description> : null}
+            </ActionList.Item>
             {onShowShortcuts ? (
               <ActionList.Item onSelect={() => onShowShortcuts(triggerRef.current)}>
                 <ActionList.LeadingVisual>

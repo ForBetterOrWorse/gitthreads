@@ -14,10 +14,16 @@
   background-image: var(--row-overlay);
   cursor: pointer;
   --row-block-size: calc(var(--base-size-48) + var(--base-size-8));
+  --action-count: 4;
   --row-title-line: calc(var(--text-body-size-medium) * var(--text-body-lineHeight-medium));
   --row-meta-line: 0px;
   --row-tint: transparent;
   --row-overlay: none;
+}
+
+/* Changelog rows show two actions. */
+.twoActions {
+  --action-count: 2;
 }
 
 .row:has(.meta) {
@@ -182,7 +188,7 @@
 /*
  * The time and the row actions share the trailing cell. At rest the cell is as wide as the time,
  * so the title uses the space up to it. On hover or focus, and while the action menu is open (its
- * overlay renders outside the row), it widens to fit the four actions
+ * overlay renders outside the row), it widens to fit the row's actions (`--action-count`, four unless a row kind sets fewer)
  * and the title ends in an ellipsis earlier, so the actions never cover it. Both stay on their
  * own compositing layer: WebKit otherwise promotes an element when its opacity transition
  * starts and snaps it to a whole pixel, which shows as a 1 to 2 px jump.
@@ -199,7 +205,7 @@
 .row:hover .trailing,
 .row:focus-within .trailing,
 .row:has([aria-expanded='true']) .trailing {
-  min-inline-size: calc(4 * var(--control-small-size) + 3 * var(--base-size-4));
+  min-inline-size: calc(var(--action-count) * var(--control-small-size) + (var(--action-count) - 1) * var(--base-size-4));
 }
 
 .time,
