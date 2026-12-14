@@ -214,6 +214,18 @@ describe('AutoDoneSettings', () => {
       expect(await screen.findByRole('heading', { name: 'renovate' })).toBeInTheDocument();
     });
 
+    it('should leave typed text as typed instead of completing it into a suggested bot', async () => {
+      installBotMocks(['github-actions']);
+      const user = setup();
+      render(<AutoDoneSettings page="bots" />);
+
+      const input = await openField(user);
+      await user.type(input, 'g');
+
+      expect(await screen.findByRole('option', { name: 'github-actions' })).toBeInTheDocument();
+      expect(input).toHaveValue('g');
+    });
+
     it('should not say a typed name is missing while the menu suggests a known bot that starts with it', async () => {
       installBotMocks(['renovate']);
       const user = setup();

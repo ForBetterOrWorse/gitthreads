@@ -93,7 +93,10 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
 
   const items: AutocompleteMenuProps['items'] = logins.sort().map((login) => ({
     id: login,
-    text: login,
+    // Primer completes the typed text into the first item whose `text` starts with it, which hijacks the field.
+    // A leading zero-width space keeps `text` from matching, and `children` is what shows and what screen readers read.
+    text: `\u200b${login}`,
+    children: login,
     leadingVisual: login === foundLogin && foundAvatarUrl !== null ? () => <Avatar src={foundAvatarUrl} size={16} alt="" /> : undefined,
   }));
   const checking = lookupName !== null && result === null;
