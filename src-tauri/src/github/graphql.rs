@@ -344,7 +344,7 @@ fn alias_state(kind: ActivityKind, value: Value) -> Result<StateFacts, RequestEr
         })
         .map(|discussion| StateFacts {
             is_author: discussion.viewer_did_author,
-            bot_login: bot_login(discussion.author.as_ref()),
+            bot: bot_author(discussion.author.as_ref()),
             state: None,
             close_reason: None,
             is_draft: false,
@@ -617,8 +617,8 @@ impl GitHubClient {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateFacts {
     pub is_author: bool,
-    /// The normalized login of the bot (a GitHub App account) that opened it.
-    pub bot_login: Option<String>,
+    /// The bot (a GitHub App account) that opened it.
+    pub bot: Option<BotAuthor>,
     pub state: Option<SubjectState>,
     pub close_reason: Option<CloseReason>,
     /// True only while the state is open.
@@ -671,7 +671,7 @@ impl IssueState {
             issue_state(&self.state, self.state_reason.as_deref(), self.is_draft);
         StateFacts {
             is_author: self.viewer_did_author,
-            bot_login: bot_login(self.author.as_ref()),
+            bot: bot_author(self.author.as_ref()),
             state,
             close_reason,
             is_draft,
@@ -699,6 +699,16 @@ struct Author {
     #[serde(rename = "__typename")]
     typename: String,
     login: String,
+    #[serde(rename = "avatarUrl")]
+    avatar_url: String,
+}
+
+/// A bot that opened a thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotAuthor {
+    /// The normalized login, such as `dependabot`.
+    pub login: String,
+    pub avatar_url: String,
 }
 
 /// The account that wrote a comment or review. Only its type is read.
@@ -708,11 +718,14 @@ struct Commenter {
     typename: String,
 }
 
-/// The normalized login of a bot author, `None` for a person or a deleted account.
-fn bot_login(author: Option<&Author>) -> Option<String> {
+/// The bot that opened a thread, `None` for a person or a deleted account.
+fn bot_author(author: Option<&Author>) -> Option<BotAuthor> {
     author
         .filter(|actor| actor.typename == "Bot")
-        .map(|actor| normalize_bot_login(&actor.login))
+        .map(|actor| BotAuthor {
+            login: normalize_bot_login(&actor.login),
+            avatar_url: actor.avatar_url.clone(),
+        })
 }
 
 /// Whether a bot wrote the comment or review. A deleted account counts as a person.
@@ -989,7 +1002,7 @@ fn newest_comment_body(events: &[ActivityEvent]) -> Option<String> {
 
 fn facts(
     is_author: bool,
-    bot_login: Option<String>,
+    bot: Option<BotAuthor>,
     state: Option<SubjectState>,
     is_draft: bool,
     close_reason: Option<CloseReason>,
@@ -1000,7 +1013,7 @@ fn facts(
     let events: Vec<ActivityEvent> = std::iter::once(opening_post).chain(later).collect();
     ActivityFacts {
         is_author,
-        bot_login,
+        bot,
         state,
         is_draft,
         close_reason,
@@ -1128,13 +1141,13 @@ impl IssueOrPullRequest {
         let head_branch_exists = head_branch_exists(state, subject.head.head_ref.is_some());
         let head_branch_deletable = head_branch_deletable(state, &subject.head);
         let timeline = window(subject.timeline_items, |node| &node.created_at);
-        let bot_login = bot_login(subject.author.as_ref());
+        let bot = bot_author(subject.author.as_ref());
         let opening_post = ActivityEvent::Comment {
             id: OPENING_POST_ID.to_owned(),
             body: subject.body,
             created_at: subject.created_at,
             url: None,
-            by_bot: bot_login.is_some(),
+            by_bot: bot.is_some(),
         };
         ReadFacts {
             facts: ActivityFacts {
@@ -1142,7 +1155,7 @@ impl IssueOrPullRequest {
                 head_branch_deletable,
                 ..facts(
                     subject.viewer_did_author,
-                    bot_login,
+                    bot,
                     state,
                     is_draft,
                     close_reason,
@@ -1187,18 +1200,18 @@ impl DiscussionNode {
     fn into_facts(self) -> ReadFacts {
         let discussion = self;
         let comments = window(discussion.comments, |comment| &comment.created_at);
-        let bot_login = bot_login(discussion.author.as_ref());
+        let bot = bot_author(discussion.author.as_ref());
         let opening_post = ActivityEvent::Comment {
             id: OPENING_POST_ID.to_owned(),
             body: discussion.body,
             created_at: discussion.created_at,
             url: None,
-            by_bot: bot_login.is_some(),
+            by_bot: bot.is_some(),
         };
         ReadFacts {
             facts: facts(
                 discussion.viewer_did_author,
-                bot_login,
+                bot,
                 None,
                 false,
                 None,
@@ -2026,7 +2039,7 @@ mod tests {
     ) -> StateFacts {
         StateFacts {
             is_author,
-            bot_login: None,
+            bot: None,
             state: Some(state),
             close_reason,
             is_draft,
@@ -2039,10 +2052,22 @@ mod tests {
     fn should_read_a_normalized_bot_login_only_from_a_bot_author() {
         let cases = [
             (
-                json!({"__typename": "Bot", "login": "Dependabot[bot]"}),
-                Some("dependabot"),
+                json!({
+                    "__typename": "Bot", "login": "Dependabot[bot]",
+                    "avatarUrl": "https://avatars.githubusercontent.com/in/29110",
+                }),
+                Some((
+                    "dependabot",
+                    "https://avatars.githubusercontent.com/in/29110",
+                )),
             ),
-            (json!({"__typename": "User", "login": "octocat"}), None),
+            (
+                json!({
+                    "__typename": "User", "login": "octocat",
+                    "avatarUrl": "https://avatars.githubusercontent.com/u/583231",
+                }),
+                None,
+            ),
             (Value::Null, None),
         ];
         for (author, expected) in cases {
@@ -2052,7 +2077,11 @@ mod tests {
             let facts = serde_json::from_value::<IssueState>(issue)
                 .unwrap()
                 .into_facts();
-            assert_eq!(facts.bot_login.as_deref(), expected, "{author}");
+            let bot = facts
+                .bot
+                .as_ref()
+                .map(|bot| (bot.login.as_str(), bot.avatar_url.as_str()));
+            assert_eq!(bot, expected, "{author}");
         }
     }
 
@@ -2175,7 +2204,7 @@ mod tests {
             outcomes[5],
             Ok(StateFacts {
                 is_author: true,
-                bot_login: None,
+                bot: None,
                 state: None,
                 close_reason: None,
                 is_draft: false,

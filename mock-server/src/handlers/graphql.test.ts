@@ -1396,11 +1396,11 @@ describe('StateBatch', () => {
     expect(issueNode).toMatchObject({ __typename: 'Issue', viewerDidAuthor: expect.any(Boolean), state: issue.conversation.state });
     expect(issueNode).toHaveProperty('stateReason');
     expect(issueNode).not.toHaveProperty('timelineItems');
-    expect(body.data?.t1.discussion).toEqual({ viewerDidAuthor: expect.any(Boolean), author: { __typename: 'User', login: discussion.conversation.author.login } });
+    expect(body.data?.t1.discussion).toEqual({ viewerDidAuthor: expect.any(Boolean), author: { __typename: 'User', login: discussion.conversation.author.login, avatarUrl: discussion.conversation.author.avatarUrl } });
     expect(body.data?.t2.issueOrPullRequest).toEqual({
       __typename: 'PullRequest',
       viewerDidAuthor: expect.any(Boolean),
-      author: { __typename: pullRequest.conversation.author.isBot ? 'Bot' : 'User', login: pullRequest.conversation.author.login },
+      author: { __typename: pullRequest.conversation.author.isBot ? 'Bot' : 'User', login: pullRequest.conversation.author.login, avatarUrl: pullRequest.conversation.author.avatarUrl },
       state: pullRequest.conversation.state,
       isDraft: expect.any(Boolean),
       headRefOid: pullRequest.conversation.headRefOid,

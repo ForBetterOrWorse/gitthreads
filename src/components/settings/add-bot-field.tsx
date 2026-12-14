@@ -1,9 +1,11 @@
-import { Autocomplete, Avatar, FormControl, Spinner, Stack } from '@primer/react';
+import { Autocomplete, FormControl, Spinner, Stack } from '@primer/react';
 import { useEffect, useId, useState } from 'react';
 import type { Ref } from 'react';
 import type { AutocompleteMenuProps } from '@primer/react';
 import type { BotLookup } from '../../ipc/bindings/BotLookup';
+import type { KnownBot } from '../../ipc/bindings/KnownBot';
 import { knownBots, lookUpBot } from '../../ipc/commands';
+import { BotLogo } from '../nav-icons';
 import { BOT_LOOKUP_UNAVAILABLE, BOT_NAME_INVALID, describeBotAlreadyAdded, describeBotNotFound } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import styles from './add-bot-field.module.css';
@@ -38,13 +40,13 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
   const invalidId = useId();
   const errorId = useId();
   const [text, setText] = useState('');
-  const [known, setKnown] = useState<string[]>([]);
+  const [known, setKnown] = useState<KnownBot[]>([]);
   const [lookup, setLookup] = useState<{ name: string; result: BotLookup } | null>(null);
 
   const name = normalizeBotLogin(text);
   const invalid = name !== '' && !isValidBotLogin(name);
   const isListed = listed.includes(name);
-  const lookupName = name !== '' && !invalid && !isListed && !known.includes(name) ? name : null;
+  const lookupName = name !== '' && !invalid && !isListed && !known.some((bot) => bot.login === name) ? name : null;
   const result = lookup?.name === name ? lookup.result : null;
 
   useEffect(() => {
@@ -70,25 +72,27 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
   }, [lookupName]);
 
   const foundLogin = result?.kind === 'found' ? result.login : null;
-  const foundAvatarUrl = result?.kind === 'found' ? result.avatarUrl : null;
-  const logins = known.filter((login) => !listed.includes(login) && login.startsWith(name));
-  if (foundLogin !== null && !logins.includes(foundLogin)) {
-    logins.push(foundLogin);
+  const suggestions = known.filter((bot) => !listed.includes(bot.login) && bot.login.startsWith(name));
+  if (result?.kind === 'found' && !suggestions.some((bot) => bot.login === result.login)) {
+    suggestions.push({ login: result.login, avatarUrl: result.avatarUrl });
   }
+  const logins = suggestions.map((bot) => bot.login);
   // A name row already answers the typing, so a lookup that found nothing or failed adds only noise beside it.
   const statusMessage = lookupName === null || result === null ? null : result.kind === 'found' ? `Found '${result.login}' on GitHub.` : logins.length > 0 ? null : result.kind === 'notFound' ? describeBotNotFound(lookupName) : BOT_LOOKUP_UNAVAILABLE;
   // A name that can't be added shows under the field. The drop-down only holds what the user can choose or what GitHub said.
   const fieldMessage = invalid ? BOT_NAME_INVALID : isListed ? describeBotAlreadyAdded(name) : null;
   useAnnounceOnShow(fieldMessage ?? statusMessage);
 
-  const items: AutocompleteMenuProps['items'] = logins.sort().map((login) => ({
-    id: login,
-    // Primer completes the typed text into the first item whose `text` starts with it, which hijacks the field.
-    // A leading zero-width space keeps `text` from matching, and `children` is what shows and what screen readers read.
-    text: `\u200b${login}`,
-    children: login,
-    leadingVisual: login === foundLogin && foundAvatarUrl !== null ? () => <Avatar src={foundAvatarUrl} size={16} alt="" /> : undefined,
-  }));
+  const items: AutocompleteMenuProps['items'] = suggestions
+    .sort((a, b) => a.login.localeCompare(b.login))
+    .map(({ login, avatarUrl }) => ({
+      id: login,
+      // Primer completes the typed text into the first item whose `text` starts with it, which hijacks the field.
+      // A leading zero-width space keeps `text` from matching, and `children` is what shows and what screen readers read.
+      text: `\u200b${login}`,
+      children: login,
+      leadingVisual: () => <BotLogo avatarUrl={avatarUrl} />,
+    }));
   const checking = lookupName !== null && result === null;
   if ((statusMessage !== null && foundLogin === null) || checking) {
     items.push({ id: STATUS_ID, text: statusMessage ?? 'Checking GitHub…', disabled: true, leadingVisual: checking ? <Spinner size="small" /> : undefined });

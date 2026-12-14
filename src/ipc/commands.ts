@@ -21,6 +21,7 @@ import type { ExportError } from './bindings/ExportError';
 import type { ExportResult } from './bindings/ExportResult';
 import type { ImportOutcome } from './bindings/ImportOutcome';
 import type { Inbox } from './bindings/Inbox';
+import type { KnownBot } from './bindings/KnownBot';
 import type { LaunchState } from './bindings/LaunchState';
 import type { LinkTarget } from './bindings/LinkTarget';
 import type { PullRequestChecks } from './bindings/PullRequestChecks';
@@ -67,7 +68,7 @@ export type CommandTable = {
   add_auto_done_bot: { args: { login: string }; result: void };
   remove_auto_done_bot: { args: { login: string }; result: void };
   set_auto_done_bot_rule: { args: { login: string; rule: AutoDoneRule; enabled: boolean }; result: void };
-  known_bots: { args: undefined; result: string[] };
+  known_bots: { args: undefined; result: KnownBot[] };
   look_up_bot: { args: { login: string }; result: BotLookup };
   export_data: { args: { preferences: BackupPreferences }; result: ExportResult };
   import_data: { args: undefined; result: ImportOutcome };
@@ -371,7 +372,7 @@ export function setAutoDoneBotRule(login: string, rule: AutoDoneRule, enabled: b
 }
 
 /** The logins of bots that opened any stored thread, sorted. Rejects with the error message string. */
-export function knownBots(): Promise<string[]> {
+export function knownBots(): Promise<KnownBot[]> {
   return call('known_bots');
 }
 

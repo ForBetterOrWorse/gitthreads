@@ -1,5 +1,5 @@
 import { ArrowLeftIcon, BellIcon, CheckIcon, DatabaseIcon, GearIcon, InfoIcon, KeyIcon, SidebarExpandIcon } from '@primer/octicons-react';
-import { Heading, IconButton, NavList, PageLayout, Stack } from '@primer/react';
+import { Heading, IconButton, NavList, Stack } from '@primer/react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore, type AlertPage, type AutoDonePage, type SettingsSection } from '../../store/view-store';
@@ -58,128 +58,136 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
   const showToken = authMethod !== 'oauth' || showTokenForOAuth;
   const sections = [GENERAL, ...SIDEBAR_SECTIONS, ...ALERT_SECTIONS, ...AUTO_DONE_SECTIONS, DATA, ...(showToken ? [REPLACE_TOKEN] : []), ABOUT];
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const contentRef = useRef<HTMLElement>(null);
 
   // The inbox that held focus is hidden behind the page, so focus starts at the page heading.
   useEffect(() => {
     headingRef.current?.focus();
   }, []);
 
+  // The content column keeps its scroll position across sections, so each section starts at its top.
+  useEffect(() => {
+    if (contentRef.current) {
+      contentRef.current.scrollTop = 0;
+    }
+  }, [section]);
+
   return (
-    <PageLayout containerWidth="large" padding="normal">
-      <PageLayout.Header>
-        {/* Above the page title and outside the panels, so it shows in every section and stays put while the section changes. */}
-        <div className={styles.banner}>
-          <ConnectionBanner />
-          <UpdateBanner />
-        </div>
-        <Stack direction="horizontal" align="center" gap="condensed">
-          <IconButton icon={ArrowLeftIcon} aria-label="Back to inbox" variant="invisible" onClick={() => useViewStore.getState().closeSettings()} />
-          <Heading as="h1" ref={headingRef} tabIndex={-1} className={styles.heading}>
-            Settings
-          </Heading>
-        </Stack>
-      </PageLayout.Header>
-      <PageLayout.Pane position="start" sticky className={styles.pane}>
-        <NavList className={styles.nav}>
-          <NavList.Heading as="h2" visuallyHidden>
-            Settings sections
-          </NavList.Heading>
-          <SectionItem id={GENERAL.id} label={GENERAL.label} current={section}>
-            <NavList.LeadingVisual>
-              <GearIcon />
-            </NavList.LeadingVisual>
-          </SectionItem>
-          <NavList.Item>
-            <NavList.LeadingVisual>
-              <SidebarExpandIcon />
-            </NavList.LeadingVisual>
-            Sidebar
-            <NavList.SubNav>
-              {SIDEBAR_SECTIONS.map(({ id, label }) => (
-                <SectionItem key={id} id={id} label={label} current={section} />
-              ))}
-            </NavList.SubNav>
-          </NavList.Item>
-          {/* Primer opens the sub-list on its own while one of its pages is current. */}
-          <NavList.Item>
-            <NavList.LeadingVisual>
-              <BellIcon />
-            </NavList.LeadingVisual>
-            Desktop alerts
-            <NavList.SubNav>
-              {ALERT_SECTIONS.map(({ id, label }) => (
-                <SectionItem key={id} id={id} label={label} current={section} />
-              ))}
-            </NavList.SubNav>
-          </NavList.Item>
-          <NavList.Item>
-            <NavList.LeadingVisual>
-              <CheckIcon />
-            </NavList.LeadingVisual>
-            Auto-done
-            <NavList.SubNav>
-              {AUTO_DONE_SECTIONS.map(({ id, label }) => (
-                <SectionItem key={id} id={id} label={label} current={section} />
-              ))}
-            </NavList.SubNav>
-          </NavList.Item>
-          <SectionItem id={DATA.id} label={DATA.label} current={section}>
-            <NavList.LeadingVisual>
-              <DatabaseIcon />
-            </NavList.LeadingVisual>
-          </SectionItem>
-          {showToken ? (
-            <SectionItem id={REPLACE_TOKEN.id} label={REPLACE_TOKEN.label} current={section}>
+    <div className={styles.page}>
+      {/* These banners are about the whole app, so they span the window above both panes and stay put while the section changes. */}
+      <div className={styles.banner}>
+        <ConnectionBanner />
+        <UpdateBanner />
+      </div>
+      <div className={styles.body}>
+        <div className={styles.pane}>
+          <Stack direction="horizontal" align="center" gap="condensed" padding="normal">
+            <IconButton icon={ArrowLeftIcon} aria-label="Back to inbox" variant="invisible" onClick={() => useViewStore.getState().closeSettings()} />
+            <Heading as="h1" variant="medium" ref={headingRef} tabIndex={-1} className={styles.heading}>
+              Settings
+            </Heading>
+          </Stack>
+          <NavList className={styles.nav}>
+            <NavList.Heading as="h2" visuallyHidden>
+              Settings sections
+            </NavList.Heading>
+            <SectionItem id={GENERAL.id} label={GENERAL.label} current={section}>
               <NavList.LeadingVisual>
-                <KeyIcon />
+                <GearIcon />
               </NavList.LeadingVisual>
             </SectionItem>
-          ) : null}
-          <NavList.Divider />
-          <SectionItem id={ABOUT.id} label={ABOUT.label} current={section}>
-            <NavList.LeadingVisual>
-              <InfoIcon />
-            </NavList.LeadingVisual>
-          </SectionItem>
-        </NavList>
-      </PageLayout.Pane>
-      <PageLayout.Content as="main">
-        <FadeStack>
-          {sections.map(({ id, label, rulePage, autoDonePage }) => (
-            <FadePanel key={id} active={section === id} unmountWhenHidden>
-              <Stack gap="spacious" className={styles.section}>
-                <Stack gap="normal">
-                  <div className={styles.title}>
-                    {id === 'about' ? (
-                      <AboutHeading />
-                    ) : (
-                      <Heading as="h2" variant="medium">
-                        {rulePage ? `${rulePage.kind === 'alerts' ? 'Desktop alerts' : 'Sidebar'}: ${label}` : autoDonePage ? `Auto-done: ${label}` : label}
-                      </Heading>
-                    )}
-                  </div>
-                  {rulePage?.kind === 'sidebar' ? <SidebarIntro /> : rulePage?.kind === 'alerts' ? <AlertIntro /> : autoDonePage ? <AutoDoneIntro /> : null}
+            <NavList.Item>
+              <NavList.LeadingVisual>
+                <SidebarExpandIcon />
+              </NavList.LeadingVisual>
+              Sidebar
+              <NavList.SubNav>
+                {SIDEBAR_SECTIONS.map(({ id, label }) => (
+                  <SectionItem key={id} id={id} label={label} current={section} />
+                ))}
+              </NavList.SubNav>
+            </NavList.Item>
+            {/* Primer opens the sub-list on its own while one of its pages is current. */}
+            <NavList.Item>
+              <NavList.LeadingVisual>
+                <BellIcon />
+              </NavList.LeadingVisual>
+              Desktop alerts
+              <NavList.SubNav>
+                {ALERT_SECTIONS.map(({ id, label }) => (
+                  <SectionItem key={id} id={id} label={label} current={section} />
+                ))}
+              </NavList.SubNav>
+            </NavList.Item>
+            <NavList.Item>
+              <NavList.LeadingVisual>
+                <CheckIcon />
+              </NavList.LeadingVisual>
+              Auto-done
+              <NavList.SubNav>
+                {AUTO_DONE_SECTIONS.map(({ id, label }) => (
+                  <SectionItem key={id} id={id} label={label} current={section} />
+                ))}
+              </NavList.SubNav>
+            </NavList.Item>
+            <SectionItem id={DATA.id} label={DATA.label} current={section}>
+              <NavList.LeadingVisual>
+                <DatabaseIcon />
+              </NavList.LeadingVisual>
+            </SectionItem>
+            {showToken ? (
+              <SectionItem id={REPLACE_TOKEN.id} label={REPLACE_TOKEN.label} current={section}>
+                <NavList.LeadingVisual>
+                  <KeyIcon />
+                </NavList.LeadingVisual>
+              </SectionItem>
+            ) : null}
+            <NavList.Divider />
+            <SectionItem id={ABOUT.id} label={ABOUT.label} current={section}>
+              <NavList.LeadingVisual>
+                <InfoIcon />
+              </NavList.LeadingVisual>
+            </SectionItem>
+          </NavList>
+        </div>
+        <main ref={contentRef} className={styles.content}>
+          <FadeStack>
+            {sections.map(({ id, label, rulePage, autoDonePage }) => (
+              <FadePanel key={id} active={section === id} unmountWhenHidden>
+                <Stack gap="spacious" className={styles.section}>
+                  <Stack gap="normal">
+                    <div className={styles.title}>
+                      {id === 'about' ? (
+                        <AboutHeading />
+                      ) : (
+                        <Heading as="h2" variant="medium">
+                          {rulePage ? `${rulePage.kind === 'alerts' ? 'Desktop alerts' : 'Sidebar'}: ${label}` : autoDonePage ? `Auto-done: ${label}` : label}
+                        </Heading>
+                      )}
+                    </div>
+                    {rulePage?.kind === 'sidebar' ? <SidebarIntro /> : rulePage?.kind === 'alerts' ? <AlertIntro /> : autoDonePage ? <AutoDoneIntro /> : null}
+                  </Stack>
+                  {rulePage?.kind === 'alerts' ? (
+                    <AlertSettings page={rulePage.page} />
+                  ) : rulePage?.kind === 'sidebar' ? (
+                    <SidebarSettings page={rulePage.page} />
+                  ) : id === 'replace-token' ? (
+                    <ReplaceTokenForm />
+                  ) : autoDonePage ? (
+                    <AutoDoneSettings page={autoDonePage} />
+                  ) : id === 'data' ? (
+                    <DataSettings />
+                  ) : id === 'about' ? (
+                    <AboutSettings />
+                  ) : (
+                    <GeneralSettings />
+                  )}
                 </Stack>
-                {rulePage?.kind === 'alerts' ? (
-                  <AlertSettings page={rulePage.page} />
-                ) : rulePage?.kind === 'sidebar' ? (
-                  <SidebarSettings page={rulePage.page} />
-                ) : id === 'replace-token' ? (
-                  <ReplaceTokenForm />
-                ) : autoDonePage ? (
-                  <AutoDoneSettings page={autoDonePage} />
-                ) : id === 'data' ? (
-                  <DataSettings />
-                ) : id === 'about' ? (
-                  <AboutSettings />
-                ) : (
-                  <GeneralSettings />
-                )}
-              </Stack>
-            </FadePanel>
-          ))}
-        </FadeStack>
-      </PageLayout.Content>
-    </PageLayout>
+              </FadePanel>
+            ))}
+          </FadeStack>
+        </main>
+      </div>
+    </div>
   );
 }

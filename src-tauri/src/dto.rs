@@ -254,6 +254,16 @@ pub struct AutoDoneBot {
     pub rules: Vec<AutoDoneSetting>,
 }
 
+/// A bot that opened a stored thread, as the custom rule box suggests it. The avatar is empty until
+/// one of the bot's threads has been rechecked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct KnownBot {
+    pub login: String,
+    pub avatar_url: String,
+}
+
 /// What GitHub says about a login the user typed in the custom rule box. `Unavailable` covers every
 /// failure to ask, so the box can say it could not check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

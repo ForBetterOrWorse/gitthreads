@@ -67,13 +67,9 @@ export function paginate<T, N>(items: readonly T[], after: string | null | undef
   };
 }
 
+/** The `author { __typename login avatarUrl }` that conversations and the state and activity checks select. */
 function author(value: MockAuthor): { __typename: 'Bot' | 'User'; login: string; avatarUrl: string } {
   return { __typename: value.isBot ? 'Bot' : 'User', login: value.login, avatarUrl: value.avatarUrl };
-}
-
-/** The `author { __typename login }` the state and activity checks select on the thread itself. */
-function authorKind(value: MockAuthor): { __typename: 'Bot' | 'User'; login: string } {
-  return { __typename: value.isBot ? 'Bot' : 'User', login: value.login };
 }
 
 /** The `author { __typename }` the activity check selects on a comment or review. */
@@ -731,7 +727,7 @@ export function issueActivityShape(conversation: MockIssueConversation | MockPul
   return {
     __typename: conversation.kind === 'pullRequest' ? 'PullRequest' : 'Issue',
     viewerDidAuthor: conversation.author.login === login,
-    author: authorKind(conversation.author),
+    author: author(conversation.author),
     state: conversation.state,
     ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, ...headBranchShape(conversation) }),
     body: conversation.body,
@@ -765,7 +761,7 @@ function discussionNodes(discussion: MockDiscussionConversation, ref: ActivityRe
 export function discussionActivityShape(discussion: MockDiscussionConversation, login: string, ref: ActivityRef) {
   return {
     viewerDidAuthor: discussion.author.login === login,
-    author: authorKind(discussion.author),
+    author: author(discussion.author),
     body: discussion.body,
     createdAt: discussion.createdAt,
     comments: lastPage(discussionNodes(discussion, ref), ACTIVITY_NESTED_ITEMS),
@@ -782,7 +778,7 @@ export function issueStateShape(conversation: MockIssueConversation | MockPullRe
   return {
     __typename: conversation.kind === 'pullRequest' ? 'PullRequest' : 'Issue',
     viewerDidAuthor: conversation.author.login === login,
-    author: authorKind(conversation.author),
+    author: author(conversation.author),
     state: conversation.state,
     ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, ...headBranchShape(conversation) }),
   };
@@ -798,5 +794,5 @@ export function issueBranchShape(conversation: MockIssueConversation | MockPullR
 
 /** `discussion` for a `StateBatch` alias. */
 export function discussionStateShape(discussion: MockDiscussionConversation, login: string) {
-  return { viewerDidAuthor: discussion.author.login === login, author: authorKind(discussion.author) };
+  return { viewerDidAuthor: discussion.author.login === login, author: author(discussion.author) };
 }
