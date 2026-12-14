@@ -1,5 +1,5 @@
 import { TrashIcon } from '@primer/octicons-react';
-import { Button, Heading, IconButton, Stack, Text, ToggleSwitch } from '@primer/react';
+import { Banner, Button, Heading, IconButton, Stack, Text, ToggleSwitch } from '@primer/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AutoDonePage } from '../../store/view-store';
@@ -7,7 +7,8 @@ import type { AutoDoneBot } from '../../ipc/bindings/AutoDoneBot';
 import type { AutoDoneRule } from '../../ipc/bindings/AutoDoneRule';
 import type { AutoDoneSetting } from '../../ipc/bindings/AutoDoneSetting';
 import { addAutoDoneBot, getAutoDoneBots, getAutoDoneRules, removeAutoDoneBot, setAutoDoneBotRule, setAutoDoneRule } from '../../ipc/commands';
-import { announce } from '../live-region/announce';
+import { describeBotAdded, describeBotRemoved } from '../feedback/github-errors';
+import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { AddBotField } from './add-bot-field';
 import styles from './auto-done-settings.module.css';
 import { SettingSaveError } from './setting-save-error';
@@ -167,6 +168,7 @@ export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
   const [bots, setBots] = useState<AutoDoneBot[] | null>(null);
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
   const [adding, setAdding] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
   const addInput = useRef<HTMLInputElement | null>(null);
   const addButton = useRef<HTMLButtonElement | null>(null);
   const wasAdding = useRef(false);
@@ -222,7 +224,7 @@ export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
       return false;
     }
     markResult('add', true);
-    announce(`Added ${login}.`);
+    setResult(describeBotAdded(login));
     setAdding(false);
     return true;
   }
@@ -237,7 +239,12 @@ export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
     }
     markResult(key, true);
     setBots((current) => loaded(current).filter((bot) => bot.login !== login));
-    announce(`Removed ${login}.`);
+    setResult(describeBotRemoved(login));
+    (addButton.current ?? addInput.current)?.focus();
+  }
+
+  function dismissResult() {
+    setResult(null);
     (addButton.current ?? addInput.current)?.focus();
   }
 
@@ -254,6 +261,8 @@ export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
     }
     wasAdding.current = adding;
   }, [adding]);
+
+  useAnnounceOnShow(result);
 
   if (!settings || !bots) {
     return null;
@@ -284,6 +293,11 @@ export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
               onRemove={() => void removeBot(bot.login)}
             />
           ))}
+          {result ? (
+            <Banner title="Custom rules updated" hideTitle variant="success" onDismiss={dismissResult}>
+              <Banner.Description>{result}</Banner.Description>
+            </Banner>
+          ) : null}
           {adding ? (
             <Stack gap="normal">
               <AddBotField listed={bots.map((bot) => bot.login)} onAdd={addBot} failed={failed.has('add')} inputRef={addInput} />
