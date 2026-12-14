@@ -4,12 +4,41 @@
 }
 
 /*
- * Primer stretches the sticky pane to the full height of the row, capped at the viewport height.
- * Near the end of the page the row's bottom edge then pushes the pane up, and the nav scrolls out
- * of view. Sized to the nav instead, the pane stays at the top until the page ends.
+ * A split view, like the inbox: the title and the content each stay in their own pane, and the
+ * nav and the content scroll on their own. Primer's PageLayout scrolls the whole window, so the layout is drawn here.
  */
+.page {
+  display: flex;
+  flex-direction: column;
+  block-size: 100vh;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  min-block-size: 0;
+}
+
+/* Primer's medium pane width. The title stays at the top while the nav below it scrolls. */
 .pane {
-  align-self: flex-start;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  inline-size: 18.5rem;
+  border-inline-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.content {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-y: auto;
+  padding: var(--stack-padding-spacious);
+  /*
+   * The pane's title row is a medium control with normal padding above and below. Starting below
+   * it lines the section title up with the first nav item, while the content still scrolls the
+   * full height of the window.
+   */
+  padding-block-start: calc(var(--control-medium-size) + 2 * var(--stack-padding-normal));
 }
 
 /* Caps line length for reading while keeping each label near its control. */
@@ -23,9 +52,18 @@
   border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
 }
 
-/* The empty slot has no box, so no gap shows above the title while there is no banner. */
+/* The empty slot has no box, so the panes start at the top of the window while there is no banner. */
 .banner:not(:empty) {
-  margin-block-end: var(--stack-gap-spacious);
+  padding: var(--stack-padding-normal);
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.nav {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  padding-block-end: var(--stack-padding-normal);
+  padding-inline: var(--stack-padding-normal);
 }
 
 /*
