@@ -3,10 +3,12 @@ import type { ActionOutcome } from './bindings/ActionOutcome';
 import type { AlertRule } from './bindings/AlertRule';
 import type { AppUpdate } from './bindings/AppUpdate';
 import type { AttentionCategory } from './bindings/AttentionCategory';
+import type { AutoDoneBot } from './bindings/AutoDoneBot';
 import type { AutoDoneRule } from './bindings/AutoDoneRule';
 import type { AutoDoneSetting } from './bindings/AutoDoneSetting';
 import type { BackupError } from './bindings/BackupError';
 import type { BackupPreferences } from './bindings/BackupPreferences';
+import type { BotLookup } from './bindings/BotLookup';
 import type { Conversation } from './bindings/Conversation';
 import type { ConversationAnswer } from './bindings/ConversationAnswer';
 import type { ConversationError } from './bindings/ConversationError';
@@ -61,6 +63,12 @@ export type CommandTable = {
   set_alert_rules: { args: { rules: AlertRule[] }; result: void };
   get_auto_done_rules: { args: undefined; result: AutoDoneSetting[] };
   set_auto_done_rule: { args: { rule: AutoDoneRule; enabled: boolean }; result: void };
+  get_auto_done_bots: { args: undefined; result: AutoDoneBot[] };
+  add_auto_done_bot: { args: { login: string }; result: void };
+  remove_auto_done_bot: { args: { login: string }; result: void };
+  set_auto_done_bot_rule: { args: { login: string; rule: AutoDoneRule; enabled: boolean }; result: void };
+  known_bots: { args: undefined; result: string[] };
+  look_up_bot: { args: { login: string }; result: BotLookup };
   export_data: { args: { preferences: BackupPreferences }; result: ExportResult };
   import_data: { args: undefined; result: ImportOutcome };
   first_screen_rendered: { args: undefined; result: void };
@@ -332,7 +340,7 @@ export function setAlertRules(rules: AlertRule[]): Promise<void> {
   return call('set_alert_rules', { rules });
 }
 
-/** All six auto-done switches, each On or Off. Rejects with the error message string. */
+/** All 13 auto-done switches, each On or Off. Rejects with the error message string. */
 export function getAutoDoneRules(): Promise<AutoDoneSetting[]> {
   return call('get_auto_done_rules');
 }
@@ -340,6 +348,36 @@ export function getAutoDoneRules(): Promise<AutoDoneSetting[]> {
 /** Turning a switch on makes it act only on activity from now on. Rejects with the error message string. */
 export function setAutoDoneRule(rule: AutoDoneRule, enabled: boolean): Promise<void> {
   return call('set_auto_done_rule', { rule, enabled });
+}
+
+/** Each listed bot with its five switches, On or Off. Rejects with the error message string. */
+export function getAutoDoneBots(): Promise<AutoDoneBot[]> {
+  return call('get_auto_done_bots');
+}
+
+/** Lists a bot by login. Its switches start On where the matching Bots switch is On. Rejects with the error message string. */
+export function addAutoDoneBot(login: string): Promise<void> {
+  return call('add_auto_done_bot', { login });
+}
+
+/** Rejects with the error message string. */
+export function removeAutoDoneBot(login: string): Promise<void> {
+  return call('remove_auto_done_bot', { login });
+}
+
+/** Turning a switch on makes it act only on activity from now on. Rejects with the error message string. */
+export function setAutoDoneBotRule(login: string, rule: AutoDoneRule, enabled: boolean): Promise<void> {
+  return call('set_auto_done_bot_rule', { login, rule, enabled });
+}
+
+/** The logins of bots that opened any stored thread, sorted. Rejects with the error message string. */
+export function knownBots(): Promise<string[]> {
+  return call('known_bots');
+}
+
+/** Asks GitHub whether the login is a bot account. Never retries. `unavailable` covers every failure to ask. Rejects with the error message string only for an invalid login. */
+export function lookUpBot(login: string): Promise<BotLookup> {
+  return call('look_up_bot', { login });
 }
 
 /** Opens the save dialog from Rust and writes the active account's backup with the given preferences. Resolves `cancelled` when the dialog is dismissed. Rejects with an `ExportError`. */

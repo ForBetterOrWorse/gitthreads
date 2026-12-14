@@ -245,6 +245,26 @@ pub struct AutoDoneSetting {
     pub enabled: bool,
 }
 
+/// A bot with its own Auto-done switches: the five `bot-*` rules in `AutoDoneRule::ALL` order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct AutoDoneBot {
+    pub login: String,
+    pub rules: Vec<AutoDoneSetting>,
+}
+
+/// What GitHub says about a login the user typed in the Add bot box. `Unavailable` covers every
+/// failure to ask, so the box can say it could not check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum BotLookup {
+    Found { login: String },
+    NotFound,
+    Unavailable,
+}
+
 /// Who owns a thread's repository. The database stores GitHub's `owner.type` value (`as_str`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]

@@ -1,3 +1,4 @@
+pub mod bots;
 pub mod graphql;
 pub mod head_branch;
 pub mod limits;
