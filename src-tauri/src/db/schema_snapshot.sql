@@ -48,6 +48,18 @@ CREATE TABLE attention_event (
     PRIMARY KEY (thread_id, event_id)
 );
 
+CREATE TABLE auto_done_bot (
+    login TEXT PRIMARY KEY,
+    added_at TEXT NOT NULL
+);
+
+CREATE TABLE auto_done_bot_rule (
+    login TEXT NOT NULL,
+    rule TEXT NOT NULL,
+    enabled_at TEXT NOT NULL,
+    PRIMARY KEY (login, rule)
+);
+
 CREATE TABLE auto_done_rule (
     rule TEXT PRIMARY KEY,
     enabled_at TEXT NOT NULL

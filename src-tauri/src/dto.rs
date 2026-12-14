@@ -150,9 +150,9 @@ pub struct AlertRule {
     pub enabled: bool,
 }
 
-/// One Auto-done switch. When a PR or issue matching it closes or merges, the app marks it Done.
-/// Yours means a thread the user opened. Others means any PR or issue opened by a person other
-/// than the user. Bots means any PR or issue opened by a bot (a GitHub App account).
+/// One Auto-done switch. When a PR or issue matching it closes or merges, or is opened, the app
+/// marks it Done. Yours means a thread the user opened. Others means any PR or issue opened by a
+/// person other than the user. Bots means any PR or issue opened by a bot (a GitHub App account).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -162,28 +162,36 @@ pub enum AutoDoneRule {
     YourPrClosed,
     /// Any close reason.
     YourIssueClosed,
+    OtherPrOpened,
     OtherPrMerged,
     /// Closed without merging.
     OtherPrClosed,
+    OtherIssueOpened,
     /// Any close reason.
     OtherIssueClosed,
+    BotPrOpened,
     BotPrMerged,
     /// Closed without merging.
     BotPrClosed,
+    BotIssueOpened,
     /// Any close reason.
     BotIssueClosed,
 }
 
 impl AutoDoneRule {
-    pub const ALL: [AutoDoneRule; 9] = [
+    pub const ALL: [AutoDoneRule; 13] = [
         AutoDoneRule::YourPrMerged,
         AutoDoneRule::YourPrClosed,
         AutoDoneRule::YourIssueClosed,
+        AutoDoneRule::OtherPrOpened,
         AutoDoneRule::OtherPrMerged,
         AutoDoneRule::OtherPrClosed,
+        AutoDoneRule::OtherIssueOpened,
         AutoDoneRule::OtherIssueClosed,
+        AutoDoneRule::BotPrOpened,
         AutoDoneRule::BotPrMerged,
         AutoDoneRule::BotPrClosed,
+        AutoDoneRule::BotIssueOpened,
         AutoDoneRule::BotIssueClosed,
     ];
 
@@ -192,13 +200,28 @@ impl AutoDoneRule {
             AutoDoneRule::YourPrMerged => "your-pr-merged",
             AutoDoneRule::YourPrClosed => "your-pr-closed",
             AutoDoneRule::YourIssueClosed => "your-issue-closed",
+            AutoDoneRule::OtherPrOpened => "other-pr-opened",
             AutoDoneRule::OtherPrMerged => "other-pr-merged",
             AutoDoneRule::OtherPrClosed => "other-pr-closed",
+            AutoDoneRule::OtherIssueOpened => "other-issue-opened",
             AutoDoneRule::OtherIssueClosed => "other-issue-closed",
+            AutoDoneRule::BotPrOpened => "bot-pr-opened",
             AutoDoneRule::BotPrMerged => "bot-pr-merged",
             AutoDoneRule::BotPrClosed => "bot-pr-closed",
+            AutoDoneRule::BotIssueOpened => "bot-issue-opened",
             AutoDoneRule::BotIssueClosed => "bot-issue-closed",
         }
+    }
+
+    pub fn is_bot_rule(self) -> bool {
+        matches!(
+            self,
+            AutoDoneRule::BotPrOpened
+                | AutoDoneRule::BotPrMerged
+                | AutoDoneRule::BotPrClosed
+                | AutoDoneRule::BotIssueOpened
+                | AutoDoneRule::BotIssueClosed
+        )
     }
 }
 
