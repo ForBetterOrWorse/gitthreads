@@ -463,6 +463,20 @@ export function describeUnavailable(offline: boolean, rateLimitResumeAt: string 
   return rateLimitResumeAt === null ? null : `Unavailable until ${formatTime(rateLimitResumeAt)}`;
 }
 
+/**
+ * The Settings page's banner for a lost connection or a rate limit. Settings save on this computer, so only what asks GitHub waits:
+ * the bot name lookup and Replace token. `null` while GitHub is reachable.
+ */
+export function describeSettingsConnection(offline: boolean, rateLimitResumeAt: string | null): { title: string; text: string } | null {
+  if (offline) {
+    return { title: 'Offline', text: "You're offline. Your settings still save. Looking up a bot name and replacing your token work again when you're back online." };
+  }
+  if (rateLimitResumeAt !== null) {
+    return { title: 'Rate limited', text: `GitHub's rate limit was reached. Your settings still save. Looking up a bot name and replacing your token work again at ${formatTime(rateLimitResumeAt)}.` };
+  }
+  return null;
+}
+
 /** What a failed sign-in request says when the cause is GitHub or the connection, not the token. */
 export type SignInProblem = { kind: 'offline' } | { kind: 'rateLimited'; resumeAt: string } | { kind: 'serverError' };
 

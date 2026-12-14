@@ -11,6 +11,7 @@ import { DataSettings } from './data-settings';
 import { GeneralSettings } from './general-settings';
 import { ReplaceTokenForm } from './replace-token-form';
 import { SidebarIntro, SidebarSettings } from './sidebar-settings';
+import { ConnectionBanner } from './connection-banner';
 import { UpdateBanner } from './update-banner';
 import styles from './settings-page.module.css';
 
@@ -68,6 +69,7 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
       <PageLayout.Header>
         {/* Above the page title and outside the panels, so it shows in every section and stays put while the section changes. */}
         <div className={styles.banner}>
+          <ConnectionBanner />
           <UpdateBanner />
         </div>
         <Stack direction="horizontal" align="center" gap="condensed">
