@@ -1,13 +1,31 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AutoDoneBot } from '../../ipc/bindings/AutoDoneBot';
 import type { AutoDoneRule } from '../../ipc/bindings/AutoDoneRule';
 import type { AutoDoneSetting } from '../../ipc/bindings/AutoDoneSetting';
+import type { BotLookup } from '../../ipc/bindings/BotLookup';
 import { SETTING_SAVE_FAILED } from '../feedback/github-errors';
 import { installTauriMocks } from '../../test/tauri-mocks';
+import { setAnnouncer } from '../live-region/announce';
 import { AutoDoneSettings } from './auto-done-settings';
 
-const RULES: AutoDoneRule[] = ['your-pr-merged', 'your-pr-closed', 'your-issue-closed', 'other-pr-merged', 'other-pr-closed', 'other-issue-closed'];
+const RULES: AutoDoneRule[] = [
+  'your-pr-merged',
+  'your-pr-closed',
+  'your-issue-closed',
+  'other-pr-opened',
+  'other-pr-merged',
+  'other-pr-closed',
+  'other-issue-opened',
+  'other-issue-closed',
+  'bot-pr-opened',
+  'bot-pr-merged',
+  'bot-pr-closed',
+  'bot-issue-opened',
+  'bot-issue-closed',
+];
+const BOT_RULES = RULES.filter((rule) => rule.startsWith('bot-'));
 
 describe('AutoDoneSettings', () => {
   let stored: AutoDoneSetting[];
@@ -18,6 +36,8 @@ describe('AutoDoneSettings', () => {
     stored = RULES.map((rule) => ({ rule, enabled: false }));
     installTauriMocks({
       get_auto_done_rules: () => stored,
+      get_auto_done_bots: () => [],
+      known_bots: () => [],
       set_auto_done_rule: (args) => {
         saved.push(args);
       },
@@ -60,6 +80,8 @@ describe('AutoDoneSettings', () => {
     let failing = true;
     installTauriMocks({
       get_auto_done_rules: () => stored,
+      get_auto_done_bots: () => [],
+      known_bots: () => [],
       set_auto_done_rule: (args) => {
         if (failing) {
           throw new Error('disk full');
@@ -84,5 +106,107 @@ describe('AutoDoneSettings', () => {
     await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'true'));
     expect(message).not.toBeInTheDocument();
     expect(saved).toEqual([{ rule: 'your-pr-closed', enabled: true }]);
+  });
+
+  describe('Add bot', () => {
+    let lookups: { login: string; resolve: (result: BotLookup) => void }[];
+    let bots: AutoDoneBot[];
+
+    function installBotMocks(known: string[]) {
+      installTauriMocks({
+        get_auto_done_rules: () => stored,
+        get_auto_done_bots: () => bots,
+        known_bots: () => known,
+        look_up_bot: ({ login }) => {
+          lookups.push({ login, resolve: () => undefined });
+          return new Promise<BotLookup>((resolve) => {
+            lookups[lookups.length - 1].resolve = resolve;
+          });
+        },
+        add_auto_done_bot: ({ login }) => {
+          bots = [{ login, rules: BOT_RULES.map((rule) => ({ rule, enabled: rule === 'bot-pr-closed' })) }];
+        },
+      });
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      lookups = [];
+      bots = [];
+      installBotMocks([]);
+    });
+
+    afterEach(() => {
+      setAnnouncer(null);
+      vi.useRealTimers();
+    });
+
+    function setup() {
+      return userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    }
+
+    it('should still offer to add a name that GitHub could not check', async () => {
+      const user = setup();
+      render(<AutoDoneSettings />);
+
+      await user.type(await screen.findByRole('combobox', { name: 'Add bot' }), 'renovate');
+      await vi.advanceTimersByTimeAsync(400);
+      await waitFor(() => expect(lookups).toHaveLength(1));
+      lookups[0].resolve({ kind: 'unavailable' });
+
+      expect(await screen.findByText("Couldn't check this name on GitHub.")).toBeInTheDocument();
+      await user.click(screen.getByRole('option', { name: "Add 'renovate'" }));
+
+      expect(await screen.findByRole('heading', { name: 'renovate' })).toBeInTheDocument();
+    });
+
+    it('should ignore a lookup result that arrives after the text changed', async () => {
+      const user = setup();
+      render(<AutoDoneSettings />);
+
+      const input = await screen.findByRole('combobox', { name: 'Add bot' });
+      await user.type(input, 'a');
+      await vi.advanceTimersByTimeAsync(400);
+      await waitFor(() => expect(lookups).toHaveLength(1));
+      await user.type(input, 'b');
+      await vi.advanceTimersByTimeAsync(400);
+      await waitFor(() => expect(lookups).toHaveLength(2));
+
+      lookups[1].resolve({ kind: 'notFound' });
+      expect(await screen.findByText("No bot named 'ab' on GitHub.")).toBeInTheDocument();
+      lookups[0].resolve({ kind: 'found', login: 'a' });
+
+      await waitFor(() => expect(screen.queryByRole('option', { name: 'a' })).not.toBeInTheDocument());
+      expect(screen.getByText("No bot named 'ab' on GitHub.")).toBeInTheDocument();
+    });
+
+    it("should start a new bot's section with the Opened by bots switches", async () => {
+      const user = setup();
+      render(<AutoDoneSettings />);
+
+      await user.type(await screen.findByRole('combobox', { name: 'Add bot' }), 'Renovate[bot]');
+      await user.click(await screen.findByRole('option', { name: "Add 'renovate'" }));
+
+      expect(await screen.findByRole('button', { name: 'renovate Pull requests closed' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('button', { name: 'renovate Pull requests merged' })).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByRole('combobox', { name: 'Add bot' })).toHaveValue('');
+    });
+
+    it('should explain an invalid name to screen readers, offer no Add, and skip the lookup', async () => {
+      const user = setup();
+      render(<AutoDoneSettings />);
+
+      const spoken: string[] = [];
+      setAnnouncer((message) => spoken.push(message));
+      const input = await screen.findByRole('combobox', { name: 'Add bot' });
+      await user.type(input, 'github_actions');
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(input).toHaveAccessibleDescription('Use only letters, numbers, and hyphens.');
+      expect(screen.queryByRole('option', { name: /^Add/ })).not.toBeInTheDocument();
+      expect(lookups).toHaveLength(0);
+      expect(spoken).toEqual(['Use only letters, numbers, and hyphens.']);
+    });
   });
 });
