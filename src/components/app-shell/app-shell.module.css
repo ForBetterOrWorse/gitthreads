@@ -26,7 +26,8 @@
   flex: 1;
   min-block-size: 0;
   overflow-y: auto;
-  padding-block: var(--base-size-4);
+  /* The top matches the search bar's padding, so the Inbox row and its divider line up with the search field and its divider. */
+  padding-block: var(--base-size-8) var(--base-size-4);
   padding-inline: var(--base-size-16);
 }
 

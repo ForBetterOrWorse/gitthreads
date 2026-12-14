@@ -30,10 +30,14 @@
 
 .scopeContent {
   min-block-size: 0;
-  padding-block-start: var(--base-size-8);
   padding-inline: var(--base-size-4);
   margin-inline: calc(var(--base-size-4) * -1);
   overflow: hidden;
+}
+
+/* The gap sits on an inner box, because padding on the collapsing box would keep it 8px tall while the scope is hidden. */
+.scopeInner {
+  padding-block-start: var(--base-size-8);
 }
 
 @media (prefers-reduced-motion: reduce) {

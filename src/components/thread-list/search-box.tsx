@@ -72,10 +72,12 @@ export function SearchBox({ onExit, trailing }: SearchBoxProps) {
       </Stack>
       <div ref={scopeRef} className={styles.scope} data-visible={scopeVisible} inert={!scopeVisible} role="presentation" onMouseDown={keepInputFocus}>
         <div className={styles.scopeContent}>
-          <SegmentedControl aria-label="Search scope" size="small" fullWidth onChange={(index) => useViewStore.getState().setScope(index === 1 ? 'all' : 'view')}>
-            <SegmentedControl.Button selected={scope === 'view'}>This group</SegmentedControl.Button>
-            <SegmentedControl.Button selected={scope === 'all'}>All repositories</SegmentedControl.Button>
-          </SegmentedControl>
+          <div className={styles.scopeInner}>
+            <SegmentedControl aria-label="Search scope" size="small" fullWidth onChange={(index) => useViewStore.getState().setScope(index === 1 ? 'all' : 'view')}>
+              <SegmentedControl.Button selected={scope === 'view'}>This group</SegmentedControl.Button>
+              <SegmentedControl.Button selected={scope === 'all'}>All repositories</SegmentedControl.Button>
+            </SegmentedControl>
+          </div>
         </div>
       </div>
     </Stack>
