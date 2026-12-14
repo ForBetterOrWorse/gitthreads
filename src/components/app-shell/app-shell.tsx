@@ -117,13 +117,13 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
   const threadsAndConversation = (
     <Group className={styles.group} orientation="horizontal" defaultLayout={contentLayout.defaultLayout} onLayoutChanged={contentLayout.onLayoutChanged}>
       <Panel id="list" defaultSize="45%" minSize="26rem" maxSize="65%">
-        <section id="thread-list" tabIndex={-1} aria-label="Thread list" className={styles.region}>
+        <section id="thread-list" data-pane="list" tabIndex={-1} aria-label="Thread list" className={styles.region}>
           <ThreadList />
         </section>
       </Panel>
       <Separator className={styles.separator} />
       <Panel id="conversation" defaultSize="55%" minSize="20rem">
-        <section id="conversation-pane" tabIndex={-1} aria-label="Conversation" className={styles.region}>
+        <section id="conversation-pane" data-pane="content" tabIndex={-1} aria-label="Conversation" className={styles.region}>
           <ConversationPane onUseToken={onReplaceToken} />
         </section>
       </Panel>
@@ -136,7 +136,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
       <Group className={styles.group} orientation="horizontal" defaultLayout={mainLayout.defaultLayout} onLayoutChanged={mainLayout.onLayoutChanged}>
         <Panel id="nav" defaultSize="20%" minSize="12rem" maxSize="40%">
           <div className={styles.nav}>
-            <nav aria-label="Inbox navigation" className={styles.navBody}>
+            <nav aria-label="Inbox navigation" data-pane="navigation" className={styles.navBody}>
               <NavTree />
             </nav>
             {footer}

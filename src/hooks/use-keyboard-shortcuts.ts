@@ -25,7 +25,7 @@ type UseKeyboardShortcutsOptions = {
   onShowShortcuts: (returnFocus: HTMLElement | null) => void;
 };
 
-const PANE_KEYS: Record<string, Pane> = { '1': 'navigation', '2': 'list', '3': 'conversation' };
+const PANE_KEYS: Record<string, Pane> = { '1': 'navigation', '2': 'list', '3': 'content' };
 
 /**
  * Cmd+1 to Cmd+3 on macOS, Ctrl elsewhere. A modifier cannot be typed as text, so the keys also work from the search field.

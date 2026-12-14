@@ -1,9 +1,26 @@
+import { type ReactNode } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useViewStore } from '../../store/view-store';
-import { SearchBox } from './search-box';
+import { SearchBox as BaseSearchBox } from './search-box';
+
+/** Wires the box to the view store the way the thread list does. */
+function SearchBox({ onExit, trailing }: { onExit: () => void; trailing: ReactNode }) {
+  const query = useViewStore((state) => state.query);
+  const scope = useViewStore((state) => state.scope);
+  return (
+    <BaseSearchBox
+      value={query}
+      onChange={(value) => useViewStore.getState().setQuery(value)}
+      placeholder="Search titles and numbers"
+      scope={{ value: scope, onChange: (value) => useViewStore.getState().setScope(value) }}
+      onExit={onExit}
+      trailing={trailing}
+    />
+  );
+}
 
 function isHidden(): boolean {
   return screen.getByRole('button', { name: 'This group', hidden: true }).closest('[inert]') !== null;

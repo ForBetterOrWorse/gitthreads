@@ -66,10 +66,10 @@ function Harness() {
   useKeyboardShortcuts({ onShowShortcuts });
   return (
     <>
-      <section id="thread-list">
+      <section id="thread-list" data-pane="list">
         <ThreadList />
       </section>
-      <section id="conversation-pane" tabIndex={-1} aria-label="Conversation" />
+      <section id="conversation-pane" data-pane="content" tabIndex={-1} aria-label="Conversation" />
     </>
   );
 }
@@ -413,7 +413,7 @@ describe('useKeyboardShortcuts', () => {
     function renderWithTree() {
       render(
         <>
-          <nav aria-label="Inbox navigation">
+          <nav aria-label="Inbox navigation" data-pane="navigation">
             <TreeView aria-label="Inbox">
               <TreeView.Item id="attention" current>
                 Need attention
@@ -421,7 +421,7 @@ describe('useKeyboardShortcuts', () => {
               <TreeView.Item id="elsewhere">Elsewhere</TreeView.Item>
             </TreeView>
           </nav>
-          <section id="thread-list">
+          <section id="thread-list" data-pane="list">
             <Harness />
           </section>
         </>
