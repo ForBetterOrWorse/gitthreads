@@ -464,15 +464,15 @@ export function describeUnavailable(offline: boolean, rateLimitResumeAt: string 
 }
 
 /**
- * The Settings page's banner for a lost connection or a rate limit. Settings save on this computer, so only what asks GitHub waits:
+ * The Settings page's banner for a lost connection or a rate limit. Settings save on the user's computer, so only what asks GitHub waits:
  * the bot name lookup and Replace token. `null` while GitHub is reachable.
  */
 export function describeSettingsConnection(offline: boolean, rateLimitResumeAt: string | null): { title: string; text: string } | null {
   if (offline) {
-    return { title: 'Offline', text: "You're offline. Your settings still save. Looking up a bot name and replacing your token work again when you're back online." };
+    return { title: 'Offline', text: "You're offline. Some actions on this page need GitHub and won't work until you're back online." };
   }
   if (rateLimitResumeAt !== null) {
-    return { title: 'Rate limited', text: `GitHub's rate limit was reached. Your settings still save. Looking up a bot name and replacing your token work again at ${formatTime(rateLimitResumeAt)}.` };
+    return { title: 'Rate limited', text: `GitHub's rate limit was reached. Some actions on this page need GitHub and won't work until ${formatTime(rateLimitResumeAt)}.` };
   }
   return null;
 }

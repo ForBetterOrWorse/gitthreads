@@ -12,7 +12,7 @@ describe('ConnectionBanner', () => {
     useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
     render(<ConnectionBanner />);
 
-    expect(screen.getByText(/You're offline\. Your settings still save/)).toBeInTheDocument();
+    expect(screen.getByText(/You're offline\. Some actions on this page need GitHub/)).toBeInTheDocument();
   });
 
   it('should show nothing while GitHub is reachable', () => {

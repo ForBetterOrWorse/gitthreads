@@ -61,7 +61,7 @@ On the sign-in screen, a failure about GitHub or the connection shows as a banne
 
 "Sign in with GitHub" tells a dropped connection from a server error at every step: the code request, the polling, and the account check.
 
-Settings shows its own warning banner at the top of the page while the app is offline or rate limited, because the inbox's app banner is hidden behind it. The banner says settings still save and names what waits: the bot name lookup and Replace token. Replace token is unavailable offline and during a rate limit before any press, like the other buttons that need GitHub. A server error shows between the field and the button.
+Settings shows its own warning banner at the top of the page while the app is offline or rate limited, because the inbox's app banner is hidden behind it. The banner says some actions on the page need GitHub and wait: the bot name lookup and Replace token. Replace token is unavailable offline and during a rate limit before any press, like the other buttons that need GitHub. A server error shows between the field and the button.
 
 ## Sign-out
 
