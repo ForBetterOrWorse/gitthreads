@@ -159,6 +159,23 @@ describe('GET /user', () => {
   });
 });
 
+describe('GET /users/:login', () => {
+  it.each([
+    ['dependabot[bot]', 200, 'Bot'],
+    ['renovate%5Bbot%5D', 200, 'Bot'],
+    ['dependabot', 404, undefined],
+    ['mainuser', 404, undefined],
+    ['nobody[bot]', 404, undefined],
+  ])('should answer %s with %i', async (login, status, type) => {
+    const { call } = setup(10);
+    const response = await call(`/users/${login}`);
+    const body: { type?: string } = await response.json();
+
+    expect(response.status).toBe(status);
+    expect(body.type).toBe(type);
+  });
+});
+
 describe('GET /user/teams', () => {
   it('should return team objects built from the inbox teams', async () => {
     const { state, call } = setup(10);

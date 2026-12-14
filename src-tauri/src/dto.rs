@@ -3,6 +3,26 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::error::AppError;
+
+/// A bot's login as the app stores and compares it: lowercase, without the `[bot]` suffix REST
+/// adds (`Dependabot[bot]` becomes `dependabot`).
+pub fn normalize_bot_login(login: &str) -> String {
+    let lower = login.to_lowercase();
+    lower.strip_suffix("[bot]").unwrap_or(&lower).to_owned()
+}
+
+/// The normalized login of a bot the user typed, which must follow GitHub's account name rule.
+pub fn validate_bot_login(input: &str) -> Result<String, AppError> {
+    let login = normalize_bot_login(input.trim());
+    let valid = !login.is_empty() && login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if valid {
+        Ok(login)
+    } else {
+        Err(AppError::InvalidBotLogin)
+    }
+}
+
 /// One Need attention category. Variants are in nav display order. The ids follow GitHub's
 /// notification reasons and inbox filters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
@@ -130,9 +150,9 @@ pub struct AlertRule {
     pub enabled: bool,
 }
 
-/// One Auto-done switch. When a PR or issue matching it closes or merges, the app marks it Done.
-/// Yours means a thread the user opened. Others means any PR or issue opened by a person other
-/// than the user. Bots means any PR or issue opened by a bot (a GitHub App account).
+/// One Auto-done switch. When a PR or issue matching it closes or merges, or is opened, the app
+/// marks it Done. Yours means a thread the user opened. Others means any PR or issue opened by a
+/// person other than the user. Bots means any PR or issue opened by a bot (a GitHub App account).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -142,28 +162,36 @@ pub enum AutoDoneRule {
     YourPrClosed,
     /// Any close reason.
     YourIssueClosed,
+    OtherPrOpened,
     OtherPrMerged,
     /// Closed without merging.
     OtherPrClosed,
+    OtherIssueOpened,
     /// Any close reason.
     OtherIssueClosed,
+    BotPrOpened,
     BotPrMerged,
     /// Closed without merging.
     BotPrClosed,
+    BotIssueOpened,
     /// Any close reason.
     BotIssueClosed,
 }
 
 impl AutoDoneRule {
-    pub const ALL: [AutoDoneRule; 9] = [
+    pub const ALL: [AutoDoneRule; 13] = [
         AutoDoneRule::YourPrMerged,
         AutoDoneRule::YourPrClosed,
         AutoDoneRule::YourIssueClosed,
+        AutoDoneRule::OtherPrOpened,
         AutoDoneRule::OtherPrMerged,
         AutoDoneRule::OtherPrClosed,
+        AutoDoneRule::OtherIssueOpened,
         AutoDoneRule::OtherIssueClosed,
+        AutoDoneRule::BotPrOpened,
         AutoDoneRule::BotPrMerged,
         AutoDoneRule::BotPrClosed,
+        AutoDoneRule::BotIssueOpened,
         AutoDoneRule::BotIssueClosed,
     ];
 
@@ -172,13 +200,28 @@ impl AutoDoneRule {
             AutoDoneRule::YourPrMerged => "your-pr-merged",
             AutoDoneRule::YourPrClosed => "your-pr-closed",
             AutoDoneRule::YourIssueClosed => "your-issue-closed",
+            AutoDoneRule::OtherPrOpened => "other-pr-opened",
             AutoDoneRule::OtherPrMerged => "other-pr-merged",
             AutoDoneRule::OtherPrClosed => "other-pr-closed",
+            AutoDoneRule::OtherIssueOpened => "other-issue-opened",
             AutoDoneRule::OtherIssueClosed => "other-issue-closed",
+            AutoDoneRule::BotPrOpened => "bot-pr-opened",
             AutoDoneRule::BotPrMerged => "bot-pr-merged",
             AutoDoneRule::BotPrClosed => "bot-pr-closed",
+            AutoDoneRule::BotIssueOpened => "bot-issue-opened",
             AutoDoneRule::BotIssueClosed => "bot-issue-closed",
         }
+    }
+
+    pub fn is_bot_rule(self) -> bool {
+        matches!(
+            self,
+            AutoDoneRule::BotPrOpened
+                | AutoDoneRule::BotPrMerged
+                | AutoDoneRule::BotPrClosed
+                | AutoDoneRule::BotIssueOpened
+                | AutoDoneRule::BotIssueClosed
+        )
     }
 }
 
@@ -200,6 +243,26 @@ impl FromStr for AutoDoneRule {
 pub struct AutoDoneSetting {
     pub rule: AutoDoneRule,
     pub enabled: bool,
+}
+
+/// A bot with its own Auto-done switches: the five `bot-*` rules in `AutoDoneRule::ALL` order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct AutoDoneBot {
+    pub login: String,
+    pub rules: Vec<AutoDoneSetting>,
+}
+
+/// What GitHub says about a login the user typed in the custom rule box. `Unavailable` covers every
+/// failure to ask, so the box can say it could not check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum BotLookup {
+    Found { login: String, avatar_url: String },
+    NotFound,
+    Unavailable,
 }
 
 /// Who owns a thread's repository. The database stores GitHub's `owner.type` value (`as_str`).
@@ -1855,6 +1918,29 @@ mod tests {
             assert_eq!(CloseReason::from_db(reason.as_str()), Ok(reason));
         }
         assert_eq!(OwnerType::from_db("organization"), Err(ParseEnumError));
+    }
+
+    #[test]
+    fn should_validate_a_bot_login() {
+        let cases = [
+            (" Dependabot[bot] ", Some("dependabot")),
+            ("renovate", Some("renovate")),
+            ("github-actions", Some("github-actions")),
+            ("", None),
+            ("   ", None),
+            ("[bot]", None),
+            ("my bot", None),
+            ("bot_1", None),
+            ("a/b", None),
+            ("dependabot[bot][bot]", None),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                validate_bot_login(input).ok().as_deref(),
+                expected,
+                "{input:?}"
+            );
+        }
     }
 
     #[test]

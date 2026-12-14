@@ -19,5 +19,18 @@
 }
 
 .caption {
+  margin: 0;
   color: var(--fgColor-muted);
+}
+
+/* Primer has no heading size below small, so a heading nested one level under a small one steps down to body size. */
+.subheading {
+  font-size: var(--text-body-size-medium);
+}
+
+/* Primer's Label has no icon slot, so the icon and the text sit in a row. */
+.addedTag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
 }

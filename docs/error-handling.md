@@ -61,7 +61,7 @@ On the sign-in screen, a failure about GitHub or the connection shows as a banne
 
 "Sign in with GitHub" tells a dropped connection from a server error at every step: the code request, the polling, and the account check.
 
-Settings › Replace token sits under the app's own banners, so it is unavailable offline and during a rate limit before any press, like the other buttons that need GitHub. A server error shows between the field and the button.
+Settings shows its own warning banner at the top of the page while the app is offline or rate limited, because the inbox's app banner is hidden behind it. The banner says some actions on the page need GitHub and wait: the bot name lookup and Replace token. Replace token is unavailable offline and during a rate limit before any press, like the other buttons that need GitHub. A server error shows between the field and the button.
 
 ## Sign-out
 
@@ -75,7 +75,17 @@ The queue reports why it stopped, and the dialog takes the cause from it, so the
 
 ## Settings switches
 
-The Auto-done and Desktop alerts switches save to the local database when pressed. A switch moves only after its save works. When a save fails, the switch stays as it was and an error message under that switch says to free up disk space, since a full disk is the realistic cause. Pressing the switch again is the retry, so the message has no button, and it goes when a later save of that switch works. When loading these settings fails, the page stays blank: only a damaged database causes it, and that breaks the whole app, so a message here would not help.
+The Auto-done (including a bot's own switches) and Desktop alerts switches save to the local database when pressed. A switch moves only after its save works. When a save fails, the switch stays as it was and an error message under that switch says to free up disk space, since a full disk is the realistic cause. Pressing the switch again is the retry, so the message has no button, and it goes when a later save of that switch works. When loading these settings fails, the page stays blank: only a damaged database causes it, and that breaks the whole app, so a message here would not help.
+
+## Adding a bot to Auto-done
+
+The Add custom rule box in Settings, Auto-done, By bots asks GitHub whether a typed name is a bot account (`look_up_bot`). The user started it by typing, so it is a request the user waits on.
+
+- **It is never retried.** The user is typing, and the next pause in typing asks again.
+- **The result shows inside the Add custom rule box's drop-down.** A found bot, a name that is not a bot or doesn't exist, and a lookup that couldn't reach GitHub each show there, with no banner and no box elsewhere on the page. Offline, a rate limit, a server error, and a rejected token all count as the lookup being unavailable, and the app banner already states the cause.
+- **A failed or negative lookup doesn't block adding.** The lookup is advice. A private bot owned by an organization can be invisible to the user's token, so the user can still add the typed name.
+- **A name that breaks the name rule shows the rule under the field, with no drop-down.** The app sends no request and offers no way to add it.
+- **A name that is already added shows "<name> is already added." under the field, with no drop-down.** The app sends no request and offers no way to add it again.
 
 ## Queued actions
 
@@ -100,6 +110,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 | Activity, state, and branch checks         | App        | Next tick, or 15 min for the branch check                                                               | Nothing. A thread that keeps failing is marked checked with no items                                                                                               |
 | CI links, team fetch, update check, alerts | App        | Next tick or check                                                                                      | Nothing                                                                                                                                                            |
 | Auto-done Done                             | App        | After each good sync, with no limit                                                                     | App banner after three failed sends. Auto-done's thread lists again                                                                                                |
+| Bot lookup in Auto-done                    | User       | None. The next pause in typing asks again                                                               | Inside the Add custom rule box's drop-down                                                                                                                         |
 | Conversation and PR checks                 | Open       | Six automatic, or Try again three times                                                                 | Error in place of the content, or a warning box at the top of it                                                                                                   |
 | Triage actions, read on open               | User       | After each good sync, with no limit                                                                     | App banner after three failed sends, for a local save failure, and for Done or Read refused by new updates (the pane banner when only the open thread was pressed) |
 | Delete branch                              | User       | Button, at most three presses                                                                           | Box in place of the prompt                                                                                                                                         |

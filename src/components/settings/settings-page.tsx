@@ -2,7 +2,7 @@ import { ArrowLeftIcon, BellIcon, CheckIcon, DatabaseIcon, GearIcon, InfoIcon, K
 import { Heading, IconButton, NavList, PageLayout, Stack } from '@primer/react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useSessionStore } from '../../store/session-store';
-import { useViewStore, type AlertPage, type SettingsSection } from '../../store/view-store';
+import { useViewStore, type AlertPage, type AutoDonePage, type SettingsSection } from '../../store/view-store';
 import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
 import { AboutHeading, AboutSettings } from './about-settings';
 import { AlertIntro, AlertSettings } from './alert-settings';
@@ -11,13 +11,13 @@ import { DataSettings } from './data-settings';
 import { GeneralSettings } from './general-settings';
 import { ReplaceTokenForm } from './replace-token-form';
 import { SidebarIntro, SidebarSettings } from './sidebar-settings';
+import { ConnectionBanner } from './connection-banner';
 import { UpdateBanner } from './update-banner';
 import styles from './settings-page.module.css';
 
-type Section = { id: SettingsSection; label: string; rulePage?: { kind: 'alerts' | 'sidebar'; page: AlertPage } };
+type Section = { id: SettingsSection; label: string; rulePage?: { kind: 'alerts' | 'sidebar'; page: AlertPage }; autoDonePage?: AutoDonePage };
 
 const GENERAL: Section = { id: 'general', label: 'General' };
-const AUTO_DONE: Section = { id: 'auto-done', label: 'Auto-done' };
 const DATA: Section = { id: 'data', label: 'Data' };
 const REPLACE_TOKEN: Section = { id: 'replace-token', label: 'Replace token' };
 const ABOUT: Section = { id: 'about', label: 'About' };
@@ -28,6 +28,12 @@ const ALERT_SECTIONS: Section[] = [
   { id: 'alerts-viewer', label: 'Your repositories', rulePage: { kind: 'alerts', page: 'viewer' } },
   { id: 'alerts-organizations', label: 'Organizations', rulePage: { kind: 'alerts', page: 'organizations' } },
   { id: 'alerts-people', label: 'People', rulePage: { kind: 'alerts', page: 'people' } },
+];
+
+const AUTO_DONE_SECTIONS: Section[] = [
+  { id: 'auto-done-you', label: 'By you', autoDonePage: 'you' },
+  { id: 'auto-done-people', label: 'By other people', autoDonePage: 'people' },
+  { id: 'auto-done-bots', label: 'By bots', autoDonePage: 'bots' },
 ];
 
 const SIDEBAR_SECTIONS: Section[] = [
@@ -50,7 +56,7 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
   const section = useViewStore((state) => state.settingsSection);
   const authMethod = useSessionStore((state) => state.session?.authMethod);
   const showToken = authMethod !== 'oauth' || showTokenForOAuth;
-  const sections = [GENERAL, ...SIDEBAR_SECTIONS, ...ALERT_SECTIONS, AUTO_DONE, DATA, ...(showToken ? [REPLACE_TOKEN] : []), ABOUT];
+  const sections = [GENERAL, ...SIDEBAR_SECTIONS, ...ALERT_SECTIONS, ...AUTO_DONE_SECTIONS, DATA, ...(showToken ? [REPLACE_TOKEN] : []), ABOUT];
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   // The inbox that held focus is hidden behind the page, so focus starts at the page heading.
@@ -63,6 +69,7 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
       <PageLayout.Header>
         {/* Above the page title and outside the panels, so it shows in every section and stays put while the section changes. */}
         <div className={styles.banner}>
+          <ConnectionBanner />
           <UpdateBanner />
         </div>
         <Stack direction="horizontal" align="center" gap="condensed">
@@ -105,11 +112,17 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
               ))}
             </NavList.SubNav>
           </NavList.Item>
-          <SectionItem id={AUTO_DONE.id} label={AUTO_DONE.label} current={section}>
+          <NavList.Item>
             <NavList.LeadingVisual>
               <CheckIcon />
             </NavList.LeadingVisual>
-          </SectionItem>
+            Auto-done
+            <NavList.SubNav>
+              {AUTO_DONE_SECTIONS.map(({ id, label }) => (
+                <SectionItem key={id} id={id} label={label} current={section} />
+              ))}
+            </NavList.SubNav>
+          </NavList.Item>
           <SectionItem id={DATA.id} label={DATA.label} current={section}>
             <NavList.LeadingVisual>
               <DatabaseIcon />
@@ -132,7 +145,7 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
       </PageLayout.Pane>
       <PageLayout.Content as="main">
         <FadeStack>
-          {sections.map(({ id, label, rulePage }) => (
+          {sections.map(({ id, label, rulePage, autoDonePage }) => (
             <FadePanel key={id} active={section === id} unmountWhenHidden>
               <Stack gap="spacious" className={styles.section}>
                 <Stack gap="normal">
@@ -141,11 +154,11 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
                       <AboutHeading />
                     ) : (
                       <Heading as="h2" variant="medium">
-                        {rulePage ? `${rulePage.kind === 'alerts' ? 'Desktop alerts' : 'Sidebar'}: ${label}` : label}
+                        {rulePage ? `${rulePage.kind === 'alerts' ? 'Desktop alerts' : 'Sidebar'}: ${label}` : autoDonePage ? `Auto-done: ${label}` : label}
                       </Heading>
                     )}
                   </div>
-                  {rulePage?.kind === 'sidebar' ? <SidebarIntro /> : rulePage?.kind === 'alerts' ? <AlertIntro /> : id === 'auto-done' ? <AutoDoneIntro /> : null}
+                  {rulePage?.kind === 'sidebar' ? <SidebarIntro /> : rulePage?.kind === 'alerts' ? <AlertIntro /> : autoDonePage ? <AutoDoneIntro /> : null}
                 </Stack>
                 {rulePage?.kind === 'alerts' ? (
                   <AlertSettings page={rulePage.page} />
@@ -153,8 +166,8 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
                   <SidebarSettings page={rulePage.page} />
                 ) : id === 'replace-token' ? (
                   <ReplaceTokenForm />
-                ) : id === 'auto-done' ? (
-                  <AutoDoneSettings />
+                ) : autoDonePage ? (
+                  <AutoDoneSettings page={autoDonePage} />
                 ) : id === 'data' ? (
                   <DataSettings />
                 ) : id === 'about' ? (

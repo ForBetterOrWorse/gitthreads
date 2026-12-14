@@ -3163,7 +3163,15 @@ interface BotPullRequestPlan {
 }
 
 const botPullRequestPlans: readonly BotPullRequestPlan[] = [
-  { repo: 'mock-org/web-app', title: 'Bump vite from 5.4.1 to 5.4.2', author: 'dependabot', outcome: 'open', unread: true, hoursAgo: 3, comment: { author: 'github-actions', text: 'All checks passed. Preview deployed to the staging environment.' } },
+  {
+    repo: 'mock-org/web-app',
+    title: 'Bump vite from 5.4.1 to 5.4.2',
+    author: 'dependabot',
+    outcome: 'open',
+    unread: true,
+    hoursAgo: 3,
+    comment: { author: 'codecov', text: 'Coverage is 87.2% and stays the same. All modified lines are covered by tests.' },
+  },
   { repo: 'mock-org/api-server', title: 'Update dependency typescript to v5.6.3', author: 'renovate', outcome: 'merged', unread: true, hoursAgo: 9 },
   {
     repo: 'mock-org/design-system',

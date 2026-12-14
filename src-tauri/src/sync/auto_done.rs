@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::alerts::is_strictly_newer;
 use crate::db::action_queue::{self, Origin, Wanted};
+use crate::db::{auto_done_bots, auto_done_rules};
 use crate::dto::{AttentionCategory, AutoDoneRule, SubjectState, SubjectType};
 
 /// What the sync knows about one thread when deciding whether to mark it Done.
@@ -14,38 +15,124 @@ pub struct AutoDoneFacts {
     pub subject_state: Option<SubjectState>,
     pub is_draft: bool,
     pub is_author: bool,
-    /// Opened by a bot account. A thread the user opened is Yours even when this is true.
-    pub opened_by_bot: bool,
+    /// Normalized login of the bot that opened the thread. A thread the user opened is Yours
+    /// even when this is set.
+    pub bot_login: Option<String>,
     /// `None` until the head branch has been checked.
     pub head_branch_exists: Option<bool>,
     /// RFC 3339 time of the thread's latest activity, as GitHub reports it.
     pub updated_at: String,
+    /// RFC 3339 time of the opening post. `None` until a full check has read it.
+    pub opened_at: Option<String>,
+    /// A person commented or reviewed after the opening post.
+    pub has_person_reply: bool,
     /// True only for a personal "Mentioned you" mention that is not cleared.
     pub has_uncleared_mention: bool,
+    /// An uncleared personal review request or assignment.
+    pub has_uncleared_personal_request: bool,
     pub already_done_or_queued: bool,
 }
 
-/// The switch that covers a thread, or `None` when no switch applies to it.
-pub fn matching_rule(
-    subject_type: SubjectType,
-    subject_state: Option<SubjectState>,
-    is_author: bool,
-    opened_by_bot: bool,
-) -> Option<AutoDoneRule> {
-    use AutoDoneRule::*;
-    let (merged_pr, closed_pr, closed_issue) = if is_author {
-        (YourPrMerged, YourPrClosed, YourIssueClosed)
-    } else if opened_by_bot {
-        (BotPrMerged, BotPrClosed, BotIssueClosed)
-    } else {
-        (OtherPrMerged, OtherPrClosed, OtherIssueClosed)
-    };
-    match (subject_type, subject_state) {
-        (SubjectType::PullRequest, Some(SubjectState::Merged)) => Some(merged_pr),
-        (SubjectType::PullRequest, Some(SubjectState::Closed)) => Some(closed_pr),
-        (SubjectType::Issue, Some(SubjectState::Closed)) => Some(closed_issue),
-        _ => None,
+/// The On switches: the group switches and each listed bot's own switches.
+#[derive(Default)]
+pub struct AutoDoneSwitches {
+    groups: HashMap<AutoDoneRule, String>,
+    bots: HashMap<String, HashMap<AutoDoneRule, String>>,
+}
+
+impl AutoDoneSwitches {
+    pub fn load(conn: &Connection) -> rusqlite::Result<Self> {
+        let groups = auto_done_rules::list(conn)?
+            .into_iter()
+            .map(|row| (row.rule, row.enabled_at))
+            .collect();
+        let bots = auto_done_bots::list(conn)?
+            .into_iter()
+            .map(|bot| (bot.login, bot.rules.into_iter().collect()))
+            .collect();
+        Ok(Self { groups, bots })
     }
+
+    /// True when no switch is On, so no thread can be marked Done.
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty() && self.bots.values().all(HashMap::is_empty)
+    }
+
+    /// When `rule` was turned On for a thread. A bot-group rule reads the thread's own bot's
+    /// switches when that bot is listed, and the Bots group otherwise.
+    fn enabled_at(&self, rule: AutoDoneRule, bot_login: Option<&str>) -> Option<&str> {
+        let switches = match bot_login.and_then(|login| self.bots.get(login)) {
+            Some(own) if rule.is_bot_rule() => own,
+            _ => &self.groups,
+        };
+        switches.get(&rule).map(String::as_str)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    PrOpened,
+    PrMerged,
+    PrClosed,
+    IssueOpened,
+    IssueClosed,
+}
+
+impl Outcome {
+    fn of(subject_type: SubjectType, subject_state: Option<SubjectState>) -> Option<Self> {
+        match (subject_type, subject_state?) {
+            (SubjectType::PullRequest, SubjectState::Open) => Some(Self::PrOpened),
+            (SubjectType::PullRequest, SubjectState::Merged) => Some(Self::PrMerged),
+            (SubjectType::PullRequest, SubjectState::Closed) => Some(Self::PrClosed),
+            (SubjectType::Issue, SubjectState::Open) => Some(Self::IssueOpened),
+            (SubjectType::Issue, SubjectState::Closed) => Some(Self::IssueClosed),
+            _ => None,
+        }
+    }
+
+    fn is_opened(self) -> bool {
+        matches!(self, Self::PrOpened | Self::IssueOpened)
+    }
+}
+
+/// The switch that covers a thread's group and outcome. Yours has no opened switches. For a bot
+/// thread this is the Bots switch, which a listed bot's own switch of the same name stands in for.
+fn rule_for(facts: &AutoDoneFacts, outcome: Outcome) -> Option<AutoDoneRule> {
+    use AutoDoneRule::*;
+    use Outcome::*;
+    if facts.is_author {
+        return match outcome {
+            PrMerged => Some(YourPrMerged),
+            PrClosed => Some(YourPrClosed),
+            IssueClosed => Some(YourIssueClosed),
+            PrOpened | IssueOpened => None,
+        };
+    }
+    let rules = if facts.bot_login.is_some() {
+        [
+            BotPrOpened,
+            BotPrMerged,
+            BotPrClosed,
+            BotIssueOpened,
+            BotIssueClosed,
+        ]
+    } else {
+        [
+            OtherPrOpened,
+            OtherPrMerged,
+            OtherPrClosed,
+            OtherIssueOpened,
+            OtherIssueClosed,
+        ]
+    };
+    let [pr_opened, pr_merged, pr_closed, issue_opened, issue_closed] = rules;
+    Some(match outcome {
+        PrOpened => pr_opened,
+        PrMerged => pr_merged,
+        PrClosed => pr_closed,
+        IssueOpened => issue_opened,
+        IssueClosed => issue_closed,
+    })
 }
 
 /// What prompted an auto-done decision.
@@ -55,28 +142,40 @@ pub enum Trigger {
     /// switch's turn-on time.
     Sync,
     /// The user's own action in the app, such as deleting the head branch. GitHub does not
-    /// update the thread for it, so the action itself counts as new activity.
+    /// update the thread for it, so the action itself counts as new activity. It applies to
+    /// merged and closed threads only.
     UserAction,
 }
 
-/// Whether a thread should be marked Done now. `enabled` maps each On switch to the time it
-/// was turned on.
+/// Whether a thread should be marked Done now.
 pub fn should_mark_done(
     facts: &AutoDoneFacts,
-    enabled: &HashMap<AutoDoneRule, String>,
+    switches: &AutoDoneSwitches,
     trigger: Trigger,
 ) -> bool {
-    let Some(rule) = matching_rule(
-        facts.subject_type,
-        facts.subject_state,
-        facts.is_author,
-        facts.opened_by_bot,
-    ) else {
+    let Some(outcome) = Outcome::of(facts.subject_type, facts.subject_state) else {
         return false;
     };
-    let Some(enabled_at) = enabled.get(&rule) else {
+    let Some(rule) = rule_for(facts, outcome) else {
         return false;
     };
+    let Some(enabled_at) = switches.enabled_at(rule, facts.bot_login.as_deref()) else {
+        return false;
+    };
+    if facts.has_uncleared_mention || facts.already_done_or_queued {
+        return false;
+    }
+    if outcome.is_opened() {
+        // Only threads opened after the switch was turned on, so turning it on never hides
+        // existing ones. A thread a person has engaged with or asked something of stays.
+        return trigger == Trigger::Sync
+            && facts
+                .opened_at
+                .as_deref()
+                .is_some_and(|opened_at| is_strictly_newer(opened_at, enabled_at))
+            && !facts.has_person_reply
+            && !facts.has_uncleared_personal_request;
+    }
     // A draft is unfinished work, even when it was closed.
     if facts.is_draft {
         return false;
@@ -88,9 +187,7 @@ pub fn should_mark_done(
     }
     // Switches act only on activity after they were turned on, so turning one on
     // does not sweep up old threads. An unreadable time never matches.
-    let has_new_activity =
-        trigger == Trigger::UserAction || is_strictly_newer(&facts.updated_at, enabled_at);
-    has_new_activity && !facts.has_uncleared_mention && !facts.already_done_or_queued
+    trigger == Trigger::UserAction || is_strictly_newer(&facts.updated_at, enabled_at)
 }
 
 /// Queues the thread as Done when `should_mark_done` says so, reading its facts from the database.
@@ -98,20 +195,28 @@ pub fn should_mark_done(
 pub fn apply(
     conn: &Connection,
     thread_id: &str,
-    enabled: &HashMap<AutoDoneRule, String>,
+    switches: &AutoDoneSwitches,
     trigger: Trigger,
     now: DateTime<Utc>,
 ) -> rusqlite::Result<bool> {
     let facts = conn
         .query_row(
-            "SELECT t.subject_type, t.subject_state, t.is_draft, t.is_author, t.opened_by_bot,
-                    t.head_branch_exists, t.updated_at,
+            "SELECT t.subject_type, t.subject_state, t.is_draft, t.is_author, t.bot_login,
+                    t.head_branch_exists, t.updated_at, t.opened_at, t.has_person_reply,
                     EXISTS (SELECT 1 FROM attention_event e
                             WHERE e.thread_id = t.id AND e.category = ?2 AND NOT e.cleared),
+                    EXISTS (SELECT 1 FROM attention_event e
+                            WHERE e.thread_id = t.id AND e.category IN (?3, ?4)
+                              AND NOT e.cleared),
                     t.is_done OR EXISTS (SELECT 1 FROM action_queue q
                                          WHERE q.thread_id = t.id AND q.want_done = 1)
              FROM thread t WHERE t.id = ?1",
-            params![thread_id, AttentionCategory::Mention.as_str()],
+            params![
+                thread_id,
+                AttentionCategory::Mention.as_str(),
+                AttentionCategory::ReviewRequested.as_str(),
+                AttentionCategory::Assign.as_str(),
+            ],
             |row| {
                 let subject_type: String = row.get(0)?;
                 let subject_state = row
@@ -131,11 +236,14 @@ pub fn apply(
                     subject_state,
                     is_draft: row.get(2)?,
                     is_author: row.get(3)?,
-                    opened_by_bot: row.get(4)?,
+                    bot_login: row.get(4)?,
                     head_branch_exists: row.get(5)?,
                     updated_at: row.get(6)?,
-                    has_uncleared_mention: row.get(7)?,
-                    already_done_or_queued: row.get(8)?,
+                    opened_at: row.get(7)?,
+                    has_person_reply: row.get(8)?,
+                    has_uncleared_mention: row.get(9)?,
+                    has_uncleared_personal_request: row.get(10)?,
+                    already_done_or_queued: row.get(11)?,
                 })
             },
         )
@@ -143,7 +251,7 @@ pub fn apply(
     let Some(facts) = facts else {
         return Ok(false);
     };
-    if !should_mark_done(&facts, enabled, trigger) {
+    if !should_mark_done(&facts, switches, trigger) {
         return Ok(false);
     }
     action_queue::set_wanted(conn, thread_id, Wanted::Done, Origin::AutoDone, now)?;
@@ -169,16 +277,35 @@ mod tests {
             subject_state: Some(subject_state),
             is_draft: false,
             is_author,
-            opened_by_bot: false,
+            bot_login: None,
             head_branch_exists: Some(false),
             updated_at: AFTER.to_string(),
+            opened_at: Some(AFTER.to_string()),
+            has_person_reply: false,
             has_uncleared_mention: false,
+            has_uncleared_personal_request: false,
             already_done_or_queued: false,
         }
     }
 
-    fn on(rule: AutoDoneRule) -> HashMap<AutoDoneRule, String> {
-        HashMap::from([(rule, ENABLED_AT.to_string())])
+    fn switches(groups: &[AutoDoneRule], bots: &[(&str, &[AutoDoneRule])]) -> AutoDoneSwitches {
+        let on = |rules: &[AutoDoneRule]| {
+            rules
+                .iter()
+                .map(|rule| (*rule, ENABLED_AT.to_string()))
+                .collect::<HashMap<_, _>>()
+        };
+        AutoDoneSwitches {
+            groups: on(groups),
+            bots: bots
+                .iter()
+                .map(|(login, rules)| (login.to_string(), on(rules)))
+                .collect(),
+        }
+    }
+
+    fn on(rule: AutoDoneRule) -> AutoDoneSwitches {
+        switches(&[rule], &[])
     }
 
     #[test]
@@ -245,7 +372,7 @@ mod tests {
 
         let bot = |subject_type, subject_state, is_author| {
             let mut bot = facts(subject_type, subject_state, is_author);
-            bot.opened_by_bot = true;
+            bot.bot_login = Some("dependabot".to_string());
             bot
         };
         cases.push((
@@ -354,6 +481,202 @@ mod tests {
         for (name, facts, rule, expected) in cases {
             let decided = should_mark_done(&facts, &on(rule), Trigger::Sync);
             assert_eq!(decided, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn should_mark_opened_threads_done_only_when_every_condition_holds() {
+        use SubjectState::{Closed, Open};
+        use SubjectType::{Issue, PullRequest};
+
+        let bot_facts = |subject_type, subject_state| {
+            let mut bot = facts(subject_type, subject_state, false);
+            bot.bot_login = Some("dependabot".to_string());
+            bot
+        };
+        let all_opened = [OtherPrOpened, OtherIssueOpened, BotPrOpened, BotIssueOpened];
+        let mut cases: Vec<(&str, AutoDoneFacts, AutoDoneSwitches, bool)> = vec![
+            (
+                "other PR opened",
+                facts(PullRequest, Open, false),
+                on(OtherPrOpened),
+                true,
+            ),
+            (
+                "other issue opened",
+                facts(Issue, Open, false),
+                on(OtherIssueOpened),
+                true,
+            ),
+            (
+                "bot PR opened",
+                bot_facts(PullRequest, Open),
+                on(BotPrOpened),
+                true,
+            ),
+            (
+                "bot issue opened",
+                bot_facts(Issue, Open),
+                on(BotIssueOpened),
+                true,
+            ),
+            (
+                "your PR opened has no switch",
+                facts(PullRequest, Open, true),
+                switches(&all_opened, &[]),
+                false,
+            ),
+            (
+                "your issue opened has no switch",
+                facts(Issue, Open, true),
+                switches(&all_opened, &[]),
+                false,
+            ),
+            (
+                "other PR opened, only issue switch on",
+                facts(PullRequest, Open, false),
+                on(OtherIssueOpened),
+                false,
+            ),
+            (
+                "bot PR opened, only Other switch on",
+                bot_facts(PullRequest, Open),
+                on(OtherPrOpened),
+                false,
+            ),
+            (
+                "listed bot Off while Bots On",
+                bot_facts(PullRequest, Open),
+                switches(&[BotPrOpened], &[("dependabot", &[])]),
+                false,
+            ),
+            (
+                "listed bot On while Bots Off",
+                bot_facts(PullRequest, Open),
+                switches(&[], &[("dependabot", &[BotPrOpened])]),
+                true,
+            ),
+            (
+                "listed bot's other switch does not cover this outcome",
+                bot_facts(PullRequest, Open),
+                switches(&[BotPrOpened], &[("dependabot", &[BotIssueOpened])]),
+                false,
+            ),
+            (
+                "unlisted bot follows Bots",
+                bot_facts(PullRequest, Open),
+                switches(&[BotPrOpened], &[("renovate", &[])]),
+                true,
+            ),
+            (
+                "listed bot replaces Bots for closed too",
+                bot_facts(PullRequest, Closed),
+                switches(&[BotPrClosed], &[("dependabot", &[])]),
+                false,
+            ),
+            (
+                "listed bot closed switch On while Bots Off",
+                bot_facts(PullRequest, Closed),
+                switches(&[], &[("dependabot", &[BotPrClosed])]),
+                true,
+            ),
+        ];
+
+        let mut draft = facts(PullRequest, Open, false);
+        draft.is_draft = true;
+        cases.push(("draft PR opened", draft, on(OtherPrOpened), true));
+
+        let mut before = facts(PullRequest, Open, false);
+        before.opened_at = Some(BEFORE.to_string());
+        cases.push((
+            "opened before switch turned on",
+            before,
+            on(OtherPrOpened),
+            false,
+        ));
+
+        let mut unknown = facts(PullRequest, Open, false);
+        unknown.opened_at = None;
+        cases.push(("opening time unknown", unknown, on(OtherPrOpened), false));
+
+        let mut replied = facts(PullRequest, Open, false);
+        replied.has_person_reply = true;
+        cases.push(("person replied", replied, on(OtherPrOpened), false));
+
+        let mut requested = facts(PullRequest, Open, false);
+        requested.has_uncleared_personal_request = true;
+        cases.push((
+            "personal review request",
+            requested,
+            on(OtherPrOpened),
+            false,
+        ));
+
+        let mut mention = facts(PullRequest, Open, false);
+        mention.has_uncleared_mention = true;
+        cases.push(("personal mention", mention, on(OtherPrOpened), false));
+
+        let mut queued = facts(PullRequest, Open, false);
+        queued.already_done_or_queued = true;
+        cases.push(("already done or queued", queued, on(OtherPrOpened), false));
+
+        for (name, facts, switches, expected) in cases {
+            let decided = should_mark_done(&facts, &switches, Trigger::Sync);
+            assert_eq!(decided, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn should_not_mark_opened_threads_done_for_a_user_action() {
+        let opened = facts(SubjectType::PullRequest, SubjectState::Open, false);
+        assert!(should_mark_done(&opened, &on(OtherPrOpened), Trigger::Sync));
+        assert!(!should_mark_done(
+            &opened,
+            &on(OtherPrOpened),
+            Trigger::UserAction
+        ));
+    }
+
+    #[test]
+    fn should_report_empty_only_when_no_switch_is_on() {
+        assert!(switches(&[], &[]).is_empty());
+        assert!(switches(&[], &[("dependabot", &[])]).is_empty());
+        assert!(!switches(&[YourPrMerged], &[]).is_empty());
+        assert!(!switches(&[], &[("dependabot", &[BotPrOpened])]).is_empty());
+    }
+
+    #[test]
+    fn should_block_on_personal_requests_but_not_team_requests_when_applying() {
+        use crate::db::test_support::temp_db;
+
+        let (_dir, conn) = temp_db();
+        let now = DateTime::parse_from_rfc3339(AFTER).unwrap().to_utc();
+        let switches = on(OtherPrOpened);
+        for (id, category, expected) in [
+            ("none", None, true),
+            ("team", Some("team-review-requested"), true),
+            ("review", Some("review-requested"), false),
+            ("assign", Some("assign"), false),
+        ] {
+            conn.execute(
+                "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                    repo_html_url, subject_type, subject_title, reason, unread_remote,
+                    updated_at, subject_state, opened_at)
+                 VALUES (?1, 'o/r', 'o', 'r', 0, 'https://g/o/r', 'PullRequest', 'T',
+                    'review_requested', 0, ?2, 'open', ?2)",
+                params![id, AFTER],
+            )
+            .unwrap();
+            if let Some(category) = category {
+                conn.execute(
+                    "INSERT INTO attention_event (thread_id, event_id, category, created_at)
+                     VALUES (?1, 'e1', ?2, ?3)",
+                    params![id, category, AFTER],
+                )
+                .unwrap();
+            }
+            let queued = apply(&conn, id, &switches, Trigger::Sync, now).unwrap();
+            assert_eq!(queued, expected, "{id}");
         }
     }
 

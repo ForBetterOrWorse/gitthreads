@@ -1,0 +1,21 @@
+/* Nothing in this menu is ever selected, so the check-mark slot Primer reserves on every row only adds a gap at the start. */
+.overlay :global([data-component='ActionList.Selection']) {
+  display: none;
+}
+
+/*
+ * Add is an action, not a name, so a rule above it sets it apart from the names and the status line.
+ * The rule is drawn outside the row, so the row's highlight keeps a gap from it.
+ */
+.addNew {
+  position: relative;
+  margin-block-start: var(--base-size-8);
+}
+
+.addNew::before {
+  content: '';
+  position: absolute;
+  inset-block-start: calc(-1 * var(--base-size-4));
+  inset-inline: calc(-1 * var(--base-size-8));
+  border-block-start: 1px solid var(--borderColor-muted);
+}

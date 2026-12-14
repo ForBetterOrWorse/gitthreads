@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { delay, http, HttpResponse, type RequestHandler } from 'msw';
 import type { AccountName } from '../accounts';
+import { mockAvatarUrl } from '../data/avatar';
 import type { MockNotification, MockThread } from '../data/generate-inbox';
 import type { MockState } from '../mock-state';
 import { authenticate, tokenKind } from './accepted-token';
@@ -13,6 +14,8 @@ const TEAMS_MAX_PER_PAGE = 100;
 const TEAMS_DEFAULT_PER_PAGE = 30;
 const ACTIONS_MAX_PER_PAGE = 100;
 const ACTIONS_DEFAULT_PER_PAGE = 30;
+/** The bot accounts the mock inbox has, by login without the `[bot]` suffix. */
+const MOCK_BOTS = new Set(['dependabot', 'renovate', 'github-actions', 'codecov']);
 const ALL_SCOPES = 'notifications, read:org, repo';
 
 type AuthResult = { ok: true; token: string; account: AccountName } | { ok: false };
@@ -174,6 +177,19 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
           },
           { headers: { ...tokenHeaders(token, lastModified), ...rateLimitHeaders(lastModified) } }
         );
+      })
+    ),
+
+    http.get(
+      '/users/:login',
+      guarded(({ params }, { account }) => {
+        const login = String(params.login);
+        const name = login.replace(/\[bot\]$/i, '');
+        if (!login.toLowerCase().endsWith('[bot]') || !MOCK_BOTS.has(name.toLowerCase())) {
+          return notFound();
+        }
+        const { lastModified } = state.accounts[account];
+        return HttpResponse.json({ login: `${name}[bot]`, avatar_url: mockAvatarUrl(name), type: 'Bot', html_url: `https://github.com/apps/${name}` }, { headers: rateLimitHeaders(lastModified) });
       })
     ),
 

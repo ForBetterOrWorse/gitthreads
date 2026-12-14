@@ -2,6 +2,7 @@ fragment DiscussionActivityFields on Discussion {
   viewerDidAuthor
   author {
     __typename
+    login
   }
   body
   createdAt

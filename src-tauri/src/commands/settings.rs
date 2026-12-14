@@ -2,10 +2,15 @@ use chrono::Utc;
 use tauri::{AppHandle, Manager};
 
 use crate::actions::in_account;
+use crate::auth::refresh::fresh_access_token;
 use crate::db::alert_rules::{self, GROUP_KEYS};
-use crate::db::auto_done_rules;
-use crate::dto::{AlertRule, AlertScope, AttentionCategory, AutoDoneRule, AutoDoneSetting};
+use crate::db::{auto_done_bots, auto_done_rules};
+use crate::dto::{
+    AlertRule, AlertScope, AttentionCategory, AutoDoneBot, AutoDoneRule, AutoDoneSetting,
+    BotLookup, validate_bot_login,
+};
 use crate::error::AppError;
+use crate::github::bots;
 use crate::state::{AppState, ClosableDb};
 
 /// The scope's keys are fixed except for owners and repos, which are any login or `owner/name`.
@@ -51,7 +56,7 @@ pub async fn set_alert_rules(app: AppHandle, rules: Vec<AlertRule>) -> Result<()
     write_alert_rules(&app.state::<AppState>().db, &rules)
 }
 
-/// All nine auto-done switches in `AutoDoneRule::ALL` order, each On or Off.
+/// All 13 auto-done switches in `AutoDoneRule::ALL` order, each On or Off.
 #[tauri::command]
 pub async fn get_auto_done_rules(app: AppHandle) -> Result<Vec<AutoDoneSetting>, AppError> {
     let on = in_account(&app.state::<AppState>().db, auto_done_rules::list)?;
@@ -75,6 +80,82 @@ pub async fn set_auto_done_rule(
     in_account(&app.state::<AppState>().db, |conn| {
         auto_done_rules::set(conn, rule, enabled, Utc::now())
     })
+}
+
+/// Each listed bot with its five switches in `AutoDoneRule::ALL` order, each On or Off.
+#[tauri::command]
+pub async fn get_auto_done_bots(app: AppHandle) -> Result<Vec<AutoDoneBot>, AppError> {
+    let rows = in_account(&app.state::<AppState>().db, auto_done_bots::list)?;
+    Ok(rows
+        .into_iter()
+        .map(|bot| AutoDoneBot {
+            rules: AutoDoneRule::ALL
+                .into_iter()
+                .filter(|rule| rule.is_bot_rule())
+                .map(|rule| AutoDoneSetting {
+                    rule,
+                    enabled: bot.rules.iter().any(|(on, _)| *on == rule),
+                })
+                .collect(),
+            login: bot.login,
+        })
+        .collect())
+}
+
+/// Lists a bot. Its switches start On where the matching Bots switch is On.
+#[tauri::command]
+pub async fn add_auto_done_bot(app: AppHandle, login: String) -> Result<(), AppError> {
+    let login = validate_bot_login(&login)?;
+    in_account(&app.state::<AppState>().db, |conn| {
+        auto_done_bots::add(conn, &login, Utc::now())
+    })
+}
+
+#[tauri::command]
+pub async fn remove_auto_done_bot(app: AppHandle, login: String) -> Result<(), AppError> {
+    let login = validate_bot_login(&login)?;
+    in_account(&app.state::<AppState>().db, |conn| {
+        auto_done_bots::remove(conn, &login)
+    })
+}
+
+#[tauri::command]
+pub async fn set_auto_done_bot_rule(
+    app: AppHandle,
+    login: String,
+    rule: AutoDoneRule,
+    enabled: bool,
+) -> Result<(), AppError> {
+    let login = validate_bot_login(&login)?;
+    if !rule.is_bot_rule() {
+        return Err(AppError::NotBotRule);
+    }
+    in_account(&app.state::<AppState>().db, |conn| {
+        auto_done_bots::set(conn, &login, rule, enabled, Utc::now())
+    })
+}
+
+/// The bots that opened any stored thread, as normalized logins in order.
+#[tauri::command]
+pub async fn known_bots(app: AppHandle) -> Result<Vec<String>, AppError> {
+    in_account(&app.state::<AppState>().db, |conn| {
+        conn.prepare(
+            "SELECT DISTINCT bot_login FROM thread WHERE bot_login IS NOT NULL ORDER BY bot_login",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect()
+    })
+}
+
+/// Asks GitHub whether the login is a bot account. Every failure to ask is `Unavailable`.
+#[tauri::command]
+pub async fn look_up_bot(app: AppHandle, login: String) -> Result<BotLookup, AppError> {
+    let login = validate_bot_login(&login)?;
+    let state = app.state::<AppState>();
+    let Ok(token) = fresh_access_token(&state.auth).await else {
+        return Ok(BotLookup::Unavailable);
+    };
+    Ok(bots::look_up_bot(&state.github, &token, &login).await)
 }
 
 #[cfg(test)]

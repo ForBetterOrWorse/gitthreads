@@ -7,8 +7,8 @@ use super::format::{
     BackupThread, ImportSummary,
 };
 use crate::db::threads::is_newer;
-use crate::db::{account, alert_rules, auto_done_rules};
-use crate::dto::OwnerType;
+use crate::db::{account, alert_rules, auto_done_bots, auto_done_rules};
+use crate::dto::{OwnerType, validate_bot_login};
 
 const GITHUB_PREFIX: &str = "https://github.com/";
 const AVATAR_PREFIX: &str = "https://avatars.githubusercontent.com/";
@@ -63,6 +63,14 @@ fn check_sidebar_rows(preferences: &BackupPreferences) -> Result<(), BackupError
 
 fn check_account(account: &BackupAccount, rules: &UrlRules) -> Result<(), BackupError> {
     if !avatar_allowed(&account.avatar_url, rules) {
+        return Err(BackupError::Damaged);
+    }
+    // Export writes the normalized form, so any other spelling did not come from the app.
+    let bots_ok = account.auto_done_bots.iter().all(|bot| {
+        validate_bot_login(&bot.login).is_ok_and(|login| login == bot.login)
+            && bot.rules.iter().all(|rule| rule.is_bot_rule())
+    });
+    if !bots_ok {
         return Err(BackupError::Damaged);
     }
     account
@@ -143,6 +151,12 @@ fn merge_account(
     }
     for rule in &account.auto_done_rules {
         auto_done_rules::set(tx, rule.rule, rule.enabled, now)?;
+    }
+    for bot in &account.auto_done_bots {
+        auto_done_bots::insert(tx, &bot.login, now)?;
+        for rule in &bot.rules {
+            auto_done_bots::set(tx, &bot.login, *rule, true, now)?;
+        }
     }
     for thread in &account.threads {
         merge_thread(tx, thread)?;
@@ -546,7 +560,10 @@ mod tests {
     fn should_round_trip_auto_done_rules_including_turning_one_off() {
         let (_a, source) = populated();
         let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
-        assert_eq!(backup.accounts[0].auto_done_rules.len(), 9);
+        assert_eq!(
+            backup.accounts[0].auto_done_rules.len(),
+            AutoDoneRule::ALL.len()
+        );
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
         auto_done_rules::set(&target, AutoDoneRule::YourPrMerged, false, now()).unwrap();
@@ -607,6 +624,157 @@ mod tests {
         merge_into(&mut target, &backup).unwrap();
 
         assert_eq!(rules_on(&target), [AutoDoneRule::OtherPrMerged]);
+    }
+
+    fn bots_on(conn: &Connection) -> Vec<(String, Vec<AutoDoneRule>)> {
+        auto_done_bots::list(conn)
+            .unwrap()
+            .into_iter()
+            .map(|bot| (bot.login, bot.rules.into_iter().map(|(r, _)| r).collect()))
+            .collect()
+    }
+
+    #[test]
+    fn should_round_trip_a_bot_with_its_on_switches_and_a_bot_with_none() {
+        let (_a, source) = populated();
+        auto_done_bots::insert(&source, "dependabot", now()).unwrap();
+        auto_done_bots::set(
+            &source,
+            "dependabot",
+            AutoDoneRule::BotPrMerged,
+            true,
+            now(),
+        )
+        .unwrap();
+        auto_done_bots::set(
+            &source,
+            "dependabot",
+            AutoDoneRule::BotPrClosed,
+            true,
+            now(),
+        )
+        .unwrap();
+        auto_done_bots::insert(&source, "renovate", now()).unwrap();
+        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+
+        merge_into(&mut target, &backup).unwrap();
+
+        assert_eq!(
+            bots_on(&target),
+            [
+                (
+                    "dependabot".to_owned(),
+                    vec![AutoDoneRule::BotPrClosed, AutoDoneRule::BotPrMerged]
+                ),
+                ("renovate".to_owned(), vec![])
+            ]
+        );
+        let rows = auto_done_bots::list(&target).unwrap();
+        assert_eq!(rows[0].rules[0].1, "2026-02-03T04:05:06Z");
+    }
+
+    #[test]
+    fn should_add_the_backups_on_switches_to_a_bot_listed_on_both_sides() {
+        let (_a, source) = populated();
+        auto_done_bots::insert(&source, "dependabot", now()).unwrap();
+        auto_done_bots::set(
+            &source,
+            "dependabot",
+            AutoDoneRule::BotPrMerged,
+            true,
+            now(),
+        )
+        .unwrap();
+        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+        let earlier: DateTime<Utc> = "2026-01-01T00:00:00Z".parse().unwrap();
+        auto_done_bots::insert(&target, "dependabot", earlier).unwrap();
+        auto_done_bots::set(
+            &target,
+            "dependabot",
+            AutoDoneRule::BotPrClosed,
+            true,
+            earlier,
+        )
+        .unwrap();
+        auto_done_bots::insert(&target, "local-bot", earlier).unwrap();
+
+        merge_into(&mut target, &backup).unwrap();
+
+        assert_eq!(
+            bots_on(&target),
+            [
+                (
+                    "dependabot".to_owned(),
+                    vec![AutoDoneRule::BotPrClosed, AutoDoneRule::BotPrMerged]
+                ),
+                ("local-bot".to_owned(), vec![])
+            ]
+        );
+    }
+
+    #[test]
+    fn should_leave_a_local_switch_on_when_the_backup_has_it_off() {
+        let (_a, source) = populated();
+        auto_done_bots::insert(&source, "dependabot", now()).unwrap();
+        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+        auto_done_bots::insert(&target, "dependabot", now()).unwrap();
+        auto_done_bots::set(
+            &target,
+            "dependabot",
+            AutoDoneRule::BotPrClosed,
+            true,
+            now(),
+        )
+        .unwrap();
+
+        merge_into(&mut target, &backup).unwrap();
+
+        assert_eq!(
+            bots_on(&target),
+            [("dependabot".to_owned(), vec![AutoDoneRule::BotPrClosed])]
+        );
+    }
+
+    #[test]
+    fn should_refuse_a_bot_with_a_bad_login_or_a_non_bot_switch() {
+        let (_a, conn) = populated();
+        let bad_bots = [
+            json!({ "login": "Dependabot[bot]", "rules": [] }),
+            json!({ "login": "", "rules": [] }),
+            json!({ "login": "bad name", "rules": [] }),
+            json!({ "login": "dependabot", "rules": ["your-pr-merged"] }),
+        ];
+        for bot in bad_bots {
+            let mut value = value_of(&conn);
+            value["accounts"][0]["autoDoneBots"] = json!([bot]);
+            assert_eq!(validate_value(&value), Err(BackupError::Damaged), "{bot}");
+        }
+    }
+
+    #[test]
+    fn should_import_a_version_2_backup_with_no_bots() {
+        let (_a, source) = populated();
+        let mut value = value_of(&source);
+        value["version"] = json!(2);
+        value["accounts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("autoDoneBots")
+            .unwrap();
+        let backup = validate_value(&value).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+        auto_done_bots::insert(&target, "local-bot", now()).unwrap();
+
+        merge_into(&mut target, &backup).unwrap();
+
+        assert_eq!(bots_on(&target), [("local-bot".to_owned(), vec![])]);
     }
 
     #[test]

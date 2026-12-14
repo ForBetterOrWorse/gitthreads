@@ -35,7 +35,9 @@ export type NewUpdatesRefusal = { threadId: string; holdId: number; message: str
 /** The Desktop alerts pages, one per part of the inbox sidebar. */
 export type AlertPage = 'priority' | 'viewer' | 'organizations' | 'people';
 
-export type SettingsSection = 'general' | 'data' | 'about' | 'replace-token' | 'auto-done' | `alerts-${AlertPage}` | `sidebar-${AlertPage}`;
+export type AutoDonePage = 'you' | 'people' | 'bots';
+
+export type SettingsSection = 'general' | 'data' | 'about' | 'replace-token' | `auto-done-${AutoDonePage}` | `alerts-${AlertPage}` | `sidebar-${AlertPage}`;
 
 type ViewState = {
   screen: 'inbox' | 'settings';

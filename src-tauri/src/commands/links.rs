@@ -162,13 +162,15 @@ mod tests {
             &threads::CheckedActivity {
                 state: threads::CheckedState {
                     is_author: true,
-                    opened_by_bot: false,
+                    bot_login: None,
                     subject_state: None,
                     is_draft: false,
                     close_reason: None,
                     head_branch_exists: None,
                     head_branch_deletable: None,
                 },
+                opened_at: "2026-11-01T00:00:00Z".to_owned(),
+                has_person_reply: false,
                 latest_comment_body: None,
                 first_new_fragment: Some("issuecomment-987".to_owned()),
                 first_new_anchor: anchor,

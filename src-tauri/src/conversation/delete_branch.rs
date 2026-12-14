@@ -2,7 +2,6 @@
 //! the cache) and the mutation runs only when every safety rule holds. Success clears `branch`
 //! in the cached conversation.
 
-use std::collections::HashMap;
 use std::time::Duration;
 
 use chrono::Utc;
@@ -13,12 +12,12 @@ use serde_json::{Value, json};
 
 use super::fetch::{self, FetchEnv, auth_error, forbidden_unless_oauth, lookup, with_fresh_token};
 use crate::auth::refresh::{Auth, AuthError};
+use crate::db::account;
 use crate::db::conversations::{self, FetchThread};
-use crate::db::{account, auto_done_rules};
 use crate::dto::{
-    AutoDoneRule, BranchRefusal, Conversation, ConversationError, ConversationKind,
-    ConversationState, DeleteBranchError, DeleteBranchFailure, DeleteBranchProgress,
-    DeleteBranchesSummary, RefusedBranch, SubjectType,
+    BranchRefusal, Conversation, ConversationError, ConversationKind, ConversationState,
+    DeleteBranchError, DeleteBranchFailure, DeleteBranchProgress, DeleteBranchesSummary,
+    RefusedBranch, SubjectType,
 };
 use crate::github::graphql::{DELETE_REF, PULL_REQUEST_HEAD};
 use crate::github::head_branch::{HeadBranchFields, Keep};
@@ -198,15 +197,12 @@ fn queue_after_delete(conn: &mut Connection, thread_id: &str) -> rusqlite::Resul
         "UPDATE thread SET head_branch_exists = 0, head_branch_deletable = 0 WHERE id = ?1",
         params![thread_id],
     )?;
-    let enabled: HashMap<AutoDoneRule, String> = auto_done_rules::list(&tx)?
-        .into_iter()
-        .map(|row| (row.rule, row.enabled_at))
-        .collect();
-    let queued = !enabled.is_empty()
+    let switches = auto_done::AutoDoneSwitches::load(&tx)?;
+    let queued = !switches.is_empty()
         && auto_done::apply(
             &tx,
             thread_id,
-            &enabled,
+            &switches,
             auto_done::Trigger::UserAction,
             Utc::now(),
         )?;
@@ -479,7 +475,9 @@ mod tests {
     };
     use crate::conversation::fetch::cached;
     use crate::conversation::normalize::CONVERSATION_FORMAT;
+    use crate::db::auto_done_rules;
     use crate::db::test_support::temp_db;
+    use crate::dto::AutoDoneRule;
     use crate::dto::{Account, ConversationBranch, ConversationKind, ConversationState};
     use crate::github::test_support::mock_client;
     use crate::state::ClosableDb;

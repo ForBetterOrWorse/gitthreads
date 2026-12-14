@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -135,10 +134,7 @@ fn store_answers(
     }
     with_db(db, stopped, |conn| {
         let tx = conn.transaction()?;
-        let enabled: HashMap<AutoDoneRule, String> = auto_done_rules::list(&tx)?
-            .into_iter()
-            .map(|row| (row.rule, row.enabled_at))
-            .collect();
+        let switches = auto_done::AutoDoneSwitches::load(&tx)?;
         let mut queued = false;
         for (candidate, facts) in answered {
             tx.execute(
@@ -152,7 +148,7 @@ fn store_answers(
             queued |= auto_done::apply(
                 &tx,
                 &candidate.thread_id,
-                &enabled,
+                &switches,
                 auto_done::Trigger::Sync,
                 Utc::now(),
             )?;

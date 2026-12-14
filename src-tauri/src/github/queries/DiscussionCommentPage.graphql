@@ -8,12 +8,18 @@ fragment DiscussionCommentPage on DiscussionCommentConnection {
     body
     createdAt
     url
+    author {
+      __typename
+    }
     replies(last: 10) {
       nodes {
         id
         body
         createdAt
         url
+        author {
+          __typename
+        }
       }
     }
   }

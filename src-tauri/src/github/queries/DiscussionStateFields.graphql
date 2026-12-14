@@ -2,5 +2,6 @@ fragment DiscussionStateFields on Discussion {
   viewerDidAuthor
   author {
     __typename
+    login
   }
 }
