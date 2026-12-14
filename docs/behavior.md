@@ -273,6 +273,43 @@ Settings has an On/Off switch for every list, Need attention category, owner, an
 
 The groups add up: turning a repository off never mutes a Need attention alert. A thread raises at most one alert per poll, and a poll with many alerts sends one summary instead. The first sync after sign-in raises none. Clicking an alert opens the item it is about, or Inbox when the item is gone.
 
+## GitHub changelog
+
+The GitHub changelog screen shows GitHub's product announcements inside the app, so the user sees a change to GitHub without leaving the inbox. It is separate from notifications: a post is not a thread, has no Done, and never raises a desktop alert or counts toward the Inbox number.
+
+The user opens it from the first item of the account menu. While a post has arrived that the user has not yet seen in the list, the item shows "New posts" as inline text. It is not a dot, because the Settings item already shows the new-version dot, and the unread counts on the screen are separate. The screen has the same three panes as the inbox: products on the left, posts in the middle, and the open post on the right. The pane keys move to the first, second, and third pane on every screen. A post's links open in the browser.
+
+Model:
+
+- **A post** is one entry of GitHub's changelog feed, with a type (Release, Improvement, or Retired), the products it touches, a date, and a body. A **product** is a label such as Actions or Copilot. A post can have several, so it appears under each. "All updates" lists every post.
+- **A post is read or unread, and nothing else.** Opening a post marks it read. The user can mark one or many as read or unread, from a row, the bulk bar, or a key. "Seen" is a separate flag, set for every stored post when the screen opens, and it drives only the "New posts" text.
+- **Posts come from GitHub's public feed**, not its API. The app checks when a session starts and every 4 hours, and retries 30 minutes after a failure. A check fills the gap since the last one by reading older pages, so a computer that was off for days still gets the posts it missed. The first check on a new account stores only the newest page.
+- **Posts older than 30 days are deleted, read or not.**
+
+Key decisions:
+
+- **The changelog feed, not the blog feed.** The main blog feed mixes articles and marketing with product changes. The changelog feed holds product changes only (`docs/adr/2026-12-15-github-changelog-feed.md`).
+- **No Done.** The window of 30 days empties the list, so a second way to clear a post would add a control with no job.
+- **Thirty days, with backfill only to close a gap.** The list is for what changed recently. A first run does not load a month of posts as unread, and a later run reads older pages only when every post on a page is new, so it never re-reads the feed's whole history.
+- **The post body is sanitized again for this screen.** A post may keep images from GitHub's own hosts and a video from the blog, with the user's controls and no autoplay. Iframes and other embeds are dropped. The app's content security policy allows the blog's images and videos for this reason, which also lets a conversation comment show an image from that host. The reasoning is in the ADR.
+- **The screen lives inside the app window.** Panel widths, app banners, and the footer stay, unlike Settings, which replaces the window.
+- **A failed check is quiet.** It logs a line and retries. With posts stored, the screen shows nothing wrong. With none stored, the empty state is a warning that says when the next check runs, muted while the offline banner shows, with no button.
+- **The Type filter lists the types in the stored posts.** GitHub can add a type without an app release.
+- **Per-account storage, no backup entry.** The feed is public and posts expire, so a backup would carry little. Losing the flags shows a few posts unread again.
+
+How it differs from GitHub's changelog page:
+
+- **Reach.** GitHub's page holds every post since the changelog began. The app keeps the last 30 days.
+- **Read state.** GitHub's page has none. The app tracks read and unread per post and counts unread posts per product.
+- **Media.** GitHub's page shows each post as published. The app shows images and videos from GitHub's own hosts only.
+
+Known gaps:
+
+- Embeds other than video do not show.
+- A video may not play on Linux without the system's codecs, or on Windows when the file is `.mov`.
+- A post edited on GitHub updates in the app only while it is on the feed's newest page. Older pages are read only to fill a gap.
+- A change to the feed's format stops new posts until the app is updated. Saved posts stay.
+
 ## Accounts and sign-out
 
 One account is signed in at a time, and each account's data lives in its own folder on the user's computer (`docs/adr/2026-11-29-per-account-storage.md`, `docs/adr/2026-11-30-single-account-database.md`). Sign-in methods are in `docs/adr/2026-11-17-sign-in-methods.md`.
