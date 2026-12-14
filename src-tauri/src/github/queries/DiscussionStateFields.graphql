@@ -3,5 +3,6 @@ fragment DiscussionStateFields on Discussion {
   author {
     __typename
     login
+    avatarUrl
   }
 }

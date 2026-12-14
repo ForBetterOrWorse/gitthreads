@@ -257,7 +257,7 @@ fn store_facts(
     let activity = CheckedActivity {
         state: CheckedState {
             is_author: facts.is_author,
-            bot_login: facts.bot_login.clone(),
+            bot: facts.bot.clone(),
             subject_state: facts.state,
             is_draft: facts.is_draft,
             close_reason: facts.close_reason,
@@ -297,7 +297,7 @@ fn store_state(
 ) -> rusqlite::Result<bool> {
     let state = CheckedState {
         is_author: facts.is_author,
-        bot_login: facts.bot_login.clone(),
+        bot: facts.bot.clone(),
         subject_state: facts.state,
         is_draft: facts.is_draft,
         close_reason: facts.close_reason,
@@ -1072,7 +1072,7 @@ mod tests {
             facts,
             ActivityFacts {
                 is_author: true,
-                bot_login: None,
+                bot: None,
                 state: Some(SubjectState::Merged),
                 is_draft: false,
                 close_reason: None,
@@ -2869,7 +2869,7 @@ mod tests {
         let (_dir, conn) = temp_db();
         let facts = StateFacts {
             is_author: true,
-            bot_login: None,
+            bot: None,
             state: Some(SubjectState::Merged),
             close_reason: None,
             is_draft: false,

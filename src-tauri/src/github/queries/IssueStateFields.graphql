@@ -5,6 +5,7 @@ fragment IssueStateFields on IssueOrPullRequest {
     author {
       __typename
       login
+      avatarUrl
     }
     state
     stateReason
@@ -14,6 +15,7 @@ fragment IssueStateFields on IssueOrPullRequest {
     author {
       __typename
       login
+      avatarUrl
     }
     state
     isDraft

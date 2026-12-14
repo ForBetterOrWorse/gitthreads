@@ -2,6 +2,9 @@
 -- GitHub, so the next check rebuilds it.
 ALTER TABLE thread ADD COLUMN bot_login TEXT;
 
+-- The avatar of the bot in `bot_login`. Derived from GitHub, so the next check rebuilds it.
+ALTER TABLE thread ADD COLUMN bot_avatar_url TEXT;
+
 -- When the opening post was created. Derived from GitHub, so the next check rebuilds it.
 ALTER TABLE thread ADD COLUMN opened_at TEXT;
 

@@ -3,6 +3,7 @@ fragment DiscussionActivityFields on Discussion {
   author {
     __typename
     login
+    avatarUrl
   }
   body
   createdAt

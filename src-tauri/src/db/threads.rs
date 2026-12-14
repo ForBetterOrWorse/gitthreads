@@ -11,6 +11,7 @@ use crate::db::{action_queue, attention_events};
 use crate::dto::{
     AttentionCategory, CloseReason, OwnerType, ParseEnumError, SubjectState, SubjectType, Thread,
 };
+use crate::github::graphql::BotAuthor;
 use crate::github::notification::Notification;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,8 +208,8 @@ pub fn attention_anchor(conn: &Connection, id: &str) -> rusqlite::Result<Option<
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedState {
     pub is_author: bool,
-    /// The normalized login of the bot that opened the thread.
-    pub bot_login: Option<String>,
+    /// The bot that opened the thread.
+    pub bot: Option<BotAuthor>,
     pub subject_state: Option<SubjectState>,
     pub is_draft: bool,
     pub close_reason: Option<CloseReason>,
@@ -250,7 +251,7 @@ fn shown_fields_differ(
             state.subject_state.map(SubjectState::as_str),
             state.close_reason.map(CloseReason::as_str),
             state.is_draft,
-            state.bot_login.is_some()
+            state.bot.is_some()
         ],
         |row| row.get::<_, bool>(0),
     )
@@ -269,8 +270,8 @@ pub fn store_activity(
         "UPDATE thread SET is_author = ?2, subject_state = ?3, close_reason = ?4,
             is_draft = ?7, latest_comment_body = ?5, checked_for = ?6,
             first_new_fragment = ?8, first_new_anchor = ?9, head_branch_exists = ?10,
-            head_branch_deletable = ?11, opened_by_bot = ?12, bot_login = ?13, opened_at = ?14,
-            has_person_reply = has_person_reply OR ?15
+            head_branch_deletable = ?11, opened_by_bot = ?12, bot_login = ?13, bot_avatar_url = ?14,
+            opened_at = ?15, has_person_reply = has_person_reply OR ?16
          WHERE id = ?1",
         params![
             id,
@@ -284,8 +285,9 @@ pub fn store_activity(
             activity.first_new_anchor,
             activity.state.head_branch_exists,
             activity.state.head_branch_deletable,
-            activity.state.bot_login.is_some(),
-            activity.state.bot_login,
+            activity.state.bot.is_some(),
+            activity.state.bot.as_ref().map(|bot| &bot.login),
+            activity.state.bot.as_ref().map(|bot| &bot.avatar_url),
             activity.opened_at,
             activity.has_person_reply,
         ],
@@ -306,7 +308,8 @@ pub fn store_state(
     conn.execute(
         "UPDATE thread SET is_author = ?2, subject_state = ?3, close_reason = ?4,
             is_draft = ?5, checked_for = ?6, head_branch_exists = ?7,
-            head_branch_deletable = ?8, opened_by_bot = ?9, bot_login = ?10
+            head_branch_deletable = ?8, opened_by_bot = ?9, bot_login = ?10,
+            bot_avatar_url = ?11
          WHERE id = ?1",
         params![
             id,
@@ -317,8 +320,9 @@ pub fn store_state(
             checked_for,
             state.head_branch_exists,
             state.head_branch_deletable,
-            state.bot_login.is_some(),
-            state.bot_login,
+            state.bot.is_some(),
+            state.bot.as_ref().map(|bot| &bot.login),
+            state.bot.as_ref().map(|bot| &bot.avatar_url),
         ],
     )?;
     Ok(changed)
@@ -1721,7 +1725,7 @@ mod tests {
         let activity = CheckedActivity {
             state: CheckedState {
                 is_author: true,
-                bot_login: None,
+                bot: None,
                 subject_state: Some(SubjectState::Open),
                 is_draft: false,
                 close_reason: None,
@@ -1773,7 +1777,7 @@ mod tests {
         );
         let state = CheckedState {
             is_author: false,
-            bot_login: None,
+            bot: None,
             subject_state: Some(SubjectState::Open),
             is_draft: false,
             close_reason: None,
@@ -1825,7 +1829,7 @@ mod tests {
         );
         let human = CheckedState {
             is_author: false,
-            bot_login: None,
+            bot: None,
             subject_state: Some(SubjectState::Open),
             is_draft: false,
             close_reason: None,
@@ -1837,7 +1841,10 @@ mod tests {
         assert_eq!(column::<Option<String>>(&conn, "1", "bot_login"), None);
 
         let bot = CheckedState {
-            bot_login: Some("dependabot".to_owned()),
+            bot: Some(BotAuthor {
+                login: "dependabot".to_owned(),
+                avatar_url: "https://avatars.githubusercontent.com/in/29110".to_owned(),
+            }),
             ..human
         };
         assert!(store_state(&conn, "1", &bot, "2026-11-16T07:00:00Z").unwrap());
@@ -1845,6 +1852,10 @@ mod tests {
         assert_eq!(
             column::<Option<String>>(&conn, "1", "bot_login").as_deref(),
             Some("dependabot")
+        );
+        assert_eq!(
+            column::<Option<String>>(&conn, "1", "bot_avatar_url").as_deref(),
+            Some("https://avatars.githubusercontent.com/in/29110")
         );
         assert!(list_for_ui(&conn).unwrap()[0].opened_by_bot);
         assert!(!store_state(&conn, "1", &bot, "2026-11-16T08:00:00Z").unwrap());
@@ -1860,7 +1871,7 @@ mod tests {
         );
         let state = CheckedState {
             is_author: false,
-            bot_login: None,
+            bot: None,
             subject_state: Some(SubjectState::Open),
             is_draft: false,
             close_reason: None,

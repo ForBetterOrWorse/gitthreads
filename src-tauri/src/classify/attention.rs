@@ -2,6 +2,7 @@ use chrono::DateTime;
 use regex::Regex;
 
 use crate::dto::{AttentionCategory, CloseReason, SubjectState, SubjectType};
+use crate::github::graphql::BotAuthor;
 use crate::links::event_fragment;
 
 pub fn is_checkable(subject_type: SubjectType) -> bool {
@@ -135,8 +136,8 @@ impl ActivityEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivityFacts {
     pub is_author: bool,
-    /// The normalized login of the bot that opened it.
-    pub bot_login: Option<String>,
+    /// The bot that opened it.
+    pub bot: Option<BotAuthor>,
     /// `None` for a discussion.
     pub state: Option<SubjectState>,
     /// A draft pull request. False for everything else.
@@ -626,7 +627,7 @@ mod tests {
     fn facts_with(events: Vec<ActivityEvent>, window_start: Option<&str>) -> ActivityFacts {
         ActivityFacts {
             is_author: false,
-            bot_login: None,
+            bot: None,
             state: None,
             is_draft: false,
             close_reason: None,
