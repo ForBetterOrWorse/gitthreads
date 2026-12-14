@@ -463,16 +463,6 @@ export function describeUnavailable(offline: boolean, rateLimitResumeAt: string 
   return rateLimitResumeAt === null ? null : `Unavailable until ${formatTime(rateLimitResumeAt)}`;
 }
 
-/** The success line under a custom rule list after a bot is added. */
-export function describeBotAdded(login: string): string {
-  return `Added ${login}.`;
-}
-
-/** The success line under a custom rule list after a bot is removed. */
-export function describeBotRemoved(login: string): string {
-  return `Removed ${login}.`;
-}
-
 /**
  * The Settings page's banner for a lost connection or a rate limit. Settings save on the user's computer, so only what asks GitHub waits:
  * the bot name lookup and Replace token. `null` while GitHub is reachable.
