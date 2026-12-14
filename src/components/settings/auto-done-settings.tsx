@@ -214,7 +214,9 @@ export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
   async function addBot(login: string): Promise<boolean> {
     try {
       await addAutoDoneBot(login);
-      setBots(await getAutoDoneBots());
+      // The new bot goes last so it is easy to find; the next visit sorts by name.
+      const reloaded = await getAutoDoneBots();
+      setBots([...reloaded.filter((bot) => bot.login !== login), ...reloaded.filter((bot) => bot.login === login)]);
     } catch {
       markResult('add', false);
       return false;
