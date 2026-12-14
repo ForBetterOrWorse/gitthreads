@@ -123,6 +123,9 @@ describe('AutoDoneSettings', () => {
             lookups[lookups.length - 1].resolve = resolve;
           });
         },
+        remove_auto_done_bot: ({ login }) => {
+          bots = bots.filter((bot) => bot.login !== login);
+        },
         add_auto_done_bot: ({ login }) => {
           bots = [{ login, rules: BOT_RULES.map((rule) => ({ rule, enabled: rule === 'bot-pr-closed' })) }];
         },
@@ -196,6 +199,7 @@ describe('AutoDoneSettings', () => {
       expect(screen.getByRole('button', { name: 'renovate Pull requests merged' })).toHaveAttribute('aria-pressed', 'false');
       expect(screen.queryByRole('combobox', { name: 'Bot name' })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Add custom rule' })).toHaveFocus();
+      expect(screen.getByText('Added')).toBeInTheDocument();
     });
 
     it('should offer a found bot as the only row, and add it when chosen', async () => {
@@ -253,6 +257,19 @@ describe('AutoDoneSettings', () => {
       expect(input).toHaveAccessibleDescription('renovate is already added.');
       expect(screen.queryByRole('option')).not.toBeInTheDocument();
       expect(lookups).toHaveLength(0);
+    });
+
+    it('should show and announce a success banner when a bot is removed', async () => {
+      bots = [{ login: 'renovate', rules: BOT_RULES.map((rule) => ({ rule, enabled: false })) }];
+      const user = setup();
+      render(<AutoDoneSettings page="bots" />);
+
+      const spoken: string[] = [];
+      setAnnouncer((message) => spoken.push(message));
+      await user.click(await screen.findByRole('button', { name: 'Remove renovate' }));
+
+      expect(await screen.findByText('Removed renovate.')).toBeInTheDocument();
+      expect(spoken).toEqual(['Removed renovate.']);
     });
 
     it('should explain an invalid name to screen readers, offer no Add, and skip the lookup', async () => {

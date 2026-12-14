@@ -1,5 +1,5 @@
 import { TrashIcon } from '@primer/octicons-react';
-import { Button, Heading, IconButton, Stack, Text, ToggleSwitch } from '@primer/react';
+import { Banner, Button, Heading, IconButton, Label, Stack, Text, ToggleSwitch } from '@primer/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AutoDonePage } from '../../store/view-store';
@@ -7,7 +7,8 @@ import type { AutoDoneBot } from '../../ipc/bindings/AutoDoneBot';
 import type { AutoDoneRule } from '../../ipc/bindings/AutoDoneRule';
 import type { AutoDoneSetting } from '../../ipc/bindings/AutoDoneSetting';
 import { addAutoDoneBot, getAutoDoneBots, getAutoDoneRules, removeAutoDoneBot, setAutoDoneBotRule, setAutoDoneRule } from '../../ipc/commands';
-import { announce } from '../live-region/announce';
+import { BOT_ADDED_TAG, describeBotAdded, describeBotRemoved } from '../feedback/github-errors';
+import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { AddBotField } from './add-bot-field';
 import styles from './auto-done-settings.module.css';
 import { SettingSaveError } from './setting-save-error';
@@ -96,6 +97,8 @@ type AutoDoneGroupProps = {
   heading: string;
   level?: 'h3' | 'h4';
   caption?: string;
+  /** Sits beside the heading, such as the Added tag. */
+  tag?: ReactNode;
   action?: ReactNode;
   rows: RuleRow[];
   isOn: (rule: AutoDoneRule) => boolean;
@@ -103,16 +106,19 @@ type AutoDoneGroupProps = {
   onChange: (rule: AutoDoneRule, enabled: boolean) => void;
 };
 
-function AutoDoneGroup({ heading, level = 'h3', caption, action, rows, isOn, hasFailed, onChange }: AutoDoneGroupProps) {
+function AutoDoneGroup({ heading, level = 'h3', caption, tag, action, rows, isOn, hasFailed, onChange }: AutoDoneGroupProps) {
   const headingId = useId();
 
   return (
     <Stack gap="condensed">
       <Stack gap="none">
         <Stack direction="horizontal" align="center" justify="space-between" gap="condensed">
-          <Heading as={level} variant="small" id={headingId} className={level === 'h4' ? styles.subheading : undefined}>
-            {heading}
-          </Heading>
+          <Stack direction="horizontal" align="center" gap="condensed">
+            <Heading as={level} variant="small" id={headingId} className={level === 'h4' ? styles.subheading : undefined}>
+              {heading}
+            </Heading>
+            {tag}
+          </Stack>
           {action}
         </Stack>
         {caption ? (
@@ -130,7 +136,21 @@ function AutoDoneGroup({ heading, level = 'h3', caption, action, rows, isOn, has
   );
 }
 
-function BotSection({ bot, removeFailed, hasFailed, onChange, onRemove }: { bot: AutoDoneBot; removeFailed: boolean; hasFailed: (rule: AutoDoneRule) => boolean; onChange: (rule: AutoDoneRule, enabled: boolean) => void; onRemove: () => void }) {
+function BotSection({
+  bot,
+  added,
+  removeFailed,
+  hasFailed,
+  onChange,
+  onRemove,
+}: {
+  bot: AutoDoneBot;
+  added: boolean;
+  removeFailed: boolean;
+  hasFailed: (rule: AutoDoneRule) => boolean;
+  onChange: (rule: AutoDoneRule, enabled: boolean) => void;
+  onRemove: () => void;
+}) {
   const errorId = useId();
 
   return (
@@ -138,6 +158,7 @@ function BotSection({ bot, removeFailed, hasFailed, onChange, onRemove }: { bot:
       <AutoDoneGroup
         heading={bot.login}
         level="h4"
+        tag={added ? <Label variant="success">{BOT_ADDED_TAG}</Label> : undefined}
         action={<IconButton size="small" icon={TrashIcon} aria-label={`Remove ${bot.login}`} aria-describedby={removeFailed ? errorId : undefined} onClick={onRemove} />}
         rows={rowsFor('bot')}
         isOn={(rule) => bot.rules.some((setting) => setting.rule === rule && setting.enabled)}
@@ -167,6 +188,8 @@ export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
   const [bots, setBots] = useState<AutoDoneBot[] | null>(null);
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
   const [adding, setAdding] = useState(false);
+  const [addedLogin, setAddedLogin] = useState<string | null>(null);
+  const [removedLogin, setRemovedLogin] = useState<string | null>(null);
   const addInput = useRef<HTMLInputElement | null>(null);
   const addButton = useRef<HTMLButtonElement | null>(null);
   const wasAdding = useRef(false);
@@ -222,7 +245,8 @@ export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
       return false;
     }
     markResult('add', true);
-    announce(`Added ${login}.`);
+    setAddedLogin(login);
+    setRemovedLogin(null);
     setAdding(false);
     return true;
   }
@@ -237,7 +261,13 @@ export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
     }
     markResult(key, true);
     setBots((current) => loaded(current).filter((bot) => bot.login !== login));
-    announce(`Removed ${login}.`);
+    setRemovedLogin(login);
+    setAddedLogin((current) => (current === login ? null : current));
+    (addButton.current ?? addInput.current)?.focus();
+  }
+
+  function dismissRemoved() {
+    setRemovedLogin(null);
     (addButton.current ?? addInput.current)?.focus();
   }
 
@@ -254,6 +284,9 @@ export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
     }
     wasAdding.current = adding;
   }, [adding]);
+
+  useAnnounceOnShow(addedLogin === null ? null : describeBotAdded(addedLogin));
+  useAnnounceOnShow(removedLogin === null ? null : describeBotRemoved(removedLogin));
 
   if (!settings || !bots) {
     return null;
@@ -278,12 +311,18 @@ export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
             <BotSection
               key={bot.login}
               bot={bot}
+              added={bot.login === addedLogin}
               removeFailed={failed.has(`remove:${bot.login}`)}
               hasFailed={(rule) => failed.has(`${bot.login}:${rule}`)}
               onChange={(rule, enabled) => void changeBot(bot.login, rule, enabled)}
               onRemove={() => void removeBot(bot.login)}
             />
           ))}
+          {removedLogin ? (
+            <Banner title="Bot removed" hideTitle variant="success" onDismiss={dismissRemoved}>
+              <Banner.Description>{describeBotRemoved(removedLogin)}</Banner.Description>
+            </Banner>
+          ) : null}
           {adding ? (
             <Stack gap="normal">
               <AddBotField listed={bots.map((bot) => bot.login)} onAdd={addBot} failed={failed.has('add')} inputRef={addInput} />

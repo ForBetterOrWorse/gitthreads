@@ -508,6 +508,18 @@ export function describeSignInProblem(problem: SignInProblem, purpose: SignInPur
 export const SETTING_SAVE_FAILED = "Couldn't save this setting. Free up disk space on your computer, then try the switch again.";
 
 /** Shown in the custom rule menu for a name that breaks GitHub's account name rule. The core rejects it with the same text. */
+/** The tag beside a bot's name after it is added. Screen readers hear the sentence from `describeBotAdded`. */
+export const BOT_ADDED_TAG = 'Added';
+
+export function describeBotAdded(login: string): string {
+  return `Added ${login}.`;
+}
+
+/** The success line in the banner above Add custom rule after a bot is removed. */
+export function describeBotRemoved(login: string): string {
+  return `Removed ${login}.`;
+}
+
 /** Shown under the Add custom rule field when the typed bot already has its own section. */
 export function describeBotAlreadyAdded(login: string): string {
   return `${login} is already added.`;
