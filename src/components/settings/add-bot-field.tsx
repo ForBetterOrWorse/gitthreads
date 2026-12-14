@@ -1,4 +1,4 @@
-import { Autocomplete, Avatar, FormControl, Spinner, Stack, VisuallyHidden } from '@primer/react';
+import { Autocomplete, Avatar, FormControl, Spinner, Stack } from '@primer/react';
 import { useEffect, useId, useState } from 'react';
 import type { Ref } from 'react';
 import type { AutocompleteMenuProps } from '@primer/react';
@@ -77,7 +77,7 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
   }
   // A name row already answers the typing, so a lookup that found nothing or failed adds only noise beside it.
   const statusMessage = invalid
-    ? BOT_NAME_INVALID
+    ? null
     : isListed
       ? `'${name}' already has its own settings.`
       : lookupName === null || result === null
@@ -89,7 +89,7 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
             : result.kind === 'notFound'
               ? describeBotNotFound(lookupName)
               : BOT_LOOKUP_UNAVAILABLE;
-  useAnnounceOnShow(statusMessage);
+  useAnnounceOnShow(invalid ? BOT_NAME_INVALID : statusMessage);
 
   const items: AutocompleteMenuProps['items'] = logins.sort().map((login) => ({
     id: login,
@@ -108,7 +108,7 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
   }
 
   // With no text and no suggestions, the menu would show and announce an empty list.
-  const hasMenu = name !== '' || items.length > 0;
+  const hasMenu = !invalid && (name !== '' || items.length > 0);
 
   return (
     <Stack gap="none">
@@ -120,7 +120,7 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
             block
             value={text}
             onChange={(event) => setText(event.currentTarget.value)}
-            aria-invalid={invalid ? true : undefined}
+            validationStatus={invalid ? 'error' : undefined}
             aria-describedby={[invalid ? invalidId : null, failed ? errorId : null].filter(Boolean).join(' ') || undefined}
           />
           {hasMenu ? (
@@ -150,8 +150,12 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
             </Autocomplete.Overlay>
           ) : null}
         </Autocomplete>
+        {invalid ? (
+          <FormControl.Validation id={invalidId} variant="error">
+            {BOT_NAME_INVALID}
+          </FormControl.Validation>
+        ) : null}
       </FormControl>
-      {invalid ? <VisuallyHidden id={invalidId}>{BOT_NAME_INVALID}</VisuallyHidden> : null}
       <SettingSaveError id={errorId} failed={failed} />
     </Stack>
   );

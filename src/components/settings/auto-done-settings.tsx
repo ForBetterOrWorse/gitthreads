@@ -285,7 +285,7 @@ export function AutoDoneSettings({ page }: { page: AutoDonePage }) {
             />
           ))}
           {adding ? (
-            <Stack gap="condensed">
+            <Stack gap="normal">
               <AddBotField listed={bots.map((bot) => bot.login)} onAdd={addBot} failed={failed.has('add')} inputRef={addInput} />
               <div>
                 <Button size="small" onClick={stopAdding}>
