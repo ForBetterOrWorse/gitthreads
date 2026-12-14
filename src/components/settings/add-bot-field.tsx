@@ -4,7 +4,7 @@ import type { Ref } from 'react';
 import type { AutocompleteMenuProps } from '@primer/react';
 import type { BotLookup } from '../../ipc/bindings/BotLookup';
 import { knownBots, lookUpBot } from '../../ipc/commands';
-import { BOT_LOOKUP_UNAVAILABLE, BOT_NAME_INVALID, describeBotNotFound } from '../feedback/github-errors';
+import { BOT_LOOKUP_UNAVAILABLE, BOT_NAME_INVALID, describeBotAlreadyAdded, describeBotNotFound } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import styles from './add-bot-field.module.css';
 import { SettingSaveError } from './setting-save-error';
@@ -76,20 +76,10 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
     logins.push(foundLogin);
   }
   // A name row already answers the typing, so a lookup that found nothing or failed adds only noise beside it.
-  const statusMessage = invalid
-    ? null
-    : isListed
-      ? `'${name}' already has its own settings.`
-      : lookupName === null || result === null
-        ? null
-        : result.kind === 'found'
-          ? `Found '${result.login}' on GitHub.`
-          : logins.length > 0
-            ? null
-            : result.kind === 'notFound'
-              ? describeBotNotFound(lookupName)
-              : BOT_LOOKUP_UNAVAILABLE;
-  useAnnounceOnShow(invalid ? BOT_NAME_INVALID : statusMessage);
+  const statusMessage = lookupName === null || result === null ? null : result.kind === 'found' ? `Found '${result.login}' on GitHub.` : logins.length > 0 ? null : result.kind === 'notFound' ? describeBotNotFound(lookupName) : BOT_LOOKUP_UNAVAILABLE;
+  // A name that can't be added shows under the field. The drop-down only holds what the user can choose or what GitHub said.
+  const fieldMessage = invalid ? BOT_NAME_INVALID : isListed ? describeBotAlreadyAdded(name) : null;
+  useAnnounceOnShow(fieldMessage ?? statusMessage);
 
   const items: AutocompleteMenuProps['items'] = logins.sort().map((login) => ({
     id: login,
@@ -111,7 +101,7 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
   }
 
   // With no text and no suggestions, the menu would show and announce an empty list.
-  const hasMenu = !invalid && (name !== '' || items.length > 0);
+  const hasMenu = fieldMessage === null && (name !== '' || items.length > 0);
 
   return (
     <Stack gap="none">
@@ -123,8 +113,8 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
             block
             value={text}
             onChange={(event) => setText(event.currentTarget.value)}
-            validationStatus={invalid ? 'error' : undefined}
-            aria-describedby={[invalid ? invalidId : null, failed ? errorId : null].filter(Boolean).join(' ') || undefined}
+            validationStatus={fieldMessage !== null ? 'error' : undefined}
+            aria-describedby={[fieldMessage !== null ? invalidId : null, failed ? errorId : null].filter(Boolean).join(' ') || undefined}
           />
           {hasMenu ? (
             <Autocomplete.Overlay className={styles.overlay}>
@@ -153,9 +143,9 @@ export function AddBotField({ listed, onAdd, failed, inputRef }: Props) {
             </Autocomplete.Overlay>
           ) : null}
         </Autocomplete>
-        {invalid ? (
+        {fieldMessage !== null ? (
           <FormControl.Validation id={invalidId} variant="error">
-            {BOT_NAME_INVALID}
+            {fieldMessage}
           </FormControl.Validation>
         ) : null}
       </FormControl>

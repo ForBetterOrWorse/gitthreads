@@ -85,6 +85,7 @@ The Add custom rule box in Settings, Auto-done, By bots asks GitHub whether a ty
 - **The result shows inside the Add custom rule box's drop-down.** A found bot, a name that is not a bot or doesn't exist, and a lookup that couldn't reach GitHub each show there, with no banner and no box elsewhere on the page. Offline, a rate limit, a server error, and a rejected token all count as the lookup being unavailable, and the app banner already states the cause.
 - **A failed or negative lookup doesn't block adding.** The lookup is advice. A private bot owned by an organization can be invisible to the user's token, so the user can still add the typed name.
 - **A name that breaks the name rule shows the rule under the field, with no drop-down.** The app sends no request and offers no way to add it.
+- **A name that is already added shows "<name> is already added." under the field, with no drop-down.** The app sends no request and offers no way to add it again.
 
 ## Queued actions
 

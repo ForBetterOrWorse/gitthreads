@@ -241,6 +241,20 @@ describe('AutoDoneSettings', () => {
       expect(screen.queryByText("No bot named 'reno' on GitHub.")).not.toBeInTheDocument();
     });
 
+    it('should say under the field that a typed bot is already added, and offer no Add', async () => {
+      bots = [{ login: 'renovate', rules: BOT_RULES.map((rule) => ({ rule, enabled: false })) }];
+      const user = setup();
+      render(<AutoDoneSettings page="bots" />);
+
+      const input = await openField(user);
+      await user.type(input, 'Renovate[bot]');
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(input).toHaveAccessibleDescription('renovate is already added.');
+      expect(screen.queryByRole('option')).not.toBeInTheDocument();
+      expect(lookups).toHaveLength(0);
+    });
+
     it('should explain an invalid name to screen readers, offer no Add, and skip the lookup', async () => {
       const user = setup();
       render(<AutoDoneSettings page="bots" />);

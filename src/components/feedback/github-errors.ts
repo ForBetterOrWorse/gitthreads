@@ -508,6 +508,11 @@ export function describeSignInProblem(problem: SignInProblem, purpose: SignInPur
 export const SETTING_SAVE_FAILED = "Couldn't save this setting. Free up disk space on your computer, then try the switch again.";
 
 /** Shown in the custom rule menu for a name that breaks GitHub's account name rule. The core rejects it with the same text. */
+/** Shown under the Add custom rule field when the typed bot already has its own section. */
+export function describeBotAlreadyAdded(login: string): string {
+  return `${login} is already added.`;
+}
+
 export const BOT_NAME_INVALID = 'Use only letters, numbers, and hyphens.';
 
 /** Shown in the custom rule menu when the bot lookup couldn't reach GitHub. The name can still be added. */
