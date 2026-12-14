@@ -3,9 +3,9 @@ use rusqlite::{Connection, Row, types::Type};
 
 use super::format::{
     BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupAlertRule, BackupAttentionEvent,
-    BackupAutoDoneRule, BackupPreferences, BackupThread,
+    BackupAutoDoneBot, BackupAutoDoneRule, BackupPreferences, BackupThread,
 };
-use crate::db::{account, auto_done_rules};
+use crate::db::{account, auto_done_bots, auto_done_rules};
 use crate::dto::{
     AlertScope, AttentionCategory, AutoDoneRule, CloseReason, SubjectState, SubjectType,
 };
@@ -40,6 +40,7 @@ fn read_account(
         avatar_url: account.avatar_url.clone(),
         alert_rules: read_alert_rules(conn)?,
         auto_done_rules: read_auto_done_rules(conn)?,
+        auto_done_bots: read_auto_done_bots(conn)?,
         threads: read_threads(conn)?,
         attention_events: read_attention_events(conn)?,
     })
@@ -72,6 +73,16 @@ fn read_auto_done_rules(conn: &Connection) -> rusqlite::Result<Vec<BackupAutoDon
         .map(|rule| BackupAutoDoneRule {
             rule,
             enabled: on.contains(&rule),
+        })
+        .collect())
+}
+
+fn read_auto_done_bots(conn: &Connection) -> rusqlite::Result<Vec<BackupAutoDoneBot>> {
+    Ok(auto_done_bots::list(conn)?
+        .into_iter()
+        .map(|bot| BackupAutoDoneBot {
+            login: bot.login,
+            rules: bot.rules.into_iter().map(|(rule, _)| rule).collect(),
         })
         .collect())
 }

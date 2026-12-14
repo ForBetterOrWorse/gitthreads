@@ -47,16 +47,22 @@ pub fn list(conn: &Connection) -> rusqlite::Result<Vec<AutoDoneBotRow>> {
     Ok(bots)
 }
 
-/// Lists a bot. Each Bots switch that is On starts On for the bot, with the same `enabled_at`.
-/// A bot already listed is left as it is.
-pub fn add(conn: &Connection, login: &str, now: DateTime<Utc>) -> rusqlite::Result<()> {
-    let tx = conn.unchecked_transaction()?;
-    let added = tx.execute(
+/// Lists a bot with every switch Off. Returns false, and changes nothing, when the bot is already
+/// listed. It opens no transaction, so a caller that already holds one can use it.
+pub fn insert(conn: &Connection, login: &str, now: DateTime<Utc>) -> rusqlite::Result<bool> {
+    let added = conn.execute(
         "INSERT INTO auto_done_bot (login, added_at) VALUES (?1, ?2)
          ON CONFLICT (login) DO NOTHING",
         params![login, now.to_rfc3339_opts(SecondsFormat::Secs, true)],
     )?;
-    if added > 0 {
+    Ok(added > 0)
+}
+
+/// Lists a bot. Each Bots switch that is On starts On for the bot, with the same `enabled_at`.
+/// A bot already listed is left as it is.
+pub fn add(conn: &Connection, login: &str, now: DateTime<Utc>) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if insert(&tx, login, now)? {
         tx.execute(
             "INSERT INTO auto_done_bot_rule (login, rule, enabled_at)
              SELECT ?1, rule, enabled_at FROM auto_done_rule WHERE rule LIKE 'bot-%'",

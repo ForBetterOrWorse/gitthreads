@@ -9,7 +9,7 @@ use crate::dto::{
 };
 
 pub const BACKUP_FORMAT: &str = "gitthreads-backup";
-pub const BACKUP_VERSION: u32 = 2;
+pub const BACKUP_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,6 +58,10 @@ pub struct BackupAccount {
     /// Export writes all 13 rules. A backup without the field leaves the local rules alone.
     #[serde(default)]
     pub auto_done_rules: Vec<BackupAutoDoneRule>,
+    /// Every listed bot with its On switches. A backup without the field (version 2) lists no
+    /// bots, and import never removes a bot.
+    #[serde(default)]
+    pub auto_done_bots: Vec<BackupAutoDoneBot>,
     pub threads: Vec<BackupThread>,
     pub attention_events: Vec<BackupAttentionEvent>,
 }
@@ -75,6 +79,15 @@ pub struct BackupAlertRule {
 pub struct BackupAutoDoneRule {
     pub rule: AutoDoneRule,
     pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupAutoDoneBot {
+    /// Normalized login, such as `dependabot`.
+    pub login: String,
+    /// The Bots switches that are On. Only `is_bot_rule()` rules are valid.
+    pub rules: Vec<AutoDoneRule>,
 }
 
 /// Every `thread` column except `latest_comment_body`, `checked_for`, `first_new_fragment`,
