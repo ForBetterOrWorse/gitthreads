@@ -34,14 +34,14 @@
   "dependencies": {
     "@primer/css": "22.3.3",
     "@primer/octicons-react": "19.43.0",
-    "@primer/primitives": "11.10.0",
+    "@primer/primitives": "11.10.1",
     "@primer/react": "38.48.0",
-    "@tanstack/react-virtual": "3.14.31",
+    "@tanstack/react-virtual": "3.14.32",
     "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-os": "2.4.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-resizable-panels": "4.27.0",
+    "react-resizable-panels": "4.27.2",
     "zustand": "5.1.0"
   },
   "devDependencies": {
@@ -66,12 +66,12 @@
     "eslint-plugin-testing-library": "7.16.3",
     "graphql": "17.1.0",
     "jsdom": "31.0.1",
-    "msw": "3.0.8",
-    "prettier": "3.10.1",
+    "msw": "3.0.10",
+    "prettier": "3.10.2",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.74.0",
-    "vite": "8.4.1",
+    "typescript-eslint": "8.75.0",
+    "vite": "8.4.2",
     "vitest": "5.1.2"
   }
 }
