@@ -197,7 +197,7 @@ describe('App', () => {
 
   it('should show the changelog screen when GitHub changelog is chosen from the account menu', async () => {
     const user = userEvent.setup();
-    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox, mark_changelog_seen: () => undefined });
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox });
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'octocat' }));
     await user.click(screen.getByRole('menuitem', { name: /GitHub changelog/ }));

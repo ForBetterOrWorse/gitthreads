@@ -1,4 +1,4 @@
-import { ActionList, ActionMenu, Avatar, Label, Stack, VisuallyHidden } from '@primer/react';
+import { ActionList, ActionMenu, Avatar, Stack, VisuallyHidden } from '@primer/react';
 import { GearIcon, MegaphoneIcon, SignOutIcon, XCircleIcon } from '@primer/octicons-react';
 import { KeybindingHint } from '@primer/react/experimental';
 import { platform } from '@tauri-apps/plugin-os';
@@ -8,7 +8,7 @@ import { queuedActionCount, quitApp } from '../../ipc/commands';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { focusPane } from '../../hooks/focus-pane';
 import { useAppUpdateStore } from '../../store/app-update-store';
-import { useChangelogStore } from '../../store/changelog-store';
+import { useViewStore } from '../../store/view-store';
 import { useSessionStore } from '../../store/session-store';
 import { SignOutDialog } from '../dialogs/sign-out-dialog';
 import { UpdateDot } from '../update-dot/update-dot';
@@ -36,7 +36,6 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
   const triggerRef = useRef<HTMLButtonElement>(null);
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
   const signOut = useSessionStore((state) => state.signOut);
-  const hasUnseenChangelog = useChangelogStore((state) => state.hasUnseen);
   const versionReady = useAppUpdateStore((state) => state.appUpdate?.ready != null);
 
   const [signOutOpen, setSignOutOpen] = useState(false);
@@ -62,7 +61,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
   }
 
   function openChangelog() {
-    useChangelogStore.getState().open();
+    useViewStore.getState().openChangelog();
     // The menu hands focus back to its trigger as it closes, which would leave focus on the inbox's footer.
     requestAnimationFrame(() => focusPane('navigation'));
   }
@@ -90,7 +89,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
                 </ActionList.LeadingVisual>
                 Keyboard shortcuts
                 {singleKeyShortcuts ? (
-                  <ActionList.TrailingVisual className={styles.trailing}>
+                  <ActionList.TrailingVisual className={styles.shortcutHint}>
                     <KeybindingHint keys="Shift+/" />
                   </ActionList.TrailingVisual>
                 ) : null}
@@ -109,11 +108,6 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
                 <MegaphoneIcon />
               </ActionList.LeadingVisual>
               GitHub changelog
-              {hasUnseenChangelog ? (
-                <ActionList.TrailingVisual className={styles.trailing}>
-                  <Label variant="accent">Updated</Label>
-                </ActionList.TrailingVisual>
-              ) : null}
             </ActionList.Item>
             <ActionList.Divider />
             <ActionList.Item onSelect={() => void handleSignOut()}>

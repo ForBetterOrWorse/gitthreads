@@ -29,6 +29,6 @@
   white-space: nowrap;
 }
 
-.trailing {
+.shortcutHint {
   margin-inline-start: var(--base-size-24);
 }

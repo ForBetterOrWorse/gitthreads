@@ -30,7 +30,7 @@ describe('ChangelogList', () => {
 
   beforeEach(() => {
     setRead.mockReset();
-    useChangelogStore.setState({ posts: POSTS, lastCheck: null, loaded: true, hasUnseen: false });
+    useChangelogStore.setState({ posts: POSTS, lastCheck: null, loaded: true });
     useViewStore.setState({ screen: 'changelog' });
     useViewStore.getState().setChangelogProduct(null);
     useViewStore.getState().setChangelogOpenId(null);
