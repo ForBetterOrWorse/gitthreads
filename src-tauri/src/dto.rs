@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::error::AppError;
+use crate::news::Source;
 
 /// A bot's login as the app stores and compares it: lowercase, without the `[bot]` suffix REST
 /// adds (`Dependabot[bot]` becomes `dependabot`).
@@ -86,10 +87,12 @@ pub struct AttentionEventRef {
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct NewsPost {
     pub guid: String,
+    pub source: Source,
     pub title: String,
     pub url: String,
     /// RFC 3339, in UTC.
     pub published_at: String,
+    /// The changelog post type, or the blog section.
     pub kind: Option<String>,
     pub labels: Vec<String>,
     pub read: bool,

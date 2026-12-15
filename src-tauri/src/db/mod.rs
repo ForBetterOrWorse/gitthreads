@@ -4,8 +4,8 @@ pub mod alert_rules;
 pub mod attention_events;
 pub mod auto_done_bots;
 pub mod auto_done_rules;
-pub mod news;
 pub mod conversations;
+pub mod news;
 pub mod threads;
 
 use std::path::Path;
@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
-pub const SCHEMA_VERSION: i32 = 13;
+pub const SCHEMA_VERSION: i32 = 12;
 
 const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0001_initial.sql"),
@@ -28,7 +28,6 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0010_opened_by_bot.sql"),
     include_str!("migrations/0011_auto_done_bots.sql"),
     include_str!("migrations/0012_news.sql"),
-    include_str!("migrations/0013_news_done.sql"),
 ];
 
 /// Why opening the app's database failed.

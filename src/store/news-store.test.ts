@@ -5,7 +5,7 @@ import { useNewsStore } from './news-store';
 import { useViewStore } from './view-store';
 
 function post(guid: string, read: boolean): NewsPost {
-  return { guid, title: guid, url: `https://github.blog/changelog/${guid}`, publishedAt: '2026-01-01T00:00:00Z', kind: null, labels: [], read };
+  return { guid, source: 'changelog', title: guid, url: `https://github.blog/changelog/${guid}`, publishedAt: '2026-01-01T00:00:00Z', kind: null, labels: [], read };
 }
 
 describe('news store', () => {

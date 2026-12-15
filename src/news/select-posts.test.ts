@@ -3,7 +3,7 @@ import type { NewsPost } from '../ipc/bindings/NewsPost';
 import { kindTree, selectPosts } from './select-posts';
 
 function post(guid: string, overrides: Partial<NewsPost> = {}): NewsPost {
-  return { guid, title: guid, url: `https://github.blog/changelog/${guid}`, publishedAt: '2026-01-01T00:00:00Z', kind: null, labels: [], read: false, ...overrides };
+  return { guid, source: 'changelog', title: guid, url: `https://github.blog/changelog/${guid}`, publishedAt: '2026-01-01T00:00:00Z', kind: null, labels: [], read: false, ...overrides };
 }
 
 const POSTS = [

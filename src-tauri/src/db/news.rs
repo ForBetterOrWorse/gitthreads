@@ -4,8 +4,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::types::Type;
 use rusqlite::{Connection, Transaction, params};
 
-use crate::news::FeedPost;
 use crate::dto::NewsPost;
+use crate::news::{FeedPost, Source};
 
 fn stamp(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::Secs, true)
@@ -15,9 +15,10 @@ fn stamp(time: DateTime<Utc>) -> String {
 /// `done` flags. Returns how many posts were new.
 pub fn upsert_posts(tx: &Transaction, posts: &[FeedPost]) -> rusqlite::Result<usize> {
     let mut stmt = tx.prepare(
-        "INSERT INTO news_post (guid, title, url, published_at, kind, labels, body_html)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        "INSERT INTO news_post (guid, source, title, url, published_at, kind, labels, body_html)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT (guid) DO UPDATE SET
+             source = excluded.source,
              title = excluded.title,
              url = excluded.url,
              published_at = excluded.published_at,
@@ -33,6 +34,7 @@ pub fn upsert_posts(tx: &Transaction, posts: &[FeedPost]) -> rusqlite::Result<us
         }
         stmt.execute(params![
             post.guid,
+            post.source.as_str(),
             post.title,
             post.url,
             stamp(post.published_at),
@@ -44,54 +46,70 @@ pub fn upsert_posts(tx: &Transaction, posts: &[FeedPost]) -> rusqlite::Result<us
     Ok(inserted)
 }
 
-/// Whether no post is stored.
-pub fn is_empty(conn: &Connection) -> rusqlite::Result<bool> {
+/// Whether no post of the source is stored.
+pub fn is_empty(conn: &Connection, source: Source) -> rusqlite::Result<bool> {
     conn.query_row(
-        "SELECT NOT EXISTS (SELECT 1 FROM news_post)",
-        [],
+        "SELECT NOT EXISTS (SELECT 1 FROM news_post WHERE source = ?1)",
+        params![source.as_str()],
         |row| row.get(0),
     )
 }
 
-/// Which of the guids are already stored.
-pub fn known_guids(conn: &Connection, guids: &[&str]) -> rusqlite::Result<HashSet<String>> {
-    let mut stmt = conn.prepare("SELECT 1 FROM news_post WHERE guid = ?1")?;
+/// Which of the guids the source already has stored.
+pub fn known_guids(
+    conn: &Connection,
+    source: Source,
+    guids: &[&str],
+) -> rusqlite::Result<HashSet<String>> {
+    let mut stmt = conn.prepare("SELECT 1 FROM news_post WHERE guid = ?1 AND source = ?2")?;
     let mut found = HashSet::new();
     for guid in guids {
-        if stmt.exists(params![guid])? {
+        if stmt.exists(params![guid, source.as_str()])? {
             found.insert((*guid).to_owned());
         }
     }
     Ok(found)
 }
 
-/// Deletes the done posts published before the cutoff. A post published exactly at it stays, and
-/// a post that isn't done stays at any age.
-pub fn delete_done_older_than(tx: &Transaction, cutoff: DateTime<Utc>) -> rusqlite::Result<usize> {
+/// Deletes the source's done posts published before the cutoff. A post published exactly at it
+/// stays, and a post that isn't done stays at any age.
+pub fn delete_done_older_than(
+    tx: &Transaction,
+    source: Source,
+    cutoff: DateTime<Utc>,
+) -> rusqlite::Result<usize> {
     tx.execute(
-        "DELETE FROM news_post WHERE done = 1 AND published_at < ?1",
-        params![stamp(cutoff)],
+        "DELETE FROM news_post WHERE source = ?1 AND done = 1 AND published_at < ?2",
+        params![source.as_str(), stamp(cutoff)],
     )
 }
 
 /// The posts that aren't done, newest first, without their bodies.
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<NewsPost>> {
     conn.prepare(
-        "SELECT guid, title, url, published_at, kind, labels, read
+        "SELECT guid, source, title, url, published_at, kind, labels, read
          FROM news_post WHERE done = 0 ORDER BY published_at DESC, guid",
     )?
     .query_map([], |row| {
-        let labels: String = row.get(5)?;
+        let source: String = row.get(1)?;
+        let labels: String = row.get(6)?;
         Ok(NewsPost {
             guid: row.get(0)?,
-            title: row.get(1)?,
-            url: row.get(2)?,
-            published_at: row.get(3)?,
-            kind: row.get(4)?,
-            labels: serde_json::from_str(&labels).map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(5, Type::Text, Box::new(error))
+            source: Source::from_column(&source).ok_or_else(|| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    1,
+                    Type::Text,
+                    format!("unknown news source {source}").into(),
+                )
             })?,
-            read: row.get(6)?,
+            title: row.get(2)?,
+            url: row.get(3)?,
+            published_at: row.get(4)?,
+            kind: row.get(5)?,
+            labels: serde_json::from_str(&labels).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(6, Type::Text, Box::new(error))
+            })?,
+            read: row.get(7)?,
         })
     })?
     .collect()
@@ -153,6 +171,7 @@ mod tests {
 
     fn post(guid: &str, title: &str, day: u32) -> FeedPost {
         FeedPost {
+            source: Source::Changelog,
             guid: guid.to_owned(),
             title: title.to_owned(),
             url: format!("https://github.blog/changelog/{guid}"),
@@ -208,7 +227,10 @@ mod tests {
         assert_eq!(upsert(&mut conn, &[post("a", "A", 1)]), 0);
         let guids: Vec<_> = list(&conn).unwrap().into_iter().map(|p| p.guid).collect();
         assert_eq!(guids, ["b"]);
-        assert_eq!(known_guids(&conn, &["a"]).unwrap().len(), 1);
+        assert_eq!(
+            known_guids(&conn, Source::Changelog, &["a"]).unwrap().len(),
+            1
+        );
     }
 
     fn row_count(conn: &Connection) -> i64 {
@@ -230,11 +252,62 @@ mod tests {
         mark_done(&conn, &["old-done".to_owned(), "edge-done".to_owned()]).unwrap();
         let cutoff = Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap();
         let tx = conn.transaction().unwrap();
-        assert_eq!(delete_done_older_than(&tx, cutoff).unwrap(), 1);
+        assert_eq!(
+            delete_done_older_than(&tx, Source::Changelog, cutoff).unwrap(),
+            1
+        );
         tx.commit().unwrap();
         assert_eq!(row_count(&conn), 2);
         let guids: Vec<_> = list(&conn).unwrap().into_iter().map(|p| p.guid).collect();
         assert_eq!(guids, ["old-unread"]);
+    }
+
+    fn blog_post(guid: &str, day: u32) -> FeedPost {
+        FeedPost {
+            source: Source::Blog,
+            kind: Some("Security".to_owned()),
+            labels: Vec::new(),
+            ..post(guid, guid, day)
+        }
+    }
+
+    #[test]
+    fn should_scope_emptiness_and_known_guids_to_the_source() {
+        let (_dir, mut conn) = temp_db();
+        upsert(&mut conn, &[post("a", "A", 1)]);
+        assert!(!is_empty(&conn, Source::Changelog).unwrap());
+        assert!(is_empty(&conn, Source::Blog).unwrap());
+        assert!(known_guids(&conn, Source::Blog, &["a"]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn should_delete_done_posts_of_the_given_source_only() {
+        let (_dir, mut conn) = temp_db();
+        upsert(&mut conn, &[post("c", "C", 1), blog_post("b", 1)]);
+        mark_done(&conn, &["c".to_owned(), "b".to_owned()]).unwrap();
+        let cutoff = Utc.with_ymd_and_hms(2026, 12, 20, 10, 0, 0).unwrap();
+        let tx = conn.transaction().unwrap();
+        assert_eq!(
+            delete_done_older_than(&tx, Source::Blog, cutoff).unwrap(),
+            1
+        );
+        tx.commit().unwrap();
+        assert!(known_guids(&conn, Source::Blog, &["b"]).unwrap().is_empty());
+        assert_eq!(
+            known_guids(&conn, Source::Changelog, &["c"]).unwrap().len(),
+            1
+        );
+    }
+
+    #[test]
+    fn should_list_the_source_with_each_post() {
+        let (_dir, mut conn) = temp_db();
+        upsert(&mut conn, &[post("c", "C", 1), blog_post("b", 2)]);
+        let posts = list(&conn).unwrap();
+        assert_eq!(posts[0].source, Source::Blog);
+        assert_eq!(posts[0].kind.as_deref(), Some("Security"));
+        assert!(posts[0].labels.is_empty());
+        assert_eq!(posts[1].source, Source::Changelog);
     }
 
     #[test]
@@ -259,7 +332,7 @@ mod tests {
     fn should_return_only_stored_guids_from_known_guids() {
         let (_dir, mut conn) = temp_db();
         upsert(&mut conn, &[post("a", "A", 1)]);
-        let found = known_guids(&conn, &["a", "z"]).unwrap();
+        let found = known_guids(&conn, Source::Changelog, &["a", "z"]).unwrap();
         assert_eq!(found, HashSet::from(["a".to_owned()]));
     }
 

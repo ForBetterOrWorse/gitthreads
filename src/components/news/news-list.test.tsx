@@ -20,7 +20,7 @@ afterAll(() => {
 });
 
 function post(overrides: Partial<NewsPost>): NewsPost {
-  return { guid: 'g', title: 'A post', url: 'https://github.blog/changelog/a', publishedAt: new Date().toISOString(), kind: 'Improvement', labels: ['Actions'], read: false, ...overrides };
+  return { guid: 'g', source: 'changelog', title: 'A post', url: 'https://github.blog/changelog/a', publishedAt: new Date().toISOString(), kind: 'Improvement', labels: ['Actions'], read: false, ...overrides };
 }
 
 const POSTS = [post({ guid: 'a', title: 'Actions runner update', kind: 'Improvement', labels: ['Actions'] }), post({ guid: 'b', title: 'Copilot chat release', kind: 'Release', labels: ['Copilot'] })];

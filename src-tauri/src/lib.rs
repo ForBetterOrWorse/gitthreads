@@ -3,7 +3,6 @@ pub mod alerts;
 pub mod app_update;
 pub mod auth;
 pub mod backup;
-pub mod news;
 pub mod classify;
 pub mod commands;
 pub mod config;
@@ -14,6 +13,7 @@ pub mod error;
 pub mod github;
 pub mod links;
 pub mod mcp;
+pub mod news;
 pub mod state;
 pub mod storage;
 pub mod sync;
@@ -32,11 +32,11 @@ use dto::{RateLimitHold, SessionStatus, SyncStatus};
 use auth::credentials::{CredentialStore, FileStore, KeychainStore};
 use auth::refresh::Auth;
 use auth::session::{Launch, ensure_data_dir};
-use news::fetch::FeedClient;
 use commands::session::SESSION_CHANGED_EVENT;
 use config::Config;
 use dto::Session;
 use github::GitHubClient;
+use news::fetch::FeedClient;
 use state::AppState;
 use sync::poller::{RATE_LIMIT_HOLD_EVENT, stored_status};
 
@@ -73,7 +73,7 @@ fn build_state(
         session,
     } = auth::session::launch(&config, &data_dir, credentials.as_ref())?;
     let github = GitHubClient::new(&config)?;
-    let news_feed = FeedClient::new(&config)?;
+    let news_feeds = FeedClient::feeds(&config)?;
     forward_rate_limit_holds(app, &github);
     let session = Arc::new(RwLock::new(session));
     let emitter = app.clone();
@@ -99,7 +99,7 @@ fn build_state(
         session,
         sync: Mutex::new(None),
         action_queue: Mutex::new(None),
-        news_feed,
+        news_feeds,
         news: Mutex::new(None),
         news_check: Arc::new(Mutex::new(None)),
         recently_done: Arc::new(actions::RecentlyDone::default()),

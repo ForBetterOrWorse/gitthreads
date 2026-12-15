@@ -2,6 +2,8 @@ CREATE INDEX attention_event_uncleared ON attention_event (thread_id, created_at
 
 CREATE INDEX news_post_published ON news_post (published_at DESC);
 
+CREATE INDEX news_post_source_published ON news_post (source, published_at DESC);
+
 CREATE INDEX thread_bookmarked_updated ON thread (updated_at DESC) WHERE bookmarked = 1;
 
 CREATE INDEX thread_done_updated ON thread (is_done, updated_at DESC);
@@ -75,6 +77,7 @@ CREATE TABLE conversation (
 
 CREATE TABLE news_post (
     guid TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
     title TEXT NOT NULL,
     url TEXT NOT NULL,
     published_at TEXT NOT NULL,
@@ -82,8 +85,9 @@ CREATE TABLE news_post (
     labels TEXT NOT NULL,
     body_html TEXT NOT NULL,
     read INTEGER NOT NULL DEFAULT 0,
-    seen INTEGER NOT NULL DEFAULT 0
-, done INTEGER NOT NULL DEFAULT 0);
+    seen INTEGER NOT NULL DEFAULT 0,
+    done INTEGER NOT NULL DEFAULT 0
+);
 
 CREATE TABLE team (
     org_login TEXT NOT NULL,

@@ -13,11 +13,11 @@ use crate::auth::credentials::CredentialStore;
 use crate::auth::device_flow::Cancel;
 use crate::auth::refresh::Auth;
 use crate::auth::session::SessionContext;
-use crate::news::check::{NEWS_CHANGED_EVENT, NewsHandle};
-use crate::news::fetch::FeedClient;
 use crate::config::Config;
-use crate::dto::{NewsCheck, LaunchState, Session, SyncStatus};
+use crate::dto::{LaunchState, NewsCheck, Session, SyncStatus};
 use crate::github::GitHubClient;
+use crate::news::check::{NEWS_CHANGED_EVENT, NewsHandle};
+use crate::news::fetch::{FeedClient, Feeds};
 use crate::sync::poller::{
     SyncCommand, SyncHandle, SyncShared, SyncStart, TauriEvents, TokioSleeper,
 };
@@ -51,8 +51,8 @@ pub struct AppState {
     pub sync: Mutex<Option<SyncHandle>>,
     /// The action queue worker. It runs exactly while the poller runs.
     pub action_queue: Mutex<Option<ActionQueue>>,
-    /// The changelog feed client, built once. It sends no credentials.
-    pub news_feed: FeedClient,
+    /// The news feed clients, built once. They send no credentials.
+    pub news_feeds: Feeds<FeedClient>,
     /// The news loop. It runs exactly while the poller runs.
     pub news: Mutex<Option<NewsHandle>>,
     /// The last news check, cleared when the loop stops.
@@ -118,7 +118,7 @@ impl AppState {
         }
         let emitter = app.clone();
         let news = NewsHandle::start(
-            self.news_feed.clone(),
+            self.news_feeds.clone(),
             Arc::clone(&self.db),
             Arc::clone(&self.news_check),
             SystemClock,

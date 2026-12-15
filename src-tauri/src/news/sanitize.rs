@@ -44,6 +44,9 @@ static POLICY: LazyLock<Builder<'static>> = LazyLock::new(|| {
             ],
         )
         // Viewers start playback themselves, and only metadata loads until they do.
+        // The blog's video embeds are a link with a thumbnail. The thumbnail is dropped, and
+        // the UI turns the link into a play button.
+        .add_tag_attributes("a", ["aria-label", "data-video-play"])
         .set_tag_attribute_value("video", "controls", "")
         .set_tag_attribute_value("video", "preload", "metadata")
         .set_tag_attribute_value("img", "loading", "lazy")
@@ -187,6 +190,15 @@ mod tests {
                 "<iframe src=\"https://blog.github.com/x\"></iframe><form><button>b</button></form><object data=\"x\"></object>",
                 &[],
                 &["iframe", "<form", "object"],
+            ),
+            (
+                "<div data-embed-url=\"https://www.youtube-nocookie.com/embed/abc\" data-title=\"Demo\"><a href=\"https://www.youtube.com/watch?v=abc\" aria-label=\"Play video: Demo\" data-video-play=\"\"><img src=\"https://i.ytimg.com/vi/abc/hqdefault.jpg\" alt=\"Demo\"></a></div>",
+                &[
+                    "href=\"https://www.youtube.com/watch?v=abc\"",
+                    "aria-label=\"Play video: Demo\"",
+                    "data-video-play=\"\"",
+                ],
+                &["src=", "ytimg", "data-embed-url", "data-title"],
             ),
             (
                 "<a href=\"https://docs.github.com/x\">d</a><a href=\"javascript:alert(1)\">j</a><a href=\"/rel\">r</a>",

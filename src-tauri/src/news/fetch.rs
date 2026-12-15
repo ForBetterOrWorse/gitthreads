@@ -1,4 +1,4 @@
-//! The changelog feed over HTTP. This client sends no credentials and follows redirects only
+//! GitHub's news feeds over HTTP. This client sends no credentials and follows redirects only
 //! between GitHub's own blog hosts.
 
 use std::future::Future;
@@ -9,6 +9,7 @@ use reqwest::redirect::{Attempt, Policy};
 use reqwest::{Client, StatusCode};
 use url::Url;
 
+use super::Source;
 use crate::config::Config;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -31,7 +32,7 @@ pub enum FetchError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum BuildError {
-    #[error("the changelog feed URL is not valid: {0}")]
+    #[error("a news feed URL is not valid: {0}")]
     Url(#[from] url::ParseError),
     #[error("could not build the news client: {0}")]
     Client(#[from] reqwest::Error),
@@ -45,6 +46,22 @@ pub trait PageSource: Send + Sync {
     fn page(&self, n: u32) -> PageFuture<'_>;
 }
 
+/// One page source per feed.
+#[derive(Clone)]
+pub struct Feeds<S> {
+    pub changelog: S,
+    pub blog: S,
+}
+
+impl<S> Feeds<S> {
+    pub fn each(&self) -> [(Source, &S); 2] {
+        [
+            (Source::Changelog, &self.changelog),
+            (Source::Blog, &self.blog),
+        ]
+    }
+}
+
 #[derive(Clone)]
 pub struct FeedClient {
     client: Client,
@@ -52,16 +69,22 @@ pub struct FeedClient {
 }
 
 impl FeedClient {
-    pub fn new(config: &Config) -> Result<Self, BuildError> {
+    pub fn feeds(config: &Config) -> Result<Feeds<Self>, BuildError> {
         let client = Client::builder()
             .https_only(!config.mock_mode)
             .timeout(TIMEOUT)
             .user_agent("GitThreads")
             .redirect(Policy::custom(follow_policy))
             .build()?;
-        Ok(Self {
-            client,
-            feed_url: Url::parse(&config.changelog_feed_url)?,
+        Ok(Feeds {
+            changelog: Self {
+                client: client.clone(),
+                feed_url: Url::parse(&config.changelog_feed_url)?,
+            },
+            blog: Self {
+                client,
+                feed_url: Url::parse(&config.blog_feed_url)?,
+            },
         })
     }
 

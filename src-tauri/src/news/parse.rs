@@ -1,12 +1,12 @@
-//! Turns the changelog RSS feed into posts. The feed is untrusted input: an item that fails any
+//! Turns a GitHub RSS feed (changelog or blog) into posts. The feed is untrusted input: an item that fails any
 //! rule below is skipped, and the rest of the feed is kept.
 
 use chrono::{DateTime, Utc};
 use rss::{Category, Channel, Item};
 use url::Url;
 
-use super::FeedPost;
 use super::sanitize::sanitize_post_html;
+use super::{FeedPost, Source};
 
 const MAX_GUID_BYTES: usize = 512;
 const POST_HOSTS: &[&str] = &["blog.github.com", "github.blog"];
@@ -17,28 +17,40 @@ const FOOTER_MARKER: &str = " appeared first on ";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ParseError {
-    #[error("changelog feed is not valid RSS: {0}")]
+    #[error("news feed is not valid RSS: {0}")]
     Feed(#[from] rss::Error),
 }
 
-pub fn parse_feed(xml: &str) -> Result<Vec<FeedPost>, ParseError> {
+pub fn parse_feed(source: Source, xml: &str) -> Result<Vec<FeedPost>, ParseError> {
     let channel = Channel::read_from(xml.as_bytes())?;
-    Ok(channel.items().iter().filter_map(parse_item).collect())
+    Ok(channel
+        .items()
+        .iter()
+        .filter_map(|item| parse_item(source, item))
+        .collect())
 }
 
-fn parse_item(item: &Item) -> Option<FeedPost> {
+fn parse_item(source: Source, item: &Item) -> Option<FeedPost> {
     let guid = parse_guid(item)?;
     let title = item.title().map(str::trim).filter(|t| !t.is_empty())?;
     let url = item.link().filter(|link| is_post_url(link))?;
     let published_at = parse_date(item.pub_date()?)?;
     let body = item.content().or(item.description()).unwrap_or_default();
+    let (kind, labels) = match source {
+        Source::Changelog => (
+            parse_kind(item.categories()),
+            parse_labels(item.categories()),
+        ),
+        Source::Blog => (Some(parse_section(item.categories())?), Vec::new()),
+    };
     Some(FeedPost {
+        source,
         guid: guid.to_owned(),
         title: title.to_owned(),
         url: url.to_owned(),
         published_at,
-        kind: parse_kind(item.categories()),
-        labels: parse_labels(item.categories()),
+        kind,
+        labels,
         body_html: sanitize_post_html(strip_footer(body)),
     })
 }
@@ -78,6 +90,15 @@ fn category_names<'a>(
 fn parse_kind(categories: &[Category]) -> Option<String> {
     category_names(categories, TYPE_DOMAIN)
         .next()
+        .map(str::to_owned)
+}
+
+/// A blog post's section is its first category. The other categories are loose tags.
+fn parse_section(categories: &[Category]) -> Option<String> {
+    categories
+        .first()
+        .map(|category| category.name().trim())
+        .filter(|name| !name.is_empty())
         .map(str::to_owned)
 }
 
@@ -145,7 +166,7 @@ mod tests {
 
     #[test]
     fn should_map_fields_from_the_fixture() {
-        let posts = parse_feed(FIXTURE).unwrap();
+        let posts = parse_feed(Source::Changelog, FIXTURE).unwrap();
         assert_eq!(posts.len(), 4);
 
         let first = &posts[0];
@@ -198,7 +219,7 @@ mod tests {
              <category domain=\"changelog-label\">Copilot</category>\
              <category domain=\"changelog-label\">  </category></item>",
         )]);
-        let posts = parse_feed(&xml).unwrap();
+        let posts = parse_feed(Source::Changelog, &xml).unwrap();
         assert_eq!(posts[0].kind.as_deref(), Some("Improvement"));
         assert_eq!(posts[0].labels, ["Copilot", "CLI"]);
     }
@@ -210,8 +231,39 @@ mod tests {
              <pubDate>Mon, 14 Dec 2026 20:10:38 +0000</pubDate><guid>g</guid>\
              <category domain=\"changelog-label\">Copilot</category></item>",
         )]);
-        let posts = parse_feed(&xml).unwrap();
+        let posts = parse_feed(Source::Changelog, &xml).unwrap();
         assert_eq!(posts[0].kind, None);
+    }
+
+    fn blog_item(guid: &str, categories: &str) -> String {
+        format!(
+            "<item><title>T</title><link>https://blog.github.com/security/x</link>\
+             <pubDate>Mon, 14 Dec 2026 20:10:38 +0000</pubDate><guid>{guid}</guid>\
+             {categories}</item>"
+        )
+    }
+
+    #[test]
+    fn should_take_a_blog_kind_from_the_first_category_and_leave_labels_empty() {
+        let xml = feed(&[blog_item(
+            "g",
+            "<category> Security </category><category>AI &amp; ML</category>\
+             <category domain=\"changelog-label\">Copilot</category>",
+        )]);
+        let posts = parse_feed(Source::Blog, &xml).unwrap();
+        assert_eq!(posts[0].source, Source::Blog);
+        assert_eq!(posts[0].kind.as_deref(), Some("Security"));
+        assert!(posts[0].labels.is_empty());
+    }
+
+    #[test]
+    fn should_skip_a_blog_item_without_a_usable_category() {
+        let xml = feed(&[
+            blog_item("none", ""),
+            blog_item("blank", "<category>  </category>"),
+            blog_item("ok", "<category>Engineering</category>"),
+        ]);
+        assert_eq!(guids(&parse_feed(Source::Blog, &xml).unwrap()), ["ok"]);
     }
 
     #[test]
@@ -245,7 +297,7 @@ mod tests {
         ];
         for (name, bad) in cases {
             let xml = feed(&[valid_item("before"), bad.clone(), valid_item("after")]);
-            let posts = parse_feed(&xml).unwrap();
+            let posts = parse_feed(Source::Changelog, &xml).unwrap();
             assert_eq!(guids(&posts), ["before", "after"], "{name}");
         }
     }
@@ -257,12 +309,15 @@ mod tests {
             item("a", "https://blog.github.com/changelog/x/", date, "T"),
             item("b", "https://github.blog/changelog/x/", date, "T"),
         ]);
-        assert_eq!(guids(&parse_feed(&xml).unwrap()), ["a", "b"]);
+        assert_eq!(
+            guids(&parse_feed(Source::Changelog, &xml).unwrap()),
+            ["a", "b"]
+        );
     }
 
     #[test]
     fn should_strip_the_footer_from_every_body() {
-        let posts = parse_feed(FIXTURE).unwrap();
+        let posts = parse_feed(Source::Changelog, FIXTURE).unwrap();
         for post in &posts {
             assert!(!post.body_html.is_empty(), "{}", post.guid);
             assert!(
@@ -280,7 +335,7 @@ mod tests {
              <pubDate>Mon, 14 Dec 2026 20:10:38 +0000</pubDate><guid>g</guid>\
              <description><![CDATA[<p>Summary</p>\n<p>The post <a href=\"https://blog.github.com/changelog/x/\">T</a> appeared first on <a href=\"https://blog.github.com\">The GitHub Blog</a>.</p>\n]]></description></item>",
         )]);
-        let posts = parse_feed(&xml).unwrap();
+        let posts = parse_feed(Source::Changelog, &xml).unwrap();
         assert_eq!(posts[0].body_html, "<p>Summary</p>");
     }
 
@@ -290,7 +345,7 @@ mod tests {
             "<item><title>T</title><link>https://github.blog/changelog/x</link>\
              <pubDate>Mon, 14 Dec 2026 20:10:38 +0000</pubDate><guid>g</guid></item>",
         )]);
-        let posts = parse_feed(&xml).unwrap();
+        let posts = parse_feed(Source::Changelog, &xml).unwrap();
         assert_eq!(posts[0].body_html, "");
     }
 
@@ -301,7 +356,7 @@ mod tests {
              <pubDate>Mon, 14 Dec 2026 20:10:38 +0000</pubDate><guid>g</guid>\
              <content:encoded><![CDATA[<p>Hi</p><script>alert(1)</script>]]></content:encoded></item>",
         )]);
-        let posts = parse_feed(&xml).unwrap();
+        let posts = parse_feed(Source::Changelog, &xml).unwrap();
         assert_eq!(posts[0].body_html, "<p>Hi</p>");
     }
 
@@ -313,7 +368,7 @@ mod tests {
             "not xml at all",
         ];
         for xml in cases {
-            assert!(parse_feed(xml).is_err(), "{xml}");
+            assert!(parse_feed(Source::Changelog, xml).is_err(), "{xml}");
         }
     }
 }

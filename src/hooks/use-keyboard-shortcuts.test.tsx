@@ -262,7 +262,7 @@ describe('useKeyboardShortcuts', () => {
       markDone.mockReset();
       installTauriMocks({ set_news_read: (args) => setRead(args), mark_news_done: (args) => markDone(args) });
       useNewsStore.setState({
-        posts: [{ guid: 'p1', title: 'Runner update', url: 'https://github.blog/changelog/p1', publishedAt: new Date().toISOString(), kind: 'Improvement', labels: ['Actions'], read: false }],
+        posts: [{ guid: 'p1', source: 'changelog', title: 'Runner update', url: 'https://github.blog/changelog/p1', publishedAt: new Date().toISOString(), kind: 'Improvement', labels: ['Actions'], read: false }],
         loaded: true,
       });
       useViewStore.setState({ screen: 'news' });

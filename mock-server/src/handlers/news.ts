@@ -1,4 +1,5 @@
 import { http, HttpResponse, type RequestHandler } from 'msw';
+import { BLOG_POSTS, type BlogPost } from '../data/blog-posts';
 import { NEWS_POSTS, type NewsPost } from '../data/news-posts';
 
 const PAGE_SIZE = 10;
@@ -39,19 +40,42 @@ function renderItem(post: NewsPost, now: number): string {
   ].join('');
 }
 
-/** GitHub's changelog feed, paged ten items at a time, newest first. Dates are relative to the request so the app's 30-day cutoff is always reachable. */
+function renderBlogItem(post: BlogPost, now: number): string {
+  const published = new Date(now - post.daysAgo * DAY_MS);
+  published.setUTCHours(post.hour, 0, 0, 0);
+  const link = `${BLOG}/${post.section.path}/${post.slug}/`;
+  const footer = `<p>The post <a href="${link}">${escapeXml(post.title)}</a> appeared first on <a href="${BLOG}">The GitHub Blog</a>.</p>`;
+  const description = `<p>${escapeXml(post.summary)}</p>${footer}`;
+  const content = `<p>${escapeXml(post.summary)}</p>${post.body ?? ''}<p>Read more in the <a href="https://docs.github.com/en/${post.slug}">GitHub Docs</a>.</p>${footer}`;
+  return [
+    '<item>',
+    `<title>${escapeXml(post.title)}</title>`,
+    `<link>${link}</link>`,
+    `<guid isPermaLink="false">${link}</guid>`,
+    `<pubDate>${published.toUTCString()}</pubDate>`,
+    `<category><![CDATA[${post.section.name}]]></category>`,
+    '<category><![CDATA[Copilot]]></category>',
+    `<description><![CDATA[${description}]]></description>`,
+    `<content:encoded><![CDATA[${content}]]></content:encoded>`,
+    '</item>',
+  ].join('');
+}
+
+function feedResponse(request: Request, title: string, link: string, render: (now: number) => string[]): HttpResponse<string | null> {
+  const requested = Number(new URL(request.url).searchParams.get('paged') ?? '1');
+  const page = Number.isInteger(requested) && requested >= 1 ? requested : 1;
+  const items = render(Date.now()).slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  if (items.length === 0) {
+    return new HttpResponse(null, { status: 404 });
+  }
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>${title}</title><link>${link}</link><description>The latest updates to GitHub.</description>${items.join('')}</channel></rss>`;
+  return new HttpResponse(xml, { headers: { 'content-type': 'application/rss+xml; charset=UTF-8' } });
+}
+
+/** GitHub's changelog and blog feeds, paged ten items at a time, newest first. Dates are relative to the request so the app's 30-day cutoff is always reachable. */
 export function createNewsHandlers(): RequestHandler[] {
   return [
-    http.get('/changelog/feed/', ({ request }) => {
-      const requested = Number(new URL(request.url).searchParams.get('paged') ?? '1');
-      const page = Number.isInteger(requested) && requested >= 1 ? requested : 1;
-      const posts = NEWS_POSTS.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-      if (posts.length === 0) {
-        return new HttpResponse(null, { status: 404 });
-      }
-      const now = Date.now();
-      const xml = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>GitHub Changelog</title><link>${BLOG}/changelog</link><description>The latest updates to GitHub.</description>${posts.map((post) => renderItem(post, now)).join('')}</channel></rss>`;
-      return new HttpResponse(xml, { headers: { 'content-type': 'application/rss+xml; charset=UTF-8' } });
-    }),
+    http.get('/changelog/feed/', ({ request }) => feedResponse(request, 'GitHub Changelog', `${BLOG}/changelog`, (now) => NEWS_POSTS.map((post) => renderItem(post, now)))),
+    http.get('/blog/feed/', ({ request }) => feedResponse(request, 'The GitHub Blog', BLOG, (now) => BLOG_POSTS.map((post) => renderBlogItem(post, now)))),
   ];
 }
