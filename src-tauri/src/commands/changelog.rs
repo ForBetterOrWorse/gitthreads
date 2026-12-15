@@ -22,8 +22,7 @@ pub fn read_changelog(
     })
 }
 
-/// The post's body, or an empty string when no such post is stored, for example after a check
-/// deleted it.
+/// The post's body, or an empty string when no such post is stored.
 fn read_post_body(db: &ClosableDb, guid: &str) -> Result<String, AppError> {
     with_conn(db, |conn| {
         Ok(changelog::body(conn, guid)?.unwrap_or_default())
@@ -62,6 +61,13 @@ pub async fn set_changelog_read(
 ) -> Result<(), AppError> {
     with_conn(&app.state::<AppState>().db, |conn| {
         Ok(changelog::set_read(conn, &guids, read)?)
+    })
+}
+
+#[tauri::command]
+pub async fn mark_changelog_done(app: AppHandle, guids: Vec<String>) -> Result<(), AppError> {
+    with_conn(&app.state::<AppState>().db, |conn| {
+        Ok(changelog::mark_done(conn, &guids)?)
     })
 }
 

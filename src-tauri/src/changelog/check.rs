@@ -1,5 +1,5 @@
 //! Keeps the stored changelog posts current: a check at session start and every four hours,
-//! older feed pages to fill a gap, and a 30-day retention. `check` and `run` take their source,
+//! older feed pages to fill a gap, and a 30-day window for done posts. `check` and `run` take their source,
 //! clock, and sleeper as arguments, so tests drive them with fakes.
 
 use std::collections::HashSet;
@@ -22,14 +22,16 @@ use crate::sync::poller::Sleeper;
 
 pub const CHANGELOG_CHANGED_EVENT: &str = "changelog-changed";
 
-const RETENTION_DAYS: i64 = 30;
+/// How far back a check stores posts. A done post's row is deleted only once it is older than
+/// this, so the feed can't list it again and bring it back.
+const WINDOW_DAYS: i64 = 30;
 const MAX_PAGES: u32 = 10;
 const CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
 const RETRY_INTERVAL: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CheckOutcome {
-    /// Posts were added or deleted.
+    /// Posts were added, or done posts deleted.
     Changed,
     Unchanged,
     /// The loop was stopped or the database closed, so nothing was written.
@@ -54,14 +56,14 @@ struct PageFacts {
 }
 
 /// Fetches page 1 and, when the stored posts have a gap, older pages. Then stores the posts from
-/// the last 30 days and deletes older ones.
+/// the last 30 days and deletes older done posts. A post that isn't done stays at any age.
 pub async fn check(
     source: &impl PageSource,
     db: &ClosableDb,
     stopped: &AtomicBool,
     now: DateTime<Utc>,
 ) -> Result<CheckOutcome, CheckError> {
-    let cutoff = now - chrono::Duration::days(RETENTION_DAYS);
+    let cutoff = now - chrono::Duration::days(WINDOW_DAYS);
     let mut posts = parse_feed(&read_page(source, 1).await?)?;
     let Some((was_empty, mut facts)) = ({
         let guard = lock_db(db);
@@ -104,7 +106,7 @@ pub async fn check(
     }
     let tx = conn.transaction()?;
     let added = store::upsert_posts(&tx, &posts)?;
-    let deleted = store::delete_older_than(&tx, cutoff)?;
+    let deleted = store::delete_done_older_than(&tx, cutoff)?;
     tx.commit()?;
     Ok(if added > 0 || deleted > 0 {
         CheckOutcome::Changed
@@ -386,15 +388,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_not_store_old_posts_and_should_delete_stored_ones_past_the_cutoff() {
-        let db = db_with(&[("expired", 29), ("stays", 5)]);
-        let tomorrow = now() + chrono::Duration::days(2);
+    async fn should_not_store_old_posts_and_should_delete_only_done_ones_past_the_cutoff() {
+        let db = db_with(&[("old-done", 29), ("old-unread", 29), ("stays", 5)]);
+        store::mark_done(
+            lock_db(&db).as_ref().unwrap(),
+            &["old-done".to_owned(), "stays".to_owned()],
+        )
+        .unwrap();
+        let in_two_days = now() + chrono::Duration::days(2);
         let source = FakeSource::new(vec![page(&[("fresh", 1), ("ancient", 40), ("stays", 5)])]);
-        let outcome = check(&source, &db, &AtomicBool::new(false), tomorrow)
+        let outcome = check(&source, &db, &AtomicBool::new(false), in_two_days)
             .await
             .unwrap();
         assert_eq!(outcome, CheckOutcome::Changed);
-        assert_eq!(stored(&db), ["fresh", "stays"]);
+        assert_eq!(stored(&db), ["fresh", "old-unread"]);
+        let known =
+            store::known_guids(lock_db(&db).as_ref().unwrap(), &["old-done", "stays"]).unwrap();
+        assert_eq!(known, HashSet::from(["stays".to_owned()]));
     }
 
     #[tokio::test]

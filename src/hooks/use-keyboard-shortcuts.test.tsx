@@ -163,6 +163,7 @@ describe('useKeyboardShortcuts', () => {
 
   describe('on the changelog screen', () => {
     const setRead = vi.fn();
+    const markDone = vi.fn();
 
     function ChangelogHarness() {
       useKeyboardShortcuts({ onShowShortcuts });
@@ -181,7 +182,8 @@ describe('useKeyboardShortcuts', () => {
 
     beforeEach(() => {
       setRead.mockReset();
-      installTauriMocks({ set_changelog_read: (args) => setRead(args) });
+      markDone.mockReset();
+      installTauriMocks({ set_changelog_read: (args) => setRead(args), mark_changelog_done: (args) => markDone(args) });
       useChangelogStore.setState({
         posts: [{ guid: 'p1', title: 'Runner update', url: 'https://github.blog/changelog/p1', publishedAt: new Date().toISOString(), kind: 'Improvement', products: ['Actions'], read: false }],
         loaded: true,
@@ -202,7 +204,7 @@ describe('useKeyboardShortcuts', () => {
       expect(setRead).toHaveBeenCalledWith({ guids: ['p1'], read: true });
     });
 
-    it('should leave the inbox selection and its threads alone on e', async () => {
+    it('should mark the focused post as done with e and leave the inbox selection and its threads alone', async () => {
       const user = userEvent.setup();
       useViewStore.setState({ selection: new Set(['a']), focusedId: 'a', openId: 'a' });
       render(<ChangelogHarness />);
@@ -210,6 +212,7 @@ describe('useKeyboardShortcuts', () => {
 
       await user.keyboard('e');
 
+      expect(markDone).toHaveBeenCalledWith({ guids: ['p1'] });
       expect(actions()).toEqual([]);
       expect(useViewStore.getState().selection).toEqual(new Set(['a']));
     });

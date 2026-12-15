@@ -27,6 +27,36 @@ describe('changelog store', () => {
     expect(useViewStore.getState().failure?.message).toMatch(/^Couldn't mark posts as read\./);
   });
 
+  it('should close the open post and drop it from the selection when it is marked done', async () => {
+    installTauriMocks({ mark_changelog_done: () => undefined });
+    useViewStore.getState().setChangelogOpenId('a');
+    useViewStore.getState().setChangelogSelection(new Set(['a', 'c']));
+
+    await useChangelogStore.getState().markDone(['a']);
+
+    expect(useChangelogStore.getState().posts.map((p) => p.guid)).toEqual(['b', 'c']);
+    expect(useViewStore.getState().changelog.openId).toBeNull();
+    expect(useViewStore.getState().changelog.selection).toEqual(new Set(['c']));
+  });
+
+  it('should put done posts back and show the banner when saving fails', async () => {
+    installTauriMocks({
+      mark_changelog_done: () => {
+        throw new Error('disk full');
+      },
+    });
+
+    await useChangelogStore.getState().markDone(['a', 'c']);
+
+    expect(
+      useChangelogStore
+        .getState()
+        .posts.map((p) => p.guid)
+        .sort()
+    ).toEqual(['a', 'b', 'c']);
+    expect(useViewStore.getState().failure?.message).toMatch(/^Couldn't mark posts as done\./);
+  });
+
   it('should keep the change when saving works', async () => {
     installTauriMocks({ set_changelog_read: () => undefined });
 

@@ -1,4 +1,4 @@
-import { DotFillIcon, ReadIcon } from '@primer/octicons-react';
+import { CheckIcon, DotFillIcon, ReadIcon } from '@primer/octicons-react';
 import { Checkbox, IconButton, Label, RelativeTime, Stack } from '@primer/react';
 import type { ChangeEvent, CSSProperties, KeyboardEvent, MouseEvent } from 'react';
 import type { ChangelogPost } from '../../ipc/bindings/ChangelogPost';
@@ -23,11 +23,12 @@ type ChangelogRowProps = {
   onOpen: (guid: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
   onFocusRow: (guid: string) => void;
+  onDone: (post: ChangelogPost) => void;
   onToggleRead: (post: ChangelogPost) => void;
   onOpenOnGithub: (post: ChangelogPost) => void;
 };
 
-export function ChangelogRow({ post, index, offset, open, tabbable, selected, onToggleSelect, registerRow, onOpen, onKeyDown, onFocusRow, onToggleRead, onOpenOnGithub }: ChangelogRowProps) {
+export function ChangelogRow({ post, index, offset, open, tabbable, selected, onToggleSelect, registerRow, onOpen, onKeyDown, onFocusRow, onDone, onToggleRead, onOpenOnGithub }: ChangelogRowProps) {
   const unread = !post.read;
   const products = post.products.join(', ');
   // GitHub's page shows the first label and how many more. The row's name and the post header list them all.
@@ -64,7 +65,7 @@ export function ChangelogRow({ post, index, offset, open, tabbable, selected, on
       data-unread={unread}
       data-selected={selected}
       tabIndex={tabIndex}
-      className={`${styles.row} ${styles.twoActions}`}
+      className={`${styles.row} ${styles.threeActions}`}
       style={position}
       onClick={handleClick}
       onFocus={() => onFocusRow(post.guid)}
@@ -98,6 +99,7 @@ export function ChangelogRow({ post, index, offset, open, tabbable, selected, on
         </span>
         <div className={styles.actions}>
           <Stack direction="horizontal" align="center" gap="tight">
+            <IconButton icon={CheckIcon} aria-label="Mark as done" variant="invisible" size="small" tabIndex={tabIndex} onClick={() => onDone(post)} />
             <IconButton icon={unread ? ReadIcon : DotFillIcon} aria-label={unread ? 'Mark as read' : 'Mark as unread'} variant="invisible" size="small" tabIndex={tabIndex} onClick={() => onToggleRead(post)} />
             <IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" variant="invisible" size="small" tabIndex={tabIndex} onClick={() => onOpenOnGithub(post)} />
           </Stack>

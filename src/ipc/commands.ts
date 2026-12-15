@@ -45,6 +45,7 @@ export type CommandTable = {
   get_changelog_post_body: { args: { guid: string }; result: string };
   set_changelog_read: { args: { guids: string[]; read: boolean }; result: void };
   mark_changelog_seen: { args: undefined; result: void };
+  mark_changelog_done: { args: { guids: string[] }; result: void };
   get_inbox: { args: undefined; result: Inbox };
   refresh_inbox: { args: undefined; result: void };
   check_now: { args: undefined; result: void };
@@ -254,6 +255,11 @@ export function setChangelogRead(guids: string[], read: boolean): Promise<void> 
 /** Rejects with the error message string. */
 export function markChangelogSeen(): Promise<void> {
   return call('mark_changelog_seen');
+}
+
+/** Rejects with the error message string. */
+export function markChangelogDone(guids: string[]): Promise<void> {
+  return call('mark_changelog_done', { guids });
 }
 
 /** Rejects with the error message string. */

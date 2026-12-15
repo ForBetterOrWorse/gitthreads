@@ -21,9 +21,9 @@
   --row-overlay: none;
 }
 
-/* Changelog rows show two actions. */
-.twoActions {
-  --action-count: 2;
+/* Changelog rows show three actions. */
+.threeActions {
+  --action-count: 3;
 }
 
 .row:has(.meta) {

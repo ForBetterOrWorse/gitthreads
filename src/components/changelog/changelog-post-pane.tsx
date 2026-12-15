@@ -1,4 +1,4 @@
-import { DotFillIcon, ReadIcon } from '@primer/octicons-react';
+import { CheckIcon, DotFillIcon, ReadIcon } from '@primer/octicons-react';
 import { ActionBar, Heading, Label, Stack } from '@primer/react';
 import '@primer/css/dist/markdown.css';
 import { useEffect, useState } from 'react';
@@ -63,6 +63,7 @@ function PostHeader({ post }: { post: ChangelogPost }) {
         )}
         {post.products.length === 0 ? null : <span>{post.products.join(', ')}</span>}
         <ActionBar aria-label="Changelog post actions" size="small" flush className={styles.actions}>
+          <ActionBar.IconButton icon={CheckIcon} aria-label="Mark as done" onClick={() => void useChangelogStore.getState().markDone([post.guid])} />
           <ActionBar.IconButton icon={post.read ? DotFillIcon : ReadIcon} aria-label={post.read ? 'Mark as unread' : 'Mark as read'} onClick={() => void useChangelogStore.getState().setRead([post.guid], !post.read)} />
           <ActionBar.IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" onClick={() => void openLink(post.url)} />
         </ActionBar>

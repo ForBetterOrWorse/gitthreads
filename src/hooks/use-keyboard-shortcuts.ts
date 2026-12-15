@@ -167,8 +167,12 @@ function toggleChangelogSelection(post: ChangelogPost) {
   announce(count === 0 ? 'Selection cleared' : `${count} selected`);
 }
 
-/** The changelog's single keys. Triage, bookmark, mute, and new-items keys have no counterpart here, so they are absent. Each returns whether it acted. */
+/** The changelog's single keys. Bookmark, mute, and new-items keys have no counterpart here, so they are absent. Each returns whether it acted. */
 const CHANGELOG_KEYS: Record<string, (targets: ChangelogPost[], shiftKey: boolean, inContent: boolean) => boolean> = {
+  e: (targets) => {
+    void useChangelogStore.getState().markDone(targets.map((post) => post.guid));
+    return true;
+  },
   r: (targets, shiftKey) => {
     void useChangelogStore.getState().setRead(
       targets.map((post) => post.guid),

@@ -1,4 +1,4 @@
-import { DotFillIcon, DotIcon, ReadIcon, TagIcon } from '@primer/octicons-react';
+import { CheckIcon, DotFillIcon, DotIcon, ReadIcon, TagIcon } from '@primer/octicons-react';
 import { ActionBar } from '@primer/react';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
@@ -43,11 +43,14 @@ function filterGroups(posts: readonly ChangelogPost[]): FilterGroup[] {
   return products.length === 0 ? [READ_GROUP] : [READ_GROUP, labelGroup];
 }
 
-function BulkBar({ onAction }: { onAction: (read: boolean) => void }) {
+type BulkAction = 'done' | 'read' | 'unread';
+
+function BulkBar({ onAction }: { onAction: (action: BulkAction) => void }) {
   return (
     <ActionBar aria-label="Bulk actions" size="small" flush>
-      <ActionBar.IconButton icon={ReadIcon} aria-label="Mark as read" onClick={() => onAction(true)} />
-      <ActionBar.IconButton icon={DotFillIcon} aria-label="Mark as unread" onClick={() => onAction(false)} />
+      <ActionBar.IconButton icon={CheckIcon} aria-label="Mark as done" onClick={() => onAction('done')} />
+      <ActionBar.IconButton icon={ReadIcon} aria-label="Mark as read" onClick={() => onAction('read')} />
+      <ActionBar.IconButton icon={DotFillIcon} aria-label="Mark as unread" onClick={() => onAction('unread')} />
     </ActionBar>
   );
 }
@@ -120,12 +123,11 @@ export function ChangelogList() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind, filters]);
 
-  function handleBulkAction(read: boolean) {
+  function handleBulkAction(action: BulkAction) {
     const { selection: selected } = useViewStore.getState().changelog;
-    void useChangelogStore.getState().setRead(
-      ids.filter((id) => selected.has(id)),
-      read
-    );
+    const guids = ids.filter((id) => selected.has(id));
+    const store = useChangelogStore.getState();
+    void (action === 'done' ? store.markDone(guids) : store.setRead(guids, action === 'read'));
   }
 
   function focusList() {
@@ -143,7 +145,7 @@ export function ChangelogList() {
           </div>
         );
       }
-      return <EmptyList heading="No changelog posts in the last 30 days" />;
+      return <EmptyList heading="No changelog posts" />;
     }
     const everything = (override: Partial<typeof filters>) => selectPosts(posts, { kind, query, filters: { ...filters, ...override } }).length > 0;
     if (filters.products.length > 0 && everything({ products: [] })) {
@@ -189,6 +191,7 @@ export function ChangelogList() {
                     useViewStore.getState().setChangelogFocusedId(guid);
                   }
                 }}
+                onDone={(target) => void useChangelogStore.getState().markDone([target.guid])}
                 onToggleRead={(target) => void useChangelogStore.getState().setRead([target.guid], !target.read)}
                 onOpenOnGithub={(target) => void openLink(target.url)}
               />
