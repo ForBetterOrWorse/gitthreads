@@ -599,19 +599,20 @@ describe('ThreadList', () => {
       });
     });
 
-    it('should show the Shift + S hint in the menu only while keyboard shortcuts are on', async () => {
-      const user = userEvent.setup();
+    it('should show the Shift + S hint in the filter button tooltip', () => {
       useViewStore.setState({ nav: { kind: 'inbox' } });
-      usePreferencesStore.setState({ singleKeyShortcuts: false });
-      const { unmount } = render(<ThreadList />);
-      await user.click(filterButton());
-      expect(screen.queryByText(/to open this menu/)).not.toBeInTheDocument();
-      unmount();
-
       usePreferencesStore.setState({ singleKeyShortcuts: true });
       render(<ThreadList />);
-      await user.click(filterButton());
-      expect(screen.getByText(/to open this menu/)).toBeInTheDocument();
+
+      expect(filterButton()).toHaveAccessibleName(/Filter.*shift.*s/i);
+    });
+
+    it('should not show the Shift + S hint in the filter button tooltip when keyboard shortcuts are off', () => {
+      useViewStore.setState({ nav: { kind: 'inbox' } });
+      usePreferencesStore.setState({ singleKeyShortcuts: false });
+      render(<ThreadList />);
+
+      expect(filterButton()).toHaveAccessibleName('Filter');
     });
 
     it('should offer every type and status outside the authored views', async () => {
