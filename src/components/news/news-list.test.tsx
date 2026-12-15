@@ -32,7 +32,7 @@ describe('NewsList', () => {
     setRead.mockReset();
     useNewsStore.setState({ posts: POSTS, lastCheck: null, loaded: true, hasUnseen: false });
     useViewStore.setState({ screen: 'news' });
-    useViewStore.getState().setNewsKind(null);
+    useViewStore.getState().setNewsScope('changelog', null);
     useViewStore.getState().setNewsOpenId(null);
     installTauriMocks({
       set_news_read: (args) => {

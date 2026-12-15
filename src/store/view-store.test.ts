@@ -37,14 +37,15 @@ describe('view store', () => {
     expect(useViewStore.getState().settingsSection).toBe('alerts-people');
   });
 
-  it('should clear the selection but keep the filters and query when the news type changes', () => {
+  it('should clear the selection but keep the filters and query when the news scope changes', () => {
     useViewStore.getState().setNewsQuery('actions');
     useViewStore.getState().setNewsFilters({ readStates: ['unread'], labels: ['Copilot'] });
     useViewStore.getState().setNewsSelection(new Set(['p1']));
 
-    useViewStore.getState().setNewsKind('Release');
+    useViewStore.getState().setNewsScope('changelog', 'Release');
 
     const { news } = useViewStore.getState();
+    expect(news.source).toBe('changelog');
     expect(news.kind).toBe('Release');
     expect(news.filters).toEqual({ readStates: ['unread'], labels: ['Copilot'] });
     expect(news.selection.size).toBe(0);

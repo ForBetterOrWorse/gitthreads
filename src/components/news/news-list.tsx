@@ -26,7 +26,7 @@ import { useListNavigation } from '../thread-list/use-list-navigation';
 import { useStartOfToday } from '../thread-list/use-start-of-today';
 import { ROW_HEIGHT } from '../thread-list/thread-row';
 import styles from './news-list.module.css';
-import { newsKind } from './news-kind';
+import { newsScopeLabel } from './news-kind';
 import { NewsRow } from './news-row';
 import { openPost } from './open-post';
 
@@ -65,9 +65,9 @@ export function NewsList() {
   const posts = useNewsStore((state) => state.posts);
   const lastCheck = useNewsStore((state) => state.lastCheck);
   const offline = useSyncStore((state) => state.syncStatus?.state === 'offline');
-  const { kind, query, filters, selection, focusedId, openId } = useViewStore((state) => state.news);
+  const { source, kind, query, filters, selection, focusedId, openId } = useViewStore((state) => state.news);
 
-  const items = useMemo(() => selectPosts(posts, { kind, query, filters }), [posts, kind, query, filters]);
+  const items = useMemo(() => selectPosts(posts, { source, kind, query, filters }), [posts, source, kind, query, filters]);
   const ids = useMemo(() => items.map((post) => post.guid), [items]);
   const today = useStartOfToday();
   const headers = useMemo(
@@ -153,7 +153,7 @@ export function NewsList() {
       }
       return <EmptyList heading="No news posts" />;
     }
-    const everything = (override: Partial<typeof filters>) => selectPosts(posts, { kind, query, filters: { ...filters, ...override } }).length > 0;
+    const everything = (override: Partial<typeof filters>) => selectPosts(posts, { source, kind, query, filters: { ...filters, ...override } }).length > 0;
     if (filters.labels.length > 0 && everything({ labels: [] })) {
       // The read state stays, so clearing the labels keeps an Unread reader in Unread.
       return <EmptyList heading="No posts match the filters" action={{ label: 'Clear filters', onClick: () => view.setNewsFilters({ readStates: filters.readStates, labels: [] }) }} />;
@@ -210,7 +210,7 @@ export function NewsList() {
 
   return (
     <div className={listStyles.list}>
-      <HiddenHeading level="h2">{`Posts in ${kind === null ? 'All updates' : newsKind(kind).label}`}</HiddenHeading>
+      <HiddenHeading level="h2">{`Posts in ${newsScopeLabel(source, kind)}`}</HiddenHeading>
       <SearchBox
         value={query}
         onChange={(value) => useViewStore.getState().setNewsQuery(value)}

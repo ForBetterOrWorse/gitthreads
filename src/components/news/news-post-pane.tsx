@@ -42,7 +42,7 @@ function PostBody({ guid }: { guid: string }) {
 }
 
 function PostHeader({ post }: { post: NewsPost }) {
-  const kindVisual = post.kind === null ? null : newsKind(post.kind);
+  const kindVisual = post.kind === null ? null : newsKind(post.source, post.kind);
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
 
   return (

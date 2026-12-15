@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
+import type { Source } from '../ipc/bindings/Source';
 
 export type NavKey = { kind: 'inbox' } | { kind: 'attention'; category?: AttentionCategory } | { kind: 'bookmarked' } | { kind: 'authored'; subject: 'pr' | 'issue' } | { kind: 'repo'; repo: string };
 
@@ -41,7 +42,9 @@ export type SettingsSection = 'general' | 'data' | 'about' | 'replace-token' | `
 
 /** The GitHub news screen's own view. A post is identified by its guid. An empty `readStates` or `labels` leaves that part unfiltered. */
 export type NewsView = {
-  /** The post type the left pane shows. `null` is All updates. */
+  /** The source the left pane shows. */
+  source: Source;
+  /** A changelog type or blog section within `source`. `null` is all of that source's posts. */
   kind: string | null;
   query: string;
   /** `labels` holds the post labels to show, such as Copilot. */
@@ -75,7 +78,7 @@ type ViewState = {
   /** `useNewsStore.open` shows the news screen, since opening it also marks its posts as seen. */
   closeNews: () => void;
   /** Clears the selection, whose posts may not be in the new type. The query and the filters stay, since a label such as Copilot spans every type. */
-  setNewsKind: (kind: string | null) => void;
+  setNewsScope: (source: Source, kind: string | null) => void;
   setNewsQuery: (query: string) => void;
   setNewsFilters: (filters: NewsView['filters']) => void;
   setNewsSelection: (selection: Set<string>) => void;
@@ -98,7 +101,7 @@ type ViewState = {
   setDividerSince: (dividerSince: { threadId: string; since: string | null } | null) => void;
 };
 
-const INITIAL_NEWS_VIEW: NewsView = { kind: null, query: '', filters: { readStates: [], labels: [] }, selection: new Set(), focusedId: null, openId: null };
+const INITIAL_NEWS_VIEW: NewsView = { source: 'changelog', kind: null, query: '', filters: { readStates: [], labels: [] }, selection: new Set(), focusedId: null, openId: null };
 
 export const useViewStore = create<ViewState>()((set) => ({
   screen: 'inbox',
@@ -118,7 +121,7 @@ export const useViewStore = create<ViewState>()((set) => ({
   openSettings: (section) => set((state) => ({ screen: 'settings', settingsSection: section ?? state.settingsSection })),
   closeSettings: () => set({ screen: 'inbox' }),
   closeNews: () => set({ screen: 'inbox' }),
-  setNewsKind: (kind) => set((state) => ({ news: { ...state.news, kind, selection: new Set() } })),
+  setNewsScope: (source, kind) => set((state) => ({ news: { ...state.news, source, kind, selection: new Set() } })),
   setNewsQuery: (query) => set((state) => ({ news: { ...state.news, query } })),
   setNewsFilters: (filters) => set((state) => ({ news: { ...state.news, filters } })),
   setNewsSelection: (selection) => set((state) => ({ news: { ...state.news, selection } })),

@@ -38,8 +38,11 @@ export function NewsRow({ post, index, offset, open, tabbable, selected, onToggl
   const [firstProduct, ...moreProducts] = post.labels;
   const shownProducts = moreProducts.length === 0 ? (firstProduct ?? '') : `${firstProduct} +${moreProducts.length}`;
   const label = [unread ? 'Unread' : null, post.title, post.kind, labels, formatRelative(post.publishedAt)].filter(Boolean).join(', ');
-  const visual = post.kind === null ? null : newsKind(post.kind);
-  const showKind = post.kind !== null && !isKnownNewsKind(post.kind);
+  const visual = post.kind === null ? null : newsKind(post.source, post.kind);
+  const blog = post.source === 'blog';
+  const showKind = !blog && post.kind !== null && !isKnownNewsKind(post.kind);
+  // A blog post has no labels, so its section fills the line a changelog post gives to labels.
+  const meta = blog ? (post.kind ?? '') : shownProducts;
   const position = { '--row-offset': `${offset}px` } as CSSProperties;
 
   function handleClick(event: MouseEvent<HTMLDivElement>) {
@@ -85,11 +88,11 @@ export function NewsRow({ post, index, offset, open, tabbable, selected, onToggl
               {post.title}
             </div>
           </div>
-          {showKind || labels !== '' ? (
+          {showKind || meta !== '' ? (
             <div className={showKind ? `${styles.meta} ${styles.labeledMeta}` : styles.meta}>
               {showKind ? <Label variant="secondary">{post.kind}</Label> : null}
-              <span title={labels} className={styles.repo}>
-                {shownProducts}
+              <span title={blog ? meta : labels} className={styles.repo}>
+                {meta}
               </span>
             </div>
           ) : null}

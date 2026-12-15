@@ -266,7 +266,7 @@ describe('useKeyboardShortcuts', () => {
         loaded: true,
       });
       useViewStore.setState({ screen: 'news' });
-      useViewStore.getState().setNewsKind(null);
+      useViewStore.getState().setNewsScope('changelog', null);
       useViewStore.getState().setNewsSelection(new Set());
       useViewStore.getState().setNewsOpenId(null);
     });
