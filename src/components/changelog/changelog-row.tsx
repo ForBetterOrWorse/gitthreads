@@ -5,6 +5,7 @@ import type { ChangelogPost } from '../../ipc/bindings/ChangelogPost';
 import { OPENS_BROWSER_ICON } from '../external-button';
 import { formatRelative } from '../thread-list/thread-row';
 import styles from '../thread-list/thread-row.module.css';
+import { changelogKind, isKnownChangelogKind } from './changelog-kind';
 
 type ChangelogRowProps = {
   post: ChangelogPost;
@@ -33,6 +34,8 @@ export function ChangelogRow({ post, index, offset, open, tabbable, selected, on
   const [firstProduct, ...moreProducts] = post.products;
   const shownProducts = moreProducts.length === 0 ? (firstProduct ?? '') : `${firstProduct} +${moreProducts.length}`;
   const label = [unread ? 'Unread' : null, post.title, post.kind, products, formatRelative(post.publishedAt)].filter(Boolean).join(', ');
+  const visual = post.kind === null ? null : changelogKind(post.kind);
+  const showKind = post.kind !== null && !isKnownChangelogKind(post.kind);
   const position = { '--row-offset': `${offset}px` } as CSSProperties;
   const tabIndex = tabbable ? 0 : -1;
 
@@ -72,15 +75,16 @@ export function ChangelogRow({ post, index, offset, open, tabbable, selected, on
       </div>
       <div role="gridcell" className={`${styles.cell} ${styles.content}`}>
         <span className={styles.dot} data-testid={unread ? 'unread-dot' : undefined} aria-hidden="true" />
+        {visual === null ? <span className={styles.icon} aria-hidden="true" /> : <visual.icon className={styles.icon} data-tone={visual.tone} aria-label={post.kind ?? undefined} />}
         <div className={styles.text}>
           <div className={styles.titleLine}>
             <div title={post.title} className={styles.title}>
               {post.title}
             </div>
           </div>
-          {post.kind !== null || products !== '' ? (
-            <div className={`${styles.meta} ${styles.labeledMeta}`}>
-              {post.kind === null ? null : <Label variant="secondary">{post.kind}</Label>}
+          {showKind || products !== '' ? (
+            <div className={showKind ? `${styles.meta} ${styles.labeledMeta}` : styles.meta}>
+              {showKind ? <Label variant="secondary">{post.kind}</Label> : null}
               <span title={products} className={styles.repo}>
                 {shownProducts}
               </span>

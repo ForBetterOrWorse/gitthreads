@@ -110,7 +110,21 @@
 
 .icon {
   flex: none;
+  inline-size: var(--base-size-16);
+  block-size: var(--base-size-16);
   color: var(--fgColor-muted);
+}
+
+.icon[data-tone='success'] {
+  color: var(--fgColor-success);
+}
+
+.icon[data-tone='accent'] {
+  color: var(--fgColor-accent);
+}
+
+.icon[data-tone='danger'] {
+  color: var(--fgColor-danger);
 }
 
 .icon[data-tone='open'] {

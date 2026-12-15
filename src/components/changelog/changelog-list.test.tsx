@@ -52,6 +52,30 @@ describe('ChangelogList', () => {
     expect(useChangelogStore.getState().posts.find((candidate) => candidate.guid === 'a')?.read).toBe(true);
   });
 
+  it('should identify post types through their icons and preserve unfamiliar types', () => {
+    useChangelogStore.setState({
+      posts: [
+        post({ guid: 'release', title: 'Release post', kind: 'Release' }),
+        post({ guid: 'improvement', title: 'Improvement post', kind: 'Improvement' }),
+        post({ guid: 'announcement', title: 'Announcement post', kind: 'Announcement' }),
+        post({ guid: 'retired', title: 'Retired post', kind: 'Retired' }),
+        post({ guid: 'other', title: 'Other post', kind: 'Other type' }),
+      ],
+    });
+    render(<ChangelogList />);
+
+    for (const kind of ['Release', 'Improvement', 'Announcement', 'Retired']) {
+      const row = screen.getByRole('row', { name: new RegExp(`${kind} post, ${kind}`) });
+      expect(within(row).getByRole('img', { name: kind })).toBeInTheDocument();
+      expect(within(row).queryByText(kind)).not.toBeInTheDocument();
+      expect(within(row).getByText('Actions')).toBeInTheDocument();
+    }
+
+    const other = screen.getByRole('row', { name: /Other post, Other type/ });
+    expect(within(other).getByText('Other type')).toBeInTheDocument();
+    expect(within(other).getByRole('img', { name: 'Other type' })).toBeInTheDocument();
+  });
+
   it('should list only the selected type, and its count drops once a post is read', async () => {
     const user = userEvent.setup();
     render(

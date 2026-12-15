@@ -1,5 +1,5 @@
 import { DotFillIcon, ReadIcon } from '@primer/octicons-react';
-import { Button, Heading, Label, Stack } from '@primer/react';
+import { ActionBar, Heading, Label, Stack } from '@primer/react';
 import '@primer/css/dist/markdown.css';
 import { useEffect, useState } from 'react';
 import { getChangelogPostBody, openLink } from '../../ipc/commands';
@@ -7,9 +7,10 @@ import type { ChangelogPost } from '../../ipc/bindings/ChangelogPost';
 import { useChangelogStore } from '../../store/changelog-store';
 import { useViewStore } from '../../store/view-store';
 import { formatDate } from '../app-shell/format-time';
-import { ExternalButton } from '../external-button';
+import { OPENS_BROWSER_ICON } from '../external-button';
 import { MissingContent } from '../feedback/missing-content';
 import { LinkDelegation } from '../link-delegation';
+import { changelogKind } from './changelog-kind';
 import styles from './changelog-post-pane.module.css';
 
 function PostBody({ guid }: { guid: string }) {
@@ -39,23 +40,32 @@ function PostBody({ guid }: { guid: string }) {
 }
 
 function PostHeader({ post }: { post: ChangelogPost }) {
+  const kindVisual = post.kind === null ? null : changelogKind(post.kind);
+
   return (
     <Stack direction="vertical" gap="condensed" padding="normal" className={styles.header}>
-      <Heading as="h2" variant="medium">
-        {post.title}
-      </Heading>
-      <Stack direction="horizontal" align="center" gap="condensed" wrap="wrap" className={styles.meta}>
-        <span>{formatDate(post.publishedAt)}</span>
-        {post.kind === null ? null : <Label variant="secondary">{post.kind}</Label>}
-        {post.products.length === 0 ? null : <span>{post.products.join(', ')}</span>}
+      <Stack direction="horizontal" align="start" gap="normal" className={styles.titleRow}>
+        <Heading as="h2" variant="small" className={styles.title}>
+          {post.title}
+        </Heading>
+        <time className={styles.date} dateTime={post.publishedAt}>
+          {formatDate(post.publishedAt)}
+        </time>
       </Stack>
-      <Stack direction="horizontal" align="center" gap="condensed">
-        <Button size="small" leadingVisual={post.read ? DotFillIcon : ReadIcon} onClick={() => void useChangelogStore.getState().setRead([post.guid], !post.read)}>
-          {post.read ? 'Mark as unread' : 'Mark as read'}
-        </Button>
-        <ExternalButton size="small" onClick={() => void openLink(post.url)}>
-          Open on GitHub
-        </ExternalButton>
+      <Stack direction="horizontal" align="center" gap="condensed" wrap="wrap" className={styles.meta}>
+        {kindVisual === null ? null : (
+          <Label variant="secondary" size="large" className={styles.kind} data-tone={kindVisual.tone}>
+            <Stack direction="horizontal" align="center" gap="tight">
+              <kindVisual.icon className={styles.kindIcon} data-tone={kindVisual.tone} aria-hidden="true" />
+              {post.kind}
+            </Stack>
+          </Label>
+        )}
+        {post.products.length === 0 ? null : <span>{post.products.join(', ')}</span>}
+        <ActionBar aria-label="Changelog post actions" size="small" flush className={styles.actions}>
+          <ActionBar.IconButton icon={post.read ? DotFillIcon : ReadIcon} aria-label={post.read ? 'Mark as unread' : 'Mark as read'} onClick={() => void useChangelogStore.getState().setRead([post.guid], !post.read)} />
+          <ActionBar.IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" onClick={() => void openLink(post.url)} />
+        </ActionBar>
       </Stack>
     </Stack>
   );
