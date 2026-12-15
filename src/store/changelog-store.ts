@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { getChangelog, setChangelogRead } from '../ipc/commands';
+import { getChangelog, markChangelogSeen, setChangelogRead } from '../ipc/commands';
 import type { ChangelogCheck } from '../ipc/bindings/ChangelogCheck';
 import type { ChangelogPost } from '../ipc/bindings/ChangelogPost';
 import { onChangelogChanged } from '../ipc/events';
@@ -9,22 +9,26 @@ import { useViewStore } from './view-store';
 
 type ChangelogState = {
   posts: ChangelogPost[];
+  hasUnseen: boolean;
   lastCheck: ChangelogCheck | null;
   loaded: boolean;
   load: () => Promise<void>;
   subscribe: () => Promise<UnlistenFn>;
+  /** Shows the changelog screen and marks its posts as seen. */
+  open: () => void;
   /** Applies at once and reverts these posts if the change is not saved. */
   setRead: (guids: string[], read: boolean) => Promise<void>;
 };
 
 export const useChangelogStore = create<ChangelogState>()((set, get) => ({
   posts: [],
+  hasUnseen: false,
   lastCheck: null,
   loaded: false,
   load: async () => {
     try {
-      const { posts, lastCheck } = await getChangelog();
-      set({ posts, lastCheck, loaded: true });
+      const { posts, hasUnseen, lastCheck } = await getChangelog();
+      set({ posts, hasUnseen, lastCheck, loaded: true });
     } catch (error) {
       set({ loaded: true });
       throw error;
@@ -36,6 +40,11 @@ export const useChangelogStore = create<ChangelogState>()((set, get) => ({
         .load()
         .catch(() => undefined);
     }),
+  open: () => {
+    useViewStore.setState({ screen: 'changelog' });
+    set({ hasUnseen: false });
+    void markChangelogSeen();
+  },
   setRead: async (guids, read) => {
     const targets = new Set(guids);
     const previous = new Map(

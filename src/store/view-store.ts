@@ -71,7 +71,7 @@ type ViewState = {
   /** Shows the Settings page. Without a section it keeps the one last shown. */
   openSettings: (section?: SettingsSection) => void;
   closeSettings: () => void;
-  openChangelog: () => void;
+  /** `useChangelogStore.open` shows the changelog screen, since opening it also marks its posts as seen. */
   closeChangelog: () => void;
   /** Clears the kind filter and the selection, which could hide a whole product. The query and the read state filter stay, as in `setNav`. */
   setChangelogProduct: (product: string | null) => void;
@@ -116,7 +116,6 @@ export const useViewStore = create<ViewState>()((set) => ({
   dividerSince: null,
   openSettings: (section) => set((state) => ({ screen: 'settings', settingsSection: section ?? state.settingsSection })),
   closeSettings: () => set({ screen: 'inbox' }),
-  openChangelog: () => set({ screen: 'changelog' }),
   closeChangelog: () => set({ screen: 'inbox' }),
   setChangelogProduct: (product) => set((state) => ({ changelog: { ...state.changelog, product, filters: { ...state.changelog.filters, kinds: [] }, selection: new Set() } })),
   setChangelogQuery: (query) => set((state) => ({ changelog: { ...state.changelog, query } })),
