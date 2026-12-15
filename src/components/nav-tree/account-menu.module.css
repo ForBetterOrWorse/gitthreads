@@ -32,3 +32,8 @@
 .trailing {
   margin-inline-start: var(--base-size-24);
 }
+
+/* Primer's divider spans the whole list, while its items sit 8px in from each edge. Matching the items keeps the line from touching the menu border. */
+.divider {
+  margin-inline: var(--base-size-8);
+}

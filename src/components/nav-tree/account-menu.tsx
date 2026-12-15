@@ -103,7 +103,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
               Settings
               {versionReady ? <UpdateDot /> : null}
             </ActionList.Item>
-            <ActionList.Divider />
+            <ActionList.Divider className={styles.divider} />
             <ActionList.Item onSelect={openChangelog}>
               <ActionList.LeadingVisual>
                 <MegaphoneIcon />
@@ -115,7 +115,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
                 </ActionList.TrailingVisual>
               ) : null}
             </ActionList.Item>
-            <ActionList.Divider />
+            <ActionList.Divider className={styles.divider} />
             <ActionList.Item onSelect={() => void handleSignOut()}>
               <ActionList.LeadingVisual>
                 <SignOutIcon />
