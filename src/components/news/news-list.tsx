@@ -7,6 +7,7 @@ import { focusWithRing } from '../../hooks/focus-pane';
 import { sectionStartsOf } from '../../inbox/date-sections';
 import { openLink } from '../../ipc/commands';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
+import type { Source } from '../../ipc/bindings/Source';
 import { useNewsStore } from '../../store/news-store';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useSyncStore } from '../../store/sync-store';
@@ -41,8 +42,8 @@ const READ_GROUP: FilterGroup = {
   ],
 };
 
-function filterGroups(posts: readonly NewsPost[]): FilterGroup[] {
-  const labels = labelsOf(posts);
+function filterGroups(posts: readonly NewsPost[], source: Source): FilterGroup[] {
+  const labels = labelsOf(posts, source);
   const labelGroup: FilterGroup = { id: 'labels', heading: 'Labels', options: labels.map((product) => ({ value: product, label: product, icon: TagIcon, tone: 'muted' })) };
   return labels.length === 0 ? [READ_GROUP] : [READ_GROUP, labelGroup];
 }
@@ -81,7 +82,7 @@ export function NewsList() {
   // The news has no search scope, so the query always applies to the whole list.
   useAnnounceResults(items.length, 'post', { nav: kind, query, scope: 'view', filters });
   const focusedIndex = focusedId === null ? -1 : ids.indexOf(focusedId);
-  const groups = useMemo(() => filterGroups(posts), [posts]);
+  const groups = useMemo(() => filterGroups(posts, source), [posts, source]);
 
   const scrollerRef = useRef<HTMLDivElement>(null);
 

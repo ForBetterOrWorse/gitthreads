@@ -51,4 +51,12 @@ describe('view store', () => {
     expect(news.selection.size).toBe(0);
     expect(news.query).toBe('actions');
   });
+
+  it('should drop the label filter but keep the read state when the news source changes', () => {
+    useViewStore.getState().setNewsFilters({ readStates: ['unread'], labels: ['Copilot'] });
+
+    useViewStore.getState().setNewsScope('blog', null);
+
+    expect(useViewStore.getState().news.filters).toEqual({ readStates: ['unread'], labels: [] });
+  });
 });

@@ -77,7 +77,7 @@ type ViewState = {
   closeSettings: () => void;
   /** `useNewsStore.open` shows the news screen, since opening it also marks its posts as seen. */
   closeNews: () => void;
-  /** Clears the selection, whose posts may not be in the new type. The query and the filters stay, since a label such as Copilot spans every type. */
+  /** Clears the selection, whose posts may not be in the new type. The query and the filters stay, since a label such as Copilot spans every type, except the labels when the source changes. */
   setNewsScope: (source: Source, kind: string | null) => void;
   setNewsQuery: (query: string) => void;
   setNewsFilters: (filters: NewsView['filters']) => void;
@@ -121,7 +121,12 @@ export const useViewStore = create<ViewState>()((set) => ({
   openSettings: (section) => set((state) => ({ screen: 'settings', settingsSection: section ?? state.settingsSection })),
   closeSettings: () => set({ screen: 'inbox' }),
   closeNews: () => set({ screen: 'inbox' }),
-  setNewsScope: (source, kind) => set((state) => ({ news: { ...state.news, source, kind, selection: new Set() } })),
+  setNewsScope: (source, kind) =>
+    set((state) => {
+      const { filters } = state.news;
+      // The labels belong to one source, so switching source drops them and a stale choice can't hide every post.
+      return { news: { ...state.news, source, kind, filters: source === state.news.source ? filters : { ...filters, labels: [] }, selection: new Set() } };
+    }),
   setNewsQuery: (query) => set((state) => ({ news: { ...state.news, query } })),
   setNewsFilters: (filters) => set((state) => ({ news: { ...state.news, filters } })),
   setNewsSelection: (selection) => set((state) => ({ news: { ...state.news, selection } })),

@@ -63,7 +63,7 @@ export function newsTree(posts: readonly NewsPost[]): NewsTree {
   return { changelog: sourceTree(posts, 'changelog'), blog: sourceTree(posts, 'blog') };
 }
 
-/** Every label in the posts, by name. */
-export function labelsOf(posts: readonly NewsPost[]): string[] {
-  return [...new Set(posts.flatMap((post) => post.labels))].sort((a, b) => a.localeCompare(b));
+/** Every label in one source's posts, by name. A label from the other source would match nothing here. */
+export function labelsOf(posts: readonly NewsPost[], source: Source): string[] {
+  return [...new Set(posts.filter((post) => post.source === source).flatMap((post) => post.labels))].sort((a, b) => a.localeCompare(b));
 }
