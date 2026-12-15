@@ -298,6 +298,19 @@ describe('ThreadList', () => {
     expect(screen.getByRole('heading', { name: heading })).toBeInTheDocument();
   });
 
+  it.each<[string, NavKey, 'view' | 'all', string]>([
+    ['Inbox', { kind: 'inbox' }, 'view', 'Items in Inbox'],
+    ['an attention category', { kind: 'attention', category: 'mention' }, 'view', 'Items in Mentioned you'],
+    ['Your PRs', { kind: 'authored', subject: 'pr' }, 'view', 'Threads in Your PRs'],
+    ['a repo', { kind: 'repo', repo: 'acme/web' }, 'view', 'Threads in acme/web'],
+    ['a search of all repositories from Inbox', { kind: 'inbox' }, 'all', 'Threads in all repositories'],
+  ])('should name the list panel after what it shows in %s', (_name, nav, scope, heading) => {
+    useViewStore.setState({ nav, scope, query: scope === 'all' ? 'flaky' : '' });
+    render(<ThreadList />);
+
+    expect(screen.getByRole('heading', { level: 2, name: heading })).toBeInTheDocument();
+  });
+
   it('should offer Show all when the Unread filter hides every thread', async () => {
     const user = userEvent.setup();
     useInboxStore.setState({ threads: [thread({ id: 'r', unread: false })] });

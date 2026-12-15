@@ -14,6 +14,7 @@ import { ChangelogList } from '../changelog/changelog-list';
 import { ChangelogNav } from '../changelog/changelog-nav';
 import { ChangelogPostPane } from '../changelog/changelog-post-pane';
 import { ConversationPane } from '../conversation/conversation-pane';
+import { HiddenHeading } from '../hidden-heading';
 import { NavTree } from '../nav-tree/nav-tree';
 import { DeleteMergedBranchesDialog } from '../thread-list/delete-merged-branches';
 import { ThreadList } from '../thread-list/thread-list';
@@ -149,11 +150,13 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
 
   return (
     <div className={styles.shell}>
+      <HiddenHeading level="h1">{inChangelog ? 'GitHub changelog' : 'GitHub inbox'}</HiddenHeading>
       <AppBanners session={session} onReplaceToken={onReplaceToken} onBannerDismissed={() => refreshRef.current?.focus()} />
       <Group className={styles.group} orientation="horizontal" defaultLayout={mainLayout.defaultLayout} onLayoutChanged={mainLayout.onLayoutChanged}>
         <Panel id="nav" defaultSize="20%" minSize="12rem" maxSize="40%">
           <div className={styles.nav}>
             <nav aria-label={inChangelog ? 'Changelog navigation' : 'Inbox navigation'} data-pane="navigation" className={styles.navBody}>
+              <HiddenHeading level="h2">{inChangelog ? 'Post types' : 'Navigation groups'}</HiddenHeading>
               {inChangelog ? <ChangelogNav /> : <NavTree />}
             </nav>
             {footer}
