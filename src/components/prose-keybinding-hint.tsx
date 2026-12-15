@@ -3,8 +3,8 @@ import { Fragment } from 'react';
 import styles from './prose-keybinding-hint.module.css';
 
 /**
- * A key combination named in running text or a table, such as "You can press Shift + S". Each key gets its own key cap with a plain "+" between,
- * where Primer's full format would draw one cap around the whole chord. The "+" is hidden from screen readers, which read each key's name.
+ * A key combination or sequence named in running text or a table. Chords get separate key caps with a plain "+" between them; Primer renders sequences.
+ * The "+" is hidden from screen readers, which read the key names and sequence.
  * Menus, tooltips, and fields use Primer's `KeybindingHint` directly, where its faint look keeps the hint secondary to the label.
  */
 export function ProseKeybindingHint({ keys }: { keys: string }) {

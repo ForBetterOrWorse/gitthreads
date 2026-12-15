@@ -19,11 +19,13 @@ import { useSyncStore } from '../store/sync-store';
 import { useViewStore } from '../store/view-store';
 import { focusPane, type Pane } from './focus-pane';
 import { isEditableElement } from './is-editable-element';
+import { navigateToListScreen, type ListScreen } from './navigate-to-list-screen';
 
 const CONVERSATION_PANE_SELECTOR = '#conversation-pane';
 const CHANGELOG_POST_PANE_SELECTOR = '#changelog-post-pane';
 // Dialogs and menus handle their own keys.
 const OWN_KEYS_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"]';
+const SCREEN_SEQUENCE_TIMEOUT = 1000;
 
 type UseKeyboardShortcutsOptions = {
   /** Receives the element that had focus, which gets focus back when the dialog closes. */
@@ -31,6 +33,7 @@ type UseKeyboardShortcutsOptions = {
 };
 
 const PANE_KEYS: Record<string, Pane> = { '1': 'navigation', '2': 'list', '3': 'content' };
+const SCREEN_KEYS: Record<string, ListScreen> = { i: 'inbox', n: 'changelog' };
 
 /** The screens with a list these shortcuts work on. Settings has none. */
 function hasListShortcuts(): boolean {
@@ -221,13 +224,24 @@ function handleChangelogKey(event: KeyboardEvent, inContent: boolean) {
 }
 
 /**
- * Escape, the pane keys, and the single-key triage, search, filter, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
+ * Escape, the pane keys, the screen-navigation sequence, and the single-key triage, search, filter, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
  *
- * The pane keys and the single keys that work from anywhere (`/`, Shift+S, `?`) are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
+ * The pane keys, the screen-navigation sequence, and the single keys that work from anywhere (`/`, Shift+S, `?`) are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
  * Escape and the keys that act on list items run in the bubble phase and skip keys a component already handled, so the tree keeps its letter type-ahead.
  */
 export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOptions) {
   useEffect(() => {
+    let screenSequenceTimer: number | undefined;
+    let waitingForScreenKey = false;
+
+    function clearScreenSequence() {
+      if (screenSequenceTimer !== undefined) {
+        window.clearTimeout(screenSequenceTimer);
+        screenSequenceTimer = undefined;
+      }
+      waitingForScreenKey = false;
+    }
+
     // Each returns whether it acted. A key whose target is absent, such as the search field while no list is shown, passes through.
     const globalKeys: Record<string, () => boolean> = {
       '/': () => clickOrFocus(SEARCH_FIELD_SELECTOR, 'focus'),
@@ -240,13 +254,33 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
 
     function handleGlobalKey(event: KeyboardEvent) {
       if (!usePreferencesStore.getState().singleKeyShortcuts) {
+        clearScreenSequence();
         return;
       }
       const pane = paneForEvent(event);
       if (pane !== null) {
+        clearScreenSequence();
         focusPane(pane);
-      } else if (!isShortcutEvent(event) || !globalKeys[globalKeyName(event)]?.()) {
+      } else if (!isShortcutEvent(event)) {
+        clearScreenSequence();
         return;
+      } else {
+        if (waitingForScreenKey) {
+          clearScreenSequence();
+          const screen = SCREEN_KEYS[event.key.toLowerCase()];
+          if (screen !== undefined) {
+            navigateToListScreen(screen);
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
+        }
+        if (event.key.toLowerCase() === 'g') {
+          waitingForScreenKey = true;
+          screenSequenceTimer = window.setTimeout(clearScreenSequence, SCREEN_SEQUENCE_TIMEOUT);
+        } else if (!globalKeys[globalKeyName(event)]?.()) {
+          return;
+        }
       }
       event.preventDefault();
       event.stopPropagation();
@@ -316,6 +350,7 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
     document.addEventListener('keydown', handleGlobalKey, { capture: true });
     document.addEventListener('keydown', handleKeyDown);
     return () => {
+      clearScreenSequence();
       document.removeEventListener('keydown', handleGlobalKey, { capture: true });
       document.removeEventListener('keydown', handleKeyDown);
     };

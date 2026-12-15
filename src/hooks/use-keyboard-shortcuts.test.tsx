@@ -137,6 +137,47 @@ describe('useKeyboardShortcuts', () => {
     });
   });
 
+  describe('screen navigation', () => {
+    it.each([
+      ['gi', 'changelog', 'inbox'],
+      ['gn', 'inbox', 'changelog'],
+    ] as const)('should navigate with %s from %s to %s', async (keys, initialScreen, expectedScreen) => {
+      const user = userEvent.setup();
+      installTauriMocks({ mark_changelog_seen: () => {} });
+      useViewStore.setState({ screen: initialScreen });
+      render(<Harness />);
+
+      await user.keyboard(keys);
+
+      expect(useViewStore.getState().screen).toBe(expectedScreen);
+    });
+
+    it('should ignore screen sequences while keyboard shortcuts are off', async () => {
+      const user = userEvent.setup();
+      usePreferencesStore.setState({ singleKeyShortcuts: false });
+      render(<Harness />);
+
+      await user.keyboard('gn');
+
+      expect(useViewStore.getState().screen).toBe('inbox');
+    });
+
+    it('should expire an incomplete screen sequence', async () => {
+      vi.useFakeTimers();
+      try {
+        render(<Harness />);
+
+        fireEvent.keyDown(document, { key: 'g' });
+        act(() => vi.advanceTimersByTime(1000));
+        fireEvent.keyDown(document, { key: 'c' });
+
+        expect(useViewStore.getState().screen).toBe('inbox');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   // Alpha is unread and not bookmarked, Beta is read and bookmarked: each key does the same thing whatever the state.
   it.each([
     ['e', 'Alpha', 'done'],
@@ -466,11 +507,11 @@ describe('useKeyboardShortcuts', () => {
     await user.click(screen.getByRole('textbox', { name: 'Search titles and numbers' }));
     useViewStore.setState({ focusedId: 'a' });
 
-    await user.keyboard('ersmox?/');
+    await user.keyboard('ersmox?/gi');
 
     expect(applyAction).not.toHaveBeenCalled();
     expect(onShowShortcuts).not.toHaveBeenCalled();
-    expect(useViewStore.getState().query).toBe('ersmox?/');
+    expect(useViewStore.getState().query).toBe('ersmox?/gi');
   });
 
   describe('the pane keys', () => {

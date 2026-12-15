@@ -6,11 +6,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { Account } from '../../ipc/bindings/Account';
 import { queuedActionCount, quitApp } from '../../ipc/commands';
 import { usePreferencesStore } from '../../store/preferences-store';
-import { focusPane } from '../../hooks/focus-pane';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import { useChangelogStore } from '../../store/changelog-store';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore } from '../../store/view-store';
+import { navigateToListScreen } from '../../hooks/navigate-to-list-screen';
 import { SignOutDialog } from '../dialogs/sign-out-dialog';
 import { UpdateDot } from '../update-dot/update-dot';
 import styles from './account-menu.module.css';
@@ -64,13 +64,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
   }
 
   function switchScreen() {
-    if (inChangelog) {
-      useViewStore.getState().closeChangelog();
-    } else {
-      useChangelogStore.getState().open();
-    }
-    // The menu hands focus back to its trigger as it closes, which would leave focus in the footer.
-    requestAnimationFrame(() => focusPane('navigation'));
+    navigateToListScreen(inChangelog ? 'inbox' : 'changelog');
   }
 
   return (
@@ -112,10 +106,13 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
             <ActionList.Divider className={styles.divider} />
             <ActionList.Item onSelect={switchScreen}>
               <ActionList.LeadingVisual>{inChangelog ? <InboxIcon /> : <MegaphoneIcon />}</ActionList.LeadingVisual>
-              {inChangelog ? 'Inbox' : 'GitHub changelog'}
-              {!inChangelog && hasUnseenChangelog ? (
+              <Stack as="span" direction="horizontal" align="center" gap="condensed">
+                {inChangelog ? 'Inbox' : 'GitHub changelog'}
+                {!inChangelog && hasUnseenChangelog ? <UpdateDot label="New posts are available" /> : null}
+              </Stack>
+              {singleKeyShortcuts ? (
                 <ActionList.TrailingVisual className={styles.trailing}>
-                  <UpdateDot label="New posts are available" />
+                  <KeybindingHint keys={inChangelog ? 'g i' : 'g n'} />
                 </ActionList.TrailingVisual>
               ) : null}
             </ActionList.Item>

@@ -20,6 +20,8 @@ const NAVIGATION: Shortcut[] = [
   { keys: ['Mod+1'], action: 'Go to first pane' },
   { keys: ['Mod+2'], action: 'Go to second pane' },
   { keys: ['Mod+3'], action: 'Go to third pane' },
+  { keys: ['g i'], action: 'Go to Inbox' },
+  { keys: ['g n'], action: 'Go to GitHub changelog' },
   { keys: ['/'], action: 'Go to search' },
   { keys: ['Shift+S'], action: 'Open the filter menu' },
   { keys: ['n'], action: 'Load new notifications' },

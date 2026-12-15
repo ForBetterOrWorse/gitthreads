@@ -126,15 +126,22 @@ describe('AccountMenu', () => {
     installTauriMocks({ mark_changelog_seen: () => {} });
     useChangelogStore.setState({ hasUnseen: true });
     useViewStore.setState({ screen: 'inbox' });
+    usePreferencesStore.setState({ singleKeyShortcuts: true });
     renderMenu();
 
     await openMenu(user);
-    expect(within(screen.getByRole('menuitem', { name: /GitHub changelog.*available/i })).getByText('New posts are available')).toBeInTheDocument();
+    const changelogItem = screen.getByRole('menuitem', { name: /GitHub changelog.*available/i });
+    expect(within(changelogItem).getByText('New posts are available')).toBeInTheDocument();
+    expect(within(changelogItem).getByText('g')).toBeInTheDocument();
+    expect(within(changelogItem).getByText('n')).toBeInTheDocument();
     await user.click(screen.getByRole('menuitem', { name: /GitHub changelog/ }));
 
     expect(useViewStore.getState().screen).toBe('changelog');
     await openMenu(user);
-    await user.click(screen.getByRole('menuitem', { name: 'Inbox' }));
+    const inboxItem = screen.getByRole('menuitem', { name: /^Inbox/ });
+    expect(within(inboxItem).getByText('g')).toBeInTheDocument();
+    expect(within(inboxItem).getByText('i')).toBeInTheDocument();
+    await user.click(inboxItem);
     await openMenu(user);
     expect(within(screen.getByRole('menuitem', { name: /GitHub changelog/i })).queryByText('New posts are available')).not.toBeInTheDocument();
   });
