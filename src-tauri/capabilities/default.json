@@ -20,6 +20,7 @@
     "allow-get-changelog",
     "allow-get-changelog-post-body",
     "allow-set-changelog-read",
+    "allow-mark-changelog-seen",
     "allow-get-inbox",
     "allow-refresh-inbox",
     "allow-check-now",
