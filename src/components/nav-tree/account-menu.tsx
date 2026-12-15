@@ -1,4 +1,4 @@
-import { ActionList, ActionMenu, Avatar, Stack, VisuallyHidden } from '@primer/react';
+import { ActionList, ActionMenu, Avatar, Label, Stack, VisuallyHidden } from '@primer/react';
 import { GearIcon, MegaphoneIcon, SignOutIcon, XCircleIcon } from '@primer/octicons-react';
 import { KeybindingHint } from '@primer/react/experimental';
 import { platform } from '@tauri-apps/plugin-os';
@@ -83,13 +83,6 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
         </ActionMenu.Button>
         <ActionMenu.Overlay side="outside-top" align="start">
           <ActionList>
-            <ActionList.Item onSelect={openChangelog}>
-              <ActionList.LeadingVisual>
-                <MegaphoneIcon />
-              </ActionList.LeadingVisual>
-              GitHub changelog
-              {hasUnseenChangelog ? <ActionList.Description variant="inline">New posts</ActionList.Description> : null}
-            </ActionList.Item>
             {onShowShortcuts ? (
               <ActionList.Item onSelect={() => onShowShortcuts(triggerRef.current)}>
                 <ActionList.LeadingVisual>
@@ -97,7 +90,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
                 </ActionList.LeadingVisual>
                 Keyboard shortcuts
                 {singleKeyShortcuts ? (
-                  <ActionList.TrailingVisual className={styles.shortcutHint}>
+                  <ActionList.TrailingVisual className={styles.trailing}>
                     <KeybindingHint keys="Shift+/" />
                   </ActionList.TrailingVisual>
                 ) : null}
@@ -109,6 +102,18 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
               </ActionList.LeadingVisual>
               Settings
               {versionReady ? <UpdateDot /> : null}
+            </ActionList.Item>
+            <ActionList.Divider />
+            <ActionList.Item onSelect={openChangelog}>
+              <ActionList.LeadingVisual>
+                <MegaphoneIcon />
+              </ActionList.LeadingVisual>
+              GitHub changelog
+              {hasUnseenChangelog ? (
+                <ActionList.TrailingVisual className={styles.trailing}>
+                  <Label variant="accent">New</Label>
+                </ActionList.TrailingVisual>
+              ) : null}
             </ActionList.Item>
             <ActionList.Divider />
             <ActionList.Item onSelect={() => void handleSignOut()}>
