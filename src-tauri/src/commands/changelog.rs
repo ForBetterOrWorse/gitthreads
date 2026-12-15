@@ -5,21 +5,17 @@ use crate::dto::{Changelog, ChangelogCheck};
 use crate::error::AppError;
 use crate::state::{AppState, ClosableDb, lock_db};
 
-/// The stored posts, whether any is unseen, and the given last check. A closed DB gives no posts.
+/// The stored posts and the given last check. A closed DB gives no posts.
 pub fn read_changelog(
     db: &ClosableDb,
     last_check: Option<ChangelogCheck>,
 ) -> Result<Changelog, AppError> {
     let db = lock_db(db);
-    let (posts, has_unseen) = match db.as_ref() {
-        Some(conn) => (changelog::list(conn)?, changelog::has_unseen(conn)?),
-        None => Default::default(),
+    let posts = match db.as_ref() {
+        Some(conn) => changelog::list(conn)?,
+        None => Vec::new(),
     };
-    Ok(Changelog {
-        posts,
-        has_unseen,
-        last_check,
-    })
+    Ok(Changelog { posts, last_check })
 }
 
 /// The post's body, or an empty string when no such post is stored, for example after a check
@@ -65,13 +61,6 @@ pub async fn set_changelog_read(
     })
 }
 
-#[tauri::command]
-pub async fn mark_changelog_seen(app: AppHandle) -> Result<(), AppError> {
-    with_conn(&app.state::<AppState>().db, |conn| {
-        Ok(changelog::mark_all_seen(conn)?)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -95,7 +84,7 @@ mod tests {
     }
 
     #[test]
-    fn should_report_unseen_for_a_fresh_post_and_pass_on_the_last_check() {
+    fn should_list_a_fresh_post_and_pass_on_the_last_check() {
         let (_dir, mut conn) = temp_db();
         let tx = conn.transaction().unwrap();
         changelog::upsert_posts(&tx, &[fresh_post()]).unwrap();
@@ -110,7 +99,6 @@ mod tests {
         let result = read_changelog(&db, Some(check.clone())).unwrap();
 
         assert_eq!(result.posts.len(), 1);
-        assert!(result.has_unseen);
         assert_eq!(result.last_check, Some(check));
         assert_eq!(read_post_body(&db, "a").unwrap(), "<p>Body</p>");
         assert_eq!(read_post_body(&db, "gone").unwrap(), "");
@@ -123,7 +111,6 @@ mod tests {
         let result = read_changelog(&db, None).unwrap();
 
         assert!(result.posts.is_empty());
-        assert!(!result.has_unseen);
         assert!(matches!(read_post_body(&db, "a"), Err(AppError::SignedOut)));
     }
 }

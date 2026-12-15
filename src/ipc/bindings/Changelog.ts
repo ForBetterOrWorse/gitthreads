@@ -6,4 +6,4 @@ import type { ChangelogPost } from "./ChangelogPost";
  * The stored changelog posts, newest first, with the last check of the running loop. `last_check`
  * is empty before the first check and when signed out.
  */
-export type Changelog = { posts: Array<ChangelogPost>, hasUnseen: boolean, lastCheck: ChangelogCheck | null, };
+export type Changelog = { posts: Array<ChangelogPost>, lastCheck: ChangelogCheck | null, };

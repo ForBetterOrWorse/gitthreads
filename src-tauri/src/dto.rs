@@ -865,7 +865,6 @@ pub struct AppUpdate {
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct Changelog {
     pub posts: Vec<ChangelogPost>,
-    pub has_unseen: bool,
     pub last_check: Option<ChangelogCheck>,
 }
 

@@ -11,8 +11,8 @@ fn stamp(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-/// Stores the posts. A known post gets its content updated and keeps its `read` and `seen`
-/// flags. Returns how many posts were new.
+/// Stores the posts. A known post gets its content updated and keeps its `read` flag. Returns
+/// how many posts were new.
 pub fn upsert_posts(tx: &Transaction, posts: &[FeedPost]) -> rusqlite::Result<usize> {
     let mut stmt = tx.prepare(
         "INSERT INTO changelog_post (guid, title, url, published_at, kind, products, body_html)
@@ -119,21 +119,6 @@ pub fn set_read(conn: &Connection, guids: &[String], read: bool) -> rusqlite::Re
     Ok(())
 }
 
-/// Marks every post as shown in the list.
-pub fn mark_all_seen(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute("UPDATE changelog_post SET seen = 1 WHERE seen = 0", [])?;
-    Ok(())
-}
-
-/// Whether any post has not been shown in the list yet.
-pub fn has_unseen(conn: &Connection) -> rusqlite::Result<bool> {
-    conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM changelog_post WHERE seen = 0)",
-        [],
-        |row| row.get(0),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
@@ -161,11 +146,10 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_read_and_seen_when_a_known_post_is_updated() {
+    fn should_keep_read_when_a_known_post_is_updated() {
         let (_dir, mut conn) = temp_db();
         upsert(&mut conn, &[post("a", "Old title", 1)]);
         set_read(&conn, &["a".to_owned()], true).unwrap();
-        mark_all_seen(&conn).unwrap();
         let mut changed = post("a", "New title", 1);
         changed.body_html = "<p>New</p>".to_owned();
         upsert(&mut conn, &[changed]);
@@ -173,7 +157,6 @@ mod tests {
         assert_eq!(posts.len(), 1);
         assert_eq!(posts[0].title, "New title");
         assert!(posts[0].read);
-        assert!(!has_unseen(&conn).unwrap());
         assert_eq!(body(&conn, "a").unwrap().as_deref(), Some("<p>New</p>"));
     }
 
@@ -226,15 +209,5 @@ mod tests {
         upsert(&mut conn, &[post("a", "A", 1)]);
         let found = known_guids(&conn, &["a", "z"]).unwrap();
         assert_eq!(found, HashSet::from(["a".to_owned()]));
-    }
-
-    #[test]
-    fn should_report_unseen_until_all_are_marked_seen() {
-        let (_dir, mut conn) = temp_db();
-        assert!(!has_unseen(&conn).unwrap());
-        upsert(&mut conn, &[post("a", "A", 1)]);
-        assert!(has_unseen(&conn).unwrap());
-        mark_all_seen(&conn).unwrap();
-        assert!(!has_unseen(&conn).unwrap());
     }
 }

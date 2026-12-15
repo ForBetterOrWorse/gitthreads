@@ -75,8 +75,7 @@ CREATE TABLE changelog_post (
     kind TEXT,
     products TEXT NOT NULL,
     body_html TEXT NOT NULL,
-    read INTEGER NOT NULL DEFAULT 0,
-    seen INTEGER NOT NULL DEFAULT 0
+    read INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE conversation (
