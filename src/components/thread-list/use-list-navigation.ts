@@ -53,14 +53,39 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, s
     return tabbableId === null ? undefined : rowElements.current.get(tabbableId);
   }
 
+  /**
+   * Left and Right walk the row's stops: the row, then its controls in order, without wrapping.
+   * The controls stay out of the Tab order, so the list is one tab stop.
+   */
+  function moveWithinRow(row: HTMLElement, target: HTMLElement, step: number) {
+    const stops = [row, ...row.querySelectorAll<HTMLElement>('input, button')];
+    const next = stops[stops.indexOf(target) + step];
+    if (next === row) {
+      focusWithRing(row);
+    } else {
+      next?.focus();
+    }
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const row = event.currentTarget;
     const target = event.target as HTMLElement;
-    const id = target.dataset.itemKey;
-    if (id === undefined || event.altKey || event.ctrlKey || event.metaKey) {
+    const id = row.dataset.itemKey;
+    // A key in the row's action menu bubbles here through React's tree, though the menu renders outside the row. Primer's menu button takes Up and Down to open its menu.
+    if (id === undefined || !row.contains(target) || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      moveWithinRow(row, target, event.key === 'ArrowRight' ? 1 : -1);
       return;
     }
     const current = ids.indexOf(id);
     if (event.key === 'Enter') {
+      // Enter on a control activates the control.
+      if (target !== row) {
+        return;
+      }
       event.preventDefault();
       setOpenId(id);
       return;

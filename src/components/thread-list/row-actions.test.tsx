@@ -37,9 +37,9 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
   };
 }
 
-function renderActions(thread: Thread, options: { tabbable?: boolean; unavailableReason?: string | null; onAction?: (kind: TriageKind, id: string) => void } = {}) {
-  const { tabbable = true, unavailableReason = null, onAction = vi.fn() } = options;
-  render(<RowActions thread={thread} tabbable={tabbable} unavailableReason={unavailableReason} onAction={onAction} />);
+function renderActions(thread: Thread, options: { unavailableReason?: string | null; onAction?: (kind: TriageKind, id: string) => void } = {}) {
+  const { unavailableReason = null, onAction = vi.fn() } = options;
+  render(<RowActions thread={thread} unavailableReason={unavailableReason} onAction={onAction} />);
 }
 
 describe('RowActions', () => {
@@ -132,17 +132,6 @@ describe('RowActions', () => {
 
       expect(openOnGithub).toHaveBeenCalledExactlyOnceWith({ threadId: 't1', target: { kind: 'thread', newSince: null } });
     });
-  });
-
-  it.each([
-    { tabbable: true, tabIndex: '0' },
-    { tabbable: false, tabIndex: '-1' },
-  ])('should set tabindex $tabIndex on the buttons when tabbable is $tabbable', ({ tabbable, tabIndex }) => {
-    renderActions(makeThread(), { tabbable });
-
-    for (const button of screen.getAllByRole('button')) {
-      expect(button).toHaveAttribute('tabindex', tabIndex);
-    }
   });
 
   describe('shortcut hints', () => {

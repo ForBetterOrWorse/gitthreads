@@ -199,7 +199,7 @@ export function ThreadRow({
   return (
     <div {...interactive} data-unread={unread} data-selected={selected} data-sliding={sliding} data-entering={entering} data-exiting={exiting} className={styles.row} style={position}>
       <div role="gridcell" className={styles.cell}>
-        <Checkbox aria-label={`Select ${thread.title}`} checked={selected} onChange={handleSelectChange} tabIndex={tabbable ? 0 : -1} />
+        <Checkbox aria-label={`Select ${thread.title}`} checked={selected} onChange={handleSelectChange} tabIndex={-1} />
       </div>
       <div role="gridcell" className={`${styles.cell} ${styles.content}`}>
         <span className={styles.dot} data-testid={unread ? 'unread-dot' : undefined} aria-hidden="true" />
@@ -224,7 +224,7 @@ export function ThreadRow({
           <RelativeTime date={new Date(attention ? attention.latestEventAt : thread.updatedAt)} />
         </span>
         <div className={styles.actions}>
-          <RowActions thread={thread} attention={attention} tabbable={tabbable} unavailableReason={unavailableReason} onAction={onAction} />
+          <RowActions thread={thread} attention={attention} unavailableReason={unavailableReason} onAction={onAction} />
         </div>
       </div>
     </div>

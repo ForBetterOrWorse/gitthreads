@@ -16,7 +16,7 @@ type ChangelogRowProps = {
   /** Vertical position in pixels, applied through the `--row-offset` custom property. */
   offset: number;
   open: boolean;
-  /** The one row (and its controls) in the tab order. */
+  /** The one row in the tab order. */
   tabbable: boolean;
   selected: boolean;
   /** `range` is true when Shift was held for the click. */
@@ -41,7 +41,6 @@ export function ChangelogRow({ post, index, offset, open, tabbable, selected, on
   const visual = post.kind === null ? null : changelogKind(post.kind);
   const showKind = post.kind !== null && !isKnownChangelogKind(post.kind);
   const position = { '--row-offset': `${offset}px` } as CSSProperties;
-  const tabIndex = tabbable ? 0 : -1;
 
   function handleClick(event: MouseEvent<HTMLDivElement>) {
     // A click in a row control bubbles here through React's tree.
@@ -67,7 +66,7 @@ export function ChangelogRow({ post, index, offset, open, tabbable, selected, on
       data-item-key={post.guid}
       data-unread={unread}
       data-selected={selected}
-      tabIndex={tabIndex}
+      tabIndex={tabbable ? 0 : -1}
       className={`${styles.row} ${styles.threeActions}`}
       style={position}
       onClick={handleClick}
@@ -75,7 +74,7 @@ export function ChangelogRow({ post, index, offset, open, tabbable, selected, on
       onKeyDown={onKeyDown}
     >
       <div role="gridcell" className={styles.cell}>
-        <Checkbox aria-label={`Select ${post.title}`} checked={selected} onChange={handleSelectChange} tabIndex={tabIndex} />
+        <Checkbox aria-label={`Select ${post.title}`} checked={selected} onChange={handleSelectChange} tabIndex={-1} />
       </div>
       <div role="gridcell" className={`${styles.cell} ${styles.content}`}>
         <span className={styles.dot} data-testid={unread ? 'unread-dot' : undefined} aria-hidden="true" />
@@ -102,17 +101,17 @@ export function ChangelogRow({ post, index, offset, open, tabbable, selected, on
         </span>
         <div className={styles.actions}>
           <Stack direction="horizontal" align="center" gap="tight">
-            <IconButton icon={CheckIcon} aria-label="Mark as done" keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS.done : undefined} variant="invisible" size="small" tabIndex={tabIndex} onClick={() => onDone(post)} />
+            <IconButton icon={CheckIcon} aria-label="Mark as done" keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS.done : undefined} variant="invisible" size="small" tabIndex={-1} onClick={() => onDone(post)} />
             <IconButton
               icon={unread ? ReadIcon : DotFillIcon}
               aria-label={unread ? 'Mark as read' : 'Mark as unread'}
               keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS[unread ? 'read' : 'unread'] : undefined}
               variant="invisible"
               size="small"
-              tabIndex={tabIndex}
+              tabIndex={-1}
               onClick={() => onToggleRead(post)}
             />
-            <IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" keybindingHint={singleKeyShortcuts ? 'o' : undefined} variant="invisible" size="small" tabIndex={tabIndex} onClick={() => onOpenOnGithub(post)} />
+            <IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" keybindingHint={singleKeyShortcuts ? 'o' : undefined} variant="invisible" size="small" tabIndex={-1} onClick={() => onOpenOnGithub(post)} />
           </Stack>
         </div>
       </div>
