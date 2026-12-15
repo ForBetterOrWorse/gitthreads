@@ -121,7 +121,7 @@ describe('AccountMenu', () => {
     expect(onShowSettings).toHaveBeenCalledWith(screen.getByRole('button', { name: 'octocat' }));
   });
 
-  it('should tag the GitHub changelog item with New until the changelog is opened', async () => {
+  it('should tag the GitHub changelog item with Updated until the changelog is opened', async () => {
     const user = userEvent.setup();
     installTauriMocks({ mark_changelog_seen: () => {} });
     useChangelogStore.setState({ hasUnseen: true });
@@ -129,12 +129,12 @@ describe('AccountMenu', () => {
     renderMenu();
 
     await openMenu(user);
-    expect(within(screen.getByRole('menuitem', { name: /GitHub changelog/ })).getByText('New')).toBeInTheDocument();
+    expect(within(screen.getByRole('menuitem', { name: /GitHub changelog/ })).getByText('Updated')).toBeInTheDocument();
     await user.click(screen.getByRole('menuitem', { name: /GitHub changelog/ }));
 
     expect(useViewStore.getState().screen).toBe('changelog');
     await openMenu(user);
-    expect(within(screen.getByRole('menuitem', { name: /GitHub changelog/ })).queryByText('New')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('menuitem', { name: /GitHub changelog/ })).queryByText('Updated')).not.toBeInTheDocument();
   });
 
   it('should leave Quit GitThreads out of the menu on macOS', async () => {

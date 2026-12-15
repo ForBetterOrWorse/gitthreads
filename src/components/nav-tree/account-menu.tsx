@@ -111,7 +111,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
               GitHub changelog
               {hasUnseenChangelog ? (
                 <ActionList.TrailingVisual className={styles.trailing}>
-                  <Label variant="accent">New</Label>
+                  <Label variant="accent">Updated</Label>
                 </ActionList.TrailingVisual>
               ) : null}
             </ActionList.Item>
