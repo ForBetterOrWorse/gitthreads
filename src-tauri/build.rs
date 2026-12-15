@@ -12,6 +12,7 @@ const APP_COMMANDS: &[&str] = &[
     "set_changelog_read",
     "mark_changelog_seen",
     "mark_changelog_done",
+    "refresh_changelog",
     "get_inbox",
     "refresh_inbox",
     "check_now",

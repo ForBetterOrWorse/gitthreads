@@ -22,6 +22,7 @@
     "allow-set-changelog-read",
     "allow-mark-changelog-seen",
     "allow-mark-changelog-done",
+    "allow-refresh-changelog",
     "allow-get-inbox",
     "allow-refresh-inbox",
     "allow-check-now",

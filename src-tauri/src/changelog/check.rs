@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use tauri::async_runtime::JoinHandle;
+use tokio::sync::Notify;
 
 use super::FeedPost;
 use super::fetch::{FetchError, PageSource};
@@ -31,9 +32,7 @@ const RETRY_INTERVAL: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CheckOutcome {
-    /// Posts were added, or done posts deleted.
-    Changed,
-    Unchanged,
+    Checked,
     /// The loop was stopped or the database closed, so nothing was written.
     Stopped,
 }
@@ -105,14 +104,10 @@ pub async fn check(
         return Ok(CheckOutcome::Stopped);
     }
     let tx = conn.transaction()?;
-    let added = store::upsert_posts(&tx, &posts)?;
-    let deleted = store::delete_done_older_than(&tx, cutoff)?;
+    store::upsert_posts(&tx, &posts)?;
+    store::delete_done_older_than(&tx, cutoff)?;
     tx.commit()?;
-    Ok(if added > 0 || deleted > 0 {
-        CheckOutcome::Changed
-    } else {
-        CheckOutcome::Unchanged
-    })
+    Ok(CheckOutcome::Checked)
 }
 
 /// A page past the end of the feed is an error here, since page 1 always exists.
@@ -134,12 +129,14 @@ fn page_facts(conn: &rusqlite::Connection, page: &[FeedPost]) -> rusqlite::Resul
 }
 
 /// Checks at once, then four hours after the start of each check, or 30 minutes after a failed
-/// one. Ends when stopped.
+/// one. A wake-up from `refresh` ends the wait early. Ends when stopped.
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
     source: impl PageSource,
     db: Arc<ClosableDb>,
     stopped: Arc<AtomicBool>,
     last_check: Arc<Mutex<Option<ChangelogCheck>>>,
+    refresh: Arc<Notify>,
     clock: impl Clock,
     sleeper: impl Sleeper,
     emit: impl Fn(),
@@ -164,15 +161,18 @@ pub async fn run(
             ok: result.is_ok(),
             next_at: next_at.to_rfc3339_opts(SecondsFormat::Secs, true),
         });
-        if matches!(result, Ok(CheckOutcome::Changed)) {
-            emit();
+        // Every check changes the last check record, which the screen shows when it has no posts.
+        emit();
+        tokio::select! {
+            () = wait_until_next_check(started, interval, &clock, &sleeper) => {}
+            () = refresh.notified() => {}
         }
-        wait_until_next_check(started, interval, &clock, &sleeper).await;
     }
 }
 
 pub struct ChangelogHandle {
     stopped: Arc<AtomicBool>,
+    refresh: Arc<Notify>,
     task: JoinHandle<()>,
 }
 
@@ -186,16 +186,28 @@ impl ChangelogHandle {
         emit: impl Fn() + Send + 'static,
     ) -> Self {
         let stopped = Arc::new(AtomicBool::new(false));
+        let refresh = Arc::new(Notify::new());
         let task = tauri::async_runtime::spawn(run(
             source,
             db,
             Arc::clone(&stopped),
             last_check,
+            Arc::clone(&refresh),
             clock,
             sleeper,
             emit,
         ));
-        Self { stopped, task }
+        Self {
+            stopped,
+            refresh,
+            task,
+        }
+    }
+
+    /// Ends the wait for the next check, so one starts now. Does nothing during a check, so a
+    /// double click fetches once.
+    pub fn refresh(&self) {
+        self.refresh.notify_waiters();
     }
 
     /// The flag stops writes at once, even before the task reaches its next await.
@@ -325,7 +337,7 @@ mod tests {
             page(&[("c", 3)]),
             page(&[("d", 4)]),
         ]);
-        assert_eq!(run_check(&source, &db).await, CheckOutcome::Changed);
+        assert_eq!(run_check(&source, &db).await, CheckOutcome::Checked);
         assert_eq!(source.requested(), [1]);
         assert_eq!(stored(&db), ["a", "b"]);
     }
@@ -340,7 +352,7 @@ mod tests {
             page(&[("d", 4), ("known", 8)]),
             page(&[("never", 9)]),
         ]);
-        assert_eq!(run_check(&source, &db).await, CheckOutcome::Changed);
+        assert_eq!(run_check(&source, &db).await, CheckOutcome::Checked);
         assert_eq!(source.requested(), [1, 2, 3, 4]);
         assert_eq!(stored(&db), ["a", "b", "c", "d", "known"]);
     }
@@ -382,7 +394,7 @@ mod tests {
     async fn should_keep_what_was_read_when_a_page_does_not_exist() {
         let db = db_with(&[("known", 8)]);
         let source = FakeSource::new(vec![page(&[("a", 1)]), page(&[("b", 2)])]);
-        assert_eq!(run_check(&source, &db).await, CheckOutcome::Changed);
+        assert_eq!(run_check(&source, &db).await, CheckOutcome::Checked);
         assert_eq!(source.requested(), [1, 2, 3]);
         assert_eq!(stored(&db), ["a", "b", "known"]);
     }
@@ -400,18 +412,11 @@ mod tests {
         let outcome = check(&source, &db, &AtomicBool::new(false), in_two_days)
             .await
             .unwrap();
-        assert_eq!(outcome, CheckOutcome::Changed);
+        assert_eq!(outcome, CheckOutcome::Checked);
         assert_eq!(stored(&db), ["fresh", "old-unread"]);
         let known =
             store::known_guids(lock_db(&db).as_ref().unwrap(), &["old-done", "stays"]).unwrap();
         assert_eq!(known, HashSet::from(["stays".to_owned()]));
-    }
-
-    #[tokio::test]
-    async fn should_report_unchanged_when_nothing_is_new_or_expired() {
-        let db = db_with(&[("a", 1)]);
-        let source = FakeSource::new(vec![page(&[("a", 1)])]);
-        assert_eq!(run_check(&source, &db).await, CheckOutcome::Unchanged);
     }
 
     #[tokio::test]
@@ -509,6 +514,7 @@ mod tests {
             Arc::clone(&db),
             stopped,
             Arc::clone(&slot),
+            Arc::new(Notify::new()),
             Arc::clone(&time),
             Arc::clone(&time),
             move || {
@@ -527,7 +533,7 @@ mod tests {
         assert_eq!(last.next_at, "2026-12-15T16:30:00Z");
         assert_eq!(source.requested(), [1, 1]);
         assert_eq!(stored(&db), ["a"]);
-        assert_eq!(changes.load(Ordering::SeqCst), 1);
+        assert_eq!(changes.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
@@ -550,6 +556,7 @@ mod tests {
             Arc::clone(&db),
             stopped,
             Arc::clone(&slot),
+            Arc::new(Notify::new()),
             Arc::clone(&time),
             Arc::clone(&time),
             || {},
@@ -557,5 +564,50 @@ mod tests {
         .await;
         assert!(slot.lock().unwrap().is_none());
         assert!(stored(&db).is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_check_again_at_once_when_woken_during_the_wait() {
+        /// Never wakes, and counts the waits it was asked for.
+        struct NeverSleeper(Arc<AtomicUsize>);
+        impl Sleeper for NeverSleeper {
+            fn sleep(&self, _: Duration) -> SleepFuture {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Box::pin(std::future::pending())
+            }
+        }
+        let waits = Arc::new(AtomicUsize::new(0));
+        let db = db_with(&[]);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let source = Arc::new(FakeSource::new(vec![page(&[("a", 1)]), page(&[("b", 1)])]));
+        let refresh = Arc::new(Notify::new());
+        let task = tokio::spawn(run(
+            Arc::clone(&source),
+            Arc::clone(&db),
+            Arc::clone(&stopped),
+            Arc::new(Mutex::new(None)),
+            Arc::clone(&refresh),
+            FakeClock,
+            NeverSleeper(Arc::clone(&waits)),
+            || {},
+        ));
+        while waits.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        refresh.notify_waiters();
+        while source.requested().len() < 2 {
+            tokio::task::yield_now().await;
+        }
+        stopped.store(true, Ordering::SeqCst);
+        task.abort();
+        assert_eq!(stored(&db), ["a", "b"]);
+    }
+
+    struct FakeClock;
+
+    impl Clock for FakeClock {
+        fn now(&self) -> DateTime<Utc> {
+            now()
+        }
     }
 }

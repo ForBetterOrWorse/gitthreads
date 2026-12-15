@@ -133,3 +133,17 @@ mod tests {
         assert!(matches!(read_post_body(&db, "a"), Err(AppError::SignedOut)));
     }
 }
+
+/// Starts a check now instead of at the next scheduled time. Signed out, there is no loop to wake.
+#[tauri::command]
+pub async fn refresh_changelog(app: AppHandle) {
+    if let Some(handle) = app
+        .state::<AppState>()
+        .changelog
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
+        handle.refresh();
+    }
+}

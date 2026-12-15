@@ -228,6 +228,7 @@ pub fn run() {
             commands::changelog::set_changelog_read,
             commands::changelog::mark_changelog_seen,
             commands::changelog::mark_changelog_done,
+            commands::changelog::refresh_changelog,
             commands::inbox::get_inbox,
             commands::inbox::refresh_inbox,
             commands::inbox::check_now,
