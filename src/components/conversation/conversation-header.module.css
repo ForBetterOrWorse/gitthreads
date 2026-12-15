@@ -1,6 +1,7 @@
-/* The minimum height is one medium control, one small control, and the spacing and borders around them, so the header's bottom border lines up with the list column's search and toolbar strip. */
+/* The minimum is two list-strip heights, so the header's bottom border lines up with the border under the list column's search and toolbar strips. */
 .header {
-  min-block-size: calc(var(--control-medium-size) + var(--control-small-size) + 5 * var(--base-size-8) + 2 * var(--borderWidth-thin));
+  box-sizing: border-box;
+  min-block-size: calc(2 * var(--list-strip-size));
   border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
 }
 
