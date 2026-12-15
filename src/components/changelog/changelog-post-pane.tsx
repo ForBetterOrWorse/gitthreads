@@ -56,7 +56,7 @@ function PostHeader({ post }: { post: ChangelogPost }) {
         {kindVisual === null ? null : (
           <Label variant="secondary" size="large" className={styles.kind} data-tone={kindVisual.tone}>
             <Stack direction="horizontal" align="center" gap="tight">
-              <kindVisual.icon className={styles.kindIcon} data-tone={kindVisual.tone} aria-hidden="true" />
+              <kindVisual.icon className={styles.kindIcon} aria-hidden="true" />
               {post.kind}
             </Stack>
           </Label>

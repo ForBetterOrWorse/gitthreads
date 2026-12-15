@@ -69,7 +69,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
     } else {
       useChangelogStore.getState().open();
     }
-    // The menu returns focus to its trigger as it closes.
+    // The menu hands focus back to its trigger as it closes, which would leave focus in the footer.
     requestAnimationFrame(() => focusPane('navigation'));
   }
 
