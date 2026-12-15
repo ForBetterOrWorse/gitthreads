@@ -5,6 +5,9 @@ import { useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent,
 import { usePreferencesStore } from '../../store/preferences-store';
 import styles from './search-box.module.css';
 
+/** Finds the search field of whichever list is shown, so the `/` key works on every list screen. */
+export const SEARCH_FIELD_SELECTOR = '[data-search-field]';
+
 type SearchBoxProps = {
   value: string;
   onChange: (value: string) => void;
@@ -62,6 +65,7 @@ export function SearchBox({ value, onChange, placeholder, scope, onExit, trailin
           <TextInput
             block
             aria-label={placeholder}
+            data-search-field
             placeholder={placeholder}
             autoComplete="off"
             leadingVisual={SearchIcon}

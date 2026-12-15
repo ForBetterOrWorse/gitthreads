@@ -11,6 +11,7 @@ import { openLink } from '../ipc/commands';
 import type { ChangelogPost } from '../ipc/bindings/ChangelogPost';
 import { openItemsOnGithub } from '../components/conversation/open-on-github';
 import { FILTER_BUTTON_ID } from '../components/thread-list/filter-menu';
+import { SEARCH_FIELD_SELECTOR } from '../components/thread-list/search-box';
 import { useChangelogStore } from '../store/changelog-store';
 import { useInboxStore, type TriageKind } from '../store/inbox-store';
 import { usePreferencesStore } from '../store/preferences-store';
@@ -21,7 +22,6 @@ import { isEditableElement } from './is-editable-element';
 
 const CONVERSATION_PANE_SELECTOR = '#conversation-pane';
 const CHANGELOG_POST_PANE_SELECTOR = '#changelog-post-pane';
-const SEARCH_FIELD_SELECTOR = 'input[aria-label="Search titles and numbers"]';
 // Dialogs and menus handle their own keys.
 const OWN_KEYS_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"]';
 

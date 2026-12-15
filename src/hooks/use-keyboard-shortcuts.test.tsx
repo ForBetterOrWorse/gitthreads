@@ -224,6 +224,16 @@ describe('useKeyboardShortcuts', () => {
 
       expect(screen.getByRole('treeitem', { name: /All updates/ })).toHaveFocus();
     });
+
+    it('should focus the search field with /', async () => {
+      const user = userEvent.setup();
+      render(<ChangelogHarness />);
+      act(() => screen.getByRole('row', { name: /Runner update/ }).focus());
+
+      await user.keyboard('/');
+
+      expect(screen.getByRole('textbox', { name: 'Search titles' })).toHaveFocus();
+    });
   });
 
   it.each(['e', 'r', 'b', 'm', 'x', '1', '/', '?'])('should ignore %s while Settings shows', async (key) => {
