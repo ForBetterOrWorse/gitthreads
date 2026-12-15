@@ -23,7 +23,7 @@ function post(overrides: Partial<ChangelogPost>): ChangelogPost {
   return { guid: 'g', title: 'A post', url: 'https://github.blog/changelog/a', publishedAt: new Date().toISOString(), kind: 'Improvement', products: ['Actions'], read: false, ...overrides };
 }
 
-const POSTS = [post({ guid: 'a', title: 'Actions runner update', products: ['Actions'] }), post({ guid: 'b', title: 'Copilot chat update', products: ['Copilot'] })];
+const POSTS = [post({ guid: 'a', title: 'Actions runner update', kind: 'Improvement', products: ['Actions'] }), post({ guid: 'b', title: 'Copilot chat release', kind: 'Release', products: ['Copilot'] })];
 
 describe('ChangelogList', () => {
   const setRead = vi.fn();
@@ -32,7 +32,7 @@ describe('ChangelogList', () => {
     setRead.mockReset();
     useChangelogStore.setState({ posts: POSTS, lastCheck: null, loaded: true, hasUnseen: false });
     useViewStore.setState({ screen: 'changelog' });
-    useViewStore.getState().setChangelogProduct(null);
+    useViewStore.getState().setChangelogKind(null);
     useViewStore.getState().setChangelogOpenId(null);
     installTauriMocks({
       set_changelog_read: (args) => {
@@ -52,7 +52,7 @@ describe('ChangelogList', () => {
     expect(useChangelogStore.getState().posts.find((candidate) => candidate.guid === 'a')?.read).toBe(true);
   });
 
-  it('should list only the selected product, and its count drops once a post is read', async () => {
+  it('should list only the selected type, and its count drops once a post is read', async () => {
     const user = userEvent.setup();
     render(
       <>
@@ -61,15 +61,15 @@ describe('ChangelogList', () => {
       </>
     );
 
-    await user.click(screen.getByRole('treeitem', { name: 'Copilot, 1 unread' }));
+    await user.click(screen.getByRole('treeitem', { name: 'New releases, 1 unread' }));
 
     const grid = screen.getByRole('grid');
     expect(within(grid).getAllByRole('row')).toHaveLength(1);
-    expect(within(grid).getByRole('row', { name: /Copilot chat update/ })).toBeInTheDocument();
+    expect(within(grid).getByRole('row', { name: /Copilot chat release/ })).toBeInTheDocument();
 
-    await user.click(within(grid).getByRole('row', { name: /Copilot chat update/ }));
+    await user.click(within(grid).getByRole('row', { name: /Copilot chat release/ }));
 
-    expect(screen.getByRole('treeitem', { name: 'Copilot' })).toBeInTheDocument();
+    expect(screen.getByRole('treeitem', { name: 'New releases' })).toBeInTheDocument();
     expect(screen.getByRole('treeitem', { name: 'All updates, 1 unread' })).toBeInTheDocument();
   });
 });

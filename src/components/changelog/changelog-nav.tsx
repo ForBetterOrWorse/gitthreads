@@ -1,12 +1,20 @@
-import { ArrowLeftIcon, MegaphoneIcon, PackageIcon } from '@primer/octicons-react';
+import { AlertIcon, ArrowLeftIcon, FileDiffIcon, GlobeIcon, MegaphoneIcon, SparkleFillIcon, TagIcon, type Icon } from '@primer/octicons-react';
 import { CounterLabel, Heading, IconButton, Stack, TreeView } from '@primer/react';
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { productTree } from '../../changelog/select-posts';
+import { kindTree } from '../../changelog/select-posts';
 import { useChangelogStore } from '../../store/changelog-store';
 import { useViewStore } from '../../store/view-store';
 import styles from './changelog-nav.module.css';
 
-type ProductItemProps = {
+/** GitHub's tab names and icons for the types it publishes. Another type shows its own name with a tag. */
+const KIND_ITEMS: Record<string, { label: string; icon: Icon }> = {
+  Release: { label: 'New releases', icon: SparkleFillIcon },
+  Improvement: { label: 'Improvements', icon: FileDiffIcon },
+  Announcement: { label: 'Announcements', icon: MegaphoneIcon },
+  Retired: { label: 'Retired', icon: AlertIcon },
+};
+
+type KindItemProps = {
   id: string;
   label: string;
   unread: number;
@@ -15,7 +23,7 @@ type ProductItemProps = {
   onSelect: () => void;
 };
 
-function ProductItem({ id, label, unread, current, icon, onSelect }: ProductItemProps) {
+function KindItem({ id, label, unread, current, icon, onSelect }: KindItemProps) {
   return (
     <TreeView.Item
       id={id}
@@ -35,11 +43,11 @@ function ProductItem({ id, label, unread, current, icon, onSelect }: ProductItem
   );
 }
 
-/** The changelog's left pane: a way back to the inbox and the products to narrow the posts by. */
+/** The changelog's left pane: a way back to the inbox and the post types. A post has one type, so each post is under one item besides All updates. */
 export function ChangelogNav() {
   const posts = useChangelogStore((state) => state.posts);
-  const product = useViewStore((state) => state.changelog.product);
-  const tree = useMemo(() => productTree(posts), [posts]);
+  const kind = useViewStore((state) => state.changelog.kind);
+  const tree = useMemo(() => kindTree(posts), [posts]);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   // The inbox that held focus is hidden behind this screen, so focus starts at its heading.
@@ -55,11 +63,12 @@ export function ChangelogNav() {
           GitHub changelog
         </Heading>
       </Stack>
-      <TreeView aria-label="Products">
-        <ProductItem id="all-updates" label="All updates" unread={tree.total} current={product === null} icon={<MegaphoneIcon />} onSelect={() => useViewStore.getState().setChangelogProduct(null)} />
-        {tree.products.map(({ name, unread }) => (
-          <ProductItem key={name} id={`product:${name}`} label={name} unread={unread} current={product === name} icon={<PackageIcon />} onSelect={() => useViewStore.getState().setChangelogProduct(name)} />
-        ))}
+      <TreeView aria-label="Post types">
+        <KindItem id="all-updates" label="All updates" unread={tree.total} current={kind === null} icon={<GlobeIcon />} onSelect={() => useViewStore.getState().setChangelogKind(null)} />
+        {tree.kinds.map(({ kind: name, unread }) => {
+          const { label, icon: KindIcon } = KIND_ITEMS[name] ?? { label: name, icon: TagIcon };
+          return <KindItem key={name} id={`kind:${name}`} label={label} unread={unread} current={kind === name} icon={<KindIcon />} onSelect={() => useViewStore.getState().setChangelogKind(name)} />;
+        })}
       </TreeView>
     </Stack>
   );

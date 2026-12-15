@@ -2,7 +2,7 @@ import { DotFillIcon, DotIcon, ReadIcon, TagIcon } from '@primer/octicons-react'
 import { ActionBar } from '@primer/react';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
-import { selectPosts } from '../../changelog/select-posts';
+import { productsOf, selectPosts } from '../../changelog/select-posts';
 import { focusWithRing } from '../../hooks/focus-pane';
 import { sectionStartsOf } from '../../inbox/date-sections';
 import { openLink } from '../../ipc/commands';
@@ -38,9 +38,9 @@ const READ_GROUP: FilterGroup = {
 };
 
 function filterGroups(posts: readonly ChangelogPost[]): FilterGroup[] {
-  const kinds = [...new Set(posts.flatMap((post) => (post.kind === null ? [] : [post.kind])))].sort((a, b) => a.localeCompare(b));
-  const typeGroup: FilterGroup = { id: 'kinds', heading: 'Type', options: kinds.map((kind) => ({ value: kind, label: kind, icon: TagIcon, tone: 'muted' })) };
-  return kinds.length === 0 ? [READ_GROUP] : [READ_GROUP, typeGroup];
+  const products = productsOf(posts);
+  const labelGroup: FilterGroup = { id: 'products', heading: 'Labels', options: products.map((product) => ({ value: product, label: product, icon: TagIcon, tone: 'muted' })) };
+  return products.length === 0 ? [READ_GROUP] : [READ_GROUP, labelGroup];
 }
 
 function BulkBar({ onAction }: { onAction: (read: boolean) => void }) {
@@ -56,9 +56,9 @@ export function ChangelogList() {
   const posts = useChangelogStore((state) => state.posts);
   const lastCheck = useChangelogStore((state) => state.lastCheck);
   const offline = useSyncStore((state) => state.syncStatus?.state === 'offline');
-  const { product, query, filters, selection, focusedId, openId } = useViewStore((state) => state.changelog);
+  const { kind, query, filters, selection, focusedId, openId } = useViewStore((state) => state.changelog);
 
-  const items = useMemo(() => selectPosts(posts, { product, query, filters }), [posts, product, query, filters]);
+  const items = useMemo(() => selectPosts(posts, { kind, query, filters }), [posts, kind, query, filters]);
   const ids = useMemo(() => items.map((post) => post.guid), [items]);
   const today = useStartOfToday();
   const headers = useMemo(
@@ -70,7 +70,7 @@ export function ChangelogList() {
     [items, today]
   );
   // The changelog has no search scope, so the query always applies to the whole list.
-  useAnnounceResults(items.length, 'post', { nav: product, query, scope: 'view', filters });
+  useAnnounceResults(items.length, 'post', { nav: kind, query, scope: 'view', filters });
   const focusedIndex = focusedId === null ? -1 : ids.indexOf(focusedId);
   const groups = useMemo(() => filterGroups(posts), [posts]);
 
@@ -116,9 +116,9 @@ export function ChangelogList() {
 
   useEffect(() => {
     virtualizer.scrollToOffset(0);
-    // A different product or filter starts at the top.
+    // A different type or filter starts at the top.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [product, filters]);
+  }, [kind, filters]);
 
   function handleBulkAction(read: boolean) {
     const { selection: selected } = useViewStore.getState().changelog;
@@ -145,10 +145,10 @@ export function ChangelogList() {
       }
       return <EmptyList heading="No changelog posts in the last 30 days" />;
     }
-    const everything = (override: Partial<typeof filters>) => selectPosts(posts, { product, query, filters: { ...filters, ...override } }).length > 0;
-    if (filters.kinds.length > 0 && everything({ kinds: [] })) {
-      // The read state stays, so clearing a type keeps an Unread reader in Unread.
-      return <EmptyList heading="No posts match the filters" action={{ label: 'Clear filters', onClick: () => view.setChangelogFilters({ readStates: filters.readStates, kinds: [] }) }} />;
+    const everything = (override: Partial<typeof filters>) => selectPosts(posts, { kind, query, filters: { ...filters, ...override } }).length > 0;
+    if (filters.products.length > 0 && everything({ products: [] })) {
+      // The read state stays, so clearing the labels keeps an Unread reader in Unread.
+      return <EmptyList heading="No posts match the filters" action={{ label: 'Clear filters', onClick: () => view.setChangelogFilters({ readStates: filters.readStates, products: [] }) }} />;
     }
     if (query.trim() !== '') {
       return <EmptyList heading={`No posts match "${query.trim()}"`} />;
@@ -157,7 +157,7 @@ export function ChangelogList() {
     if (filters.readStates.length === 1 && everything({ readStates: [] })) {
       return <EmptyList heading={`No ${filters.readStates[0]} posts`} action={{ label: 'Show all', onClick: () => view.setChangelogFilters({ ...filters, readStates: [] }) }} />;
     }
-    return <EmptyList heading={`No posts in ${product ?? 'All updates'}`} />;
+    return <EmptyList heading="No posts of this type" />;
   }
 
   function renderBody() {

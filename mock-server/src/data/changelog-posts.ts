@@ -1,4 +1,4 @@
-export type ChangelogType = 'Release' | 'Improvement' | 'Retired';
+export type ChangelogType = 'Release' | 'Improvement' | 'Announcement' | 'Retired';
 
 export interface ChangelogPost {
   /** How many days before the request the post was published. */
@@ -40,7 +40,7 @@ export const CHANGELOG_POSTS: ChangelogPost[] = [
     daysAgo: 4,
     hour: 17,
     type: 'Release',
-    products: ['Code Search', 'Copilot'],
+    products: ['Code Search', 'Copilot', 'VS Code'],
     slug: 'code-search-ask-copilot',
     title: 'Ask Copilot about your search results in Code Search',
     summary: 'Open a chat from any search result and ask follow-up questions about the code.',
@@ -90,7 +90,7 @@ export const CHANGELOG_POSTS: ChangelogPost[] = [
   { daysAgo: 21, hour: 15, type: 'Improvement', products: ['Code Search'], slug: 'code-search-regex-highlighting', title: 'Regex matches are highlighted in Code Search', summary: 'Capture groups now show up in the result preview.' },
   { daysAgo: 22, hour: 19, type: 'Release', products: ['CLI'], slug: 'github-cli-2-64-release', title: 'GitHub CLI 2.64 is available', summary: 'This release adds attestation verification for local files.' },
   { daysAgo: 24, hour: 14, type: 'Release', products: ['Issues', 'Projects'], slug: 'projects-saved-views-sharing', title: 'Share saved views in Projects', summary: 'Copy a link to any saved view and teammates open it as you left it.' },
-  { daysAgo: 26, hour: 18, type: 'Improvement', products: [], slug: 'notifications-bulk-actions', title: 'Bulk actions in the notifications inbox', summary: 'Select several notifications and mark them done in one step.' },
+  { daysAgo: 26, hour: 18, type: 'Announcement', products: [], slug: 'notifications-bulk-actions', title: 'Bulk actions in the notifications inbox', summary: 'Select several notifications and mark them done in one step.' },
   { daysAgo: 28, hour: 16, type: 'Release', products: ['Supply Chain Security'], slug: 'dependency-graph-sbom-export', title: 'Export an SBOM for any repository', summary: 'Download an SPDX file from the dependency graph page.' },
   { daysAgo: 31, hour: 17, type: 'Improvement', products: ['Actions'], slug: 'actions-larger-runner-metrics', title: 'Usage metrics for larger runners', summary: 'See minutes and queue time for each runner group.' },
   { daysAgo: 33, hour: 15, type: 'Retired', products: ['Copilot'], slug: 'copilot-legacy-model-retired', title: 'An older Copilot chat model is retired', summary: 'Chats that used it switch to the default model.' },

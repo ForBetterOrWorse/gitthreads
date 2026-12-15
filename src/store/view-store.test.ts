@@ -37,16 +37,16 @@ describe('view store', () => {
     expect(useViewStore.getState().settingsSection).toBe('alerts-people');
   });
 
-  it('should clear the kind filter and selection but keep the read state filter and query when the changelog product changes', () => {
+  it('should clear the selection but keep the filters and query when the changelog type changes', () => {
     useViewStore.getState().setChangelogQuery('actions');
-    useViewStore.getState().setChangelogFilters({ readStates: ['unread'], kinds: ['release'] });
+    useViewStore.getState().setChangelogFilters({ readStates: ['unread'], products: ['Copilot'] });
     useViewStore.getState().setChangelogSelection(new Set(['p1']));
 
-    useViewStore.getState().setChangelogProduct('Copilot');
+    useViewStore.getState().setChangelogKind('Release');
 
     const { changelog } = useViewStore.getState();
-    expect(changelog.product).toBe('Copilot');
-    expect(changelog.filters).toEqual({ readStates: ['unread'], kinds: [] });
+    expect(changelog.kind).toBe('Release');
+    expect(changelog.filters).toEqual({ readStates: ['unread'], products: ['Copilot'] });
     expect(changelog.selection.size).toBe(0);
     expect(changelog.query).toBe('actions');
   });

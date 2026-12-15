@@ -187,7 +187,7 @@ describe('useKeyboardShortcuts', () => {
         loaded: true,
       });
       useViewStore.setState({ screen: 'changelog' });
-      useViewStore.getState().setChangelogProduct(null);
+      useViewStore.getState().setChangelogKind(null);
       useViewStore.getState().setChangelogSelection(new Set());
       useViewStore.getState().setChangelogOpenId(null);
     });

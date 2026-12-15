@@ -29,6 +29,9 @@ type ChangelogRowProps = {
 export function ChangelogRow({ post, index, offset, open, tabbable, selected, onToggleSelect, registerRow, onOpen, onKeyDown, onFocusRow, onToggleRead, onOpenOnGithub }: ChangelogRowProps) {
   const unread = !post.read;
   const products = post.products.join(', ');
+  // GitHub's page shows the first label and how many more. The row's name and the post header list them all.
+  const [firstProduct, ...moreProducts] = post.products;
+  const shownProducts = moreProducts.length === 0 ? (firstProduct ?? '') : `${firstProduct} +${moreProducts.length}`;
   const label = [unread ? 'Unread' : null, post.title, post.kind, products, formatRelative(post.publishedAt)].filter(Boolean).join(', ');
   const position = { '--row-offset': `${offset}px` } as CSSProperties;
   const tabIndex = tabbable ? 0 : -1;
@@ -78,7 +81,9 @@ export function ChangelogRow({ post, index, offset, open, tabbable, selected, on
           {post.kind !== null || products !== '' ? (
             <div className={`${styles.meta} ${styles.labeledMeta}`}>
               {post.kind === null ? null : <Label variant="secondary">{post.kind}</Label>}
-              <span className={styles.repo}>{products}</span>
+              <span title={products} className={styles.repo}>
+                {shownProducts}
+              </span>
             </div>
           ) : null}
         </div>
