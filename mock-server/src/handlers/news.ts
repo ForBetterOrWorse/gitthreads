@@ -1,5 +1,5 @@
 import { http, HttpResponse, type RequestHandler } from 'msw';
-import { CHANGELOG_POSTS, type ChangelogPost } from '../data/changelog-posts';
+import { NEWS_POSTS, type NewsPost } from '../data/news-posts';
 
 const PAGE_SIZE = 10;
 const DAY_MS = 86_400_000;
@@ -13,7 +13,7 @@ function escapeXml(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
-function renderItem(post: ChangelogPost, now: number): string {
+function renderItem(post: NewsPost, now: number): string {
   const published = new Date(now - post.daysAgo * DAY_MS);
   published.setUTCHours(post.hour, 0, 0, 0);
   const day = published.toISOString().slice(0, 10);
@@ -24,7 +24,7 @@ function renderItem(post: ChangelogPost, now: number): string {
     post.media === 'image' ? `<p><img src="${IMAGE_URL}" alt="A screenshot of ${escapeXml(post.title)}"></p>` : post.media === 'video' ? `<p><video src="${VIDEO_URL}" poster="${POSTER_URL}" autoplay muted loop playsinline></video></p>` : '';
   const description = `<p>${escapeXml(post.summary)}</p>${footer}`;
   const content = `<p>${escapeXml(post.summary)}</p>${media}<p>This change is rolling out to all users over the next few days.</p><p>Learn more in the <a href="https://docs.github.com/en/${post.slug}">GitHub Docs</a>.</p>${footer}`;
-  const labels = post.products.map((product) => `<category domain="changelog-label"><![CDATA[${product}]]></category>`).join('');
+  const labels = post.labels.map((product) => `<category domain="changelog-label"><![CDATA[${product}]]></category>`).join('');
   return [
     '<item>',
     `<title>${escapeXml(post.title)}</title>`,
@@ -40,12 +40,12 @@ function renderItem(post: ChangelogPost, now: number): string {
 }
 
 /** GitHub's changelog feed, paged ten items at a time, newest first. Dates are relative to the request so the app's 30-day cutoff is always reachable. */
-export function createChangelogHandlers(): RequestHandler[] {
+export function createNewsHandlers(): RequestHandler[] {
   return [
     http.get('/changelog/feed/', ({ request }) => {
       const requested = Number(new URL(request.url).searchParams.get('paged') ?? '1');
       const page = Number.isInteger(requested) && requested >= 1 ? requested : 1;
-      const posts = CHANGELOG_POSTS.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+      const posts = NEWS_POSTS.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
       if (posts.length === 0) {
         return new HttpResponse(null, { status: 404 });
       }

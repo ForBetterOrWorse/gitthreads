@@ -3,7 +3,7 @@ import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
 import { formatTime } from '../app-shell/format-time';
 import type { QueueFailing } from '../../ipc/bindings/QueueFailing';
-import { describeChangelogLoadFailure, describeDeleteBranchFailure, describeGithubError, describeQueueFailing, type ActionId, type ErrorContext } from './github-errors';
+import { describeNewsLoadFailure, describeDeleteBranchFailure, describeGithubError, describeQueueFailing, type ActionId, type ErrorContext } from './github-errors';
 
 const RESUME_AT = '2026-12-05T15:00:00Z';
 const RETRY_AT = '2026-12-05T15:05:00Z';
@@ -181,15 +181,15 @@ describe('describeQueueFailing', () => {
   });
 });
 
-describe('describeChangelogLoadFailure', () => {
+describe('describeNewsLoadFailure', () => {
   const NEXT_CHECK_AT = '2026-12-05T15:05:00Z';
 
   it.each([
     ['offline, where the app banner gives the reason', true, null, 'muted'],
     ['online, where nothing else explains it', false, `GitThreads will check again at ${formatTime(NEXT_CHECK_AT)}.`, 'warning'],
   ])('should give the title and, when nothing above explains it, the next check time when %s', (_name, offline, description, variant) => {
-    const entry = describeChangelogLoadFailure({ offline, nextCheckAt: NEXT_CHECK_AT });
+    const entry = describeNewsLoadFailure({ offline, nextCheckAt: NEXT_CHECK_AT });
 
-    expect(entry).toMatchObject({ title: "Couldn't load the GitHub changelog", description, variant });
+    expect(entry).toMatchObject({ title: "Couldn't load the GitHub news", description, variant });
   });
 });

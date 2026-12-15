@@ -1,5 +1,5 @@
-import type { ChangelogPost } from '../ipc/bindings/ChangelogPost';
-import type { ChangelogView } from '../store/view-store';
+import type { NewsPost } from '../ipc/bindings/NewsPost';
+import type { NewsView } from '../store/view-store';
 
 export type KindTree = { total: number; kinds: { kind: string; unread: number }[] };
 
@@ -12,9 +12,9 @@ function kindRank(kind: string): number {
 }
 
 /** Choices within a filter group combine with OR, and the groups combine with AND. Newest first. */
-export function selectPosts(posts: readonly ChangelogPost[], view: Pick<ChangelogView, 'kind' | 'query' | 'filters'>): ChangelogPost[] {
+export function selectPosts(posts: readonly NewsPost[], view: Pick<NewsView, 'kind' | 'query' | 'filters'>): NewsPost[] {
   const query = view.query.trim().toLowerCase();
-  const { readStates, products } = view.filters;
+  const { readStates, labels } = view.filters;
   return posts
     .filter((post) => {
       if (view.kind !== null && post.kind !== view.kind) {
@@ -26,13 +26,13 @@ export function selectPosts(posts: readonly ChangelogPost[], view: Pick<Changelo
       if (readStates.length > 0 && !readStates.includes(post.read ? 'read' : 'unread')) {
         return false;
       }
-      return products.length === 0 || post.products.some((product) => products.includes(product));
+      return labels.length === 0 || post.labels.some((product) => labels.includes(product));
     })
     .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
 }
 
 /** The types in the posts with their unread counts, in GitHub's tab order. A post has one type, so the counts add up to `total`, less any untyped posts. */
-export function kindTree(posts: readonly ChangelogPost[]): KindTree {
+export function kindTree(posts: readonly NewsPost[]): KindTree {
   const unread = new Map<string, number>();
   let total = 0;
   for (const post of posts) {
@@ -48,6 +48,6 @@ export function kindTree(posts: readonly ChangelogPost[]): KindTree {
 }
 
 /** Every label in the posts, by name. */
-export function productsOf(posts: readonly ChangelogPost[]): string[] {
-  return [...new Set(posts.flatMap((post) => post.products))].sort((a, b) => a.localeCompare(b));
+export function labelsOf(posts: readonly NewsPost[]): string[] {
+  return [...new Set(posts.flatMap((post) => post.labels))].sort((a, b) => a.localeCompare(b));
 }

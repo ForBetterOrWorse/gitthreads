@@ -33,7 +33,7 @@ pub enum FetchError {
 pub enum BuildError {
     #[error("the changelog feed URL is not valid: {0}")]
     Url(#[from] url::ParseError),
-    #[error("could not build the changelog client: {0}")]
+    #[error("could not build the news client: {0}")]
     Client(#[from] reqwest::Error),
 }
 

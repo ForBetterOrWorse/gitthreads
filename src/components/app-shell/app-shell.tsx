@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { Stack } from '@primer/react';
 import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
 import { checkNow } from '../../ipc/commands';
-import { useChangelogStore } from '../../store/changelog-store';
+import { useNewsStore } from '../../store/news-store';
 import { useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
 import { useQueueFailingStore } from '../../store/queue-failing-store';
@@ -10,9 +10,9 @@ import { useSyncStore } from '../../store/sync-store';
 import { useWindowFocusStore } from '../../store/window-focus-store';
 import { useViewStore } from '../../store/view-store';
 import { useWindowVisibilityStore } from '../../store/window-visibility-store';
-import { ChangelogList } from '../changelog/changelog-list';
-import { ChangelogNav } from '../changelog/changelog-nav';
-import { ChangelogPostPane } from '../changelog/changelog-post-pane';
+import { NewsList } from '../news/news-list';
+import { NewsNav } from '../news/news-nav';
+import { NewsPostPane } from '../news/news-post-pane';
 import { ConversationPane } from '../conversation/conversation-pane';
 import { HiddenHeading } from '../hidden-heading';
 import { NavTree } from '../nav-tree/nav-tree';
@@ -52,7 +52,7 @@ const storage = layoutStorage();
 
 export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
   const session = useSessionStore((state) => state.session);
-  const inChangelog = useViewStore((state) => state.screen === 'changelog');
+  const inNews = useViewStore((state) => state.screen === 'news');
   const refreshRef = useRef<HTMLButtonElement>(null);
   const mainLayout = useDefaultLayout({ id: 'main-panels', storage });
   const contentLayout = useDefaultLayout({ id: 'content-panels', storage });
@@ -61,8 +61,8 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
     const unlistenSync = useSyncStore.getState().subscribe();
     const unlistenInbox = useInboxStore.getState().subscribe();
     const unlistenQueue = useQueueFailingStore.getState().subscribe();
-    const unlistenChangelog = useChangelogStore.getState().subscribe();
-    void useChangelogStore
+    const unlistenNews = useNewsStore.getState().subscribe();
+    void useNewsStore
       .getState()
       .load()
       .catch(() => undefined);
@@ -78,7 +78,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
       void unlistenSync.then((stop) => stop());
       void unlistenInbox.then((stop) => stop());
       void unlistenQueue.then((stop) => stop());
-      void unlistenChangelog.then((stop) => stop());
+      void unlistenNews.then((stop) => stop());
     };
   }, []);
 
@@ -123,9 +123,9 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
   const threadsAndConversation = (
     <Group className={styles.group} orientation="horizontal" defaultLayout={contentLayout.defaultLayout} onLayoutChanged={contentLayout.onLayoutChanged}>
       <Panel id="list" defaultSize="45%" minSize="26rem" maxSize="65%">
-        {inChangelog ? (
-          <section id="changelog-list" data-pane="list" tabIndex={-1} aria-label="Changelog posts" className={styles.region}>
-            <ChangelogList />
+        {inNews ? (
+          <section id="news-list" data-pane="list" tabIndex={-1} aria-label="News posts" className={styles.region}>
+            <NewsList />
           </section>
         ) : (
           <section id="thread-list" data-pane="list" tabIndex={-1} aria-label="Thread list" className={styles.region}>
@@ -135,9 +135,9 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
       </Panel>
       <Separator className={styles.separator} />
       <Panel id="conversation" defaultSize="55%" minSize="20rem">
-        {inChangelog ? (
-          <section id="changelog-post-pane" data-pane="content" tabIndex={-1} aria-label="Changelog post" className={styles.region}>
-            <ChangelogPostPane />
+        {inNews ? (
+          <section id="news-post-pane" data-pane="content" tabIndex={-1} aria-label="News post" className={styles.region}>
+            <NewsPostPane />
           </section>
         ) : (
           <section id="conversation-pane" data-pane="content" tabIndex={-1} aria-label="Conversation" className={styles.region}>
@@ -150,14 +150,14 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
 
   return (
     <div className={styles.shell}>
-      <HiddenHeading level="h1">{inChangelog ? 'GitHub changelog' : 'GitHub inbox'}</HiddenHeading>
+      <HiddenHeading level="h1">{inNews ? 'GitHub news' : 'GitHub inbox'}</HiddenHeading>
       <AppBanners session={session} onReplaceToken={onReplaceToken} onBannerDismissed={() => refreshRef.current?.focus()} />
       <Group className={styles.group} orientation="horizontal" defaultLayout={mainLayout.defaultLayout} onLayoutChanged={mainLayout.onLayoutChanged}>
         <Panel id="nav" defaultSize="20%" minSize="12rem" maxSize="40%">
           <div className={styles.nav}>
-            <nav aria-label={inChangelog ? 'Changelog navigation' : 'Inbox navigation'} data-pane="navigation" className={styles.navBody}>
-              <HiddenHeading level="h2">{inChangelog ? 'Post types' : 'Navigation groups'}</HiddenHeading>
-              {inChangelog ? <ChangelogNav /> : <NavTree />}
+            <nav aria-label={inNews ? 'News navigation' : 'Inbox navigation'} data-pane="navigation" className={styles.navBody}>
+              <HiddenHeading level="h2">{inNews ? 'News sources' : 'Navigation groups'}</HiddenHeading>
+              {inNews ? <NewsNav /> : <NavTree />}
             </nav>
             {footer}
           </div>

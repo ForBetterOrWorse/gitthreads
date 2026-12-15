@@ -2,16 +2,16 @@ import { CheckIcon, DotFillIcon, DotIcon, ReadIcon, TagIcon } from '@primer/octi
 import { ActionBar } from '@primer/react';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
-import { productsOf, selectPosts } from '../../changelog/select-posts';
+import { labelsOf, selectPosts } from '../../news/select-posts';
 import { focusWithRing } from '../../hooks/focus-pane';
 import { sectionStartsOf } from '../../inbox/date-sections';
 import { openLink } from '../../ipc/commands';
-import type { ChangelogPost } from '../../ipc/bindings/ChangelogPost';
-import { useChangelogStore } from '../../store/changelog-store';
+import type { NewsPost } from '../../ipc/bindings/NewsPost';
+import { useNewsStore } from '../../store/news-store';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
-import { describeChangelogLoadFailure } from '../feedback/github-errors';
+import { describeNewsLoadFailure } from '../feedback/github-errors';
 import { MissingContent } from '../feedback/missing-content';
 import { HiddenHeading } from '../hidden-heading';
 import { FilterMenu, type FilterGroup } from '../thread-list/filter-menu';
@@ -25,9 +25,9 @@ import { useAnnounceResults } from '../thread-list/use-announce-results';
 import { useListNavigation } from '../thread-list/use-list-navigation';
 import { useStartOfToday } from '../thread-list/use-start-of-today';
 import { ROW_HEIGHT } from '../thread-list/thread-row';
-import styles from './changelog-list.module.css';
-import { changelogKind } from './changelog-kind';
-import { ChangelogRow } from './changelog-row';
+import styles from './news-list.module.css';
+import { newsKind } from './news-kind';
+import { NewsRow } from './news-row';
 import { openPost } from './open-post';
 
 const OVERSCAN = 8;
@@ -41,10 +41,10 @@ const READ_GROUP: FilterGroup = {
   ],
 };
 
-function filterGroups(posts: readonly ChangelogPost[]): FilterGroup[] {
-  const products = productsOf(posts);
-  const labelGroup: FilterGroup = { id: 'products', heading: 'Labels', options: products.map((product) => ({ value: product, label: product, icon: TagIcon, tone: 'muted' })) };
-  return products.length === 0 ? [READ_GROUP] : [READ_GROUP, labelGroup];
+function filterGroups(posts: readonly NewsPost[]): FilterGroup[] {
+  const labels = labelsOf(posts);
+  const labelGroup: FilterGroup = { id: 'labels', heading: 'Labels', options: labels.map((product) => ({ value: product, label: product, icon: TagIcon, tone: 'muted' })) };
+  return labels.length === 0 ? [READ_GROUP] : [READ_GROUP, labelGroup];
 }
 
 type BulkAction = 'done' | 'read' | 'unread';
@@ -61,11 +61,11 @@ function BulkBar({ onAction }: { onAction: (action: BulkAction) => void }) {
   );
 }
 
-export function ChangelogList() {
-  const posts = useChangelogStore((state) => state.posts);
-  const lastCheck = useChangelogStore((state) => state.lastCheck);
+export function NewsList() {
+  const posts = useNewsStore((state) => state.posts);
+  const lastCheck = useNewsStore((state) => state.lastCheck);
   const offline = useSyncStore((state) => state.syncStatus?.state === 'offline');
-  const { kind, query, filters, selection, focusedId, openId } = useViewStore((state) => state.changelog);
+  const { kind, query, filters, selection, focusedId, openId } = useViewStore((state) => state.news);
 
   const items = useMemo(() => selectPosts(posts, { kind, query, filters }), [posts, kind, query, filters]);
   const ids = useMemo(() => items.map((post) => post.guid), [items]);
@@ -78,7 +78,7 @@ export function ChangelogList() {
       ),
     [items, today]
   );
-  // The changelog has no search scope, so the query always applies to the whole list.
+  // The news has no search scope, so the query always applies to the whole list.
   useAnnounceResults(items.length, 'post', { nav: kind, query, scope: 'view', filters });
   const focusedIndex = focusedId === null ? -1 : ids.indexOf(focusedId);
   const groups = useMemo(() => filterGroups(posts), [posts]);
@@ -112,10 +112,10 @@ export function ChangelogList() {
     ids,
     virtualizer,
     focusedId,
-    setFocusedId: useViewStore.getState().setChangelogFocusedId,
+    setFocusedId: useViewStore.getState().setNewsFocusedId,
     setOpenId: openPost,
     selection,
-    setSelection: useViewStore.getState().setChangelogSelection,
+    setSelection: useViewStore.getState().setNewsSelection,
   });
 
   // The virtualizer caches sizes by count and key, so a header that appears or moves while both stay the same needs a new measurement.
@@ -130,40 +130,40 @@ export function ChangelogList() {
   }, [kind, filters]);
 
   function handleBulkAction(action: BulkAction) {
-    const { selection: selected } = useViewStore.getState().changelog;
+    const { selection: selected } = useViewStore.getState().news;
     const guids = ids.filter((id) => selected.has(id));
-    const store = useChangelogStore.getState();
+    const store = useNewsStore.getState();
     void (action === 'done' ? store.markDone(guids) : store.setRead(guids, action === 'read'));
   }
 
   function focusList() {
-    focusWithRing(tabbableRow() ?? document.getElementById('changelog-list'));
+    focusWithRing(tabbableRow() ?? document.getElementById('news-list'));
   }
 
   function renderEmpty() {
     const view = useViewStore.getState();
     if (posts.length === 0) {
       if (lastCheck?.ok === false) {
-        const { title, description, icon } = describeChangelogLoadFailure({ offline, nextCheckAt: lastCheck.nextAt });
+        const { title, description, icon } = describeNewsLoadFailure({ offline, nextCheckAt: lastCheck.nextAt });
         return (
           <div className={styles.missing}>
             <MissingContent headingLevel="h3" title={title} description={description} icon={icon} />
           </div>
         );
       }
-      return <EmptyList heading="No changelog posts" />;
+      return <EmptyList heading="No news posts" />;
     }
     const everything = (override: Partial<typeof filters>) => selectPosts(posts, { kind, query, filters: { ...filters, ...override } }).length > 0;
-    if (filters.products.length > 0 && everything({ products: [] })) {
+    if (filters.labels.length > 0 && everything({ labels: [] })) {
       // The read state stays, so clearing the labels keeps an Unread reader in Unread.
-      return <EmptyList heading="No posts match the filters" action={{ label: 'Clear filters', onClick: () => view.setChangelogFilters({ readStates: filters.readStates, products: [] }) }} />;
+      return <EmptyList heading="No posts match the filters" action={{ label: 'Clear filters', onClick: () => view.setNewsFilters({ readStates: filters.readStates, labels: [] }) }} />;
     }
     if (query.trim() !== '') {
       return <EmptyList heading={`No posts match "${query.trim()}"`} />;
     }
     // Read and Unread together show every post, so only one of them alone can empty the list.
     if (filters.readStates.length === 1 && everything({ readStates: [] })) {
-      return <EmptyList heading={`No ${filters.readStates[0]} posts`} action={{ label: 'Show all', onClick: () => view.setChangelogFilters({ ...filters, readStates: [] }) }} />;
+      return <EmptyList heading={`No ${filters.readStates[0]} posts`} action={{ label: 'Show all', onClick: () => view.setNewsFilters({ ...filters, readStates: [] }) }} />;
     }
     return <EmptyList heading="No posts of this type" />;
   }
@@ -181,7 +181,7 @@ export function ChangelogList() {
           return (
             <Fragment key={virtualItem.key}>
               {section === null ? null : <SectionHeader section={section} offset={virtualItem.start} sliding={false} />}
-              <ChangelogRow
+              <NewsRow
                 post={post}
                 index={virtualItem.index}
                 offset={virtualItem.start + (section === null ? 0 : HEADER_HEIGHT)}
@@ -193,12 +193,12 @@ export function ChangelogList() {
                 onKeyDown={handleKeyDown}
                 onOpen={openPost}
                 onFocusRow={(guid) => {
-                  if (useViewStore.getState().changelog.focusedId !== guid) {
-                    useViewStore.getState().setChangelogFocusedId(guid);
+                  if (useViewStore.getState().news.focusedId !== guid) {
+                    useViewStore.getState().setNewsFocusedId(guid);
                   }
                 }}
-                onDone={(target) => void useChangelogStore.getState().markDone([target.guid])}
-                onToggleRead={(target) => void useChangelogStore.getState().setRead([target.guid], !target.read)}
+                onDone={(target) => void useNewsStore.getState().markDone([target.guid])}
+                onToggleRead={(target) => void useNewsStore.getState().setRead([target.guid], !target.read)}
                 onOpenOnGithub={(target) => void openLink(target.url)}
               />
             </Fragment>
@@ -210,16 +210,16 @@ export function ChangelogList() {
 
   return (
     <div className={listStyles.list}>
-      <HiddenHeading level="h2">{`Posts in ${kind === null ? 'All updates' : changelogKind(kind).label}`}</HiddenHeading>
+      <HiddenHeading level="h2">{`Posts in ${kind === null ? 'All updates' : newsKind(kind).label}`}</HiddenHeading>
       <SearchBox
         value={query}
-        onChange={(value) => useViewStore.getState().setChangelogQuery(value)}
+        onChange={(value) => useViewStore.getState().setNewsQuery(value)}
         placeholder="Search titles"
         onExit={focusList}
-        trailing={<FilterMenu groups={groups} selection={filters} onSelectionChange={(value) => useViewStore.getState().setChangelogFilters(value)} />}
+        trailing={<FilterMenu groups={groups} selection={filters} onSelectionChange={(value) => useViewStore.getState().setNewsFilters(value)} />}
       />
       <ThreadListToolbar count={items.length} selectedCount={countInView(selection)} allSelected={allSelected} onToggleAll={handleToggleAll} noun="post" bulkActions={<BulkBar onAction={handleBulkAction} />} />
-      <div ref={scrollerRef} className={listStyles.scroller} data-testid="changelog-list-scroller">
+      <div ref={scrollerRef} className={listStyles.scroller} data-testid="news-list-scroller">
         {renderBody()}
       </div>
     </div>

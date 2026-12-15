@@ -1,6 +1,6 @@
 CREATE INDEX attention_event_uncleared ON attention_event (thread_id, created_at, event_id) WHERE cleared = 0;
 
-CREATE INDEX changelog_post_published ON changelog_post (published_at DESC);
+CREATE INDEX news_post_published ON news_post (published_at DESC);
 
 CREATE INDEX thread_bookmarked_updated ON thread (updated_at DESC) WHERE bookmarked = 1;
 
@@ -67,23 +67,23 @@ CREATE TABLE auto_done_rule (
     enabled_at TEXT NOT NULL
 );
 
-CREATE TABLE changelog_post (
-    guid TEXT PRIMARY KEY,
-    title TEXT NOT NULL,
-    url TEXT NOT NULL,
-    published_at TEXT NOT NULL,
-    kind TEXT,
-    products TEXT NOT NULL,
-    body_html TEXT NOT NULL,
-    read INTEGER NOT NULL DEFAULT 0,
-    seen INTEGER NOT NULL DEFAULT 0
-, done INTEGER NOT NULL DEFAULT 0);
-
 CREATE TABLE conversation (
     thread_id TEXT PRIMARY KEY REFERENCES thread (id) ON DELETE CASCADE,
     fetched_for_updated_at TEXT NOT NULL,
     payload_json TEXT NOT NULL
 , format INTEGER NOT NULL DEFAULT 0);
+
+CREATE TABLE news_post (
+    guid TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    published_at TEXT NOT NULL,
+    kind TEXT,
+    labels TEXT NOT NULL,
+    body_html TEXT NOT NULL,
+    read INTEGER NOT NULL DEFAULT 0,
+    seen INTEGER NOT NULL DEFAULT 0
+, done INTEGER NOT NULL DEFAULT 0);
 
 CREATE TABLE team (
     org_login TEXT NOT NULL,

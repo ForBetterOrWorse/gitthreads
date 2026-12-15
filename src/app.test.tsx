@@ -195,14 +195,14 @@ describe('App', () => {
     expect(await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
   });
 
-  it('should switch between the inbox and changelog from the account menu', async () => {
+  it('should switch between the inbox and news from the account menu', async () => {
     const user = userEvent.setup();
-    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox, mark_changelog_seen: () => undefined });
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox, mark_news_seen: () => undefined });
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'octocat' }));
-    await user.click(screen.getByRole('menuitem', { name: /GitHub changelog/ }));
+    await user.click(screen.getByRole('menuitem', { name: /GitHub news/ }));
 
-    expect(screen.getByRole('navigation', { name: 'Changelog navigation' })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'News navigation' })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('treeitem', { name: 'All updates' })).toHaveFocus());
 
     await user.click(screen.getByRole('button', { name: 'octocat' }));
@@ -211,7 +211,7 @@ describe('App', () => {
     expect(screen.getByRole('navigation', { name: 'Inbox navigation' })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('treeitem', { name: 'Inbox' })).toHaveFocus());
     await user.click(screen.getByRole('button', { name: 'octocat' }));
-    expect(screen.getByRole('menuitem', { name: /GitHub changelog/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /GitHub news/ })).toBeInTheDocument();
   });
 
   it.each<{ stored: ColorMode; initial: string; option: string; colorMode: string; darkTheme: string }>([

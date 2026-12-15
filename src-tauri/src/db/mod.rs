@@ -4,7 +4,7 @@ pub mod alert_rules;
 pub mod attention_events;
 pub mod auto_done_bots;
 pub mod auto_done_rules;
-pub mod changelog;
+pub mod news;
 pub mod conversations;
 pub mod threads;
 
@@ -27,8 +27,8 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0009_action_queue_failures.sql"),
     include_str!("migrations/0010_opened_by_bot.sql"),
     include_str!("migrations/0011_auto_done_bots.sql"),
-    include_str!("migrations/0012_changelog.sql"),
-    include_str!("migrations/0013_changelog_done.sql"),
+    include_str!("migrations/0012_news.sql"),
+    include_str!("migrations/0013_news_done.sql"),
 ];
 
 /// Why opening the app's database failed.

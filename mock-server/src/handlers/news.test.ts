@@ -1,5 +1,5 @@
 import { startMockServer, type RunningMockServer } from '../server';
-import { CHANGELOG_POSTS } from '../data/changelog-posts';
+import { NEWS_POSTS } from '../data/news-posts';
 
 const running: RunningMockServer[] = [];
 
@@ -16,7 +16,7 @@ async function getFeed(path: string) {
 
 const pubDates = (xml: string) => [...xml.matchAll(/<pubDate>(.*?)<\/pubDate>/g)].map((match) => Date.parse(match[1] ?? ''));
 
-describe('changelog handlers', () => {
+describe('news handlers', () => {
   it('should serve ten items on page 1 as RSS', async () => {
     const { response, text } = await getFeed('');
     expect(response.status).toBe(200);
@@ -25,10 +25,10 @@ describe('changelog handlers', () => {
   });
 
   it('should serve the remainder on the last page and 404 after it', async () => {
-    const lastPage = Math.ceil(CHANGELOG_POSTS.length / 10);
+    const lastPage = Math.ceil(NEWS_POSTS.length / 10);
     const last = await getFeed(`?paged=${lastPage}`);
     expect(last.response.status).toBe(200);
-    expect(last.text.match(/<item>/g)).toHaveLength(CHANGELOG_POSTS.length - (lastPage - 1) * 10);
+    expect(last.text.match(/<item>/g)).toHaveLength(NEWS_POSTS.length - (lastPage - 1) * 10);
     expect((await getFeed(`?paged=${lastPage + 1}`)).response.status).toBe(404);
   });
 

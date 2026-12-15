@@ -1,4 +1,4 @@
-//! Keeps the stored changelog posts current: a check at session start and every four hours,
+//! Keeps the stored news posts current: a check at session start and every four hours,
 //! older feed pages to fill a gap, and a 30-day window for done posts. `check` and `run` take their source,
 //! clock, and sleeper as arguments, so tests drive them with fakes.
 
@@ -16,12 +16,12 @@ use super::fetch::{FetchError, PageSource};
 use super::parse::{ParseError, parse_feed};
 use crate::actions::Clock;
 use crate::app_update::wait_until_next_check;
-use crate::db::changelog as store;
-use crate::dto::ChangelogCheck;
+use crate::db::news as store;
+use crate::dto::NewsCheck;
 use crate::state::{ClosableDb, lock_db};
 use crate::sync::poller::Sleeper;
 
-pub const CHANGELOG_CHANGED_EVENT: &str = "changelog-changed";
+pub const NEWS_CHANGED_EVENT: &str = "news-changed";
 
 /// How far back a check stores posts. A done post's row is deleted only once it is older than
 /// this, so the feed can't list it again and bring it back.
@@ -135,7 +135,7 @@ pub async fn run(
     source: impl PageSource,
     db: Arc<ClosableDb>,
     stopped: Arc<AtomicBool>,
-    last_check: Arc<Mutex<Option<ChangelogCheck>>>,
+    last_check: Arc<Mutex<Option<NewsCheck>>>,
     refresh: Arc<Notify>,
     clock: impl Clock,
     sleeper: impl Sleeper,
@@ -153,10 +153,10 @@ pub async fn run(
             return;
         }
         if let Err(error) = &result {
-            eprintln!("gitthreads: changelog check failed: {error}");
+            eprintln!("gitthreads: news check failed: {error}");
         }
         let next_at = started + interval;
-        *last_check.lock().unwrap_or_else(PoisonError::into_inner) = Some(ChangelogCheck {
+        *last_check.lock().unwrap_or_else(PoisonError::into_inner) = Some(NewsCheck {
             at: started.to_rfc3339_opts(SecondsFormat::Secs, true),
             ok: result.is_ok(),
             next_at: next_at.to_rfc3339_opts(SecondsFormat::Secs, true),
@@ -170,17 +170,17 @@ pub async fn run(
     }
 }
 
-pub struct ChangelogHandle {
+pub struct NewsHandle {
     stopped: Arc<AtomicBool>,
     refresh: Arc<Notify>,
     task: JoinHandle<()>,
 }
 
-impl ChangelogHandle {
+impl NewsHandle {
     pub fn start(
         source: impl PageSource + 'static,
         db: Arc<ClosableDb>,
-        last_check: Arc<Mutex<Option<ChangelogCheck>>>,
+        last_check: Arc<Mutex<Option<NewsCheck>>>,
         clock: impl Clock + 'static,
         sleeper: impl Sleeper + 'static,
         emit: impl Fn() + Send + 'static,
@@ -226,7 +226,7 @@ mod tests {
     use reqwest::StatusCode;
 
     use super::*;
-    use crate::changelog::fetch::PageFuture;
+    use crate::news::fetch::PageFuture;
     use crate::db::test_support::temp_db;
     use crate::sync::poller::SleepFuture;
 
@@ -303,7 +303,7 @@ mod tests {
                 url: format!("https://github.blog/changelog/{guid}"),
                 published_at: now() - chrono::Duration::days(*days),
                 kind: None,
-                products: Vec::new(),
+                labels: Vec::new(),
                 body_html: String::new(),
             })
             .collect();
@@ -463,8 +463,8 @@ mod tests {
         /// Stops the loop after this many sleeps, and records the slot at the first one.
         stop_after: usize,
         stopped: Arc<AtomicBool>,
-        slot: Arc<Mutex<Option<ChangelogCheck>>>,
-        first_slot: Mutex<Option<ChangelogCheck>>,
+        slot: Arc<Mutex<Option<NewsCheck>>>,
+        first_slot: Mutex<Option<NewsCheck>>,
     }
 
     impl Clock for Arc<FakeTime> {

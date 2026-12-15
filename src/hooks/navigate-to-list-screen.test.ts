@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installTauriMocks } from '../test/tauri-mocks';
-import { useChangelogStore } from '../store/changelog-store';
+import { useNewsStore } from '../store/news-store';
 import { useViewStore } from '../store/view-store';
 import { navigateToListScreen } from './navigate-to-list-screen';
 
 describe('navigateToListScreen', () => {
   beforeEach(() => {
     useViewStore.setState(useViewStore.getInitialState(), true);
-    useChangelogStore.setState(useChangelogStore.getInitialState(), true);
+    useNewsStore.setState(useNewsStore.getInitialState(), true);
     document.body.replaceChildren();
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
       callback(0);
@@ -28,22 +28,22 @@ describe('navigateToListScreen', () => {
     document.body.append(pane);
   }
 
-  it('should open the changelog, mark it seen, and focus navigation', () => {
+  it('should open the news, mark it seen, and focus navigation', () => {
     const markSeen = vi.fn();
-    installTauriMocks({ mark_changelog_seen: markSeen });
-    useChangelogStore.setState({ hasUnseen: true });
+    installTauriMocks({ mark_news_seen: markSeen });
+    useNewsStore.setState({ hasUnseen: true });
     addNavigationPane();
 
-    navigateToListScreen('changelog');
+    navigateToListScreen('news');
 
-    expect(useViewStore.getState().screen).toBe('changelog');
-    expect(useChangelogStore.getState().hasUnseen).toBe(false);
+    expect(useViewStore.getState().screen).toBe('news');
+    expect(useNewsStore.getState().hasUnseen).toBe(false);
     expect(markSeen).toHaveBeenCalledOnce();
     expect(document.body.querySelector('[role="treeitem"]')).toHaveFocus();
   });
 
-  it('should close the changelog and focus navigation for the inbox', () => {
-    useViewStore.setState({ screen: 'changelog' });
+  it('should close the news and focus navigation for the inbox', () => {
+    useViewStore.setState({ screen: 'news' });
     addNavigationPane();
 
     navigateToListScreen('inbox');
@@ -52,11 +52,11 @@ describe('navigateToListScreen', () => {
     expect(document.body.querySelector('[role="treeitem"]')).toHaveFocus();
   });
 
-  it.each(['inbox', 'changelog'] as const)('should do nothing when already on %s', (screen) => {
+  it.each(['inbox', 'news'] as const)('should do nothing when already on %s', (screen) => {
     const markSeen = vi.fn();
-    installTauriMocks({ mark_changelog_seen: markSeen });
+    installTauriMocks({ mark_news_seen: markSeen });
     useViewStore.setState({ screen });
-    useChangelogStore.setState({ hasUnseen: true });
+    useNewsStore.setState({ hasUnseen: true });
     addNavigationPane();
     const raf = vi.fn();
     vi.stubGlobal('requestAnimationFrame', raf);

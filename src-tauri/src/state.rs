@@ -13,10 +13,10 @@ use crate::auth::credentials::CredentialStore;
 use crate::auth::device_flow::Cancel;
 use crate::auth::refresh::Auth;
 use crate::auth::session::SessionContext;
-use crate::changelog::check::{CHANGELOG_CHANGED_EVENT, ChangelogHandle};
-use crate::changelog::fetch::FeedClient;
+use crate::news::check::{NEWS_CHANGED_EVENT, NewsHandle};
+use crate::news::fetch::FeedClient;
 use crate::config::Config;
-use crate::dto::{ChangelogCheck, LaunchState, Session, SyncStatus};
+use crate::dto::{NewsCheck, LaunchState, Session, SyncStatus};
 use crate::github::GitHubClient;
 use crate::sync::poller::{
     SyncCommand, SyncHandle, SyncShared, SyncStart, TauriEvents, TokioSleeper,
@@ -52,11 +52,11 @@ pub struct AppState {
     /// The action queue worker. It runs exactly while the poller runs.
     pub action_queue: Mutex<Option<ActionQueue>>,
     /// The changelog feed client, built once. It sends no credentials.
-    pub changelog_feed: FeedClient,
-    /// The changelog loop. It runs exactly while the poller runs.
-    pub changelog: Mutex<Option<ChangelogHandle>>,
-    /// The last changelog check, cleared when the loop stops.
-    pub changelog_check: Arc<Mutex<Option<ChangelogCheck>>>,
+    pub news_feed: FeedClient,
+    /// The news loop. It runs exactly while the poller runs.
+    pub news: Mutex<Option<NewsHandle>>,
+    /// The last news check, cleared when the loop stops.
+    pub news_check: Arc<Mutex<Option<NewsCheck>>>,
     pub recently_done: Arc<RecentlyDone>,
     pub sync_status: Arc<Mutex<SyncStatus>>,
     pub device_flow: Mutex<Option<ActiveDeviceFlow>>,
@@ -117,17 +117,17 @@ impl AppState {
             previous.stop();
         }
         let emitter = app.clone();
-        let changelog = ChangelogHandle::start(
-            self.changelog_feed.clone(),
+        let news = NewsHandle::start(
+            self.news_feed.clone(),
             Arc::clone(&self.db),
-            Arc::clone(&self.changelog_check),
+            Arc::clone(&self.news_check),
             SystemClock,
             TokioSleeper,
             move || {
-                let _ = emitter.emit(CHANGELOG_CHANGED_EVENT, ());
+                let _ = emitter.emit(NEWS_CHANGED_EVENT, ());
             },
         );
-        if let Some(previous) = lock(&self.changelog).replace(changelog) {
+        if let Some(previous) = lock(&self.news).replace(news) {
             previous.stop();
         }
     }
@@ -139,10 +139,10 @@ impl AppState {
         if let Some(queue) = lock(&self.action_queue).take() {
             queue.stop();
         }
-        if let Some(handle) = lock(&self.changelog).take() {
+        if let Some(handle) = lock(&self.news).take() {
             handle.stop();
         }
-        *lock(&self.changelog_check) = None;
+        *lock(&self.news_check) = None;
     }
 
     /// Wakes the action queue worker after an enqueue. Signed out, there is none.

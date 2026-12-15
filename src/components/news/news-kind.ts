@@ -13,10 +13,10 @@ const KIND_ITEMS = new Map<string, KindVisual>([
   ['Retired', { label: 'Retired', icon: AlertIcon, tone: 'danger' }],
 ]);
 
-export function changelogKind(kind: string): KindVisual {
+export function newsKind(kind: string): KindVisual {
   return KIND_ITEMS.get(kind) ?? { label: kind, icon: TagIcon, tone: 'muted' };
 }
 
-export function isKnownChangelogKind(kind: string): boolean {
+export function isKnownNewsKind(kind: string): boolean {
   return KIND_ITEMS.has(kind);
 }

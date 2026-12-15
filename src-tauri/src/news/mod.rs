@@ -1,4 +1,4 @@
-//! GitHub's public changelog: parsing its RSS feed into posts with sanitized bodies.
+//! GitHub's public news: parsing its RSS feed into posts with sanitized bodies.
 
 pub mod check;
 pub mod fetch;
@@ -14,7 +14,7 @@ pub struct FeedPost {
     pub url: String,
     pub published_at: DateTime<Utc>,
     pub kind: Option<String>,
-    pub products: Vec<String>,
+    pub labels: Vec<String>,
     /// Already passed through `sanitize::sanitize_post_html`.
     pub body_html: String,
 }

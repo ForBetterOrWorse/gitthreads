@@ -1,16 +1,16 @@
 import { CheckIcon, DotFillIcon, ReadIcon } from '@primer/octicons-react';
 import { Checkbox, IconButton, Label, RelativeTime, Stack } from '@primer/react';
 import type { ChangeEvent, CSSProperties, KeyboardEvent, MouseEvent } from 'react';
-import type { ChangelogPost } from '../../ipc/bindings/ChangelogPost';
+import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { OPENS_BROWSER_ICON } from '../external-button';
 import { SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { formatRelative } from '../thread-list/thread-row';
 import styles from '../thread-list/thread-row.module.css';
-import { changelogKind, isKnownChangelogKind } from './changelog-kind';
+import { newsKind, isKnownNewsKind } from './news-kind';
 
-type ChangelogRowProps = {
-  post: ChangelogPost;
+type NewsRowProps = {
+  post: NewsPost;
   /** Zero-based position, exposed as `aria-rowindex`. */
   index: number;
   /** Vertical position in pixels, applied through the `--row-offset` custom property. */
@@ -25,21 +25,21 @@ type ChangelogRowProps = {
   onOpen: (guid: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
   onFocusRow: (guid: string) => void;
-  onDone: (post: ChangelogPost) => void;
-  onToggleRead: (post: ChangelogPost) => void;
-  onOpenOnGithub: (post: ChangelogPost) => void;
+  onDone: (post: NewsPost) => void;
+  onToggleRead: (post: NewsPost) => void;
+  onOpenOnGithub: (post: NewsPost) => void;
 };
 
-export function ChangelogRow({ post, index, offset, open, tabbable, selected, onToggleSelect, registerRow, onOpen, onKeyDown, onFocusRow, onDone, onToggleRead, onOpenOnGithub }: ChangelogRowProps) {
+export function NewsRow({ post, index, offset, open, tabbable, selected, onToggleSelect, registerRow, onOpen, onKeyDown, onFocusRow, onDone, onToggleRead, onOpenOnGithub }: NewsRowProps) {
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
   const unread = !post.read;
-  const products = post.products.join(', ');
+  const labels = post.labels.join(', ');
   // GitHub's page shows the first label and how many more. The row's name and the post header list them all.
-  const [firstProduct, ...moreProducts] = post.products;
+  const [firstProduct, ...moreProducts] = post.labels;
   const shownProducts = moreProducts.length === 0 ? (firstProduct ?? '') : `${firstProduct} +${moreProducts.length}`;
-  const label = [unread ? 'Unread' : null, post.title, post.kind, products, formatRelative(post.publishedAt)].filter(Boolean).join(', ');
-  const visual = post.kind === null ? null : changelogKind(post.kind);
-  const showKind = post.kind !== null && !isKnownChangelogKind(post.kind);
+  const label = [unread ? 'Unread' : null, post.title, post.kind, labels, formatRelative(post.publishedAt)].filter(Boolean).join(', ');
+  const visual = post.kind === null ? null : newsKind(post.kind);
+  const showKind = post.kind !== null && !isKnownNewsKind(post.kind);
   const position = { '--row-offset': `${offset}px` } as CSSProperties;
 
   function handleClick(event: MouseEvent<HTMLDivElement>) {
@@ -85,10 +85,10 @@ export function ChangelogRow({ post, index, offset, open, tabbable, selected, on
               {post.title}
             </div>
           </div>
-          {showKind || products !== '' ? (
+          {showKind || labels !== '' ? (
             <div className={showKind ? `${styles.meta} ${styles.labeledMeta}` : styles.meta}>
               {showKind ? <Label variant="secondary">{post.kind}</Label> : null}
-              <span title={products} className={styles.repo}>
+              <span title={labels} className={styles.repo}>
                 {shownProducts}
               </span>
             </div>

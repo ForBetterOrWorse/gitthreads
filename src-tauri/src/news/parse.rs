@@ -38,7 +38,7 @@ fn parse_item(item: &Item) -> Option<FeedPost> {
         url: url.to_owned(),
         published_at,
         kind: parse_kind(item.categories()),
-        products: parse_products(item.categories()),
+        labels: parse_labels(item.categories()),
         body_html: sanitize_post_html(strip_footer(body)),
     })
 }
@@ -81,14 +81,14 @@ fn parse_kind(categories: &[Category]) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn parse_products(categories: &[Category]) -> Vec<String> {
-    let mut products: Vec<String> = Vec::new();
+fn parse_labels(categories: &[Category]) -> Vec<String> {
+    let mut labels: Vec<String> = Vec::new();
     for name in category_names(categories, LABEL_DOMAIN) {
-        if !products.iter().any(|product| product == name) {
-            products.push(name.to_owned());
+        if !labels.iter().any(|product| product == name) {
+            labels.push(name.to_owned());
         }
     }
-    products
+    labels
 }
 
 /// Drops the trailing "The post … appeared first on The GitHub Blog." paragraph the blog
@@ -166,7 +166,7 @@ mod tests {
             Utc.with_ymd_and_hms(2026, 12, 14, 20, 10, 38).unwrap()
         );
         assert_eq!(first.kind.as_deref(), Some("Retired"));
-        assert_eq!(first.products, ["Supply Chain Security"]);
+        assert_eq!(first.labels, ["Supply Chain Security"]);
         assert!(
             first
                 .body_html
@@ -174,7 +174,7 @@ mod tests {
         );
 
         assert_eq!(posts[1].kind.as_deref(), Some("Release"));
-        assert_eq!(posts[1].products, ["Copilot", "CLI", "Models"]);
+        assert_eq!(posts[1].labels, ["Copilot", "CLI", "Models"]);
 
         let video_post = &posts[2];
         assert!(video_post.body_html.contains(
@@ -186,7 +186,7 @@ mod tests {
     }
 
     #[test]
-    fn should_take_type_and_products_from_their_own_domains() {
+    fn should_take_type_and_labels_from_their_own_domains() {
         let xml = feed(&[String::from(
             "<item><title>T</title><link>https://github.blog/changelog/x</link>\
              <pubDate>Mon, 14 Dec 2026 20:10:38 +0000</pubDate><guid>g</guid>\
@@ -200,7 +200,7 @@ mod tests {
         )]);
         let posts = parse_feed(&xml).unwrap();
         assert_eq!(posts[0].kind.as_deref(), Some("Improvement"));
-        assert_eq!(posts[0].products, ["Copilot", "CLI"]);
+        assert_eq!(posts[0].labels, ["Copilot", "CLI"]);
     }
 
     #[test]

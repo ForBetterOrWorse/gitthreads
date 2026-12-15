@@ -1,4 +1,4 @@
-//! The ammonia policy for changelog post bodies. Posts get their own policy, separate from
+//! The ammonia policy for news post bodies. Posts get their own policy, separate from
 //! conversation bodies, because they embed videos and because their media may load only from a
 //! fixed list of hosts: an image or video from any other host loses its URL. The webview's CSP
 //! must allow the same hosts, or the media this policy keeps will not load.

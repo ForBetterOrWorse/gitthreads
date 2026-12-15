@@ -37,17 +37,17 @@ describe('view store', () => {
     expect(useViewStore.getState().settingsSection).toBe('alerts-people');
   });
 
-  it('should clear the selection but keep the filters and query when the changelog type changes', () => {
-    useViewStore.getState().setChangelogQuery('actions');
-    useViewStore.getState().setChangelogFilters({ readStates: ['unread'], products: ['Copilot'] });
-    useViewStore.getState().setChangelogSelection(new Set(['p1']));
+  it('should clear the selection but keep the filters and query when the news type changes', () => {
+    useViewStore.getState().setNewsQuery('actions');
+    useViewStore.getState().setNewsFilters({ readStates: ['unread'], labels: ['Copilot'] });
+    useViewStore.getState().setNewsSelection(new Set(['p1']));
 
-    useViewStore.getState().setChangelogKind('Release');
+    useViewStore.getState().setNewsKind('Release');
 
-    const { changelog } = useViewStore.getState();
-    expect(changelog.kind).toBe('Release');
-    expect(changelog.filters).toEqual({ readStates: ['unread'], products: ['Copilot'] });
-    expect(changelog.selection.size).toBe(0);
-    expect(changelog.query).toBe('actions');
+    const { news } = useViewStore.getState();
+    expect(news.kind).toBe('Release');
+    expect(news.filters).toEqual({ readStates: ['unread'], labels: ['Copilot'] });
+    expect(news.selection.size).toBe(0);
+    expect(news.query).toBe('actions');
   });
 });
