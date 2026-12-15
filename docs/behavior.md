@@ -277,12 +277,12 @@ The groups add up: turning a repository off never mutes a Need attention alert. 
 
 The GitHub changelog screen shows GitHub's product announcements inside the app, so the user sees a change to GitHub without leaving the inbox. It is separate from notifications: a post is not a thread, has no Done, and never raises a desktop alert or counts toward the Inbox number.
 
-The user opens it from the account menu, where it sits in a group of its own above Sign out. While a post has arrived that the user has not yet seen in the list, the item shows a "New" label. It is a label, not a dot, because the Settings item already shows the new-version dot, and the unread counts on the screen are separate. The screen has the same three panes as the inbox: products on the left, posts in the middle, and the open post on the right. The pane keys move to the first, second, and third pane on every screen. A post's links open in the browser.
+The user opens it from the account menu. While a post has arrived that the user has not yet seen in the list, the menu item carries a text label, not a dot, because the Settings item already uses a dot for a new version. The unread counts on the screen are separate. The screen has the same three panes as the inbox, with products, posts, and the open post. The pane keys move to the first, second, and third pane on every screen. A post's links open in the browser.
 
 Model:
 
 - **A post** is one entry of GitHub's changelog feed, with a type (Release, Improvement, or Retired), the products it touches, a date, and a body. A **product** is a label such as Actions or Copilot. A post can have several, so it appears under each. "All updates" lists every post.
-- **A post is read or unread, and nothing else.** Opening a post marks it read. The user can mark one or many as read or unread, from a row, the bulk bar, or a key. "Seen" is a separate flag, set for every stored post when the screen opens, and it drives only the "New" label.
+- **A post is read or unread, and nothing else.** Opening a post marks it read. The user can mark one or many as read or unread, from a row, the bulk bar, or a key. "Seen" is a separate flag, set for every stored post when the screen opens, and it drives only the menu item's label.
 - **Posts come from GitHub's public feed**, not its API. The app checks when a session starts and every 4 hours, and retries 30 minutes after a failure. A check fills the gap since the last one by reading older pages, so a computer that was off for days still gets the posts it missed. The first check on a new account stores only the newest page.
 - **Posts older than 30 days are deleted, read or not.**
 
