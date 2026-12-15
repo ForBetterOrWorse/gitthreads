@@ -108,7 +108,7 @@ export function FilterMenu<Selection extends Record<string, readonly string[]>>(
         </ActionList>
         {singleKeyShortcuts ? (
           <Text as="p" className={styles.footer}>
-            Use <KeybindingHint keys="Shift+S" /> to open this menu.
+            Use <KeybindingHint keys="Shift+S" format="full" /> to open this menu.
           </Text>
         ) : null}
       </ActionMenu.Overlay>

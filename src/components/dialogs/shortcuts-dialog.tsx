@@ -1,7 +1,7 @@
 import { Banner, Dialog, Heading, Stack } from '@primer/react';
+import { KeybindingHint } from '@primer/react/experimental';
 import { useId, type ReactNode, type RefObject } from 'react';
 import { usePreferencesStore } from '../../store/preferences-store';
-import { ProseKeybindingHint } from '../prose-keybinding-hint';
 import styles from './shortcuts-dialog.module.css';
 
 type Shortcut = { keys: string[]; action: ReactNode };
@@ -20,8 +20,8 @@ const NAVIGATION: Shortcut[] = [
   { keys: ['Mod+1'], action: 'Go to first pane' },
   { keys: ['Mod+2'], action: 'Go to second pane' },
   { keys: ['Mod+3'], action: 'Go to third pane' },
-  { keys: ['g i'], action: 'Go to Inbox' },
-  { keys: ['g n'], action: 'Go to GitHub changelog' },
+  { keys: ['g n'], action: 'Go to Inbox' },
+  { keys: ['g b'], action: 'Go to GitHub changelog' },
   { keys: ['/'], action: 'Go to search' },
   { keys: ['Shift+S'], action: 'Open the filter menu' },
   { keys: ['n'], action: 'Load new notifications' },
@@ -80,7 +80,7 @@ function ShortcutTable({ labelledBy, shortcuts }: { labelledBy: string; shortcut
               {keys.map((key, index) => (
                 <span key={key} className={styles.key}>
                   {index > 0 ? <span aria-hidden="true">/</span> : null}
-                  <ProseKeybindingHint keys={key} />
+                  <KeybindingHint keys={key} className={styles.hint} />
                 </span>
               ))}
             </td>

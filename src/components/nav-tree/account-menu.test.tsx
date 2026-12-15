@@ -133,14 +133,14 @@ describe('AccountMenu', () => {
     const changelogItem = screen.getByRole('menuitem', { name: /GitHub changelog.*available/i });
     expect(within(changelogItem).getByText('New posts are available')).toBeInTheDocument();
     expect(within(changelogItem).getByText('g')).toBeInTheDocument();
-    expect(within(changelogItem).getByText('n')).toBeInTheDocument();
+    expect(within(changelogItem).getByText('b')).toBeInTheDocument();
     await user.click(screen.getByRole('menuitem', { name: /GitHub changelog/ }));
 
     expect(useViewStore.getState().screen).toBe('changelog');
     await openMenu(user);
     const inboxItem = screen.getByRole('menuitem', { name: /^Inbox/ });
     expect(within(inboxItem).getByText('g')).toBeInTheDocument();
-    expect(within(inboxItem).getByText('i')).toBeInTheDocument();
+    expect(within(inboxItem).getByText('n')).toBeInTheDocument();
     await user.click(inboxItem);
     await openMenu(user);
     expect(within(screen.getByRole('menuitem', { name: /GitHub changelog/i })).queryByText('New posts are available')).not.toBeInTheDocument();
@@ -160,7 +160,7 @@ describe('AccountMenu', () => {
   it.each([
     ['on', true, true],
     ['off', false, false],
-  ])('should show the Shift+/ key hint on Keyboard shortcuts only when shortcuts are %s', async (_name, singleKeyShortcuts, shown) => {
+  ])('should show the ? key hint on Keyboard shortcuts only when shortcuts are %s', async (_name, singleKeyShortcuts, shown) => {
     const user = userEvent.setup();
     usePreferencesStore.setState({ singleKeyShortcuts });
     renderMenu({ onShowShortcuts: vi.fn() });
@@ -168,6 +168,6 @@ describe('AccountMenu', () => {
     await openMenu(user);
 
     const menuItem = within(screen.getByRole('menuitem', { name: /Keyboard shortcuts/ }));
-    expect(menuItem.queryByText('⇧') !== null && menuItem.queryByText('/') !== null).toBe(shown);
+    expect(menuItem.queryByText('?') !== null).toBe(shown);
   });
 });

@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChangelogList } from '../components/changelog/changelog-list';
 import { ChangelogNav } from '../components/changelog/changelog-nav';
+import { KeySequenceHint } from '../components/key-sequence-hint/key-sequence-hint';
 import { ThreadList } from '../components/thread-list/thread-list';
 import { setAnnouncer } from '../components/live-region/announce';
 import type { Thread } from '../ipc/bindings/Thread';
@@ -69,6 +70,7 @@ function Harness() {
   useKeyboardShortcuts({ onShowShortcuts });
   return (
     <>
+      <KeySequenceHint />
       <section id="thread-list" data-pane="list">
         <ThreadList />
       </section>
@@ -139,8 +141,8 @@ describe('useKeyboardShortcuts', () => {
 
   describe('screen navigation', () => {
     it.each([
-      ['gi', 'changelog', 'inbox'],
-      ['gn', 'inbox', 'changelog'],
+      ['gn', 'changelog', 'inbox'],
+      ['gb', 'inbox', 'changelog'],
     ] as const)('should navigate with %s from %s to %s', async (keys, initialScreen, expectedScreen) => {
       const user = userEvent.setup();
       installTauriMocks({ mark_changelog_seen: () => {} });
@@ -157,24 +159,58 @@ describe('useKeyboardShortcuts', () => {
       usePreferencesStore.setState({ singleKeyShortcuts: false });
       render(<Harness />);
 
-      await user.keyboard('gn');
+      await user.keyboard('gb');
 
       expect(useViewStore.getState().screen).toBe('inbox');
     });
 
-    it('should expire an incomplete screen sequence', async () => {
+    it('should keep waiting for the second key with no time limit', () => {
       vi.useFakeTimers();
       try {
+        installTauriMocks({ mark_changelog_seen: () => {} });
         render(<Harness />);
 
         fireEvent.keyDown(document, { key: 'g' });
-        act(() => vi.advanceTimersByTime(1000));
-        fireEvent.keyDown(document, { key: 'c' });
+        act(() => vi.advanceTimersByTime(60_000));
+        expect(screen.getByText(/was pressed. Waiting for the next key/)).toBeInTheDocument();
+        fireEvent.keyDown(document, { key: 'b' });
 
+        expect(useViewStore.getState().screen).toBe('changelog');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      ['the close button', () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))],
+      ['leaving the window', () => fireEvent.blur(window)],
+    ])('should cancel the sequence with %s', (_name, cancel) => {
+      vi.useFakeTimers();
+      try {
+        render(<Harness />);
+        fireEvent.keyDown(document, { key: 'g' });
+        act(() => vi.advanceTimersByTime(200));
+
+        act(cancel);
+        fireEvent.keyDown(document, { key: 'b' });
+
+        expect(screen.queryByText(/was pressed. Waiting for the next key/)).not.toBeInTheDocument();
         expect(useViewStore.getState().screen).toBe('inbox');
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it('should cancel the sequence with Escape and keep the selection', async () => {
+      const user = userEvent.setup();
+      useViewStore.setState({ selection: new Set(['a']) });
+      render(<Harness />);
+      focusRow('Alpha');
+
+      await user.keyboard('g{Escape}b');
+
+      expect(useViewStore.getState().selection).toEqual(new Set(['a']));
+      expect(useViewStore.getState().screen).toBe('inbox');
     });
   });
 
@@ -507,11 +543,11 @@ describe('useKeyboardShortcuts', () => {
     await user.click(screen.getByRole('textbox', { name: 'Search titles and numbers' }));
     useViewStore.setState({ focusedId: 'a' });
 
-    await user.keyboard('ersmox?/gi');
+    await user.keyboard('ersmox?/gb');
 
     expect(applyAction).not.toHaveBeenCalled();
     expect(onShowShortcuts).not.toHaveBeenCalled();
-    expect(useViewStore.getState().query).toBe('ersmox?/gi');
+    expect(useViewStore.getState().query).toBe('ersmox?/gb');
   });
 
   describe('the pane keys', () => {

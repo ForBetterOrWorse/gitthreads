@@ -14,6 +14,7 @@ import { FILTER_BUTTON_ID } from '../components/thread-list/filter-menu';
 import { SEARCH_FIELD_SELECTOR } from '../components/thread-list/search-box';
 import { useChangelogStore } from '../store/changelog-store';
 import { useInboxStore, type TriageKind } from '../store/inbox-store';
+import { useKeySequenceStore } from '../store/key-sequence-store';
 import { usePreferencesStore } from '../store/preferences-store';
 import { useSyncStore } from '../store/sync-store';
 import { useViewStore } from '../store/view-store';
@@ -25,7 +26,6 @@ const CONVERSATION_PANE_SELECTOR = '#conversation-pane';
 const CHANGELOG_POST_PANE_SELECTOR = '#changelog-post-pane';
 // Dialogs and menus handle their own keys.
 const OWN_KEYS_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"]';
-const SCREEN_SEQUENCE_TIMEOUT = 1000;
 
 type UseKeyboardShortcutsOptions = {
   /** Receives the element that had focus, which gets focus back when the dialog closes. */
@@ -33,7 +33,8 @@ type UseKeyboardShortcutsOptions = {
 };
 
 const PANE_KEYS: Record<string, Pane> = { '1': 'navigation', '2': 'list', '3': 'content' };
-const SCREEN_KEYS: Record<string, ListScreen> = { i: 'inbox', n: 'changelog' };
+// `g n` matches GitHub's own shortcut for notifications. `b` is for the GitHub blog, which includes the changelog.
+const SCREEN_KEYS: Record<string, ListScreen> = { n: 'inbox', b: 'changelog' };
 
 /** The screens with a list these shortcuts work on. Settings has none. */
 function hasListShortcuts(): boolean {
@@ -231,16 +232,8 @@ function handleChangelogKey(event: KeyboardEvent, inContent: boolean) {
  */
 export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOptions) {
   useEffect(() => {
-    let screenSequenceTimer: number | undefined;
-    let waitingForScreenKey = false;
-
-    function clearScreenSequence() {
-      if (screenSequenceTimer !== undefined) {
-        window.clearTimeout(screenSequenceTimer);
-        screenSequenceTimer = undefined;
-      }
-      waitingForScreenKey = false;
-    }
+    // The wait after `g` has no time limit, which a timed reply would need a setting to lift (WCAG 2.2.1). The next key, the pill's close button, or leaving the window ends it.
+    const { start: startScreenSequence, cancel: clearScreenSequence } = useKeySequenceStore.getState();
 
     // Each returns whether it acted. A key whose target is absent, such as the search field while no list is shown, passes through.
     const globalKeys: Record<string, () => boolean> = {
@@ -265,19 +258,21 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
         clearScreenSequence();
         return;
       } else {
-        if (waitingForScreenKey) {
+        if (useKeySequenceStore.getState().waitingForScreenKey) {
           clearScreenSequence();
           const screen = SCREEN_KEYS[event.key.toLowerCase()];
-          if (screen !== undefined) {
-            navigateToListScreen(screen);
+          // Escape only cancels the sequence, so it doesn't also clear the selection.
+          if (screen !== undefined || event.key === 'Escape') {
+            if (screen !== undefined) {
+              navigateToListScreen(screen);
+            }
             event.preventDefault();
             event.stopPropagation();
             return;
           }
         }
         if (event.key.toLowerCase() === 'g') {
-          waitingForScreenKey = true;
-          screenSequenceTimer = window.setTimeout(clearScreenSequence, SCREEN_SEQUENCE_TIMEOUT);
+          startScreenSequence();
         } else if (!globalKeys[globalKeyName(event)]?.()) {
           return;
         }
@@ -349,10 +344,13 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
     }
     document.addEventListener('keydown', handleGlobalKey, { capture: true });
     document.addEventListener('keydown', handleKeyDown);
+    // After a trip to another window, the user's next key is meant on its own, not as the end of `g`.
+    window.addEventListener('blur', clearScreenSequence);
     return () => {
       clearScreenSequence();
       document.removeEventListener('keydown', handleGlobalKey, { capture: true });
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('blur', clearScreenSequence);
     };
   }, [onShowShortcuts]);
 }

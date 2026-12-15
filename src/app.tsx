@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell } from './components/app-shell/app-shell';
 import { ShortcutsDialog } from './components/dialogs/shortcuts-dialog';
 import { FadePanel, FadeStack } from './components/fade-panel/fade-panel';
+import { KeySequenceHint } from './components/key-sequence-hint/key-sequence-hint';
 import { LiveRegion } from './components/live-region/live-region';
 import { AccountMenu } from './components/nav-tree/account-menu';
 import { OutOfDateScreen } from './components/out-of-date/out-of-date-screen';
@@ -85,6 +86,7 @@ function SignedInApp() {
           <SettingsPage key={settingsVisit} showTokenForOAuth={showTokenForOAuth} />
         </FadePanel>
       </FadeStack>
+      <KeySequenceHint />
       {shortcutsOpen ? (
         <ShortcutsDialog
           returnFocusRef={shortcutsReturnFocusRef}

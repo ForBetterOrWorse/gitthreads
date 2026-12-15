@@ -91,7 +91,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
                 Keyboard shortcuts
                 {singleKeyShortcuts ? (
                   <ActionList.TrailingVisual className={styles.trailing}>
-                    <KeybindingHint keys="Shift+/" />
+                    <KeybindingHint keys="?" />
                   </ActionList.TrailingVisual>
                 ) : null}
               </ActionList.Item>
@@ -112,7 +112,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
               </Stack>
               {singleKeyShortcuts ? (
                 <ActionList.TrailingVisual className={styles.trailing}>
-                  <KeybindingHint keys={inChangelog ? 'g i' : 'g n'} />
+                  <KeybindingHint keys={inChangelog ? 'g n' : 'g b'} />
                 </ActionList.TrailingVisual>
               ) : null}
             </ActionList.Item>
