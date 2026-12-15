@@ -33,7 +33,7 @@ function PostBody({ guid }: { guid: string }) {
   // The HTML is sanitized in Rust (changelog/sanitize.rs) before it reaches the webview, as conversation bodies are.
   return (
     <LinkDelegation>
-      <div className="markdown-body" dangerouslySetInnerHTML={{ __html: html }} />
+      <div className={`markdown-body ${styles.markdown}`} dangerouslySetInnerHTML={{ __html: html }} />
     </LinkDelegation>
   );
 }

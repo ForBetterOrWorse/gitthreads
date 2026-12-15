@@ -20,6 +20,10 @@
   padding: var(--base-size-16);
 }
 
+.body .markdown {
+  font-size: var(--text-body-size-medium);
+}
+
 .body video {
   max-inline-size: 100%;
   block-size: auto;
