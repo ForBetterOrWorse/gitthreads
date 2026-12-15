@@ -1,4 +1,4 @@
-import { ActionList, ActionMenu, Avatar, Label, Stack, VisuallyHidden } from '@primer/react';
+import { ActionList, ActionMenu, Avatar, Stack, VisuallyHidden } from '@primer/react';
 import { GearIcon, InboxIcon, MegaphoneIcon, SignOutIcon, XCircleIcon } from '@primer/octicons-react';
 import { KeybindingHint } from '@primer/react/experimental';
 import { platform } from '@tauri-apps/plugin-os';
@@ -115,7 +115,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
               {inChangelog ? 'Inbox' : 'GitHub changelog'}
               {!inChangelog && hasUnseenChangelog ? (
                 <ActionList.TrailingVisual className={styles.trailing}>
-                  <Label variant="accent">Updated</Label>
+                  <UpdateDot label="New posts are available" />
                 </ActionList.TrailingVisual>
               ) : null}
             </ActionList.Item>

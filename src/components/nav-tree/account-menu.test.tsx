@@ -129,14 +129,14 @@ describe('AccountMenu', () => {
     renderMenu();
 
     await openMenu(user);
-    expect(within(screen.getByRole('menuitem', { name: /GitHub changelog/ })).getByText('Updated')).toBeInTheDocument();
+    expect(within(screen.getByRole('menuitem', { name: /GitHub changelog.*available/i })).getByText('New posts are available')).toBeInTheDocument();
     await user.click(screen.getByRole('menuitem', { name: /GitHub changelog/ }));
 
     expect(useViewStore.getState().screen).toBe('changelog');
     await openMenu(user);
     await user.click(screen.getByRole('menuitem', { name: 'Inbox' }));
     await openMenu(user);
-    expect(within(screen.getByRole('menuitem', { name: /GitHub changelog/ })).queryByText('Updated')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('menuitem', { name: /GitHub changelog/i })).queryByText('New posts are available')).not.toBeInTheDocument();
   });
 
   it('should leave Quit GitThreads out of the menu on macOS', async () => {
