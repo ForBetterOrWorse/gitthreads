@@ -2,7 +2,9 @@ import { CheckIcon, DotFillIcon, ReadIcon } from '@primer/octicons-react';
 import { Checkbox, IconButton, Label, RelativeTime, Stack } from '@primer/react';
 import type { ChangeEvent, CSSProperties, KeyboardEvent, MouseEvent } from 'react';
 import type { ChangelogPost } from '../../ipc/bindings/ChangelogPost';
+import { usePreferencesStore } from '../../store/preferences-store';
 import { OPENS_BROWSER_ICON } from '../external-button';
+import { SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { formatRelative } from '../thread-list/thread-row';
 import styles from '../thread-list/thread-row.module.css';
 import { changelogKind, isKnownChangelogKind } from './changelog-kind';
@@ -29,6 +31,7 @@ type ChangelogRowProps = {
 };
 
 export function ChangelogRow({ post, index, offset, open, tabbable, selected, onToggleSelect, registerRow, onOpen, onKeyDown, onFocusRow, onDone, onToggleRead, onOpenOnGithub }: ChangelogRowProps) {
+  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
   const unread = !post.read;
   const products = post.products.join(', ');
   // GitHub's page shows the first label and how many more. The row's name and the post header list them all.
@@ -99,9 +102,17 @@ export function ChangelogRow({ post, index, offset, open, tabbable, selected, on
         </span>
         <div className={styles.actions}>
           <Stack direction="horizontal" align="center" gap="tight">
-            <IconButton icon={CheckIcon} aria-label="Mark as done" variant="invisible" size="small" tabIndex={tabIndex} onClick={() => onDone(post)} />
-            <IconButton icon={unread ? ReadIcon : DotFillIcon} aria-label={unread ? 'Mark as read' : 'Mark as unread'} variant="invisible" size="small" tabIndex={tabIndex} onClick={() => onToggleRead(post)} />
-            <IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" variant="invisible" size="small" tabIndex={tabIndex} onClick={() => onOpenOnGithub(post)} />
+            <IconButton icon={CheckIcon} aria-label="Mark as done" keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS.done : undefined} variant="invisible" size="small" tabIndex={tabIndex} onClick={() => onDone(post)} />
+            <IconButton
+              icon={unread ? ReadIcon : DotFillIcon}
+              aria-label={unread ? 'Mark as read' : 'Mark as unread'}
+              keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS[unread ? 'read' : 'unread'] : undefined}
+              variant="invisible"
+              size="small"
+              tabIndex={tabIndex}
+              onClick={() => onToggleRead(post)}
+            />
+            <IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" keybindingHint={singleKeyShortcuts ? 'o' : undefined} variant="invisible" size="small" tabIndex={tabIndex} onClick={() => onOpenOnGithub(post)} />
           </Stack>
         </div>
       </div>

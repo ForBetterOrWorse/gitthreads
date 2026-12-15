@@ -8,11 +8,13 @@ import { sectionStartsOf } from '../../inbox/date-sections';
 import { openLink } from '../../ipc/commands';
 import type { ChangelogPost } from '../../ipc/bindings/ChangelogPost';
 import { useChangelogStore } from '../../store/changelog-store';
+import { usePreferencesStore } from '../../store/preferences-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import { describeChangelogLoadFailure } from '../feedback/github-errors';
 import { MissingContent } from '../feedback/missing-content';
 import { FilterMenu, type FilterGroup } from '../thread-list/filter-menu';
+import { SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { SearchBox } from '../thread-list/search-box';
 import { HEADER_HEIGHT, SectionHeader } from '../thread-list/section-header';
 import { EmptyList } from '../thread-list/thread-list';
@@ -46,11 +48,13 @@ function filterGroups(posts: readonly ChangelogPost[]): FilterGroup[] {
 type BulkAction = 'done' | 'read' | 'unread';
 
 function BulkBar({ onAction }: { onAction: (action: BulkAction) => void }) {
+  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
+  const hint = (action: BulkAction) => (singleKeyShortcuts ? SHORTCUT_KEYS[action] : undefined);
   return (
     <ActionBar aria-label="Bulk actions" size="small" flush>
-      <ActionBar.IconButton icon={CheckIcon} aria-label="Mark as done" onClick={() => onAction('done')} />
-      <ActionBar.IconButton icon={ReadIcon} aria-label="Mark as read" onClick={() => onAction('read')} />
-      <ActionBar.IconButton icon={DotFillIcon} aria-label="Mark as unread" onClick={() => onAction('unread')} />
+      <ActionBar.IconButton icon={CheckIcon} aria-label="Mark as done" keybindingHint={hint('done')} onClick={() => onAction('done')} />
+      <ActionBar.IconButton icon={ReadIcon} aria-label="Mark as read" keybindingHint={hint('read')} onClick={() => onAction('read')} />
+      <ActionBar.IconButton icon={DotFillIcon} aria-label="Mark as unread" keybindingHint={hint('unread')} onClick={() => onAction('unread')} />
     </ActionBar>
   );
 }

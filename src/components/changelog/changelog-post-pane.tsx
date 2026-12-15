@@ -5,11 +5,13 @@ import { useEffect, useState } from 'react';
 import { getChangelogPostBody, openLink } from '../../ipc/commands';
 import type { ChangelogPost } from '../../ipc/bindings/ChangelogPost';
 import { useChangelogStore } from '../../store/changelog-store';
+import { usePreferencesStore } from '../../store/preferences-store';
 import { useViewStore } from '../../store/view-store';
 import { formatDate } from '../app-shell/format-time';
 import { OPENS_BROWSER_ICON } from '../external-button';
 import { MissingContent } from '../feedback/missing-content';
 import { LinkDelegation } from '../link-delegation';
+import { SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { changelogKind } from './changelog-kind';
 import styles from './changelog-post-pane.module.css';
 
@@ -41,6 +43,7 @@ function PostBody({ guid }: { guid: string }) {
 
 function PostHeader({ post }: { post: ChangelogPost }) {
   const kindVisual = post.kind === null ? null : changelogKind(post.kind);
+  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
 
   return (
     <Stack direction="vertical" gap="condensed" padding="normal" className={styles.header}>
@@ -63,9 +66,14 @@ function PostHeader({ post }: { post: ChangelogPost }) {
         )}
         {post.products.length === 0 ? null : <span>{post.products.join(', ')}</span>}
         <ActionBar aria-label="Changelog post actions" size="small" flush className={styles.actions}>
-          <ActionBar.IconButton icon={CheckIcon} aria-label="Mark as done" onClick={() => void useChangelogStore.getState().markDone([post.guid])} />
-          <ActionBar.IconButton icon={post.read ? DotFillIcon : ReadIcon} aria-label={post.read ? 'Mark as unread' : 'Mark as read'} onClick={() => void useChangelogStore.getState().setRead([post.guid], !post.read)} />
-          <ActionBar.IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" onClick={() => void openLink(post.url)} />
+          <ActionBar.IconButton icon={CheckIcon} aria-label="Mark as done" keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS.done : undefined} onClick={() => void useChangelogStore.getState().markDone([post.guid])} />
+          <ActionBar.IconButton
+            icon={post.read ? DotFillIcon : ReadIcon}
+            aria-label={post.read ? 'Mark as unread' : 'Mark as read'}
+            keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS[post.read ? 'unread' : 'read'] : undefined}
+            onClick={() => void useChangelogStore.getState().setRead([post.guid], !post.read)}
+          />
+          <ActionBar.IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" keybindingHint={singleKeyShortcuts ? 'o' : undefined} onClick={() => void openLink(post.url)} />
         </ActionBar>
       </Stack>
     </Stack>
