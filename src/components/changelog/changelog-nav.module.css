@@ -1,4 +1,5 @@
-.heading:focus-visible {
-  outline: 2px solid var(--focus-outlineColor);
-  outline-offset: var(--base-size-4);
+.groupStart {
+  margin-block-start: var(--base-size-8);
+  padding-block-start: var(--base-size-8);
+  border-block-start: 1px solid var(--borderColor-muted);
 }

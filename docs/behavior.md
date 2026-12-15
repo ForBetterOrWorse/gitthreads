@@ -277,7 +277,7 @@ The groups add up: turning a repository off never mutes a Need attention alert. 
 
 The GitHub changelog screen shows GitHub's product announcements inside the app, so the user sees a change to GitHub without leaving the inbox. It is separate from notifications: a post is not a thread, has no Done, and never raises a desktop alert or counts toward the Inbox number.
 
-The user opens it from the account menu. While a post has arrived that the user has not yet seen in the list, the menu item carries a text label, not a dot, because the Settings item already uses a dot for a new version. The unread counts on the screen are separate. The screen has the same three panes as the inbox, with post types, posts, and the open post. The pane keys move to the first, second, and third pane on every screen. A post's links open in the browser.
+The user switches between it and the inbox from the account menu. While a post has arrived that the user has not yet seen in the list, the menu item carries a text label, not a dot, because the Settings item already uses a dot for a new version. The unread counts on the screen are separate. The screen has the same three panes as the inbox, with post types, posts, and the open post. The pane keys move to the first, second, and third pane on every screen. A post's links open in the browser.
 
 Model:
 

@@ -1,5 +1,5 @@
 import { ActionList, ActionMenu, Avatar, Label, Stack, VisuallyHidden } from '@primer/react';
-import { GearIcon, MegaphoneIcon, SignOutIcon, XCircleIcon } from '@primer/octicons-react';
+import { GearIcon, InboxIcon, MegaphoneIcon, SignOutIcon, XCircleIcon } from '@primer/octicons-react';
 import { KeybindingHint } from '@primer/react/experimental';
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect, useRef, useState } from 'react';
@@ -10,6 +10,7 @@ import { focusPane } from '../../hooks/focus-pane';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import { useChangelogStore } from '../../store/changelog-store';
 import { useSessionStore } from '../../store/session-store';
+import { useViewStore } from '../../store/view-store';
 import { SignOutDialog } from '../dialogs/sign-out-dialog';
 import { UpdateDot } from '../update-dot/update-dot';
 import styles from './account-menu.module.css';
@@ -37,6 +38,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
   const signOut = useSessionStore((state) => state.signOut);
   const hasUnseenChangelog = useChangelogStore((state) => state.hasUnseen);
+  const inChangelog = useViewStore((state) => state.screen === 'changelog');
   const versionReady = useAppUpdateStore((state) => state.appUpdate?.ready != null);
 
   const [signOutOpen, setSignOutOpen] = useState(false);
@@ -61,9 +63,13 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
     }
   }
 
-  function openChangelog() {
-    useChangelogStore.getState().open();
-    // The menu hands focus back to its trigger as it closes, which would leave focus on the inbox's footer.
+  function switchScreen() {
+    if (inChangelog) {
+      useViewStore.getState().closeChangelog();
+    } else {
+      useChangelogStore.getState().open();
+    }
+    // The menu returns focus to its trigger as it closes.
     requestAnimationFrame(() => focusPane('navigation'));
   }
 
@@ -104,12 +110,10 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
               {versionReady ? <UpdateDot /> : null}
             </ActionList.Item>
             <ActionList.Divider className={styles.divider} />
-            <ActionList.Item onSelect={openChangelog}>
-              <ActionList.LeadingVisual>
-                <MegaphoneIcon />
-              </ActionList.LeadingVisual>
-              GitHub changelog
-              {hasUnseenChangelog ? (
+            <ActionList.Item onSelect={switchScreen}>
+              <ActionList.LeadingVisual>{inChangelog ? <InboxIcon /> : <MegaphoneIcon />}</ActionList.LeadingVisual>
+              {inChangelog ? 'Inbox' : 'GitHub changelog'}
+              {!inChangelog && hasUnseenChangelog ? (
                 <ActionList.TrailingVisual className={styles.trailing}>
                   <Label variant="accent">Updated</Label>
                 </ActionList.TrailingVisual>

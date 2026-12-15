@@ -134,6 +134,8 @@ describe('AccountMenu', () => {
 
     expect(useViewStore.getState().screen).toBe('changelog');
     await openMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: 'Inbox' }));
+    await openMenu(user);
     expect(within(screen.getByRole('menuitem', { name: /GitHub changelog/ })).queryByText('Updated')).not.toBeInTheDocument();
   });
 
