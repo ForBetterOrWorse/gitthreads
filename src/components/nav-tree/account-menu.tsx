@@ -1,17 +1,19 @@
 import { ActionList, ActionMenu, Avatar, Stack, VisuallyHidden } from '@primer/react';
-import { GearIcon, InboxIcon, MegaphoneIcon, SignOutIcon, XCircleIcon } from '@primer/octicons-react';
-import { KeybindingHint } from '@primer/react/experimental';
+import { GearIcon, InboxIcon, MegaphoneIcon, SignOutIcon, UploadIcon, XCircleIcon } from '@primer/octicons-react';
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect, useRef, useState } from 'react';
 import type { Account } from '../../ipc/bindings/Account';
 import { queuedActionCount, quitApp } from '../../ipc/commands';
-import { usePreferencesStore } from '../../store/preferences-store';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import { useNewsStore } from '../../store/news-store';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore } from '../../store/view-store';
 import { navigateToListScreen } from '../../hooks/navigate-to-list-screen';
+import { msUntilNextLevel, updateLevel, type UpdateLevel } from '../app-update/update-level';
+import { PASSWORD_DESCRIPTION } from '../app-update/update-messages';
 import { SignOutDialog } from '../dialogs/sign-out-dialog';
+import { announce } from '../live-region/announce';
+import { ShortcutMenuItem } from '../shortcut-menu-item';
 import { UpdateDot } from '../update-dot/update-dot';
 import styles from './account-menu.module.css';
 
@@ -25,6 +27,35 @@ function KeyboardIcon() {
   );
 }
 
+const LEVEL_LABELS: Record<UpdateLevel, string> = {
+  ready: 'New GitThreads version ready',
+  soon: 'GitThreads update recommended',
+  urgent: 'GitThreads update strongly recommended',
+};
+
+/** Timers pause while the computer sleeps, so one long wait would fire days late. Each step rereads the wall clock. */
+const LEVEL_CHECK_STEP_MS = 60 * 60 * 1000;
+
+/** The level of a version that has waited since `waitingSince`, re-rendered when the wait crosses into the next level. */
+function useUpdateLevel(waitingSince: string | null): UpdateLevel | null {
+  const [tick, setTick] = useState(0);
+  const level = waitingSince === null ? null : updateLevel(waitingSince, new Date());
+
+  useEffect(() => {
+    if (waitingSince === null) {
+      return undefined;
+    }
+    const delay = msUntilNextLevel(waitingSince, new Date());
+    if (delay === null) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setTick((count) => count + 1), Math.min(delay, LEVEL_CHECK_STEP_MS));
+    return () => clearTimeout(timer);
+  }, [waitingSince, tick]);
+
+  return level;
+}
+
 type AccountMenuProps = {
   account: Account;
   /** Opens the Settings page. Receives the menu trigger, which gets focus back when the page closes. */
@@ -35,12 +66,15 @@ type AccountMenuProps = {
 
 export function AccountMenu({ account, onShowSettings, onShowShortcuts }: AccountMenuProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
   const signOut = useSessionStore((state) => state.signOut);
   const hasUnseenNews = useNewsStore((state) => state.hasUnseen);
   const inNews = useViewStore((state) => state.screen === 'news');
-  const versionReady = useAppUpdateStore((state) => state.appUpdate?.ready != null);
+  const ready = useAppUpdateStore((state) => state.appUpdate?.ready ?? null);
+  const level = useUpdateLevel(ready?.waitingSince ?? null);
+  const installing = useAppUpdateStore((state) => state.installing);
+  const restartToUpdate = useAppUpdateStore((state) => state.restartToUpdate);
 
+  const [menuOpen, setMenuOpen] = useState(false);
   const [signOutOpen, setSignOutOpen] = useState(false);
   // macOS quits from the app menu and Cmd+Q. Elsewhere closing the window only hides it, and a
   // Linux desktop may show no tray, so the menu carries the exit.
@@ -63,20 +97,35 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
     }
   }
 
+  // The menu stays open while the item shows its spinner. A successful install restarts the app, so getting past the
+  // await means the install didn't happen, and the menu closes to uncover the app banner that says why.
+  async function handleRestartToUpdate() {
+    announce('Installing the new version');
+    await restartToUpdate();
+    setMenuOpen(false);
+  }
+
   function switchScreen() {
     navigateToListScreen(inNews ? 'inbox' : 'news');
   }
 
   return (
     <>
-      <ActionMenu anchorRef={triggerRef}>
-        <ActionMenu.Button variant="invisible" alignContent="start" className={styles.button} leadingVisual={<Avatar src={account.avatarUrl} size={20} alt="" />} notificationIndicator={versionReady ? 'leadingVisual' : undefined}>
+      <ActionMenu anchorRef={triggerRef} open={menuOpen} onOpenChange={setMenuOpen}>
+        <ActionMenu.Button
+          variant="invisible"
+          alignContent="start"
+          className={styles.button}
+          data-level={level ?? undefined}
+          leadingVisual={<Avatar src={account.avatarUrl} size={20} alt="" />}
+          notificationIndicator={level !== null ? 'leadingVisual' : undefined}
+        >
           <Stack as="span" direction="horizontal" align="center" gap="condensed" className={styles.trigger}>
             <span className={styles.login}>{account.login}</span>
-            {versionReady ? (
+            {level !== null ? (
               <>
                 {' '}
-                <VisuallyHidden>New version ready</VisuallyHidden>
+                <VisuallyHidden>{LEVEL_LABELS[level]}</VisuallyHidden>
               </>
             ) : null}
           </Stack>
@@ -84,38 +133,27 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
         <ActionMenu.Overlay side="outside-top" align="start">
           <ActionList>
             {onShowShortcuts ? (
-              <ActionList.Item onSelect={() => onShowShortcuts(triggerRef.current)}>
+              <ShortcutMenuItem onSelect={() => onShowShortcuts(triggerRef.current)} shortcut="?" hintClassName={styles.trailing}>
                 <ActionList.LeadingVisual>
                   <KeyboardIcon />
                 </ActionList.LeadingVisual>
                 Keyboard shortcuts
-                {singleKeyShortcuts ? (
-                  <ActionList.TrailingVisual className={styles.trailing}>
-                    <KeybindingHint keys="?" />
-                  </ActionList.TrailingVisual>
-                ) : null}
-              </ActionList.Item>
+              </ShortcutMenuItem>
             ) : null}
             <ActionList.Item onSelect={() => onShowSettings(triggerRef.current)}>
               <ActionList.LeadingVisual>
                 <GearIcon />
               </ActionList.LeadingVisual>
               Settings
-              {versionReady ? <UpdateDot /> : null}
             </ActionList.Item>
             <ActionList.Divider className={styles.divider} />
-            <ActionList.Item onSelect={switchScreen}>
+            <ShortcutMenuItem onSelect={switchScreen} shortcut={inNews ? 'g n' : 'g b'} hintClassName={styles.trailing}>
               <ActionList.LeadingVisual>{inNews ? <InboxIcon /> : <MegaphoneIcon />}</ActionList.LeadingVisual>
               <Stack as="span" direction="horizontal" align="center" gap="condensed">
                 {inNews ? 'Inbox' : 'GitHub news'}
                 {!inNews && hasUnseenNews ? <UpdateDot label="New posts are available" /> : null}
               </Stack>
-              {singleKeyShortcuts ? (
-                <ActionList.TrailingVisual className={styles.trailing}>
-                  <KeybindingHint keys={inNews ? 'g n' : 'g b'} />
-                </ActionList.TrailingVisual>
-              ) : null}
-            </ActionList.Item>
+            </ShortcutMenuItem>
             <ActionList.Divider className={styles.divider} />
             <ActionList.Item onSelect={() => void handleSignOut()}>
               <ActionList.LeadingVisual>
@@ -130,6 +168,26 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
                 </ActionList.LeadingVisual>
                 Quit GitThreads
               </ActionList.Item>
+            ) : null}
+            {ready && level !== null ? (
+              <>
+                <ActionList.Divider className={styles.divider} />
+                <ActionList.Item
+                  className={styles.updateItem}
+                  data-level={level}
+                  loading={installing}
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    void handleRestartToUpdate();
+                  }}
+                >
+                  <ActionList.LeadingVisual>
+                    <UploadIcon />
+                  </ActionList.LeadingVisual>
+                  Restart to update GitThreads
+                  {ready.installsOnQuit ? null : <ActionList.Description variant="block">{PASSWORD_DESCRIPTION}</ActionList.Description>}
+                </ActionList.Item>
+              </>
             ) : null}
           </ActionList>
         </ActionMenu.Overlay>

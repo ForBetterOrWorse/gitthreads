@@ -202,6 +202,7 @@ struct Releases(Vec<([u8; 16], oneshot::Receiver<()>)>);
 
 impl Releases {
     /// Drops the receivers of webviews already released, so the list holds only live webviews.
+    #[cfg(any(target_os = "macos", test))]
     fn track(&mut self, store: [u8; 16], released: oneshot::Receiver<()>) {
         self.0.retain_mut(|(_, receiver)| {
             !matches!(
@@ -258,6 +259,7 @@ impl Closing {
 
     /// Whether the window hides now. False for an exit the user started (the green button,
     /// Ctrl+Cmd+F), or one a show has since kept on screen.
+    #[cfg(any(target_os = "macos", test))]
     fn full_screen_exited(&mut self) -> bool {
         std::mem::take(&mut self.hide_after_exit)
     }

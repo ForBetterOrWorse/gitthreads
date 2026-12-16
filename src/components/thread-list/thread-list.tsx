@@ -1,7 +1,5 @@
-import { Button, Stack } from '@primer/react';
-import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
-import { Blankslate, SkeletonText } from '@primer/react/experimental';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
+import { SkeletonText } from '@primer/react/experimental';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import { openItemsOnGithub } from '../conversation/open-on-github';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import { focusWithRing } from '../../hooks/focus-pane';
@@ -17,17 +15,20 @@ import styles from './thread-list.module.css';
 import { BulkActionBar, type BulkActionKind } from './bulk-action-bar';
 import { FilterMenu, inboxFilterGroups } from './filter-menu';
 import { SearchBox } from './search-box';
-import { HEADER_HEIGHT, SectionHeader } from './section-header';
+import { SectionedGrid } from './sectioned-grid';
+import { HEADER_HEIGHT } from './section-header';
 import { ThreadListToolbar } from './thread-list-toolbar';
 import { DeleteMergedBranchesButton } from './delete-merged-branches';
 import { deletableYourPrs, useDeleteMergedBranches } from './use-delete-merged-branches';
-import { ROW_HEIGHT, ThreadRow } from './thread-row';
+import { EmptyList } from './empty-list';
+import { ROW_HEIGHT } from './list-metrics';
+import { ThreadRow } from './thread-row';
 import { useAnnounceResults } from './use-announce-results';
 import { useListNavigation } from './use-list-navigation';
 import { useRowMotion } from './use-row-motion';
+import { useSectionedVirtualizer } from './use-sectioned-virtualizer';
 import { useStartOfToday } from './use-start-of-today';
 
-const OVERSCAN = 8;
 const SKELETON_ROWS = 6;
 
 function viewName(nav: NavKey): string {
@@ -53,24 +54,6 @@ function emptyHeading(nav: NavKey, noun: ListNoun): string {
     return 'No bookmarked threads';
   }
   return `No ${noun}s in ${viewName(nav)}`;
-}
-
-type EmptyListProps = { heading: string; action?: { label: string; onClick: () => void } };
-
-/** A way out of an empty list is never the action the view exists for, so it is a plain button, not `Blankslate.PrimaryAction`. */
-export function EmptyList({ heading, action }: EmptyListProps) {
-  return (
-    <Stack justify="center" gap="none" className={styles.empty}>
-      <Blankslate size="small">
-        <Blankslate.Heading as="h3">{heading}</Blankslate.Heading>
-        {action ? (
-          <Button size="small" onClick={action.onClick} className={styles.action}>
-            {action.label}
-          </Button>
-        ) : null}
-      </Blankslate>
-    </Stack>
-  );
 }
 
 export function ThreadList() {
@@ -105,38 +88,15 @@ export function ThreadList() {
   const noun = listNoun(nav, scope, query);
   const inYourPrs = nav.kind === 'authored' && nav.subject === 'pr';
   const mergedBranches = useDeleteMergedBranches(inYourPrs ? deletableYourPrs(items.map((item) => item.thread)) : [], inYourPrs);
-  const focusedIndex = focusedId === null ? -1 : ids.indexOf(focusedId);
   const showRepoName = showsRepoName(nav, scope, query);
   const showCategory = nav.kind === 'inbox' || (nav.kind === 'attention' && nav.category === undefined);
   const { exiting, entering, sliding } = useRowMotion(items, rowOffsets, JSON.stringify([nav, filters, query, scope]));
 
-  const scrollerRef = useRef<HTMLDivElement>(null);
   const previousIds = useRef<string[]>([]);
   const previousOffsets = useRef(new Map<string, number>());
+  const { virtualizer, scrollerRef } = useSectionedVirtualizer({ ids, focusedId, headers, resetKey: JSON.stringify([nav, filters]) });
 
-  const rangeExtractor = useCallback(
-    (range: Range) => {
-      const indexes = defaultRangeExtractor(range);
-      if (focusedIndex >= 0 && !indexes.includes(focusedIndex)) {
-        indexes.push(focusedIndex);
-        indexes.sort((a, b) => a - b);
-      }
-      return indexes;
-    },
-    [focusedIndex]
-  );
-
-  const virtualizer = useVirtualizer({
-    count: items.length,
-    getScrollElement: () => scrollerRef.current,
-    // A virtual item is a row plus the header above it, if any, so indexes stay item indexes.
-    estimateSize: (index) => ROW_HEIGHT + (headers[index] === null ? 0 : HEADER_HEIGHT),
-    getItemKey: (index) => ids[index],
-    overscan: OVERSCAN,
-    rangeExtractor,
-  });
-
-  const { handleKeyDown, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, tabbableRow, focusRowAfterRender } = useListNavigation({
+  const { handleKeyDown, handleFocusRow, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, tabbableRow, focusRowAfterRender } = useListNavigation({
     ids,
     virtualizer,
     focusedId,
@@ -145,12 +105,6 @@ export function ThreadList() {
     selection,
     setSelection: useViewStore.getState().setSelection,
   });
-
-  // The virtualizer caches item sizes by count and key, so a header that appears or moves while both stay
-  // the same (a sync that changes the newest item, or midnight) needs a new measurement.
-  useLayoutEffect(() => {
-    virtualizer.measure();
-  }, [virtualizer, headers]);
 
   // Rows and headers above the viewport change the list's height. Shift the scroll offset by the same amount
   // so the focused row (or, without focus, the first visible row) stays where it was. At the top, new rows show.
@@ -201,12 +155,6 @@ export function ThreadList() {
       focusRowAfterRender();
     }
   }
-
-  useEffect(() => {
-    virtualizer.scrollToOffset(0);
-    // A different view starts at the top.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nav, filters]);
 
   function handleBulkAction(kind: BulkActionKind) {
     const { selection: selected } = useViewStore.getState();
@@ -267,41 +215,37 @@ export function ThreadList() {
     }
     const windowStart = virtualizer.scrollOffset ?? 0;
     const windowEnd = windowStart + (virtualizer.scrollRect?.height ?? 0);
-    const listSize = { '--list-size': `${virtualizer.getTotalSize()}px` } as CSSProperties;
     return (
-      <div className={styles.grid} role="grid" aria-label={noun === 'item' ? 'Items' : 'Threads'} aria-multiselectable="true" aria-rowcount={items.length} style={listSize}>
-        {virtualizer.getVirtualItems().map((virtualItem) => {
-          const item = items[virtualItem.index];
-          const section = headers[virtualItem.index];
+      <SectionedGrid
+        virtualizer={virtualizer}
+        headers={headers}
+        label={noun === 'item' ? 'Items' : 'Threads'}
+        sliding={sliding}
+        renderRow={(index, offset) => {
+          const item = items[index];
           return (
-            <Fragment key={virtualItem.key}>
-              {section === null ? null : <SectionHeader section={section} offset={virtualItem.start} sliding={sliding} />}
-              <ThreadRow
-                item={item}
-                index={virtualItem.index}
-                offset={virtualItem.start + (section === null ? 0 : HEADER_HEIGHT)}
-                showRepoName={showRepoName}
-                showCategory={showCategory}
-                open={item.key === openId}
-                tabbable={item.key === tabbableId}
-                selected={selection.has(item.key)}
-                onToggleSelect={handleToggleSelect}
-                registerRow={registerRow}
-                onKeyDown={handleKeyDown}
-                sliding={sliding}
-                entering={entering.has(item.key)}
-                unavailableReason={unavailableReason}
-                onAction={handleRowAction}
-                onOpen={(id) => useViewStore.getState().setOpenId(id)}
-                onFocusRow={(id) => {
-                  if (useViewStore.getState().focusedId !== id) {
-                    useViewStore.getState().setFocusedId(id);
-                  }
-                }}
-              />
-            </Fragment>
+            <ThreadRow
+              item={item}
+              index={index}
+              offset={offset}
+              showRepoName={showRepoName}
+              showCategory={showCategory}
+              open={item.key === openId}
+              tabbable={item.key === tabbableId}
+              selected={selection.has(item.key)}
+              onToggleSelect={handleToggleSelect}
+              registerRow={registerRow}
+              onKeyDown={handleKeyDown}
+              sliding={sliding}
+              entering={entering.has(item.key)}
+              unavailableReason={unavailableReason}
+              onAction={handleRowAction}
+              onOpen={(id) => useViewStore.getState().setOpenId(id)}
+              onFocusRow={handleFocusRow}
+            />
           );
-        })}
+        }}
+      >
         {exiting
           .filter((row) => row.offset + ROW_HEIGHT > windowStart && row.offset < windowEnd)
           .map((row) => (
@@ -325,7 +269,7 @@ export function ThreadList() {
               onAction={handleRowAction}
             />
           ))}
-      </div>
+      </SectionedGrid>
     );
   }
 
