@@ -11,6 +11,7 @@ import { useNewsStore } from '../../store/news-store';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore } from '../../store/view-store';
 import { navigateToListScreen } from '../../hooks/navigate-to-list-screen';
+import { PASSWORD_DESCRIPTION } from '../app-update/update-messages';
 import { SignOutDialog } from '../dialogs/sign-out-dialog';
 import { announce } from '../live-region/announce';
 import { UpdateDot } from '../update-dot/update-dot';
@@ -158,6 +159,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
                     <UploadIcon />
                   </ActionList.LeadingVisual>
                   Restart to update GitThreads
+                  {ready.installsOnQuit ? null : <ActionList.Description variant="block">{PASSWORD_DESCRIPTION}</ActionList.Description>}
                 </ActionList.Item>
               </>
             ) : null}

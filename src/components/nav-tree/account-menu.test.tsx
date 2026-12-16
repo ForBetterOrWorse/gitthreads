@@ -82,6 +82,20 @@ describe('AccountMenu', () => {
     expect(restart).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    [true, false],
+    [false, true],
+  ])('should say a password is needed only when the install would ask for one: installsOnQuit %s', async (installsOnQuit, shown) => {
+    const user = userEvent.setup();
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit } } });
+    renderMenu();
+
+    await openMenu(user);
+
+    const updateItem = screen.getByRole('menuitem', { name: 'Restart to update GitThreads' });
+    expect(within(updateItem).queryByText('Your computer will ask for a password to install the new version.') !== null).toBe(shown);
+  });
+
   it('should close the menu and return focus to its button when the install fails', async () => {
     const user = userEvent.setup();
     installTauriMocks({

@@ -105,7 +105,7 @@ describe('OutOfDateScreen', () => {
     useAppUpdateStore.setState({ appUpdate: ready(installsOnQuit) });
     renderScreen();
 
-    expect(screen.queryByText('Your computer will ask for a password to install it.') !== null).toBe(shown);
+    expect(screen.queryByText('Your computer will ask for a password to install the new version.') !== null).toBe(shown);
   });
 
   it('should show and announce the offline text', async () => {
