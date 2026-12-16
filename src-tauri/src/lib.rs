@@ -11,6 +11,7 @@ pub mod db;
 pub mod dto;
 pub mod error;
 pub mod github;
+pub mod github_status;
 pub mod links;
 pub mod mcp;
 pub mod news;
