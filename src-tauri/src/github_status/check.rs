@@ -1,0 +1,327 @@
+//! Keeps the last reading of GitHub's status page current: a check at session start and five
+//! minutes after each check starts, and a check on request. `run` takes its source, clock, and
+//! sleeper as arguments, so tests drive it with fakes.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use chrono::SecondsFormat;
+use tauri::async_runtime::JoinHandle;
+use tokio::sync::Notify;
+
+use super::fetch::{FetchError, StatusSource};
+use super::parse::{GithubStatus, ParseError, parse};
+use crate::actions::Clock;
+use crate::app_update::wait_until_next_check;
+use crate::dto::GithubStatusCheck;
+use crate::sync::poller::Sleeper;
+
+pub const GITHUB_STATUS_CHANGED_EVENT: &str = "github-status-changed";
+
+const CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
+/// A refresh within this long of the last check's start does nothing.
+const MIN_REFRESH_GAP: Duration = Duration::from_secs(60);
+
+#[derive(Debug, thiserror::Error)]
+enum CheckError {
+    #[error(transparent)]
+    Fetch(#[from] FetchError),
+    #[error("could not read the summary: {0}")]
+    Parse(#[from] ParseError),
+}
+
+async fn check(source: &impl StatusSource) -> Result<GithubStatus, CheckError> {
+    Ok(parse(&source.summary().await?)?)
+}
+
+/// Checks at once, then five minutes after the start of each check, whether it worked or not.
+/// A wake-up from `refresh` ends the wait early once the last check started a minute ago or
+/// more. Ends when stopped.
+pub async fn run(
+    source: impl StatusSource,
+    stopped: Arc<AtomicBool>,
+    last_check: Arc<Mutex<Option<GithubStatusCheck>>>,
+    refresh: Arc<Notify>,
+    clock: impl Clock,
+    sleeper: impl Sleeper,
+    emit: impl Fn(),
+) {
+    while !stopped.load(Ordering::SeqCst) {
+        let started = clock.now();
+        let result = check(&source).await;
+        if stopped.load(Ordering::SeqCst) {
+            return;
+        }
+        {
+            let mut slot = last_check.lock().unwrap_or_else(PoisonError::into_inner);
+            let previous = slot.take();
+            *slot = Some(match result {
+                Ok(status) => GithubStatusCheck {
+                    status: Some(status),
+                    checked_at: Some(started.to_rfc3339_opts(SecondsFormat::Secs, true)),
+                    last_attempt_ok: true,
+                },
+                Err(error) => {
+                    eprintln!("gitthreads: GitHub status check failed: {error}");
+                    GithubStatusCheck {
+                        last_attempt_ok: false,
+                        ..previous.unwrap_or(GithubStatusCheck {
+                            status: None,
+                            checked_at: None,
+                            last_attempt_ok: false,
+                        })
+                    }
+                }
+            });
+        }
+        emit();
+        let next_check = wait_until_next_check(started, CHECK_INTERVAL, &clock, &sleeper);
+        tokio::pin!(next_check);
+        loop {
+            tokio::select! {
+                () = &mut next_check => break,
+                () = refresh.notified() => {
+                    let since_start = clock
+                        .now()
+                        .signed_duration_since(started)
+                        .to_std()
+                        .unwrap_or(Duration::ZERO);
+                    if since_start >= MIN_REFRESH_GAP {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub struct GithubStatusHandle {
+    stopped: Arc<AtomicBool>,
+    refresh: Arc<Notify>,
+    task: JoinHandle<()>,
+}
+
+impl GithubStatusHandle {
+    pub fn start(
+        source: impl StatusSource + 'static,
+        last_check: Arc<Mutex<Option<GithubStatusCheck>>>,
+        clock: impl Clock + 'static,
+        sleeper: impl Sleeper + 'static,
+        emit: impl Fn() + Send + 'static,
+    ) -> Self {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let refresh = Arc::new(Notify::new());
+        let task = tauri::async_runtime::spawn(run(
+            source,
+            Arc::clone(&stopped),
+            last_check,
+            Arc::clone(&refresh),
+            clock,
+            sleeper,
+            emit,
+        ));
+        Self {
+            stopped,
+            refresh,
+            task,
+        }
+    }
+
+    /// Starts a check now, unless the last one started less than a minute ago. Does nothing
+    /// during a check.
+    pub fn refresh(&self) {
+        self.refresh.notify_waiters();
+    }
+
+    /// The flag stops writes at once, even before the task reaches its next await.
+    pub fn stop(self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        self.task.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use chrono::{DateTime, TimeZone, Utc};
+    use reqwest::StatusCode;
+
+    use super::*;
+    use crate::github_status::fetch::SummaryFuture;
+    use crate::sync::poller::SleepFuture;
+
+    const NORMAL: &str = include_str!("fixtures/normal.json");
+
+    fn start_time() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 15, 12, 0, 0).unwrap()
+    }
+
+    fn bad_gateway() -> Result<String, FetchError> {
+        Err(FetchError::Status(StatusCode::BAD_GATEWAY))
+    }
+
+    /// Answers each request in order, then with a failure.
+    struct FakeSource {
+        answers: Mutex<VecDeque<Result<String, FetchError>>>,
+        requests: Mutex<usize>,
+    }
+
+    impl FakeSource {
+        fn new(answers: Vec<Result<String, FetchError>>) -> Arc<Self> {
+            Arc::new(Self {
+                answers: Mutex::new(answers.into()),
+                requests: Mutex::new(0),
+            })
+        }
+
+        fn requests(&self) -> usize {
+            *self.requests.lock().unwrap()
+        }
+    }
+
+    impl StatusSource for Arc<FakeSource> {
+        fn summary(&self) -> SummaryFuture<'_> {
+            *self.requests.lock().unwrap() += 1;
+            let answer = self
+                .answers
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(bad_gateway);
+            Box::pin(std::future::ready(answer))
+        }
+    }
+
+    /// A clock the test sets, and a sleeper that advances it as if the time passed, or never
+    /// wakes when `hang` is set.
+    struct FakeTime {
+        now: Mutex<DateTime<Utc>>,
+        sleeps: Mutex<Vec<Duration>>,
+        /// Stops the loop after this many sleeps.
+        stop_after: usize,
+        stopped: Arc<AtomicBool>,
+        hang: bool,
+    }
+
+    impl FakeTime {
+        fn new(stopped: &Arc<AtomicBool>, stop_after: usize, hang: bool) -> Arc<Self> {
+            Arc::new(Self {
+                now: Mutex::new(start_time()),
+                sleeps: Mutex::default(),
+                stop_after,
+                stopped: Arc::clone(stopped),
+                hang,
+            })
+        }
+
+        fn advance(&self, seconds: i64) {
+            *self.now.lock().unwrap() += chrono::Duration::seconds(seconds);
+        }
+    }
+
+    impl Clock for Arc<FakeTime> {
+        fn now(&self) -> DateTime<Utc> {
+            *self.now.lock().unwrap()
+        }
+    }
+
+    impl Sleeper for Arc<FakeTime> {
+        fn sleep(&self, duration: Duration) -> SleepFuture {
+            let mut sleeps = self.sleeps.lock().unwrap();
+            sleeps.push(duration);
+            if self.hang {
+                return Box::pin(std::future::pending());
+            }
+            *self.now.lock().unwrap() += chrono::Duration::from_std(duration).unwrap();
+            if sleeps.len() >= self.stop_after {
+                self.stopped.store(true, Ordering::SeqCst);
+            }
+            Box::pin(std::future::ready(()))
+        }
+    }
+
+    async fn run_to_end(
+        source: &Arc<FakeSource>,
+        time: &Arc<FakeTime>,
+        stopped: Arc<AtomicBool>,
+    ) -> Option<GithubStatusCheck> {
+        let slot = Arc::new(Mutex::new(None));
+        run(
+            Arc::clone(source),
+            stopped,
+            Arc::clone(&slot),
+            Arc::new(Notify::new()),
+            Arc::clone(time),
+            Arc::clone(time),
+            || {},
+        )
+        .await;
+        slot.lock().unwrap().clone()
+    }
+
+    #[tokio::test]
+    async fn should_check_again_five_minutes_after_the_start_of_each_check_even_after_a_failure() {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let time = FakeTime::new(&stopped, 2, false);
+        let source = FakeSource::new(vec![bad_gateway(), Ok(NORMAL.to_owned())]);
+
+        let last = run_to_end(&source, &time, stopped).await.unwrap();
+
+        assert_eq!(source.requests(), 2);
+        assert_eq!(*time.sleeps.lock().unwrap(), [Duration::from_secs(300); 2]);
+        assert!(last.last_attempt_ok);
+        assert_eq!(last.checked_at.as_deref(), Some("2026-12-15T12:05:00Z"));
+    }
+
+    #[tokio::test]
+    async fn should_keep_the_last_good_status_when_a_check_fails() {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let time = FakeTime::new(&stopped, 2, false);
+        let source = FakeSource::new(vec![Ok(NORMAL.to_owned()), Ok("not json".to_owned())]);
+
+        let last = run_to_end(&source, &time, stopped).await.unwrap();
+
+        assert!(!last.last_attempt_ok);
+        assert_eq!(last.status, Some(parse(NORMAL).unwrap()));
+        assert_eq!(last.checked_at.as_deref(), Some("2026-12-15T12:00:00Z"));
+    }
+
+    #[tokio::test]
+    async fn should_ignore_a_refresh_within_a_minute_of_the_last_check_and_honor_a_later_one() {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let time = FakeTime::new(&stopped, usize::MAX, true);
+        let source = FakeSource::new(vec![Ok(NORMAL.to_owned()), Ok(NORMAL.to_owned())]);
+        let refresh = Arc::new(Notify::new());
+        let task = tokio::spawn(run(
+            Arc::clone(&source),
+            Arc::clone(&stopped),
+            Arc::new(Mutex::new(None)),
+            Arc::clone(&refresh),
+            Arc::clone(&time),
+            Arc::clone(&time),
+            || {},
+        ));
+        let settle = || async {
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+        };
+        settle().await;
+        assert_eq!(source.requests(), 1);
+
+        time.advance(59);
+        refresh.notify_waiters();
+        settle().await;
+        assert_eq!(source.requests(), 1);
+
+        time.advance(2);
+        refresh.notify_waiters();
+        settle().await;
+        assert_eq!(source.requests(), 2);
+
+        stopped.store(true, Ordering::SeqCst);
+        task.abort();
+    }
+}

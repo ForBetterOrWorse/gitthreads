@@ -9,6 +9,7 @@ import type { AutoDoneSetting } from './bindings/AutoDoneSetting';
 import type { BackupError } from './bindings/BackupError';
 import type { BackupPreferences } from './bindings/BackupPreferences';
 import type { BotLookup } from './bindings/BotLookup';
+import type { GithubStatusCheck } from './bindings/GithubStatusCheck';
 import type { News } from './bindings/News';
 import type { Conversation } from './bindings/Conversation';
 import type { ConversationAnswer } from './bindings/ConversationAnswer';
@@ -47,6 +48,8 @@ export type CommandTable = {
   mark_news_seen: { args: undefined; result: void };
   mark_news_done: { args: { guids: string[] }; result: void };
   refresh_news: { args: undefined; result: void };
+  get_github_status: { args: undefined; result: GithubStatusCheck | null };
+  refresh_github_status: { args: undefined; result: void };
   get_inbox: { args: undefined; result: Inbox };
   refresh_inbox: { args: undefined; result: void };
   check_now: { args: undefined; result: void };
@@ -266,6 +269,16 @@ export function markNewsDone(guids: string[]): Promise<void> {
 /** Starts a news check now instead of at the next scheduled time. */
 export function refreshNews(): Promise<void> {
   return call('refresh_news');
+}
+
+/** The last check of GitHub's status page. Empty before the first check and when signed out. */
+export function getGithubStatus(): Promise<GithubStatusCheck | null> {
+  return call('get_github_status');
+}
+
+/** Checks GitHub's status now, unless the last check started less than a minute ago. */
+export function refreshGithubStatus(): Promise<void> {
+  return call('refresh_github_status');
 }
 
 /** Rejects with the error message string. */

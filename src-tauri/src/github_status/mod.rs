@@ -2,6 +2,7 @@
 //! parsing it into the state of the services GitThreads cares about. This client sends no
 //! credentials.
 
+pub mod check;
 pub mod fetch;
 pub mod parse;
 

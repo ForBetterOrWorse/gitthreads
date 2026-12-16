@@ -13,6 +13,8 @@ const APP_COMMANDS: &[&str] = &[
     "mark_news_seen",
     "mark_news_done",
     "refresh_news",
+    "get_github_status",
+    "refresh_github_status",
     "get_inbox",
     "refresh_inbox",
     "check_now",

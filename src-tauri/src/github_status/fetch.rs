@@ -1,5 +1,7 @@
 //! The status summary over HTTP. This client sends no credentials and follows no redirects.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 
 use reqwest::redirect::Policy;
@@ -30,6 +32,19 @@ pub enum BuildError {
     Url(#[from] url::ParseError),
     #[error("could not build the status client: {0}")]
     Client(#[from] reqwest::Error),
+}
+
+pub type SummaryFuture<'a> = Pin<Box<dyn Future<Output = Result<String, FetchError>> + Send + 'a>>;
+
+/// Where the loop gets the summary body.
+pub trait StatusSource: Send + Sync {
+    fn summary(&self) -> SummaryFuture<'_>;
+}
+
+impl StatusSource for StatusClient {
+    fn summary(&self) -> SummaryFuture<'_> {
+        Box::pin(self.fetch())
+    }
 }
 
 #[derive(Clone)]

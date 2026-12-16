@@ -23,6 +23,8 @@
     "allow-mark-news-seen",
     "allow-mark-news-done",
     "allow-refresh-news",
+    "allow-get-github-status",
+    "allow-refresh-github-status",
     "allow-get-inbox",
     "allow-refresh-inbox",
     "allow-check-now",

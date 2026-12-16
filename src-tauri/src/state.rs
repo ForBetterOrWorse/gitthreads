@@ -14,8 +14,10 @@ use crate::auth::device_flow::Cancel;
 use crate::auth::refresh::Auth;
 use crate::auth::session::SessionContext;
 use crate::config::Config;
-use crate::dto::{LaunchState, NewsCheck, Session, SyncStatus};
+use crate::dto::{GithubStatusCheck, LaunchState, NewsCheck, Session, SyncStatus};
 use crate::github::GitHubClient;
+use crate::github_status::check::{GITHUB_STATUS_CHANGED_EVENT, GithubStatusHandle};
+use crate::github_status::fetch::StatusClient;
 use crate::news::check::{NEWS_CHANGED_EVENT, NewsHandle};
 use crate::news::fetch::{FeedClient, Feeds};
 use crate::sync::poller::{
@@ -57,6 +59,12 @@ pub struct AppState {
     pub news: Mutex<Option<NewsHandle>>,
     /// The last news check, cleared when the loop stops.
     pub news_check: Arc<Mutex<Option<NewsCheck>>>,
+    /// The status page client, built once. It sends no credentials.
+    pub github_status_client: StatusClient,
+    /// The status loop. It runs exactly while the poller runs.
+    pub github_status: Mutex<Option<GithubStatusHandle>>,
+    /// The last status check, cleared when the loop stops.
+    pub github_status_check: Arc<Mutex<Option<GithubStatusCheck>>>,
     pub recently_done: Arc<RecentlyDone>,
     pub sync_status: Arc<Mutex<SyncStatus>>,
     pub device_flow: Mutex<Option<ActiveDeviceFlow>>,
@@ -130,6 +138,19 @@ impl AppState {
         if let Some(previous) = lock(&self.news).replace(news) {
             previous.stop();
         }
+        let emitter = app.clone();
+        let github_status = GithubStatusHandle::start(
+            self.github_status_client.clone(),
+            Arc::clone(&self.github_status_check),
+            SystemClock,
+            TokioSleeper,
+            move || {
+                let _ = emitter.emit(GITHUB_STATUS_CHANGED_EVENT, ());
+            },
+        );
+        if let Some(previous) = lock(&self.github_status).replace(github_status) {
+            previous.stop();
+        }
     }
 
     pub fn stop_sync(&self) {
@@ -143,6 +164,10 @@ impl AppState {
             handle.stop();
         }
         *lock(&self.news_check) = None;
+        if let Some(handle) = lock(&self.github_status).take() {
+            handle.stop();
+        }
+        *lock(&self.github_status_check) = None;
     }
 
     /// Wakes the action queue worker after an enqueue. Signed out, there is none.

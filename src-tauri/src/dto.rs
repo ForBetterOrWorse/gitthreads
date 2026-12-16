@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::error::AppError;
+use crate::github_status::GithubStatus;
 use crate::news::Source;
 
 /// A bot's login as the app stores and compares it: lowercase, without the `[bot]` suffix REST
@@ -880,6 +881,17 @@ pub struct NewsCheck {
     pub at: String,
     pub ok: bool,
     pub next_at: String,
+}
+
+/// The last check of GitHub's status page. `status` and `checked_at` (RFC 3339, the start of that
+/// check) belong to the last good check and stay when a later check fails.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct GithubStatusCheck {
+    pub status: Option<GithubStatus>,
+    pub checked_at: Option<String>,
+    pub last_attempt_ok: bool,
 }
 
 /// A downloaded version. `installs_on_quit` is false where installing would ask for a password

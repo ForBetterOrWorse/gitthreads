@@ -342,6 +342,7 @@ pub(crate) mod test_support {
             update_endpoint: crate::config::UpdateEndpoint::Off,
             changelog_feed_url: format!("{uri}/changelog/feed/"),
             blog_feed_url: format!("{uri}/blog/feed/"),
+            github_status_url: format!("{uri}/github-status/summary.json"),
         }
     }
 
