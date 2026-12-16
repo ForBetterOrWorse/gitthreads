@@ -55,7 +55,8 @@ export type NewsView = {
 };
 
 type ViewState = {
-  screen: 'inbox' | 'settings' | 'news';
+  screen: 'inbox' | 'settings' | 'news' | 'status';
+  statusReturnScreen: 'inbox' | 'news';
   settingsReturnScreen: 'inbox' | 'news';
   settingsSection: SettingsSection;
   nav: NavKey;
@@ -76,6 +77,9 @@ type ViewState = {
   /** Shows the Settings page. Without a section it keeps the one last shown. */
   openSettings: (section?: SettingsSection) => void;
   closeSettings: () => void;
+  /** Shows the GitHub status page. */
+  openStatus: () => void;
+  closeStatus: () => void;
   /** `useNewsStore.open` shows the news screen, since opening it also marks its posts as seen. */
   closeNews: () => void;
   /** Clears the selection, whose posts may not be in the new type. The query and the filters stay, since a label such as Copilot spans every type, except the labels when the source changes. */
@@ -107,6 +111,7 @@ const INITIAL_NEWS_VIEW: NewsView = { source: 'changelog', kind: null, query: ''
 export const useViewStore = create<ViewState>()((set) => ({
   screen: 'inbox',
   settingsReturnScreen: 'inbox',
+  statusReturnScreen: 'inbox',
   settingsSection: 'general',
   nav: { kind: 'inbox' },
   filters: NO_FILTERS,
@@ -123,10 +128,12 @@ export const useViewStore = create<ViewState>()((set) => ({
   openSettings: (section) =>
     set((state) => ({
       screen: 'settings',
-      settingsReturnScreen: state.screen === 'settings' ? state.settingsReturnScreen : state.screen,
+      settingsReturnScreen: state.screen === 'settings' || state.screen === 'status' ? state.settingsReturnScreen : state.screen,
       settingsSection: section ?? state.settingsSection,
     })),
   closeSettings: () => set((state) => ({ screen: state.settingsReturnScreen })),
+  openStatus: () => set((state) => ({ screen: 'status', statusReturnScreen: state.screen === 'inbox' || state.screen === 'news' ? state.screen : state.statusReturnScreen })),
+  closeStatus: () => set((state) => ({ screen: state.statusReturnScreen })),
   closeNews: () => set({ screen: 'inbox' }),
   setNewsScope: (source, kind) =>
     set((state) => {
