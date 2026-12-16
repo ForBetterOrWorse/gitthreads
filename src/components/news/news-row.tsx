@@ -5,7 +5,7 @@ import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import { OPENS_BROWSER_ICON } from '../external-button';
 import { ShortcutIconButton } from '../shortcut-icon-button';
 import { SHORTCUT_KEYS } from '../thread-list/row-actions';
-import { formatRelative } from '../thread-list/thread-row';
+import { formatRelative } from '../thread-list/list-metrics';
 import styles from '../thread-list/thread-row.module.css';
 import { newsKind, isKnownNewsKind } from './news-kind';
 

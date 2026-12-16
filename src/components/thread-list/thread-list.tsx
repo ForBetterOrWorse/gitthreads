@@ -1,6 +1,5 @@
-import { Button, Stack } from '@primer/react';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
-import { Blankslate, SkeletonText } from '@primer/react/experimental';
+import { SkeletonText } from '@primer/react/experimental';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { openItemsOnGithub } from '../conversation/open-on-github';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
@@ -21,7 +20,9 @@ import { HEADER_HEIGHT, SectionHeader } from './section-header';
 import { ThreadListToolbar } from './thread-list-toolbar';
 import { DeleteMergedBranchesButton } from './delete-merged-branches';
 import { deletableYourPrs, useDeleteMergedBranches } from './use-delete-merged-branches';
-import { ROW_HEIGHT, ThreadRow } from './thread-row';
+import { EmptyList } from './empty-list';
+import { ROW_HEIGHT } from './list-metrics';
+import { ThreadRow } from './thread-row';
 import { useAnnounceResults } from './use-announce-results';
 import { useListNavigation } from './use-list-navigation';
 import { useRowMotion } from './use-row-motion';
@@ -53,24 +54,6 @@ function emptyHeading(nav: NavKey, noun: ListNoun): string {
     return 'No bookmarked threads';
   }
   return `No ${noun}s in ${viewName(nav)}`;
-}
-
-type EmptyListProps = { heading: string; action?: { label: string; onClick: () => void } };
-
-/** A way out of an empty list is never the action the view exists for, so it is a plain button, not `Blankslate.PrimaryAction`. */
-export function EmptyList({ heading, action }: EmptyListProps) {
-  return (
-    <Stack justify="center" gap="none" className={styles.empty}>
-      <Blankslate size="small">
-        <Blankslate.Heading as="h3">{heading}</Blankslate.Heading>
-        {action ? (
-          <Button size="small" onClick={action.onClick} className={styles.action}>
-            {action.label}
-          </Button>
-        ) : null}
-      </Blankslate>
-    </Stack>
-  );
 }
 
 export function ThreadList() {
