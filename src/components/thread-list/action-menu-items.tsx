@@ -1,8 +1,7 @@
 import type { Icon } from '@primer/octicons-react';
 import { ActionList } from '@primer/react';
-import { KeybindingHint } from '@primer/react/experimental';
-import { usePreferencesStore } from '../../store/preferences-store';
 import { OPENS_BROWSER_ICON } from '../external-button';
+import { ShortcutMenuItem } from '../shortcut-menu-item';
 import styles from './action-menu-items.module.css';
 
 type MenuItemProps = {
@@ -17,20 +16,13 @@ type MenuItemProps = {
 
 /** A menu item with its key hint. An unavailable one shows its reason and does not run. */
 export function ActionMenuItem({ label, icon: LeadingIcon, shortcut, reason = null, onSelect }: MenuItemProps) {
-  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
-
   return (
-    <ActionList.Item className={styles.menuItem} inactiveText={reason ?? undefined} onSelect={onSelect}>
+    <ShortcutMenuItem className={styles.menuItem} inactiveText={reason ?? undefined} onSelect={onSelect} shortcut={shortcut}>
       <ActionList.LeadingVisual>
         <LeadingIcon />
       </ActionList.LeadingVisual>
       {label}
-      {singleKeyShortcuts ? (
-        <ActionList.TrailingVisual>
-          <KeybindingHint keys={shortcut} />
-        </ActionList.TrailingVisual>
-      ) : null}
-    </ActionList.Item>
+    </ShortcutMenuItem>
   );
 }
 

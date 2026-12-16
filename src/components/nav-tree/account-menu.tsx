@@ -1,17 +1,16 @@
 import { ActionList, ActionMenu, Avatar, Stack, VisuallyHidden } from '@primer/react';
 import { GearIcon, InboxIcon, MegaphoneIcon, SignOutIcon, XCircleIcon } from '@primer/octicons-react';
-import { KeybindingHint } from '@primer/react/experimental';
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect, useRef, useState } from 'react';
 import type { Account } from '../../ipc/bindings/Account';
 import { queuedActionCount, quitApp } from '../../ipc/commands';
-import { usePreferencesStore } from '../../store/preferences-store';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import { useNewsStore } from '../../store/news-store';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore } from '../../store/view-store';
 import { navigateToListScreen } from '../../hooks/navigate-to-list-screen';
 import { SignOutDialog } from '../dialogs/sign-out-dialog';
+import { ShortcutMenuItem } from '../shortcut-menu-item';
 import { UpdateDot } from '../update-dot/update-dot';
 import styles from './account-menu.module.css';
 
@@ -35,7 +34,6 @@ type AccountMenuProps = {
 
 export function AccountMenu({ account, onShowSettings, onShowShortcuts }: AccountMenuProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
   const signOut = useSessionStore((state) => state.signOut);
   const hasUnseenNews = useNewsStore((state) => state.hasUnseen);
   const inNews = useViewStore((state) => state.screen === 'news');
@@ -84,17 +82,12 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
         <ActionMenu.Overlay side="outside-top" align="start">
           <ActionList>
             {onShowShortcuts ? (
-              <ActionList.Item onSelect={() => onShowShortcuts(triggerRef.current)}>
+              <ShortcutMenuItem onSelect={() => onShowShortcuts(triggerRef.current)} shortcut="?" hintClassName={styles.trailing}>
                 <ActionList.LeadingVisual>
                   <KeyboardIcon />
                 </ActionList.LeadingVisual>
                 Keyboard shortcuts
-                {singleKeyShortcuts ? (
-                  <ActionList.TrailingVisual className={styles.trailing}>
-                    <KeybindingHint keys="?" />
-                  </ActionList.TrailingVisual>
-                ) : null}
-              </ActionList.Item>
+              </ShortcutMenuItem>
             ) : null}
             <ActionList.Item onSelect={() => onShowSettings(triggerRef.current)}>
               <ActionList.LeadingVisual>
@@ -104,18 +97,13 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
               {versionReady ? <UpdateDot /> : null}
             </ActionList.Item>
             <ActionList.Divider className={styles.divider} />
-            <ActionList.Item onSelect={switchScreen}>
+            <ShortcutMenuItem onSelect={switchScreen} shortcut={inNews ? 'g n' : 'g b'} hintClassName={styles.trailing}>
               <ActionList.LeadingVisual>{inNews ? <InboxIcon /> : <MegaphoneIcon />}</ActionList.LeadingVisual>
               <Stack as="span" direction="horizontal" align="center" gap="condensed">
                 {inNews ? 'Inbox' : 'GitHub news'}
                 {!inNews && hasUnseenNews ? <UpdateDot label="New posts are available" /> : null}
               </Stack>
-              {singleKeyShortcuts ? (
-                <ActionList.TrailingVisual className={styles.trailing}>
-                  <KeybindingHint keys={inNews ? 'g n' : 'g b'} />
-                </ActionList.TrailingVisual>
-              ) : null}
-            </ActionList.Item>
+            </ShortcutMenuItem>
             <ActionList.Divider className={styles.divider} />
             <ActionList.Item onSelect={() => void handleSignOut()}>
               <ActionList.LeadingVisual>
