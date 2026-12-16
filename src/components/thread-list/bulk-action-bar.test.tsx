@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePreferencesStore } from '../../store/preferences-store';
@@ -51,19 +51,5 @@ describe('BulkActionBar', () => {
 
     await user.click(screen.getByRole('menuitem', { name: /Mark as unread/ }));
     expect(onAction).toHaveBeenCalledExactlyOnceWith('unread');
-  });
-
-  it.each<[string, boolean]>([
-    ['on', true],
-    ['off', false],
-  ])('should show the key hints in the more menu only when shortcuts are %s', async (_name, singleKeyShortcuts) => {
-    const user = userEvent.setup();
-    usePreferencesStore.setState({ singleKeyShortcuts });
-    render(<BulkActionBar onAction={vi.fn()} onOpen={vi.fn()} />);
-
-    await user.click(screen.getByRole('button', { name: 'More bulk actions' }));
-
-    expect(within(screen.getByRole('menuitem', { name: /Mark as unread/ })).queryByText('R') !== null).toBe(singleKeyShortcuts);
-    expect(within(screen.getByRole('menuitem', { name: /Bookmark/ })).queryByText('B') !== null).toBe(singleKeyShortcuts);
   });
 });

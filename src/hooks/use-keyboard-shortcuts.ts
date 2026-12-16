@@ -1,14 +1,11 @@
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect } from 'react';
 import { describeBlockedShortcut } from '../components/feedback/github-errors';
-import { selectPosts } from '../news/select-posts';
 import { announce } from '../components/live-region/announce';
 import { unavailableReasonNow } from '../inbox/github-availability';
 import { loadHeldItems } from '../inbox/load-held-items';
-import { currentItems, runTriageAction } from '../inbox/run-triage-action';
-import type { ListItem } from '../inbox/select-items';
+import { runTriageAction } from '../inbox/run-triage-action';
 import { openLink } from '../ipc/commands';
-import type { NewsPost } from '../ipc/bindings/NewsPost';
 import { openItemsOnGithub } from '../components/conversation/open-on-github';
 import { FILTER_BUTTON_ID } from '../components/thread-list/filter-menu';
 import { SEARCH_FIELD_SELECTOR } from '../components/thread-list/search-box';
@@ -20,6 +17,7 @@ import { useSyncStore } from '../store/sync-store';
 import { useViewStore } from '../store/view-store';
 import { focusPane, type Pane } from './focus-pane';
 import { isEditableElement } from './is-editable-element';
+import { clearSelection, inboxCursor, newsCursor, targetId, targetIds, toggleSelected, type ListCursor } from './list-cursor';
 import { navigateToListScreen, type ListScreen } from './navigate-to-list-screen';
 
 const CONVERSATION_PANE_SELECTOR = '#conversation-pane';
@@ -78,33 +76,6 @@ function isShortcutEvent(event: KeyboardEvent): boolean {
   return !isEditableElement(target) && target?.closest(OWN_KEYS_SELECTOR) == null;
 }
 
-/**
- * The item a key acts on. While focus is in the conversation pane, that is the open thread, which the pane's header buttons act on.
- * Elsewhere it is the highlighted row, else the open thread.
- */
-function targetItem(inConversation: boolean): ListItem | null {
-  const { focusedId, openId } = useViewStore.getState();
-  const key = inConversation ? openId : (focusedId ?? openId);
-  return currentItems().find((item) => item.key === key) ?? null;
-}
-
-/** The keys of the selected items in list order, or the target item's key when nothing is selected. In the conversation pane, only the open thread's key. */
-function triageTargetKeys(inConversation: boolean): string[] {
-  if (inConversation) {
-    const item = targetItem(true);
-    return item === null ? [] : [item.key];
-  }
-  const { selection } = useViewStore.getState();
-  const selected = currentItems()
-    .filter((item) => selection.has(item.key))
-    .map((item) => item.key);
-  if (selected.length > 0) {
-    return selected;
-  }
-  const item = targetItem(false);
-  return item === null ? [] : [item.key];
-}
-
 function triageKind(key: string, shiftKey: boolean): TriageKind {
   switch (key) {
     case 'e':
@@ -120,106 +91,43 @@ function triageKind(key: string, shiftKey: boolean): TriageKind {
   }
 }
 
-function toggleSelection(item: ListItem) {
-  const view = useViewStore.getState();
-  const next = new Set(view.selection);
-  if (!next.delete(item.key)) {
-    next.add(item.key);
-  }
-  view.setSelection(next);
-  const count = currentItems().filter((entry) => next.has(entry.key)).length;
-  announce(count === 0 ? 'Selection cleared' : `${count} selected`);
-}
-
-function handleEscape(): boolean {
-  const view = useViewStore.getState();
-  if (view.selection.size > 0) {
-    view.setSelection(new Set());
-    announce('Selection cleared');
-    return true;
-  }
-  return false;
-}
-
-/** The visible posts, in list order. */
-function currentPosts(): NewsPost[] {
-  return selectPosts(useNewsStore.getState().posts, useViewStore.getState().news);
-}
-
-/** The posts a news key acts on: the selection, else the highlighted row, else the open post. In the content pane, only the open post. */
-function newsTargets(inContent: boolean): NewsPost[] {
-  const { selection, focusedId, openId } = useViewStore.getState().news;
-  const posts = currentPosts();
-  if (inContent) {
-    return posts.filter((post) => post.guid === openId);
-  }
-  const selected = posts.filter((post) => selection.has(post.guid));
-  if (selected.length > 0) {
-    return selected;
-  }
-  return posts.filter((post) => post.guid === (focusedId ?? openId));
-}
-
-function toggleNewsSelection(post: NewsPost) {
-  const view = useViewStore.getState();
-  const next = new Set(view.news.selection);
-  if (!next.delete(post.guid)) {
-    next.add(post.guid);
-  }
-  view.setNewsSelection(next);
-  const count = currentPosts().filter((entry) => next.has(entry.guid)).length;
-  announce(count === 0 ? 'Selection cleared' : `${count} selected`);
-}
-
 /** The news's single keys. Bookmark, mute, and new-items keys have no counterpart here, so they are absent. Each returns whether it acted. */
-const NEWS_KEYS: Record<string, (targets: NewsPost[], shiftKey: boolean, inContent: boolean) => boolean> = {
-  e: (targets) => {
-    void useNewsStore.getState().markDone(targets.map((post) => post.guid));
+const NEWS_KEYS: Record<string, (ids: string[], shiftKey: boolean, cursor: ListCursor, inContent: boolean) => boolean> = {
+  e: (ids) => {
+    void useNewsStore.getState().markDone(ids);
     return true;
   },
-  r: (targets, shiftKey) => {
-    void useNewsStore.getState().setRead(
-      targets.map((post) => post.guid),
-      !shiftKey
-    );
+  r: (ids, shiftKey) => {
+    void useNewsStore.getState().setRead(ids, !shiftKey);
     return true;
   },
-  o: (targets) => {
-    for (const post of targets) {
+  o: (ids) => {
+    for (const post of useNewsStore.getState().posts.filter((entry) => ids.includes(entry.guid))) {
       void openLink(post.url);
     }
     return true;
   },
-  x: (_targets, _shiftKey, inContent) => {
-    const post = newsTargetRow(inContent);
-    if (post === null) {
+  x: (_ids, _shiftKey, cursor, inContent) => {
+    const id = targetId(cursor, inContent);
+    if (id === null) {
       return false;
     }
-    toggleNewsSelection(post);
+    toggleSelected(cursor, id);
     return true;
   },
 };
 
-/** The one post `x` toggles: the highlighted row, else the open post. */
-function newsTargetRow(inContent: boolean): NewsPost | null {
-  const { focusedId, openId } = useViewStore.getState().news;
-  const key = inContent ? openId : (focusedId ?? openId);
-  return currentPosts().find((post) => post.guid === key) ?? null;
-}
-
 function handleNewsKey(event: KeyboardEvent, inContent: boolean) {
   const key = event.key.toLowerCase();
+  const cursor = newsCursor();
   if (key === 'escape') {
-    const view = useViewStore.getState();
-    if (view.news.selection.size > 0) {
-      view.setNewsSelection(new Set());
-      announce('Selection cleared');
+    if (clearSelection(cursor)) {
       event.preventDefault();
     }
     return;
   }
-  const targets = newsTargets(inContent);
-  if (targets.length > 0 && NEWS_KEYS[key]?.(targets, event.shiftKey, inContent)) {
+  const ids = targetIds(cursor, inContent);
+  if (ids.length > 0 && NEWS_KEYS[key]?.(ids, event.shiftKey, cursor, inContent)) {
     event.preventDefault();
   }
 }
@@ -294,7 +202,7 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
         return;
       }
       if (event.key === 'Escape') {
-        if (handleEscape()) {
+        if (clearSelection(inboxCursor())) {
           event.preventDefault();
         }
         return;
@@ -305,8 +213,9 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
       const inConversation = event.target instanceof Element && event.target.closest(CONVERSATION_PANE_SELECTOR) !== null;
       // Caps Lock turns a plain `r` into `'R'`, so the letter picks the action and Shift alone picks the direction.
       const key = event.key.toLowerCase();
+      const cursor = inboxCursor();
       if (TRIAGE_KEYS.has(key)) {
-        const keys = triageTargetKeys(inConversation);
+        const keys = targetIds(cursor, inConversation);
         if (keys.length === 0) {
           return;
         }
@@ -327,16 +236,16 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
         }
         return;
       }
-      const item = targetItem(inConversation);
-      if (item === null) {
+      const id = targetId(cursor, inConversation);
+      if (id === null) {
         return;
       }
       switch (key) {
         case 'o':
-          openItemsOnGithub(triageTargetKeys(inConversation));
+          openItemsOnGithub(targetIds(cursor, inConversation));
           break;
         case 'x':
-          toggleSelection(item);
+          toggleSelected(cursor, id);
           break;
         default:
           return;

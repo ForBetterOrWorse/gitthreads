@@ -20,6 +20,7 @@ import styles from './app-banners.module.css';
 import { BannerSlot } from './banner-slot';
 import { DeleteMergedBranchesEndBanner } from './delete-merged-branches-end-banner';
 import { formatDate, formatTime } from './format-time';
+import { InstallFailedBanner } from './install-failed-banner';
 import { useDelayedShow } from './use-delayed-show';
 
 const FIRST_SYNC_TEXT = 'Loading your inbox from GitHub. This can take a few minutes.';
@@ -31,7 +32,7 @@ type AppBannersProps = {
   session: Session;
   /** Without it, the Replace token button does not render. Receives the button so focus can return to it. */
   onReplaceToken?: (trigger: HTMLElement) => void;
-  /** Called after a dismissible banner that has no control left to hold focus is dismissed: the no-expiration banner or the Delete merged branches banner. */
+  /** Called after a dismissible banner that has no control left to hold focus is dismissed: the no-expiration banner, the Delete merged branches banner, or the install failure banner. */
   onBannerDismissed: () => void;
 };
 
@@ -231,6 +232,7 @@ export function AppBanners({ session, onReplaceToken, onBannerDismissed }: AppBa
       {/* The press came from the list or the pane, so dismissing returns to the list. */}
       <ActionFailureBanner onDismiss={() => focusPane('list')} />
       <DeleteMergedBranchesEndBanner onDismissed={onBannerDismissed} />
+      <InstallFailedBanner onDismissed={onBannerDismissed} />
       <BannerSlot>
         {signOutText ? (
           <Banner title="Couldn't sign out" hideTitle variant="critical" flush primaryAction={<Banner.PrimaryAction onClick={() => void signOut()}>Try again</Banner.PrimaryAction>}>

@@ -11,7 +11,7 @@ import { OutOfDateScreen } from './out-of-date-screen';
 const NOTHING_READY: AppUpdate = { currentVersion: '0.1.0', ready: null };
 
 function ready(installsOnQuit: boolean): AppUpdate {
-  return { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit } };
+  return { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit, waitingSince: '2026-12-16T09:00:00Z' } };
 }
 
 function rejectWith(kind: AppUpdateError['kind']): () => never {
@@ -105,7 +105,7 @@ describe('OutOfDateScreen', () => {
     useAppUpdateStore.setState({ appUpdate: ready(installsOnQuit) });
     renderScreen();
 
-    expect(screen.queryByText('Your computer will ask for a password to install it.') !== null).toBe(shown);
+    expect(screen.queryByText('Your computer will ask for a password to install the new version.') !== null).toBe(shown);
   });
 
   it('should show and announce the offline text', async () => {

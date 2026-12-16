@@ -76,6 +76,7 @@ Each GitHub account has its own folder, database, credential, and webview data s
 ```
 <app data dir>/
   active-account          decimal account id, mode 0600
+  update-waiting.json     when a ready new version first waited, and the running version then
   accounts/               mode 0700
     <account id>/         mode 0700
       gitthreads.sqlite3  (+ -wal, -shm)

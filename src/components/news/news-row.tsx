@@ -1,12 +1,13 @@
 import { CheckIcon, DotFillIcon, ReadIcon } from '@primer/octicons-react';
-import { Checkbox, Label, RelativeTime, Stack } from '@primer/react';
-import type { ChangeEvent, CSSProperties, KeyboardEvent, MouseEvent } from 'react';
+import { Label, Stack } from '@primer/react';
+import type { KeyboardEvent } from 'react';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import { OPENS_BROWSER_ICON } from '../external-button';
 import { ShortcutIconButton } from '../shortcut-icon-button';
 import { SHORTCUT_KEYS } from '../thread-list/row-actions';
-import { formatRelative } from '../thread-list/thread-row';
-import styles from '../thread-list/thread-row.module.css';
+import { formatRelative } from '../thread-list/list-metrics';
+import { ListRow } from '../thread-list/list-row';
+import styles from '../thread-list/list-row.module.css';
 import { newsKind, isKnownNewsKind } from './news-kind';
 
 type NewsRowProps = {
@@ -42,81 +43,55 @@ export function NewsRow({ post, index, offset, open, tabbable, selected, onToggl
   const showKind = !blog && post.kind !== null && !isKnownNewsKind(post.kind);
   // A blog post has no labels, so its section fills the line a changelog post gives to labels.
   const meta = blog ? (post.kind ?? '') : shownProducts;
-  const position = { '--row-offset': `${offset}px` } as CSSProperties;
-
-  function handleClick(event: MouseEvent<HTMLDivElement>) {
-    // A click in a row control bubbles here through React's tree.
-    if ((event.target as HTMLElement).closest('input, button, a')) {
-      return;
-    }
-    onOpen(post.guid);
-  }
-
-  function handleSelectChange(event: ChangeEvent<HTMLInputElement>) {
-    const click = event.nativeEvent;
-    onToggleSelect(post.guid, click instanceof MouseEvent && click.shiftKey);
-  }
 
   return (
-    <div
-      ref={(element) => registerRow(post.guid, element)}
-      role="row"
-      aria-label={label}
-      aria-rowindex={index + 1}
-      aria-current={open ? 'true' : undefined}
-      aria-selected={selected}
-      data-item-key={post.guid}
-      data-unread={unread}
-      data-selected={selected}
-      tabIndex={tabbable ? 0 : -1}
-      className={`${styles.row} ${styles.threeActions}`}
-      style={position}
-      onClick={handleClick}
-      onFocus={() => onFocusRow(post.guid)}
+    <ListRow
+      id={post.guid}
+      index={index}
+      offset={offset}
+      label={label}
+      title={post.title}
+      unread={unread}
+      time={post.publishedAt}
+      open={open}
+      tabbable={tabbable}
+      selected={selected}
+      icon={visual === null ? <span className={styles.icon} aria-hidden="true" /> : <visual.icon className={styles.icon} data-tone={visual.tone} aria-label={post.kind ?? undefined} />}
+      actions={
+        <Stack direction="horizontal" align="center" gap="tight">
+          <ShortcutIconButton icon={CheckIcon} aria-label="Mark as done" shortcut={SHORTCUT_KEYS.done} variant="invisible" size="small" tabIndex={-1} onClick={() => onDone(post)} />
+          <ShortcutIconButton
+            icon={unread ? ReadIcon : DotFillIcon}
+            aria-label={unread ? 'Mark as read' : 'Mark as unread'}
+            shortcut={SHORTCUT_KEYS[unread ? 'read' : 'unread']}
+            variant="invisible"
+            size="small"
+            tabIndex={-1}
+            onClick={() => onToggleRead(post)}
+          />
+          <ShortcutIconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" shortcut="o" variant="invisible" size="small" tabIndex={-1} onClick={() => onOpenOnGithub(post)} />
+        </Stack>
+      }
+      className={styles.threeActions}
+      onToggleSelect={onToggleSelect}
+      registerRow={registerRow}
+      onOpen={onOpen}
       onKeyDown={onKeyDown}
+      onFocusRow={onFocusRow}
     >
-      <div role="gridcell" className={styles.cell}>
-        <Checkbox aria-label={`Select ${post.title}`} checked={selected} onChange={handleSelectChange} tabIndex={-1} />
-      </div>
-      <div role="gridcell" className={`${styles.cell} ${styles.content}`}>
-        <span className={styles.dot} data-testid={unread ? 'unread-dot' : undefined} aria-hidden="true" />
-        {visual === null ? <span className={styles.icon} aria-hidden="true" /> : <visual.icon className={styles.icon} data-tone={visual.tone} aria-label={post.kind ?? undefined} />}
-        <div className={styles.text}>
-          <div className={styles.titleLine}>
-            <div title={post.title} className={styles.title}>
-              {post.title}
-            </div>
-          </div>
-          {showKind || meta !== '' ? (
-            <div className={showKind ? `${styles.meta} ${styles.labeledMeta}` : styles.meta}>
-              {showKind ? <Label variant="secondary">{post.kind}</Label> : null}
-              <span title={blog ? meta : labels} className={styles.repo}>
-                {meta}
-              </span>
-            </div>
-          ) : null}
+      <div className={styles.titleLine}>
+        <div title={post.title} className={styles.title}>
+          {post.title}
         </div>
       </div>
-      <div role="gridcell" className={`${styles.cell} ${styles.trailing}`}>
-        <span className={styles.time}>
-          <RelativeTime date={new Date(post.publishedAt)} />
-        </span>
-        <div className={styles.actions}>
-          <Stack direction="horizontal" align="center" gap="tight">
-            <ShortcutIconButton icon={CheckIcon} aria-label="Mark as done" shortcut={SHORTCUT_KEYS.done} variant="invisible" size="small" tabIndex={-1} onClick={() => onDone(post)} />
-            <ShortcutIconButton
-              icon={unread ? ReadIcon : DotFillIcon}
-              aria-label={unread ? 'Mark as read' : 'Mark as unread'}
-              shortcut={SHORTCUT_KEYS[unread ? 'read' : 'unread']}
-              variant="invisible"
-              size="small"
-              tabIndex={-1}
-              onClick={() => onToggleRead(post)}
-            />
-            <ShortcutIconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" shortcut="o" variant="invisible" size="small" tabIndex={-1} onClick={() => onOpenOnGithub(post)} />
-          </Stack>
+      {showKind || meta !== '' ? (
+        <div className={showKind ? `${styles.meta} ${styles.labeledMeta}` : styles.meta}>
+          {showKind ? <Label variant="secondary">{post.kind}</Label> : null}
+          <span title={blog ? meta : labels} className={styles.repo}>
+            {meta}
+          </span>
         </div>
-      </div>
-    </div>
+      ) : null}
+    </ListRow>
   );
 }

@@ -12,7 +12,6 @@ import { GeneralSettings } from './general-settings';
 import { ReplaceTokenForm } from './replace-token-form';
 import { SidebarIntro, SidebarSettings } from './sidebar-settings';
 import { ConnectionBanner } from './connection-banner';
-import { UpdateBanner } from './update-banner';
 import styles from './settings-page.module.css';
 
 type Section = { id: SettingsSection; label: string; rulePage?: { kind: 'alerts' | 'sidebar'; page: AlertPage }; autoDonePage?: AutoDonePage };
@@ -87,7 +86,6 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
       {/* These banners are about the whole app, so they span the window above both panes and stay put while the section changes. */}
       <div className={styles.banner}>
         <ConnectionBanner />
-        <UpdateBanner />
       </div>
       <div className={styles.body}>
         <div className={styles.pane}>
