@@ -1,17 +1,19 @@
 import { ActionList, ActionMenu, Avatar, Stack, VisuallyHidden } from '@primer/react';
-import { GearIcon, InboxIcon, MegaphoneIcon, SignOutIcon, XCircleIcon } from '@primer/octicons-react';
+import { GearIcon, InboxIcon, MegaphoneIcon, SignOutIcon, UploadIcon, XCircleIcon } from '@primer/octicons-react';
 import { KeybindingHint } from '@primer/react/experimental';
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect, useRef, useState } from 'react';
 import type { Account } from '../../ipc/bindings/Account';
-import { queuedActionCount, quitApp } from '../../ipc/commands';
+import { queuedActionCount, quitApp, restartToUpdate } from '../../ipc/commands';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import { useNewsStore } from '../../store/news-store';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore } from '../../store/view-store';
 import { navigateToListScreen } from '../../hooks/navigate-to-list-screen';
+import { FAILED_DESCRIPTION_MACOS, FAILED_DESCRIPTION_OTHER, FAILED_TITLE, PASSWORD_DESCRIPTION } from '../app-update/update-messages';
 import { SignOutDialog } from '../dialogs/sign-out-dialog';
+import { announce } from '../live-region/announce';
 import { UpdateDot } from '../update-dot/update-dot';
 import styles from './account-menu.module.css';
 
@@ -35,13 +37,17 @@ type AccountMenuProps = {
 
 export function AccountMenu({ account, onShowSettings, onShowShortcuts }: AccountMenuProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const updatePendingRef = useRef(false);
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
   const signOut = useSessionStore((state) => state.signOut);
   const hasUnseenNews = useNewsStore((state) => state.hasUnseen);
   const inNews = useViewStore((state) => state.screen === 'news');
-  const versionReady = useAppUpdateStore((state) => state.appUpdate?.ready != null);
+  const ready = useAppUpdateStore((state) => state.appUpdate?.ready ?? null);
+  const versionReady = ready !== null;
 
   const [signOutOpen, setSignOutOpen] = useState(false);
+  const [updatePending, setUpdatePending] = useState(false);
+  const [updateFailed, setUpdateFailed] = useState(false);
   // macOS quits from the app menu and Cmd+Q. Elsewhere closing the window only hides it, and a
   // Linux desktop may show no tray, so the menu carries the exit.
   const showQuit = platform() !== 'macos';
@@ -61,6 +67,37 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
     } else {
       setSignOutOpen(true);
     }
+  }
+
+  async function handleRestartToUpdate() {
+    if (updatePendingRef.current) {
+      return;
+    }
+
+    updatePendingRef.current = true;
+    setUpdateFailed(false);
+    setUpdatePending(true);
+    try {
+      await restartToUpdate();
+    } catch (error) {
+      updatePendingRef.current = false;
+      setUpdatePending(false);
+      if (typeof error === 'object' && error !== null && 'kind' in error) {
+        if (error.kind === 'notReady') {
+          return;
+        }
+        if (error.kind === 'installFailed') {
+          setUpdateFailed(true);
+          announce(`${FAILED_TITLE} ${failedDescription()}`);
+          return;
+        }
+      }
+      throw error;
+    }
+  }
+
+  function failedDescription() {
+    return platform() === 'macos' ? FAILED_DESCRIPTION_MACOS : FAILED_DESCRIPTION_OTHER;
   }
 
   function switchScreen() {
@@ -83,6 +120,24 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
         </ActionMenu.Button>
         <ActionMenu.Overlay side="outside-top" align="start">
           <ActionList>
+            {ready ? (
+              <>
+                <ActionList.Item
+                  loading={updatePending}
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    void handleRestartToUpdate();
+                  }}
+                >
+                  <ActionList.LeadingVisual>
+                    <UploadIcon />
+                  </ActionList.LeadingVisual>
+                  Restart to update
+                  <ActionList.Description>{updateFailed ? `${FAILED_TITLE} ${failedDescription()}` : `GitThreads ${ready.version} is ready.${ready.installsOnQuit ? '' : ` ${PASSWORD_DESCRIPTION}`}`}</ActionList.Description>
+                </ActionList.Item>
+                <ActionList.Divider className={styles.divider} />
+              </>
+            ) : null}
             {onShowShortcuts ? (
               <ActionList.Item onSelect={() => onShowShortcuts(triggerRef.current)}>
                 <ActionList.LeadingVisual>
@@ -101,7 +156,6 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
                 <GearIcon />
               </ActionList.LeadingVisual>
               Settings
-              {versionReady ? <UpdateDot /> : null}
             </ActionList.Item>
             <ActionList.Divider className={styles.divider} />
             <ActionList.Item onSelect={switchScreen}>

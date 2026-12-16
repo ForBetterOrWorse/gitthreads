@@ -19,18 +19,12 @@ describe('SettingsPage', () => {
     installTauriMocks({ get_alert_rules: () => [{ scope: 'group', key: 'need-attention', enabled: true }] });
   });
 
-  it('should show the update banner above the Settings title in every section while a version is ready', async () => {
-    const user = userEvent.setup();
+  it('should not show the app update in Settings when a version is ready', () => {
     useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } } });
     render(<SettingsPage />);
-    expect(screen.getByText('GitThreads 0.1.1 is ready.')).toBeInTheDocument();
 
-    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Data' }));
-
-    await screen.findByRole('heading', { level: 2, name: 'Data' });
-    expect(screen.getByText('GitThreads 0.1.1 is ready.')).toBeInTheDocument();
-    const banner = screen.getByText('GitThreads 0.1.1 is ready.');
-    expect(banner.compareDocumentPosition(screen.getByRole('heading', { level: 1, name: 'Settings' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText('GitThreads 0.1.1 is ready.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Restart to update' })).not.toBeInTheDocument();
   });
 
   it('should show the Settings heading and focus it', () => {

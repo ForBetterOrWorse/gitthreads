@@ -23,7 +23,7 @@ function renderMenu(props: Partial<Parameters<typeof AccountMenu>[0]> = {}) {
 }
 
 async function openMenu(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: 'octocat' }));
+  await user.click(screen.getByRole('button', { name: /octocat/ }));
 }
 
 describe('AccountMenu', () => {
@@ -48,13 +48,15 @@ describe('AccountMenu', () => {
     expect(onShowShortcuts).toHaveBeenCalledWith(screen.getByRole('button', { name: /octocat/ }));
   });
 
-  it('should name the menu button and the Settings item with New version ready only while a version is ready', async () => {
+  it('should show the update action and mark only the menu button while a version is ready', async () => {
     const user = userEvent.setup();
     useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } } });
     renderMenu();
     expect(screen.getByRole('button', { name: 'octocat New version ready' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /octocat/ }));
-    expect(screen.getByRole('menuitem', { name: 'Settings New version ready' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /Restart to update/ })).toBeInTheDocument();
+    expect(screen.getByText('GitThreads 0.1.1 is ready.')).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeInTheDocument();
 
     await user.keyboard('{Escape}');
     act(() => useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: null } }));
@@ -62,6 +64,76 @@ describe('AccountMenu', () => {
 
     expect(screen.getByRole('button', { name: 'octocat' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Restart to update/ })).not.toBeInTheDocument();
+  });
+
+  it('should not start a second update while the first install is pending', async () => {
+    const user = userEvent.setup();
+    const restart = vi.fn(() => new Promise<void>(() => undefined));
+    installTauriMocks({ restart_to_update: restart });
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } } });
+    renderMenu();
+
+    await openMenu(user);
+    const updateItem = screen.getByRole('menuitem', { name: /Restart to update/ });
+    await user.click(updateItem);
+    await user.click(updateItem);
+
+    expect(restart).toHaveBeenCalledTimes(1);
+  });
+
+  it('should keep the update ready when another install is already in progress', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({
+      restart_to_update: () => {
+        // eslint-disable-next-line @typescript-eslint/only-throw-error
+        throw { kind: 'notReady' };
+      },
+    });
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } } });
+    renderMenu();
+
+    await openMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: /Restart to update/ }));
+
+    expect(screen.getByText('GitThreads 0.1.1 is ready.')).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't install the new version.")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])('should show the password note only when installsOnQuit is %s', async (installsOnQuit, showPasswordNote) => {
+    const user = userEvent.setup();
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit } } });
+    renderMenu();
+
+    await openMenu(user);
+
+    const updateItem = screen.getByRole('menuitem', { name: /Restart to update/ });
+    const passwordNote = 'Your computer will ask for a password to install it.';
+    expect(updateItem.textContent?.includes(passwordNote)).toBe(showPasswordNote);
+  });
+
+  it('should show and announce an install failure on the update item', async () => {
+    const user = userEvent.setup();
+    vi.mocked(platform).mockReturnValue('linux');
+    installTauriMocks({
+      restart_to_update: () => {
+        // eslint-disable-next-line @typescript-eslint/only-throw-error
+        throw { kind: 'installFailed' };
+      },
+    });
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } } });
+    renderMenu();
+
+    await openMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: /Restart to update/ }));
+    const failure = "Couldn't install the new version. Try again, and enter a password if your computer asks for one.";
+    expect(await screen.findByText(failure)).toBeInTheDocument();
+
+    const updateItem = screen.getByRole('menuitem', { name: /Restart to update/ });
+    expect(within(updateItem).getByText(failure)).toBeInTheDocument();
   });
 
   it('should sign out in one select with no dialog', async () => {
