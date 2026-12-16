@@ -29,7 +29,7 @@ async function openMenu(user: ReturnType<typeof userEvent.setup>) {
 describe('AccountMenu', () => {
   beforeEach(() => {
     usePreferencesStore.setState({ singleKeyShortcuts: false });
-    useAppUpdateStore.setState({ appUpdate: null });
+    useAppUpdateStore.setState({ appUpdate: null, installing: false, installFailures: 0 });
     useSessionStore.setState({ session: { status: 'signedIn', account, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
   });
 
@@ -82,27 +82,8 @@ describe('AccountMenu', () => {
     expect(restart).toHaveBeenCalledTimes(1);
   });
 
-  it('should keep the update ready when another install is already in progress', async () => {
+  it('should close the menu and return focus to its button when the install fails', async () => {
     const user = userEvent.setup();
-    installTauriMocks({
-      restart_to_update: () => {
-        // eslint-disable-next-line @typescript-eslint/only-throw-error
-        throw { kind: 'notReady' };
-      },
-    });
-    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } } });
-    renderMenu();
-
-    await openMenu(user);
-    await user.click(screen.getByRole('menuitem', { name: 'Restart to update GitThreads' }));
-
-    expect(screen.getByRole('menuitem', { name: 'Restart to update GitThreads' })).toBeInTheDocument();
-    expect(screen.queryByText("Couldn't install the new version.")).not.toBeInTheDocument();
-  });
-
-  it('should show and announce an install failure on the update item', async () => {
-    const user = userEvent.setup();
-    vi.mocked(platform).mockReturnValue('linux');
     installTauriMocks({
       restart_to_update: () => {
         // eslint-disable-next-line @typescript-eslint/only-throw-error
@@ -114,11 +95,9 @@ describe('AccountMenu', () => {
 
     await openMenu(user);
     await user.click(screen.getByRole('menuitem', { name: 'Restart to update GitThreads' }));
-    const failure = "Couldn't install the new version. Try again, and enter a password if your computer asks for one.";
-    expect(await screen.findByText(failure)).toBeInTheDocument();
 
-    const updateItem = screen.getByRole('menuitem', { name: 'Restart to update GitThreads' });
-    expect(within(updateItem).getByText(failure)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /octocat/ })).toHaveFocus();
   });
 
   it('should sign out in one select with no dialog', async () => {

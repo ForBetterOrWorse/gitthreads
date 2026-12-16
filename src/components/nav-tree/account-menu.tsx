@@ -4,14 +4,13 @@ import { KeybindingHint } from '@primer/react/experimental';
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect, useRef, useState } from 'react';
 import type { Account } from '../../ipc/bindings/Account';
-import { queuedActionCount, quitApp, restartToUpdate } from '../../ipc/commands';
+import { queuedActionCount, quitApp } from '../../ipc/commands';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import { useNewsStore } from '../../store/news-store';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore } from '../../store/view-store';
 import { navigateToListScreen } from '../../hooks/navigate-to-list-screen';
-import { FAILED_DESCRIPTION_MACOS, FAILED_DESCRIPTION_OTHER, FAILED_TITLE } from '../app-update/update-messages';
 import { SignOutDialog } from '../dialogs/sign-out-dialog';
 import { announce } from '../live-region/announce';
 import { UpdateDot } from '../update-dot/update-dot';
@@ -37,17 +36,17 @@ type AccountMenuProps = {
 
 export function AccountMenu({ account, onShowSettings, onShowShortcuts }: AccountMenuProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const updatePendingRef = useRef(false);
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
   const signOut = useSessionStore((state) => state.signOut);
   const hasUnseenNews = useNewsStore((state) => state.hasUnseen);
   const inNews = useViewStore((state) => state.screen === 'news');
   const ready = useAppUpdateStore((state) => state.appUpdate?.ready ?? null);
   const versionReady = ready !== null;
+  const installing = useAppUpdateStore((state) => state.installing);
+  const restartToUpdate = useAppUpdateStore((state) => state.restartToUpdate);
 
+  const [menuOpen, setMenuOpen] = useState(false);
   const [signOutOpen, setSignOutOpen] = useState(false);
-  const [updatePending, setUpdatePending] = useState(false);
-  const [updateFailed, setUpdateFailed] = useState(false);
   // macOS quits from the app menu and Cmd+Q. Elsewhere closing the window only hides it, and a
   // Linux desktop may show no tray, so the menu carries the exit.
   const showQuit = platform() !== 'macos';
@@ -69,35 +68,12 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
     }
   }
 
+  // The menu stays open while the item shows its spinner. A successful install restarts the app, so getting past the
+  // await means the install didn't happen, and the menu closes to uncover the app banner that says why.
   async function handleRestartToUpdate() {
-    if (updatePendingRef.current) {
-      return;
-    }
-
-    updatePendingRef.current = true;
-    setUpdateFailed(false);
-    setUpdatePending(true);
-    try {
-      await restartToUpdate();
-    } catch (error) {
-      updatePendingRef.current = false;
-      setUpdatePending(false);
-      if (typeof error === 'object' && error !== null && 'kind' in error) {
-        if (error.kind === 'notReady') {
-          return;
-        }
-        if (error.kind === 'installFailed') {
-          setUpdateFailed(true);
-          announce(`${FAILED_TITLE} ${failedDescription()}`);
-          return;
-        }
-      }
-      throw error;
-    }
-  }
-
-  function failedDescription() {
-    return platform() === 'macos' ? FAILED_DESCRIPTION_MACOS : FAILED_DESCRIPTION_OTHER;
+    announce('Installing the new version');
+    await restartToUpdate();
+    setMenuOpen(false);
   }
 
   function switchScreen() {
@@ -106,7 +82,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
 
   return (
     <>
-      <ActionMenu anchorRef={triggerRef}>
+      <ActionMenu anchorRef={triggerRef} open={menuOpen} onOpenChange={setMenuOpen}>
         <ActionMenu.Button variant="invisible" alignContent="start" className={styles.button} leadingVisual={<Avatar src={account.avatarUrl} size={20} alt="" />} notificationIndicator={versionReady ? 'leadingVisual' : undefined}>
           <Stack as="span" direction="horizontal" align="center" gap="condensed" className={styles.trigger}>
             <span className={styles.login}>{account.login}</span>
@@ -171,8 +147,8 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
               <>
                 <ActionList.Divider className={styles.divider} />
                 <ActionList.Item
-                  className={updateFailed ? undefined : styles.updateItem}
-                  loading={updatePending}
+                  className={styles.updateItem}
+                  loading={installing}
                   onSelect={(event) => {
                     event.preventDefault();
                     void handleRestartToUpdate();
@@ -182,7 +158,6 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
                     <UploadIcon />
                   </ActionList.LeadingVisual>
                   Restart to update GitThreads
-                  {updateFailed ? <ActionList.Description>{`${FAILED_TITLE} ${failedDescription()}`}</ActionList.Description> : null}
                 </ActionList.Item>
               </>
             ) : null}
