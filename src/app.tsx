@@ -36,7 +36,6 @@ function SignedInApp() {
   const screen = useViewStore((state) => state.screen);
   const shortcutsReturnFocusRef = useRef<HTMLElement | null>(null);
   const settingsReturnFocusRef = useRef<HTMLElement | null>(null);
-  const wasOnSettings = useRef(false);
 
   const openShortcuts = useCallback((returnFocus: HTMLElement | null) => {
     shortcutsReturnFocusRef.current = returnFocus;
@@ -50,19 +49,18 @@ function SignedInApp() {
   }, []);
   useKeyboardShortcuts({ onShowShortcuts: openShortcuts });
 
-  // The app shell stays mounted behind Settings, so the element that opened Settings can take focus back.
-  useEffect(() => {
-    if (screen === 'settings') {
-      wasOnSettings.current = true;
-    } else if (wasOnSettings.current) {
-      wasOnSettings.current = false;
+  // The app shell stays mounted behind Settings, so the element that opened Settings can take focus back. Only Back returns
+  // there: a screen shortcut focuses the sidebar of the screen it picks, and a desktop alert focuses its item.
+  const closeSettings = useCallback(() => {
+    useViewStore.getState().closeSettings();
+    requestAnimationFrame(() => {
       if (settingsReturnFocusRef.current?.isConnected) {
         focusWithRing(settingsReturnFocusRef.current);
       } else {
         focusPane('navigation');
       }
-    }
-  }, [screen]);
+    });
+  }, []);
 
   function openReplaceToken(returnFocus: HTMLElement | null) {
     settingsReturnFocusRef.current = returnFocus;
@@ -83,7 +81,7 @@ function SignedInApp() {
           <AppShell navFooter={<AccountMenu account={session.account} onShowSettings={openSettings} onShowShortcuts={openShortcuts} />} onReplaceToken={openReplaceToken} />
         </FadePanel>
         <FadePanel active={screen === 'settings'} unmountWhenHidden>
-          <SettingsPage key={settingsVisit} showTokenForOAuth={showTokenForOAuth} />
+          <SettingsPage key={settingsVisit} showTokenForOAuth={showTokenForOAuth} onBack={closeSettings} />
         </FadePanel>
       </FadeStack>
       <KeySequenceHint />

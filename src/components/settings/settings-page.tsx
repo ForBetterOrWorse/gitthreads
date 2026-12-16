@@ -55,7 +55,13 @@ function SectionItem({ id, label, current, children }: { id: SettingsSection; la
   );
 }
 
-export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?: boolean }) {
+type SettingsPageProps = {
+  showTokenForOAuth?: boolean;
+  /** The Back button. The caller closes Settings and returns focus to whatever opened it. */
+  onBack: () => void;
+};
+
+export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPageProps) {
   const section = useViewStore((state) => state.settingsSection);
   const returnScreen = useViewStore((state) => state.settingsReturnScreen);
   const authMethod = useSessionStore((state) => state.session?.authMethod);
@@ -86,7 +92,7 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
       <div className={styles.body}>
         <div className={styles.pane}>
           <Stack direction="horizontal" align="center" gap="condensed" padding="normal">
-            <IconButton icon={ArrowLeftIcon} aria-label={BACK_LABELS[returnScreen]} variant="invisible" onClick={() => useViewStore.getState().closeSettings()} />
+            <IconButton icon={ArrowLeftIcon} aria-label={BACK_LABELS[returnScreen]} variant="invisible" onClick={onBack} />
             <Heading as="h1" variant="medium" ref={headingRef} tabIndex={-1} className={styles.heading}>
               Settings
             </Heading>

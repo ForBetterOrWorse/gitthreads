@@ -251,6 +251,23 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'octocat' })).toHaveFocus();
   });
 
+  it('should leave Settings for GitHub news with g b and focus the news sidebar, not the account menu trigger', async () => {
+    const user = userEvent.setup();
+    usePreferencesStore.setState({ singleKeyShortcuts: true });
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox, get_alert_rules: () => alertRules, mark_news_seen: () => undefined });
+    render(<App />);
+
+    await user.click(await screen.findByRole('button', { name: 'octocat' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toHaveFocus();
+    const triggerFocused = vi.fn();
+    screen.getByRole('button', { name: 'octocat', hidden: true }).addEventListener('focus', triggerFocused);
+    await user.keyboard('gb');
+
+    await waitFor(() => expect(screen.getByRole('treeitem', { name: /All updates/ })).toHaveFocus());
+    expect(triggerFocused).not.toHaveBeenCalled();
+  });
+
   it('should open Settings from the shortcuts banner and return focus to the account menu trigger on close', async () => {
     const user = userEvent.setup();
     installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox, get_alert_rules: () => alertRules });

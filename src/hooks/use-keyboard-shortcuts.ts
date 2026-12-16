@@ -36,7 +36,7 @@ const PANE_KEYS: Record<string, Pane> = { '1': 'navigation', '2': 'list', '3': '
 // `g n` matches GitHub's own shortcut for notifications. `b` is for the GitHub blog, which includes the news.
 const SCREEN_KEYS: Record<string, ListScreen> = { n: 'inbox', b: 'news' };
 
-/** The screens with a list these shortcuts work on. Settings has none. */
+/** The screens with a list, where every shortcut works. Settings has none, so only the screen-navigation sequence works there. */
 function hasListShortcuts(): boolean {
   const { screen } = useViewStore.getState();
   return screen === 'inbox' || screen === 'news';
@@ -71,7 +71,7 @@ function clickOrFocus(selector: string, action: 'click' | 'focus'): boolean {
 const TRIAGE_KEYS: ReadonlySet<string> = new Set(['e', 'r', 'b', 'm']);
 
 function isShortcutEvent(event: KeyboardEvent): boolean {
-  if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || !hasListShortcuts()) {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) {
     return false;
   }
   const target = event.target instanceof Element ? event.target : null;
@@ -226,6 +226,7 @@ function handleNewsKey(event: KeyboardEvent, inContent: boolean) {
 
 /**
  * Escape, the pane keys, the screen-navigation sequence, and the single-key triage, search, filter, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
+ * Settings takes only the screen-navigation sequence, which leaves the page for the screen it picks.
  *
  * The pane keys, the screen-navigation sequence, and the single keys that work from anywhere (`/`, Shift+S, `?`) are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
  * Escape and the keys that act on list items run in the bubble phase and skip keys a component already handled, so the tree keeps its letter type-ahead.
@@ -273,7 +274,7 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
         }
         if (event.key.toLowerCase() === 'g') {
           startScreenSequence();
-        } else if (!globalKeys[globalKeyName(event)]?.()) {
+        } else if (!hasListShortcuts() || !globalKeys[globalKeyName(event)]?.()) {
           return;
         }
       }
@@ -282,7 +283,7 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
     }
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || !isShortcutEvent(event)) {
+      if (event.defaultPrevented || !hasListShortcuts() || !isShortcutEvent(event)) {
         return;
       }
       if (useViewStore.getState().screen === 'news') {
