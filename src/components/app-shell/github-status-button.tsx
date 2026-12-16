@@ -8,7 +8,6 @@ export function GithubStatusButton() {
   const state = useGithubStatusStore(selectOverallState);
   const openStatus = useViewStore((store) => store.openStatus);
   const { icon, className, summary } = describeStatusState(state);
-  const Icon = icon;
 
-  return <IconButton icon={() => <Icon />} className={className} aria-label="GitHub status" description={summary} variant="invisible" size="small" onClick={openStatus} />;
+  return <IconButton icon={icon} className={className} aria-label="GitHub status" description={summary} variant="invisible" size="small" onClick={openStatus} />;
 }
