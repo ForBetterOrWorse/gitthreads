@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:sy="http://purl.org/rss/1.0/modules/syndication/">
+<channel>
+<title>GitHub Changelog</title>
+<atom:link href="https://blog.github.com/changelog/feed/" rel="self" type="application/rss+xml" />
+<link>https://blog.github.com/changelog/</link>
+<description>Updates, ideas, and inspiration from GitHub to help developers build and design software.</description>
+<lastBuildDate>Mon, 14 Dec 2026 20:10:38 +0000</lastBuildDate>
+<language>en-US</language>
+<sy:updatePeriod>hourly</sy:updatePeriod>
+<sy:updateFrequency>1</sy:updateFrequency>
+<item>
+<title>npm to end direct publishing with bypass-2FA tokens</title>
+<link>https://blog.github.com/changelog/2026-12-14-npm-ending-bypass-2fa-direct-publishing-feb-28-2027-whats-next-ga/</link>
+<pubDate>Mon, 14 Dec 2026 20:10:38 +0000</pubDate>
+<category domain="changelog-type"><![CDATA[Retired]]></category>
+<category domain="changelog-label"><![CDATA[Supply Chain Security]]></category>
+<guid isPermaLink="false">https://github.blog/changelog/2026-12-14-npm-ending-bypass-2fa-direct-publishing-feb-28-2027-whats-next-ga</guid>
+<description><![CDATA[<p>npm is targeting February 28, 2027, to end direct publishing with granular access tokens (GATs) that bypass two-factor authentication (2FA). When the change takes effect, npm will automatically expir…</p>
+<p>The post <a href="https://blog.github.com/changelog/2026-12-14-npm-ending-bypass-2fa-direct-publishing-feb-28-2027-whats-next-ga/">npm to end direct publishing with bypass-2FA tokens</a> appeared first on <a href="https://blog.github.com">The GitHub Blog</a>.</p>]]></description>
+<content:encoded><![CDATA[<p>npm is targeting <strong>February 28, 2027</strong>, to end direct publishing with granular access tokens (GATs) that bypass two-factor authentication (2FA). When the change takes effect, npm will automatically expire all bypass-2FA GATs with direct-publishing access.</p>
+<p>If your workflow uses one of these tokens, switch to <a href="https://docs.npmjs.com/trusted-publishers">trusted publishing</a> to keep publishing directly from CI. Alternatively, your workflow can use a new bypass-2FA GAT for <a href="https://docs.npmjs.com/staged-publishing">staged publishing</a>, where a maintainer approves each release with 2FA. Direct publishing with 2FA remains available.</p>
+<p>See the <a href="https://github.com/orgs/community/discussions/215216">npm migration roadmap in GitHub Community</a> for planned improvements to staged and trusted publishing and to share migration blockers.</p>
+<p>The post <a href="https://blog.github.com/changelog/2026-12-14-npm-ending-bypass-2fa-direct-publishing-feb-28-2027-whats-next-ga/">npm to end direct publishing with bypass-2FA tokens</a> appeared first on <a href="https://blog.github.com">The GitHub Blog</a>.</p>]]></content:encoded>
+</item>
+<item>
+<title>Decision models in GitHub Copilot</title>
+<link>https://blog.github.com/changelog/2026-12-12-decision-models-in-github-copilot-cli-and-sdk/</link>
+<pubDate>Sat, 12 Dec 2026 20:14:56 +0000</pubDate>
+<category domain="changelog-type"><![CDATA[Release]]></category>
+<category domain="changelog-label"><![CDATA[Copilot]]></category>
+<category domain="changelog-label"><![CDATA[CLI]]></category>
+<category domain="changelog-label"><![CDATA[Models]]></category>
+<guid isPermaLink="false">https://github.blog/changelog/2026-12-12-decision-models-in-github-copilot-cli-and-sdk</guid>
+<description><![CDATA[<p>You can now programmatically use decision models in public preview across the Copilot SDK and all clients.</p>
+<p>The post <a href="https://blog.github.com/changelog/2026-12-12-decision-models-in-github-copilot-cli-and-sdk/">Decision models in GitHub Copilot</a> appeared first on <a href="https://blog.github.com">The GitHub Blog</a>.</p>]]></description>
+<content:encoded><![CDATA[<p>You can now programmatically use decision models in public preview across the Copilot SDK and all clients.</p>
+<p>Agents and automation workflows often need fast classification or routing calls (e.g., checking whether an issue needs escalation, picking a tool or workflow, scoring an output) without spending a full chat turn. Decision models answer structured yes-no, multiple-choice, and scoring questions with probabilities for each answer in a single pass.</p>
+<h2 id="how-to-use-decision-models" tabindex="-1"><span id="h-how-to-use-decision-models"></span><a class="heading-link" href="https://blog.github.com/changelog/2026-12-12-decision-models-in-github-copilot-cli-and-sdk/#how-to-use-decision-models">How to use decision models<span class="heading-link-symbol" aria-hidden="true"></span></a></h2>
+<ul>
+<li><strong>Copilot SDK:</strong> Use the <code>decisions.ask</code> RPC across any Copilot SDK to ask up to 32 structured questions over shared context in one request, and discover available decision models (including <code>gpt-6-luna-decisions</code> and <code>microsoft-decision-1-1</code>) with <code>models.list</code>.</li>
+<li><strong>Any Copilot client or workflow:</strong> Invoke decision models headlessly through <code>copilot -p</code> using the <code>--decision</code> option (boolean or multiple-choice) with piped standard input as shared context, returning concise text or JSONL output for scripts, skills, and workflows.</li>
+</ul>
+<h2 id="availability" tabindex="-1"><span id="h-availability"></span><a class="heading-link" href="https://blog.github.com/changelog/2026-12-12-decision-models-in-github-copilot-cli-and-sdk/#availability">Availability<span class="heading-link-symbol" aria-hidden="true"></span></a></h2>
+<p>Decision models are available in public preview across all GitHub Copilot plans for programmatic and headless use. They do not appear in interactive model pickers.</p>
+<p>Get started with the <a href="https://github.com/microsoft/copilot-sdk">Copilot SDK documentation</a>.</p>
+<p>The post <a href="https://blog.github.com/changelog/2026-12-12-decision-models-in-github-copilot-cli-and-sdk/">Decision models in GitHub Copilot</a> appeared first on <a href="https://blog.github.com">The GitHub Blog</a>.</p>]]></content:encoded>
+</item>
+<item>
+<title>Programmatic tool calling in GitHub Copilot</title>
+<link>https://blog.github.com/changelog/2026-12-10-programmatic-tool-calling-in-github-copilot/</link>
+<pubDate>Thu, 10 Dec 2026 19:34:24 +0000</pubDate>
+<category domain="changelog-type"><![CDATA[Release]]></category>
+<category domain="changelog-label"><![CDATA[Copilot]]></category>
+<category domain="changelog-label"><![CDATA[CLI]]></category>
+<guid isPermaLink="false">https://github.blog/changelog/2026-12-10-programmatic-tool-calling-in-github-copilot</guid>
+<description><![CDATA[<p>You can now opt in to programmatic tool calling in GitHub Copilot CLI, the GitHub Copilot app, Visual Studio Code, and the Copilot SDK, available in public preview.</p>
+<p>The post <a href="https://blog.github.com/changelog/2026-12-10-programmatic-tool-calling-in-github-copilot/">Programmatic tool calling in GitHub Copilot</a> appeared first on <a href="https://blog.github.com">The GitHub Blog</a>.</p>]]></description>
+<content:encoded><![CDATA[<p>You can now opt in to programmatic tool calling in GitHub Copilot CLI, the GitHub Copilot app, Visual Studio Code, and the Copilot SDK, available in public preview.</p>
+<p>Instead of returning to the model after every individual tool call, the model can write a short JavaScript program that Copilot runs through the <code>run_program</code> tool to chain dependent calls, loop over items, filter large outputs, and return only the final result. Fewer model round trips mean faster multi-step tasks, less noise in your context window, and lower token spend on predictable workflows.</p>
+<p><video src="https://blog.github.com/media/changelog/programmatic-tool-calling-in-github-copilot/programmatic-tool-calling.mp4" poster="https://blog.github.com/media/changelog/programmatic-tool-calling-in-github-copilot/programmatic-tool-calling-poster.png" aria-label="Narrated walkthrough of programmatic tool calling in GitHub Copilot" controls playsinline preload="metadata"></video></p>
+<h2 id="how-it-works" tabindex="-1"><span id="h-how-it-works"></span><a class="heading-link" href="https://blog.github.com/changelog/2026-12-10-programmatic-tool-calling-in-github-copilot/#how-it-works">How it works<span class="heading-link-symbol" aria-hidden="true"></span></a></h2>
+<p>Programs run locally in a restricted JavaScript environment built into the Copilot runtime, with no direct access to your filesystem, network, or shell outside Copilot's existing tools. Every program and every tool call it invokes still goes through your normal permission prompts, hooks, and sandbox settings.</p>
+<h2 id="opt-in" tabindex="-1"><span id="h-opt-in"></span><a class="heading-link" href="https://blog.github.com/changelog/2026-12-10-programmatic-tool-calling-in-github-copilot/#opt-in">Opt in<span class="heading-link-symbol" aria-hidden="true"></span></a></h2>
+<p>Programmatic tool calling is off by default during public preview:</p>
+<ul>
+<li><strong>GitHub Copilot CLI</strong> (v1.0.123+): Run <code>/settings programmaticToolCalling on</code> (or toggle <code>programmaticToolCalling</code> under <strong>Behavior</strong> in <code>/settings</code>), then restart Copilot CLI.</li>
+<li><strong>GitHub Copilot app</strong> (v1.7.0+): Enable <strong>Programmatic tool calling</strong> under <strong>Settings</strong> → <strong>Experimental</strong> (applies to new sessions).</li>
+<li><strong>Visual Studio Code</strong> (v1.150.0+): Enable <code>chat.copilot.programmaticToolCalling.enabled</code> in Settings (applies to new and resumed sessions).</li>
+<li><strong>Copilot SDK</strong> (v2.0.11+): Set <code>tools.programmaticToolCalling.enabled</code> to <code>true</code> in your session options.</li>
+</ul>
+<h2 id="availability" tabindex="-1"><span id="h-availability"></span><a class="heading-link" href="https://blog.github.com/changelog/2026-12-10-programmatic-tool-calling-in-github-copilot/#availability">Availability<span class="heading-link-symbol" aria-hidden="true"></span></a></h2>
+<p>Programmatic tool calling is available in public preview for all GitHub Copilot plans, off by default. On Copilot Business and Copilot Enterprise, access follows your organization's existing Copilot policies.</p>
+<p>For more information, see <a href="https://docs.github.com/copilot/concepts/prompting-and-context/programmatic-tool-calling">Programmatic tool calling for GitHub Copilot</a>.</p>
+<p>The post <a href="https://blog.github.com/changelog/2026-12-10-programmatic-tool-calling-in-github-copilot/">Programmatic tool calling in GitHub Copilot</a> appeared first on <a href="https://blog.github.com">The GitHub Blog</a>.</p>]]></content:encoded>
+</item>
+<item>
+<title>View and remove organization access to your npm packages</title>
+<link>https://blog.github.com/changelog/2026-12-10-view-and-remove-organization-access-to-your-npm-packages/</link>
+<pubDate>Thu, 10 Dec 2026 17:57:14 +0000</pubDate>
+<category domain="changelog-type"><![CDATA[Improvement]]></category>
+<category domain="changelog-label"><![CDATA[Supply Chain Security]]></category>
+<guid isPermaLink="false">https://github.blog/changelog/2026-12-10-view-and-remove-organization-access-to-your-npm-packages</guid>
+<description><![CDATA[<p>You can now view and remove organization access from a new Organizations section in your package settings on npmjs.com. This section is available if you maintain an npm package and have access grante…</p>
+<p>The post <a href="https://blog.github.com/changelog/2026-12-10-view-and-remove-organization-access-to-your-npm-packages/">View and remove organization access to your npm packages</a> appeared first on <a href="https://blog.github.com">The GitHub Blog</a>.</p>]]></description>
+<content:encoded><![CDATA[<p>You can now view and remove organization access from a new Organizations section in your package settings on <a href="https://www.npmjs.com/">npmjs.com</a>. This section is available if you maintain an npm package and have access granted directly to your account, not only through an organization's teams.</p>
+<p>You can share your package with multiple organizations, and those organizations can maintain it. Organization access remains in place even when an organization’s teams have no members. The new section makes these relationships visible and lets you remove organizations that should no longer have access.</p>
+<p>As a direct package maintainer, you have equal control over access. Review your Organizations list regularly to keep your package’s access up to date.</p>
+<p>Have feedback or questions? Join the conversation in the <a href="https://github.com/orgs/community/discussions/categories/npm">npm community discussions</a>.</p>
+<p><img src="https://blog.github.com/media/changelog/view-and-remove-organization-access-to-your-npm-packages/image-1.jpg" alt="social"></p>
+<p>The post <a href="https://blog.github.com/changelog/2026-12-10-view-and-remove-organization-access-to-your-npm-packages/">View and remove organization access to your npm packages</a> appeared first on <a href="https://blog.github.com">The GitHub Blog</a>.</p>]]></content:encoded>
+</item>
+</channel>
+</rss>

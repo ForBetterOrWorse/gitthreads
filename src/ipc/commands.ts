@@ -9,6 +9,7 @@ import type { AutoDoneSetting } from './bindings/AutoDoneSetting';
 import type { BackupError } from './bindings/BackupError';
 import type { BackupPreferences } from './bindings/BackupPreferences';
 import type { BotLookup } from './bindings/BotLookup';
+import type { Changelog } from './bindings/Changelog';
 import type { Conversation } from './bindings/Conversation';
 import type { ConversationAnswer } from './bindings/ConversationAnswer';
 import type { ConversationError } from './bindings/ConversationError';
@@ -40,6 +41,9 @@ export type CommandTable = {
   erase_account_data: { args: undefined; result: void };
   start_device_sign_in: { args: undefined; result: DeviceCode };
   cancel_device_sign_in: { args: undefined; result: void };
+  get_changelog: { args: undefined; result: Changelog };
+  get_changelog_post_body: { args: { guid: string }; result: string };
+  set_changelog_read: { args: { guids: string[]; read: boolean }; result: void };
   get_inbox: { args: undefined; result: Inbox };
   refresh_inbox: { args: undefined; result: void };
   check_now: { args: undefined; result: void };
@@ -229,6 +233,21 @@ export function startDeviceSignIn(): Promise<DeviceCode> {
 /** Stops polling. Emits nothing. */
 export function cancelDeviceSignIn(): Promise<void> {
   return call('cancel_device_sign_in');
+}
+
+/** Rejects with the error message string. */
+export function getChangelog(): Promise<Changelog> {
+  return call('get_changelog');
+}
+
+/** Resolves with an empty string when the post no longer exists. Rejects with the error message string. */
+export function getChangelogPostBody(guid: string): Promise<string> {
+  return call('get_changelog_post_body', { guid });
+}
+
+/** Rejects with the error message string. */
+export function setChangelogRead(guids: string[], read: boolean): Promise<void> {
+  return call('set_changelog_read', { guids, read });
 }
 
 /** Rejects with the error message string. */

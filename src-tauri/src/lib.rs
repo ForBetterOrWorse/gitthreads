@@ -3,6 +3,7 @@ pub mod alerts;
 pub mod app_update;
 pub mod auth;
 pub mod backup;
+pub mod changelog;
 pub mod classify;
 pub mod commands;
 pub mod config;
@@ -31,6 +32,7 @@ use dto::{RateLimitHold, SessionStatus, SyncStatus};
 use auth::credentials::{CredentialStore, FileStore, KeychainStore};
 use auth::refresh::Auth;
 use auth::session::{Launch, ensure_data_dir};
+use changelog::fetch::FeedClient;
 use commands::session::SESSION_CHANGED_EVENT;
 use config::Config;
 use dto::Session;
@@ -71,6 +73,7 @@ fn build_state(
         session,
     } = auth::session::launch(&config, &data_dir, credentials.as_ref())?;
     let github = GitHubClient::new(&config)?;
+    let changelog_feed = FeedClient::new(&config)?;
     forward_rate_limit_holds(app, &github);
     let session = Arc::new(RwLock::new(session));
     let emitter = app.clone();
@@ -96,6 +99,9 @@ fn build_state(
         session,
         sync: Mutex::new(None),
         action_queue: Mutex::new(None),
+        changelog_feed,
+        changelog: Mutex::new(None),
+        changelog_check: Arc::new(Mutex::new(None)),
         recently_done: Arc::new(actions::RecentlyDone::default()),
         sync_status: Arc::new(Mutex::new(sync_status)),
         device_flow: Mutex::new(None),
@@ -217,6 +223,9 @@ pub fn run() {
             commands::session::erase_account_data,
             commands::device_sign_in::start_device_sign_in,
             commands::device_sign_in::cancel_device_sign_in,
+            commands::changelog::get_changelog,
+            commands::changelog::get_changelog_post_body,
+            commands::changelog::set_changelog_read,
             commands::inbox::get_inbox,
             commands::inbox::refresh_inbox,
             commands::inbox::check_now,

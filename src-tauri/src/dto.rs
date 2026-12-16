@@ -80,6 +80,21 @@ pub struct AttentionEventRef {
     pub created_at: String,
 }
 
+/// One stored GitHub changelog post, without its body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ChangelogPost {
+    pub guid: String,
+    pub title: String,
+    pub url: String,
+    /// RFC 3339, in UTC.
+    pub published_at: String,
+    pub kind: Option<String>,
+    pub products: Vec<String>,
+    pub read: bool,
+}
+
 /// One thread's uncleared attention events of one category.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -267,7 +282,11 @@ pub struct KnownBot {
 /// What GitHub says about a login the user typed in the custom rule box. `Unavailable` covers every
 /// failure to ask, so the box can say it could not check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub enum BotLookup {
     Found { login: String, avatar_url: String },
@@ -837,6 +856,26 @@ pub struct DeviceCode {
 pub struct AppUpdate {
     pub current_version: String,
     pub ready: Option<ReadyUpdate>,
+}
+
+/// The stored changelog posts, newest first, with the last check of the running loop. `last_check`
+/// is empty before the first check and when signed out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct Changelog {
+    pub posts: Vec<ChangelogPost>,
+    pub last_check: Option<ChangelogCheck>,
+}
+
+/// The last changelog check, as RFC 3339 strings. `next_at` is when the next one runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ChangelogCheck {
+    pub at: String,
+    pub ok: bool,
+    pub next_at: String,
 }
 
 /// A downloaded version. `installs_on_quit` is false where installing would ask for a password
