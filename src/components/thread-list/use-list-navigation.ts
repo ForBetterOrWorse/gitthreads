@@ -23,6 +23,9 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, s
   // The latest selection, so a toggle right after another one builds on it.
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
+  // The latest focused id, so a focus event right after a key press sees the move.
+  const focusedIdRef = useRef(focusedId);
+  focusedIdRef.current = focusedId;
 
   const focusedIndex = focusedId === null ? -1 : ids.indexOf(focusedId);
   const tabbableId = focusedIndex >= 0 ? focusedId : (ids[0] ?? null);
@@ -97,10 +100,19 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, s
     event.preventDefault();
     const next = Math.min(Math.max(current + step, 0), ids.length - 1);
     focusAfterRender.current = true;
+    focusedIdRef.current = ids[next];
     setFocusedId(ids[next]);
     virtualizer.scrollToIndex(next, { align: 'auto' });
     if (ids[next] === id) {
       focusAfterRender.current = false;
+    }
+  }
+
+  /** Records that a row took DOM focus. */
+  function handleFocusRow(id: string) {
+    if (focusedIdRef.current !== id) {
+      focusedIdRef.current = id;
+      setFocusedId(id);
     }
   }
 
@@ -137,5 +149,5 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, s
     commitSelection(allSelected ? new Set() : new Set(ids));
   }
 
-  return { handleKeyDown, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, tabbableRow, focusRowAfterRender };
+  return { handleKeyDown, handleFocusRow, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, tabbableRow, focusRowAfterRender };
 }

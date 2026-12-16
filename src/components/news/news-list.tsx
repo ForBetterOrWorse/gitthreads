@@ -1,7 +1,6 @@
 import { CheckIcon, DotFillIcon, DotIcon, ReadIcon, TagIcon } from '@primer/octicons-react';
 import { ActionBar } from '@primer/react';
-import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
+import { useMemo } from 'react';
 import { labelsOf, selectPosts } from '../../news/select-posts';
 import { focusWithRing } from '../../hooks/focus-pane';
 import { sectionStartsOf } from '../../inbox/date-sections';
@@ -18,20 +17,18 @@ import { ShortcutIconButton } from '../shortcut-icon-button';
 import { FilterMenu, type FilterGroup } from '../thread-list/filter-menu';
 import { SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { SearchBox } from '../thread-list/search-box';
-import { HEADER_HEIGHT, SectionHeader } from '../thread-list/section-header';
+import { SectionedGrid } from '../thread-list/sectioned-grid';
 import { EmptyList } from '../thread-list/empty-list';
 import listStyles from '../thread-list/thread-list.module.css';
 import { ThreadListToolbar } from '../thread-list/thread-list-toolbar';
 import { useAnnounceResults } from '../thread-list/use-announce-results';
 import { useListNavigation } from '../thread-list/use-list-navigation';
+import { useSectionedVirtualizer } from '../thread-list/use-sectioned-virtualizer';
 import { useStartOfToday } from '../thread-list/use-start-of-today';
-import { ROW_HEIGHT } from '../thread-list/list-metrics';
 import styles from './news-list.module.css';
 import { newsScopeLabel } from './news-kind';
 import { NewsRow } from './news-row';
 import { openPost } from './open-post';
-
-const OVERSCAN = 8;
 
 const READ_GROUP: FilterGroup = {
   id: 'readStates',
@@ -79,35 +76,11 @@ export function NewsList() {
   );
   // The news has no search scope, so the query always applies to the whole list.
   useAnnounceResults(items.length, 'post', { nav: kind, query, scope: 'view', filters });
-  const focusedIndex = focusedId === null ? -1 : ids.indexOf(focusedId);
   const groups = useMemo(() => filterGroups(posts, source), [posts, source]);
 
-  const scrollerRef = useRef<HTMLDivElement>(null);
+  const { virtualizer, scrollerRef } = useSectionedVirtualizer({ ids, focusedId, headers, resetKey: JSON.stringify([kind, filters]) });
 
-  // A focused row that scrolled out of the window stays mounted, so focus is not lost.
-  const rangeExtractor = useCallback(
-    (range: Range) => {
-      const indexes = defaultRangeExtractor(range);
-      if (focusedIndex >= 0 && !indexes.includes(focusedIndex)) {
-        indexes.push(focusedIndex);
-        indexes.sort((a, b) => a - b);
-      }
-      return indexes;
-    },
-    [focusedIndex]
-  );
-
-  const virtualizer = useVirtualizer({
-    count: items.length,
-    getScrollElement: () => scrollerRef.current,
-    // A virtual item is a row plus the header above it, if any, so indexes stay post indexes.
-    estimateSize: (index) => ROW_HEIGHT + (headers[index] === null ? 0 : HEADER_HEIGHT),
-    getItemKey: (index) => ids[index],
-    overscan: OVERSCAN,
-    rangeExtractor,
-  });
-
-  const { handleKeyDown, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, tabbableRow } = useListNavigation({
+  const { handleKeyDown, handleFocusRow, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, tabbableRow } = useListNavigation({
     ids,
     virtualizer,
     focusedId,
@@ -116,17 +89,6 @@ export function NewsList() {
     selection,
     setSelection: useViewStore.getState().setNewsSelection,
   });
-
-  // The virtualizer caches sizes by count and key, so a header that appears or moves while both stay the same needs a new measurement.
-  useLayoutEffect(() => {
-    virtualizer.measure();
-  }, [virtualizer, headers]);
-
-  useEffect(() => {
-    virtualizer.scrollToOffset(0);
-    // A different type or filter starts at the top.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, filters]);
 
   function handleBulkAction(action: BulkAction) {
     const { selection: selected } = useViewStore.getState().news;
@@ -171,39 +133,33 @@ export function NewsList() {
     if (items.length === 0) {
       return renderEmpty();
     }
-    const listSize = { '--list-size': `${virtualizer.getTotalSize()}px` } as CSSProperties;
     return (
-      <div className={listStyles.grid} role="grid" aria-label="Posts" aria-multiselectable="true" aria-rowcount={items.length} style={listSize}>
-        {virtualizer.getVirtualItems().map((virtualItem) => {
-          const post = items[virtualItem.index];
-          const section = headers[virtualItem.index];
+      <SectionedGrid
+        virtualizer={virtualizer}
+        headers={headers}
+        label="Posts"
+        renderRow={(index, offset) => {
+          const post = items[index];
           return (
-            <Fragment key={virtualItem.key}>
-              {section === null ? null : <SectionHeader section={section} offset={virtualItem.start} sliding={false} />}
-              <NewsRow
-                post={post}
-                index={virtualItem.index}
-                offset={virtualItem.start + (section === null ? 0 : HEADER_HEIGHT)}
-                open={post.guid === openId}
-                tabbable={post.guid === tabbableId}
-                selected={selection.has(post.guid)}
-                onToggleSelect={handleToggleSelect}
-                registerRow={registerRow}
-                onKeyDown={handleKeyDown}
-                onOpen={openPost}
-                onFocusRow={(guid) => {
-                  if (useViewStore.getState().news.focusedId !== guid) {
-                    useViewStore.getState().setNewsFocusedId(guid);
-                  }
-                }}
-                onDone={(target) => void useNewsStore.getState().markDone([target.guid])}
-                onToggleRead={(target) => void useNewsStore.getState().setRead([target.guid], !target.read)}
-                onOpenOnGithub={(target) => void openLink(target.url)}
-              />
-            </Fragment>
+            <NewsRow
+              post={post}
+              index={index}
+              offset={offset}
+              open={post.guid === openId}
+              tabbable={post.guid === tabbableId}
+              selected={selection.has(post.guid)}
+              onToggleSelect={handleToggleSelect}
+              registerRow={registerRow}
+              onKeyDown={handleKeyDown}
+              onOpen={openPost}
+              onFocusRow={handleFocusRow}
+              onDone={(target) => void useNewsStore.getState().markDone([target.guid])}
+              onToggleRead={(target) => void useNewsStore.getState().setRead([target.guid], !target.read)}
+              onOpenOnGithub={(target) => void openLink(target.url)}
+            />
           );
-        })}
-      </div>
+        }}
+      />
     );
   }
 

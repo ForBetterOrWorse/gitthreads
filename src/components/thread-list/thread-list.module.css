@@ -12,13 +12,6 @@
   overflow-y: auto;
 }
 
-.grid {
-  position: relative;
-  inline-size: 100%;
-  /* The virtualizer sets --list-size, the second inline style in this list. */
-  block-size: var(--list-size);
-}
-
 .skeleton {
   padding: var(--base-size-12);
 }
