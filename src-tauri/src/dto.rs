@@ -891,6 +891,9 @@ pub struct NewsCheck {
 pub struct ReadyUpdate {
     pub version: String,
     pub installs_on_quit: bool,
+    /// RFC 3339. When a new version first waited to be installed; it does not restart when a
+    /// newer version replaces the ready one, or when the app relaunches before installing.
+    pub waiting_since: String,
 }
 
 /// Why `download_app_update` or `restart_to_update` failed. The reason goes to the log, never to the UI.

@@ -17,7 +17,7 @@ function tryAgainButton() {
 describe('InstallFailedBanner', () => {
   beforeEach(() => {
     vi.mocked(platform).mockReturnValue('linux');
-    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } }, installing: false, installFailures: 0 });
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: '2026-12-16T09:00:00Z' } }, installing: false, installFailures: 0 });
     installTauriMocks({
       restart_to_update: () => {
         // eslint-disable-next-line @typescript-eslint/only-throw-error

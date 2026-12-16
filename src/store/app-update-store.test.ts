@@ -5,7 +5,7 @@ import { emitMockEvent, installTauriMocks } from '../test/tauri-mocks';
 import { useAppUpdateStore } from './app-update-store';
 
 const none: AppUpdate = { currentVersion: '0.1.0', ready: null };
-const ready: AppUpdate = { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } };
+const ready: AppUpdate = { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: '2026-12-16T09:00:00Z' } };
 
 describe('app update store', () => {
   beforeEach(() => {

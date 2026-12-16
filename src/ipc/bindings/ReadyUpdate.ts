@@ -5,4 +5,9 @@
  * (a `.deb` install, a macOS app folder the user cannot write), so the UI offers
  * **Restart to update** only.
  */
-export type ReadyUpdate = { version: string, installsOnQuit: boolean, };
+export type ReadyUpdate = { version: string, installsOnQuit: boolean, 
+/**
+ * RFC 3339. When a new version first waited to be installed; it does not restart when a
+ * newer version replaces the ready one, or when the app relaunches before installing.
+ */
+waitingSince: string, };

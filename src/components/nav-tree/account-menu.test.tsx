@@ -50,7 +50,7 @@ describe('AccountMenu', () => {
 
   it('should show the update action at the bottom and mark only the menu button while a version is ready', async () => {
     const user = userEvent.setup();
-    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } } });
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: '2026-12-16T09:00:00Z' } } });
     renderMenu();
     expect(screen.getByRole('button', { name: 'octocat New GitThreads version ready' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /octocat/ }));
@@ -71,7 +71,7 @@ describe('AccountMenu', () => {
     const user = userEvent.setup();
     const restart = vi.fn(() => new Promise<void>(() => undefined));
     installTauriMocks({ restart_to_update: restart });
-    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } } });
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: '2026-12-16T09:00:00Z' } } });
     renderMenu();
 
     await openMenu(user);
@@ -87,7 +87,7 @@ describe('AccountMenu', () => {
     [false, true],
   ])('should say a password is needed only when the install would ask for one: installsOnQuit %s', async (installsOnQuit, shown) => {
     const user = userEvent.setup();
-    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit } } });
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit, waitingSince: '2026-12-16T09:00:00Z' } } });
     renderMenu();
 
     await openMenu(user);
@@ -104,7 +104,7 @@ describe('AccountMenu', () => {
         throw { kind: 'installFailed' };
       },
     });
-    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } } });
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: '2026-12-16T09:00:00Z' } } });
     renderMenu();
 
     await openMenu(user);
