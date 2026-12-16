@@ -113,7 +113,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
             {versionReady ? (
               <>
                 {' '}
-                <VisuallyHidden>New version ready</VisuallyHidden>
+                <VisuallyHidden>New GitThreads version ready</VisuallyHidden>
               </>
             ) : null}
           </Stack>

@@ -52,7 +52,7 @@ describe('AccountMenu', () => {
     const user = userEvent.setup();
     useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } } });
     renderMenu();
-    expect(screen.getByRole('button', { name: 'octocat New version ready' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'octocat New GitThreads version ready' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /octocat/ }));
     const updateItem = screen.getByRole('menuitem', { name: 'Restart to update GitThreads' });
     expect(screen.getAllByRole('menuitem').slice(-1)[0]).toBe(updateItem);
