@@ -21,11 +21,7 @@ function renderItem(post: ChangelogPost, now: number): string {
   const link = `${BLOG}/changelog/${slug}/`;
   const footer = `<p>The post <a href="${link}">${escapeXml(post.title)}</a> appeared first on <a href="${BLOG}">The GitHub Blog</a>.</p>`;
   const media =
-    post.media === 'image'
-      ? `<p><img src="${IMAGE_URL}" alt="A screenshot of ${escapeXml(post.title)}"></p>`
-      : post.media === 'video'
-        ? `<p><video src="${VIDEO_URL}" poster="${POSTER_URL}" autoplay muted loop playsinline></video></p>`
-        : '';
+    post.media === 'image' ? `<p><img src="${IMAGE_URL}" alt="A screenshot of ${escapeXml(post.title)}"></p>` : post.media === 'video' ? `<p><video src="${VIDEO_URL}" poster="${POSTER_URL}" autoplay muted loop playsinline></video></p>` : '';
   const description = `<p>${escapeXml(post.summary)}</p>${footer}`;
   const content = `<p>${escapeXml(post.summary)}</p>${media}<p>This change is rolling out to all users over the next few days.</p><p>Learn more in the <a href="https://docs.github.com/en/${post.slug}">GitHub Docs</a>.</p>${footer}`;
   const labels = post.products.map((product) => `<category domain="changelog-label"><![CDATA[${product}]]></category>`).join('');
