@@ -87,6 +87,46 @@
   block-size: auto;
 }
 
+/* Primer's markdown styles give tables their borders, padding, and scrolling, and code its background. They leave out the collapsed borders and the monospace font. */
+.body table {
+  border-collapse: collapse;
+  border-spacing: 0;
+}
+
+.body pre,
+.body code {
+  font-family: var(--fontStack-monospace);
+}
+
+/* A blog video is a link to YouTube with its thumbnail removed, shown as a play box that opens the video in the browser. */
+.body a[data-video-play] {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  max-inline-size: 100%;
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-black);
+}
+
+.body a[data-video-play] img {
+  display: none;
+}
+
+.body a[data-video-play]::after {
+  content: '';
+  inline-size: var(--base-size-48);
+  block-size: var(--base-size-48);
+  /* A triangle's visual center sits left of its box's center. */
+  transform: translateX(15%);
+  background-color: var(--fgColor-onEmphasis);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.body a[data-video-play]:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
 .empty {
   flex: 1;
   min-block-size: 0;

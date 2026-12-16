@@ -9,9 +9,13 @@ const DEFAULT_API_URL: &str = "https://api.github.com";
 const DEFAULT_GRAPHQL_URL: &str = "https://api.github.com/graphql";
 const DEFAULT_OAUTH_URL: &str = "https://github.com";
 const CHANGELOG_FEED_URL: &str = "https://blog.github.com/changelog/feed/";
-/// Mock mode never reaches the live feed, even without `GITTHREADS_CHANGELOG_URL`.
+const BLOG_FEED_URL: &str = "https://blog.github.com/feed/";
+/// Mock mode never reaches the live feeds, even without `GITTHREADS_CHANGELOG_URL` or
+/// `GITTHREADS_BLOG_URL`.
 #[cfg(debug_assertions)]
 const MOCK_CHANGELOG_FEED_URL: &str = "http://127.0.0.1:4010/changelog/feed/";
+#[cfg(debug_assertions)]
+const MOCK_BLOG_FEED_URL: &str = "http://127.0.0.1:4010/blog/feed/";
 /// The registered OAuth App's `client_id`. Public by design: the device flow sends it in the
 /// clear, and it ships in the binary. The app has no client secret.
 const OAUTH_CLIENT_ID: &str = "Ov23liLracz0Zli8AKuG";
@@ -53,6 +57,8 @@ pub struct Config {
     pub update_endpoint: UpdateEndpoint,
     /// GitHub's changelog RSS feed. Fetched without `Authorization`.
     pub changelog_feed_url: String,
+    /// GitHub's blog RSS feed. Fetched without `Authorization`.
+    pub blog_feed_url: String,
 }
 
 impl Config {
@@ -72,6 +78,7 @@ impl Config {
                 UpdateEndpoint::Release
             },
             changelog_feed_url: CHANGELOG_FEED_URL.to_owned(),
+            blog_feed_url: BLOG_FEED_URL.to_owned(),
         }
     }
 
@@ -93,6 +100,9 @@ impl Config {
         config.changelog_feed_url = get("GITTHREADS_CHANGELOG_URL")
             .filter(|url| is_loopback(url))
             .unwrap_or_else(|| MOCK_CHANGELOG_FEED_URL.to_owned());
+        config.blog_feed_url = get("GITTHREADS_BLOG_URL")
+            .filter(|url| is_loopback(url))
+            .unwrap_or_else(|| MOCK_BLOG_FEED_URL.to_owned());
         if let Some(url) = get("GITTHREADS_API_URL").filter(|url| is_loopback(url)) {
             config.api_url = url;
         }
@@ -316,6 +326,43 @@ mod tests {
         }
     }
 
+    #[cfg(debug_assertions)]
+    #[test]
+    fn should_pick_the_blog_feed_url_by_mode_and_override() {
+        let live = "https://blog.github.com/feed/";
+        let mock = "http://127.0.0.1:4010/blog/feed/";
+        // (vars, expected feed URL)
+        let cases: &[(&[(&str, &str)], &str)] = &[
+            (&[], live),
+            (
+                &[("GITTHREADS_BLOG_URL", "http://127.0.0.1:5000/feed/")],
+                live,
+            ),
+            (&[("GITTHREADS_MOCK", "1")], mock),
+            (
+                &[
+                    ("GITTHREADS_MOCK", "1"),
+                    ("GITTHREADS_BLOG_URL", "http://localhost:5000/feed/"),
+                ],
+                "http://localhost:5000/feed/",
+            ),
+            (
+                &[
+                    ("GITTHREADS_MOCK", "1"),
+                    ("GITTHREADS_BLOG_URL", "https://evil.example.com/feed/"),
+                ],
+                mock,
+            ),
+        ];
+        for (pairs, expected) in cases {
+            assert_eq!(
+                Config::from_vars(vars(pairs)).blog_feed_url,
+                *expected,
+                "{pairs:?}"
+            );
+        }
+    }
+
     #[cfg(not(debug_assertions))]
     #[test]
     fn should_ignore_overrides_in_release_builds() {
@@ -332,12 +379,14 @@ mod tests {
                 "GITTHREADS_CHANGELOG_URL",
                 "http://127.0.0.1:4010/changelog/feed/",
             ),
+            ("GITTHREADS_BLOG_URL", "http://127.0.0.1:4010/blog/feed/"),
         ]));
         assert_eq!(config.update_endpoint, UpdateEndpoint::Release);
         assert_eq!(
             config.changelog_feed_url,
             "https://blog.github.com/changelog/feed/"
         );
+        assert_eq!(config.blog_feed_url, "https://blog.github.com/feed/");
         assert_eq!(config.api_url, "https://api.github.com");
         assert_eq!(config.graphql_url, "https://api.github.com/graphql");
         assert_eq!(config.oauth_url, "https://github.com");

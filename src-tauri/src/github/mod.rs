@@ -341,6 +341,7 @@ pub(crate) mod test_support {
             active_account_file_name: "active-account".to_owned(),
             update_endpoint: crate::config::UpdateEndpoint::Off,
             changelog_feed_url: format!("{uri}/changelog/feed/"),
+            blog_feed_url: format!("{uri}/blog/feed/"),
         }
     }
 

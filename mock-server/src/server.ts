@@ -8,7 +8,7 @@ import { createControlHandlers, type ControlHooks } from './control';
 import { createGraphqlHandlers } from './handlers/graphql';
 import { createOAuthHandlers } from './handlers/oauth';
 import { createRestHandlers } from './handlers/rest';
-import { createChangelogHandlers } from './handlers/changelog';
+import { createNewsHandlers } from './handlers/news';
 import { createUpdateHandlers, readUpdateOptions, type UpdateOptions } from './handlers/updates';
 import { createMockState, type MockState } from './mock-state';
 
@@ -100,7 +100,7 @@ export async function startMockServer({ port = DEFAULT_PORT, controlPort = 0, se
     ...createGraphqlHandlers(state),
     ...createOAuthHandlers(state),
     ...createUpdateHandlers(update),
-    ...createChangelogHandlers(),
+    ...createNewsHandlers(),
     ...createControlHandlers(state, hooks)
   );
   const controlServer = createServer(...createControlHandlers(state, hooks));

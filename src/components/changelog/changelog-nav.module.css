@@ -1,5 +1,0 @@
-.groupStart {
-  margin-block-start: var(--base-size-8);
-  padding-block-start: var(--base-size-8);
-  border-block-start: 1px solid var(--borderColor-muted);
-}

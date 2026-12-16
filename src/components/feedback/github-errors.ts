@@ -539,8 +539,8 @@ export function describeBotNotFound(login: string): string {
  * The GitHub changelog feed failed and no posts are stored, so the list has nothing to show. The app checks again on its own,
  * so there is no action. The offline banner already gives the reason, so under it only the title shows.
  */
-export function describeChangelogLoadFailure({ offline, nextCheckAt }: { offline: boolean; nextCheckAt: string }): Omit<Message, 'action'> {
-  const title = "Couldn't load the GitHub changelog";
+export function describeNewsLoadFailure({ offline, nextCheckAt }: { offline: boolean; nextCheckAt: string }): Omit<Message, 'action'> {
+  const title = "Couldn't load the GitHub news";
   if (offline) {
     return { title, description: null, variant: 'muted', icon: AlertIcon };
   }

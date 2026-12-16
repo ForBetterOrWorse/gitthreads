@@ -78,8 +78,8 @@ function SignedInApp() {
   return (
     <>
       <FadeStack>
-        {/* The app shell hosts both the inbox and the changelog screen. */}
-        <FadePanel active={screen === 'inbox' || screen === 'changelog'}>
+        {/* The app shell hosts both the inbox and the news screen. */}
+        <FadePanel active={screen === 'inbox' || screen === 'news'}>
           <AppShell navFooter={<AccountMenu account={session.account} onShowSettings={openSettings} onShowShortcuts={openShortcuts} />} onReplaceToken={openReplaceToken} />
         </FadePanel>
         <FadePanel active={screen === 'settings'} unmountWhenHidden>

@@ -7,7 +7,7 @@ import type { Account } from '../../ipc/bindings/Account';
 import { queuedActionCount, quitApp } from '../../ipc/commands';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useAppUpdateStore } from '../../store/app-update-store';
-import { useChangelogStore } from '../../store/changelog-store';
+import { useNewsStore } from '../../store/news-store';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore } from '../../store/view-store';
 import { navigateToListScreen } from '../../hooks/navigate-to-list-screen';
@@ -37,8 +37,8 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
   const triggerRef = useRef<HTMLButtonElement>(null);
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
   const signOut = useSessionStore((state) => state.signOut);
-  const hasUnseenChangelog = useChangelogStore((state) => state.hasUnseen);
-  const inChangelog = useViewStore((state) => state.screen === 'changelog');
+  const hasUnseenNews = useNewsStore((state) => state.hasUnseen);
+  const inNews = useViewStore((state) => state.screen === 'news');
   const versionReady = useAppUpdateStore((state) => state.appUpdate?.ready != null);
 
   const [signOutOpen, setSignOutOpen] = useState(false);
@@ -64,7 +64,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
   }
 
   function switchScreen() {
-    navigateToListScreen(inChangelog ? 'inbox' : 'changelog');
+    navigateToListScreen(inNews ? 'inbox' : 'news');
   }
 
   return (
@@ -105,14 +105,14 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
             </ActionList.Item>
             <ActionList.Divider className={styles.divider} />
             <ActionList.Item onSelect={switchScreen}>
-              <ActionList.LeadingVisual>{inChangelog ? <InboxIcon /> : <MegaphoneIcon />}</ActionList.LeadingVisual>
+              <ActionList.LeadingVisual>{inNews ? <InboxIcon /> : <MegaphoneIcon />}</ActionList.LeadingVisual>
               <Stack as="span" direction="horizontal" align="center" gap="condensed">
-                {inChangelog ? 'Inbox' : 'GitHub changelog'}
-                {!inChangelog && hasUnseenChangelog ? <UpdateDot label="New posts are available" /> : null}
+                {inNews ? 'Inbox' : 'GitHub news'}
+                {!inNews && hasUnseenNews ? <UpdateDot label="New posts are available" /> : null}
               </Stack>
               {singleKeyShortcuts ? (
                 <ActionList.TrailingVisual className={styles.trailing}>
-                  <KeybindingHint keys={inChangelog ? 'g n' : 'g b'} />
+                  <KeybindingHint keys={inNews ? 'g n' : 'g b'} />
                 </ActionList.TrailingVisual>
               ) : null}
             </ActionList.Item>

@@ -1,18 +1,18 @@
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect } from 'react';
 import { describeBlockedShortcut } from '../components/feedback/github-errors';
-import { selectPosts } from '../changelog/select-posts';
+import { selectPosts } from '../news/select-posts';
 import { announce } from '../components/live-region/announce';
 import { unavailableReasonNow } from '../inbox/github-availability';
 import { loadHeldItems } from '../inbox/load-held-items';
 import { currentItems, runTriageAction } from '../inbox/run-triage-action';
 import type { ListItem } from '../inbox/select-items';
 import { openLink } from '../ipc/commands';
-import type { ChangelogPost } from '../ipc/bindings/ChangelogPost';
+import type { NewsPost } from '../ipc/bindings/NewsPost';
 import { openItemsOnGithub } from '../components/conversation/open-on-github';
 import { FILTER_BUTTON_ID } from '../components/thread-list/filter-menu';
 import { SEARCH_FIELD_SELECTOR } from '../components/thread-list/search-box';
-import { useChangelogStore } from '../store/changelog-store';
+import { useNewsStore } from '../store/news-store';
 import { useInboxStore, type TriageKind } from '../store/inbox-store';
 import { useKeySequenceStore } from '../store/key-sequence-store';
 import { usePreferencesStore } from '../store/preferences-store';
@@ -23,7 +23,7 @@ import { isEditableElement } from './is-editable-element';
 import { navigateToListScreen, type ListScreen } from './navigate-to-list-screen';
 
 const CONVERSATION_PANE_SELECTOR = '#conversation-pane';
-const CHANGELOG_POST_PANE_SELECTOR = '#changelog-post-pane';
+const NEWS_POST_PANE_SELECTOR = '#news-post-pane';
 // Dialogs and menus handle their own keys.
 const OWN_KEYS_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"]';
 
@@ -33,13 +33,13 @@ type UseKeyboardShortcutsOptions = {
 };
 
 const PANE_KEYS: Record<string, Pane> = { '1': 'navigation', '2': 'list', '3': 'content' };
-// `g n` matches GitHub's own shortcut for notifications. `b` is for the GitHub blog, which includes the changelog.
-const SCREEN_KEYS: Record<string, ListScreen> = { n: 'inbox', b: 'changelog' };
+// `g n` matches GitHub's own shortcut for notifications. `b` is for the GitHub blog, which includes the news.
+const SCREEN_KEYS: Record<string, ListScreen> = { n: 'inbox', b: 'news' };
 
 /** The screens with a list these shortcuts work on. Settings has none. */
 function hasListShortcuts(): boolean {
   const { screen } = useViewStore.getState();
-  return screen === 'inbox' || screen === 'changelog';
+  return screen === 'inbox' || screen === 'news';
 }
 
 /**
@@ -142,13 +142,13 @@ function handleEscape(): boolean {
 }
 
 /** The visible posts, in list order. */
-function currentPosts(): ChangelogPost[] {
-  return selectPosts(useChangelogStore.getState().posts, useViewStore.getState().changelog);
+function currentPosts(): NewsPost[] {
+  return selectPosts(useNewsStore.getState().posts, useViewStore.getState().news);
 }
 
-/** The posts a changelog key acts on: the selection, else the highlighted row, else the open post. In the content pane, only the open post. */
-function changelogTargets(inContent: boolean): ChangelogPost[] {
-  const { selection, focusedId, openId } = useViewStore.getState().changelog;
+/** The posts a news key acts on: the selection, else the highlighted row, else the open post. In the content pane, only the open post. */
+function newsTargets(inContent: boolean): NewsPost[] {
+  const { selection, focusedId, openId } = useViewStore.getState().news;
   const posts = currentPosts();
   if (inContent) {
     return posts.filter((post) => post.guid === openId);
@@ -160,25 +160,25 @@ function changelogTargets(inContent: boolean): ChangelogPost[] {
   return posts.filter((post) => post.guid === (focusedId ?? openId));
 }
 
-function toggleChangelogSelection(post: ChangelogPost) {
+function toggleNewsSelection(post: NewsPost) {
   const view = useViewStore.getState();
-  const next = new Set(view.changelog.selection);
+  const next = new Set(view.news.selection);
   if (!next.delete(post.guid)) {
     next.add(post.guid);
   }
-  view.setChangelogSelection(next);
+  view.setNewsSelection(next);
   const count = currentPosts().filter((entry) => next.has(entry.guid)).length;
   announce(count === 0 ? 'Selection cleared' : `${count} selected`);
 }
 
-/** The changelog's single keys. Bookmark, mute, and new-items keys have no counterpart here, so they are absent. Each returns whether it acted. */
-const CHANGELOG_KEYS: Record<string, (targets: ChangelogPost[], shiftKey: boolean, inContent: boolean) => boolean> = {
+/** The news's single keys. Bookmark, mute, and new-items keys have no counterpart here, so they are absent. Each returns whether it acted. */
+const NEWS_KEYS: Record<string, (targets: NewsPost[], shiftKey: boolean, inContent: boolean) => boolean> = {
   e: (targets) => {
-    void useChangelogStore.getState().markDone(targets.map((post) => post.guid));
+    void useNewsStore.getState().markDone(targets.map((post) => post.guid));
     return true;
   },
   r: (targets, shiftKey) => {
-    void useChangelogStore.getState().setRead(
+    void useNewsStore.getState().setRead(
       targets.map((post) => post.guid),
       !shiftKey
     );
@@ -191,35 +191,35 @@ const CHANGELOG_KEYS: Record<string, (targets: ChangelogPost[], shiftKey: boolea
     return true;
   },
   x: (_targets, _shiftKey, inContent) => {
-    const post = changelogTargetRow(inContent);
+    const post = newsTargetRow(inContent);
     if (post === null) {
       return false;
     }
-    toggleChangelogSelection(post);
+    toggleNewsSelection(post);
     return true;
   },
 };
 
 /** The one post `x` toggles: the highlighted row, else the open post. */
-function changelogTargetRow(inContent: boolean): ChangelogPost | null {
-  const { focusedId, openId } = useViewStore.getState().changelog;
+function newsTargetRow(inContent: boolean): NewsPost | null {
+  const { focusedId, openId } = useViewStore.getState().news;
   const key = inContent ? openId : (focusedId ?? openId);
   return currentPosts().find((post) => post.guid === key) ?? null;
 }
 
-function handleChangelogKey(event: KeyboardEvent, inContent: boolean) {
+function handleNewsKey(event: KeyboardEvent, inContent: boolean) {
   const key = event.key.toLowerCase();
   if (key === 'escape') {
     const view = useViewStore.getState();
-    if (view.changelog.selection.size > 0) {
-      view.setChangelogSelection(new Set());
+    if (view.news.selection.size > 0) {
+      view.setNewsSelection(new Set());
       announce('Selection cleared');
       event.preventDefault();
     }
     return;
   }
-  const targets = changelogTargets(inContent);
-  if (targets.length > 0 && CHANGELOG_KEYS[key]?.(targets, event.shiftKey, inContent)) {
+  const targets = newsTargets(inContent);
+  if (targets.length > 0 && NEWS_KEYS[key]?.(targets, event.shiftKey, inContent)) {
     event.preventDefault();
   }
 }
@@ -285,10 +285,10 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
       if (event.defaultPrevented || !isShortcutEvent(event)) {
         return;
       }
-      if (useViewStore.getState().screen === 'changelog') {
+      if (useViewStore.getState().screen === 'news') {
         // The inbox stays mounted behind this screen, so its keys must not reach the inbox's hidden selection or open thread.
         if (event.key === 'Escape' || usePreferencesStore.getState().singleKeyShortcuts) {
-          handleChangelogKey(event, event.target instanceof Element && event.target.closest(CHANGELOG_POST_PANE_SELECTOR) !== null);
+          handleNewsKey(event, event.target instanceof Element && event.target.closest(NEWS_POST_PANE_SELECTOR) !== null);
         }
         return;
       }

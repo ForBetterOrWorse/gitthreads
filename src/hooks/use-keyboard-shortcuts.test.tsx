@@ -3,13 +3,13 @@ import { platform } from '@tauri-apps/plugin-os';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ChangelogList } from '../components/changelog/changelog-list';
-import { ChangelogNav } from '../components/changelog/changelog-nav';
+import { NewsList } from '../components/news/news-list';
+import { NewsNav } from '../components/news/news-nav';
 import { KeySequenceHint } from '../components/key-sequence-hint/key-sequence-hint';
 import { ThreadList } from '../components/thread-list/thread-list';
 import { setAnnouncer } from '../components/live-region/announce';
 import type { Thread } from '../ipc/bindings/Thread';
-import { useChangelogStore } from '../store/changelog-store';
+import { useNewsStore } from '../store/news-store';
 import { useInboxStore, type TriageKind, type TriageOptions } from '../store/inbox-store';
 import { useSyncStore } from '../store/sync-store';
 import { usePreferencesStore } from '../store/preferences-store';
@@ -141,11 +141,11 @@ describe('useKeyboardShortcuts', () => {
 
   describe('screen navigation', () => {
     it.each([
-      ['gn', 'changelog', 'inbox'],
-      ['gb', 'inbox', 'changelog'],
+      ['gn', 'news', 'inbox'],
+      ['gb', 'inbox', 'news'],
     ] as const)('should navigate with %s from %s to %s', async (keys, initialScreen, expectedScreen) => {
       const user = userEvent.setup();
-      installTauriMocks({ mark_changelog_seen: () => {} });
+      installTauriMocks({ mark_news_seen: () => {} });
       useViewStore.setState({ screen: initialScreen });
       render(<Harness />);
 
@@ -167,7 +167,7 @@ describe('useKeyboardShortcuts', () => {
     it('should keep waiting for the second key with no time limit', () => {
       vi.useFakeTimers();
       try {
-        installTauriMocks({ mark_changelog_seen: () => {} });
+        installTauriMocks({ mark_news_seen: () => {} });
         render(<Harness />);
 
         fireEvent.keyDown(document, { key: 'g' });
@@ -175,7 +175,7 @@ describe('useKeyboardShortcuts', () => {
         expect(screen.getByText(/was pressed. Waiting for the next key/)).toBeInTheDocument();
         fireEvent.keyDown(document, { key: 'b' });
 
-        expect(useViewStore.getState().screen).toBe('changelog');
+        expect(useViewStore.getState().screen).toBe('news');
       } finally {
         vi.useRealTimers();
       }
@@ -238,21 +238,21 @@ describe('useKeyboardShortcuts', () => {
     expect(actions()).toEqual([[kind, [title === 'Alpha' ? 'a' : 'b']]]);
   });
 
-  describe('on the changelog screen', () => {
+  describe('on the news screen', () => {
     const setRead = vi.fn();
     const markDone = vi.fn();
 
-    function ChangelogHarness() {
+    function NewsHarness() {
       useKeyboardShortcuts({ onShowShortcuts });
       return (
         <>
           <nav data-pane="navigation">
-            <ChangelogNav />
+            <NewsNav />
           </nav>
-          <section id="changelog-list" data-pane="list" tabIndex={-1} aria-label="Changelog posts">
-            <ChangelogList />
+          <section id="news-list" data-pane="list" tabIndex={-1} aria-label="News posts">
+            <NewsList />
           </section>
-          <section id="changelog-post-pane" data-pane="content" tabIndex={-1} aria-label="Changelog post" />
+          <section id="news-post-pane" data-pane="content" tabIndex={-1} aria-label="News post" />
         </>
       );
     }
@@ -260,20 +260,20 @@ describe('useKeyboardShortcuts', () => {
     beforeEach(() => {
       setRead.mockReset();
       markDone.mockReset();
-      installTauriMocks({ set_changelog_read: (args) => setRead(args), mark_changelog_done: (args) => markDone(args) });
-      useChangelogStore.setState({
-        posts: [{ guid: 'p1', title: 'Runner update', url: 'https://github.blog/changelog/p1', publishedAt: new Date().toISOString(), kind: 'Improvement', products: ['Actions'], read: false }],
+      installTauriMocks({ set_news_read: (args) => setRead(args), mark_news_done: (args) => markDone(args) });
+      useNewsStore.setState({
+        posts: [{ guid: 'p1', source: 'changelog', title: 'Runner update', url: 'https://github.blog/changelog/p1', publishedAt: new Date().toISOString(), kind: 'Improvement', labels: ['Actions'], read: false }],
         loaded: true,
       });
-      useViewStore.setState({ screen: 'changelog' });
-      useViewStore.getState().setChangelogKind(null);
-      useViewStore.getState().setChangelogSelection(new Set());
-      useViewStore.getState().setChangelogOpenId(null);
+      useViewStore.setState({ screen: 'news' });
+      useViewStore.getState().setNewsScope('changelog', null);
+      useViewStore.getState().setNewsSelection(new Set());
+      useViewStore.getState().setNewsOpenId(null);
     });
 
     it('should mark the focused post as read with r', async () => {
       const user = userEvent.setup();
-      render(<ChangelogHarness />);
+      render(<NewsHarness />);
       act(() => screen.getByRole('row', { name: /Runner update/ }).focus());
 
       await user.keyboard('r');
@@ -284,7 +284,7 @@ describe('useKeyboardShortcuts', () => {
     it('should mark the focused post as done with e and leave the inbox selection and its threads alone', async () => {
       const user = userEvent.setup();
       useViewStore.setState({ selection: new Set(['a']), focusedId: 'a', openId: 'a' });
-      render(<ChangelogHarness />);
+      render(<NewsHarness />);
       act(() => screen.getByRole('row', { name: /Runner update/ }).focus());
 
       await user.keyboard('e');
@@ -294,10 +294,10 @@ describe('useKeyboardShortcuts', () => {
       expect(useViewStore.getState().selection).toEqual(new Set(['a']));
     });
 
-    it('should focus the changelog tree on the primary modifier and 1', async () => {
+    it('should focus the news tree on the primary modifier and 1', async () => {
       const user = userEvent.setup();
       vi.mocked(platform).mockReturnValue('macos');
-      render(<ChangelogHarness />);
+      render(<NewsHarness />);
       act(() => screen.getByRole('row', { name: /Runner update/ }).focus());
 
       await user.keyboard('{Meta>}1{/Meta}');
@@ -307,7 +307,7 @@ describe('useKeyboardShortcuts', () => {
 
     it('should focus the search field with /', async () => {
       const user = userEvent.setup();
-      render(<ChangelogHarness />);
+      render(<NewsHarness />);
       act(() => screen.getByRole('row', { name: /Runner update/ }).focus());
 
       await user.keyboard('/');

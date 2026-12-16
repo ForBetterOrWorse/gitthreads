@@ -75,37 +75,37 @@ describe('SyncControl', () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  describe('on the changelog screen', () => {
+  describe('on the news screen', () => {
     afterEach(() => {
       useViewStore.setState(useViewStore.getInitialState());
     });
 
-    it('should check the changelog, not the inbox, even while the inbox syncs', async () => {
+    it('should check the news, not the inbox, even while the inbox syncs', async () => {
       const user = userEvent.setup();
-      const refreshChangelog = vi.fn();
+      const refreshNews = vi.fn();
       const refreshInbox = vi.fn();
-      installTauriMocks({ refresh_changelog: refreshChangelog, refresh_inbox: refreshInbox });
-      useViewStore.setState({ screen: 'changelog' });
+      installTauriMocks({ refresh_news: refreshNews, refresh_inbox: refreshInbox });
+      useViewStore.setState({ screen: 'news' });
       renderControl({ ...idle, state: 'syncing' });
 
       await user.click(screen.getByRole('button', { name: 'Refresh' }));
 
-      expect(refreshChangelog).toHaveBeenCalledOnce();
+      expect(refreshNews).toHaveBeenCalledOnce();
       expect(refreshInbox).not.toHaveBeenCalled();
     });
 
     it('should make refresh unavailable when offline', async () => {
       const user = userEvent.setup();
-      const refreshChangelog = vi.fn();
-      installTauriMocks({ refresh_changelog: refreshChangelog });
-      useViewStore.setState({ screen: 'changelog' });
+      const refreshNews = vi.fn();
+      installTauriMocks({ refresh_news: refreshNews });
+      useViewStore.setState({ screen: 'news' });
       renderControl({ ...idle, state: 'offline' });
       const button = screen.getByRole('button', { name: 'Refresh' });
 
       await user.click(button);
 
       expect(button).toHaveAccessibleDescription('Unavailable offline');
-      expect(refreshChangelog).not.toHaveBeenCalled();
+      expect(refreshNews).not.toHaveBeenCalled();
     });
   });
 });

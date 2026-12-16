@@ -9,7 +9,7 @@ import type { AutoDoneSetting } from './bindings/AutoDoneSetting';
 import type { BackupError } from './bindings/BackupError';
 import type { BackupPreferences } from './bindings/BackupPreferences';
 import type { BotLookup } from './bindings/BotLookup';
-import type { Changelog } from './bindings/Changelog';
+import type { News } from './bindings/News';
 import type { Conversation } from './bindings/Conversation';
 import type { ConversationAnswer } from './bindings/ConversationAnswer';
 import type { ConversationError } from './bindings/ConversationError';
@@ -41,12 +41,12 @@ export type CommandTable = {
   erase_account_data: { args: undefined; result: void };
   start_device_sign_in: { args: undefined; result: DeviceCode };
   cancel_device_sign_in: { args: undefined; result: void };
-  get_changelog: { args: undefined; result: Changelog };
-  get_changelog_post_body: { args: { guid: string }; result: string };
-  set_changelog_read: { args: { guids: string[]; read: boolean }; result: void };
-  mark_changelog_seen: { args: undefined; result: void };
-  mark_changelog_done: { args: { guids: string[] }; result: void };
-  refresh_changelog: { args: undefined; result: void };
+  get_news: { args: undefined; result: News };
+  get_news_post_body: { args: { guid: string }; result: string };
+  set_news_read: { args: { guids: string[]; read: boolean }; result: void };
+  mark_news_seen: { args: undefined; result: void };
+  mark_news_done: { args: { guids: string[] }; result: void };
+  refresh_news: { args: undefined; result: void };
   get_inbox: { args: undefined; result: Inbox };
   refresh_inbox: { args: undefined; result: void };
   check_now: { args: undefined; result: void };
@@ -239,33 +239,33 @@ export function cancelDeviceSignIn(): Promise<void> {
 }
 
 /** Rejects with the error message string. */
-export function getChangelog(): Promise<Changelog> {
-  return call('get_changelog');
+export function getNews(): Promise<News> {
+  return call('get_news');
 }
 
 /** Resolves with an empty string when the post no longer exists. Rejects with the error message string. */
-export function getChangelogPostBody(guid: string): Promise<string> {
-  return call('get_changelog_post_body', { guid });
+export function getNewsPostBody(guid: string): Promise<string> {
+  return call('get_news_post_body', { guid });
 }
 
 /** Rejects with the error message string. */
-export function setChangelogRead(guids: string[], read: boolean): Promise<void> {
-  return call('set_changelog_read', { guids, read });
+export function setNewsRead(guids: string[], read: boolean): Promise<void> {
+  return call('set_news_read', { guids, read });
 }
 
 /** Rejects with the error message string. */
-export function markChangelogSeen(): Promise<void> {
-  return call('mark_changelog_seen');
+export function markNewsSeen(): Promise<void> {
+  return call('mark_news_seen');
 }
 
 /** Rejects with the error message string. */
-export function markChangelogDone(guids: string[]): Promise<void> {
-  return call('mark_changelog_done', { guids });
+export function markNewsDone(guids: string[]): Promise<void> {
+  return call('mark_news_done', { guids });
 }
 
-/** Starts a changelog check now instead of at the next scheduled time. */
-export function refreshChangelog(): Promise<void> {
-  return call('refresh_changelog');
+/** Starts a news check now instead of at the next scheduled time. */
+export function refreshNews(): Promise<void> {
+  return call('refresh_news');
 }
 
 /** Rejects with the error message string. */

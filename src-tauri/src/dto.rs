@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::error::AppError;
+use crate::news::Source;
 
 /// A bot's login as the app stores and compares it: lowercase, without the `[bot]` suffix REST
 /// adds (`Dependabot[bot]` becomes `dependabot`).
@@ -80,18 +81,20 @@ pub struct AttentionEventRef {
     pub created_at: String,
 }
 
-/// One stored GitHub changelog post, without its body.
+/// One stored GitHub news post, without its body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
-pub struct ChangelogPost {
+pub struct NewsPost {
     pub guid: String,
+    pub source: Source,
     pub title: String,
     pub url: String,
     /// RFC 3339, in UTC.
     pub published_at: String,
+    /// The changelog post type, or the blog section.
     pub kind: Option<String>,
-    pub products: Vec<String>,
+    pub labels: Vec<String>,
     pub read: bool,
 }
 
@@ -858,22 +861,22 @@ pub struct AppUpdate {
     pub ready: Option<ReadyUpdate>,
 }
 
-/// The stored changelog posts, newest first, with the last check of the running loop. `last_check`
+/// The stored news posts, newest first, with the last check of the running loop. `last_check`
 /// is empty before the first check and when signed out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
-pub struct Changelog {
-    pub posts: Vec<ChangelogPost>,
+pub struct News {
+    pub posts: Vec<NewsPost>,
     pub has_unseen: bool,
-    pub last_check: Option<ChangelogCheck>,
+    pub last_check: Option<NewsCheck>,
 }
 
-/// The last changelog check, as RFC 3339 strings. `next_at` is when the next one runs.
+/// The last news check, as RFC 3339 strings. `next_at` is when the next one runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
-pub struct ChangelogCheck {
+pub struct NewsCheck {
     pub at: String,
     pub ok: bool,
     pub next_at: String,

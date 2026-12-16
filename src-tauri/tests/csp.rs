@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use gitthreads_lib::changelog::sanitize::{IMAGE_ORIGINS, VIDEO_ORIGIN};
+use gitthreads_lib::news::sanitize::{IMAGE_ORIGINS, VIDEO_ORIGIN};
 
 const TAURI_CONF: &str = include_str!("../tauri.conf.json");
 
@@ -23,7 +23,7 @@ fn csp() -> String {
 }
 
 #[test]
-fn should_allow_the_media_origins_the_changelog_sanitizer_keeps_and_nothing_else_new() {
+fn should_allow_the_media_origins_the_news_sanitizer_keeps_and_nothing_else_new() {
     let csp = csp();
 
     let images: BTreeSet<String> = directive(&csp, "img-src")

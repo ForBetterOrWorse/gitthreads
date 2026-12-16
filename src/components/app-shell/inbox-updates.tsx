@@ -15,9 +15,9 @@ function Dot() {
   return <span aria-hidden="true" className={styles.dot} />;
 }
 
-/** The held items are in the inbox, so loading them also leaves the changelog. */
+/** The held items are in the inbox, so loading them also leaves the news. */
 function loadAndShowInbox() {
-  useViewStore.getState().closeChangelog();
+  useViewStore.getState().closeNews();
   loadHeldItems();
 }
 

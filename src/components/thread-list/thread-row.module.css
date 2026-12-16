@@ -21,7 +21,7 @@
   --row-overlay: none;
 }
 
-/* Changelog rows show three actions. */
+/* News rows show three actions. */
 .threeActions {
   --action-count: 3;
 }

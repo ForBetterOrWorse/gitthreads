@@ -1,6 +1,5 @@
 import { BellIcon, CheckCircleIcon, DotFillIcon, DotIcon, FilterIcon, GitMergeIcon, GitPullRequestDraftIcon, GitPullRequestIcon, HubotIcon, IssueClosedIcon, IssueOpenedIcon, PersonIcon, XCircleIcon, type Icon } from '@primer/octicons-react';
-import { ActionList, ActionMenu, IconButton, Text } from '@primer/react';
-import { KeybindingHint } from '@primer/react/experimental';
+import { ActionList, ActionMenu, IconButton } from '@primer/react';
 import { type SyntheticEvent } from 'react';
 import { usePreferencesStore } from '../../store/preferences-store';
 import type { ListFilters } from '../../store/view-store';
@@ -88,9 +87,9 @@ export function FilterMenu<Selection extends Record<string, readonly string[]>>(
   return (
     <ActionMenu>
       <ActionMenu.Anchor id={FILTER_BUTTON_ID}>
-        <IconButton icon={FilterIcon} aria-label={activeCount > 0 ? `Filter, ${activeCount} on` : 'Filter'} notificationIndicator={activeCount > 0 ? 'icon' : undefined} />
+        <IconButton icon={FilterIcon} aria-label={activeCount > 0 ? `Filter, ${activeCount} on` : 'Filter'} keybindingHint={singleKeyShortcuts ? 'Shift+S' : undefined} notificationIndicator={activeCount > 0 ? 'icon' : undefined} />
       </ActionMenu.Anchor>
-      <ActionMenu.Overlay align="end" className={styles.menu}>
+      <ActionMenu.Overlay align="end">
         <ActionList aria-label="Filter">
           {groups.map((group) => (
             <ActionList.Group key={group.id} selectionVariant="multiple">
@@ -106,11 +105,6 @@ export function FilterMenu<Selection extends Record<string, readonly string[]>>(
             </ActionList.Group>
           ))}
         </ActionList>
-        {singleKeyShortcuts ? (
-          <Text as="p" className={styles.footer}>
-            Use <KeybindingHint keys="Shift+S" format="full" /> to open this menu.
-          </Text>
-        ) : null}
       </ActionMenu.Overlay>
     </ActionMenu>
   );

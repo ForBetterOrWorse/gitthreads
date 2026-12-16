@@ -29,7 +29,7 @@ type Filters = {
 };
 
 /**
- * Announces how many entries the list shows after the user changes the search or a filter, for the inbox and the changelog.
+ * Announces how many entries the list shows after the user changes the search or a filter, for the inbox and the news screen.
  * A sync or a triage action that changes the count says nothing, and neither does opening another list.
  * Pass `null` for `count` while the list is still loading.
  */

@@ -1,6 +1,6 @@
 pub mod app_update;
 pub mod backup;
-pub mod changelog;
+pub mod news;
 pub mod conversation;
 pub mod device_sign_in;
 pub mod inbox;

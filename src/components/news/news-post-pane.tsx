@@ -2,9 +2,9 @@ import { CheckIcon, DotFillIcon, ReadIcon } from '@primer/octicons-react';
 import { ActionBar, Heading, Label, Stack } from '@primer/react';
 import '@primer/css/dist/markdown.css';
 import { useEffect, useState } from 'react';
-import { getChangelogPostBody, openLink } from '../../ipc/commands';
-import type { ChangelogPost } from '../../ipc/bindings/ChangelogPost';
-import { useChangelogStore } from '../../store/changelog-store';
+import { getNewsPostBody, openLink } from '../../ipc/commands';
+import type { NewsPost } from '../../ipc/bindings/NewsPost';
+import { useNewsStore } from '../../store/news-store';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useViewStore } from '../../store/view-store';
 import { formatDate } from '../app-shell/format-time';
@@ -12,15 +12,15 @@ import { OPENS_BROWSER_ICON } from '../external-button';
 import { MissingContent } from '../feedback/missing-content';
 import { LinkDelegation } from '../link-delegation';
 import { SHORTCUT_KEYS } from '../thread-list/row-actions';
-import { changelogKind } from './changelog-kind';
-import styles from './changelog-post-pane.module.css';
+import { newsKind } from './news-kind';
+import styles from './news-post-pane.module.css';
 
 function PostBody({ guid }: { guid: string }) {
   const [html, setHtml] = useState<string | null>(null);
 
   useEffect(() => {
     let current = true;
-    void getChangelogPostBody(guid).then((body) => {
+    void getNewsPostBody(guid).then((body) => {
       if (current) {
         setHtml(body);
       }
@@ -33,7 +33,7 @@ function PostBody({ guid }: { guid: string }) {
   if (html === null) {
     return null;
   }
-  // The HTML is sanitized in Rust (changelog/sanitize.rs) before it reaches the webview, as conversation bodies are.
+  // The HTML is sanitized in Rust (news/sanitize.rs) before it reaches the webview, as conversation bodies are.
   return (
     <LinkDelegation>
       <div className={`markdown-body ${styles.markdown}`} dangerouslySetInnerHTML={{ __html: html }} />
@@ -41,8 +41,8 @@ function PostBody({ guid }: { guid: string }) {
   );
 }
 
-function PostHeader({ post }: { post: ChangelogPost }) {
-  const kindVisual = post.kind === null ? null : changelogKind(post.kind);
+function PostHeader({ post }: { post: NewsPost }) {
+  const kindVisual = post.kind === null ? null : newsKind(post.source, post.kind);
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
 
   return (
@@ -64,14 +64,14 @@ function PostHeader({ post }: { post: ChangelogPost }) {
             </Stack>
           </Label>
         )}
-        {post.products.length === 0 ? null : <span>{post.products.join(', ')}</span>}
-        <ActionBar aria-label="Changelog post actions" size="small" flush className={styles.actions}>
-          <ActionBar.IconButton icon={CheckIcon} aria-label="Mark as done" keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS.done : undefined} onClick={() => void useChangelogStore.getState().markDone([post.guid])} />
+        {post.labels.length === 0 ? null : <span>{post.labels.join(', ')}</span>}
+        <ActionBar aria-label="News post actions" size="small" flush className={styles.actions}>
+          <ActionBar.IconButton icon={CheckIcon} aria-label="Mark as done" keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS.done : undefined} onClick={() => void useNewsStore.getState().markDone([post.guid])} />
           <ActionBar.IconButton
             icon={post.read ? DotFillIcon : ReadIcon}
             aria-label={post.read ? 'Mark as unread' : 'Mark as read'}
             keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS[post.read ? 'unread' : 'read'] : undefined}
-            onClick={() => void useChangelogStore.getState().setRead([post.guid], !post.read)}
+            onClick={() => void useNewsStore.getState().setRead([post.guid], !post.read)}
           />
           <ActionBar.IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" keybindingHint={singleKeyShortcuts ? 'o' : undefined} onClick={() => void openLink(post.url)} />
         </ActionBar>
@@ -81,9 +81,9 @@ function PostHeader({ post }: { post: ChangelogPost }) {
 }
 
 /** The open post: its header and sanitized body. */
-export function ChangelogPostPane() {
-  const openId = useViewStore((state) => state.changelog.openId);
-  const post = useChangelogStore((state) => state.posts.find((candidate) => candidate.guid === openId));
+export function NewsPostPane() {
+  const openId = useViewStore((state) => state.news.openId);
+  const post = useNewsStore((state) => state.posts.find((candidate) => candidate.guid === openId));
 
   if (post === undefined) {
     return (

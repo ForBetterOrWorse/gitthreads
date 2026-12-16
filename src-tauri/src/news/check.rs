@@ -1,6 +1,7 @@
-//! Keeps the stored changelog posts current: a check at session start and every four hours,
-//! older feed pages to fill a gap, and a 30-day window for done posts. `check` and `run` take their source,
-//! clock, and sleeper as arguments, so tests drive them with fakes.
+//! Keeps the stored news posts current: a check of each feed at session start and every four
+//! hours, older feed pages to fill a gap, and a 30-day window for done posts. Each feed is checked
+//! on its own rows. `check` and `run` take their page sources, clock, and sleeper as arguments,
+//! so tests drive them with fakes.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,17 +12,17 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use tauri::async_runtime::JoinHandle;
 use tokio::sync::Notify;
 
-use super::FeedPost;
-use super::fetch::{FetchError, PageSource};
+use super::fetch::{Feeds, FetchError, PageSource};
 use super::parse::{ParseError, parse_feed};
+use super::{FeedPost, Source};
 use crate::actions::Clock;
 use crate::app_update::wait_until_next_check;
-use crate::db::changelog as store;
-use crate::dto::ChangelogCheck;
+use crate::db::news as store;
+use crate::dto::NewsCheck;
 use crate::state::{ClosableDb, lock_db};
 use crate::sync::poller::Sleeper;
 
-pub const CHANGELOG_CHANGED_EVENT: &str = "changelog-changed";
+pub const NEWS_CHANGED_EVENT: &str = "news-changed";
 
 /// How far back a check stores posts. A done post's row is deleted only once it is older than
 /// this, so the feed can't list it again and bring it back.
@@ -54,20 +55,47 @@ struct PageFacts {
     oldest: Option<DateTime<Utc>>,
 }
 
-/// Fetches page 1 and, when the stored posts have a gap, older pages. Then stores the posts from
-/// the last 30 days and deletes older done posts. A post that isn't done stays at any age.
-pub async fn check(
+/// Checks both feeds, each on its own. A failing feed doesn't keep the other from being stored.
+/// Returns `Stopped` as soon as either check is stopped, and otherwise the first error, if any.
+pub async fn check_feeds(
+    feeds: &Feeds<impl PageSource>,
+    db: &ClosableDb,
+    stopped: &AtomicBool,
+    now: DateTime<Utc>,
+) -> Result<CheckOutcome, CheckError> {
+    let mut first_error = None;
+    for (source, pages) in feeds.each() {
+        match check(source, pages, db, stopped, now).await {
+            Ok(CheckOutcome::Stopped) => return Ok(CheckOutcome::Stopped),
+            Ok(CheckOutcome::Checked) => {}
+            Err(error) => {
+                eprintln!("gitthreads: {} news check failed: {error}", source.as_str());
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    first_error.map_or(Ok(CheckOutcome::Checked), Err)
+}
+
+/// Fetches page 1 of one feed and, when the stored posts of that source have a gap, older pages.
+/// Then stores the posts from the last 30 days and deletes the source's older done posts. A post
+/// that isn't done stays at any age.
+async fn check(
+    feed: Source,
     source: &impl PageSource,
     db: &ClosableDb,
     stopped: &AtomicBool,
     now: DateTime<Utc>,
 ) -> Result<CheckOutcome, CheckError> {
     let cutoff = now - chrono::Duration::days(WINDOW_DAYS);
-    let mut posts = parse_feed(&read_page(source, 1).await?)?;
+    let mut posts = parse_feed(feed, &read_page(source, 1).await?)?;
     let Some((was_empty, mut facts)) = ({
         let guard = lock_db(db);
         match guard.as_ref() {
-            Some(conn) => Some((store::is_empty(conn)?, page_facts(conn, &posts)?)),
+            Some(conn) => Some((
+                store::is_empty(conn, feed)?,
+                page_facts(conn, feed, &posts)?,
+            )),
             None => None,
         }
     }) else {
@@ -83,10 +111,10 @@ pub async fn check(
         let Some(xml) = source.page(last_page + 1).await? else {
             break;
         };
-        let page = parse_feed(&xml)?;
+        let page = parse_feed(feed, &xml)?;
         let Some(page_facts) = ({
             let guard = lock_db(db);
-            guard.as_ref().map(|conn| page_facts(conn, &page))
+            guard.as_ref().map(|conn| page_facts(conn, feed, &page))
         }) else {
             return Ok(CheckOutcome::Stopped);
         };
@@ -105,7 +133,7 @@ pub async fn check(
     }
     let tx = conn.transaction()?;
     store::upsert_posts(&tx, &posts)?;
-    store::delete_done_older_than(&tx, cutoff)?;
+    store::delete_done_older_than(&tx, feed, cutoff)?;
     tx.commit()?;
     Ok(CheckOutcome::Checked)
 }
@@ -118,9 +146,13 @@ async fn read_page(source: &impl PageSource, n: u32) -> Result<String, FetchErro
         .ok_or(FetchError::Network("missing page"))
 }
 
-fn page_facts(conn: &rusqlite::Connection, page: &[FeedPost]) -> rusqlite::Result<PageFacts> {
+fn page_facts(
+    conn: &rusqlite::Connection,
+    feed: Source,
+    page: &[FeedPost],
+) -> rusqlite::Result<PageFacts> {
     let guids: Vec<&str> = page.iter().map(|post| post.guid.as_str()).collect();
-    let known: HashSet<String> = store::known_guids(conn, &guids)?;
+    let known: HashSet<String> = store::known_guids(conn, feed, &guids)?;
     Ok(PageFacts {
         all_unknown: known.is_empty(),
         empty: page.is_empty(),
@@ -128,14 +160,14 @@ fn page_facts(conn: &rusqlite::Connection, page: &[FeedPost]) -> rusqlite::Resul
     })
 }
 
-/// Checks at once, then four hours after the start of each check, or 30 minutes after a failed
-/// one. A wake-up from `refresh` ends the wait early. Ends when stopped.
+/// Checks at once, then four hours after the start of each check, or 30 minutes after a check
+/// where either feed failed. A wake-up from `refresh` ends the wait early. Ends when stopped.
 #[allow(clippy::too_many_arguments)]
 pub async fn run(
-    source: impl PageSource,
+    feeds: Feeds<impl PageSource>,
     db: Arc<ClosableDb>,
     stopped: Arc<AtomicBool>,
-    last_check: Arc<Mutex<Option<ChangelogCheck>>>,
+    last_check: Arc<Mutex<Option<NewsCheck>>>,
     refresh: Arc<Notify>,
     clock: impl Clock,
     sleeper: impl Sleeper,
@@ -143,7 +175,7 @@ pub async fn run(
 ) {
     while !stopped.load(Ordering::SeqCst) {
         let started = clock.now();
-        let result = check(&source, &db, &stopped, started).await;
+        let result = check_feeds(&feeds, &db, &stopped, started).await;
         let interval = if result.is_ok() {
             CHECK_INTERVAL
         } else {
@@ -152,11 +184,8 @@ pub async fn run(
         if matches!(result, Ok(CheckOutcome::Stopped)) {
             return;
         }
-        if let Err(error) = &result {
-            eprintln!("gitthreads: changelog check failed: {error}");
-        }
         let next_at = started + interval;
-        *last_check.lock().unwrap_or_else(PoisonError::into_inner) = Some(ChangelogCheck {
+        *last_check.lock().unwrap_or_else(PoisonError::into_inner) = Some(NewsCheck {
             at: started.to_rfc3339_opts(SecondsFormat::Secs, true),
             ok: result.is_ok(),
             next_at: next_at.to_rfc3339_opts(SecondsFormat::Secs, true),
@@ -170,17 +199,17 @@ pub async fn run(
     }
 }
 
-pub struct ChangelogHandle {
+pub struct NewsHandle {
     stopped: Arc<AtomicBool>,
     refresh: Arc<Notify>,
     task: JoinHandle<()>,
 }
 
-impl ChangelogHandle {
+impl NewsHandle {
     pub fn start(
-        source: impl PageSource + 'static,
+        feeds: Feeds<impl PageSource + 'static>,
         db: Arc<ClosableDb>,
-        last_check: Arc<Mutex<Option<ChangelogCheck>>>,
+        last_check: Arc<Mutex<Option<NewsCheck>>>,
         clock: impl Clock + 'static,
         sleeper: impl Sleeper + 'static,
         emit: impl Fn() + Send + 'static,
@@ -188,7 +217,7 @@ impl ChangelogHandle {
         let stopped = Arc::new(AtomicBool::new(false));
         let refresh = Arc::new(Notify::new());
         let task = tauri::async_runtime::spawn(run(
-            source,
+            feeds,
             db,
             Arc::clone(&stopped),
             last_check,
@@ -226,8 +255,8 @@ mod tests {
     use reqwest::StatusCode;
 
     use super::*;
-    use crate::changelog::fetch::PageFuture;
     use crate::db::test_support::temp_db;
+    use crate::news::fetch::PageFuture;
     use crate::sync::poller::SleepFuture;
 
     fn now() -> DateTime<Utc> {
@@ -239,7 +268,7 @@ mod tests {
         format!(
             "<item><title>{guid}</title><link>https://github.blog/changelog/{guid}</link>\
              <guid isPermaLink=\"false\">{guid}</guid><pubDate>{date}</pubDate>\
-             <description>&lt;p&gt;Body&lt;/p&gt;</description></item>"
+             <category>Security</category><description>&lt;p&gt;Body&lt;/p&gt;</description></item>"
         )
     }
 
@@ -292,18 +321,27 @@ mod tests {
     }
 
     fn db_with(posts: &[(&str, i64)]) -> Arc<ClosableDb> {
+        let posts: Vec<_> = posts
+            .iter()
+            .map(|(guid, days)| (Source::Changelog, *guid, *days))
+            .collect();
+        db_with_sources(&posts)
+    }
+
+    fn db_with_sources(posts: &[(Source, &str, i64)]) -> Arc<ClosableDb> {
         let (dir, mut conn) = temp_db();
         std::mem::forget(dir);
         let tx = conn.transaction().unwrap();
         let feed_posts: Vec<FeedPost> = posts
             .iter()
-            .map(|(guid, days)| FeedPost {
+            .map(|(source, guid, days)| FeedPost {
+                source: *source,
                 guid: (*guid).to_owned(),
                 title: (*guid).to_owned(),
                 url: format!("https://github.blog/changelog/{guid}"),
                 published_at: now() - chrono::Duration::days(*days),
                 kind: None,
-                products: Vec::new(),
+                labels: Vec::new(),
                 body_html: String::new(),
             })
             .collect();
@@ -324,9 +362,20 @@ mod tests {
     }
 
     async fn run_check(source: &FakeSource, db: &ClosableDb) -> CheckOutcome {
-        check(source, db, &AtomicBool::new(false), now())
-            .await
-            .unwrap()
+        check(
+            Source::Changelog,
+            source,
+            db,
+            &AtomicBool::new(false),
+            now(),
+        )
+        .await
+        .unwrap()
+    }
+
+    /// A blog feed with nothing new, for tests that only look at the changelog.
+    fn quiet_blog(checks: usize) -> FakeSource {
+        FakeSource::new((0..checks).map(|_| page(&[])).collect())
     }
 
     #[tokio::test]
@@ -409,13 +458,23 @@ mod tests {
         .unwrap();
         let in_two_days = now() + chrono::Duration::days(2);
         let source = FakeSource::new(vec![page(&[("fresh", 1), ("ancient", 40), ("stays", 5)])]);
-        let outcome = check(&source, &db, &AtomicBool::new(false), in_two_days)
-            .await
-            .unwrap();
+        let outcome = check(
+            Source::Changelog,
+            &source,
+            &db,
+            &AtomicBool::new(false),
+            in_two_days,
+        )
+        .await
+        .unwrap();
         assert_eq!(outcome, CheckOutcome::Checked);
         assert_eq!(stored(&db), ["fresh", "old-unread"]);
-        let known =
-            store::known_guids(lock_db(&db).as_ref().unwrap(), &["old-done", "stays"]).unwrap();
+        let known = store::known_guids(
+            lock_db(&db).as_ref().unwrap(),
+            Source::Changelog,
+            &["old-done", "stays"],
+        )
+        .unwrap();
         assert_eq!(known, HashSet::from(["stays".to_owned()]));
     }
 
@@ -426,7 +485,14 @@ mod tests {
             page(&[("a", 1)]),
             Err(FetchError::Status(StatusCode::INTERNAL_SERVER_ERROR)),
         ]);
-        let result = check(&source, &db, &AtomicBool::new(false), now()).await;
+        let result = check(
+            Source::Changelog,
+            &source,
+            &db,
+            &AtomicBool::new(false),
+            now(),
+        )
+        .await;
         assert!(matches!(result, Err(CheckError::Fetch(_))));
         assert_eq!(stored(&db), ["known"]);
     }
@@ -435,7 +501,14 @@ mod tests {
     async fn should_fail_when_the_page_is_not_a_feed() {
         let db = db_with(&[]);
         let source = FakeSource::new(vec![Ok(Some("<html>Bad gateway</html>".to_owned()))]);
-        let result = check(&source, &db, &AtomicBool::new(false), now()).await;
+        let result = check(
+            Source::Changelog,
+            &source,
+            &db,
+            &AtomicBool::new(false),
+            now(),
+        )
+        .await;
         assert!(matches!(result, Err(CheckError::Parse(_))));
     }
 
@@ -445,7 +518,9 @@ mod tests {
         let stopped = Arc::new(AtomicBool::new(false));
         let mut source = FakeSource::new(vec![page(&[("a", 1)])]);
         source.stop_during_fetch = Some(Arc::clone(&stopped));
-        let outcome = check(&source, &db, &stopped, now()).await.unwrap();
+        let outcome = check(Source::Changelog, &source, &db, &stopped, now())
+            .await
+            .unwrap();
         assert_eq!(outcome, CheckOutcome::Stopped);
         assert!(stored(&db).is_empty());
     }
@@ -463,8 +538,8 @@ mod tests {
         /// Stops the loop after this many sleeps, and records the slot at the first one.
         stop_after: usize,
         stopped: Arc<AtomicBool>,
-        slot: Arc<Mutex<Option<ChangelogCheck>>>,
-        first_slot: Mutex<Option<ChangelogCheck>>,
+        slot: Arc<Mutex<Option<NewsCheck>>>,
+        first_slot: Mutex<Option<NewsCheck>>,
     }
 
     impl Clock for Arc<FakeTime> {
@@ -510,7 +585,10 @@ mod tests {
         let changes = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&changes);
         run(
-            Arc::clone(&source),
+            Feeds {
+                changelog: Arc::clone(&source),
+                blog: Arc::new(quiet_blog(2)),
+            },
             Arc::clone(&db),
             stopped,
             Arc::clone(&slot),
@@ -552,7 +630,10 @@ mod tests {
             first_slot: Mutex::default(),
         });
         run(
-            source,
+            Feeds {
+                changelog: Arc::new(source),
+                blog: Arc::new(quiet_blog(1)),
+            },
             Arc::clone(&db),
             stopped,
             Arc::clone(&slot),
@@ -582,7 +663,10 @@ mod tests {
         let source = Arc::new(FakeSource::new(vec![page(&[("a", 1)]), page(&[("b", 1)])]));
         let refresh = Arc::new(Notify::new());
         let task = tokio::spawn(run(
-            Arc::clone(&source),
+            Feeds {
+                changelog: Arc::clone(&source),
+                blog: Arc::new(quiet_blog(2)),
+            },
             Arc::clone(&db),
             Arc::clone(&stopped),
             Arc::new(Mutex::new(None)),
@@ -601,6 +685,106 @@ mod tests {
         stopped.store(true, Ordering::SeqCst);
         task.abort();
         assert_eq!(stored(&db), ["a", "b"]);
+    }
+
+    async fn check_blog(
+        db: &ClosableDb,
+        source: &FakeSource,
+        at: DateTime<Utc>,
+    ) -> Result<CheckOutcome, CheckError> {
+        check(Source::Blog, source, db, &AtomicBool::new(false), at).await
+    }
+
+    fn known(db: &ClosableDb, source: Source, guid: &str) -> bool {
+        !store::known_guids(lock_db(db).as_ref().unwrap(), source, &[guid])
+            .unwrap()
+            .is_empty()
+    }
+
+    #[tokio::test]
+    async fn should_store_only_page_one_of_the_blog_when_only_changelog_posts_are_stored() {
+        let db = db_with(&[("changelog-post", 8)]);
+        let source = FakeSource::new(vec![page(&[("b1", 1)]), page(&[("b2", 2)])]);
+        check_blog(&db, &source, now()).await.unwrap();
+        assert_eq!(source.requested(), [1]);
+        assert_eq!(stored(&db), ["b1", "changelog-post"]);
+    }
+
+    #[tokio::test]
+    async fn should_not_let_a_changelog_post_stop_the_blog_from_paging() {
+        let db = db_with_sources(&[(Source::Blog, "blog-known", 8), (Source::Changelog, "x", 3)]);
+        let source = FakeSource::new(vec![
+            page(&[("x", 1)]),
+            page(&[("y", 2), ("blog-known", 8)]),
+            page(&[("never", 9)]),
+        ]);
+        check_blog(&db, &source, now()).await.unwrap();
+        assert_eq!(source.requested(), [1, 2]);
+    }
+
+    #[tokio::test]
+    async fn should_delete_done_posts_only_from_the_source_being_checked() {
+        let db = db_with_sources(&[
+            (Source::Changelog, "changelog-done", 29),
+            (Source::Blog, "blog-done", 29),
+        ]);
+        store::mark_done(
+            lock_db(&db).as_ref().unwrap(),
+            &["changelog-done".to_owned(), "blog-done".to_owned()],
+        )
+        .unwrap();
+        let in_two_days = now() + chrono::Duration::days(2);
+        let source = FakeSource::new(vec![page(&[])]);
+        check_blog(&db, &source, in_two_days).await.unwrap();
+        assert!(known(&db, Source::Changelog, "changelog-done"));
+        assert!(!known(&db, Source::Blog, "blog-done"));
+    }
+
+    #[tokio::test]
+    async fn should_store_the_blog_when_the_changelog_fails() {
+        let db = db_with(&[]);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let slot = Arc::new(Mutex::new(None));
+        let time = Arc::new(FakeTime {
+            now: Mutex::new(now()),
+            sleeps: Mutex::default(),
+            stop_after: 1,
+            stopped: Arc::clone(&stopped),
+            slot: Arc::clone(&slot),
+            first_slot: Mutex::default(),
+        });
+        run(
+            Feeds {
+                changelog: Arc::new(FakeSource::new(vec![Err(FetchError::Status(
+                    StatusCode::BAD_GATEWAY,
+                ))])),
+                blog: Arc::new(FakeSource::new(vec![page(&[("b", 1)])])),
+            },
+            Arc::clone(&db),
+            stopped,
+            Arc::clone(&slot),
+            Arc::new(Notify::new()),
+            Arc::clone(&time),
+            Arc::clone(&time),
+            || {},
+        )
+        .await;
+        assert_eq!(stored(&db), ["b"]);
+        let last = slot.lock().unwrap().clone().unwrap();
+        assert!(!last.ok);
+        assert_eq!(last.next_at, "2026-12-15T12:30:00Z");
+    }
+
+    #[tokio::test]
+    async fn should_store_the_changelog_when_the_blog_fails() {
+        let db = db_with(&[]);
+        let feeds = Feeds {
+            changelog: FakeSource::new(vec![page(&[("a", 1)])]),
+            blog: FakeSource::new(vec![Err(FetchError::Status(StatusCode::BAD_GATEWAY))]),
+        };
+        let result = check_feeds(&feeds, &db, &AtomicBool::new(false), now()).await;
+        assert!(matches!(result, Err(CheckError::Fetch(_))));
+        assert_eq!(stored(&db), ["a"]);
     }
 
     struct FakeClock;

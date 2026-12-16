@@ -1,7 +1,7 @@
 import { SyncIcon } from '@primer/octicons-react';
 import { IconButton, Spinner } from '@primer/react';
 import type { Ref } from 'react';
-import { refreshChangelog, refreshInbox } from '../../ipc/commands';
+import { refreshNews, refreshInbox } from '../../ipc/commands';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { useInboxStore } from '../../store/inbox-store';
 import { useSyncStore } from '../../store/sync-store';
@@ -24,19 +24,19 @@ export function SyncControl({ refreshRef }: SyncControlProps) {
   // Only the state, so a check that finishes with nothing new leaves the button as it is.
   const syncing = useSyncStore((store) => store.syncStatus?.state === 'syncing');
   const reason = useGithubUnavailableReason();
-  const inChangelog = useViewStore((state) => state.screen === 'changelog');
+  const inNews = useViewStore((state) => state.screen === 'news');
 
   const offline = useSyncStore((store) => store.syncStatus?.state === 'offline');
 
   // The changelog feed needs no sign-in, so an inbox sync or a GitHub rate limit doesn't block it.
-  const description = inChangelog ? (offline ? reason : null) : syncing ? 'Checking for updates' : reason;
+  const description = inNews ? (offline ? reason : null) : syncing ? 'Checking for updates' : reason;
 
   function handleRefresh() {
     if (description !== null) {
       return;
     }
-    if (inChangelog) {
-      void refreshChangelog().catch(() => undefined);
+    if (inNews) {
+      void refreshNews().catch(() => undefined);
     } else {
       useInboxStore.getState().showHeld();
       void refreshInbox().catch(() => undefined);
@@ -46,7 +46,7 @@ export function SyncControl({ refreshRef }: SyncControlProps) {
   return (
     <IconButton
       ref={refreshRef}
-      icon={syncing && !inChangelog ? UpdatingIcon : SyncIcon}
+      icon={syncing && !inNews ? UpdatingIcon : SyncIcon}
       aria-label="Refresh"
       description={description ?? undefined}
       aria-disabled={description !== null}

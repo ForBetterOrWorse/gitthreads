@@ -1,21 +1,21 @@
 import { create } from 'zustand';
-import { getChangelog, markChangelogDone, markChangelogSeen, setChangelogRead } from '../ipc/commands';
-import type { ChangelogCheck } from '../ipc/bindings/ChangelogCheck';
-import type { ChangelogPost } from '../ipc/bindings/ChangelogPost';
-import { onChangelogChanged } from '../ipc/events';
+import { getNews, markNewsDone, markNewsSeen, setNewsRead } from '../ipc/commands';
+import type { NewsCheck } from '../ipc/bindings/NewsCheck';
+import type { NewsPost } from '../ipc/bindings/NewsPost';
+import { onNewsChanged } from '../ipc/events';
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { describeLocalFailure } from '../components/feedback/github-errors';
 import { announce } from '../components/live-region/announce';
 import { useViewStore } from './view-store';
 
-type ChangelogState = {
-  posts: ChangelogPost[];
+type NewsState = {
+  posts: NewsPost[];
   hasUnseen: boolean;
-  lastCheck: ChangelogCheck | null;
+  lastCheck: NewsCheck | null;
   loaded: boolean;
   load: () => Promise<void>;
   subscribe: () => Promise<UnlistenFn>;
-  /** Shows the changelog screen and marks its posts as seen. */
+  /** Shows the news screen and marks its posts as seen. */
   open: () => void;
   /** Applies at once and reverts these posts if the change is not saved. */
   setRead: (guids: string[], read: boolean) => Promise<void>;
@@ -23,14 +23,14 @@ type ChangelogState = {
   markDone: (guids: string[]) => Promise<void>;
 };
 
-export const useChangelogStore = create<ChangelogState>()((set, get) => ({
+export const useNewsStore = create<NewsState>()((set, get) => ({
   posts: [],
   hasUnseen: false,
   lastCheck: null,
   loaded: false,
   load: async () => {
     try {
-      const { posts, hasUnseen, lastCheck } = await getChangelog();
+      const { posts, hasUnseen, lastCheck } = await getNews();
       set({ posts, hasUnseen, lastCheck, loaded: true });
     } catch (error) {
       set({ loaded: true });
@@ -38,15 +38,15 @@ export const useChangelogStore = create<ChangelogState>()((set, get) => ({
     }
   },
   subscribe: () =>
-    onChangelogChanged(() => {
+    onNewsChanged(() => {
       void get()
         .load()
         .catch(() => undefined);
     }),
   open: () => {
-    useViewStore.setState({ screen: 'changelog' });
+    useViewStore.setState({ screen: 'news' });
     set({ hasUnseen: false });
-    void markChangelogSeen();
+    void markNewsSeen();
   },
   setRead: async (guids, read) => {
     const targets = new Set(guids);
@@ -58,7 +58,7 @@ export const useChangelogStore = create<ChangelogState>()((set, get) => ({
     const apply = (flag: (guid: string) => boolean) => set((state) => ({ posts: state.posts.map((post) => (previous.has(post.guid) ? { ...post, read: flag(post.guid) } : post)) }));
     apply(() => read);
     try {
-      await setChangelogRead(guids, read);
+      await setNewsRead(guids, read);
     } catch {
       apply((guid) => previous.get(guid) ?? read);
       useViewStore.getState().setFailure({ message: describeLocalFailure(read ? 'read' : 'unread', 'posts') });
@@ -72,15 +72,15 @@ export const useChangelogStore = create<ChangelogState>()((set, get) => ({
     }
     set((state) => ({ posts: state.posts.filter((post) => !targets.has(post.guid)) }));
     const view = useViewStore.getState();
-    const { selection, openId } = view.changelog;
+    const { selection, openId } = view.news;
     if (openId !== null && targets.has(openId)) {
-      view.setChangelogOpenId(null);
+      view.setNewsOpenId(null);
     }
     if ([...selection].some((guid) => targets.has(guid))) {
-      view.setChangelogSelection(new Set([...selection].filter((guid) => !targets.has(guid))));
+      view.setNewsSelection(new Set([...selection].filter((guid) => !targets.has(guid))));
     }
     try {
-      await markChangelogDone(guids);
+      await markNewsDone(guids);
       announce(`Marked as done: ${removed.length === 1 ? removed[0].title : `${removed.length} posts`}`);
     } catch {
       // A post the list loaded again meanwhile is already back.

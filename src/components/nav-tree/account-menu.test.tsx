@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { platform } from '@tauri-apps/plugin-os';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useChangelogStore } from '../../store/changelog-store';
+import { useNewsStore } from '../../store/news-store';
 import { useViewStore } from '../../store/view-store';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import { usePreferencesStore } from '../../store/preferences-store';
@@ -121,29 +121,29 @@ describe('AccountMenu', () => {
     expect(onShowSettings).toHaveBeenCalledWith(screen.getByRole('button', { name: 'octocat' }));
   });
 
-  it('should tag the GitHub changelog item with Updated until the changelog is opened', async () => {
+  it('should tag the GitHub news item with Updated until the news is opened', async () => {
     const user = userEvent.setup();
-    installTauriMocks({ mark_changelog_seen: () => {} });
-    useChangelogStore.setState({ hasUnseen: true });
+    installTauriMocks({ mark_news_seen: () => {} });
+    useNewsStore.setState({ hasUnseen: true });
     useViewStore.setState({ screen: 'inbox' });
     usePreferencesStore.setState({ singleKeyShortcuts: true });
     renderMenu();
 
     await openMenu(user);
-    const changelogItem = screen.getByRole('menuitem', { name: /GitHub changelog.*available/i });
-    expect(within(changelogItem).getByText('New posts are available')).toBeInTheDocument();
-    expect(within(changelogItem).getByText('g')).toBeInTheDocument();
-    expect(within(changelogItem).getByText('b')).toBeInTheDocument();
-    await user.click(screen.getByRole('menuitem', { name: /GitHub changelog/ }));
+    const newsItem = screen.getByRole('menuitem', { name: /GitHub news.*available/i });
+    expect(within(newsItem).getByText('New posts are available')).toBeInTheDocument();
+    expect(within(newsItem).getByText('g')).toBeInTheDocument();
+    expect(within(newsItem).getByText('b')).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: /GitHub news/ }));
 
-    expect(useViewStore.getState().screen).toBe('changelog');
+    expect(useViewStore.getState().screen).toBe('news');
     await openMenu(user);
     const inboxItem = screen.getByRole('menuitem', { name: /^Inbox/ });
     expect(within(inboxItem).getByText('g')).toBeInTheDocument();
     expect(within(inboxItem).getByText('n')).toBeInTheDocument();
     await user.click(inboxItem);
     await openMenu(user);
-    expect(within(screen.getByRole('menuitem', { name: /GitHub changelog/i })).queryByText('New posts are available')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('menuitem', { name: /GitHub news/i })).queryByText('New posts are available')).not.toBeInTheDocument();
   });
 
   it('should leave Quit GitThreads out of the menu on macOS', async () => {

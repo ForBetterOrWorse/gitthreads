@@ -1,21 +1,18 @@
 use tauri::{AppHandle, Manager};
 
-use crate::db::changelog;
-use crate::dto::{Changelog, ChangelogCheck};
+use crate::db::news;
+use crate::dto::{News, NewsCheck};
 use crate::error::AppError;
 use crate::state::{AppState, ClosableDb, lock_db};
 
 /// The stored posts, whether any is unseen, and the given last check. A closed DB gives no posts.
-pub fn read_changelog(
-    db: &ClosableDb,
-    last_check: Option<ChangelogCheck>,
-) -> Result<Changelog, AppError> {
+pub fn read_news(db: &ClosableDb, last_check: Option<NewsCheck>) -> Result<News, AppError> {
     let db = lock_db(db);
     let (posts, has_unseen) = match db.as_ref() {
-        Some(conn) => (changelog::list(conn)?, changelog::has_unseen(conn)?),
+        Some(conn) => (news::list(conn)?, news::has_unseen(conn)?),
         None => Default::default(),
     };
-    Ok(Changelog {
+    Ok(News {
         posts,
         has_unseen,
         last_check,
@@ -24,9 +21,7 @@ pub fn read_changelog(
 
 /// The post's body, or an empty string when no such post is stored.
 fn read_post_body(db: &ClosableDb, guid: &str) -> Result<String, AppError> {
-    with_conn(db, |conn| {
-        Ok(changelog::body(conn, guid)?.unwrap_or_default())
-    })
+    with_conn(db, |conn| Ok(news::body(conn, guid)?.unwrap_or_default()))
 }
 
 fn with_conn<T>(
@@ -38,43 +33,39 @@ fn with_conn<T>(
 }
 
 #[tauri::command]
-pub async fn get_changelog(app: AppHandle) -> Result<Changelog, AppError> {
+pub async fn get_news(app: AppHandle) -> Result<News, AppError> {
     let state = app.state::<AppState>();
     let last_check = state
-        .changelog_check
+        .news_check
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    read_changelog(&state.db, last_check)
+    read_news(&state.db, last_check)
 }
 
 #[tauri::command]
-pub async fn get_changelog_post_body(app: AppHandle, guid: String) -> Result<String, AppError> {
+pub async fn get_news_post_body(app: AppHandle, guid: String) -> Result<String, AppError> {
     read_post_body(&app.state::<AppState>().db, &guid)
 }
 
 #[tauri::command]
-pub async fn set_changelog_read(
-    app: AppHandle,
-    guids: Vec<String>,
-    read: bool,
-) -> Result<(), AppError> {
+pub async fn set_news_read(app: AppHandle, guids: Vec<String>, read: bool) -> Result<(), AppError> {
     with_conn(&app.state::<AppState>().db, |conn| {
-        Ok(changelog::set_read(conn, &guids, read)?)
+        Ok(news::set_read(conn, &guids, read)?)
     })
 }
 
 #[tauri::command]
-pub async fn mark_changelog_done(app: AppHandle, guids: Vec<String>) -> Result<(), AppError> {
+pub async fn mark_news_done(app: AppHandle, guids: Vec<String>) -> Result<(), AppError> {
     with_conn(&app.state::<AppState>().db, |conn| {
-        Ok(changelog::mark_done(conn, &guids)?)
+        Ok(news::mark_done(conn, &guids)?)
     })
 }
 
 #[tauri::command]
-pub async fn mark_changelog_seen(app: AppHandle) -> Result<(), AppError> {
+pub async fn mark_news_seen(app: AppHandle) -> Result<(), AppError> {
     with_conn(&app.state::<AppState>().db, |conn| {
-        Ok(changelog::mark_all_seen(conn)?)
+        Ok(news::mark_all_seen(conn)?)
     })
 }
 
@@ -85,17 +76,18 @@ mod tests {
     use chrono::{TimeZone, Utc};
 
     use super::*;
-    use crate::changelog::FeedPost;
     use crate::db::test_support::temp_db;
+    use crate::news::FeedPost;
 
     fn fresh_post() -> FeedPost {
         FeedPost {
+            source: crate::news::Source::Changelog,
             guid: "a".to_owned(),
             title: "A".to_owned(),
             url: "https://github.blog/changelog/a".to_owned(),
             published_at: Utc.with_ymd_and_hms(2026, 12, 1, 10, 0, 0).unwrap(),
             kind: None,
-            products: vec![],
+            labels: vec![],
             body_html: "<p>Body</p>".to_owned(),
         }
     }
@@ -104,16 +96,16 @@ mod tests {
     fn should_report_unseen_for_a_fresh_post_and_pass_on_the_last_check() {
         let (_dir, mut conn) = temp_db();
         let tx = conn.transaction().unwrap();
-        changelog::upsert_posts(&tx, &[fresh_post()]).unwrap();
+        news::upsert_posts(&tx, &[fresh_post()]).unwrap();
         tx.commit().unwrap();
         let db: ClosableDb = Mutex::new(Some(conn));
-        let check = ChangelogCheck {
+        let check = NewsCheck {
             at: "2026-12-01T10:00:00Z".to_owned(),
             ok: true,
             next_at: "2026-12-01T14:00:00Z".to_owned(),
         };
 
-        let result = read_changelog(&db, Some(check.clone())).unwrap();
+        let result = read_news(&db, Some(check.clone())).unwrap();
 
         assert_eq!(result.posts.len(), 1);
         assert!(result.has_unseen);
@@ -123,10 +115,10 @@ mod tests {
     }
 
     #[test]
-    fn should_return_an_empty_changelog_and_fail_body_reads_when_signed_out() {
+    fn should_return_an_empty_news_and_fail_body_reads_when_signed_out() {
         let db: ClosableDb = Mutex::new(None);
 
-        let result = read_changelog(&db, None).unwrap();
+        let result = read_news(&db, None).unwrap();
 
         assert!(result.posts.is_empty());
         assert!(!result.has_unseen);
@@ -136,10 +128,10 @@ mod tests {
 
 /// Starts a check now instead of at the next scheduled time. Signed out, there is no loop to wake.
 #[tauri::command]
-pub async fn refresh_changelog(app: AppHandle) {
+pub async fn refresh_news(app: AppHandle) {
     if let Some(handle) = app
         .state::<AppState>()
-        .changelog
+        .news
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
