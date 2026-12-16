@@ -340,6 +340,10 @@ Closing the window hides it, and the app keeps checking GitHub and sending alert
 
 GitThreads updates itself on every supported system, with no setting to turn it off. It looks for a new version at launch and every few hours, downloads it in the background, and installs only a version signed with the GitThreads release key. It never restarts on its own: a ready version installs from Restart to update GitThreads in the account menu, or when the user quits, unless that install would ask for a password. A failed check shows nothing and retries at the next check (`docs/adr/2026-12-02-app-updates.md`).
 
+The longer a ready version waits, the more the dot and the Restart item ask for attention. The level is ready (green) for the first 7 days, soon (yellow) until day 14, and urgent (orange) after that. There is no red level: red means an error or a destructive action, and a red Restart item would read as destructive. A screen reader hears the level in the hidden text on the account menu button, so color is not the only signal, and a change of level is not announced, because it would interrupt unrelated work.
+
+The clock starts when the app first has any newer version ready. A newer release replaces the ready version but does not restart the clock. A relaunch does not restart it either: the app clears its downloaded packages at every launch, and a user whose install needs a password quits without installing, so a clock kept only in memory would return them to green at every launch. The app saves when waiting started, and the saved time is dropped when the running version differs from the one that was running when it was saved, which is after the user updates. Losing the saved time only restarts the clock at green.
+
 When a newer GitThreads saved the local data, the app opens on an out-of-date screen that offers the update directly (`docs/adr/2026-11-23-out-of-date-launch.md`, `docs/adr/2026-12-02-update-from-out-of-date-screen.md`).
 
 ## Data
