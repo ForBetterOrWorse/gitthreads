@@ -323,6 +323,41 @@ Known gaps:
 - A post edited on GitHub updates in the app only while it is on its feed's newest page. Older pages are read only to fill a gap.
 - A change to a feed's format stops new posts from that source until the app is updated. Saved posts stay.
 
+## GitHub status
+
+GitHub status shows GitHub's own service status inside the app, so when the inbox stops updating the user can see whether GitHub is the cause without opening githubstatus.com. A button in the navigation footer shows the overall state and opens a full page, like Settings, with the open incidents and every GitHub service's state.
+
+Model:
+
+- **A service** is one part of GitHub that the status page reports on, such as Pull Requests or Actions. Each has one of GitHub's five states, from operational to major outage. GitHub calls a service a component.
+- **An incident** is an open problem GitHub has posted, with an impact, a stage (investigating, identified, or monitoring), and its latest update. It may name the services it affects, and often names none.
+- **The overall state** is the worst of GitHub's own indicator, each open incident's impact, and each service's state. The incidents count because GitHub's indicator can stay normal while an incident is open (observed 2026-12-17). When the app has had no good check for 15 minutes, the state is unknown.
+- **The services that affect the app** are API Requests, Issues, and Pull Requests. An outage in one of them is the only thing that raises the outage banner.
+- **Checks** run when a session starts and every 5 minutes, and at once when the status page opens or the sync starts failing, at most once a minute. The result lives in memory, so a restart checks again.
+
+Key decisions:
+
+- **Status explains a failure and never changes a retry.** A failing sync during an incident says GitHub has an incident and offers View GitHub status. Its backoff and the rate-limit gate stay as they are, because status is a late and coarse signal, and holding the sync during an incident that doesn't touch the app would stall an inbox that still works (`docs/adr/2026-12-17-github-status-page.md`).
+- **The banner shows only for an outage GitHub ties to a service the app needs.** An incident that names no service could be about anything, so it changes the footer icon and shows on the page but raises no banner. Guessing the service from an incident's title or severity would sometimes warn about an outage that doesn't affect the app. A lighter state, or an outage elsewhere, such as in Actions, changes only the footer icon.
+- **The outage banner is a warning, not an error.** The inbox stays readable during an outage, and a red banner would outrank the failure it explains. Dismissing it hides it until the set of services in an outage changes.
+- **One banner, not two.** When the sync is failing during an outage that affects the app, the outage banner also gives the next try, and the failing banner hides.
+- **State icons, not the GitHub logo.** The footer shows a check, warning, or cross icon. GitHub's logo rules forbid modifying the logo or adding design elements to it, so a badge on it is out.
+- **No dot on the account avatar.** That dot already means a new version is ready.
+- **Services come from GitHub's data.** The page lists the services GitHub shows, in GitHub's order, so a service GitHub adds appears without an app release. Only the three services that affect the app are fixed in code.
+
+How it differs from githubstatus.com:
+
+- **Current state only.** githubstatus.com shows planned maintenance ahead of time. The app shows maintenance only as a service's state while the work runs.
+- **No uptime history.** githubstatus.com draws 90 days of bars per service from data it doesn't publish as JSON (observed 2026-12-17). The app shows each service's current state.
+- **Latest update only.** githubstatus.com shows an incident's whole timeline. The app shows the latest update and links to the incident's page.
+
+Known gaps:
+
+- GitHub often posts an incident many minutes after errors start (observed 2026-12-17), so a failing sync can go unexplained until GitHub posts one.
+- An incident that names no service never raises the banner, even when it affects the inbox. 14 of GitHub's last 50 incidents named no service (observed 2026-12-17).
+- The services that affect the app are fixed in code by GitHub's component ids. If GitHub rebuilds its status page and the ids change, the banner stops showing, while the page still lists every service.
+- A failing sync within a minute of the last status check waits for the next scheduled check, up to 5 minutes, before it names the incident.
+
 ## Accounts and sign-out
 
 One account is signed in at a time, and each account's data lives in its own folder on the user's computer (`docs/adr/2026-11-29-per-account-storage.md`, `docs/adr/2026-11-30-single-account-database.md`). Sign-in methods are in `docs/adr/2026-11-17-sign-in-methods.md`.

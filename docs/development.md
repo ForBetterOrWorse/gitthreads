@@ -199,14 +199,14 @@ A mock-mode app runs next to an installed GitThreads, so the two can be compared
 
 In mock mode, both sign-in methods work with no real account. The token step accepts the mock tokens listed under "Mock tokens". "Sign in with GitHub" waits on the code screen until you approve it with `pnpm mock:tick device-flow approve <account>` (see "Device sign-in (OAuth)"), so you choose the account at that moment.
 
-| Script                            | Purpose                                                                                                                                                                                                                                                                        |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pnpm mock-server`                | Start the mock server on `http://127.0.0.1:4010`, plus the control listener on `http://127.0.0.1:4011`                                                                                                                                                                         |
-| `pnpm dev:mock`                   | One terminal: the mock server, the Tauri app pointed at it, and single-key controls (see below)                                                                                                                                                                                |
-| `pnpm dev:mock-app`               | Start only the app pointed at the mock server (`GITTHREADS_MOCK=1` and the URLs), for running the server in another terminal                                                                                                                                                   |
-| `pnpm debug:mock`                 | macOS only. One terminal: the mock server, a freshly built debug `.app` pointed at it, and single-key controls (see "Debug build against the mock server")                                                                                                                     |
-| `pnpm debug:mock-app`             | macOS only. Build the debug `.app` and start it pointed at the mock server, for running the server in another terminal                                                                                                                                                         |
-| `pnpm mock:tick [kind] [account]` | Post a tick (default `new`) to one account, or to `mainuser` and `otheruser` when none is named. Also `scenario <name>`, `device-flow <outcome> [account]`, `oauth-lifetime <seconds>`, `oauth-expire`, `offline`, `online`, and `reset`. It calls the control port every time |
+| Script                            | Purpose                                                                                                                                                                                                                                                                                                 |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm mock-server`                | Start the mock server on `http://127.0.0.1:4010`, plus the control listener on `http://127.0.0.1:4011`                                                                                                                                                                                                  |
+| `pnpm dev:mock`                   | One terminal: the mock server, the Tauri app pointed at it, and single-key controls (see below)                                                                                                                                                                                                         |
+| `pnpm dev:mock-app`               | Start only the app pointed at the mock server (`GITTHREADS_MOCK=1` and the URLs), for running the server in another terminal                                                                                                                                                                            |
+| `pnpm debug:mock`                 | macOS only. One terminal: the mock server, a freshly built debug `.app` pointed at it, and single-key controls (see "Debug build against the mock server")                                                                                                                                              |
+| `pnpm debug:mock-app`             | macOS only. Build the debug `.app` and start it pointed at the mock server, for running the server in another terminal                                                                                                                                                                                  |
+| `pnpm mock:tick [kind] [account]` | Post a tick (default `new`) to one account, or to `mainuser` and `otheruser` when none is named. Also `scenario <name>`, `device-flow <outcome> [account]`, `oauth-lifetime <seconds>`, `oauth-expire`, `github-status <state>`, `offline`, `online`, and `reset`. It calls the control port every time |
 
 ### Single-key controls
 
@@ -256,6 +256,24 @@ Invalid values fall back to the default.
 The mock server answers `GET /changelog/feed/?paged=n` and `GET /blog/feed/?paged=n` with GitHub's changelog and blog feed formats, each from its own fixture. Each pages 10 at a time and answers 404 past the end. Post dates are relative to the request, from today back to 40 days, so the app's 30-day paging cutoff shows. Image and video URLs in the fixture point at the live `https://blog.github.com`, so media needs a network connection.
 
 In mock mode the app reads both feeds, with no override needed. `GITTHREADS_CHANGELOG_URL` and `GITTHREADS_BLOG_URL` point one at another feed, such as a captured copy of the live one. The variables work only in a debug build with `GITTHREADS_MOCK=1`, and only for a loopback URL. Any other value falls back to the mock server's feed, and a release build never reads them. The news requests carry no token and are not part of the mock scenarios, so `rate-limited` and `server-error` leave it alone. `pnpm mock:tick offline` closes the listener, so the checks fail and the screen's empty state shows when the next check runs.
+
+### GitHub status
+
+The mock server answers `GET /github-status/summary.json` in the format of githubstatus.com's `summary.json`, with GitHub's component ids and names (observed 2026-12-17), so the services that affect the app match. Incident times are relative to the request, so incidents look current. Set the state with `pnpm mock:tick github-status <state>` or `POST /__mock/github-status {"state": "<state>"}`. A restart or `pnpm mock:tick reset` sets it back to `normal`.
+
+| State               | Summary                                                                | What the app shows                 |
+| ------------------- | ---------------------------------------------------------------------- | ---------------------------------- |
+| `normal`            | Every service operational, no incident                                 | Green footer icon                  |
+| `degraded-actions`  | Actions degraded, with a minor incident naming it                      | Yellow footer icon, no banner      |
+| `incident-unlisted` | Every service operational, with a minor incident that names no service | Yellow footer icon, no banner      |
+| `partial-pulls`     | Pull Requests in partial outage, with a major incident naming it       | Outage banner naming Pull Requests |
+| `major-api`         | API Requests in major outage                                           | Outage banner naming API Requests  |
+| `maintenance`       | Codespaces under maintenance                                           | Maintenance footer icon            |
+| `down`              | `503` with no body, like an outage of the status site                  | Unknown icon after 15 minutes      |
+
+The app checks every 5 minutes, so a new state shows at the next check. Opening the status page checks at once, unless the last check was less than a minute ago. The summary is not part of the mock scenarios, so combine a scenario with a state to see a failing sync explained: `pnpm mock:tick scenario server-error` plus `pnpm mock:tick github-status incident-unlisted` shows the failing banner naming an incident, and with `partial-pulls` one outage banner gives the next try. `pnpm mock:tick offline` closes the listener, so status checks fail too.
+
+`GITTHREADS_STATUS_URL` points the app at another summary, such as a captured copy of the live one. Like the feed overrides, it works only in a debug build with `GITTHREADS_MOCK=1`, and only for a loopback URL.
 
 ### New versions
 
@@ -377,7 +395,8 @@ Control routes ignore scenarios and need no token. Scenarios, offline, `oauth-li
 | `POST /__mock/device-flow`    | `{ "outcome": "...", "account": "..." }` | Sets the device sign-in outcome and the account it signs in (below). `400` for an unknown outcome, or an account that is missing or unknown where one is required. |
 | `POST /__mock/oauth-lifetime` | `{ "seconds": n }`                       | Sets the lifetime of OAuth access tokens issued from now on                                                                                                        |
 | `POST /__mock/oauth-expire`   | none                                     | Expires every issued OAuth access token (`401` until refreshed)                                                                                                    |
-| `POST /__mock/reset`          | none                                     | Regenerates every inbox, clears done threads, the scenario, and the device outcome                                                                                 |
+| `POST /__mock/github-status`  | `{ "state": "..." }`                     | Sets the GitHub status the summary shows (see "GitHub status"). `400` for an unknown state.                                                                        |
+| `POST /__mock/reset`          | none                                     | Regenerates every inbox, clears done threads, the scenario, and the device outcome, and sets the GitHub status back to `normal`                                    |
 
 ### Device sign-in (OAuth)
 
