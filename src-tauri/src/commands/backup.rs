@@ -163,17 +163,15 @@ fn merge_in_transaction(
     Ok(summary)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     fn mode_of(path: &Path) -> u32 {
         use std::os::unix::fs::PermissionsExt;
         fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
 
-    #[cfg(unix)]
     #[test]
     fn should_create_the_export_file_with_mode_0600() {
         let dir = tempfile::tempdir().unwrap();
@@ -183,7 +181,6 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"{}");
     }
 
-    #[cfg(unix)]
     #[test]
     fn should_set_mode_0600_when_overwriting_an_existing_0644_file() {
         use std::os::unix::fs::PermissionsExt;

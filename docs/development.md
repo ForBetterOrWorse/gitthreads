@@ -52,6 +52,7 @@ Run from the repository root.
 | `pnpm test`        | Run the UI tests                                                                                                                              |
 | `pnpm test:rust`   | Run the Rust tests                                                                                                                            |
 | `pnpm lint`        | Lint with ESLint                                                                                                                              |
+| `pnpm lint:rust`   | Lint the Rust code with Clippy, with warnings as errors                                                                                       |
 | `pnpm typecheck`   | Type-check the UI and `mock-server`                                                                                                           |
 | `pnpm check:api`   | Report changes in GitHub's REST and GraphQL APIs that touch the app ([API change watch](#api-change-watch))                                   |
 
@@ -65,10 +66,11 @@ The library builds as `rlib` only (`crate-type` in `src-tauri/Cargo.toml`). Taur
 
 ## Checks before a commit
 
-Run all five. Each must pass with no errors:
+Run all six. Each must pass with no errors:
 
 ```bash
 pnpm lint
+pnpm lint:rust
 pnpm format:check
 pnpm typecheck
 pnpm test
@@ -81,11 +83,11 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 
 `.github/workflows/ci.yml` runs on every pull request. On each push to `main`, the Release workflow calls it, and a pass there lets it update the release PR or build a release (see `docs/releasing.md`):
 
-| Job              | Runs on                                           | What it checks                                                                                                                                                                           |
-| ---------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lint-workflows` | Ubuntu                                            | `actionlint` and `zizmor` on the workflow files                                                                                                                                          |
-| `test-webview`   | Ubuntu                                            | `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test`                                                                                                                          |
-| `test-rust`      | macOS, Windows, and Ubuntu 22.04, each on its own | `pnpm build:web`, then `pnpm test:rust`. On macOS it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding you did not regenerate and commit fails the run |
+| Job              | Runs on                                           | What it checks                                                                                                                                                                                                |
+| ---------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lint-workflows` | Ubuntu                                            | `actionlint` and `zizmor` on the workflow files                                                                                                                                                               |
+| `test-webview`   | Ubuntu                                            | `pnpm lint`, `pnpm format:check` (Prettier and `cargo fmt`), `pnpm typecheck`, `pnpm test`                                                                                                                    |
+| `test-rust`      | macOS, Windows, and Ubuntu 22.04, each on its own | `pnpm build:web`, then `pnpm lint:rust` and `pnpm test:rust`. On macOS it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding you did not regenerate and commit fails the run |
 
 - **`test-rust` waits for `lint-workflows` and `test-webview`.** The three-OS matrix is the costly part, so it does not start when a cheap check has already failed. A new push cancels the run in progress.
 - **`pnpm build:web` comes first** because `tauri::generate_context!` embeds `dist/` at compile time, and a fresh checkout has none.
@@ -127,6 +129,7 @@ Mock mode keeps its sign-ins in files in the data folder, so it needs no credent
 | `active-account`                                         | The user id of the signed-in real account. Missing while signed out                                                                                    |
 | `active-account-mock`                                    | The user id of the signed-in account in mock mode                                                                                                      |
 | `mock-token-<id>`                                        | The mock-mode sign-in of the account with GitHub user id `<id>`. A real sign-in lives in the system credential store, as the item `github-token-<id>`. |
+| `update-waiting.json`                                    | When a ready new version first waited, and the version that was running then. Not tied to any account                                                  |
 | `.window-state.json`                                     | The window's size and position                                                                                                                         |
 | `.window-state-mock.json`                                | The same in mock mode                                                                                                                                  |
 | `webview/<uuid>/`                                        | Linux and Windows only: one webview data folder per account and one for the sign-in screen, real and mock alike (see below)                            |
@@ -279,8 +282,9 @@ Each step is `pnpm check:new-version <step>`, and it prints what to look for. Ru
 1. `prepare`: builds the signed next patch version (`0.1.1` when `src-tauri/Cargo.toml` says `0.1.0`) and copies its package and `.sig` file to `$TMPDIR/gitthreads-update`.
 2. `serve` in one terminal: starts the mock server with that package.
 3. `app` in another: rebuilds the debug app at the current version (`0.1.0`) and starts it pointed at the mock server. Sign in with `ghp_mainuser` if the sign-in screen shows.
-4. Within a few seconds the account menu button shows a dot, and so does the menu's Settings item. Settings opens at General with the banner "GitThreads 0.1.1 is ready." and **Restart to update** at the top, with no second line because this Mac installs at quit. Switch to Data: the banner stays. VoiceOver reads "New version ready" on the menu button.
-5. Click **Restart to update**. The button shows its spinner, the app closes, and a new window opens. macOS relaunches the app through `open`, which drops the mock variables, so the new copy opens the real accounts' data: expect the sign-in screen, or the real inbox and a Keychain prompt if a real account is signed in (Deny is fine). If a real account is signed in, it shows no banner and no dot. If no window opens after the restart, the relaunch failed.
+4. Within a few seconds the account menu button shows a green dot. The menu has a green **Restart to update GitThreads** item at the bottom. Settings has no update banner. VoiceOver reads "New GitThreads version ready" on the menu button.
+   To see yellow or orange, quit the app and open `update-waiting.json` in the app data folder (see "Local data"). Move `since` back 8 days for yellow ("GitThreads update recommended") or 15 days for orange ("GitThreads update strongly recommended"), keep `fromVersion` equal to the running version, and run `app` again. An installed copy of GitThreads shares this file, so launching a copy of another version deletes it.
+5. Open the account menu and click **Restart to update GitThreads**. The menu item shows its spinner while the update installs, then the app closes and a new window opens. macOS relaunches the app through `open`, which drops the mock variables, so the new copy opens the real accounts' data: expect the sign-in screen, or the real inbox and a Keychain prompt if a real account is signed in (Deny is fine). If a real account is signed in, it shows no dot. If no window opens after the restart, the relaunch failed.
 6. Quit the new copy, then run `version`. It prints `0.1.1`.
 7. Run `app` again (back to `0.1.0`). When the dot shows, quit with Cmd+Q. `version` prints `0.1.1`.
 8. Refusals. Stop the server and run `serve 0.1.2` (the signature says `0.1.1`), then `app`. No dot shows, and the app's terminal logs `gitthreads: could not download GitThreads 0.1.2: ...`. Then stop the server, run `tamper` (it corrupts the prepared package), and run `serve` and `app` again: no dot, and the same kind of log line. `prepare` restores the package.

@@ -277,7 +277,7 @@ The groups add up: turning a repository off never mutes a Need attention alert. 
 
 The GitHub news screen shows GitHub's own announcements inside the app, so the user sees a change to GitHub without leaving the inbox. It is separate from notifications: a post is not a thread, and it never raises a desktop alert or counts toward the Inbox number.
 
-The user switches between it and the inbox from the account menu. While a post has arrived that the user has not yet seen in the list, the menu item carries a text label, not a dot, because the Settings item already uses a dot for a new version. The unread counts on the screen are separate. The screen has the same three panes as the inbox, with the post groups, the posts, and the open post. The pane keys move to the first, second, and third pane on every screen. A post's links open in the browser.
+The user switches between it and the inbox from the account menu. While a post has arrived that the user has not yet seen in the list, the menu item carries a text label, not a dot, because the account menu button already uses a dot for a new version. The unread counts on the screen are separate. The screen has the same three panes as the inbox, with the post groups, the posts, and the open post. The pane keys move to the first, second, and third pane on every screen. A post's links open in the browser.
 
 Model:
 
@@ -338,7 +338,11 @@ Closing the window hides it, and the app keeps checking GitHub and sending alert
 
 ## New versions
 
-GitThreads updates itself on every supported system, with no setting to turn it off. It looks for a new version at launch and every few hours, downloads it in the background, and installs only a version signed with the GitThreads release key. It never restarts on its own: a ready version installs from Restart to update in Settings, or when the user quits, unless that install would ask for a password. A failed check shows nothing and retries at the next check (`docs/adr/2026-12-02-app-updates.md`).
+GitThreads updates itself on every supported system, with no setting to turn it off. It looks for a new version at launch and every few hours, downloads it in the background, and installs only a version signed with the GitThreads release key. It never restarts on its own: a ready version installs from Restart to update GitThreads in the account menu, or when the user quits, unless that install would ask for a password. A failed check shows nothing and retries at the next check (`docs/adr/2026-12-02-app-updates.md`).
+
+The longer a ready version waits, the more the dot and the Restart item ask for attention. The level is ready (green) for the first 7 days, soon (yellow) until day 14, and urgent (orange) after that. There is no red level: red means an error or a destructive action, and a red Restart item would read as destructive. A screen reader hears the level in the hidden text on the account menu button, so color is not the only signal, and a change of level is not announced, because it would interrupt unrelated work.
+
+The clock starts when the app first has any newer version ready. A newer release replaces the ready version but does not restart the clock. A relaunch does not restart it either: the app clears its downloaded packages at every launch, and a user whose install needs a password quits without installing, so a clock kept only in memory would return them to green at every launch. The app saves when waiting started, and the saved time is dropped when the running version differs from the one that was running when it was saved, which is after the user updates. Losing the saved time only restarts the clock at green.
 
 When a newer GitThreads saved the local data, the app opens on an out-of-date screen that offers the update directly (`docs/adr/2026-11-23-out-of-date-launch.md`, `docs/adr/2026-12-02-update-from-out-of-date-screen.md`).
 
