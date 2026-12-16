@@ -94,7 +94,15 @@ export async function startMockServer({ port = DEFAULT_PORT, controlPort = 0, se
       state.offline = on;
     },
   };
-  const server = createServer(...(log ? [createLogHandler(log)] : []), ...createRestHandlers(state), ...createGraphqlHandlers(state), ...createOAuthHandlers(state), ...createUpdateHandlers(update), ...createChangelogHandlers(), ...createControlHandlers(state, hooks));
+  const server = createServer(
+    ...(log ? [createLogHandler(log)] : []),
+    ...createRestHandlers(state),
+    ...createGraphqlHandlers(state),
+    ...createOAuthHandlers(state),
+    ...createUpdateHandlers(update),
+    ...createChangelogHandlers(),
+    ...createControlHandlers(state, hooks)
+  );
   const controlServer = createServer(...createControlHandlers(state, hooks));
   boundPort = await listen(server, port);
   let boundControlPort: number;
