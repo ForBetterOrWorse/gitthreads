@@ -1,4 +1,4 @@
-/** Pixel height of one row. Matches the `block-size` in `thread-row.module.css` (48px + 8px tokens). */
+/** Pixel height of one row. Matches the `block-size` in `list-row.module.css` (48px + 8px tokens). */
 export const ROW_HEIGHT = 56;
 
 const UNITS: { unit: Intl.RelativeTimeFormatUnit; seconds: number }[] = [

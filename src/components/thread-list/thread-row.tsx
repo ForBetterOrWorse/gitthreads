@@ -15,16 +15,17 @@ import {
   WorkflowIcon,
   type Icon,
 } from '@primer/octicons-react';
-import { Checkbox, Label, RelativeTime } from '@primer/react';
-import type { ChangeEvent, CSSProperties, KeyboardEvent, MouseEvent } from 'react';
+import { Label } from '@primer/react';
+import type { KeyboardEvent } from 'react';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import type { ListItem } from '../../inbox/select-items';
 import type { SubjectType } from '../../ipc/bindings/SubjectType';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { TriageKind } from '../../store/inbox-store';
+import { ListRow } from './list-row';
 import { formatRelative } from './list-metrics';
 import { RowActions } from './row-actions';
-import styles from './thread-row.module.css';
+import styles from './list-row.module.css';
 
 const SUBJECT_ICONS: Record<SubjectType, Icon> = {
   Issue: IssueOpenedIcon,
@@ -134,77 +135,46 @@ export function ThreadRow({
 }: ThreadRowProps) {
   const { thread, attention } = item;
   const unread = attention ? attention.unread : thread.unread;
+  const time = attention ? attention.latestEventAt : thread.updatedAt;
   const category = showCategory && attention ? ATTENTION_LABELS[attention.category] : null;
   const { icon: SubjectIcon, tone, state } = subjectVisual(thread);
-  const label = [unread ? 'Unread' : null, state, thread.number === null ? thread.title : `${thread.title} #${thread.number}`, category, thread.repoFullName, formatRelative(attention ? attention.latestEventAt : thread.updatedAt)]
-    .filter(Boolean)
-    .join(', ');
-  const position = { '--row-offset': `${offset}px` } as CSSProperties;
-
-  function handleClick(event: MouseEvent<HTMLDivElement>) {
-    // A click in the row's action menu bubbles here through React's tree, though the menu renders outside the row.
-    if (!event.currentTarget.contains(event.target as Node) || (event.target as HTMLElement).closest('input, button, a')) {
-      return;
-    }
-    onOpen(item.key);
-  }
-
-  function handleSelectChange(event: ChangeEvent<HTMLInputElement>) {
-    const click = event.nativeEvent;
-    onToggleSelect(item.key, click instanceof MouseEvent && click.shiftKey);
-  }
-
-  function handleFocus() {
-    onFocusRow(item.key);
-  }
-
-  const interactive = exiting
-    ? { 'aria-hidden': true, inert: true }
-    : {
-        ref: (element: HTMLDivElement | null) => registerRow(item.key, element),
-        role: 'row',
-        'aria-label': label,
-        'aria-rowindex': index + 1,
-        'aria-current': open ? ('true' as const) : undefined,
-        'aria-selected': selected,
-        'data-item-key': item.key,
-        tabIndex: tabbable ? 0 : -1,
-        onClick: handleClick,
-        onFocus: handleFocus,
-        onKeyDown,
-      };
+  const label = [unread ? 'Unread' : null, state, thread.number === null ? thread.title : `${thread.title} #${thread.number}`, category, thread.repoFullName, formatRelative(time)].filter(Boolean).join(', ');
 
   return (
-    <div {...interactive} data-unread={unread} data-selected={selected} data-sliding={sliding} data-entering={entering} data-exiting={exiting} className={styles.row} style={position}>
-      <div role="gridcell" className={styles.cell}>
-        <Checkbox aria-label={`Select ${thread.title}`} checked={selected} onChange={handleSelectChange} tabIndex={-1} />
-      </div>
-      <div role="gridcell" className={`${styles.cell} ${styles.content}`}>
-        <span className={styles.dot} data-testid={unread ? 'unread-dot' : undefined} aria-hidden="true" />
-        <SubjectIcon className={styles.icon} data-tone={tone} />
-        <div className={styles.text}>
-          <div className={styles.titleLine}>
-            <div title={thread.title} className={styles.title}>
-              {thread.title}
-            </div>
-            {thread.number === null ? null : <span className={styles.number}>{`#${thread.number}`}</span>}
-          </div>
-          {showRepoName ? (
-            <div className={category === null ? styles.meta : `${styles.meta} ${styles.labeledMeta}`}>
-              <span className={styles.repo}>{thread.repoFullName}</span>
-              {category === null ? null : <Label variant="secondary">{category}</Label>}
-            </div>
-          ) : null}
+    <ListRow
+      id={item.key}
+      index={index}
+      offset={offset}
+      label={label}
+      title={thread.title}
+      unread={unread}
+      time={time}
+      open={open}
+      tabbable={tabbable}
+      selected={selected}
+      icon={<SubjectIcon className={styles.icon} data-tone={tone} />}
+      actions={<RowActions thread={thread} attention={attention} unavailableReason={unavailableReason} onAction={onAction} />}
+      onToggleSelect={onToggleSelect}
+      registerRow={registerRow}
+      onOpen={onOpen}
+      onKeyDown={onKeyDown}
+      onFocusRow={onFocusRow}
+      sliding={sliding}
+      entering={entering}
+      exiting={exiting}
+    >
+      <div className={styles.titleLine}>
+        <div title={thread.title} className={styles.title}>
+          {thread.title}
         </div>
+        {thread.number === null ? null : <span className={styles.number}>{`#${thread.number}`}</span>}
       </div>
-      <div role="gridcell" className={`${styles.cell} ${styles.trailing}`}>
-        <span className={styles.time}>
-          <RelativeTime date={new Date(attention ? attention.latestEventAt : thread.updatedAt)} />
-        </span>
-        <div className={styles.actions}>
-          <RowActions thread={thread} attention={attention} unavailableReason={unavailableReason} onAction={onAction} />
+      {showRepoName ? (
+        <div className={category === null ? styles.meta : `${styles.meta} ${styles.labeledMeta}`}>
+          <span className={styles.repo}>{thread.repoFullName}</span>
+          {category === null ? null : <Label variant="secondary">{category}</Label>}
         </div>
-      </div>
-    </div>
+      ) : null}
+    </ListRow>
   );
 }
