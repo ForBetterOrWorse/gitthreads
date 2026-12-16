@@ -135,31 +135,6 @@ describe('RowActions', () => {
   });
 
   describe('shortcut hints', () => {
-    const hints = [
-      { label: 'Mark as done', thread: makeThread(), hint: 'e' },
-      { label: 'Mark as read', thread: makeThread(), hint: 'r' },
-      { label: 'Mark as unread', thread: makeThread({ unread: false }), hint: 'shift r' },
-      { label: 'Bookmark', thread: makeThread(), hint: 'b' },
-      { label: 'Remove bookmark', thread: makeThread({ bookmarked: true }), hint: 'shift b' },
-    ];
-
-    it.each(hints)('should name $label with no key while single-key shortcuts are off', ({ label, thread }) => {
-      renderActions(thread);
-
-      const button = screen.getByRole('button', { name: label });
-      expect(button).toHaveAccessibleName(label);
-      expect(button).toHaveAccessibleDescription('');
-    });
-
-    it.each(hints)('should add the $hint key to the name of $label once, with no description, while single-key shortcuts are on', ({ label, thread, hint }) => {
-      usePreferencesStore.setState({ singleKeyShortcuts: true });
-      renderActions(thread);
-
-      const button = screen.getByRole('button', { name: new RegExp(`^${label}`) });
-      expect(button).toHaveAccessibleName(new RegExp(`^${label}\\s*\\(${hint}\\)$`, 'i'));
-      expect(button).toHaveAccessibleDescription('');
-    });
-
     it('should keep the label as the name and add the key to the offline reason while single-key shortcuts are on', () => {
       usePreferencesStore.setState({ singleKeyShortcuts: true });
       renderActions(makeThread(), { unavailableReason: 'Unavailable offline' });

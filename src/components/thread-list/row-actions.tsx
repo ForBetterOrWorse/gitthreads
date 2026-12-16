@@ -6,9 +6,9 @@ import { itemKey } from '../../inbox/select-items';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
 import type { TriageKind } from '../../store/inbox-store';
-import { usePreferencesStore } from '../../store/preferences-store';
 import { openItemOnGithub } from '../conversation/open-on-github';
 import { OPENS_BROWSER_ICON } from '../external-button';
+import { ShortcutIconButton } from '../shortcut-icon-button';
 import { ActionMenuItem, OpenOnGithubMenuItem } from './action-menu-items';
 
 type RowActionsProps = {
@@ -63,7 +63,6 @@ const IN_MENU: ReadonlySet<TriageKind> = new Set(['subscribe', 'unsubscribe']);
  * A done thread offers only its bookmark toggle, so Open on GitHub is a button beside it.
  */
 export function RowActions({ thread, attention = null, unavailableReason, onAction }: RowActionsProps) {
-  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
   const key = itemKey(thread.id, attention?.category);
   const actions = actionsFor(thread, attention);
 
@@ -80,12 +79,12 @@ export function RowActions({ thread, attention = null, unavailableReason, onActi
         .map(({ kind, label, icon }) => {
           const reason = reasonFor(kind, unavailableReason);
           return (
-            <IconButton
+            <ShortcutIconButton
               key={kind}
               icon={icon}
               aria-label={label}
               description={reason ?? undefined}
-              keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS[kind] : undefined}
+              shortcut={SHORTCUT_KEYS[kind]}
               aria-disabled={reason !== null}
               variant="invisible"
               size="small"
@@ -95,7 +94,7 @@ export function RowActions({ thread, attention = null, unavailableReason, onActi
           );
         })}
       {thread.isDone ? (
-        <IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" keybindingHint={singleKeyShortcuts ? 'o' : undefined} variant="invisible" size="small" tabIndex={-1} onClick={() => openItemOnGithub(key)} />
+        <ShortcutIconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" shortcut="o" variant="invisible" size="small" tabIndex={-1} onClick={() => openItemOnGithub(key)} />
       ) : (
         <ActionMenu>
           <ActionMenu.Anchor>

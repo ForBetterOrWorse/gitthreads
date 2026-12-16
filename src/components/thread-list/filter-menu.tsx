@@ -1,8 +1,8 @@
 import { BellIcon, CheckCircleIcon, DotFillIcon, DotIcon, FilterIcon, GitMergeIcon, GitPullRequestDraftIcon, GitPullRequestIcon, HubotIcon, IssueClosedIcon, IssueOpenedIcon, PersonIcon, XCircleIcon, type Icon } from '@primer/octicons-react';
-import { ActionList, ActionMenu, IconButton } from '@primer/react';
+import { ActionList, ActionMenu } from '@primer/react';
 import { type SyntheticEvent } from 'react';
-import { usePreferencesStore } from '../../store/preferences-store';
 import type { ListFilters } from '../../store/view-store';
+import { ShortcutIconButton } from '../shortcut-icon-button';
 import styles from './filter-menu.module.css';
 
 /** The trigger's id. The Shift+S shortcut clicks it to open the menu. */
@@ -74,7 +74,6 @@ type FilterMenuProps<Selection extends Record<string, readonly string[]>> = {
 /** An icon-only trigger, so the search field gets the room. A dot marks a narrowed list without opening the menu, and the name says how many choices are on. */
 export function FilterMenu<Selection extends Record<string, readonly string[]>>({ groups, selection, onSelectionChange }: FilterMenuProps<Selection>) {
   const activeCount = groups.reduce((total, group) => total + (selection[group.id]?.length ?? 0), 0);
-  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
 
   // Picking several choices is the point of the menu, so it stays open after each one.
   function select(event: SyntheticEvent, groupId: string, value: string) {
@@ -87,7 +86,7 @@ export function FilterMenu<Selection extends Record<string, readonly string[]>>(
   return (
     <ActionMenu>
       <ActionMenu.Anchor id={FILTER_BUTTON_ID}>
-        <IconButton icon={FilterIcon} aria-label={activeCount > 0 ? `Filter, ${activeCount} on` : 'Filter'} keybindingHint={singleKeyShortcuts ? 'Shift+S' : undefined} notificationIndicator={activeCount > 0 ? 'icon' : undefined} />
+        <ShortcutIconButton icon={FilterIcon} aria-label={activeCount > 0 ? `Filter, ${activeCount} on` : 'Filter'} shortcut="Shift+S" notificationIndicator={activeCount > 0 ? 'icon' : undefined} />
       </ActionMenu.Anchor>
       <ActionMenu.Overlay align="end">
         <ActionList aria-label="Filter">

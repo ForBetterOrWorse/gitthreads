@@ -9,12 +9,12 @@ import { openLink } from '../../ipc/commands';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import type { Source } from '../../ipc/bindings/Source';
 import { useNewsStore } from '../../store/news-store';
-import { usePreferencesStore } from '../../store/preferences-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import { describeNewsLoadFailure } from '../feedback/github-errors';
 import { MissingContent } from '../feedback/missing-content';
 import { HiddenHeading } from '../hidden-heading';
+import { ShortcutIconButton } from '../shortcut-icon-button';
 import { FilterMenu, type FilterGroup } from '../thread-list/filter-menu';
 import { SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { SearchBox } from '../thread-list/search-box';
@@ -51,13 +51,11 @@ function filterGroups(posts: readonly NewsPost[], source: Source): FilterGroup[]
 type BulkAction = 'done' | 'read' | 'unread';
 
 function BulkBar({ onAction }: { onAction: (action: BulkAction) => void }) {
-  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
-  const hint = (action: BulkAction) => (singleKeyShortcuts ? SHORTCUT_KEYS[action] : undefined);
   return (
     <ActionBar aria-label="Bulk actions" size="small" flush>
-      <ActionBar.IconButton icon={CheckIcon} aria-label="Mark as done" keybindingHint={hint('done')} onClick={() => onAction('done')} />
-      <ActionBar.IconButton icon={ReadIcon} aria-label="Mark as read" keybindingHint={hint('read')} onClick={() => onAction('read')} />
-      <ActionBar.IconButton icon={DotFillIcon} aria-label="Mark as unread" keybindingHint={hint('unread')} onClick={() => onAction('unread')} />
+      <ShortcutIconButton inActionBar icon={CheckIcon} aria-label="Mark as done" shortcut={SHORTCUT_KEYS.done} onClick={() => onAction('done')} />
+      <ShortcutIconButton inActionBar icon={ReadIcon} aria-label="Mark as read" shortcut={SHORTCUT_KEYS.read} onClick={() => onAction('read')} />
+      <ShortcutIconButton inActionBar icon={DotFillIcon} aria-label="Mark as unread" shortcut={SHORTCUT_KEYS.unread} onClick={() => onAction('unread')} />
     </ActionBar>
   );
 }
