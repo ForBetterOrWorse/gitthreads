@@ -217,7 +217,7 @@ describe('AppBanners', () => {
     const props = { session, onBannerDismissed: () => {} };
     const RETRY_AT = '2026-06-01T15:42:00Z';
     const OUTAGE = /GitHub reports an outage in/;
-    const INCIDENT = /GitHub reports an incident: Elevated errors\./;
+    const INCIDENT = /Couldn't update your inbox because GitHub has an incident\./;
     const incident: Incident = { id: 'abc', name: 'Elevated errors', stage: 'investigating', impact: 'partialOutage', startedAt: '', updatedAt: '', latestUpdate: null, url: null, serviceIds: [] };
     const setStatus = (appOutage: string[], incidents: Incident[] = []) => {
       const status: GithubStatus = { overall: 'partialOutage', services: [], incidents, appOutage };
@@ -232,7 +232,7 @@ describe('AppBanners', () => {
       render(<AppBanners {...props} />);
 
       expect(screen.getAllByRole('region')).toHaveLength(1);
-      expect(screen.getByText(`GitHub reports an outage in Pull Requests. Couldn't update your inbox. You don't need to do anything. GitThreads will try again at ${formatTime(RETRY_AT)}.`)).toBeInTheDocument();
+      expect(screen.getByText(`Couldn't update your inbox because GitHub has an outage in Pull Requests. GitThreads will try again at ${formatTime(RETRY_AT)}.`)).toBeInTheDocument();
     });
 
     it('should name the incident in the failing banner when no app service is down', async () => {

@@ -82,16 +82,6 @@ export function GithubStatusPage({ onBack }: GithubStatusPageProps) {
     void refreshGithubStatus();
   }, []);
 
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !event.defaultPrevented) {
-        onBack();
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onBack]);
-
   return (
     <div className={styles.page}>
       <header className={styles.header}>

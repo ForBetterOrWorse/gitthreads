@@ -122,8 +122,10 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
         <InboxUpdates />
         <Stack direction="horizontal" align="center" gap="cozy" padding="condensed">
           {navFooter ? <div className={styles.account}>{navFooter}</div> : null}
-          <GithubStatusButton />
-          <SyncControl refreshRef={refreshRef} />
+          <Stack direction="horizontal" align="center" gap="condensed" className={styles.buttons}>
+            <GithubStatusButton />
+            <SyncControl refreshRef={refreshRef} />
+          </Stack>
         </Stack>
       </Stack>
     </section>
@@ -162,7 +164,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
       <HiddenHeading level="h1">{inNews ? 'GitHub news' : 'GitHub inbox'}</HiddenHeading>
       <AppBanners session={session} onReplaceToken={onReplaceToken} onBannerDismissed={() => refreshRef.current?.focus()} />
       <Group className={styles.group} orientation="horizontal" defaultLayout={mainLayout.defaultLayout} onLayoutChanged={mainLayout.onLayoutChanged}>
-        <Panel id="nav" defaultSize="20%" minSize="12rem" maxSize="40%">
+        <Panel id="nav" defaultSize="20%" minSize="15rem" maxSize="40%">
           <div className={styles.nav}>
             <nav aria-label={inNews ? 'News navigation' : 'Inbox navigation'} data-pane="navigation" className={styles.navBody}>
               <HiddenHeading level="h2">{inNews ? 'News sources' : 'Navigation groups'}</HiddenHeading>

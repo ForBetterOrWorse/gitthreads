@@ -368,13 +368,9 @@ export type SyncFailureNotice = {
 export type SyncFailureContext = {
   retryAt: string | null;
   hasInbox: boolean;
-  /** Names of GitHub's open incidents. The failing text says GitHub reports one when any is open. */
+  /** Names of GitHub's open incidents. The failing text blames GitHub when any is open. */
   incidents: string[];
 };
-
-function incidentSentence(incidents: string[]): string {
-  return incidents.length === 1 ? `GitHub reports an incident: ${sentence(incidents[0])}` : 'GitHub reports incidents.';
-}
 
 /**
  * The failing banner stays yellow whatever is on screen. The sign-in banner is yellow over an inbox, which stays readable,
@@ -385,10 +381,11 @@ export function describeSyncFailure(kind: SyncFailureKind, context: SyncFailureC
     if (context.retryAt === null) {
       throw new Error('A failing sync carries the time of its next try.');
     }
-    const cause = context.incidents.length === 0 ? '' : ` ${incidentSentence(context.incidents)}`;
+    const retry = `GitThreads will try again at ${formatTime(context.retryAt)}.`;
+    const text = context.incidents.length === 0 ? `Couldn't update your inbox. You don't need to do anything. ${retry}` : `Couldn't update your inbox because GitHub has ${context.incidents.length === 1 ? 'an incident' : 'incidents'}. ${retry}`;
     return {
       title: "Couldn't update your inbox",
-      text: `Couldn't update your inbox.${cause} You don't need to do anything. GitThreads will try again at ${formatTime(context.retryAt)}.`,
+      text,
       variant: 'warning',
       tryAgain: false,
       viewStatus: context.incidents.length > 0,
@@ -409,8 +406,9 @@ export function describeSyncFailure(kind: SyncFailureKind, context: SyncFailureC
  */
 export function describeGithubOutage(services: string[], retryAt: string | null): { title: string; text: string } {
   const where = services.length > 2 ? 'several services' : services.join(' and ');
-  const effect = retryAt === null ? "Some updates may not reach GitThreads until it's fixed." : `Couldn't update your inbox. You don't need to do anything. GitThreads will try again at ${formatTime(retryAt)}.`;
-  return { title: 'GitHub outage', text: `GitHub reports an outage in ${where}. ${effect}` };
+  const text =
+    retryAt === null ? `GitHub reports an outage in ${where}. Some updates may not reach GitThreads until it's fixed.` : `Couldn't update your inbox because GitHub has an outage in ${where}. GitThreads will try again at ${formatTime(retryAt)}.`;
+  return { title: 'GitHub outage', text };
 }
 
 /** "items" when the action targets attention items (a Need attention view), "threads" otherwise. */

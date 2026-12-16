@@ -187,8 +187,8 @@ describe('describeSyncFailure', () => {
 
   it.each<[string, string[], string, boolean]>([
     ['no incident', [], `Couldn't update your inbox. You don't need to do anything. GitThreads will try again at ${at}.`, false],
-    ['one incident', ['Disruption with some GitHub services'], `Couldn't update your inbox. GitHub reports an incident: Disruption with some GitHub services. You don't need to do anything. GitThreads will try again at ${at}.`, true],
-    ['several incidents', ['Incident A', 'Incident B'], `Couldn't update your inbox. GitHub reports incidents. You don't need to do anything. GitThreads will try again at ${at}.`, true],
+    ['one incident', ['Disruption with some GitHub services'], `Couldn't update your inbox because GitHub has an incident. GitThreads will try again at ${at}.`, true],
+    ['several incidents', ['Incident A', 'Incident B'], `Couldn't update your inbox because GitHub has incidents. GitThreads will try again at ${at}.`, true],
   ])('should word a failing sync with %s', (_name, incidents, text, viewStatus) => {
     expect(failing(incidents)).toMatchObject({ text, viewStatus });
   });
@@ -206,7 +206,7 @@ describe('describeGithubOutage', () => {
   });
 
   it('should state the retry time instead when the sync is failing', () => {
-    expect(describeGithubOutage(['Pull Requests'], RETRY_AT).text).toBe(`GitHub reports an outage in Pull Requests. Couldn't update your inbox. You don't need to do anything. GitThreads will try again at ${at}.`);
+    expect(describeGithubOutage(['Pull Requests'], RETRY_AT).text).toBe(`Couldn't update your inbox because GitHub has an outage in Pull Requests. GitThreads will try again at ${at}.`);
   });
 });
 
