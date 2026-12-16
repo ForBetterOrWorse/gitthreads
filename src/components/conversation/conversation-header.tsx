@@ -6,7 +6,7 @@ import { reasonFor } from '../../inbox/github-availability';
 import { itemKey } from '../../inbox/select-items';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { OPENS_BROWSER_ICON } from '../external-button';
-import { usePreferencesStore } from '../../store/preferences-store';
+import { ShortcutIconButton } from '../shortcut-icon-button';
 import { actionsFor, SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { CiRunTitle } from './ci-run-view';
 import styles from './conversation-header.module.css';
@@ -46,7 +46,6 @@ function stateStatus(conversation: Conversation): StateStatus | null {
 export function ConversationHeader({ thread, attention = null, conversation, unavailableReason }: ConversationHeaderProps) {
   const number = thread.number ?? conversation?.number ?? null;
   const status = conversation ? stateStatus(conversation) : null;
-  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
 
   return (
     <Stack as="header" justify="center" gap="condensed" padding="normal" className={styles.header}>
@@ -71,12 +70,13 @@ export function ConversationHeader({ thread, attention = null, conversation, una
             {actionsFor(thread, attention).map(({ kind, label, icon }) => {
               const reason = reasonFor(kind, unavailableReason);
               return (
-                <ActionBar.IconButton
+                <ShortcutIconButton
                   key={kind}
+                  inActionBar
                   icon={icon}
                   aria-label={label}
                   description={reason ?? undefined}
-                  keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS[kind] : undefined}
+                  shortcut={SHORTCUT_KEYS[kind]}
                   aria-disabled={reason !== null}
                   onClick={() => {
                     if (reason === null) {
@@ -86,7 +86,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
                 />
               );
             })}
-            <ActionBar.IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" keybindingHint={singleKeyShortcuts ? 'o' : undefined} onClick={() => openItemOnGithub(itemKey(thread.id, attention?.category))} />
+            <ShortcutIconButton inActionBar icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" shortcut="o" onClick={() => openItemOnGithub(itemKey(thread.id, attention?.category))} />
           </ActionBar>
         </Stack>
       </Stack>

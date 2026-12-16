@@ -2,7 +2,7 @@ import { BellIcon, BellSlashIcon, BookmarkIcon, CheckIcon, DotFillIcon, KebabHor
 import { ActionBar, ActionList, ActionMenu, IconButton, Stack } from '@primer/react';
 import { reasonFor } from '../../inbox/github-availability';
 import type { TriageKind } from '../../store/inbox-store';
-import { usePreferencesStore } from '../../store/preferences-store';
+import { ShortcutIconButton } from '../shortcut-icon-button';
 import { ActionMenuItem, OpenOnGithubMenuItem } from './action-menu-items';
 import { SHORTCUT_KEYS } from './row-actions';
 import styles from './bulk-action-bar.module.css';
@@ -33,20 +33,19 @@ type BulkActionBarProps = {
 };
 
 export function BulkActionBar({ onAction, onOpen, unavailableReason = null }: BulkActionBarProps) {
-  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
-
   return (
     <Stack direction="horizontal" align="center" gap="condensed">
       <ActionBar aria-label="Bulk actions" size="small" flush className={styles.bar}>
         {BAR_ACTIONS.map(({ kind, label, icon }) => {
           const reason = reasonFor(kind, unavailableReason);
           return (
-            <ActionBar.IconButton
+            <ShortcutIconButton
               key={kind}
+              inActionBar
               icon={icon}
               aria-label={label}
               description={reason ?? undefined}
-              keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS[kind] : undefined}
+              shortcut={SHORTCUT_KEYS[kind]}
               aria-disabled={reason !== null}
               onClick={() => {
                 if (reason === null) {

@@ -5,12 +5,12 @@ import { useEffect, useState } from 'react';
 import { getNewsPostBody, openLink } from '../../ipc/commands';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import { useNewsStore } from '../../store/news-store';
-import { usePreferencesStore } from '../../store/preferences-store';
 import { useViewStore } from '../../store/view-store';
 import { formatDate } from '../app-shell/format-time';
 import { OPENS_BROWSER_ICON } from '../external-button';
 import { MissingContent } from '../feedback/missing-content';
 import { LinkDelegation } from '../link-delegation';
+import { ShortcutIconButton } from '../shortcut-icon-button';
 import { SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { newsKind } from './news-kind';
 import styles from './news-post-pane.module.css';
@@ -43,7 +43,6 @@ function PostBody({ guid }: { guid: string }) {
 
 function PostHeader({ post }: { post: NewsPost }) {
   const kindVisual = post.kind === null ? null : newsKind(post.source, post.kind);
-  const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
 
   return (
     <Stack direction="vertical" gap="condensed" padding="normal" className={styles.header}>
@@ -66,14 +65,15 @@ function PostHeader({ post }: { post: NewsPost }) {
         )}
         {post.labels.length === 0 ? null : <span>{post.labels.join(', ')}</span>}
         <ActionBar aria-label="News post actions" size="small" flush className={styles.actions}>
-          <ActionBar.IconButton icon={CheckIcon} aria-label="Mark as done" keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS.done : undefined} onClick={() => void useNewsStore.getState().markDone([post.guid])} />
-          <ActionBar.IconButton
+          <ShortcutIconButton inActionBar icon={CheckIcon} aria-label="Mark as done" shortcut={SHORTCUT_KEYS.done} onClick={() => void useNewsStore.getState().markDone([post.guid])} />
+          <ShortcutIconButton
+            inActionBar
             icon={post.read ? DotFillIcon : ReadIcon}
             aria-label={post.read ? 'Mark as unread' : 'Mark as read'}
-            keybindingHint={singleKeyShortcuts ? SHORTCUT_KEYS[post.read ? 'unread' : 'read'] : undefined}
+            shortcut={SHORTCUT_KEYS[post.read ? 'unread' : 'read']}
             onClick={() => void useNewsStore.getState().setRead([post.guid], !post.read)}
           />
-          <ActionBar.IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" keybindingHint={singleKeyShortcuts ? 'o' : undefined} onClick={() => void openLink(post.url)} />
+          <ShortcutIconButton inActionBar icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" shortcut="o" onClick={() => void openLink(post.url)} />
         </ActionBar>
       </Stack>
     </Stack>
