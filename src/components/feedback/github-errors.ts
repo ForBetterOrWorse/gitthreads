@@ -361,25 +361,56 @@ export type SyncFailureNotice = {
   variant: 'warning' | 'critical';
   /** The banner's Try again. */
   tryAgain: boolean;
+  /** The banner's View GitHub status, offered when it names an incident. */
+  viewStatus: boolean;
 };
+
+export type SyncFailureContext = {
+  retryAt: string | null;
+  hasInbox: boolean;
+  /** Names of GitHub's open incidents. The failing text says GitHub reports one when any is open. */
+  incidents: string[];
+};
+
+function incidentSentence(incidents: string[]): string {
+  return incidents.length === 1 ? `GitHub reports an incident: ${sentence(incidents[0])}` : 'GitHub reports incidents.';
+}
 
 /**
  * The failing banner stays yellow whatever is on screen. The sign-in banner is yellow over an inbox, which stays readable,
  * and red when there is none, since the reader has to fix it for anything to load.
  */
-export function describeSyncFailure(kind: SyncFailureKind, context: { retryAt: string | null; hasInbox: boolean }): SyncFailureNotice {
+export function describeSyncFailure(kind: SyncFailureKind, context: SyncFailureContext): SyncFailureNotice {
   if (kind === 'failing') {
     if (context.retryAt === null) {
       throw new Error('A failing sync carries the time of its next try.');
     }
-    return { title: "Couldn't update your inbox", text: `Couldn't update your inbox. You don't need to do anything. GitThreads will try again at ${formatTime(context.retryAt)}.`, variant: 'warning', tryAgain: false };
+    const cause = context.incidents.length === 0 ? '' : ` ${incidentSentence(context.incidents)}`;
+    return {
+      title: "Couldn't update your inbox",
+      text: `Couldn't update your inbox.${cause} You don't need to do anything. GitThreads will try again at ${formatTime(context.retryAt)}.`,
+      variant: 'warning',
+      tryAgain: false,
+      viewStatus: context.incidents.length > 0,
+    };
   }
   return {
     title: "Couldn't read your GitHub sign-in",
     text: "Couldn't read your GitHub sign-in. Press Try again, then choose Always Allow when macOS asks.",
     variant: context.hasInbox ? 'warning' : 'critical',
     tryAgain: true,
+    viewStatus: false,
   };
+}
+
+/**
+ * The banner for an outage GitHub ties to a service the app needs, named by `services`. The inbox stays readable, so it is a warning.
+ * While the sync is failing, `retryAt` is the time of its next try, and this banner states it in place of the failing banner.
+ */
+export function describeGithubOutage(services: string[], retryAt: string | null): { title: string; text: string } {
+  const where = services.length > 2 ? 'several services' : services.join(' and ');
+  const effect = retryAt === null ? "Some updates may not reach GitThreads until it's fixed." : `Couldn't update your inbox. You don't need to do anything. GitThreads will try again at ${formatTime(retryAt)}.`;
+  return { title: 'GitHub outage', text: `GitHub reports an outage in ${where}. ${effect}` };
 }
 
 /** "items" when the action targets attention items (a Need attention view), "threads" otherwise. */

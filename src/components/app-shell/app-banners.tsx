@@ -1,14 +1,17 @@
 import { Banner } from '@primer/react';
 import { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import type { Session } from '../../ipc/bindings/Session';
 import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 import { useQueueFailingStore } from '../../store/queue-failing-store';
 import { useSessionStore } from '../../store/session-store';
-import { refreshInbox } from '../../ipc/commands';
+import { refreshGithubStatus, refreshInbox } from '../../ipc/commands';
+import { useGithubStatusStore } from '../../store/github-status-store';
+import { useViewStore } from '../../store/view-store';
 import { selectFailingRetryAt, selectSyncFailureBanner, useSyncStore } from '../../store/sync-store';
 import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
 import { signOutErrorText } from '../sign-in/sign-out-error-text';
-import { describeQueueFailing, describeSyncFailure } from '../feedback/github-errors';
+import { describeGithubOutage, describeQueueFailing, describeSyncFailure } from '../feedback/github-errors';
 import { announce } from '../live-region/announce';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { focusPane } from '../../hooks/focus-pane';
@@ -88,9 +91,29 @@ export function AppBanners({ session, onReplaceToken, onBannerDismissed }: AppBa
   // Offline and a rate limit are other states of the same sync, so they never show beside these.
   const failureKind = useSyncStore(selectSyncFailureBanner);
   const failingRetryAt = useSyncStore(selectFailingRetryAt);
-  const syncFailure = failureKind === 'none' ? null : describeSyncFailure(failureKind, { retryAt: failingRetryAt, hasInbox: hasSynced });
+  // A stale check no longer says what GitHub's state is now.
+  const incidents = useGithubStatusStore(useShallow((store) => (store.unknown ? [] : (store.check?.status?.incidents.map((incident) => incident.name) ?? []))));
+  const appOutage = useGithubStatusStore(useShallow((store) => (store.unknown ? [] : (store.check?.status?.appOutage ?? []))));
+  const openStatus = useViewStore((store) => store.openStatus);
+  const [dismissedOutage, setDismissedOutage] = useState<string | null>(null);
+  const outageKey = appOutage.join('\n');
+  const outageShown = appOutage.length > 0 && !offline && outageKey !== dismissedOutage;
+  const syncFailureNotice = failureKind === 'none' ? null : describeSyncFailure(failureKind, { retryAt: failingRetryAt, hasInbox: hasSynced, incidents });
+  // The outage banner states a failing sync itself, so the failing banner would only repeat it.
+  const failingInOutage = outageShown && failureKind === 'failing';
+  const syncFailure = failingInOutage ? null : syncFailureNotice;
+  const outage = outageShown ? describeGithubOutage(appOutage, failingInOutage ? failingRetryAt : null) : null;
   // The key keeps a new retry time from announcing again.
   useAnnounceOnShow(!statusKnown ? undefined : (syncFailure?.text ?? null), { key: failureKind, skipInitial: true });
+  useAnnounceOnShow(!statusKnown ? undefined : (outage?.text ?? null), { key: failingInOutage, skipInitial: true });
+
+  // The banner would otherwise wait up to five minutes for the next check.
+  const failing = failureKind === 'failing';
+  useEffect(() => {
+    if (failing) {
+      void refreshGithubStatus();
+    }
+  }, [failing]);
 
   const rateLimitResumeAt = useShownRateLimit();
   const connection = connectionNotice(offline, rateLimitResumeAt);
@@ -100,7 +123,7 @@ export function AppBanners({ session, onReplaceToken, onBannerDismissed }: AppBa
   // Offline, a rate limit, and a failing sync all stop the queue from sending, so its retry time would be stale and the reason is already stated.
   const queueFailing = useQueueFailingStore((store) => store.failing);
   const queueDismissed = useQueueFailingStore((store) => store.dismissed);
-  const queueText = !statusKnown || queueDismissed || connection !== null || syncFailure !== null || queueFailing === null ? null : describeQueueFailing(queueFailing);
+  const queueText = !statusKnown || queueDismissed || connection !== null || syncFailureNotice !== null || queueFailing === null ? null : describeQueueFailing(queueFailing);
   // The key keeps a new retry time from announcing again.
   useAnnounceOnShow(!statusKnown ? undefined : queueText, { key: 'queue-failing' });
 
@@ -163,13 +186,36 @@ export function AppBanners({ session, onReplaceToken, onBannerDismissed }: AppBa
         ) : null}
       </BannerSlot>
       <BannerSlot>
+        {outage ? (
+          <Banner
+            title={outage.title}
+            hideTitle
+            variant="warning"
+            flush
+            onDismiss={() => {
+              setDismissedOutage(outageKey);
+              onBannerDismissed();
+            }}
+            primaryAction={<Banner.PrimaryAction onClick={openStatus}>View GitHub status</Banner.PrimaryAction>}
+          >
+            <Banner.Description>{outage.text}</Banner.Description>
+          </Banner>
+        ) : null}
+      </BannerSlot>
+      <BannerSlot>
         {syncFailure ? (
           <Banner
             title={syncFailure.title}
             hideTitle
             variant={syncFailure.variant}
             flush
-            primaryAction={syncFailure.tryAgain ? <Banner.PrimaryAction onClick={() => void refreshInbox().catch(() => undefined)}>Try again</Banner.PrimaryAction> : undefined}
+            primaryAction={
+              syncFailure.tryAgain ? (
+                <Banner.PrimaryAction onClick={() => void refreshInbox().catch(() => undefined)}>Try again</Banner.PrimaryAction>
+              ) : syncFailure.viewStatus ? (
+                <Banner.PrimaryAction onClick={openStatus}>View GitHub status</Banner.PrimaryAction>
+              ) : undefined
+            }
           >
             <Banner.Description>{syncFailure.text}</Banner.Description>
           </Banner>
