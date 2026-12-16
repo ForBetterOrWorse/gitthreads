@@ -13,6 +13,7 @@ import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import { describeChangelogLoadFailure } from '../feedback/github-errors';
 import { MissingContent } from '../feedback/missing-content';
+import { HiddenHeading } from '../hidden-heading';
 import { FilterMenu, type FilterGroup } from '../thread-list/filter-menu';
 import { SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { SearchBox } from '../thread-list/search-box';
@@ -25,6 +26,7 @@ import { useListNavigation } from '../thread-list/use-list-navigation';
 import { useStartOfToday } from '../thread-list/use-start-of-today';
 import { ROW_HEIGHT } from '../thread-list/thread-row';
 import styles from './changelog-list.module.css';
+import { changelogKind } from './changelog-kind';
 import { ChangelogRow } from './changelog-row';
 import { openPost } from './open-post';
 
@@ -145,7 +147,7 @@ export function ChangelogList() {
         const { title, description, icon } = describeChangelogLoadFailure({ offline, nextCheckAt: lastCheck.nextAt });
         return (
           <div className={styles.missing}>
-            <MissingContent title={title} description={description} icon={icon} />
+            <MissingContent headingLevel="h3" title={title} description={description} icon={icon} />
           </div>
         );
       }
@@ -208,6 +210,7 @@ export function ChangelogList() {
 
   return (
     <div className={listStyles.list}>
+      <HiddenHeading level="h2">{`Posts in ${kind === null ? 'All updates' : changelogKind(kind).label}`}</HiddenHeading>
       <SearchBox
         value={query}
         onChange={(value) => useViewStore.getState().setChangelogQuery(value)}

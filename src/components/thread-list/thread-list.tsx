@@ -5,6 +5,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, typ
 import { openItemsOnGithub } from '../conversation/open-on-github';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import { focusWithRing } from '../../hooks/focus-pane';
+import { HiddenHeading } from '../hidden-heading';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { sectionStarts } from '../../inbox/date-sections';
@@ -61,7 +62,7 @@ export function EmptyList({ heading, action }: EmptyListProps) {
   return (
     <Stack justify="center" gap="none" className={styles.empty}>
       <Blankslate size="small">
-        <Blankslate.Heading>{heading}</Blankslate.Heading>
+        <Blankslate.Heading as="h3">{heading}</Blankslate.Heading>
         {action ? (
           <Button size="small" onClick={action.onClick} className={styles.action}>
             {action.label}
@@ -330,6 +331,7 @@ export function ThreadList() {
 
   return (
     <div className={styles.list}>
+      <HiddenHeading level="h2">{`${noun === 'item' ? 'Items' : 'Threads'} in ${scope === 'all' && query.trim() !== '' ? 'all repositories' : viewName(nav)}`}</HiddenHeading>
       <SearchBox
         value={query}
         onChange={(value) => useViewStore.getState().setQuery(value)}
