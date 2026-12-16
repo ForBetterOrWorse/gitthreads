@@ -273,15 +273,15 @@ mod tests {
     const SCHEDULED: &str = include_str!("fixtures/scheduled_maintenances.json");
 
     fn with_status(body: &str, id: &str, status: &str) -> String {
-        let marker = format!("\"id\": \"{id}\", \"name\"");
-        let start = body.find(&marker).expect("component in fixture");
-        let tail = &body[start..];
-        let from = tail.find("\"operational\"").expect("status in fixture");
-        let mut out = body[..start].to_owned();
-        out.push_str(&tail[..from]);
-        out.push_str(&format!("\"{status}\""));
-        out.push_str(&tail[from + "\"operational\"".len()..]);
-        out
+        let mut summary: serde_json::Value = serde_json::from_str(body).unwrap();
+        let component = summary["components"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|component| component["id"] == id)
+            .expect("component in fixture");
+        component["status"] = status.into();
+        summary.to_string()
     }
 
     #[test]
