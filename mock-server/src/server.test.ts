@@ -74,6 +74,24 @@ describe('mock server', () => {
   });
 });
 
+describe('GitHub status', () => {
+  it('should answer 400 to an unknown state', async () => {
+    const { controlUrl } = await start();
+
+    const response = await fetch(`${controlUrl}/__mock/github-status`, { method: 'POST', body: JSON.stringify({ state: 'melting' }) });
+
+    expect(response.status).toBe(400);
+  });
+
+  it('should answer 503 from the summary once the state is down', async () => {
+    const { url, controlUrl } = await start();
+
+    await fetch(`${controlUrl}/__mock/github-status`, { method: 'POST', body: JSON.stringify({ state: 'down' }) });
+
+    expect((await fetch(`${url}/github-status/summary.json`)).status).toBe(503);
+  });
+});
+
 describe('offline mode', () => {
   function post(url: string, path: string, body: unknown): Promise<Response> {
     return fetch(`${url}${path}`, { method: 'POST', body: JSON.stringify(body) });
