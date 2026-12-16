@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, type KeyboardEvent } from 'react';
 import { focusWithRing } from '../../hooks/focus-pane';
-import { announce } from '../live-region/announce';
+import { announce, selectionMessage } from '../live-region/announce';
 
 type ListVirtualizer = { scrollToIndex: (index: number, options?: { align: 'auto' }) => void };
 
@@ -125,7 +125,7 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, s
     selectionRef.current = next;
     setSelection(next);
     const count = countInView(next);
-    announce(count === 0 ? 'Selection cleared' : `${count} selected`);
+    announce(selectionMessage(count));
   }
 
   function handleToggleSelect(id: string, range: boolean) {
