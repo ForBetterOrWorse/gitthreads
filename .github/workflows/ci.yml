@@ -48,7 +48,12 @@ jobs:
           node-version-file: package.json
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
+          components: rustfmt
       - run: pnpm lint
+      # Checks Rust formatting too, so a format slip fails here before the three-OS build.
       - run: pnpm format:check
       - run: pnpm typecheck
       - run: pnpm test
