@@ -10,8 +10,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use semver::Version;
+use serde::{Deserialize, Serialize};
 use tauri::utils::config::BundleType;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -30,6 +31,7 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
 const WAIT_STEP: Duration = Duration::from_secs(15 * 60);
 const PACKAGE_DIR_NAME: &str = "updates";
 const PACKAGE_EXTENSION: &str = "update";
+const WAITING_FILE_NAME: &str = "update-waiting.json";
 
 /// A downloaded version waiting to install. `handle` is what installs it (the plugin's `Update`),
 /// and `package` is the file that holds its bytes.
@@ -44,14 +46,17 @@ pub struct Ready<H> {
 pub struct UpdateState<H: Clone> {
     current: Version,
     ready: Option<Ready<H>>,
+    /// When a new version first waited to be installed. It stays across newer versions.
+    waiting_since: Option<DateTime<Utc>>,
     installing: bool,
 }
 
 impl<H: Clone> UpdateState<H> {
-    pub fn new(current: Version) -> Self {
+    pub fn new(current: Version, waiting_since: Option<DateTime<Utc>>) -> Self {
         Self {
             current,
             ready: None,
+            waiting_since,
             installing: false,
         }
     }
@@ -67,12 +72,18 @@ impl<H: Clone> UpdateState<H> {
         found > self.newest()
     }
 
-    /// Replaces the ready version and returns the replaced package's path, for deletion.
-    pub fn set_ready(&mut self, ready: Ready<H>) -> Option<PathBuf> {
+    pub fn waiting_since(&self) -> Option<DateTime<Utc>> {
+        self.waiting_since
+    }
+
+    /// Replaces the ready version and returns the replaced package's path, for deletion. The first
+    /// ready version starts the waiting clock at `now`.
+    pub fn set_ready(&mut self, ready: Ready<H>, now: DateTime<Utc>) -> Option<PathBuf> {
         assert!(
             self.wants(&ready.version),
             "a ready version must be newer than the one it replaces"
         );
+        self.waiting_since.get_or_insert(now);
         self.ready.replace(ready).map(|replaced| replaced.package)
     }
 
@@ -107,6 +118,10 @@ impl<H: Clone> UpdateState<H> {
             ready: self.ready.as_ref().map(|ready| ReadyUpdate {
                 version: ready.version.to_string(),
                 installs_on_quit,
+                waiting_since: self
+                    .waiting_since
+                    .expect("a ready version has a waiting start")
+                    .to_rfc3339_opts(SecondsFormat::Secs, true),
             }),
         }
     }
@@ -184,6 +199,53 @@ impl PackageStore {
 
     pub fn remove(path: &Path) -> io::Result<()> {
         std::fs::remove_file(path)
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WaitingRecord {
+    from_version: String,
+    since: DateTime<Utc>,
+}
+
+/// The file that keeps when a new version first waited to be installed, so the wait survives a
+/// restart. It lives in the app data folder because the package folder is cleared at every launch.
+#[derive(Debug, Clone)]
+pub struct WaitingStore {
+    path: PathBuf,
+}
+
+impl WaitingStore {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    /// The saved start of the wait when it began under `current`. A record from another running
+    /// version is deleted, because the user updated.
+    pub fn resume(&self, current: &Version) -> Option<DateTime<Utc>> {
+        let record = self.load()?;
+        if record.from_version == current.to_string() {
+            return Some(record.since);
+        }
+        if let Err(error) = std::fs::remove_file(&self.path) {
+            eprintln!("gitthreads: could not delete the update waiting record: {error}");
+        }
+        None
+    }
+
+    /// A file that is missing or does not parse counts as no record.
+    fn load(&self) -> Option<WaitingRecord> {
+        let bytes = std::fs::read(&self.path).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    fn save(&self, current: &Version, since: DateTime<Utc>) -> io::Result<()> {
+        let record = WaitingRecord {
+            from_version: current.to_string(),
+            since,
+        };
+        std::fs::write(&self.path, serde_json::to_vec(&record)?)
     }
 }
 
@@ -292,6 +354,7 @@ pub async fn run<S: VersionSource>(
     check_lock: Arc<tokio::sync::Mutex<()>>,
     source: S,
     store: PackageStore,
+    waiting: WaitingStore,
     clock: impl Clock,
     sleeper: impl Sleeper,
     installs_on_quit: bool,
@@ -301,7 +364,16 @@ pub async fn run<S: VersionSource>(
         let started = clock.now();
         {
             let _turn = check_lock.lock().await;
-            if let Err(failure) = check_once(&state, &source, &store, installs_on_quit, &emit).await
+            if let Err(failure) = check_once(
+                &state,
+                &source,
+                &store,
+                &waiting,
+                &clock,
+                installs_on_quit,
+                &emit,
+            )
+            .await
             {
                 failure.log();
             }
@@ -312,11 +384,17 @@ pub async fn run<S: VersionSource>(
 
 /// Downloads the newest version now, for a user who asked. Waits for a check that runs, so one
 /// package is never downloaded twice, and returns at once when a version is already ready.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is one shared piece the tests replace with a fake"
+)]
 pub async fn download_now<S: VersionSource>(
     state: &Mutex<UpdateState<S::Handle>>,
     check_lock: &tokio::sync::Mutex<()>,
     source: &S,
     store: &PackageStore,
+    waiting: &WaitingStore,
+    clock: &impl Clock,
     installs_on_quit: bool,
     emit: &impl Fn(AppUpdate),
 ) -> Result<AppUpdate, AppUpdateError> {
@@ -325,7 +403,7 @@ pub async fn download_now<S: VersionSource>(
     if status.ready.is_some() {
         return Ok(status);
     }
-    match check_once(state, source, store, installs_on_quit, emit).await {
+    match check_once(state, source, store, waiting, clock, installs_on_quit, emit).await {
         Ok(CheckOutcome::Ready) => Ok(lock(state).status(installs_on_quit)),
         Ok(CheckOutcome::NoNewer) => Err(AppUpdateError::NoNewerVersion),
         Err(failure) => {
@@ -344,6 +422,8 @@ async fn check_once<S: VersionSource>(
     state: &Mutex<UpdateState<S::Handle>>,
     source: &S,
     store: &PackageStore,
+    waiting: &WaitingStore,
+    clock: &impl Clock,
     installs_on_quit: bool,
     emit: &impl Fn(AppUpdate),
 ) -> Result<CheckOutcome, CheckFailure> {
@@ -374,15 +454,28 @@ async fn check_once<S: VersionSource>(
     let package = store
         .write(version, &bytes)
         .map_err(|error| CheckFailure::download(version, SourceError::other(error)))?;
-    let (replaced, status) = {
+    let (replaced, status, new_record) = {
         let mut state = lock(state);
-        let replaced = state.set_ready(Ready {
-            version: found.version.clone(),
-            handle: found.handle.clone(),
-            package,
-        });
-        (replaced, state.status(installs_on_quit))
+        let first = state.waiting_since().is_none();
+        let replaced = state.set_ready(
+            Ready {
+                version: found.version.clone(),
+                handle: found.handle.clone(),
+                package,
+            },
+            clock.now(),
+        );
+        let new_record = state
+            .waiting_since()
+            .filter(|_| first)
+            .map(|since| (state.current.clone(), since));
+        (replaced, state.status(installs_on_quit), new_record)
     };
+    if let Some((current, since)) = new_record
+        && let Err(error) = waiting.save(&current, since)
+    {
+        eprintln!("gitthreads: could not save when the update started waiting: {error}");
+    }
     if let Some(replaced) = replaced
         && let Err(error) = PackageStore::remove(&replaced)
     {
@@ -430,6 +523,7 @@ struct Checks {
     lock: Arc<tokio::sync::Mutex<()>>,
     source: PluginSource,
     store: PackageStore,
+    waiting: WaitingStore,
     emitter: AppHandle,
 }
 
@@ -456,6 +550,8 @@ impl AppUpdates {
             &checks.lock,
             &checks.source,
             &checks.store,
+            &checks.waiting,
+            &crate::actions::SystemClock,
             self.installs_on_quit,
             &|status| {
                 let _ = checks.emitter.emit(APP_UPDATE_CHANGED_EVENT, status);
@@ -520,7 +616,9 @@ pub fn start(app: &AppHandle, endpoint: UpdateEndpoint) -> tauri::Result<()> {
     if let Err(error) = store.clear() {
         eprintln!("gitthreads: could not clear old new-version packages: {error}");
     }
-    let state = Arc::new(Mutex::new(UpdateState::new(current)));
+    let waiting = WaitingStore::new(app.path().app_data_dir()?.join(WAITING_FILE_NAME));
+    let waiting_since = waiting.resume(&current);
+    let state = Arc::new(Mutex::new(UpdateState::new(current, waiting_since)));
     let checks = (endpoint != UpdateEndpoint::Off).then(|| Checks {
         lock: Arc::new(tokio::sync::Mutex::new(())),
         source: PluginSource {
@@ -528,6 +626,7 @@ pub fn start(app: &AppHandle, endpoint: UpdateEndpoint) -> tauri::Result<()> {
             endpoint,
         },
         store,
+        waiting,
         emitter: app.clone(),
     });
     if let Some(checks) = &checks {
@@ -537,6 +636,7 @@ pub fn start(app: &AppHandle, endpoint: UpdateEndpoint) -> tauri::Result<()> {
             Arc::clone(&checks.lock),
             checks.source.clone(),
             checks.store.clone(),
+            checks.waiting.clone(),
             crate::actions::SystemClock,
             TokioSleeper,
             installs_on_quit,
@@ -604,8 +704,12 @@ mod tests {
         }
     }
 
+    fn start() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()
+    }
+
     fn state(current: &str) -> UpdateState<&'static str> {
-        UpdateState::new(v(current))
+        UpdateState::new(v(current), None)
     }
 
     #[test]
@@ -620,7 +724,7 @@ mod tests {
     #[test]
     fn should_not_want_the_version_already_ready() {
         let mut state = state("1.0.0");
-        state.set_ready(ready_at("1.1.0"));
+        state.set_ready(ready_at("1.1.0"), start());
         assert!(!state.wants(&v("1.1.0")));
         assert!(!state.wants(&v("1.0.5")));
     }
@@ -628,16 +732,16 @@ mod tests {
     #[test]
     fn should_want_a_version_newer_than_the_ready_one() {
         let mut state = state("1.0.0");
-        state.set_ready(ready_at("1.1.0"));
+        state.set_ready(ready_at("1.1.0"), start());
         assert!(state.wants(&v("1.2.0")));
     }
 
     #[test]
     fn should_return_the_replaced_package_when_a_newer_version_is_ready() {
         let mut state = state("1.0.0");
-        assert_eq!(state.set_ready(ready_at("1.1.0")), None);
+        assert_eq!(state.set_ready(ready_at("1.1.0"), start()), None);
         assert_eq!(
-            state.set_ready(ready_at("1.2.0")),
+            state.set_ready(ready_at("1.2.0"), start()),
             Some(PathBuf::from("1.1.0.update"))
         );
         assert_eq!(state.status(true).ready.unwrap().version, "1.2.0");
@@ -653,12 +757,13 @@ mod tests {
                 ready: None
             }
         );
-        state.set_ready(ready_at("1.1.0"));
+        state.set_ready(ready_at("1.1.0"), start());
         assert_eq!(
             state.status(false).ready,
             Some(ReadyUpdate {
                 version: "1.1.0".to_owned(),
-                installs_on_quit: false
+                installs_on_quit: false,
+                waiting_since: "2026-12-02T08:00:00Z".to_owned()
             })
         );
     }
@@ -674,7 +779,7 @@ mod tests {
     #[test]
     fn should_refuse_a_second_install_while_one_runs() {
         let mut state = state("1.0.0");
-        state.set_ready(ready_at("1.1.0"));
+        state.set_ready(ready_at("1.1.0"), start());
         assert_eq!(state.begin_install().unwrap().version, v("1.1.0"));
         assert_eq!(state.begin_install().unwrap_err(), AppUpdateError::NotReady);
     }
@@ -682,7 +787,7 @@ mod tests {
     #[test]
     fn should_allow_another_install_after_a_failed_one() {
         let mut state = state("1.0.0");
-        state.set_ready(ready_at("1.1.0"));
+        state.set_ready(ready_at("1.1.0"), start());
         state.begin_install().unwrap();
         state.install_failed();
         assert!(state.begin_install().is_ok());
@@ -691,7 +796,7 @@ mod tests {
     #[test]
     fn should_not_install_at_quit_while_a_restart_install_runs() {
         let mut state = state("1.0.0");
-        state.set_ready(ready_at("1.1.0"));
+        state.set_ready(ready_at("1.1.0"), start());
         state.begin_install().unwrap();
         assert!(state.take_for_quit(true).is_none());
     }
@@ -699,7 +804,7 @@ mod tests {
     #[test]
     fn should_not_install_at_quit_when_installs_on_quit_is_false() {
         let mut state = state("1.0.0");
-        state.set_ready(ready_at("1.1.0"));
+        state.set_ready(ready_at("1.1.0"), start());
         assert!(state.take_for_quit(false).is_none());
         assert!(state.begin_install().is_ok());
     }
@@ -708,7 +813,7 @@ mod tests {
     fn should_install_the_ready_version_at_quit_once() {
         let mut state = state("1.0.0");
         assert!(state.take_for_quit(true).is_none());
-        state.set_ready(ready_at("1.1.0"));
+        state.set_ready(ready_at("1.1.0"), start());
         assert_eq!(state.take_for_quit(true).unwrap().version, v("1.1.0"));
         assert!(state.take_for_quit(true).is_none());
     }
@@ -908,14 +1013,32 @@ mod tests {
         dir: tempfile::TempDir,
     }
 
+    fn waiting_store(dir: &tempfile::TempDir) -> WaitingStore {
+        WaitingStore::new(dir.path().join(WAITING_FILE_NAME))
+    }
+
     /// Runs the loop until it waits on a check the source never answers.
     async fn run_loop(
         time: Arc<FakeTime>,
         checks: Vec<Outcome>,
         downloads: Vec<Result<Vec<u8>, &'static str>>,
     ) -> Run {
-        let dir = tempfile::tempdir().unwrap();
-        let state = Arc::new(Mutex::new(UpdateState::new(v("1.0.0"))));
+        run_loop_in(tempfile::tempdir().unwrap(), time, checks, downloads).await
+    }
+
+    /// Like `run_loop`, after launching the running version 1.0.0 with the record already in `dir`.
+    async fn run_loop_in(
+        dir: tempfile::TempDir,
+        time: Arc<FakeTime>,
+        checks: Vec<Outcome>,
+        downloads: Vec<Result<Vec<u8>, &'static str>>,
+    ) -> Run {
+        let current = v("1.0.0");
+        let waiting = waiting_store(&dir);
+        let state = Arc::new(Mutex::new(UpdateState::new(
+            current.clone(),
+            waiting.resume(&current),
+        )));
         let source = FakeSource::new(&time, checks, downloads);
         let emitted = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&emitted);
@@ -926,6 +1049,7 @@ mod tests {
                 Arc::new(tokio::sync::Mutex::new(())),
                 Arc::clone(&source),
                 PackageStore::new(dir.path().join("updates")),
+                waiting,
                 Arc::clone(&time),
                 Arc::clone(&time),
                 true,
@@ -991,7 +1115,8 @@ mod tests {
             emitted[0].ready,
             Some(ReadyUpdate {
                 version: "1.1.0".to_owned(),
-                installs_on_quit: true
+                installs_on_quit: true,
+                waiting_since: "2026-12-02T08:00:00Z".to_owned()
             })
         );
         let ready = run.state.lock().unwrap().begin_install().unwrap();
@@ -1063,13 +1188,15 @@ mod tests {
         state: Arc<Mutex<UpdateState<&'static str>>>,
         source: Arc<FakeSource>,
         emitted: Mutex<Vec<AppUpdate>>,
+        time: Arc<FakeTime>,
         dir: tempfile::TempDir,
     }
 
     impl Download {
         fn new(source: Arc<FakeSource>) -> Self {
             Self {
-                state: Arc::new(Mutex::new(UpdateState::new(v("1.0.0")))),
+                state: Arc::new(Mutex::new(UpdateState::new(v("1.0.0"), None))),
+                time: Arc::clone(&source.time),
                 source,
                 emitted: Mutex::default(),
                 dir: tempfile::tempdir().unwrap(),
@@ -1089,6 +1216,8 @@ mod tests {
                 check_lock,
                 &self.source,
                 &self.store(),
+                &waiting_store(&self.dir),
+                &self.time,
                 true,
                 &|status| self.emitted.lock().unwrap().push(status),
             )
@@ -1099,11 +1228,14 @@ mod tests {
     #[tokio::test]
     async fn should_return_ready_without_checking_when_a_version_is_ready() {
         let download = Download::new(FakeSource::new(&FakeTime::new(), vec![], vec![]));
-        download.state.lock().unwrap().set_ready(Ready {
-            version: v("1.1.0"),
-            handle: "handle",
-            package: PathBuf::from("1.1.0.update"),
-        });
+        download.state.lock().unwrap().set_ready(
+            Ready {
+                version: v("1.1.0"),
+                handle: "handle",
+                package: PathBuf::from("1.1.0.update"),
+            },
+            start(),
+        );
 
         let status = download.ask(&tokio::sync::Mutex::new(())).await.unwrap();
 
@@ -1129,6 +1261,7 @@ mod tests {
             Arc::clone(&check_lock),
             Arc::clone(&download.source),
             download.store(),
+            waiting_store(&download.dir),
             Arc::clone(&time),
             Arc::clone(&time),
             true,
@@ -1190,6 +1323,107 @@ mod tests {
         assert_eq!(
             download.ask(&tokio::sync::Mutex::new(())).await,
             Err(AppUpdateError::DownloadFailed)
+        );
+    }
+
+    fn write_record(dir: &tempfile::TempDir, contents: &str) {
+        std::fs::write(dir.path().join(WAITING_FILE_NAME), contents).unwrap();
+    }
+
+    fn saved_record(dir: &tempfile::TempDir) -> (String, DateTime<Utc>) {
+        let record = waiting_store(dir).load().expect("a readable record");
+        (record.from_version, record.since)
+    }
+
+    #[tokio::test]
+    async fn should_save_the_record_when_the_first_version_is_ready() {
+        let run = run_loop(
+            FakeTime::new(),
+            vec![Ok(Some("1.1.0"))],
+            vec![Ok(b"package".to_vec())],
+        )
+        .await;
+        assert_eq!(saved_record(&run.dir), ("1.0.0".to_owned(), start()));
+    }
+
+    #[tokio::test]
+    async fn should_keep_the_first_waiting_start_when_a_newer_version_is_ready() {
+        let run = run_loop(
+            FakeTime::new(),
+            vec![Ok(Some("1.1.0")), Ok(Some("1.2.0"))],
+            vec![Ok(b"one".to_vec()), Ok(b"two".to_vec())],
+        )
+        .await;
+        let emitted = run.emitted.lock().unwrap();
+        assert_eq!(emitted.len(), 2);
+        assert_eq!(emitted[1].ready.as_ref().unwrap().version, "1.2.0");
+        assert_eq!(
+            emitted[1].ready.as_ref().unwrap().waiting_since,
+            "2026-12-02T08:00:00Z"
+        );
+        assert_eq!(saved_record(&run.dir), ("1.0.0".to_owned(), start()));
+    }
+
+    #[test]
+    fn should_delete_a_record_from_another_running_version_at_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        write_record(
+            &dir,
+            r#"{"fromVersion":"0.9.0","since":"2026-12-01T09:00:00Z"}"#,
+        );
+        assert_eq!(waiting_store(&dir).resume(&v("1.0.0")), None);
+        assert!(!dir.path().join(WAITING_FILE_NAME).exists());
+    }
+
+    #[tokio::test]
+    async fn should_rewrite_an_unreadable_record_when_a_version_is_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        write_record(&dir, "{\"fromVersion\":\"1.0.0\",\"si");
+        let run = run_loop_in(
+            dir,
+            FakeTime::new(),
+            vec![Ok(Some("1.1.0"))],
+            vec![Ok(b"package".to_vec())],
+        )
+        .await;
+        assert_eq!(saved_record(&run.dir), ("1.0.0".to_owned(), start()));
+        assert_eq!(
+            run.emitted.lock().unwrap()[0]
+                .ready
+                .as_ref()
+                .unwrap()
+                .waiting_since,
+            "2026-12-02T08:00:00Z"
+        );
+    }
+
+    #[tokio::test]
+    async fn should_report_the_saved_waiting_start_after_a_relaunch() {
+        let dir = tempfile::tempdir().unwrap();
+        write_record(
+            &dir,
+            r#"{"fromVersion":"1.0.0","since":"2026-12-01T09:00:00Z"}"#,
+        );
+        let run = run_loop_in(
+            dir,
+            FakeTime::new(),
+            vec![Ok(Some("1.1.0"))],
+            vec![Ok(b"package".to_vec())],
+        )
+        .await;
+        assert_eq!(
+            run.state
+                .lock()
+                .unwrap()
+                .status(true)
+                .ready
+                .unwrap()
+                .waiting_since,
+            "2026-12-01T09:00:00Z"
+        );
+        assert_eq!(
+            saved_record(&run.dir).1,
+            Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).unwrap()
         );
     }
 }

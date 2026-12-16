@@ -10,7 +10,7 @@ import { useAppUpdateStore } from '../../store/app-update-store';
 import { BannerSlot } from '../app-shell/banner-slot';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { Link } from '../link';
-import { FAILED_DESCRIPTION_MACOS, FAILED_DESCRIPTION_OTHER, FAILED_TITLE, PASSWORD_DESCRIPTION } from '../settings/update-banner';
+import { FAILED_DESCRIPTION_MACOS, FAILED_DESCRIPTION_OTHER, FAILED_TITLE, PASSWORD_DESCRIPTION } from '../app-update/update-messages';
 import { WelcomeScreen } from '../sign-in/welcome-screen';
 import styles from './out-of-date-screen.module.css';
 
