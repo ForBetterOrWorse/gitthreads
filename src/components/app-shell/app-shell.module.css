@@ -67,7 +67,13 @@
   background-color: var(--borderColor-muted);
 }
 
+/* The default outline spills into neighboring panels, which paint over it. Focus is shown by coloring the bar itself. */
+.separator:focus-visible {
+  outline: none;
+}
+
 .separator:hover,
+.separator:focus-visible,
 .separator[data-separator='active'] {
   background-color: var(--borderColor-accent-emphasis);
 }

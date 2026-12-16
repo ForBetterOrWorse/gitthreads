@@ -1,5 +1,5 @@
 import { ActionList, ActionMenu, Avatar, Stack, VisuallyHidden } from '@primer/react';
-import { GearIcon, SignOutIcon, XCircleIcon } from '@primer/octicons-react';
+import { GearIcon, InboxIcon, MegaphoneIcon, SignOutIcon, XCircleIcon } from '@primer/octicons-react';
 import { KeybindingHint } from '@primer/react/experimental';
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect, useRef, useState } from 'react';
@@ -7,7 +7,10 @@ import type { Account } from '../../ipc/bindings/Account';
 import { queuedActionCount, quitApp } from '../../ipc/commands';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useAppUpdateStore } from '../../store/app-update-store';
+import { useChangelogStore } from '../../store/changelog-store';
 import { useSessionStore } from '../../store/session-store';
+import { useViewStore } from '../../store/view-store';
+import { navigateToListScreen } from '../../hooks/navigate-to-list-screen';
 import { SignOutDialog } from '../dialogs/sign-out-dialog';
 import { UpdateDot } from '../update-dot/update-dot';
 import styles from './account-menu.module.css';
@@ -34,6 +37,8 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
   const triggerRef = useRef<HTMLButtonElement>(null);
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
   const signOut = useSessionStore((state) => state.signOut);
+  const hasUnseenChangelog = useChangelogStore((state) => state.hasUnseen);
+  const inChangelog = useViewStore((state) => state.screen === 'changelog');
   const versionReady = useAppUpdateStore((state) => state.appUpdate?.ready != null);
 
   const [signOutOpen, setSignOutOpen] = useState(false);
@@ -56,6 +61,10 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
     } else {
       setSignOutOpen(true);
     }
+  }
+
+  function switchScreen() {
+    navigateToListScreen(inChangelog ? 'inbox' : 'changelog');
   }
 
   return (
@@ -81,8 +90,8 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
                 </ActionList.LeadingVisual>
                 Keyboard shortcuts
                 {singleKeyShortcuts ? (
-                  <ActionList.TrailingVisual className={styles.shortcutHint}>
-                    <KeybindingHint keys="Shift+/" />
+                  <ActionList.TrailingVisual className={styles.trailing}>
+                    <KeybindingHint keys="?" />
                   </ActionList.TrailingVisual>
                 ) : null}
               </ActionList.Item>
@@ -94,7 +103,20 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
               Settings
               {versionReady ? <UpdateDot /> : null}
             </ActionList.Item>
-            <ActionList.Divider />
+            <ActionList.Divider className={styles.divider} />
+            <ActionList.Item onSelect={switchScreen}>
+              <ActionList.LeadingVisual>{inChangelog ? <InboxIcon /> : <MegaphoneIcon />}</ActionList.LeadingVisual>
+              <Stack as="span" direction="horizontal" align="center" gap="condensed">
+                {inChangelog ? 'Inbox' : 'GitHub changelog'}
+                {!inChangelog && hasUnseenChangelog ? <UpdateDot label="New posts are available" /> : null}
+              </Stack>
+              {singleKeyShortcuts ? (
+                <ActionList.TrailingVisual className={styles.trailing}>
+                  <KeybindingHint keys={inChangelog ? 'g n' : 'g b'} />
+                </ActionList.TrailingVisual>
+              ) : null}
+            </ActionList.Item>
+            <ActionList.Divider className={styles.divider} />
             <ActionList.Item onSelect={() => void handleSignOut()}>
               <ActionList.LeadingVisual>
                 <SignOutIcon />

@@ -11,8 +11,8 @@ fn stamp(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-/// Stores the posts. A known post gets its content updated and keeps its `read` flag. Returns
-/// how many posts were new.
+/// Stores the posts. A known post gets its content updated and keeps its `read`, `seen`, and
+/// `done` flags. Returns how many posts were new.
 pub fn upsert_posts(tx: &Transaction, posts: &[FeedPost]) -> rusqlite::Result<usize> {
     let mut stmt = tx.prepare(
         "INSERT INTO changelog_post (guid, title, url, published_at, kind, products, body_html)
@@ -65,19 +65,20 @@ pub fn known_guids(conn: &Connection, guids: &[&str]) -> rusqlite::Result<HashSe
     Ok(found)
 }
 
-/// Deletes the posts published before the cutoff. A post published exactly at it stays.
-pub fn delete_older_than(tx: &Transaction, cutoff: DateTime<Utc>) -> rusqlite::Result<usize> {
+/// Deletes the done posts published before the cutoff. A post published exactly at it stays, and
+/// a post that isn't done stays at any age.
+pub fn delete_done_older_than(tx: &Transaction, cutoff: DateTime<Utc>) -> rusqlite::Result<usize> {
     tx.execute(
-        "DELETE FROM changelog_post WHERE published_at < ?1",
+        "DELETE FROM changelog_post WHERE done = 1 AND published_at < ?1",
         params![stamp(cutoff)],
     )
 }
 
-/// The posts, newest first, without their bodies.
+/// The posts that aren't done, newest first, without their bodies.
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<ChangelogPost>> {
     conn.prepare(
         "SELECT guid, title, url, published_at, kind, products, read
-         FROM changelog_post ORDER BY published_at DESC, guid",
+         FROM changelog_post WHERE done = 0 ORDER BY published_at DESC, guid",
     )?
     .query_map([], |row| {
         let products: String = row.get(5)?;
@@ -119,6 +120,30 @@ pub fn set_read(conn: &Connection, guids: &[String], read: bool) -> rusqlite::Re
     Ok(())
 }
 
+/// Marks the posts done, which takes them out of the list for good.
+pub fn mark_done(conn: &Connection, guids: &[String]) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("UPDATE changelog_post SET done = 1 WHERE guid = ?1")?;
+    for guid in guids {
+        stmt.execute(params![guid])?;
+    }
+    Ok(())
+}
+
+/// Marks every post as shown in the list.
+pub fn mark_all_seen(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("UPDATE changelog_post SET seen = 1 WHERE seen = 0", [])?;
+    Ok(())
+}
+
+/// Whether any post has not been shown in the list yet.
+pub fn has_unseen(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM changelog_post WHERE seen = 0)",
+        [],
+        |row| row.get(0),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
@@ -146,10 +171,11 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_read_when_a_known_post_is_updated() {
+    fn should_keep_read_and_seen_when_a_known_post_is_updated() {
         let (_dir, mut conn) = temp_db();
         upsert(&mut conn, &[post("a", "Old title", 1)]);
         set_read(&conn, &["a".to_owned()], true).unwrap();
+        mark_all_seen(&conn).unwrap();
         let mut changed = post("a", "New title", 1);
         changed.body_html = "<p>New</p>".to_owned();
         upsert(&mut conn, &[changed]);
@@ -157,6 +183,7 @@ mod tests {
         assert_eq!(posts.len(), 1);
         assert_eq!(posts[0].title, "New title");
         assert!(posts[0].read);
+        assert!(!has_unseen(&conn).unwrap());
         assert_eq!(body(&conn, "a").unwrap().as_deref(), Some("<p>New</p>"));
     }
 
@@ -174,15 +201,40 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_a_post_at_the_cutoff_and_delete_an_older_one() {
+    fn should_keep_a_done_post_hidden_when_the_feed_lists_it_again() {
         let (_dir, mut conn) = temp_db();
-        upsert(&mut conn, &[post("old", "Old", 1), post("edge", "Edge", 2)]);
+        upsert(&mut conn, &[post("a", "A", 1), post("b", "B", 2)]);
+        mark_done(&conn, &["a".to_owned()]).unwrap();
+        assert_eq!(upsert(&mut conn, &[post("a", "A", 1)]), 0);
+        let guids: Vec<_> = list(&conn).unwrap().into_iter().map(|p| p.guid).collect();
+        assert_eq!(guids, ["b"]);
+        assert_eq!(known_guids(&conn, &["a"]).unwrap().len(), 1);
+    }
+
+    fn row_count(conn: &Connection) -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM changelog_post", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn should_delete_only_done_posts_older_than_the_cutoff() {
+        let (_dir, mut conn) = temp_db();
+        upsert(
+            &mut conn,
+            &[
+                post("old-done", "Old done", 1),
+                post("old-unread", "Old unread", 1),
+                post("edge-done", "Edge done", 2),
+            ],
+        );
+        mark_done(&conn, &["old-done".to_owned(), "edge-done".to_owned()]).unwrap();
         let cutoff = Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap();
         let tx = conn.transaction().unwrap();
-        assert_eq!(delete_older_than(&tx, cutoff).unwrap(), 1);
+        assert_eq!(delete_done_older_than(&tx, cutoff).unwrap(), 1);
         tx.commit().unwrap();
+        assert_eq!(row_count(&conn), 2);
         let guids: Vec<_> = list(&conn).unwrap().into_iter().map(|p| p.guid).collect();
-        assert_eq!(guids, ["edge"]);
+        assert_eq!(guids, ["old-unread"]);
     }
 
     #[test]
@@ -209,5 +261,15 @@ mod tests {
         upsert(&mut conn, &[post("a", "A", 1)]);
         let found = known_guids(&conn, &["a", "z"]).unwrap();
         assert_eq!(found, HashSet::from(["a".to_owned()]));
+    }
+
+    #[test]
+    fn should_report_unseen_until_all_are_marked_seen() {
+        let (_dir, mut conn) = temp_db();
+        assert!(!has_unseen(&conn).unwrap());
+        upsert(&mut conn, &[post("a", "A", 1)]);
+        assert!(has_unseen(&conn).unwrap());
+        mark_all_seen(&conn).unwrap();
+        assert!(!has_unseen(&conn).unwrap());
     }
 }

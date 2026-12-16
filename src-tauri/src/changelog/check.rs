@@ -1,5 +1,5 @@
 //! Keeps the stored changelog posts current: a check at session start and every four hours,
-//! older feed pages to fill a gap, and a 30-day retention. `check` and `run` take their source,
+//! older feed pages to fill a gap, and a 30-day window for done posts. `check` and `run` take their source,
 //! clock, and sleeper as arguments, so tests drive them with fakes.
 
 use std::collections::HashSet;
@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use tauri::async_runtime::JoinHandle;
+use tokio::sync::Notify;
 
 use super::FeedPost;
 use super::fetch::{FetchError, PageSource};
@@ -22,16 +23,16 @@ use crate::sync::poller::Sleeper;
 
 pub const CHANGELOG_CHANGED_EVENT: &str = "changelog-changed";
 
-const RETENTION_DAYS: i64 = 30;
+/// How far back a check stores posts. A done post's row is deleted only once it is older than
+/// this, so the feed can't list it again and bring it back.
+const WINDOW_DAYS: i64 = 30;
 const MAX_PAGES: u32 = 10;
 const CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
 const RETRY_INTERVAL: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CheckOutcome {
-    /// Posts were added or deleted.
-    Changed,
-    Unchanged,
+    Checked,
     /// The loop was stopped or the database closed, so nothing was written.
     Stopped,
 }
@@ -54,14 +55,14 @@ struct PageFacts {
 }
 
 /// Fetches page 1 and, when the stored posts have a gap, older pages. Then stores the posts from
-/// the last 30 days and deletes older ones.
+/// the last 30 days and deletes older done posts. A post that isn't done stays at any age.
 pub async fn check(
     source: &impl PageSource,
     db: &ClosableDb,
     stopped: &AtomicBool,
     now: DateTime<Utc>,
 ) -> Result<CheckOutcome, CheckError> {
-    let cutoff = now - chrono::Duration::days(RETENTION_DAYS);
+    let cutoff = now - chrono::Duration::days(WINDOW_DAYS);
     let mut posts = parse_feed(&read_page(source, 1).await?)?;
     let Some((was_empty, mut facts)) = ({
         let guard = lock_db(db);
@@ -103,14 +104,10 @@ pub async fn check(
         return Ok(CheckOutcome::Stopped);
     }
     let tx = conn.transaction()?;
-    let added = store::upsert_posts(&tx, &posts)?;
-    let deleted = store::delete_older_than(&tx, cutoff)?;
+    store::upsert_posts(&tx, &posts)?;
+    store::delete_done_older_than(&tx, cutoff)?;
     tx.commit()?;
-    Ok(if added > 0 || deleted > 0 {
-        CheckOutcome::Changed
-    } else {
-        CheckOutcome::Unchanged
-    })
+    Ok(CheckOutcome::Checked)
 }
 
 /// A page past the end of the feed is an error here, since page 1 always exists.
@@ -132,12 +129,14 @@ fn page_facts(conn: &rusqlite::Connection, page: &[FeedPost]) -> rusqlite::Resul
 }
 
 /// Checks at once, then four hours after the start of each check, or 30 minutes after a failed
-/// one. Ends when stopped.
+/// one. A wake-up from `refresh` ends the wait early. Ends when stopped.
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
     source: impl PageSource,
     db: Arc<ClosableDb>,
     stopped: Arc<AtomicBool>,
     last_check: Arc<Mutex<Option<ChangelogCheck>>>,
+    refresh: Arc<Notify>,
     clock: impl Clock,
     sleeper: impl Sleeper,
     emit: impl Fn(),
@@ -162,15 +161,18 @@ pub async fn run(
             ok: result.is_ok(),
             next_at: next_at.to_rfc3339_opts(SecondsFormat::Secs, true),
         });
-        if matches!(result, Ok(CheckOutcome::Changed)) {
-            emit();
+        // Every check changes the last check record, which the screen shows when it has no posts.
+        emit();
+        tokio::select! {
+            () = wait_until_next_check(started, interval, &clock, &sleeper) => {}
+            () = refresh.notified() => {}
         }
-        wait_until_next_check(started, interval, &clock, &sleeper).await;
     }
 }
 
 pub struct ChangelogHandle {
     stopped: Arc<AtomicBool>,
+    refresh: Arc<Notify>,
     task: JoinHandle<()>,
 }
 
@@ -184,16 +186,28 @@ impl ChangelogHandle {
         emit: impl Fn() + Send + 'static,
     ) -> Self {
         let stopped = Arc::new(AtomicBool::new(false));
+        let refresh = Arc::new(Notify::new());
         let task = tauri::async_runtime::spawn(run(
             source,
             db,
             Arc::clone(&stopped),
             last_check,
+            Arc::clone(&refresh),
             clock,
             sleeper,
             emit,
         ));
-        Self { stopped, task }
+        Self {
+            stopped,
+            refresh,
+            task,
+        }
+    }
+
+    /// Ends the wait for the next check, so one starts now. Does nothing during a check, so a
+    /// double click fetches once.
+    pub fn refresh(&self) {
+        self.refresh.notify_waiters();
     }
 
     /// The flag stops writes at once, even before the task reaches its next await.
@@ -323,7 +337,7 @@ mod tests {
             page(&[("c", 3)]),
             page(&[("d", 4)]),
         ]);
-        assert_eq!(run_check(&source, &db).await, CheckOutcome::Changed);
+        assert_eq!(run_check(&source, &db).await, CheckOutcome::Checked);
         assert_eq!(source.requested(), [1]);
         assert_eq!(stored(&db), ["a", "b"]);
     }
@@ -338,7 +352,7 @@ mod tests {
             page(&[("d", 4), ("known", 8)]),
             page(&[("never", 9)]),
         ]);
-        assert_eq!(run_check(&source, &db).await, CheckOutcome::Changed);
+        assert_eq!(run_check(&source, &db).await, CheckOutcome::Checked);
         assert_eq!(source.requested(), [1, 2, 3, 4]);
         assert_eq!(stored(&db), ["a", "b", "c", "d", "known"]);
     }
@@ -380,28 +394,29 @@ mod tests {
     async fn should_keep_what_was_read_when_a_page_does_not_exist() {
         let db = db_with(&[("known", 8)]);
         let source = FakeSource::new(vec![page(&[("a", 1)]), page(&[("b", 2)])]);
-        assert_eq!(run_check(&source, &db).await, CheckOutcome::Changed);
+        assert_eq!(run_check(&source, &db).await, CheckOutcome::Checked);
         assert_eq!(source.requested(), [1, 2, 3]);
         assert_eq!(stored(&db), ["a", "b", "known"]);
     }
 
     #[tokio::test]
-    async fn should_not_store_old_posts_and_should_delete_stored_ones_past_the_cutoff() {
-        let db = db_with(&[("expired", 29), ("stays", 5)]);
-        let tomorrow = now() + chrono::Duration::days(2);
+    async fn should_not_store_old_posts_and_should_delete_only_done_ones_past_the_cutoff() {
+        let db = db_with(&[("old-done", 29), ("old-unread", 29), ("stays", 5)]);
+        store::mark_done(
+            lock_db(&db).as_ref().unwrap(),
+            &["old-done".to_owned(), "stays".to_owned()],
+        )
+        .unwrap();
+        let in_two_days = now() + chrono::Duration::days(2);
         let source = FakeSource::new(vec![page(&[("fresh", 1), ("ancient", 40), ("stays", 5)])]);
-        let outcome = check(&source, &db, &AtomicBool::new(false), tomorrow)
+        let outcome = check(&source, &db, &AtomicBool::new(false), in_two_days)
             .await
             .unwrap();
-        assert_eq!(outcome, CheckOutcome::Changed);
-        assert_eq!(stored(&db), ["fresh", "stays"]);
-    }
-
-    #[tokio::test]
-    async fn should_report_unchanged_when_nothing_is_new_or_expired() {
-        let db = db_with(&[("a", 1)]);
-        let source = FakeSource::new(vec![page(&[("a", 1)])]);
-        assert_eq!(run_check(&source, &db).await, CheckOutcome::Unchanged);
+        assert_eq!(outcome, CheckOutcome::Checked);
+        assert_eq!(stored(&db), ["fresh", "old-unread"]);
+        let known =
+            store::known_guids(lock_db(&db).as_ref().unwrap(), &["old-done", "stays"]).unwrap();
+        assert_eq!(known, HashSet::from(["stays".to_owned()]));
     }
 
     #[tokio::test]
@@ -499,6 +514,7 @@ mod tests {
             Arc::clone(&db),
             stopped,
             Arc::clone(&slot),
+            Arc::new(Notify::new()),
             Arc::clone(&time),
             Arc::clone(&time),
             move || {
@@ -517,7 +533,7 @@ mod tests {
         assert_eq!(last.next_at, "2026-12-15T16:30:00Z");
         assert_eq!(source.requested(), [1, 1]);
         assert_eq!(stored(&db), ["a"]);
-        assert_eq!(changes.load(Ordering::SeqCst), 1);
+        assert_eq!(changes.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
@@ -540,6 +556,7 @@ mod tests {
             Arc::clone(&db),
             stopped,
             Arc::clone(&slot),
+            Arc::new(Notify::new()),
             Arc::clone(&time),
             Arc::clone(&time),
             || {},
@@ -547,5 +564,50 @@ mod tests {
         .await;
         assert!(slot.lock().unwrap().is_none());
         assert!(stored(&db).is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_check_again_at_once_when_woken_during_the_wait() {
+        /// Never wakes, and counts the waits it was asked for.
+        struct NeverSleeper(Arc<AtomicUsize>);
+        impl Sleeper for NeverSleeper {
+            fn sleep(&self, _: Duration) -> SleepFuture {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Box::pin(std::future::pending())
+            }
+        }
+        let waits = Arc::new(AtomicUsize::new(0));
+        let db = db_with(&[]);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let source = Arc::new(FakeSource::new(vec![page(&[("a", 1)]), page(&[("b", 1)])]));
+        let refresh = Arc::new(Notify::new());
+        let task = tokio::spawn(run(
+            Arc::clone(&source),
+            Arc::clone(&db),
+            Arc::clone(&stopped),
+            Arc::new(Mutex::new(None)),
+            Arc::clone(&refresh),
+            FakeClock,
+            NeverSleeper(Arc::clone(&waits)),
+            || {},
+        ));
+        while waits.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        refresh.notify_waiters();
+        while source.requested().len() < 2 {
+            tokio::task::yield_now().await;
+        }
+        stopped.store(true, Ordering::SeqCst);
+        task.abort();
+        assert_eq!(stored(&db), ["a", "b"]);
+    }
+
+    struct FakeClock;
+
+    impl Clock for FakeClock {
+        fn now(&self) -> DateTime<Utc> {
+            now()
+        }
     }
 }

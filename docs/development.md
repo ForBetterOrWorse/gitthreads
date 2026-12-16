@@ -251,6 +251,12 @@ Opening the `.app` from Finder, or a click on a desktop alert after the app has 
 
 Invalid values fall back to the default.
 
+### Changelog feed
+
+The mock server answers `GET /changelog/feed/?paged=n` with GitHub's changelog feed format, from a fixture of 25 posts. It pages 10 at a time and answers 404 past the end. Post dates are relative to the request, from today back to 40 days, so the app's 30-day paging cutoff shows. Image and video URLs in the fixture point at the live `https://blog.github.com`, so media needs a network connection.
+
+In mock mode the app reads that feed, with no override needed. `GITTHREADS_CHANGELOG_URL` points it at another feed, such as a captured copy of the live one. The variable works only in a debug build with `GITTHREADS_MOCK=1`, and only for a loopback URL. Any other value falls back to the mock server's feed, and a release build never reads it. The changelog request carries no token and is not part of the mock scenarios, so `rate-limited` and `server-error` leave it alone. `pnpm mock:tick offline` closes the listener, so the check fails and the screen's empty state shows when the next check runs.
+
 ### New versions
 
 Debug builds never look for a new version, so `pnpm dev` and `pnpm dev:mock` never replace the dev binary. The one exception is mock mode with `GITTHREADS_UPDATE_URL` set to a loopback URL. The app then checks that URL instead of the release endpoint. `pnpm debug:mock-app` sets it to `http://127.0.0.1:4010/updates/latest.json`; `pnpm dev:mock-app` does not. Release builds ignore the variable.

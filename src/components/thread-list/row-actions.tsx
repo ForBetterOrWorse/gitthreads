@@ -15,8 +15,6 @@ type RowActionsProps = {
   thread: Thread;
   /** Set on an attention item, whose read state is its own. */
   attention?: ThreadAttention | null;
-  /** Buttons follow the row's roving tab stop. */
-  tabbable: boolean;
   /** Why GitHub is unavailable (offline or a rate limit), or `null`. Only the actions that need GitHub become unavailable. */
   unavailableReason: string | null;
   /** Receives the list item key. */
@@ -52,10 +50,10 @@ export function actionsFor(thread: Thread, attention: ThreadAttention | null = n
 
 /**
  * The More actions button. Primer's menu anchor always sets `tabIndex={0}` on its button, which would put every row's button in the
- * tab order. This keeps the row's roving tab stop by applying `tabIndex` after Primer's props.
+ * tab order. Row controls are reached with Left and Right, so this applies `tabIndex={-1}` after Primer's props.
  */
-const MoreActionsButton = forwardRef<HTMLButtonElement, Omit<IconButtonProps, 'icon' | 'aria-label' | 'aria-labelledby'> & { rovingTabIndex: number }>(function MoreActionsButton({ rovingTabIndex, ...props }, ref) {
-  return <IconButton {...props} ref={ref} icon={KebabHorizontalIcon} aria-label="More actions" variant="invisible" size="small" tabIndex={rovingTabIndex} />;
+const MoreActionsButton = forwardRef<HTMLButtonElement, Omit<IconButtonProps, 'icon' | 'aria-label' | 'aria-labelledby'>>(function MoreActionsButton(props, ref) {
+  return <IconButton {...props} ref={ref} icon={KebabHorizontalIcon} aria-label="More actions" variant="invisible" size="small" tabIndex={-1} />;
 });
 
 const IN_MENU: ReadonlySet<TriageKind> = new Set(['subscribe', 'unsubscribe']);
@@ -64,11 +62,10 @@ const IN_MENU: ReadonlySet<TriageKind> = new Set(['subscribe', 'unsubscribe']);
  * At most four buttons fit the row. Subscribe or Unsubscribe and Open on GitHub sit in a More actions menu after the other actions.
  * A done thread offers only its bookmark toggle, so Open on GitHub is a button beside it.
  */
-export function RowActions({ thread, attention = null, tabbable, unavailableReason, onAction }: RowActionsProps) {
+export function RowActions({ thread, attention = null, unavailableReason, onAction }: RowActionsProps) {
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
   const key = itemKey(thread.id, attention?.category);
   const actions = actionsFor(thread, attention);
-  const tabIndex = tabbable ? 0 : -1;
 
   function run(kind: TriageKind, reason: string | null) {
     if (reason === null) {
@@ -92,17 +89,17 @@ export function RowActions({ thread, attention = null, tabbable, unavailableReas
               aria-disabled={reason !== null}
               variant="invisible"
               size="small"
-              tabIndex={tabIndex}
+              tabIndex={-1}
               onClick={() => run(kind, reason)}
             />
           );
         })}
       {thread.isDone ? (
-        <IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" keybindingHint={singleKeyShortcuts ? 'o' : undefined} variant="invisible" size="small" tabIndex={tabIndex} onClick={() => openItemOnGithub(key)} />
+        <IconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" keybindingHint={singleKeyShortcuts ? 'o' : undefined} variant="invisible" size="small" tabIndex={-1} onClick={() => openItemOnGithub(key)} />
       ) : (
         <ActionMenu>
           <ActionMenu.Anchor>
-            <MoreActionsButton rovingTabIndex={tabIndex} />
+            <MoreActionsButton />
           </ActionMenu.Anchor>
           <ActionMenu.Overlay align="end" width="small">
             <ActionList>

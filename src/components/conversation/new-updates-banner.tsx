@@ -29,7 +29,7 @@ export function NewUpdatesBanner({ threadId, shown }: NewUpdatesBannerProps) {
   function handleLoad() {
     useInboxStore.getState().showHeld();
     // The button leaves with the banner, so focus stays in the pane it was in.
-    focusPane('conversation');
+    focusPane('content');
   }
 
   const load = <Banner.PrimaryAction onClick={handleLoad}>Load</Banner.PrimaryAction>;

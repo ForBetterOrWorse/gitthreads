@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell } from './components/app-shell/app-shell';
 import { ShortcutsDialog } from './components/dialogs/shortcuts-dialog';
 import { FadePanel, FadeStack } from './components/fade-panel/fade-panel';
+import { KeySequenceHint } from './components/key-sequence-hint/key-sequence-hint';
 import { LiveRegion } from './components/live-region/live-region';
 import { AccountMenu } from './components/nav-tree/account-menu';
 import { OutOfDateScreen } from './components/out-of-date/out-of-date-screen';
@@ -77,13 +78,15 @@ function SignedInApp() {
   return (
     <>
       <FadeStack>
-        <FadePanel active={screen === 'inbox'}>
+        {/* The app shell hosts both the inbox and the changelog screen. */}
+        <FadePanel active={screen === 'inbox' || screen === 'changelog'}>
           <AppShell navFooter={<AccountMenu account={session.account} onShowSettings={openSettings} onShowShortcuts={openShortcuts} />} onReplaceToken={openReplaceToken} />
         </FadePanel>
         <FadePanel active={screen === 'settings'} unmountWhenHidden>
           <SettingsPage key={settingsVisit} showTokenForOAuth={showTokenForOAuth} />
         </FadePanel>
       </FadeStack>
+      <KeySequenceHint />
       {shortcutsOpen ? (
         <ShortcutsDialog
           returnFocusRef={shortcutsReturnFocusRef}

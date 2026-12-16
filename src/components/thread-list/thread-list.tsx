@@ -1,7 +1,7 @@
 import { Button, Stack } from '@primer/react';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { Blankslate, SkeletonText } from '@primer/react/experimental';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { openItemsOnGithub } from '../conversation/open-on-github';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import { focusWithRing } from '../../hooks/focus-pane';
@@ -12,16 +12,17 @@ import { listNoun, selectItems, showsRepoName, type ListNoun } from '../../inbox
 import { applyPending, useInboxStore, type TriageKind } from '../../store/inbox-store';
 import { useSyncStore } from '../../store/sync-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
-import { announce } from '../live-region/announce';
 import styles from './thread-list.module.css';
-import type { BulkActionKind } from './bulk-action-bar';
-import { FilterMenu } from './filter-menu';
+import { BulkActionBar, type BulkActionKind } from './bulk-action-bar';
+import { FilterMenu, inboxFilterGroups } from './filter-menu';
 import { SearchBox } from './search-box';
 import { HEADER_HEIGHT, SectionHeader } from './section-header';
 import { ThreadListToolbar } from './thread-list-toolbar';
+import { DeleteMergedBranchesButton } from './delete-merged-branches';
 import { deletableYourPrs, useDeleteMergedBranches } from './use-delete-merged-branches';
 import { ROW_HEIGHT, ThreadRow } from './thread-row';
 import { useAnnounceResults } from './use-announce-results';
+import { useListNavigation } from './use-list-navigation';
 import { useRowMotion } from './use-row-motion';
 import { useStartOfToday } from './use-start-of-today';
 
@@ -56,7 +57,7 @@ function emptyHeading(nav: NavKey, noun: ListNoun): string {
 type EmptyListProps = { heading: string; action?: { label: string; onClick: () => void } };
 
 /** A way out of an empty list is never the action the view exists for, so it is a plain button, not `Blankslate.PrimaryAction`. */
-function EmptyList({ heading, action }: EmptyListProps) {
+export function EmptyList({ heading, action }: EmptyListProps) {
   return (
     <Stack justify="center" gap="none" className={styles.empty}>
       <Blankslate size="small">
@@ -109,11 +110,8 @@ export function ThreadList() {
   const { exiting, entering, sliding } = useRowMotion(items, rowOffsets, JSON.stringify([nav, filters, query, scope]));
 
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const rowElements = useRef(new Map<string, HTMLElement>());
-  const focusAfterRender = useRef(false);
   const previousIds = useRef<string[]>([]);
   const previousOffsets = useRef(new Map<string, number>());
-  const anchorId = useRef<string | null>(null);
 
   const rangeExtractor = useCallback(
     (range: Range) => {
@@ -135,6 +133,16 @@ export function ThreadList() {
     getItemKey: (index) => ids[index],
     overscan: OVERSCAN,
     rangeExtractor,
+  });
+
+  const { handleKeyDown, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, tabbableRow, focusRowAfterRender } = useListNavigation({
+    ids,
+    virtualizer,
+    focusedId,
+    setFocusedId: useViewStore.getState().setFocusedId,
+    setOpenId: useViewStore.getState().setOpenId,
+    selection,
+    setSelection: useViewStore.getState().setSelection,
   });
 
   // The virtualizer caches item sizes by count and key, so a header that appears or moves while both stay
@@ -189,7 +197,7 @@ export function ThreadList() {
     if (target === null) {
       focusWithRing(document.getElementById('thread-list'));
     } else {
-      focusAfterRender.current = true;
+      focusRowAfterRender();
     }
   }
 
@@ -198,79 +206,6 @@ export function ThreadList() {
     // A different view starts at the top.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nav, filters]);
-
-  useEffect(() => {
-    if (focusAfterRender.current && focusedId !== null) {
-      focusAfterRender.current = false;
-      focusWithRing(rowElements.current.get(focusedId), { preventScroll: true });
-    }
-  }, [focusedId]);
-
-  const registerRow = useCallback((id: string, element: HTMLElement | null) => {
-    if (element) {
-      rowElements.current.set(id, element);
-    } else {
-      rowElements.current.delete(id);
-    }
-  }, []);
-
-  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const target = event.target as HTMLElement;
-    const id = target.dataset.itemKey;
-    if (id === undefined || event.altKey || event.ctrlKey || event.metaKey) {
-      return;
-    }
-    const current = ids.indexOf(id);
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      useViewStore.getState().setOpenId(id);
-      return;
-    }
-    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-    if (step === 0) {
-      return;
-    }
-    event.preventDefault();
-    const next = Math.min(Math.max(current + step, 0), ids.length - 1);
-    focusAfterRender.current = true;
-    useViewStore.getState().setFocusedId(ids[next]);
-    virtualizer.scrollToIndex(next, { align: 'auto' });
-    if (ids[next] === id) {
-      focusAfterRender.current = false;
-    }
-  }
-
-  // Threads hidden by a filter or search stay selected but are not counted.
-  function countInView(set: Set<string>): number {
-    return ids.filter((id) => set.has(id)).length;
-  }
-
-  function commitSelection(next: Set<string>) {
-    useViewStore.getState().setSelection(next);
-    const count = countInView(next);
-    announce(count === 0 ? 'Selection cleared' : `${count} selected`);
-  }
-
-  function handleToggleSelect(id: string, range: boolean) {
-    const next = new Set(useViewStore.getState().selection);
-    const anchorIndex = anchorId.current === null ? -1 : ids.indexOf(anchorId.current);
-    if (range && anchorIndex >= 0) {
-      const index = ids.indexOf(id);
-      for (let position = Math.min(anchorIndex, index); position <= Math.max(anchorIndex, index); position += 1) {
-        next.add(ids[position]);
-      }
-    } else if (next.has(id)) {
-      next.delete(id);
-    } else {
-      next.add(id);
-    }
-    anchorId.current = id;
-    commitSelection(next);
-  }
-
-  function handleToggleAll() {
-    commitSelection(allSelected ? new Set() : new Set(ids));
-  }
 
   function handleBulkAction(kind: BulkActionKind) {
     const { selection: selected } = useViewStore.getState();
@@ -290,12 +225,10 @@ export function ThreadList() {
   }
 
   function focusList() {
-    const row = tabbableId === null ? undefined : rowElements.current.get(tabbableId);
-    focusWithRing(row ?? document.getElementById('thread-list'));
+    focusWithRing(tabbableRow() ?? document.getElementById('thread-list'));
   }
 
-  const tabbableId = focusedIndex >= 0 ? focusedId : (ids[0] ?? null);
-  const allSelected = ids.length > 0 && ids.every((id) => selection.has(id));
+  const filterGroups = useMemo(() => inboxFilterGroups(nav.kind === 'authored' ? nav.subject : null), [nav]);
   const showSkeleton = firstSync && threads.length === 0;
   const count = showSkeleton ? null : items.length;
   useAnnounceResults(count, noun, { nav, query, scope, filters });
@@ -397,17 +330,22 @@ export function ThreadList() {
 
   return (
     <div className={styles.list}>
-      <SearchBox onExit={focusList} trailing={<FilterMenu authoredSubject={nav.kind === 'authored' ? nav.subject : null} filters={filters} onFiltersChange={(value) => useViewStore.getState().setFilters(value)} />} />
+      <SearchBox
+        value={query}
+        onChange={(value) => useViewStore.getState().setQuery(value)}
+        placeholder="Search titles and numbers"
+        scope={{ value: scope, onChange: (value) => useViewStore.getState().setScope(value) }}
+        onExit={focusList}
+        trailing={<FilterMenu groups={filterGroups} selection={filters} onSelectionChange={(value) => useViewStore.getState().setFilters(value)} />}
+      />
       <ThreadListToolbar
         count={count}
         selectedCount={countInView(selection)}
         allSelected={allSelected}
         onToggleAll={handleToggleAll}
-        onBulkAction={handleBulkAction}
-        onBulkOpen={handleBulkOpen}
-        unavailableReason={unavailableReason}
         noun={noun}
-        mergedBranches={mergedBranches}
+        viewActions={<DeleteMergedBranchesButton action={mergedBranches} />}
+        bulkActions={<BulkActionBar onAction={handleBulkAction} onOpen={handleBulkOpen} unavailableReason={unavailableReason} />}
       />
       <div ref={scrollerRef} className={styles.scroller} data-testid="thread-list-scroller">
         {renderBody()}

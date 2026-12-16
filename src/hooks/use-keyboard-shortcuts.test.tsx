@@ -3,9 +3,13 @@ import { platform } from '@tauri-apps/plugin-os';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ChangelogList } from '../components/changelog/changelog-list';
+import { ChangelogNav } from '../components/changelog/changelog-nav';
+import { KeySequenceHint } from '../components/key-sequence-hint/key-sequence-hint';
 import { ThreadList } from '../components/thread-list/thread-list';
 import { setAnnouncer } from '../components/live-region/announce';
 import type { Thread } from '../ipc/bindings/Thread';
+import { useChangelogStore } from '../store/changelog-store';
 import { useInboxStore, type TriageKind, type TriageOptions } from '../store/inbox-store';
 import { useSyncStore } from '../store/sync-store';
 import { usePreferencesStore } from '../store/preferences-store';
@@ -66,10 +70,11 @@ function Harness() {
   useKeyboardShortcuts({ onShowShortcuts });
   return (
     <>
-      <section id="thread-list">
+      <KeySequenceHint />
+      <section id="thread-list" data-pane="list">
         <ThreadList />
       </section>
-      <section id="conversation-pane" tabIndex={-1} aria-label="Conversation" />
+      <section id="conversation-pane" data-pane="content" tabIndex={-1} aria-label="Conversation" />
     </>
   );
 }
@@ -134,6 +139,81 @@ describe('useKeyboardShortcuts', () => {
     });
   });
 
+  describe('screen navigation', () => {
+    it.each([
+      ['gn', 'changelog', 'inbox'],
+      ['gb', 'inbox', 'changelog'],
+    ] as const)('should navigate with %s from %s to %s', async (keys, initialScreen, expectedScreen) => {
+      const user = userEvent.setup();
+      installTauriMocks({ mark_changelog_seen: () => {} });
+      useViewStore.setState({ screen: initialScreen });
+      render(<Harness />);
+
+      await user.keyboard(keys);
+
+      expect(useViewStore.getState().screen).toBe(expectedScreen);
+    });
+
+    it('should ignore screen sequences while keyboard shortcuts are off', async () => {
+      const user = userEvent.setup();
+      usePreferencesStore.setState({ singleKeyShortcuts: false });
+      render(<Harness />);
+
+      await user.keyboard('gb');
+
+      expect(useViewStore.getState().screen).toBe('inbox');
+    });
+
+    it('should keep waiting for the second key with no time limit', () => {
+      vi.useFakeTimers();
+      try {
+        installTauriMocks({ mark_changelog_seen: () => {} });
+        render(<Harness />);
+
+        fireEvent.keyDown(document, { key: 'g' });
+        act(() => vi.advanceTimersByTime(60_000));
+        expect(screen.getByText(/was pressed. Waiting for the next key/)).toBeInTheDocument();
+        fireEvent.keyDown(document, { key: 'b' });
+
+        expect(useViewStore.getState().screen).toBe('changelog');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      ['the close button', () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))],
+      ['leaving the window', () => fireEvent.blur(window)],
+    ])('should cancel the sequence with %s', (_name, cancel) => {
+      vi.useFakeTimers();
+      try {
+        render(<Harness />);
+        fireEvent.keyDown(document, { key: 'g' });
+        act(() => vi.advanceTimersByTime(200));
+
+        act(cancel);
+        fireEvent.keyDown(document, { key: 'b' });
+
+        expect(screen.queryByText(/was pressed. Waiting for the next key/)).not.toBeInTheDocument();
+        expect(useViewStore.getState().screen).toBe('inbox');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('should cancel the sequence with Escape and keep the selection', async () => {
+      const user = userEvent.setup();
+      useViewStore.setState({ selection: new Set(['a']) });
+      render(<Harness />);
+      focusRow('Alpha');
+
+      await user.keyboard('g{Escape}b');
+
+      expect(useViewStore.getState().selection).toEqual(new Set(['a']));
+      expect(useViewStore.getState().screen).toBe('inbox');
+    });
+  });
+
   // Alpha is unread and not bookmarked, Beta is read and bookmarked: each key does the same thing whatever the state.
   it.each([
     ['e', 'Alpha', 'done'],
@@ -156,6 +236,84 @@ describe('useKeyboardShortcuts', () => {
     await user.keyboard(keys);
 
     expect(actions()).toEqual([[kind, [title === 'Alpha' ? 'a' : 'b']]]);
+  });
+
+  describe('on the changelog screen', () => {
+    const setRead = vi.fn();
+    const markDone = vi.fn();
+
+    function ChangelogHarness() {
+      useKeyboardShortcuts({ onShowShortcuts });
+      return (
+        <>
+          <nav data-pane="navigation">
+            <ChangelogNav />
+          </nav>
+          <section id="changelog-list" data-pane="list" tabIndex={-1} aria-label="Changelog posts">
+            <ChangelogList />
+          </section>
+          <section id="changelog-post-pane" data-pane="content" tabIndex={-1} aria-label="Changelog post" />
+        </>
+      );
+    }
+
+    beforeEach(() => {
+      setRead.mockReset();
+      markDone.mockReset();
+      installTauriMocks({ set_changelog_read: (args) => setRead(args), mark_changelog_done: (args) => markDone(args) });
+      useChangelogStore.setState({
+        posts: [{ guid: 'p1', title: 'Runner update', url: 'https://github.blog/changelog/p1', publishedAt: new Date().toISOString(), kind: 'Improvement', products: ['Actions'], read: false }],
+        loaded: true,
+      });
+      useViewStore.setState({ screen: 'changelog' });
+      useViewStore.getState().setChangelogKind(null);
+      useViewStore.getState().setChangelogSelection(new Set());
+      useViewStore.getState().setChangelogOpenId(null);
+    });
+
+    it('should mark the focused post as read with r', async () => {
+      const user = userEvent.setup();
+      render(<ChangelogHarness />);
+      act(() => screen.getByRole('row', { name: /Runner update/ }).focus());
+
+      await user.keyboard('r');
+
+      expect(setRead).toHaveBeenCalledWith({ guids: ['p1'], read: true });
+    });
+
+    it('should mark the focused post as done with e and leave the inbox selection and its threads alone', async () => {
+      const user = userEvent.setup();
+      useViewStore.setState({ selection: new Set(['a']), focusedId: 'a', openId: 'a' });
+      render(<ChangelogHarness />);
+      act(() => screen.getByRole('row', { name: /Runner update/ }).focus());
+
+      await user.keyboard('e');
+
+      expect(markDone).toHaveBeenCalledWith({ guids: ['p1'] });
+      expect(actions()).toEqual([]);
+      expect(useViewStore.getState().selection).toEqual(new Set(['a']));
+    });
+
+    it('should focus the changelog tree on the primary modifier and 1', async () => {
+      const user = userEvent.setup();
+      vi.mocked(platform).mockReturnValue('macos');
+      render(<ChangelogHarness />);
+      act(() => screen.getByRole('row', { name: /Runner update/ }).focus());
+
+      await user.keyboard('{Meta>}1{/Meta}');
+
+      expect(screen.getByRole('treeitem', { name: /All updates/ })).toHaveFocus();
+    });
+
+    it('should focus the search field with /', async () => {
+      const user = userEvent.setup();
+      render(<ChangelogHarness />);
+      act(() => screen.getByRole('row', { name: /Runner update/ }).focus());
+
+      await user.keyboard('/');
+
+      expect(screen.getByRole('textbox', { name: 'Search titles' })).toHaveFocus();
+    });
   });
 
   it.each(['e', 'r', 'b', 'm', 'x', '1', '/', '?'])('should ignore %s while Settings shows', async (key) => {
@@ -385,11 +543,11 @@ describe('useKeyboardShortcuts', () => {
     await user.click(screen.getByRole('textbox', { name: 'Search titles and numbers' }));
     useViewStore.setState({ focusedId: 'a' });
 
-    await user.keyboard('ersmox?/');
+    await user.keyboard('ersmox?/gb');
 
     expect(applyAction).not.toHaveBeenCalled();
     expect(onShowShortcuts).not.toHaveBeenCalled();
-    expect(useViewStore.getState().query).toBe('ersmox?/');
+    expect(useViewStore.getState().query).toBe('ersmox?/gb');
   });
 
   describe('the pane keys', () => {
@@ -413,7 +571,7 @@ describe('useKeyboardShortcuts', () => {
     function renderWithTree() {
       render(
         <>
-          <nav aria-label="Inbox navigation">
+          <nav aria-label="Inbox navigation" data-pane="navigation">
             <TreeView aria-label="Inbox">
               <TreeView.Item id="attention" current>
                 Need attention
@@ -421,7 +579,7 @@ describe('useKeyboardShortcuts', () => {
               <TreeView.Item id="elsewhere">Elsewhere</TreeView.Item>
             </TreeView>
           </nav>
-          <section id="thread-list">
+          <section id="thread-list" data-pane="list">
             <Harness />
           </section>
         </>

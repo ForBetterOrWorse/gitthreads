@@ -75,7 +75,7 @@ describe('NewUpdatesBanner', () => {
     const loaded = makeThread({ unread: true });
     useInboxStore.setState({ threads: [makeThread()], incoming: [loaded] });
     render(
-      <section id="conversation-pane" tabIndex={-1} aria-label="Conversation">
+      <section id="conversation-pane" data-pane="content" tabIndex={-1} aria-label="Conversation">
         <NewUpdatesBanner threadId="t1" shown />
       </section>
     );

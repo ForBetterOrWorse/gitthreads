@@ -41,7 +41,7 @@ import {
 } from '@primer/octicons-react';
 import { Avatar, Label, RelativeTime, Stack, Timeline, VisuallyHidden } from '@primer/react';
 import '@primer/css/dist/markdown.css';
-import { Fragment, type MouseEvent, type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useSessionStore } from '../../store/session-store';
 import type { AttentionEventRef } from '../../ipc/bindings/AttentionEventRef';
 import type { CloseReason } from '../../ipc/bindings/CloseReason';
@@ -62,7 +62,7 @@ import type { LinkedCommit } from '../../ipc/bindings/LinkedCommit';
 import type { LinkedDiscussion } from '../../ipc/bindings/LinkedDiscussion';
 import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
-import { openLink } from '../../ipc/commands';
+import { LinkDelegation } from '../link-delegation';
 import { collapseToEvents, condenseLongThread, expandRuns, isEntry, type Segment } from './collapse-to-events';
 import { CommitCheckMark } from './commit-check-mark';
 import { groupTimeline, type LabelSegment } from './group-timeline';
@@ -1170,22 +1170,10 @@ export const ConversationTimeline = memo(function ConversationTimeline({ convers
     focusId,
   };
 
-  // Link clicks never navigate the webview. The system browser opens them.
-  function handleClick(event: MouseEvent<HTMLDivElement>) {
-    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
-    const href = link?.getAttribute('href');
-    if (!href) {
-      return;
-    }
-    event.preventDefault();
-    void openLink(href);
-  }
-
   const units = groupTimeline(segments, firstNewId, expanded);
 
   return (
-    // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- delegates clicks that bubble from real links
-    <div ref={rootRef} onClick={handleClick}>
+    <LinkDelegation ref={rootRef}>
       <Timeline className={styles.timeline}>
         {(conversation.branch !== null || events !== undefined) && segments.length > 0 && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
         {units.map((unit, index) => {
@@ -1269,6 +1257,6 @@ export const ConversationTimeline = memo(function ConversationTimeline({ convers
         })}
         {endBreak && segments.length > 0 && <Timeline.Break className={styles.timelineBreak} aria-hidden="true" />}
       </Timeline>
-    </div>
+    </LinkDelegation>
   );
 });

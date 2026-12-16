@@ -9,29 +9,39 @@ import styles from './filter-menu.module.css';
 /** The trigger's id. The Shift+S shortcut clicks it to open the menu. */
 export const FILTER_BUTTON_ID = 'filter-menu-button';
 
-type IconTone = 'muted' | 'open' | 'done' | 'closed' | 'accent';
+export type IconTone = 'muted' | 'open' | 'done' | 'closed' | 'accent';
 
-type FilterGroup = keyof ListFilters;
+export type FilterOption = { value: string; label: string; icon: Icon; tone: IconTone };
 
-type FilterOption = { group: FilterGroup; value: string; label: string; icon: Icon; tone: IconTone };
+export type FilterGroup = { id: string; heading: string; options: FilterOption[] };
+
+type InboxGroupId = keyof ListFilters;
 
 /** Status icons and colors match the state icons on thread rows, so a status reads the same in both places. */
-const OPTIONS: FilterOption[] = [
-  { group: 'types', value: 'pull-request', label: 'Pull requests', icon: GitPullRequestIcon, tone: 'muted' },
-  { group: 'types', value: 'issue', label: 'Issues', icon: IssueOpenedIcon, tone: 'muted' },
-  { group: 'types', value: 'other', label: 'Other', icon: BellIcon, tone: 'muted' },
-  { group: 'statuses', value: 'open', label: 'Open', icon: CheckCircleIcon, tone: 'open' },
-  { group: 'statuses', value: 'draft', label: 'Draft', icon: GitPullRequestDraftIcon, tone: 'muted' },
-  { group: 'statuses', value: 'merged', label: 'Merged', icon: GitMergeIcon, tone: 'done' },
-  { group: 'statuses', value: 'completed', label: 'Completed', icon: IssueClosedIcon, tone: 'done' },
-  { group: 'statuses', value: 'closed', label: 'Closed', icon: XCircleIcon, tone: 'closed' },
-  { group: 'authors', value: 'people', label: 'People', icon: PersonIcon, tone: 'muted' },
-  { group: 'authors', value: 'bot', label: 'Bots', icon: HubotIcon, tone: 'muted' },
-  { group: 'readStates', value: 'read', label: 'Read', icon: DotIcon, tone: 'accent' },
-  { group: 'readStates', value: 'unread', label: 'Unread', icon: DotFillIcon, tone: 'accent' },
-];
+const INBOX_OPTIONS: Record<InboxGroupId, FilterOption[]> = {
+  types: [
+    { value: 'pull-request', label: 'Pull requests', icon: GitPullRequestIcon, tone: 'muted' },
+    { value: 'issue', label: 'Issues', icon: IssueOpenedIcon, tone: 'muted' },
+    { value: 'other', label: 'Other', icon: BellIcon, tone: 'muted' },
+  ],
+  statuses: [
+    { value: 'open', label: 'Open', icon: CheckCircleIcon, tone: 'open' },
+    { value: 'draft', label: 'Draft', icon: GitPullRequestDraftIcon, tone: 'muted' },
+    { value: 'merged', label: 'Merged', icon: GitMergeIcon, tone: 'done' },
+    { value: 'completed', label: 'Completed', icon: IssueClosedIcon, tone: 'done' },
+    { value: 'closed', label: 'Closed', icon: XCircleIcon, tone: 'closed' },
+  ],
+  authors: [
+    { value: 'people', label: 'People', icon: PersonIcon, tone: 'muted' },
+    { value: 'bot', label: 'Bots', icon: HubotIcon, tone: 'muted' },
+  ],
+  readStates: [
+    { value: 'read', label: 'Read', icon: DotIcon, tone: 'accent' },
+    { value: 'unread', label: 'Unread', icon: DotFillIcon, tone: 'accent' },
+  ],
+};
 
-const GROUP_HEADINGS: Record<FilterGroup, string> = { types: 'Type', statuses: 'Status', authors: 'Author', readStates: 'Read' };
+const INBOX_HEADINGS: Record<InboxGroupId, string> = { types: 'Type', statuses: 'Status', authors: 'Author', readStates: 'Read' };
 
 /** Your PRs and Your issues hold one type, so they hide the Type group and offer only the statuses that type can have. */
 const AUTHORED_STATUSES: Record<'pr' | 'issue', readonly string[]> = {
@@ -39,41 +49,40 @@ const AUTHORED_STATUSES: Record<'pr' | 'issue', readonly string[]> = {
   issue: ['open', 'completed', 'closed'],
 };
 
-function offeredOptions(authoredSubject: 'pr' | 'issue' | null): FilterOption[] {
-  if (authoredSubject === null) {
-    return OPTIONS;
-  }
-  return OPTIONS.filter((option) => option.group === 'readStates' || (option.group === 'statuses' && AUTHORED_STATUSES[authoredSubject].includes(option.value)));
+/** The inbox's filter groups. Pass the subject of a Your PRs or Your issues view to narrow them. */
+export function inboxFilterGroups(authoredSubject: 'pr' | 'issue' | null): FilterGroup[] {
+  return (Object.keys(INBOX_HEADINGS) as InboxGroupId[])
+    .map((id) => {
+      const options = INBOX_OPTIONS[id];
+      if (authoredSubject === null) {
+        return { id, heading: INBOX_HEADINGS[id], options };
+      }
+      if (id === 'statuses') {
+        return { id, heading: INBOX_HEADINGS[id], options: options.filter((option) => AUTHORED_STATUSES[authoredSubject].includes(option.value)) };
+      }
+      return { id, heading: INBOX_HEADINGS[id], options: id === 'readStates' ? options : [] };
+    })
+    .filter((group) => group.options.length > 0);
 }
 
-function isOn(filters: ListFilters, option: FilterOption): boolean {
-  return (filters[option.group] as readonly string[]).includes(option.value);
-}
-
-function toggled(filters: ListFilters, option: FilterOption): ListFilters {
-  const values = filters[option.group] as readonly string[];
-  const next = values.includes(option.value) ? values.filter((value) => value !== option.value) : [...values, option.value];
-  return { ...filters, [option.group]: next };
-}
-
-type FilterMenuProps = {
-  /** Set in a Your PRs or Your issues view, which hides the Type group. */
-  authoredSubject: 'pr' | 'issue' | null;
-  filters: ListFilters;
-  onFiltersChange: (filters: ListFilters) => void;
+type FilterMenuProps<Selection extends Record<string, readonly string[]>> = {
+  groups: FilterGroup[];
+  /** The chosen values of each group, by group id. */
+  selection: Selection;
+  onSelectionChange: (selection: Selection) => void;
 };
 
 /** An icon-only trigger, so the search field gets the room. A dot marks a narrowed list without opening the menu, and the name says how many choices are on. */
-export function FilterMenu({ authoredSubject, filters, onFiltersChange }: FilterMenuProps) {
-  const activeCount = filters.types.length + filters.statuses.length + filters.authors.length + filters.readStates.length;
+export function FilterMenu<Selection extends Record<string, readonly string[]>>({ groups, selection, onSelectionChange }: FilterMenuProps<Selection>) {
+  const activeCount = groups.reduce((total, group) => total + (selection[group.id]?.length ?? 0), 0);
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
-  const options = offeredOptions(authoredSubject);
-  const groups = (Object.keys(GROUP_HEADINGS) as FilterGroup[]).map((group) => ({ group, options: options.filter((option) => option.group === group) })).filter(({ options: inGroup }) => inGroup.length > 0);
 
   // Picking several choices is the point of the menu, so it stays open after each one.
-  function select(event: SyntheticEvent, option: FilterOption) {
+  function select(event: SyntheticEvent, groupId: string, value: string) {
     event.preventDefault();
-    onFiltersChange(toggled(filters, option));
+    const values = selection[groupId] ?? [];
+    const next = values.includes(value) ? values.filter((entry) => entry !== value) : [...values, value];
+    onSelectionChange({ ...selection, [groupId]: next });
   }
 
   return (
@@ -83,11 +92,11 @@ export function FilterMenu({ authoredSubject, filters, onFiltersChange }: Filter
       </ActionMenu.Anchor>
       <ActionMenu.Overlay align="end" className={styles.menu}>
         <ActionList aria-label="Filter">
-          {groups.map(({ group, options: inGroup }) => (
-            <ActionList.Group key={group} selectionVariant="multiple">
-              <ActionList.GroupHeading>{GROUP_HEADINGS[group]}</ActionList.GroupHeading>
-              {inGroup.map((option) => (
-                <ActionList.Item key={option.value} role="menuitemcheckbox" selected={isOn(filters, option)} onSelect={(event) => select(event, option)}>
+          {groups.map((group) => (
+            <ActionList.Group key={group.id} selectionVariant="multiple">
+              <ActionList.GroupHeading>{group.heading}</ActionList.GroupHeading>
+              {group.options.map((option) => (
+                <ActionList.Item key={option.value} role="menuitemcheckbox" selected={selection[group.id]?.includes(option.value) === true} onSelect={(event) => select(event, group.id, option.value)}>
                   <ActionList.LeadingVisual>
                     <option.icon className={styles.icon} data-tone={option.tone} />
                   </ActionList.LeadingVisual>
@@ -99,7 +108,7 @@ export function FilterMenu({ authoredSubject, filters, onFiltersChange }: Filter
         </ActionList>
         {singleKeyShortcuts ? (
           <Text as="p" className={styles.footer}>
-            Use <KeybindingHint keys="Shift+S" /> to open this menu.
+            Use <KeybindingHint keys="Shift+S" format="full" /> to open this menu.
           </Text>
         ) : null}
       </ActionMenu.Overlay>

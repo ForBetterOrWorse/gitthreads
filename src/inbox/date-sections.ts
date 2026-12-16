@@ -39,17 +39,21 @@ function sectionOf(time: Date, today: Date): DateSection {
 }
 
 /**
- * For each item of a newest-first list, the section it opens, or `null` when it belongs to the section above it.
- * An item's time is the one its row shows, so the header always agrees with the row.
+ * For each time of a newest-first list, the section it opens, or `null` when it belongs to the section above it.
+ * A time is the one its row shows, so the header always agrees with the row.
  */
-export function sectionStarts(items: ListItem[], today: Date): (DateSection | null)[] {
+export function sectionStartsOf(times: readonly (string | number)[], today: Date): (DateSection | null)[] {
   let previous: DateSection | null = null;
-  return items.map((item) => {
-    const section = sectionOf(new Date(itemTime(item)), today);
+  return times.map((time) => {
+    const section = sectionOf(new Date(time), today);
     if (section === previous) {
       return null;
     }
     previous = section;
     return section;
   });
+}
+
+export function sectionStarts(items: ListItem[], today: Date): (DateSection | null)[] {
+  return sectionStartsOf(items.map(itemTime), today);
 }

@@ -1,11 +1,12 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatTime } from './format-time';
 import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
 import { useInboxStore } from '../../store/inbox-store';
 import { useSyncStore } from '../../store/sync-store';
+import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { makeThread } from '../conversation/conversation-fixtures';
 import { SyncControl } from './sync-control';
@@ -72,5 +73,39 @@ describe('SyncControl', () => {
     expect(button).not.toBeDisabled();
     expect(button).toHaveAccessibleDescription(reason);
     expect(refresh).not.toHaveBeenCalled();
+  });
+
+  describe('on the changelog screen', () => {
+    afterEach(() => {
+      useViewStore.setState(useViewStore.getInitialState());
+    });
+
+    it('should check the changelog, not the inbox, even while the inbox syncs', async () => {
+      const user = userEvent.setup();
+      const refreshChangelog = vi.fn();
+      const refreshInbox = vi.fn();
+      installTauriMocks({ refresh_changelog: refreshChangelog, refresh_inbox: refreshInbox });
+      useViewStore.setState({ screen: 'changelog' });
+      renderControl({ ...idle, state: 'syncing' });
+
+      await user.click(screen.getByRole('button', { name: 'Refresh' }));
+
+      expect(refreshChangelog).toHaveBeenCalledOnce();
+      expect(refreshInbox).not.toHaveBeenCalled();
+    });
+
+    it('should make refresh unavailable when offline', async () => {
+      const user = userEvent.setup();
+      const refreshChangelog = vi.fn();
+      installTauriMocks({ refresh_changelog: refreshChangelog });
+      useViewStore.setState({ screen: 'changelog' });
+      renderControl({ ...idle, state: 'offline' });
+      const button = screen.getByRole('button', { name: 'Refresh' });
+
+      await user.click(button);
+
+      expect(button).toHaveAccessibleDescription('Unavailable offline');
+      expect(refreshChangelog).not.toHaveBeenCalled();
+    });
   });
 });

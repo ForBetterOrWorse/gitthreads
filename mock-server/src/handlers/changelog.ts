@@ -4,6 +4,10 @@ import { CHANGELOG_POSTS, type ChangelogPost } from '../data/changelog-posts';
 const PAGE_SIZE = 10;
 const DAY_MS = 86_400_000;
 const BLOG = 'https://blog.github.com';
+// Real files from GitHub's changelog, so the media in mock posts loads in the app.
+const IMAGE_URL = `${BLOG}/media/changelog/view-and-remove-organization-access-to-your-npm-packages/image-1.jpg`;
+const VIDEO_URL = `${BLOG}/media/changelog/programmatic-tool-calling-in-github-copilot/programmatic-tool-calling.mp4`;
+const POSTER_URL = `${BLOG}/media/changelog/programmatic-tool-calling-in-github-copilot/programmatic-tool-calling-poster.png`;
 
 function escapeXml(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -17,11 +21,7 @@ function renderItem(post: ChangelogPost, now: number): string {
   const link = `${BLOG}/changelog/${slug}/`;
   const footer = `<p>The post <a href="${link}">${escapeXml(post.title)}</a> appeared first on <a href="${BLOG}">The GitHub Blog</a>.</p>`;
   const media =
-    post.media === 'image'
-      ? `<p><img src="${BLOG}/wp-content/uploads/2026/12/example.png" alt="A screenshot of ${escapeXml(post.title)}"></p>`
-      : post.media === 'video'
-        ? `<p><video src="${BLOG}/media/changelog/example.mp4" poster="${BLOG}/media/changelog/example.jpg" autoplay muted loop playsinline></video></p>`
-        : '';
+    post.media === 'image' ? `<p><img src="${IMAGE_URL}" alt="A screenshot of ${escapeXml(post.title)}"></p>` : post.media === 'video' ? `<p><video src="${VIDEO_URL}" poster="${POSTER_URL}" autoplay muted loop playsinline></video></p>` : '';
   const description = `<p>${escapeXml(post.summary)}</p>${footer}`;
   const content = `<p>${escapeXml(post.summary)}</p>${media}<p>This change is rolling out to all users over the next few days.</p><p>Learn more in the <a href="https://docs.github.com/en/${post.slug}">GitHub Docs</a>.</p>${footer}`;
   const labels = post.products.map((product) => `<category domain="changelog-label"><![CDATA[${product}]]></category>`).join('');

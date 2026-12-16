@@ -1,7 +1,11 @@
-export type Pane = 'navigation' | 'list' | 'conversation';
+/** The three panes of a screen, by position: the left one, the list, and the content. A screen marks each with `data-pane`. */
+export type Pane = 'navigation' | 'list' | 'content';
 
-const NAV_SELECTOR = 'nav[aria-label="Inbox navigation"]';
-const CURRENT_ROW_SELECTOR = '#thread-list [data-item-key][tabindex="0"]';
+const CURRENT_ROW_SELECTOR = '[data-pane="list"] [data-item-key][tabindex="0"]';
+
+function paneElement(pane: Pane): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[data-pane="${pane}"]`);
+}
 
 /**
  * Moves focus somewhere the user did not point at (a key handler, focus after a row leaves) and asks for a focus ring.
@@ -23,10 +27,10 @@ export function focusTreeEntry(container: HTMLElement | null) {
 /** Moves focus to a pane. */
 export function focusPane(pane: Pane) {
   if (pane === 'navigation') {
-    focusTreeEntry(document.querySelector<HTMLElement>(NAV_SELECTOR));
+    focusTreeEntry(paneElement('navigation'));
   } else if (pane === 'list') {
-    focusWithRing(document.querySelector<HTMLElement>(CURRENT_ROW_SELECTOR) ?? document.getElementById('thread-list'));
+    focusWithRing(document.querySelector<HTMLElement>(CURRENT_ROW_SELECTOR) ?? paneElement('list'));
   } else {
-    focusWithRing(document.getElementById('conversation-pane'));
+    focusWithRing(paneElement('content'));
   }
 }

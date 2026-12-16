@@ -383,7 +383,7 @@ export function describeSyncFailure(kind: SyncFailureKind, context: { retryAt: s
 }
 
 /** "items" when the action targets attention items (a Need attention view), "threads" otherwise. */
-export type Noun = 'items' | 'threads';
+export type Noun = 'items' | 'threads' | 'posts';
 
 /** The user's own action could not be saved on the user's computer. A full disk is the realistic cause. */
 export function describeLocalFailure(kind: TriageKind, noun: Noun): string {
@@ -533,4 +533,16 @@ export const BOT_LOOKUP_UNAVAILABLE = "Couldn't check this name on GitHub.";
 /** Shown in the custom rule menu when GitHub has no bot by that name. The name can still be added, since a private bot may be hidden from the user's token. */
 export function describeBotNotFound(login: string): string {
   return `No bot named '${login}' on GitHub.`;
+}
+
+/**
+ * The GitHub changelog feed failed and no posts are stored, so the list has nothing to show. The app checks again on its own,
+ * so there is no action. The offline banner already gives the reason, so under it only the title shows.
+ */
+export function describeChangelogLoadFailure({ offline, nextCheckAt }: { offline: boolean; nextCheckAt: string }): Omit<Message, 'action'> {
+  const title = "Couldn't load the GitHub changelog";
+  if (offline) {
+    return { title, description: null, variant: 'muted', icon: AlertIcon };
+  }
+  return { title, description: `GitThreads will check again at ${formatTime(nextCheckAt)}.`, variant: 'warning', icon: AlertIcon };
 }

@@ -194,17 +194,41 @@ describe('ThreadList', () => {
     expect(second).toHaveAttribute('aria-current', 'true');
   });
 
-  it('should keep one tab stop and move Tab into the focused row checkbox', async () => {
+  it('should make the list one tab stop, so Tab from the focused row leaves the list', async () => {
     const user = userEvent.setup();
     useInboxStore.setState({ threads: makeThreads(3) });
-    render(<ThreadList />);
+    render(
+      <>
+        <ThreadList />
+        <button type="button">After the list</button>
+      </>
+    );
 
     focusFirstRow();
     await user.keyboard('{ArrowDown}');
     await user.tab();
 
-    expect(within(screen.getByRole('row', { name: /Thread 1 #1,/ })).getByRole('checkbox')).toHaveFocus();
-    expect(screen.getAllByRole('row').filter((row) => row.tabIndex === 0)).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'After the list' })).toHaveFocus();
+  });
+
+  it('should move through the row and its controls with Right and Left, without wrapping', async () => {
+    const user = userEvent.setup();
+    useInboxStore.setState({ threads: makeThreads(1) });
+    render(<ThreadList />);
+    const row = screen.getByRole('row', { name: /Thread 0 #1,/ });
+    const stops = [row, within(row).getByRole('checkbox'), ...['Mark as done', 'Mark as read', 'Remove bookmark', 'More actions'].map((name) => within(row).getByRole('button', { name }))];
+
+    focusFirstRow();
+    for (const stop of stops.slice(1)) {
+      await user.keyboard('{ArrowRight}');
+      expect(stop).toHaveFocus();
+    }
+    await user.keyboard('{ArrowRight}');
+    expect(stops[stops.length - 1]).toHaveFocus();
+    for (const stop of stops.slice(0, -1).reverse()) {
+      await user.keyboard('{ArrowLeft}');
+      expect(stop).toHaveFocus();
+    }
   });
 
   it('should keep focus on the same thread when a newer thread arrives at the top', async () => {
@@ -534,18 +558,6 @@ describe('ThreadList', () => {
       act(() => useViewStore.getState().setNav({ kind: 'attention' }));
 
       expect(useViewStore.getState().selection.size).toBe(0);
-    });
-
-    it('should keep the checkbox in the row tab order only for the tabbable row', async () => {
-      const user = userEvent.setup();
-      useInboxStore.setState({ threads: makeThreads(3) });
-      render(<ThreadList />);
-
-      expect(checkbox('Thread 0')).toHaveAttribute('tabindex', '0');
-      expect(checkbox('Thread 1')).toHaveAttribute('tabindex', '-1');
-      await user.click(checkbox('Thread 1'));
-
-      expect(checkbox('Thread 1')).toHaveAttribute('tabindex', '0');
     });
   });
 

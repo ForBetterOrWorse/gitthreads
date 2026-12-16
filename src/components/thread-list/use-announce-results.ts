@@ -1,16 +1,15 @@
 import { useEffect, useRef } from 'react';
 import type { ListNoun } from '../../inbox/select-items';
-import type { ListFilters, NavKey } from '../../store/view-store';
 import { announce } from '../live-region/announce';
 
 /** Long enough that typing a word announces once, after the last keystroke. */
 export const ANNOUNCE_DELAY_MS = 500;
 
-export function countLabel(count: number, noun: ListNoun): string {
+export function countLabel(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
-export function resultsMessage(count: number, noun: ListNoun, query: string, scope: 'view' | 'all'): string {
+export function resultsMessage(count: number, noun: ListNoun | 'post', query: string, scope: 'view' | 'all'): string {
   const trimmed = query.trim();
   const total = count === 0 ? `No ${noun}s` : countLabel(count, noun);
   if (trimmed === '') {
@@ -21,18 +20,20 @@ export function resultsMessage(count: number, noun: ListNoun, query: string, sco
 }
 
 type Filters = {
-  nav: NavKey;
+  /** Identifies which list is shown. Changing it is opening another list, which announces nothing. */
+  nav: unknown;
   query: string;
   scope: 'view' | 'all';
-  filters: ListFilters;
+  /** The filter choices. Changing them announces the new count. */
+  filters: unknown;
 };
 
 /**
- * Announces how many entries the list shows after the user changes the search or a filter.
+ * Announces how many entries the list shows after the user changes the search or a filter, for the inbox and the changelog.
  * A sync or a triage action that changes the count says nothing, and neither does opening another list.
  * Pass `null` for `count` while the list is still loading.
  */
-export function useAnnounceResults(count: number | null, noun: ListNoun, { nav, query, scope, filters }: Filters): void {
+export function useAnnounceResults(count: number | null, noun: ListNoun | 'post', { nav, query, scope, filters }: Filters): void {
   const latest = useRef({ count, noun, query, scope });
   latest.current = { count, noun, query, scope };
   const trimmed = query.trim();

@@ -75,8 +75,9 @@ CREATE TABLE changelog_post (
     kind TEXT,
     products TEXT NOT NULL,
     body_html TEXT NOT NULL,
-    read INTEGER NOT NULL DEFAULT 0
-);
+    read INTEGER NOT NULL DEFAULT 0,
+    seen INTEGER NOT NULL DEFAULT 0
+, done INTEGER NOT NULL DEFAULT 0);
 
 CREATE TABLE conversation (
     thread_id TEXT PRIMARY KEY REFERENCES thread (id) ON DELETE CASCADE,

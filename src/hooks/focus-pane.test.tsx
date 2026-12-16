@@ -9,7 +9,7 @@ function Panes() {
   useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
   return (
     <>
-      <nav aria-label="Inbox navigation">
+      <nav aria-label="Inbox navigation" data-pane="navigation">
         <TreeView aria-label="Tree">
           <TreeView.Item id="first">First</TreeView.Item>
           <TreeView.Item id="current" current>
@@ -17,7 +17,7 @@ function Panes() {
           </TreeView.Item>
         </TreeView>
       </nav>
-      <section id="thread-list" tabIndex={-1} aria-label="Thread list">
+      <section id="thread-list" data-pane="list" tabIndex={-1} aria-label="Thread list">
         <div role="row" data-item-key="a" tabIndex={-1}>
           Alpha
         </div>
@@ -25,7 +25,7 @@ function Panes() {
           Beta
         </div>
       </section>
-      <section id="conversation-pane" tabIndex={-1} aria-label="Conversation" />
+      <section id="conversation-pane" data-pane="content" tabIndex={-1} aria-label="Conversation" />
     </>
   );
 }
@@ -33,7 +33,7 @@ function Panes() {
 function SplitNav({ currentInSecond }: { currentInSecond: boolean }) {
   useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
   return (
-    <nav aria-label="Inbox navigation">
+    <nav aria-label="Inbox navigation" data-pane="navigation">
       <TreeView aria-label="First tree">
         <TreeView.Item id="a">A</TreeView.Item>
       </TreeView>
