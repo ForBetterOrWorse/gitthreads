@@ -68,6 +68,18 @@ describe('AccountMenu', () => {
     expect(screen.getByRole('button', { name: 'octocat GitThreads update strongly recommended' })).toBeInTheDocument();
   });
 
+  it('should reach the next level within an hour of waking when the computer slept past the threshold', () => {
+    vi.useFakeTimers();
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: waitedFor(6) } } });
+    renderMenu();
+
+    // Sleep moves the wall clock without running timers.
+    vi.setSystemTime(Date.now() + 2 * DAY_MS);
+    act(() => vi.advanceTimersByTime(60 * 60 * 1000));
+
+    expect(screen.getByRole('button', { name: 'octocat GitThreads update recommended' })).toBeInTheDocument();
+  });
+
   it('should show the Keyboard shortcuts item only when a handler is given', async () => {
     const user = userEvent.setup();
     const onShowShortcuts = vi.fn();

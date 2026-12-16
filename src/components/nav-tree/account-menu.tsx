@@ -34,9 +34,12 @@ const LEVEL_LABELS: Record<UpdateLevel, string> = {
   urgent: 'GitThreads update strongly recommended',
 };
 
+/** Timers pause while the computer sleeps, so one long wait would fire days late. Each step rereads the wall clock. */
+const LEVEL_CHECK_STEP_MS = 60 * 60 * 1000;
+
 /** The level of a version that has waited since `waitingSince`, re-rendered when the wait crosses into the next level. */
 function useUpdateLevel(waitingSince: string | null): UpdateLevel | null {
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
   const level = waitingSince === null ? null : updateLevel(waitingSince, new Date());
 
   useEffect(() => {
@@ -47,9 +50,9 @@ function useUpdateLevel(waitingSince: string | null): UpdateLevel | null {
     if (delay === null) {
       return undefined;
     }
-    const timer = setTimeout(() => setTick((tick) => tick + 1), delay);
+    const timer = setTimeout(() => setTick((count) => count + 1), Math.min(delay, LEVEL_CHECK_STEP_MS));
     return () => clearTimeout(timer);
-  }, [waitingSince, level]);
+  }, [waitingSince, tick]);
 
   return level;
 }
