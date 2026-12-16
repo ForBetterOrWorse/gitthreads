@@ -5,7 +5,7 @@
 .button[data-notification-indicator='leadingVisual'] :global([class*='LeadingVisual'])::before {
   opacity: 1;
   transition: opacity var(--motion-duration-micro) var(--motion-easing-linear);
-  background-color: var(--bgColor-success-emphasis);
+  background-color: var(--update-bg);
 }
 
 @starting-style {
@@ -18,6 +18,50 @@
   .button[data-notification-indicator='leadingVisual'] :global([class*='LeadingVisual'])::before {
     transition: none;
   }
+}
+
+/*
+ * The dot and the update item share one color per level. Hover and pressed darken it in light themes and lighten it
+ * in dark ones, by the same amounts Primer's green steps differ from their rest color. Primer's own tokens carry
+ * the green (ready) steps. The mix target is a keyword because no Primer token is black in light and white in dark
+ * and keeps that value inside the item, which overrides the text colors.
+ */
+.button,
+.updateItem {
+  --update-bg: var(--button-primary-bgColor-rest);
+  --update-bg-hover: var(--button-primary-bgColor-hover);
+  --update-bg-active: var(--button-primary-bgColor-active);
+  --update-mix-target: black;
+  --update-mix-hover: 5%;
+  --update-mix-active: 11.5%;
+}
+
+:global([data-color-mode='dark']) :is(.button, .updateItem) {
+  --update-mix-target: white;
+  --update-mix-hover: 7%;
+  --update-mix-active: 14%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :global([data-color-mode='auto']) :is(.button, .updateItem) {
+    --update-mix-target: white;
+    --update-mix-hover: 7%;
+    --update-mix-active: 14%;
+  }
+}
+
+:is(.button, .updateItem)[data-level='soon'],
+:is(.button, .updateItem)[data-level='urgent'] {
+  --update-bg-hover: color-mix(in srgb, var(--update-bg), var(--update-mix-target) var(--update-mix-hover));
+  --update-bg-active: color-mix(in srgb, var(--update-bg), var(--update-mix-target) var(--update-mix-active));
+}
+
+:is(.button, .updateItem)[data-level='soon'] {
+  --update-bg: var(--bgColor-attention-emphasis);
+}
+
+:is(.button, .updateItem)[data-level='urgent'] {
+  --update-bg: var(--bgColor-severe-emphasis);
 }
 
 .trigger {
@@ -36,13 +80,13 @@
 
 /*
  * The update item looks and responds like a primary button. Primer's item rules read these tokens for rest, hover,
- * pressed, and loading, so pointing them at the primary button tokens keeps every state Primer's own, without
- * out-ranking its selectors.
+ * pressed, and loading, so pointing them at the level's colors keeps every state Primer's own, without out-ranking
+ * its selectors.
  */
 .updateItem {
-  --control-transparent-bgColor-rest: var(--button-primary-bgColor-rest);
-  --control-transparent-bgColor-hover: var(--button-primary-bgColor-hover);
-  --control-transparent-bgColor-active: var(--button-primary-bgColor-active);
+  --control-transparent-bgColor-rest: var(--update-bg);
+  --control-transparent-bgColor-hover: var(--update-bg-hover);
+  --control-transparent-bgColor-active: var(--update-bg-active);
   --control-fgColor-rest: var(--button-primary-fgColor-rest);
   --fgColor-default: var(--button-primary-fgColor-rest);
   --fgColor-muted: var(--button-primary-iconColor-rest);

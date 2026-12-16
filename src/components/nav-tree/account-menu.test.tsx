@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { platform } from '@tauri-apps/plugin-os';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useNewsStore } from '../../store/news-store';
 import { useViewStore } from '../../store/view-store';
 import { useAppUpdateStore } from '../../store/app-update-store';
@@ -10,6 +10,13 @@ import { useSessionStore } from '../../store/session-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { LiveRegion } from '../live-region/live-region';
 import { AccountMenu } from './account-menu';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A `waitingSince` that many days before now. */
+function waitedFor(days: number): string {
+  return new Date(Date.now() - days * DAY_MS).toISOString();
+}
 
 const account = { id: 1, login: 'octocat', avatarUrl: 'https://example.test/a.png' };
 
@@ -33,6 +40,34 @@ describe('AccountMenu', () => {
     useSessionStore.setState({ session: { status: 'signedIn', account, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    [1, 'New GitThreads version ready'],
+    [8, 'GitThreads update recommended'],
+    [15, 'GitThreads update strongly recommended'],
+  ])('should name the update level on the menu button after waiting %s days', (days, label) => {
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: waitedFor(days) } } });
+    renderMenu();
+
+    expect(screen.getByRole('button', { name: `octocat ${label}` })).toBeInTheDocument();
+  });
+
+  it('should move the menu button to the next level when the wait crosses a threshold', () => {
+    vi.useFakeTimers();
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: waitedFor(6.9) } } });
+    renderMenu();
+    expect(screen.getByRole('button', { name: 'octocat New GitThreads version ready' })).toBeInTheDocument();
+
+    act(() => vi.advanceTimersByTime(0.2 * DAY_MS));
+    expect(screen.getByRole('button', { name: 'octocat GitThreads update recommended' })).toBeInTheDocument();
+
+    act(() => vi.advanceTimersByTime(7 * DAY_MS));
+    expect(screen.getByRole('button', { name: 'octocat GitThreads update strongly recommended' })).toBeInTheDocument();
+  });
+
   it('should show the Keyboard shortcuts item only when a handler is given', async () => {
     const user = userEvent.setup();
     const onShowShortcuts = vi.fn();
@@ -50,7 +85,7 @@ describe('AccountMenu', () => {
 
   it('should show the update action at the bottom and mark only the menu button while a version is ready', async () => {
     const user = userEvent.setup();
-    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: '2026-12-16T09:00:00Z' } } });
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: waitedFor(1) } } });
     renderMenu();
     expect(screen.getByRole('button', { name: 'octocat New GitThreads version ready' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /octocat/ }));
@@ -71,7 +106,7 @@ describe('AccountMenu', () => {
     const user = userEvent.setup();
     const restart = vi.fn(() => new Promise<void>(() => undefined));
     installTauriMocks({ restart_to_update: restart });
-    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: '2026-12-16T09:00:00Z' } } });
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: waitedFor(1) } } });
     renderMenu();
 
     await openMenu(user);
@@ -87,7 +122,7 @@ describe('AccountMenu', () => {
     [false, true],
   ])('should say a password is needed only when the install would ask for one: installsOnQuit %s', async (installsOnQuit, shown) => {
     const user = userEvent.setup();
-    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit, waitingSince: '2026-12-16T09:00:00Z' } } });
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit, waitingSince: waitedFor(1) } } });
     renderMenu();
 
     await openMenu(user);
@@ -104,7 +139,7 @@ describe('AccountMenu', () => {
         throw { kind: 'installFailed' };
       },
     });
-    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: '2026-12-16T09:00:00Z' } } });
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: waitedFor(1) } } });
     renderMenu();
 
     await openMenu(user);
