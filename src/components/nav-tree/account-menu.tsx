@@ -11,7 +11,7 @@ import { useNewsStore } from '../../store/news-store';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore } from '../../store/view-store';
 import { navigateToListScreen } from '../../hooks/navigate-to-list-screen';
-import { FAILED_DESCRIPTION_MACOS, FAILED_DESCRIPTION_OTHER, FAILED_TITLE, PASSWORD_DESCRIPTION } from '../app-update/update-messages';
+import { FAILED_DESCRIPTION_MACOS, FAILED_DESCRIPTION_OTHER, FAILED_TITLE } from '../app-update/update-messages';
 import { SignOutDialog } from '../dialogs/sign-out-dialog';
 import { announce } from '../live-region/announce';
 import { UpdateDot } from '../update-dot/update-dot';
@@ -120,24 +120,6 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
         </ActionMenu.Button>
         <ActionMenu.Overlay side="outside-top" align="start">
           <ActionList>
-            {ready ? (
-              <>
-                <ActionList.Item
-                  loading={updatePending}
-                  onSelect={(event) => {
-                    event.preventDefault();
-                    void handleRestartToUpdate();
-                  }}
-                >
-                  <ActionList.LeadingVisual>
-                    <UploadIcon />
-                  </ActionList.LeadingVisual>
-                  Restart to update
-                  <ActionList.Description>{updateFailed ? `${FAILED_TITLE} ${failedDescription()}` : `GitThreads ${ready.version} is ready.${ready.installsOnQuit ? '' : ` ${PASSWORD_DESCRIPTION}`}`}</ActionList.Description>
-                </ActionList.Item>
-                <ActionList.Divider className={styles.divider} />
-              </>
-            ) : null}
             {onShowShortcuts ? (
               <ActionList.Item onSelect={() => onShowShortcuts(triggerRef.current)}>
                 <ActionList.LeadingVisual>
@@ -184,6 +166,25 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
                 </ActionList.LeadingVisual>
                 Quit GitThreads
               </ActionList.Item>
+            ) : null}
+            {ready ? (
+              <>
+                <ActionList.Divider className={styles.divider} />
+                <ActionList.Item
+                  className={updateFailed ? undefined : styles.updateItem}
+                  loading={updatePending}
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    void handleRestartToUpdate();
+                  }}
+                >
+                  <ActionList.LeadingVisual>
+                    <UploadIcon />
+                  </ActionList.LeadingVisual>
+                  Restart to update GitThreads
+                  {updateFailed ? <ActionList.Description>{`${FAILED_TITLE} ${failedDescription()}`}</ActionList.Description> : null}
+                </ActionList.Item>
+              </>
             ) : null}
           </ActionList>
         </ActionMenu.Overlay>

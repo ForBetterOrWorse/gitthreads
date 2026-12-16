@@ -48,14 +48,15 @@ describe('AccountMenu', () => {
     expect(onShowShortcuts).toHaveBeenCalledWith(screen.getByRole('button', { name: /octocat/ }));
   });
 
-  it('should show the update action and mark only the menu button while a version is ready', async () => {
+  it('should show the update action at the bottom and mark only the menu button while a version is ready', async () => {
     const user = userEvent.setup();
     useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } } });
     renderMenu();
     expect(screen.getByRole('button', { name: 'octocat New version ready' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /octocat/ }));
-    expect(screen.getByRole('menuitem', { name: /Restart to update/ })).toBeInTheDocument();
-    expect(screen.getByText('GitThreads 0.1.1 is ready.')).toBeInTheDocument();
+    const updateItem = screen.getByRole('menuitem', { name: 'Restart to update GitThreads' });
+    expect(screen.getAllByRole('menuitem').slice(-1)[0]).toBe(updateItem);
+    expect(updateItem).not.toHaveTextContent('GitThreads 0.1.1 is ready.');
     expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeInTheDocument();
 
     await user.keyboard('{Escape}');
@@ -64,7 +65,7 @@ describe('AccountMenu', () => {
 
     expect(screen.getByRole('button', { name: 'octocat' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /Restart to update/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Restart to update GitThreads' })).not.toBeInTheDocument();
   });
 
   it('should not start a second update while the first install is pending', async () => {
@@ -75,7 +76,7 @@ describe('AccountMenu', () => {
     renderMenu();
 
     await openMenu(user);
-    const updateItem = screen.getByRole('menuitem', { name: /Restart to update/ });
+    const updateItem = screen.getByRole('menuitem', { name: 'Restart to update GitThreads' });
     await user.click(updateItem);
     await user.click(updateItem);
 
@@ -94,25 +95,10 @@ describe('AccountMenu', () => {
     renderMenu();
 
     await openMenu(user);
-    await user.click(screen.getByRole('menuitem', { name: /Restart to update/ }));
+    await user.click(screen.getByRole('menuitem', { name: 'Restart to update GitThreads' }));
 
-    expect(screen.getByText('GitThreads 0.1.1 is ready.')).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Restart to update GitThreads' })).toBeInTheDocument();
     expect(screen.queryByText("Couldn't install the new version.")).not.toBeInTheDocument();
-  });
-
-  it.each([
-    [true, false],
-    [false, true],
-  ])('should show the password note only when installsOnQuit is %s', async (installsOnQuit, showPasswordNote) => {
-    const user = userEvent.setup();
-    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit } } });
-    renderMenu();
-
-    await openMenu(user);
-
-    const updateItem = screen.getByRole('menuitem', { name: /Restart to update/ });
-    const passwordNote = 'Your computer will ask for a password to install it.';
-    expect(updateItem.textContent?.includes(passwordNote)).toBe(showPasswordNote);
   });
 
   it('should show and announce an install failure on the update item', async () => {
@@ -128,11 +114,11 @@ describe('AccountMenu', () => {
     renderMenu();
 
     await openMenu(user);
-    await user.click(screen.getByRole('menuitem', { name: /Restart to update/ }));
+    await user.click(screen.getByRole('menuitem', { name: 'Restart to update GitThreads' }));
     const failure = "Couldn't install the new version. Try again, and enter a password if your computer asks for one.";
     expect(await screen.findByText(failure)).toBeInTheDocument();
 
-    const updateItem = screen.getByRole('menuitem', { name: /Restart to update/ });
+    const updateItem = screen.getByRole('menuitem', { name: 'Restart to update GitThreads' });
     expect(within(updateItem).getByText(failure)).toBeInTheDocument();
   });
 

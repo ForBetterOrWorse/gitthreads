@@ -338,7 +338,7 @@ Closing the window hides it, and the app keeps checking GitHub and sending alert
 
 ## New versions
 
-GitThreads updates itself on every supported system, with no setting to turn it off. It looks for a new version at launch and every few hours, downloads it in the background, and installs only a version signed with the GitThreads release key. It never restarts on its own: a ready version installs from Restart to update in the account menu, or when the user quits, unless that install would ask for a password. A failed check shows nothing and retries at the next check (`docs/adr/2026-12-02-app-updates.md`).
+GitThreads updates itself on every supported system, with no setting to turn it off. It looks for a new version at launch and every few hours, downloads it in the background, and installs only a version signed with the GitThreads release key. It never restarts on its own: a ready version installs from Restart to update GitThreads in the account menu, or when the user quits, unless that install would ask for a password. A failed check shows nothing and retries at the next check (`docs/adr/2026-12-02-app-updates.md`).
 
 When a newer GitThreads saved the local data, the app opens on an out-of-date screen that offers the update directly (`docs/adr/2026-11-23-out-of-date-launch.md`, `docs/adr/2026-12-02-update-from-out-of-date-screen.md`).
 

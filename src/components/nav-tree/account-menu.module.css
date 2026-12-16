@@ -5,6 +5,7 @@
 .button[data-notification-indicator='leadingVisual'] :global([class*='LeadingVisual'])::before {
   opacity: 1;
   transition: opacity var(--motion-duration-micro) var(--motion-easing-linear);
+  background-color: var(--bgColor-success-emphasis);
 }
 
 @starting-style {
@@ -31,6 +32,18 @@
 
 .trailing {
   margin-inline-start: var(--base-size-24);
+}
+
+.updateItem,
+.updateItem:hover,
+.updateItem:focus-visible {
+  background-color: var(--bgColor-success-emphasis);
+  color: var(--fgColor-onEmphasis);
+}
+
+.updateItem :global([data-component='ActionList.Item.Label']),
+.updateItem :global([data-component='ActionList.LeadingVisual']) {
+  color: var(--fgColor-onEmphasis);
 }
 
 /* Primer's divider spans the whole list, while its items sit 8px in from each edge. Matching the items keeps the line from touching the menu border. */
