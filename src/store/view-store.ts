@@ -56,6 +56,7 @@ export type NewsView = {
 
 type ViewState = {
   screen: 'inbox' | 'settings' | 'news';
+  settingsReturnScreen: 'inbox' | 'news';
   settingsSection: SettingsSection;
   nav: NavKey;
   filters: ListFilters;
@@ -105,6 +106,7 @@ const INITIAL_NEWS_VIEW: NewsView = { source: 'changelog', kind: null, query: ''
 
 export const useViewStore = create<ViewState>()((set) => ({
   screen: 'inbox',
+  settingsReturnScreen: 'inbox',
   settingsSection: 'general',
   nav: { kind: 'inbox' },
   filters: NO_FILTERS,
@@ -118,8 +120,13 @@ export const useViewStore = create<ViewState>()((set) => ({
   failure: null,
   newUpdatesRefusal: null,
   dividerSince: null,
-  openSettings: (section) => set((state) => ({ screen: 'settings', settingsSection: section ?? state.settingsSection })),
-  closeSettings: () => set({ screen: 'inbox' }),
+  openSettings: (section) =>
+    set((state) => ({
+      screen: 'settings',
+      settingsReturnScreen: state.screen === 'settings' ? state.settingsReturnScreen : state.screen,
+      settingsSection: section ?? state.settingsSection,
+    })),
+  closeSettings: () => set((state) => ({ screen: state.settingsReturnScreen })),
   closeNews: () => set({ screen: 'inbox' }),
   setNewsScope: (source, kind) =>
     set((state) => {

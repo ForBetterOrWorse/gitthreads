@@ -50,7 +50,7 @@ function SignedInApp() {
   }, []);
   useKeyboardShortcuts({ onShowShortcuts: openShortcuts });
 
-  // The inbox stays mounted behind the Settings page, so the element that opened Settings is still there to take focus back.
+  // The app shell stays mounted behind Settings, so the element that opened Settings can take focus back.
   useEffect(() => {
     if (screen === 'settings') {
       wasOnSettings.current = true;

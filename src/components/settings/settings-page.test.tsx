@@ -39,6 +39,18 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toHaveFocus();
   });
 
+  it.each(['inbox', 'news'] as const)('should return to %s after changing settings sections', async (origin) => {
+    const user = userEvent.setup();
+    useViewStore.setState({ screen: origin });
+    useViewStore.getState().openSettings();
+    render(<SettingsPage />);
+
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Data' }));
+    await user.click(screen.getByRole('button', { name: `Back to ${origin}` }));
+
+    expect(useViewStore.getState().screen).toBe(origin);
+  });
+
   it.each([
     ['pat', true],
     ['oauth', false],

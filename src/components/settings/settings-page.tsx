@@ -54,13 +54,14 @@ function SectionItem({ id, label, current, children }: { id: SettingsSection; la
 
 export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?: boolean }) {
   const section = useViewStore((state) => state.settingsSection);
+  const returnScreen = useViewStore((state) => state.settingsReturnScreen);
   const authMethod = useSessionStore((state) => state.session?.authMethod);
   const showToken = authMethod !== 'oauth' || showTokenForOAuth;
   const sections = [GENERAL, ...SIDEBAR_SECTIONS, ...ALERT_SECTIONS, ...AUTO_DONE_SECTIONS, DATA, ...(showToken ? [REPLACE_TOKEN] : []), ABOUT];
   const headingRef = useRef<HTMLHeadingElement>(null);
   const contentRef = useRef<HTMLElement>(null);
 
-  // The inbox that held focus is hidden behind the page, so focus starts at the page heading.
+  // The screen that held focus is hidden behind the page, so focus starts at the page heading.
   useEffect(() => {
     headingRef.current?.focus();
   }, []);
@@ -82,7 +83,7 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
       <div className={styles.body}>
         <div className={styles.pane}>
           <Stack direction="horizontal" align="center" gap="condensed" padding="normal">
-            <IconButton icon={ArrowLeftIcon} aria-label="Back to inbox" variant="invisible" onClick={() => useViewStore.getState().closeSettings()} />
+            <IconButton icon={ArrowLeftIcon} aria-label={`Back to ${returnScreen}`} variant="invisible" onClick={() => useViewStore.getState().closeSettings()} />
             <Heading as="h1" variant="medium" ref={headingRef} tabIndex={-1} className={styles.heading}>
               Settings
             </Heading>
