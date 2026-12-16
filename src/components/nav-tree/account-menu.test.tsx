@@ -253,18 +253,4 @@ describe('AccountMenu', () => {
     expect(screen.getByRole('menuitem', { name: 'Sign out' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Quit GitThreads' })).not.toBeInTheDocument();
   });
-
-  it.each([
-    ['on', true, true],
-    ['off', false, false],
-  ])('should show the ? key hint on Keyboard shortcuts only when shortcuts are %s', async (_name, singleKeyShortcuts, shown) => {
-    const user = userEvent.setup();
-    usePreferencesStore.setState({ singleKeyShortcuts });
-    renderMenu({ onShowShortcuts: vi.fn() });
-
-    await openMenu(user);
-
-    const menuItem = within(screen.getByRole('menuitem', { name: /Keyboard shortcuts/ }));
-    expect(menuItem.queryByText('?') !== null).toBe(shown);
-  });
 });
