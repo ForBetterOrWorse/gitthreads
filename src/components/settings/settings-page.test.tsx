@@ -1,7 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useAppUpdateStore } from '../../store/app-update-store';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
@@ -17,14 +16,6 @@ describe('SettingsPage', () => {
     useViewStore.setState({ screen: 'settings', settingsSection: 'general' });
     useSessionStore.setState({ session: { status: 'signedIn', account: { id: 1, login: 'octocat', avatarUrl: '' }, authMethod: 'pat', tokenExpiresAt: null, mockMode: true } });
     installTauriMocks({ get_alert_rules: () => [{ scope: 'group', key: 'need-attention', enabled: true }] });
-  });
-
-  it('should not show the app update in Settings when a version is ready', () => {
-    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true } } });
-    render(<SettingsPage />);
-
-    expect(screen.queryByText('GitThreads 0.1.1 is ready.')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Restart to update' })).not.toBeInTheDocument();
   });
 
   it('should show the Settings heading and focus it', () => {

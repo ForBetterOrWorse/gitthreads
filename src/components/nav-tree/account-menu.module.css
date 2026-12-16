@@ -34,16 +34,18 @@
   margin-inline-start: var(--base-size-24);
 }
 
-.updateItem,
-.updateItem:hover,
-.updateItem:focus-visible {
-  background-color: var(--bgColor-success-emphasis);
-  color: var(--fgColor-onEmphasis);
-}
-
-.updateItem :global([data-component='ActionList.Item.Label']),
-.updateItem :global([data-component='ActionList.LeadingVisual']) {
-  color: var(--fgColor-onEmphasis);
+/*
+ * The update item looks and responds like a primary button. Primer's item rules read these tokens for rest, hover,
+ * pressed, and loading, so pointing them at the primary button tokens keeps every state Primer's own, without
+ * out-ranking its selectors.
+ */
+.updateItem {
+  --control-transparent-bgColor-rest: var(--button-primary-bgColor-rest);
+  --control-transparent-bgColor-hover: var(--button-primary-bgColor-hover);
+  --control-transparent-bgColor-active: var(--button-primary-bgColor-active);
+  --control-fgColor-rest: var(--button-primary-fgColor-rest);
+  --fgColor-default: var(--button-primary-fgColor-rest);
+  --fgColor-muted: var(--button-primary-iconColor-rest);
 }
 
 /* Primer's divider spans the whole list, while its items sit 8px in from each edge. Matching the items keeps the line from touching the menu border. */

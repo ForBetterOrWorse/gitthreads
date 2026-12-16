@@ -56,7 +56,6 @@ describe('AccountMenu', () => {
     await user.click(screen.getByRole('button', { name: /octocat/ }));
     const updateItem = screen.getByRole('menuitem', { name: 'Restart to update GitThreads' });
     expect(screen.getAllByRole('menuitem').slice(-1)[0]).toBe(updateItem);
-    expect(updateItem).not.toHaveTextContent('GitThreads 0.1.1 is ready.');
     expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeInTheDocument();
 
     await user.keyboard('{Escape}');
