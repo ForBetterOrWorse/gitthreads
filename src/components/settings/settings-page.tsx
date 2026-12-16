@@ -43,6 +43,9 @@ const SIDEBAR_SECTIONS: Section[] = [
   { id: 'sidebar-people', label: 'People', rulePage: { kind: 'sidebar', page: 'people' } },
 ];
 
+/** Named the way the account menu names each screen. */
+const BACK_LABELS = { inbox: 'Back to inbox', news: 'Back to GitHub news' } as const;
+
 function SectionItem({ id, label, current, children }: { id: SettingsSection; label: string; current: SettingsSection; children?: ReactNode }) {
   return (
     <NavList.Item as="button" aria-current={current === id ? 'page' : undefined} onClick={() => useViewStore.getState().openSettings(id)}>
@@ -83,7 +86,7 @@ export function SettingsPage({ showTokenForOAuth = false }: { showTokenForOAuth?
       <div className={styles.body}>
         <div className={styles.pane}>
           <Stack direction="horizontal" align="center" gap="condensed" padding="normal">
-            <IconButton icon={ArrowLeftIcon} aria-label={`Back to ${returnScreen}`} variant="invisible" onClick={() => useViewStore.getState().closeSettings()} />
+            <IconButton icon={ArrowLeftIcon} aria-label={BACK_LABELS[returnScreen]} variant="invisible" onClick={() => useViewStore.getState().closeSettings()} />
             <Heading as="h1" variant="medium" ref={headingRef} tabIndex={-1} className={styles.heading}>
               Settings
             </Heading>
