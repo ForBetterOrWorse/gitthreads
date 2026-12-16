@@ -1,0 +1,107 @@
+.heading:focus-visible {
+  outline: 2px solid var(--focus-outlineColor);
+  outline-offset: var(--base-size-4);
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  block-size: 100vh;
+}
+
+.header {
+  flex: none;
+  padding: var(--stack-padding-normal);
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.checked {
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+}
+
+/* Pushes the link to the end of the row while it fits, and wraps below the title when it doesn't. */
+.open {
+  margin-inline-start: auto;
+}
+
+.content {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-y: auto;
+  padding: var(--stack-padding-spacious);
+}
+
+/* Caps line length for reading. */
+.sections {
+  max-inline-size: 48rem;
+}
+
+.list,
+.services {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--stack-gap-normal);
+}
+
+.incident,
+.service {
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+}
+
+.incident {
+  padding: var(--stack-padding-normal);
+}
+
+.details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--stack-gap-condensed) var(--stack-gap-normal);
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+}
+
+/* GitHub writes updates as plain text with line breaks. */
+.update {
+  margin: 0;
+  white-space: pre-line;
+}
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+}
+
+.services {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--stack-gap-condensed);
+}
+
+@media (min-width: 768px) {
+  .services {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.service {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--stack-gap-condensed);
+  padding: var(--stack-padding-condensed) var(--stack-padding-normal);
+}
+
+.serviceName {
+  font-weight: var(--base-text-weight-semibold);
+}
