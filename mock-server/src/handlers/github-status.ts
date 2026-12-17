@@ -45,7 +45,7 @@ interface StatusDefinition {
   indicator: Indicator;
   description: string;
   statuses: Record<string, ComponentStatus>;
-  incident?: IncidentDefinition;
+  incidents?: IncidentDefinition[];
 }
 
 const ACTIONS = 'br0l2tvcx85d';
@@ -59,25 +59,34 @@ const DEFINITIONS: Record<Exclude<GithubStatusState, 'down'>, StatusDefinition> 
     indicator: 'minor',
     description: 'Minor Service Outage',
     statuses: { [ACTIONS]: 'degraded_performance' },
-    incident: { id: 'x4m2q9vn7c1d', name: 'Incident with Actions', impact: 'minor', componentIds: [ACTIONS], body: 'We are investigating reports of degraded performance for Actions.' },
+    incidents: [{ id: 'x4m2q9vn7c1d', name: 'Incident with Actions', impact: 'minor', componentIds: [ACTIONS], body: 'We are investigating reports of degraded performance for Actions.' }],
   },
   'incident-unlisted': {
     indicator: 'none',
     description: 'All Systems Operational',
     statuses: {},
-    incident: { id: 'k8t3w5zr2h6b', name: 'Disruption with some GitHub services', impact: 'minor', componentIds: [], body: 'We are investigating reports of degraded performance for some GitHub services.' },
+    incidents: [{ id: 'k8t3w5zr2h6b', name: 'Disruption with some GitHub services', impact: 'minor', componentIds: [], body: 'We are investigating reports of degraded performance for some GitHub services.' }],
   },
   'partial-pulls': {
     indicator: 'major',
     description: 'Partial System Outage',
     statuses: { [PULL_REQUESTS]: 'partial_outage' },
-    incident: { id: 'p7d1n4ys9e3f', name: 'Incident with Pull Requests', impact: 'major', componentIds: [PULL_REQUESTS], body: 'We are investigating reports of degraded performance for Pull Requests.' },
+    incidents: [{ id: 'p7d1n4ys9e3f', name: 'Incident with Pull Requests', impact: 'major', componentIds: [PULL_REQUESTS], body: 'We are investigating reports of degraded performance for Pull Requests.' }],
   },
   'major-api': {
     indicator: 'critical',
     description: 'Major Service Outage',
     statuses: { [API_REQUESTS]: 'major_outage' },
-    incident: { id: 'z2b6c8qj4m0a', name: 'Disruption with GitHub API Requests', impact: 'critical', componentIds: [API_REQUESTS], body: 'API Requests are failing for most users. We are investigating.' },
+    incidents: [{ id: 'z2b6c8qj4m0a', name: 'Disruption with GitHub API Requests', impact: 'critical', componentIds: [API_REQUESTS], body: 'API Requests are failing for most users. We are investigating.' }],
+  },
+  'two-incidents': {
+    indicator: 'major',
+    description: 'Partial System Outage',
+    statuses: { [PULL_REQUESTS]: 'partial_outage' },
+    incidents: [
+      { id: 'p7d1n4ys9e3f', name: 'Incident with Pull Requests', impact: 'major', componentIds: [PULL_REQUESTS], body: 'We are investigating reports of degraded performance for Pull Requests.' },
+      { id: 'k8t3w5zr2h6b', name: 'Disruption with some GitHub services', impact: 'minor', componentIds: [], body: 'We are investigating reports of degraded performance for some GitHub services.' },
+    ],
   },
   maintenance: { indicator: 'maintenance', description: 'Service Under Maintenance', statuses: { [CODESPACES]: 'under_maintenance' } },
 };
@@ -173,7 +182,7 @@ function renderSummary(state: Exclude<GithubStatusState, 'down'>, now: number) {
   return {
     page: { id: PAGE_ID, name: 'GitHub', url: 'https://www.githubstatus.com', time_zone: 'Etc/UTC', updated_at: isoAgo(now, 1) },
     components,
-    incidents: definition.incident ? [renderIncident(definition.incident, components, now)] : [],
+    incidents: (definition.incidents ?? []).map((incident) => renderIncident(incident, components, now)),
     scheduled_maintenances: [],
     status: { indicator: definition.indicator, description: definition.description },
   };

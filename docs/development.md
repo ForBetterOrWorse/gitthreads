@@ -264,15 +264,16 @@ In mock mode the app reads both feeds, with no override needed. `GITTHREADS_CHAN
 
 The mock server answers `GET /github-status/summary.json` in the format of githubstatus.com's `summary.json`, with GitHub's component ids and names (observed 2026-12-17), so the services that affect the app match. Incident times are relative to the request, so incidents look current. Set the state with `pnpm mock:tick github-status <state>` or `POST /__mock/github-status {"state": "<state>"}`. A restart or `pnpm mock:tick reset` sets it back to `normal`.
 
-| State               | Summary                                                                | What the app shows                 |
-| ------------------- | ---------------------------------------------------------------------- | ---------------------------------- |
-| `normal`            | Every service operational, no incident                                 | Green footer icon                  |
-| `degraded-actions`  | Actions degraded, with a minor incident naming it                      | Yellow footer icon, no banner      |
-| `incident-unlisted` | Every service operational, with a minor incident that names no service | Yellow footer icon, no banner      |
-| `partial-pulls`     | Pull Requests in partial outage, with a major incident naming it       | Outage banner naming Pull Requests |
-| `major-api`         | API Requests in major outage                                           | Outage banner naming API Requests  |
-| `maintenance`       | Codespaces under maintenance                                           | Maintenance footer icon            |
-| `down`              | `503` with no body, like an outage of the status site                  | Unknown icon after 15 minutes      |
+| State               | Summary                                                                                                     | What the app shows                                                        |
+| ------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `normal`            | Every service operational, no incident                                                                      | Green footer icon                                                         |
+| `degraded-actions`  | Actions degraded, with a minor incident naming it                                                           | Yellow footer icon, no banner                                             |
+| `incident-unlisted` | Every service operational, with a minor incident that names no service                                      | Yellow footer icon, no banner                                             |
+| `partial-pulls`     | Pull Requests in partial outage, with a major incident naming it                                            | Outage banner naming Pull Requests                                        |
+| `two-incidents`     | Pull Requests in partial outage, with a major incident naming it and a minor incident that names no service | Outage banner naming Pull Requests, two open incidents on the status page |
+| `major-api`         | API Requests in major outage                                                                                | Outage banner naming API Requests                                         |
+| `maintenance`       | Codespaces under maintenance                                                                                | Maintenance footer icon                                                   |
+| `down`              | `503` with no body, like an outage of the status site                                                       | Unknown icon after 15 minutes                                             |
 
 A new state shows at the next scheduled check, which waits while the window is hidden. Opening the status page checks at once, unless the last check was less than a minute ago. The summary is not part of the mock scenarios, so combine a scenario with a state to see a failing sync explained: `pnpm mock:tick scenario server-error` plus `pnpm mock:tick github-status incident-unlisted` shows the failing banner naming an incident, and with `partial-pulls` one outage banner gives the next try. `pnpm mock:tick offline` closes the listener, so status checks fail too.
 

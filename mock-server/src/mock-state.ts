@@ -6,7 +6,7 @@ export const scenarios = ['none', 'rate-limited', 'server-error', 'empty', 'slow
 export type Scenario = (typeof scenarios)[number];
 
 /** What GitHub's status summary shows. `down` makes the status endpoint itself fail. */
-export const githubStatusStates = ['normal', 'degraded-actions', 'incident-unlisted', 'partial-pulls', 'major-api', 'maintenance', 'down'] as const;
+export const githubStatusStates = ['normal', 'degraded-actions', 'incident-unlisted', 'partial-pulls', 'two-incidents', 'major-api', 'maintenance', 'down'] as const;
 
 export type GithubStatusState = (typeof githubStatusStates)[number];
 
