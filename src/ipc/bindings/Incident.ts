@@ -3,4 +3,8 @@ import type { IncidentStage } from "./IncidentStage";
 import type { IncidentUpdate } from "./IncidentUpdate";
 import type { ServiceState } from "./ServiceState";
 
-export type Incident = { id: string, name: string, stage: IncidentStage, impact: ServiceState, startedAt: string, updatedAt: string, updates: Array<IncidentUpdate>, url: string | null, serviceIds: Array<string>, };
+export type Incident = { id: string, name: string, stage: IncidentStage, impact: ServiceState, 
+/**
+ * Newest first, as Statuspage lists them. Updates with no text are left out.
+ */
+updates: Array<IncidentUpdate>, serviceIds: Array<string>, };

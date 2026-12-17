@@ -17,13 +17,10 @@ const goodCheck: GithubStatusCheck = {
         name: 'Slow pushes',
         stage: 'identified',
         impact: 'degraded',
-        startedAt: '2026-12-17T15:42:00Z',
-        updatedAt: '2026-12-17T15:50:00Z',
         updates: [
           { stage: 'identified', body: UPDATE, displayAt: '2026-12-17T15:50:00Z' },
           { stage: 'investigating', body: 'We are investigating the issue.', displayAt: '2026-12-17T15:42:00Z' },
         ],
-        url: 'https://www.githubstatus.com/incidents/abc123',
         serviceIds: [],
       },
     ],

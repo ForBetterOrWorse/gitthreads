@@ -2,8 +2,8 @@ import { ArrowLeftIcon, CheckIcon } from '@primer/octicons-react';
 import { Banner, Heading, IconButton, Label, Stack } from '@primer/react';
 import { useEffect, useRef } from 'react';
 import type { Incident } from '../../ipc/bindings/Incident';
-import type { IncidentStage } from '../../ipc/bindings/IncidentStage';
 import type { ServiceState } from '../../ipc/bindings/ServiceState';
+import type { UpdateStage } from '../../ipc/bindings/UpdateStage';
 import { openLink, refreshGithubStatus } from '../../ipc/commands';
 import { selectIsUnknown, useGithubStatusStore } from '../../store/github-status-store';
 import { useViewStore } from '../../store/view-store';
@@ -19,7 +19,7 @@ const STATUS_PAGE_URL = 'https://www.githubstatus.com';
 /** Named the way the account menu names each screen. */
 const BACK_LABELS = { inbox: 'Back to inbox', news: 'Back to GitHub news' } as const;
 
-const STAGE_LABELS: Record<IncidentStage, string> = { investigating: 'Investigating', identified: 'Identified', monitoring: 'Monitoring' };
+const STAGE_LABELS: Record<UpdateStage, string> = { investigating: 'Investigating', identified: 'Identified', monitoring: 'Monitoring', resolved: 'Resolved', postmortem: 'Postmortem' };
 const IMPACT_CLASSES: Record<ServiceState, string> = {
   operational: styles.impactOperational,
   maintenance: styles.impactMaintenance,
@@ -52,19 +52,20 @@ function StateLabel({ state, pill = false }: { state: StatusState; pill?: boolea
 }
 
 function IncidentItem({ incident }: { incident: Incident }) {
-  const { icon: ImpactIcon } = describeStatusState(incident.impact);
+  const { icon: ImpactIcon, label: impactLabel } = describeStatusState(incident.impact);
 
   return (
     <li className={IMPACT_CLASSES[incident.impact]}>
       <Stack as="article" gap="none" className={styles.incidentCard}>
         <Stack as="header" direction="horizontal" align="center" wrap="wrap" gap="normal" padding="normal" className={styles.incidentHeader}>
           <Heading as="h3" variant="small" className={styles.incidentTitle}>
-            <ImpactIcon aria-hidden="true" />
+            {/* The header color shows the impact, so the icon names it for screen readers. */}
+            <ImpactIcon aria-label={impactLabel} />
             <span>{incident.name}</span>
           </Heading>
         </Stack>
         <Stack gap="none" padding="spacious">
-          <Stack as="ul" gap="spacious" className={styles.updates}>
+          <Stack as="ul" gap="spacious" padding="none" className={styles.updates}>
             {incident.updates.map((update, index) => (
               <Stack as="li" key={`${update.displayAt}-${index}`} gap="condensed">
                 <p className={styles.updateText}>

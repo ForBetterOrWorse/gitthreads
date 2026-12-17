@@ -10,8 +10,6 @@ const ISSUES_ID: &str = "kr09ddfgbfsf";
 const PULL_REQUESTS_ID: &str = "hhtssxt0f5v2";
 const APP_SERVICE_IDS: [&str; 3] = [API_REQUESTS_ID, ISSUES_ID, PULL_REQUESTS_ID];
 
-const INCIDENT_URL_BASE: &str = "https://www.githubstatus.com/incidents/";
-
 /// How well a service works, best to worst. `max()` of several states is the worst.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -45,6 +43,19 @@ pub enum IncidentStage {
     Monitoring,
 }
 
+/// The stage an update records. An open incident that GitHub reopened keeps its earlier
+/// `Resolved` update, so updates take more stages than the incident itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum UpdateStage {
+    Investigating,
+    Identified,
+    Monitoring,
+    Resolved,
+    Postmortem,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -53,10 +64,8 @@ pub struct Incident {
     pub name: String,
     pub stage: IncidentStage,
     pub impact: ServiceState,
-    pub started_at: String,
-    pub updated_at: String,
+    /// Newest first, as Statuspage lists them. Updates with no text are left out.
     pub updates: Vec<IncidentUpdate>,
-    pub url: Option<String>,
     pub service_ids: Vec<String>,
 }
 
@@ -64,7 +73,7 @@ pub struct Incident {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct IncidentUpdate {
-    pub stage: IncidentStage,
+    pub stage: UpdateStage,
     pub body: String,
     pub display_at: String,
 }
@@ -81,12 +90,8 @@ pub struct GithubStatus {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum ParseError {
-    #[error("the status summary could not be read: {0}")]
-    Json(#[from] serde_json::Error),
-    #[error("an incident update has an empty body")]
-    EmptyUpdateBody,
-}
+#[error("the status summary could not be read: {0}")]
+pub struct ParseError(#[from] serde_json::Error);
 
 #[derive(Deserialize)]
 struct Summary {
@@ -146,16 +151,14 @@ struct RawIncident {
     name: String,
     status: IncidentStage,
     impact: Impact,
-    started_at: String,
-    updated_at: String,
     incident_updates: Vec<RawUpdate>,
     components: Vec<RawIncidentComponent>,
 }
 
 #[derive(Deserialize)]
 struct RawUpdate {
-    status: IncidentStage,
-    body: String,
+    status: UpdateStage,
+    body: Option<String>,
     display_at: String,
 }
 
@@ -219,11 +222,7 @@ pub fn parse(body: &str) -> Result<GithubStatus, ParseError> {
         })
         .collect();
 
-    let incidents: Vec<Incident> = summary
-        .incidents
-        .into_iter()
-        .map(incident)
-        .collect::<Result<_, _>>()?;
+    let incidents: Vec<Incident> = summary.incidents.into_iter().map(incident).collect();
 
     let app_outage = services
         .iter()
@@ -252,25 +251,20 @@ pub fn parse(body: &str) -> Result<GithubStatus, ParseError> {
     })
 }
 
-fn incident(raw: RawIncident) -> Result<Incident, ParseError> {
+fn incident(raw: RawIncident) -> Incident {
     let updates = raw
         .incident_updates
         .into_iter()
-        .map(|update| {
-            let body = update.body.trim().to_owned();
-            if body.is_empty() {
-                return Err(ParseError::EmptyUpdateBody);
-            }
-            Ok(IncidentUpdate {
+        .filter_map(|update| {
+            let body = update.body?.trim().to_owned();
+            (!body.is_empty()).then_some(IncidentUpdate {
                 stage: update.status,
                 body,
                 display_at: update.display_at,
             })
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    let url = is_plain_id(&raw.id).then(|| format!("{INCIDENT_URL_BASE}{}", raw.id));
-    Ok(Incident {
-        url,
+        .collect();
+    Incident {
         updates,
         service_ids: raw
             .components
@@ -281,17 +275,7 @@ fn incident(raw: RawIncident) -> Result<Incident, ParseError> {
         name: raw.name,
         stage: raw.status,
         impact: raw.impact.into(),
-        started_at: raw.started_at,
-        updated_at: raw.updated_at,
-    })
-}
-
-/// Matches `^[a-z0-9]{1,32}$`. The id goes into a link, so nothing else gets through.
-fn is_plain_id(id: &str) -> bool {
-    (1..=32).contains(&id.len())
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+    }
 }
 
 #[cfg(test)]
@@ -356,12 +340,12 @@ mod tests {
             incident.updates,
             [
                 IncidentUpdate {
-                    stage: IncidentStage::Identified,
+                    stage: UpdateStage::Identified,
                     body: "We identified the issue.".into(),
                     display_at: "2026-12-16T21:10:00.000Z".into(),
                 },
                 IncidentUpdate {
-                    stage: IncidentStage::Investigating,
+                    stage: UpdateStage::Investigating,
                     body: "We are investigating.".into(),
                     display_at: "2026-12-16T21:00:00.000Z".into(),
                 },
@@ -370,10 +354,31 @@ mod tests {
         assert!(incident.service_ids.is_empty());
     }
 
+    fn with_newest_update(status: &str, body: serde_json::Value) -> String {
+        let mut summary: serde_json::Value = serde_json::from_str(INCIDENT).unwrap();
+        let update = &mut summary["incidents"][0]["incident_updates"][0];
+        update["status"] = status.into();
+        update["body"] = body;
+        summary.to_string()
+    }
+
     #[test]
-    fn should_reject_an_incident_update_with_an_empty_body() {
-        let body = INCIDENT.replace("  We identified the issue.  ", "   ");
-        assert!(matches!(parse(&body), Err(ParseError::EmptyUpdateBody)));
+    fn should_leave_out_an_update_with_no_text_and_keep_the_rest() {
+        for body in [serde_json::json!("   "), serde_json::Value::Null] {
+            let status = parse(&with_newest_update("identified", body.clone())).unwrap();
+            let bodies: Vec<&str> = status.incidents[0]
+                .updates
+                .iter()
+                .map(|update| update.body.as_str())
+                .collect();
+            assert_eq!(bodies, ["We are investigating."], "{body:?}");
+        }
+    }
+
+    #[test]
+    fn should_keep_a_resolved_update_in_a_reopened_incident() {
+        let status = parse(&with_newest_update("resolved", "Resolved.".into())).unwrap();
+        assert_eq!(status.incidents[0].updates[0].stage, UpdateStage::Resolved);
     }
 
     #[test]
@@ -394,21 +399,6 @@ mod tests {
         let status = parse(SCHEDULED).unwrap();
         assert!(status.incidents.is_empty());
         assert_eq!(status.overall, ServiceState::Operational);
-    }
-
-    #[test]
-    fn should_link_only_incident_ids_made_of_lowercase_letters_and_digits() {
-        let good = parse(INCIDENT).unwrap();
-        assert_eq!(
-            good.incidents[0].url.as_deref(),
-            Some("https://www.githubstatus.com/incidents/abc123def456")
-        );
-        for bad in ["abc/../x", "ABC123", "abc 123", ""] {
-            let body = INCIDENT.replace("abc123def456", bad);
-            assert_eq!(parse(&body).unwrap().incidents[0].url, None, "{bad:?}");
-        }
-        let long = INCIDENT.replace("abc123def456", &"a".repeat(33));
-        assert_eq!(parse(&long).unwrap().incidents[0].url, None);
     }
 
     #[test]

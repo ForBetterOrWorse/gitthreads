@@ -218,7 +218,7 @@ describe('AppBanners', () => {
     const RETRY_AT = '2026-06-01T15:42:00Z';
     const OUTAGE = /GitHub reports an outage in/;
     const INCIDENT = /Couldn't update your inbox because GitHub has an incident\./;
-    const incident: Incident = { id: 'abc', name: 'Elevated errors', stage: 'investigating', impact: 'partialOutage', startedAt: '', updatedAt: '', updates: [], url: null, serviceIds: [] };
+    const incident: Incident = { id: 'abc', name: 'Elevated errors', stage: 'investigating', impact: 'partialOutage', updates: [], serviceIds: [] };
     const setStatus = (appOutage: string[], incidents: Incident[] = []) => {
       const status: GithubStatus = { overall: 'partialOutage', services: [], incidents, appOutage };
       act(() => useGithubStatusStore.setState({ check: { status, checkedAt: NOW.toISOString(), lastAttemptOk: true }, unknown: false }));

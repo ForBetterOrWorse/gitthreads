@@ -79,7 +79,7 @@
 
 .incidentCard {
   border: var(--borderWidth-thin) solid var(--incident-impact);
-  border-radius: 4px;
+  border-radius: var(--borderRadius-small);
   overflow: hidden;
 }
 
@@ -103,7 +103,6 @@
 
 .updates {
   margin: 0;
-  padding: 0;
   list-style: none;
 }
 
