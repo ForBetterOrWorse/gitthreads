@@ -107,6 +107,36 @@ mod tests {
     use super::validated::*;
     use super::*;
 
+    /// Event fields may hold only values defined in our code, so no event can carry a name, title,
+    /// or error text from GitHub. The checked types in `validated` are the only owners of text and
+    /// live apart from the events. This test fails when an owned or borrowed text type, a path, or
+    /// an open-ended value enters `event.rs`. A `str` is allowed only as `&'static str`, a literal
+    /// compiled into the app.
+    #[test]
+    fn should_hold_no_free_text_in_diagnostic_events() {
+        let source = include_str!("event.rs");
+        let open_ended =
+            regex::Regex::new(r"\b(String|Cow|OsString|PathBuf|Path|Value)\b|Box<dyn").unwrap();
+        let text = regex::Regex::new(r"\bstr\b").unwrap();
+        for (number, line) in source.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or_default();
+            if let Some(found) = open_ended.find(code) {
+                panic!(
+                    "event.rs:{} holds `{}`; events take enums, numbers, literals, and validated types",
+                    number + 1,
+                    found.as_str()
+                );
+            }
+            for found in text.find_iter(code) {
+                assert!(
+                    code[..found.start()].ends_with("&'static "),
+                    "event.rs:{} holds a `str` that is not `&'static str`",
+                    number + 1
+                );
+            }
+        }
+    }
+
     #[test]
     fn should_log_a_recorded_event_on_the_diagnostics_target() {
         let lines = test_log::lines_during(|| record(DiagEvent::SessionSignedOut));
