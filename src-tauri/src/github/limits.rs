@@ -6,6 +6,8 @@ use chrono::{DateTime, Duration, Utc};
 use reqwest::header::HeaderMap;
 use tokio::sync::watch;
 
+use crate::diagnostics::event::FailureKind;
+
 const FALLBACK_BACKOFF_SECONDS: i64 = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -27,6 +29,29 @@ pub enum RequestError {
 }
 
 impl RequestError {
+    /// The failure's class for the diagnostic log. Never reads GitHub's message.
+    pub fn kind(&self) -> FailureKind {
+        match self {
+            Self::Offline => FailureKind::Offline,
+            Self::RateLimited { .. } => FailureKind::RateLimited,
+            Self::Unauthorized => FailureKind::Unauthorized,
+            Self::NotFound => FailureKind::NotFound,
+            Self::Forbidden(_) => FailureKind::Forbidden,
+            Self::GraphQl(_) => FailureKind::GraphqlError,
+            // A 200 whose body could not be decoded.
+            Self::Http { status: 200, .. } => FailureKind::BadBody,
+            // A transport failure that is neither a connect failure nor a timeout.
+            Self::Http { status: 0, .. } => FailureKind::Other,
+            Self::Http {
+                status: 500..=599, ..
+            } => FailureKind::ServerError,
+            Self::Http {
+                status: 400..=499, ..
+            } => FailureKind::ClientError,
+            Self::Http { .. } => FailureKind::Other,
+        }
+    }
+
     /// A failure that the same request can get past on a second try: no answer in time, a GitHub
     /// server error, or an untyped GraphQL error, which is how GitHub reports a query that timed
     /// out on its side.
@@ -271,6 +296,30 @@ mod tests {
 
     fn now() -> DateTime<Utc> {
         DateTime::from_timestamp(1_800_000_000, 0).unwrap()
+    }
+
+    #[test]
+    fn should_class_an_http_failure_by_its_status() {
+        let kind = |status| {
+            RequestError::Http {
+                status,
+                message: "x".into(),
+            }
+            .kind()
+        };
+        assert_eq!(kind(0), FailureKind::Other);
+        assert_eq!(kind(200), FailureKind::BadBody);
+        assert_eq!(kind(302), FailureKind::Other);
+        assert_eq!(kind(404), FailureKind::ClientError);
+        assert_eq!(kind(499), FailureKind::ClientError);
+        assert_eq!(kind(500), FailureKind::ServerError);
+        assert_eq!(kind(599), FailureKind::ServerError);
+        assert_eq!(kind(600), FailureKind::Other);
+        assert_eq!(RequestError::NotFound.kind(), FailureKind::NotFound);
+        assert_eq!(
+            RequestError::GraphQl(vec![]).kind(),
+            FailureKind::GraphqlError
+        );
     }
 
     fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {

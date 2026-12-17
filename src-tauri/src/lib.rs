@@ -8,6 +8,7 @@ pub mod commands;
 pub mod config;
 pub mod conversation;
 pub mod db;
+pub mod diagnostics;
 pub mod dto;
 pub mod error;
 pub mod github;
@@ -163,7 +164,8 @@ fn finish_pending_erases(app: &tauri::AppHandle, state: &AppState) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let config = Config::from_env();
-    let builder = tauri::Builder::default();
+    // First, so the logger exists before any other plugin or `setup` records an event.
+    let builder = tauri::Builder::default().plugin(diagnostics::plugin(config.mock_mode));
     // The single-instance lock is keyed on the bundle identifier, which a release build and a
     // debug build share. Mock mode keeps its own accounts, sign-ins, webview stores, and window
     // state, so it skips the lock and runs next to an installed copy of the app.
@@ -188,6 +190,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
         .setup(|app| {
+            diagnostics::record(diagnostics::DiagEvent::AppStarted {
+                version: env!("CARGO_PKG_VERSION"),
+                os: std::env::consts::OS,
+                os_version: (&tauri_plugin_os::version()).into(),
+                arch: std::env::consts::ARCH,
+                mock: config.mock_mode,
+            });
             let state = build_state(app.handle(), config)?;
             let (signed_in, store) = {
                 let session = state

@@ -1,0 +1,215 @@
+//! A local log of what went wrong, written through `tauri-plugin-log`. It never holds user data:
+//! every line is built from an `event::DiagEvent`, whose fields are enums, numbers, flags, literals
+//! from our code, and the checked types in `validated`. No function takes free text.
+
+pub mod event;
+pub mod validated;
+
+use chrono::Utc;
+use log::LevelFilter;
+use tauri::Runtime;
+use tauri::plugin::TauriPlugin;
+use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
+
+pub use event::DiagEvent;
+
+/// The log target of every diagnostics line. The plugin's filter matches it against each record,
+/// so `record` and the plugin builder must use this one constant.
+pub const TARGET: &str = "diagnostics";
+
+const MAX_FILE_BYTES: u128 = 512 * 1024;
+
+pub fn record(event: DiagEvent) {
+    log::log!(target: TARGET, event.level(), "{event}");
+}
+
+/// The plugin that writes diagnostics lines to `gitthreads.log` (`gitthreads-mock.log` in mock
+/// mode) in the app's log folder. It has no stdout target, because MCP mode speaks over stdio, and
+/// it drops every record that is not ours.
+pub fn plugin<R: Runtime>(mock_mode: bool) -> TauriPlugin<R> {
+    let file_name = if mock_mode {
+        "gitthreads-mock"
+    } else {
+        "gitthreads"
+    };
+    tauri_plugin_log::Builder::new()
+        .clear_targets()
+        .target(Target::new(TargetKind::LogDir {
+            file_name: Some(file_name.into()),
+        }))
+        .level(LevelFilter::Off)
+        .level_for(TARGET, LevelFilter::Info)
+        .max_file_size(MAX_FILE_BYTES)
+        // The count is of older files and leaves out the active one: 1 keeps the active file and
+        // one older file.
+        .rotation_strategy(RotationStrategy::KeepSome(1))
+        .format(|out, message, record| {
+            out.finish(format_args!(
+                "{} {:<5} {}",
+                Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
+                record.level(),
+                message
+            ));
+        })
+        .build()
+}
+
+#[cfg(test)]
+pub(crate) mod test_log {
+    use std::sync::{Mutex, OnceLock};
+
+    use log::{LevelFilter, Log, Metadata, Record};
+
+    use super::TARGET;
+
+    struct Capture(Mutex<Vec<String>>);
+
+    impl Log for Capture {
+        fn enabled(&self, metadata: &Metadata) -> bool {
+            metadata.target() == TARGET
+        }
+
+        fn log(&self, record: &Record) {
+            if self.enabled(record.metadata()) {
+                self.0
+                    .lock()
+                    .expect("the capture lock is not poisoned")
+                    .push(format!("{} {}", record.level(), record.args()));
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    fn capture() -> &'static Capture {
+        static CAPTURE: OnceLock<Capture> = OnceLock::new();
+        let capture = CAPTURE.get_or_init(|| Capture(Mutex::new(Vec::new())));
+        // Installing succeeds once per test binary and every later call is the same logger.
+        if log::set_logger(capture).is_ok() {
+            log::set_max_level(LevelFilter::Info);
+        }
+        capture
+    }
+
+    /// Runs `work` and returns the diagnostics lines (level, then text) logged while it ran. Tests
+    /// run in parallel, so a caller picks its own line out of the result by its event name.
+    pub(crate) fn lines_during(work: impl FnOnce()) -> Vec<String> {
+        let capture = capture();
+        let before = capture.0.lock().expect("lock").len();
+        work();
+        capture.0.lock().expect("lock")[before..].to_vec()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::event::*;
+    use super::validated::*;
+    use super::*;
+
+    #[test]
+    fn should_log_a_recorded_event_on_the_diagnostics_target() {
+        let lines = test_log::lines_during(|| record(DiagEvent::SessionSignedOut));
+        assert!(lines.contains(&"INFO session.signed_out".to_owned()));
+    }
+
+    #[test]
+    fn should_print_app_started_with_its_fields() {
+        let event = DiagEvent::AppStarted {
+            version: "0.9.0",
+            os: "macos",
+            os_version: OsVersion::Known {
+                major: 15,
+                minor: 2,
+                patch: 0,
+            },
+            arch: "aarch64",
+            mock: false,
+        };
+        assert_eq!(
+            event.to_string(),
+            "app.started version=0.9.0 os=macos os_version=15.2 arch=aarch64 mock=false"
+        );
+    }
+
+    #[test]
+    fn should_print_an_optional_field_only_when_it_is_present() {
+        let failed = |status| DiagEvent::RequestFailed {
+            api: Api::Graphql,
+            op: "ActivityBatch",
+            kind: FailureKind::ServerError,
+            status,
+        };
+        assert_eq!(
+            failed(Some(502)).to_string(),
+            "request.failed api=graphql op=ActivityBatch kind=server_error status=502"
+        );
+        assert_eq!(
+            failed(None).to_string(),
+            "request.failed api=graphql op=ActivityBatch kind=server_error"
+        );
+    }
+
+    #[test]
+    fn should_print_a_crash_location() {
+        let location = std::panic::Location::caller();
+        let line = DiagEvent::Crash {
+            at: location.into(),
+        }
+        .to_string();
+        assert!(
+            line.starts_with("crash at=src/diagnostics/mod.rs:"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn should_print_webview_frames_and_the_count_of_external_ones() {
+        let frame = |line, column| Frame {
+            asset: AssetName::new("index-Bx3k9.js").expect("a bundled script name"),
+            line,
+            column,
+        };
+        let event = DiagEvent::WebviewError {
+            source: WebviewSource::Render,
+            error_type: WebviewErrorType::TypeError,
+            frames: Frames::new([frame(1, 48213), frame(1, 12007)]),
+            external_frames: 2,
+        };
+        assert_eq!(
+            event.to_string(),
+            "webview.error source=render type=TypeError \
+             frames=index-Bx3k9.js:1:48213,index-Bx3k9.js:1:12007 external_frames=2"
+        );
+    }
+
+    #[test]
+    fn should_keep_at_most_twenty_webview_frames() {
+        let frame = |line| Frame {
+            asset: AssetName::new("a.js").expect("a bundled script name"),
+            line,
+            column: 1,
+        };
+        let event = DiagEvent::WebviewError {
+            source: WebviewSource::Uncaught,
+            error_type: WebviewErrorType::Error,
+            frames: Frames::new((1..=30).map(frame)),
+            external_frames: 0,
+        };
+        assert_eq!(event.to_string().matches("a.js:").count(), 20);
+    }
+
+    #[test]
+    fn should_print_a_parse_path() {
+        let path = FieldPath::new([Segment::Key("repository"), Segment::Index(0)]);
+        let event = DiagEvent::ParseFailed {
+            op: "PullRequestChecks",
+            type_name: "ChecksData",
+            path,
+        };
+        assert_eq!(
+            event.to_string(),
+            "parse.failed op=PullRequestChecks type=ChecksData path=repository[0]"
+        );
+    }
+}
