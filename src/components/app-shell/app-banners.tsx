@@ -6,7 +6,7 @@ import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 import { useQueueFailingStore } from '../../store/queue-failing-store';
 import { useSessionStore } from '../../store/session-store';
 import { refreshInbox } from '../../ipc/commands';
-import { useGithubStatusStore } from '../../store/github-status-store';
+import { selectCurrentStatus, useGithubStatusStore } from '../../store/github-status-store';
 import { useViewStore } from '../../store/view-store';
 import { selectFailingRetryAt, selectSyncFailureBanner, useSyncStore } from '../../store/sync-store';
 import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
@@ -92,9 +92,8 @@ export function AppBanners({ session, onReplaceToken, onBannerDismissed }: AppBa
   // Offline and a rate limit are other states of the same sync, so they never show beside these.
   const failureKind = useSyncStore(selectSyncFailureBanner);
   const failingRetryAt = useSyncStore(selectFailingRetryAt);
-  // A stale check no longer says what GitHub's state is now.
-  const incidents = useGithubStatusStore(useShallow((store) => (store.unknown ? [] : (store.check?.status?.incidents.map((incident) => incident.name) ?? []))));
-  const appOutage = useGithubStatusStore(useShallow((store) => (store.unknown ? [] : (store.check?.status?.appOutage ?? []))));
+  const incidents = useGithubStatusStore(useShallow((store) => selectCurrentStatus(store)?.incidents.map((incident) => incident.name) ?? []));
+  const appOutage = useGithubStatusStore(useShallow((store) => selectCurrentStatus(store)?.appOutage ?? []));
   const openStatus = useViewStore((store) => store.openStatus);
   const [dismissedOutage, setDismissedOutage] = useState<string | null>(null);
   const outageKey = appOutage.join('\n');

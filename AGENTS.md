@@ -25,6 +25,15 @@ Source of truth (read before changing behavior):
 - **Platform behavior.** See `docs/platform-notes.md` before touching keyboard handling, alerts, or the dock badge. Verify alerts only in a `pnpm build:debug` app with another app frontmost.
 - **Mock mode first.** Develop and test against the mock server and the fixture tokens in `docs/development.md`. A maintainer checks behavior that needs the real GitHub API.
 
+## Rust or webview
+
+Rust decides what is true. The webview decides how it looks and how the user moves through it.
+
+- **Rust:** fetching, parsing, and storing data, and every rule that derives a fact from data or time. Examples: whether a check is stale, which services an outage affects, the overall state, the next retry time. A schedule or timer that changes what a fact says also belongs in Rust, and Rust emits an event when it does. Test: would the answer be the same with no window open? Rust sends alerts, sets the dock badge, and answers MCP queries, so anything those could need goes in Rust even if only the UI reads it today.
+- **Webview:** wording, icons, colors, layout, focus, navigation, and which of several messages wins a spot on screen. It also reports facts only it can see, such as page visibility, back to Rust.
+- **Send only what the UI reads.** A field Rust uses internally, such as an id list used to work out another field, stays out of the type sent to the UI.
+- **A rule both sides must apply.** This happens when the window shows threads that the database hasn't caught up with yet. Write the rule in both languages and check that they agree with a shared test fixture, as `homeOf` does (`docs/development.md`). Never let one side's copy drift on its own.
+
 ## When a change needs a test
 
 - Write a test only when you can name the regression it catches: a plausible later edit that breaks behavior a user or caller relies on, and that the compiler, lint, or a look at the running app would not catch.

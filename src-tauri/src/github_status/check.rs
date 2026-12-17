@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use chrono::SecondsFormat;
+use chrono::{DateTime, SecondsFormat, Utc};
 use tauri::async_runtime::JoinHandle;
 use tokio::sync::{Notify, watch};
 
@@ -23,6 +23,32 @@ pub const GITHUB_STATUS_CHANGED_EVENT: &str = "github-status-changed";
 const CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// A refresh within this long of the last check's start does nothing.
 const MIN_REFRESH_GAP: Duration = Duration::from_secs(60);
+/// A good check this old no longer says what GitHub's state is now. At three check intervals,
+/// a third failed check in a row marks it stale.
+const STALE_AFTER: Duration = Duration::from_secs(15 * 60);
+
+/// The last good check and when it started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoodCheck {
+    pub status: GithubStatus,
+    pub started: DateTime<Utc>,
+}
+
+impl GoodCheck {
+    /// The check as the UI reads it at `now`.
+    pub fn reading(&self, now: DateTime<Utc>) -> GithubStatusCheck {
+        // A clock set back counts as no time passed.
+        let age = now
+            .signed_duration_since(self.started)
+            .to_std()
+            .unwrap_or(Duration::ZERO);
+        GithubStatusCheck {
+            status: self.status.clone(),
+            checked_at: self.started.to_rfc3339_opts(SecondsFormat::Secs, true),
+            stale: age >= STALE_AFTER,
+        }
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 enum CheckError {
@@ -37,6 +63,9 @@ async fn check(source: &impl StatusSource) -> Result<GithubStatus, CheckError> {
 }
 
 /// Checks at once, then five minutes after the start of each check, whether it worked or not.
+/// A good check replaces `last_check` and a failed one leaves it. Both emit, and so does the
+/// moment the stored check turns stale when that comes between checks, since a refresh can move
+/// the schedule off the five-minute grid.
 /// A wake-up from `refresh` ends the wait early once the last check started a minute ago or
 /// more. While `visible` is false, a due check waits for it to turn true, so a window shown
 /// without a missed check sends nothing. Ends when stopped.
@@ -44,7 +73,7 @@ async fn check(source: &impl StatusSource) -> Result<GithubStatus, CheckError> {
 pub async fn run(
     source: impl StatusSource,
     stopped: Arc<AtomicBool>,
-    last_check: Arc<Mutex<Option<GithubStatusCheck>>>,
+    last_check: Arc<Mutex<Option<GoodCheck>>>,
     refresh: Arc<Notify>,
     mut visible: watch::Receiver<bool>,
     clock: impl Clock,
@@ -61,30 +90,31 @@ pub async fn run(
         if stopped.load(Ordering::SeqCst) {
             return;
         }
-        {
-            let mut slot = last_check.lock().unwrap_or_else(PoisonError::into_inner);
-            let previous = slot.take();
-            *slot = Some(match result {
-                Ok(status) => GithubStatusCheck {
-                    status: Some(status),
-                    checked_at: Some(started.to_rfc3339_opts(SecondsFormat::Secs, true)),
-                    last_attempt_ok: true,
-                },
-                Err(error) => {
-                    eprintln!("gitthreads: GitHub status check failed: {error}");
-                    GithubStatusCheck {
-                        last_attempt_ok: false,
-                        ..previous.unwrap_or(GithubStatusCheck {
-                            status: None,
-                            checked_at: None,
-                            last_attempt_ok: false,
-                        })
-                    }
-                }
-            });
+        match result {
+            Ok(status) => {
+                *last_check.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some(GoodCheck { status, started });
+            }
+            Err(error) => eprintln!("gitthreads: GitHub status check failed: {error}"),
         }
         emit();
-        let next_check = wait_until_next_check(started, CHECK_INTERVAL, &clock, &sleeper);
+        let next_at = started + CHECK_INTERVAL;
+        let good_started = last_check
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|good| good.started)
+            .filter(|good_started| {
+                let stale_at = *good_started + STALE_AFTER;
+                stale_at > clock.now() && stale_at < next_at
+            });
+        let next_check = async {
+            if let Some(good_started) = good_started {
+                wait_until_next_check(good_started, STALE_AFTER, &clock, &sleeper).await;
+                emit();
+            }
+            wait_until_next_check(started, CHECK_INTERVAL, &clock, &sleeper).await;
+        };
         tokio::pin!(next_check);
         loop {
             tokio::select! {
@@ -113,12 +143,12 @@ pub struct GithubStatusHandle {
 impl GithubStatusHandle {
     pub fn start(
         source: impl StatusSource + 'static,
-        last_check: Arc<Mutex<Option<GithubStatusCheck>>>,
+        last_check: Arc<Mutex<Option<GoodCheck>>>,
         refresh: Arc<Notify>,
         visible: watch::Receiver<bool>,
         clock: impl Clock + 'static,
         sleeper: impl Sleeper + 'static,
-        emit: impl Fn() + Send + 'static,
+        emit: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let stopped = Arc::new(AtomicBool::new(false));
         let task = tauri::async_runtime::spawn(run(
@@ -155,7 +185,7 @@ impl GithubStatusHandle {
 mod tests {
     use std::collections::VecDeque;
 
-    use chrono::{DateTime, TimeZone, Utc};
+    use chrono::TimeZone;
     use reqwest::StatusCode;
 
     use super::*;
@@ -204,8 +234,8 @@ mod tests {
         }
     }
 
-    /// A clock the test sets, and a sleeper that advances it as if the time passed, or never
-    /// wakes when `hang` is set.
+    /// A clock the test sets, and a sleeper that advances it as if the time passed, or, when
+    /// `hang` is set, waits for `release` and then advances it.
     struct FakeTime {
         now: Mutex<DateTime<Utc>>,
         sleeps: Mutex<Vec<Duration>>,
@@ -213,6 +243,7 @@ mod tests {
         stop_after: usize,
         stopped: Arc<AtomicBool>,
         hang: bool,
+        release: Notify,
     }
 
     impl FakeTime {
@@ -223,6 +254,7 @@ mod tests {
                 stop_after,
                 stopped: Arc::clone(stopped),
                 hang,
+                release: Notify::new(),
             })
         }
 
@@ -242,7 +274,11 @@ mod tests {
             let mut sleeps = self.sleeps.lock().unwrap();
             sleeps.push(duration);
             if self.hang {
-                return Box::pin(std::future::pending());
+                let time = Arc::clone(self);
+                return Box::pin(async move {
+                    time.release.notified().await;
+                    *time.now.lock().unwrap() += chrono::Duration::from_std(duration).unwrap();
+                });
             }
             *self.now.lock().unwrap() += chrono::Duration::from_std(duration).unwrap();
             if sleeps.len() >= self.stop_after {
@@ -256,7 +292,7 @@ mod tests {
         source: &Arc<FakeSource>,
         time: &Arc<FakeTime>,
         stopped: Arc<AtomicBool>,
-    ) -> Option<GithubStatusCheck> {
+    ) -> Option<GoodCheck> {
         let slot = Arc::new(Mutex::new(None));
         let (_visible, visible_rx) = watch::channel(true);
         run(
@@ -283,8 +319,7 @@ mod tests {
 
         assert_eq!(source.requests(), 2);
         assert_eq!(*time.sleeps.lock().unwrap(), [Duration::from_secs(300); 2]);
-        assert!(last.last_attempt_ok);
-        assert_eq!(last.checked_at.as_deref(), Some("2026-12-15T12:05:00Z"));
+        assert_eq!(last.started, start_time() + chrono::Duration::minutes(5));
     }
 
     #[tokio::test]
@@ -295,9 +330,8 @@ mod tests {
 
         let last = run_to_end(&source, &time, stopped).await.unwrap();
 
-        assert!(!last.last_attempt_ok);
-        assert_eq!(last.status, Some(parse(NORMAL).unwrap()));
-        assert_eq!(last.checked_at.as_deref(), Some("2026-12-15T12:00:00Z"));
+        assert_eq!(last.status, parse(NORMAL).unwrap());
+        assert_eq!(last.started, start_time());
     }
 
     #[tokio::test]
@@ -322,6 +356,62 @@ mod tests {
         .await;
 
         assert_eq!(*emits.lock().unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn should_tell_the_ui_when_the_last_good_check_turns_stale_between_checks() {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let time = FakeTime::new(&stopped, usize::MAX, true);
+        let source = FakeSource::new(vec![Ok(NORMAL.to_owned())]);
+        let refresh = Arc::new(Notify::new());
+        let slot = Arc::new(Mutex::new(None));
+        let emits = Arc::new(Mutex::new(0));
+        let counter = Arc::clone(&emits);
+        let (_visible, visible_rx) = watch::channel(true);
+        let task = tokio::spawn(run(
+            Arc::clone(&source),
+            Arc::clone(&stopped),
+            Arc::clone(&slot),
+            Arc::clone(&refresh),
+            visible_rx,
+            Arc::clone(&time),
+            Arc::clone(&time),
+            move || *counter.lock().unwrap() += 1,
+        ));
+        settle().await;
+
+        // A refresh fails at 10:30, so the next check is due at 15:30, after the good check turns stale.
+        time.advance(10 * 60 + 30);
+        refresh.notify_waiters();
+        settle().await;
+        assert_eq!((source.requests(), *emits.lock().unwrap()), (2, 2));
+
+        time.release.notify_waiters();
+        settle().await;
+        assert_eq!((source.requests(), *emits.lock().unwrap()), (2, 3));
+        assert_eq!(time.now(), start_time() + chrono::Duration::minutes(15));
+        let reading = slot
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|good: &GoodCheck| good.reading(time.now()));
+        assert!(reading.unwrap().stale);
+
+        stopped.store(true, Ordering::SeqCst);
+        task.abort();
+    }
+
+    #[test]
+    fn should_mark_a_good_check_stale_once_it_is_15_minutes_old() {
+        let check = GoodCheck {
+            status: parse(NORMAL).unwrap(),
+            started: start_time(),
+        };
+        for (age_seconds, stale) in [(14 * 60 + 59, false), (15 * 60, true)] {
+            let reading = check.reading(start_time() + chrono::Duration::seconds(age_seconds));
+            assert_eq!(reading.stale, stale, "{age_seconds}s");
+            assert_eq!(reading.checked_at, "2026-12-15T12:00:00Z");
+        }
     }
 
     /// Answers like GitHub, but the loop is stopped (a sign-out) while the request is in flight.

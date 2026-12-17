@@ -3,7 +3,7 @@ import type { ComponentType } from 'react';
 import type { ServiceState } from '../../ipc/bindings/ServiceState';
 import styles from './state-display.module.css';
 
-/** The overall state is `unknown` when there is no good check in the last 15 minutes. */
+/** The overall state is `unknown` when there is no good check or the last one is stale. */
 export type StatusState = ServiceState | 'unknown';
 
 type StateDisplay = {
