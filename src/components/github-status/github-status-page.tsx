@@ -8,7 +8,7 @@ import { openLink, refreshGithubStatus } from '../../ipc/commands';
 import { selectIsUnknown, useGithubStatusStore } from '../../store/github-status-store';
 import { useViewStore } from '../../store/view-store';
 import { BannerSlot } from '../app-shell/banner-slot';
-import { formatTime } from '../app-shell/format-time';
+import { formatDateTime, formatTime } from '../app-shell/format-time';
 import { ExternalButton } from '../external-button';
 import { MissingContent } from '../feedback/missing-content';
 import { describeStatusState, type StatusState } from './state-display';
@@ -27,16 +27,6 @@ const IMPACT_CLASSES: Record<ServiceState, string> = {
   partialOutage: styles.impactPartialOutage,
   majorOutage: styles.impactMajorOutage,
 };
-const UTC_DATE_TIME_FORMAT = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-  timeZone: 'UTC',
-});
-
-function formatUtcDateTime(iso: string): string {
-  return `${UTC_DATE_TIME_FORMAT.format(new Date(iso))} UTC`;
-}
-
 /** The state's icon with its name beside it, so color is never the only signal. */
 function StateLabel({ state, pill = false }: { state: StatusState; pill?: boolean }) {
   const { icon: Icon, className, label } = describeStatusState(state);
@@ -72,7 +62,7 @@ function IncidentItem({ incident }: { incident: Incident }) {
                   <span className={styles.updateStage}>{STAGE_LABELS[update.stage]}</span> - {update.body}
                 </p>
                 <time className={styles.updateTimestamp} dateTime={update.displayAt}>
-                  {formatUtcDateTime(update.displayAt)}
+                  {formatDateTime(update.displayAt)}
                 </time>
               </Stack>
             ))}

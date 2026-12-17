@@ -1,5 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GithubStatusCheck } from '../../ipc/bindings/GithubStatusCheck';
 import { useGithubStatusStore } from '../../store/github-status-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
@@ -31,6 +31,10 @@ const goodCheck: GithubStatusCheck = {
 };
 
 describe('GithubStatusPage', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   beforeEach(() => {
     installTauriMocks({ refresh_github_status: () => undefined });
   });
@@ -47,19 +51,20 @@ describe('GithubStatusPage', () => {
     expect(screen.queryByText('All systems operational') !== null).toBe(showBanner);
   });
 
-  it('should render incident updates newest first as plain text with UTC times and no incident link', () => {
+  it('should render incident updates newest first as plain text with local times and no incident link', () => {
+    vi.stubEnv('TZ', 'America/New_York');
     useGithubStatusStore.setState({ check: goodCheck, unknown: false });
     render(<GithubStatusPage onBack={() => undefined} />);
 
     const article = screen.getByRole('article');
     const updates = within(article).getByRole('list');
     const [newest, oldest] = within(updates).getAllByRole('listitem');
-    const expectedUtcTime = new Intl.DateTimeFormat(undefined, {
+    const expectedLocalTime = new Intl.DateTimeFormat(undefined, {
       dateStyle: 'medium',
       timeStyle: 'short',
-      timeZone: 'UTC',
+      timeZone: 'America/New_York',
     }).format(new Date('2026-12-17T15:50:00Z'));
-    const newestTime = within(newest).getByText(`${expectedUtcTime} UTC`, { selector: 'time' });
+    const newestTime = within(newest).getByText(expectedLocalTime, { selector: 'time' });
 
     expect(newest).toHaveTextContent(`Identified - ${UPDATE}`);
     expect(newestTime).toHaveAttribute('dateTime', '2026-12-17T15:50:00Z');
