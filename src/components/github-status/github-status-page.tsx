@@ -1,5 +1,5 @@
 import { AlertIcon, ArrowLeftIcon } from '@primer/octicons-react';
-import { Heading, IconButton, Stack } from '@primer/react';
+import { Heading, IconButton, Label, Stack } from '@primer/react';
 import { useEffect, useRef } from 'react';
 import type { Incident } from '../../ipc/bindings/Incident';
 import type { IncidentStage } from '../../ipc/bindings/IncidentStage';
@@ -23,9 +23,9 @@ const STAGE_LABELS: Record<IncidentStage, string> = { investigating: 'Investigat
 const OUT_OF_DATE = { title: 'Out of date', description: 'This status may be out of date.', variant: 'warning', icon: AlertIcon, hideTitle: true } as const;
 
 /** The state's icon with its name beside it, so color is never the only signal. */
-function StateLabel({ state }: { state: StatusState }) {
+function StateLabel({ state, pill = false }: { state: StatusState; pill?: boolean }) {
   const { icon: Icon, className, label } = describeStatusState(state);
-  return (
+  const content = (
     <span className={styles.state}>
       <span className={className} aria-hidden="true">
         <Icon />
@@ -33,6 +33,7 @@ function StateLabel({ state }: { state: StatusState }) {
       {label}
     </span>
   );
+  return pill ? <Label className={`${styles.serviceState} ${className}`}>{content}</Label> : content;
 }
 
 function IncidentItem({ incident }: { incident: Incident }) {
@@ -125,7 +126,7 @@ export function GithubStatusPage({ onBack }: GithubStatusPageProps) {
                   {status.services.map((service) => (
                     <li key={service.id} className={styles.service}>
                       <span className={styles.serviceName}>{service.name}</span>
-                      <StateLabel state={service.state} />
+                      <StateLabel state={service.state} pill />
                       {service.description !== null && <p className={styles.serviceDescription}>{service.description}</p>}
                     </li>
                   ))}
