@@ -2,8 +2,7 @@ name: CI
 
 on:
   pull_request:
-  # release.yml runs these checks on every push to main. A pass there lets it update the
-  # release PR, and on the release commit, build.
+  # release.yml runs these checks on the release commit, before it builds.
   workflow_call:
 
 # A called run takes its caller's name in github.workflow, so its group never matches the
@@ -58,12 +57,50 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
+  # Picks the systems test-rust runs on, if any. A pull request that leaves the Rust code, the
+  # bindings, and this file alone skips test-rust. The release pull request rechecks everything
+  # merged since the last release on Windows and Linux, and the release commit gets every
+  # system before it builds. The release pull request skips macOS, because GitHub's macOS
+  # runners are often unavailable and it reruns after every merge.
+  # Runs no repository code: no checkout.
+  rust-systems:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read # list the pull request's changed files
+    outputs:
+      os: ${{ steps.pick.outputs.os }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          all='["macos-latest","windows-latest","ubuntu-22.04"]'
+          without_macos='["windows-latest","ubuntu-22.04"]'
+          if [[ "$EVENT" != pull_request ]]; then
+            os="$all"
+          elif [[ "$HEAD_REF" == release-please--* ]]; then
+            os="$without_macos"
+          else
+            files="$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" --jq '.[].filename')"
+            if grep -qE '^(src-tauri/|src/ipc/bindings/|\.github/workflows/ci\.yml$)' <<< "$files"; then
+              os="$all"
+            else
+              os='[]'
+            fi
+          fi
+          echo "os=$os" >> "$GITHUB_OUTPUT"
+
   test-rust:
-    needs: [lint-workflows, test-webview]
+    needs: [lint-workflows, test-webview, rust-systems]
+    if: needs.rust-systems.outputs.os != '[]'
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-22.04]
+        os: ${{ fromJSON(needs.rust-systems.outputs.os) }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -92,14 +129,31 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: src-tauri
-      # On every OS, because each compiles code the others don't.
+      # On every OS that runs, because each compiles code the others don't.
       - run: pnpm lint:rust
       - run: pnpm test:rust
+      # On Linux, which runs whenever test-rust does. No exported type differs by OS.
       - name: Regenerate IPC bindings
-        if: runner.os == 'macOS'
+        if: runner.os == 'Linux'
         run: pnpm gen:types
       - name: Check bindings are committed
-        if: runner.os == 'macOS'
+        if: runner.os == 'Linux'
         shell: bash
         # git status, not git diff: a new binding is an untracked file.
         run: test -z "$(git status --porcelain -- src/ipc/bindings)"
+
+  # The one check the ruleset requires. The test-rust legs vary by pull request, so the
+  # ruleset can't name them. A skipped job passes: test-rust skips by design, and a job
+  # skipped because another failed leaves that failure in the results.
+  ci-passed:
+    if: always()
+    needs: [lint-workflows, test-webview, rust-systems, test-rust]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            [[ "$result" == success || "$result" == skipped ]] || { echo "A required job ended with: $result"; exit 1; }
+          done

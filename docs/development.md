@@ -81,15 +81,22 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every pull request. On each push to `main`, the Release workflow calls it, and a pass there lets it update the release PR or build a release (see `docs/releasing.md`):
+`.github/workflows/ci.yml` runs on every pull request. The Release workflow also calls it on the release commit, and a pass there lets it build the release (see `docs/releasing.md`):
 
-| Job              | Runs on                                           | What it checks                                                                                                                                                                                                |
-| ---------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lint-workflows` | Ubuntu                                            | `actionlint` and `zizmor` on the workflow files                                                                                                                                                               |
-| `test-webview`   | Ubuntu                                            | `pnpm lint`, `pnpm format:check` (Prettier and `cargo fmt`), `pnpm typecheck`, `pnpm test`                                                                                                                    |
-| `test-rust`      | macOS, Windows, and Ubuntu 22.04, each on its own | `pnpm build:web`, then `pnpm lint:rust` and `pnpm test:rust`. On macOS it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding you did not regenerate and commit fails the run |
+| Job              | Runs on                                                        | What it checks                                                                                                                                                                                                 |
+| ---------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lint-workflows` | Ubuntu                                                         | `actionlint` and `zizmor` on the workflow files                                                                                                                                                                |
+| `test-webview`   | Ubuntu                                                         | `pnpm lint`, `pnpm format:check` (Prettier and `cargo fmt`), `pnpm typecheck`, `pnpm test`                                                                                                                     |
+| `rust-systems`   | Ubuntu                                                         | Picks the systems `test-rust` runs on (see below)                                                                                                                                                              |
+| `test-rust`      | macOS, Windows, and Ubuntu 22.04, each on its own, when needed | `pnpm build:web`, then `pnpm lint:rust` and `pnpm test:rust`. On Ubuntu it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding you did not regenerate and commit fails the run |
+| `ci-passed`      | Ubuntu                                                         | Passes when no job above failed or was cancelled. The ruleset requires this one check, because the `test-rust` legs vary by pull request                                                                       |
 
-- **`test-rust` waits for `lint-workflows` and `test-webview`.** The three-OS matrix is the costly part, so it does not start when a cheap check has already failed. A new push cancels the run in progress.
+- **`test-rust` runs only where it can catch something.** Each change gets the Rust checks once before it ships, so CI spends no runners checking the same code twice:
+  - A pull request that changes `src-tauri/`, `src/ipc/bindings/`, or `ci.yml` runs every leg.
+  - Any other pull request skips `test-rust`. Its changes can't affect the Rust build. They can still break `pnpm build:web`, which only `test-rust` runs, and the release PR catches that.
+  - The release PR reruns after every merge, so it rechecks everything merged since the last release, on Windows and Ubuntu. It skips macOS, because GitHub's macOS runners are often unavailable, and a job that waits too long for one is cancelled.
+  - The release commit runs every leg before the release builds.
+- **`test-rust` waits for `lint-workflows` and `test-webview`.** The multi-OS matrix is the costly part, so it does not start when a cheap check has already failed. A new push cancels the run in progress.
 - **`pnpm build:web` comes first** because `tauri::generate_context!` embeds `dist/` at compile time, and a fresh checkout has none.
 - **Ubuntu 22.04** is the oldest Linux base the app supports. Building there keeps the Linux binary's glibc requirement low.
 - **Each OS compiles different code:** `objc2` on macOS, and a different credential store on each OS through `keyring`. A Rust change that passes locally on macOS can still fail on the other two.

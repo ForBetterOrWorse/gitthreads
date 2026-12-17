@@ -6,16 +6,14 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 
 **1. A maintainer keeps merging to `main`.**
 
-- Each merge runs the Release workflow. Its `ci` job runs the CI checks (`ci.yml`) on the merged commit.
-- The `build` and `publish` jobs are skipped, because they run only when a release was created.
+- Each merge runs the Release workflow.
+- The `ci`, `build`, and `publish` jobs are skipped, because they run only when a release was created.
 
 **2. The release PR collects the changes.**
 
 - After a `feat:` or `fix:` merge, the `release-pr` job opens `chore(main): release X.Y.Z` or updates it.
 - Updating means rewriting the version, the changelog, and the version bumps in `package.json` and the Cargo files.
-- This is the step that reruns CI on the release PR.
-- `release-pr` waits for `ci`. When `main` fails its checks, the release PR stays as it was, since its own CI would fail the same way. The next merge that passes brings it up to date, with every change since.
-- `release-pr` also skips when another commit landed on `main` while `ci` ran. That commit's own run updates the release PR once its checks pass.
+- This is the step that reruns CI on the release PR. When a merge broke `main`, the release PR's checks fail, and the ruleset blocks its merge until a fix lands. So `main` gets no separate check run of its own after each merge.
 
 **3. A maintainer merges the release PR to release.**
 
@@ -24,7 +22,7 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 
 **4. The checks run again, then the build starts.**
 
-- The `ci` job runs every CI check on the release commit. The release PR passed them before the merge, but the merged commit and the stable Rust toolchain can differ from what that run checked.
+- The `ci` job runs every CI check, on every system, on the release commit. The release PR passed its checks before the merge, but it skips macOS, and the merged commit and the stable Rust toolchain can differ from what that run checked.
 - The `build` job starts only after every check passes. It runs on macOS, Windows, and Ubuntu 22.04. Each runner checks out the tag, builds, and signs with the updater key.
 - Each leg uploads its files as a workflow artifact.
 
@@ -60,8 +58,8 @@ The release pull request bumps the app's version in `src-tauri/Cargo.toml` and `
 | Job              | Runs on                          | What it does                                                                                                                                                                                                                                                                                                                                                                                |
 | ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `release-please` | Ubuntu                           | When the release pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Leaves the release pull request to `release-pr`. Runs no repository code, because it can write to the repository                                                                                                                                                     |
-| `ci`             | The runners of `ci.yml`          | On every push. Calls `ci.yml`, so each commit on `main` passes the same checks as a pull request. Read-only token, no environment                                                                                                                                                                                                                                                           |
-| `release-pr`     | Ubuntu                           | When no release was created, and only after `ci` passes and while `main` still points at the checked commit. Opens or updates the release pull request. Runs no repository code, because it can write to the repository                                                                                                                                                                     |
+| `ci`             | The runners of `ci.yml`          | Only when a release was created. Calls `ci.yml`, so the release commit passes the same checks as a pull request, on every system. Read-only token, no environment                                                                                                                                                                                                                           |
+| `release-pr`     | Ubuntu                           | When no release was created. Opens or updates the release pull request. Runs no repository code, because it can write to the repository                                                                                                                                                                                                                                                     |
 | `build`          | macOS, Windows, and Ubuntu 22.04 | Only after `ci` passes. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                                                                                                                             |
 | `publish`        | Ubuntu                           | Checks that the build legs produced exactly the 9 expected files, writes `latest.json` from them, attaches all 10 files, puts an Installation section (the file to download per system and the install steps for macOS, Windows, and Linux, each in a collapsible block) in the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
 
@@ -80,7 +78,7 @@ The workflow needs a GitHub App, two environments, and a ruleset. Without the Ap
 - **The ruleset on `main`** has these rules:
   - It requires a pull request.
   - It allows squash merges only.
-  - It requires the checks `lint-workflows`, `test-webview`, `test-rust (macos-latest)`, `test-rust (windows-latest)`, and `test-rust (ubuntu-22.04)`.
+  - It requires the check `ci-passed`, which passes when no other CI job failed or was cancelled.
 
   In the repository's general settings, squash merging is the only merge method and its default commit message is the pull request title. Together they make each pull request title the one commit release-please reads; GitHub's own default would use a single-commit pull request's commit title instead.
 
