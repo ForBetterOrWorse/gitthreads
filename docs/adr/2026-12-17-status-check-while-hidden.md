@@ -8,7 +8,7 @@ amends: [2026-12-17-github-status-page.md]
 
 ## Context
 
-`2026-12-17-github-status-page.md` checks githubstatus.com when a session starts and 5 minutes after each check starts. The app keeps running with its window closed to the tray or Dock, often for most of the day, so the loop sends 12 requests an hour that nobody sees. Each one is small and served from a CDN. Spread over every user, they still cost GitHub's status page traffic that buys nothing.
+The app reads githubstatus.com (`2026-12-17-github-status-page.md`) when a session starts and 5 minutes after each check starts. The app keeps running with its window closed to the tray or Dock, often for most of the day, so the loop sends 12 requests an hour that nobody sees. Each one is small and served from a CDN. Spread over every user, they still cost GitHub's status page traffic that buys nothing.
 
 What the status is for decides when a check matters. It shows in the footer icon, the status page, the outage banner, and the failing banner's explanation. All four are inside the window. Desktop alerts, the dock badge, and the tray never use it.
 

@@ -54,6 +54,6 @@ This doc is the one place that says when GitThreads sends a request, how often, 
 ## Public sites
 
 - **News** checks the changelog and blog feeds together. A check reads page 1, and older pages only to fill a gap. The servers offer no conditional requests, so every check downloads the page.
-- **Status** reads one summary file from githubstatus.com, served from a CDN. A due check waits while the window is hidden, and showing the window checks only when one came due. The footer shows status as unknown after 15 minutes without a good check, so the interval must stay well under that: at 5 minutes, two checks in a row can fail before it turns unknown.
+- **Status** reads one summary file from githubstatus.com, served from a CDN. A due check waits while the window is hidden, and showing the window checks only when one came due. The footer shows status as unknown after 15 minutes without a good check, so the interval must stay well under that: at 5 minutes, two checks in a row can fail before it turns unknown. A shorter interval gains little, because GitHub posts incidents minutes after errors start, and opening the status page or a failing sync already checks at once.
 - **App update** reads the release manifest. Debug builds don't check.
 - News and status run while a session holds an account. The update check runs whatever the session state.
