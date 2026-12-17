@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { GithubStatusCheck } from '../../ipc/bindings/GithubStatusCheck';
 import { useGithubStatusStore } from '../../store/github-status-store';
@@ -15,11 +15,14 @@ const goodCheck: GithubStatusCheck = {
       {
         id: 'abc123',
         name: 'Slow pushes',
-        stage: 'investigating',
+        stage: 'identified',
         impact: 'degraded',
         startedAt: '2026-12-17T15:42:00Z',
         updatedAt: '2026-12-17T15:50:00Z',
-        latestUpdate: UPDATE,
+        updates: [
+          { stage: 'identified', body: UPDATE, displayAt: '2026-12-17T15:50:00Z' },
+          { stage: 'investigating', body: 'We are investigating the issue.', displayAt: '2026-12-17T15:42:00Z' },
+        ],
         url: 'https://www.githubstatus.com/incidents/abc123',
         serviceIds: [],
       },
@@ -47,12 +50,25 @@ describe('GithubStatusPage', () => {
     expect(screen.queryByText('All systems operational') !== null).toBe(showBanner);
   });
 
-  it("should show an incident's update as text, not markup", () => {
+  it('should render incident updates newest first as plain text with UTC times and no incident link', () => {
     useGithubStatusStore.setState({ check: goodCheck, unknown: false });
     render(<GithubStatusPage onBack={() => undefined} />);
 
-    expect(screen.getByText(UPDATE)).toBeInTheDocument();
-    expect(screen.queryByText('investigating')).not.toBeInTheDocument();
+    const article = screen.getByRole('article');
+    const updates = within(article).getByRole('list');
+    const [newest, oldest] = within(updates).getAllByRole('listitem');
+    const expectedUtcTime = new Intl.DateTimeFormat(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: 'UTC',
+    }).format(new Date('2026-12-17T15:50:00Z'));
+    const newestTime = within(newest).getByText(`${expectedUtcTime} UTC`, { selector: 'time' });
+
+    expect(newest).toHaveTextContent(`Identified - ${UPDATE}`);
+    expect(newestTime).toHaveAttribute('dateTime', '2026-12-17T15:50:00Z');
+    expect(oldest).toHaveTextContent('Investigating - We are investigating the issue.');
+    expect(screen.queryByRole('button', { name: 'Read more on githubstatus.com' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open githubstatus.com' })).toBeInTheDocument();
   });
 
   it('should show the service description from GitHub', () => {

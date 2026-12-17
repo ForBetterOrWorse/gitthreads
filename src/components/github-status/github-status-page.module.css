@@ -54,32 +54,78 @@
 .list {
   display: flex;
   flex-direction: column;
-  gap: var(--stack-gap-normal);
+  gap: var(--stack-gap-spacious);
 }
 
-.incident,
+.impactOperational {
+  --incident-impact: var(--bgColor-success-emphasis);
+}
+
+.impactMaintenance {
+  --incident-impact: var(--bgColor-accent-emphasis);
+}
+
+.impactDegraded {
+  --incident-impact: var(--bgColor-attention-emphasis);
+}
+
+.impactPartialOutage {
+  --incident-impact: var(--bgColor-severe-emphasis);
+}
+
+.impactMajorOutage {
+  --incident-impact: var(--bgColor-danger-emphasis);
+}
+
+.incidentCard {
+  border: var(--borderWidth-thin) solid var(--incident-impact);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.incidentHeader {
+  min-block-size: 3.75rem;
+  background-color: var(--incident-impact);
+  color: var(--fgColor-onEmphasis);
+}
+
+.incidentTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--stack-gap-condensed);
+  min-inline-size: 0;
+  font-weight: var(--base-text-weight-normal);
+}
+
+.incidentTitle svg {
+  flex: none;
+}
+
+.updates {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.updateText {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  font: var(--text-body-shorthand-large);
+}
+
+.updateStage {
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.updateTimestamp {
+  color: var(--fgColor-muted);
+  font: var(--text-body-shorthand-medium);
+}
+
 .service {
   border: var(--borderWidth-thin) solid var(--borderColor-default);
   border-radius: var(--borderRadius-medium);
-}
-
-.incident {
-  padding: var(--stack-padding-normal);
-}
-
-.details {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--stack-gap-condensed) var(--stack-gap-normal);
-  color: var(--fgColor-muted);
-  font-size: var(--text-body-size-small);
-}
-
-/* GitHub writes updates as plain text with line breaks. */
-.update {
-  margin: 0;
-  white-space: pre-line;
 }
 
 .state {

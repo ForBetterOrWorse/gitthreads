@@ -107,14 +107,15 @@ function renderComponent(definition: ComponentDefinition, position: number, stat
 function renderIncident(definition: IncidentDefinition, components: ReturnType<typeof renderComponent>[], now: number) {
   const startedAt = isoAgo(now, 20);
   const updatedAt = isoAgo(now, 5);
+  const identifiedAt = isoAgo(now, 10);
   const named = components.filter((component) => definition.componentIds.includes(component.id));
   return {
     id: definition.id,
     name: definition.name,
-    status: 'investigating',
+    status: 'monitoring',
     created_at: startedAt,
     updated_at: updatedAt,
-    monitoring_at: null,
+    monitoring_at: updatedAt,
     resolved_at: null,
     impact: definition.impact,
     shortlink: `https://stspg.io/${definition.id.slice(0, 4)}`,
@@ -122,13 +123,39 @@ function renderIncident(definition: IncidentDefinition, components: ReturnType<t
     page_id: PAGE_ID,
     incident_updates: [
       {
-        id: `${definition.id.slice(0, 11)}1`,
-        status: 'investigating',
-        body: definition.body,
+        id: `${definition.id.slice(0, 11)}3`,
+        status: 'monitoring',
+        body: 'A fix has been implemented and we are monitoring the results.',
         incident_id: definition.id,
         created_at: updatedAt,
         updated_at: updatedAt,
         display_at: updatedAt,
+        affected_components: named.map((component) => ({ code: component.id, name: component.name, old_status: 'operational', new_status: component.status })),
+        deliver_notifications: true,
+        custom_tweet: null,
+        tweet_id: null,
+      },
+      {
+        id: `${definition.id.slice(0, 11)}2`,
+        status: 'identified',
+        body: 'We identified the issue and are working on a fix.',
+        incident_id: definition.id,
+        created_at: identifiedAt,
+        updated_at: identifiedAt,
+        display_at: identifiedAt,
+        affected_components: named.map((component) => ({ code: component.id, name: component.name, old_status: 'operational', new_status: component.status })),
+        deliver_notifications: true,
+        custom_tweet: null,
+        tweet_id: null,
+      },
+      {
+        id: `${definition.id.slice(0, 11)}1`,
+        status: 'investigating',
+        body: definition.body,
+        incident_id: definition.id,
+        created_at: startedAt,
+        updated_at: startedAt,
+        display_at: startedAt,
         affected_components: named.map((component) => ({ code: component.id, name: component.name, old_status: 'operational', new_status: component.status })),
         deliver_notifications: true,
         custom_tweet: null,

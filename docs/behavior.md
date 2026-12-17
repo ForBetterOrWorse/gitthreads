@@ -329,7 +329,7 @@ GitHub status shows GitHub's own service status inside the app, so when the inbo
 Model:
 
 - **A service** is one part of GitHub that the status page reports on, such as Pull Requests or Actions. Each has one of GitHub's five states, from operational to major outage. GitHub calls a service a component.
-- **An incident** is an open problem GitHub has posted, with an impact, a stage (investigating, identified, or monitoring), and its latest update. It may name the services it affects, and often names none.
+- **An incident** is an open problem GitHub has posted, with an impact, a stage (investigating, identified, or monitoring), and an ordered timeline of updates. Each update records its stage, text, and display time. An incident may name the services it affects, and often names none.
 - **The overall state** is the worst of GitHub's own indicator, each open incident's impact, and each service's state. The incidents count because GitHub's indicator can stay normal while an incident is open (observed 2026-12-17). When the app has had no good check for 15 minutes, the state is unknown.
 - **The services that affect the app** are API Requests, Issues, and Pull Requests. An outage in one of them is the only thing that raises the outage banner.
 - **The result lives in memory**, so a restart checks again. Status shows only inside the window, so the app checks it only while the window is visible (`docs/adr/2026-12-17-status-check-while-hidden.md`).
@@ -348,7 +348,7 @@ How it differs from githubstatus.com:
 
 - **Current state only.** githubstatus.com shows planned maintenance ahead of time. The app shows maintenance only as a service's state while the work runs.
 - **No uptime history.** githubstatus.com draws 90 days of bars per service from data it doesn't publish as JSON (observed 2026-12-17). The app shows each service's current state.
-- **Latest update only.** githubstatus.com shows an incident's whole timeline. The app shows the latest update and links to the incident's page.
+- **Incident timeline.** githubstatus.com shows an incident's timeline. The app shows each update in that timeline.
 
 Known gaps:
 

@@ -55,9 +55,18 @@ pub struct Incident {
     pub impact: ServiceState,
     pub started_at: String,
     pub updated_at: String,
-    pub latest_update: Option<String>,
+    pub updates: Vec<IncidentUpdate>,
     pub url: Option<String>,
     pub service_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct IncidentUpdate {
+    pub stage: IncidentStage,
+    pub body: String,
+    pub display_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -72,8 +81,12 @@ pub struct GithubStatus {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("the status summary could not be read: {0}")]
-pub struct ParseError(#[from] serde_json::Error);
+pub enum ParseError {
+    #[error("the status summary could not be read: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("an incident update has an empty body")]
+    EmptyUpdateBody,
+}
 
 #[derive(Deserialize)]
 struct Summary {
@@ -141,7 +154,9 @@ struct RawIncident {
 
 #[derive(Deserialize)]
 struct RawUpdate {
-    body: Option<String>,
+    status: IncidentStage,
+    body: String,
+    display_at: String,
 }
 
 #[derive(Deserialize)]
@@ -204,7 +219,11 @@ pub fn parse(body: &str) -> Result<GithubStatus, ParseError> {
         })
         .collect();
 
-    let incidents: Vec<Incident> = summary.incidents.into_iter().map(incident).collect();
+    let incidents: Vec<Incident> = summary
+        .incidents
+        .into_iter()
+        .map(incident)
+        .collect::<Result<_, _>>()?;
 
     let app_outage = services
         .iter()
@@ -233,18 +252,26 @@ pub fn parse(body: &str) -> Result<GithubStatus, ParseError> {
     })
 }
 
-fn incident(raw: RawIncident) -> Incident {
-    let latest_update = raw
+fn incident(raw: RawIncident) -> Result<Incident, ParseError> {
+    let updates = raw
         .incident_updates
         .into_iter()
-        .next()
-        .and_then(|update| update.body)
-        .map(|body| body.trim().to_owned())
-        .filter(|body| !body.is_empty());
+        .map(|update| {
+            let body = update.body.trim().to_owned();
+            if body.is_empty() {
+                return Err(ParseError::EmptyUpdateBody);
+            }
+            Ok(IncidentUpdate {
+                stage: update.status,
+                body,
+                display_at: update.display_at,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let url = is_plain_id(&raw.id).then(|| format!("{INCIDENT_URL_BASE}{}", raw.id));
-    Incident {
+    Ok(Incident {
         url,
-        latest_update,
+        updates,
         service_ids: raw
             .components
             .into_iter()
@@ -256,7 +283,7 @@ fn incident(raw: RawIncident) -> Incident {
         impact: raw.impact.into(),
         started_at: raw.started_at,
         updated_at: raw.updated_at,
-    }
+    })
 }
 
 /// Matches `^[a-z0-9]{1,32}$`. The id goes into a link, so nothing else gets through.
@@ -323,13 +350,30 @@ mod tests {
         let status = parse(INCIDENT).unwrap();
         assert_eq!(status.overall, ServiceState::Degraded);
         let incident = &status.incidents[0];
-        assert_eq!(incident.stage, IncidentStage::Investigating);
+        assert_eq!(incident.stage, IncidentStage::Identified);
         assert_eq!(incident.impact, ServiceState::Degraded);
         assert_eq!(
-            incident.latest_update.as_deref(),
-            Some("We are investigating.")
+            incident.updates,
+            [
+                IncidentUpdate {
+                    stage: IncidentStage::Identified,
+                    body: "We identified the issue.".into(),
+                    display_at: "2026-12-16T21:10:00.000Z".into(),
+                },
+                IncidentUpdate {
+                    stage: IncidentStage::Investigating,
+                    body: "We are investigating.".into(),
+                    display_at: "2026-12-16T21:00:00.000Z".into(),
+                },
+            ]
         );
         assert!(incident.service_ids.is_empty());
+    }
+
+    #[test]
+    fn should_reject_an_incident_update_with_an_empty_body() {
+        let body = INCIDENT.replace("  We identified the issue.  ", "   ");
+        assert!(matches!(parse(&body), Err(ParseError::EmptyUpdateBody)));
     }
 
     #[test]

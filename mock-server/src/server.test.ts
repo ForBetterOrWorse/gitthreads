@@ -75,6 +75,21 @@ describe('mock server', () => {
 });
 
 describe('GitHub status', () => {
+  it('should serve an incident with updates for each stage in newest-first order', async () => {
+    const { url, controlUrl } = await start();
+
+    await fetch(`${controlUrl}/__mock/github-status`, { method: 'POST', body: JSON.stringify({ state: 'incident-unlisted' }) });
+    const response = await fetch(`${url}/github-status/summary.json`);
+    const summary = (await response.json()) as { incidents: { status: string; incident_updates: { status: string; display_at: string }[] }[] };
+    const incident = summary.incidents[0];
+
+    expect(incident.status).toBe('monitoring');
+    expect(incident.incident_updates.map((update) => update.status)).toEqual(['monitoring', 'identified', 'investigating']);
+    const times = incident.incident_updates.map((update) => Date.parse(update.display_at));
+    expect(times[0]).toBeGreaterThan(times[1]);
+    expect(times[1]).toBeGreaterThan(times[2]);
+  });
+
   it('should answer 400 to an unknown state', async () => {
     const { controlUrl } = await start();
 
