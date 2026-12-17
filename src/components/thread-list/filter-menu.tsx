@@ -1,5 +1,4 @@
 import {
-  BellIcon,
   CheckCircleIcon,
   DotFillIcon,
   DotIcon,
@@ -12,6 +11,7 @@ import {
   IssueOpenedIcon,
   PeopleIcon,
   PersonIcon,
+  SquirrelIcon,
   XCircleIcon,
   type Icon,
 } from '@primer/octicons-react';
@@ -38,7 +38,7 @@ const INBOX_OPTIONS: Record<InboxGroupId, FilterOption[]> = {
   types: [
     { value: 'pull-request', label: 'Pull requests', icon: GitPullRequestIcon, tone: 'muted' },
     { value: 'issue', label: 'Issues', icon: IssueOpenedIcon, tone: 'muted' },
-    { value: 'other', label: 'Other', icon: BellIcon, tone: 'muted' },
+    { value: 'other', label: 'Other', icon: SquirrelIcon, tone: 'muted' },
   ],
   statuses: [
     { value: 'open', label: 'Open', icon: CheckCircleIcon, tone: 'open' },
@@ -114,7 +114,7 @@ export function FilterMenu<Selection extends Record<string, readonly string[]>>(
       <ActionMenu.Anchor id={FILTER_BUTTON_ID}>
         <ShortcutIconButton icon={FilterIcon} aria-label={activeCount > 0 ? `Filter, ${activeCount} on` : 'Filter'} shortcut="Shift+S" notificationIndicator={activeCount > 0 ? 'icon' : undefined} />
       </ActionMenu.Anchor>
-      <ActionMenu.Overlay align="end">
+      <ActionMenu.Overlay align="end" className={styles.overlay}>
         <ActionList aria-label="Filter">
           {groups.map((group) => (
             <ActionList.Group key={group.id} selectionVariant="multiple">
