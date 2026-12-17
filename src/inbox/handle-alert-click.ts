@@ -9,7 +9,7 @@ import { itemKey, selectItems } from './select-items';
 /** Shows what a clicked desktop alert points at: its item in the list it belongs to, or Inbox for a summary or an item that is gone. */
 export function handleAlertClick({ target }: AlertClicked) {
   const view = useViewStore.getState();
-  view.closeSettings();
+  useViewStore.setState({ screen: 'inbox' });
   const inbox = useInboxStore.getState();
   inbox.showHeld();
   if (target.kind === 'summary') {

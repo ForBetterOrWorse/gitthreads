@@ -96,6 +96,15 @@ describe('handleAlertClick', () => {
     expect(useViewStore.getState().screen).toBe('inbox');
   });
 
+  it('should open the inbox when an alert is clicked in Settings opened from news', () => {
+    useViewStore.setState({ screen: 'news' });
+    useViewStore.getState().openSettings();
+
+    handleAlertClick({ target: { kind: 'summary' } });
+
+    expect(useViewStore.getState().screen).toBe('inbox');
+  });
+
   it('should find a held thread when its desktop alert is clicked', () => {
     useInboxStore.setState({ threads: [], incoming: [thread('held')] });
 

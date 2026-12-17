@@ -143,6 +143,8 @@ describe('useKeyboardShortcuts', () => {
     it.each([
       ['gn', 'news', 'inbox'],
       ['gb', 'inbox', 'news'],
+      ['gn', 'settings', 'inbox'],
+      ['gb', 'settings', 'news'],
     ] as const)('should navigate with %s from %s to %s', async (keys, initialScreen, expectedScreen) => {
       const user = userEvent.setup();
       installTauriMocks({ mark_news_seen: () => {} });
@@ -513,6 +515,17 @@ describe('useKeyboardShortcuts', () => {
     await user.keyboard('?');
 
     expect(onShowShortcuts).toHaveBeenCalledWith(screen.getByRole('row', { name: /Alpha/ }));
+  });
+
+  it('should take no shortcut but the screen sequence on Settings', async () => {
+    const user = userEvent.setup();
+    useViewStore.setState({ screen: 'settings' });
+    render(<Harness />);
+
+    await user.keyboard('?r');
+
+    expect(onShowShortcuts).not.toHaveBeenCalled();
+    expect(actions()).toEqual([]);
   });
 
   it('should open the filter menu with Shift+S but not with a plain s', async () => {
