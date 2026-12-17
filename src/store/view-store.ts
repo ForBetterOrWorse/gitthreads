@@ -16,10 +16,13 @@ export type ReadFilter = 'read' | 'unread';
 /** A thread opened by a GitHub App account is `bot`. Every other thread, including one with no author or not yet checked, is `people`. */
 export type AuthorFilter = 'people' | 'bot';
 
-/** An empty array leaves that part unfiltered. Choices within a part combine with OR, and the parts combine with AND. */
-export type ListFilters = { types: readonly TypeFilter[]; statuses: readonly StatusFilter[]; authors: readonly AuthorFilter[]; readStates: readonly ReadFilter[] };
+/**
+ * An empty array leaves that part unfiltered. Choices within a part combine with OR, and the parts combine with AND.
+ * `teams` holds team handles (`org/slug`) and narrows a team list to the items that name one of them.
+ */
+export type ListFilters = { types: readonly TypeFilter[]; statuses: readonly StatusFilter[]; authors: readonly AuthorFilter[]; readStates: readonly ReadFilter[]; teams: readonly string[] };
 
-export const NO_FILTERS: ListFilters = { types: [], statuses: [], authors: [], readStates: [] };
+export const NO_FILTERS: ListFilters = { types: [], statuses: [], authors: [], readStates: [], teams: [] };
 
 /**
  * `blocked` is true when the app does not allow the action right now ("Can't …"), and absent when an attempt failed ("Couldn't …").

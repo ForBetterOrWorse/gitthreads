@@ -48,7 +48,7 @@ CREATE TABLE attention_event (
     read INTEGER NOT NULL DEFAULT 0,
     cleared INTEGER NOT NULL DEFAULT 0,
     -- The URL fragment of the comment or review that raised the event, so a link can open at it. NULL when GitHub gave no recognized anchor.
-    fragment TEXT,
+    fragment TEXT, teams TEXT,
     PRIMARY KEY (thread_id, event_id)
 );
 

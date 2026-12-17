@@ -4,7 +4,7 @@ import type { Thread } from '../ipc/bindings/Thread';
 import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
 import { NO_FILTERS, type NavKey, type ReadFilter, type StatusFilter } from '../store/view-store';
 import { buildNavTree } from './build-nav-tree';
-import { itemKey, listNoun, parseItemKey, resolveItem, selectItems, showsRepoName } from './select-items';
+import { itemKey, listNoun, parseItemKey, resolveItem, selectItems, showsRepoName, teamsInList } from './select-items';
 
 let nextId = 0;
 function makeThread(overrides: Partial<Thread> = {}): Thread {
@@ -39,7 +39,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
 }
 
 function item(category: AttentionCategory, overrides: Partial<ThreadAttention> = {}): ThreadAttention {
-  return { category, events: [{ id: 'e1', createdAt: '2026-01-01T00:00:00Z' }], latestEventAt: '2026-01-01T00:00:00Z', unread: true, ...overrides };
+  return { category, events: [{ id: 'e1', createdAt: '2026-01-01T00:00:00Z' }], latestEventAt: '2026-01-01T00:00:00Z', unread: true, teams: [], ...overrides };
 }
 
 function select(threads: Thread[], options: Partial<Parameters<typeof selectItems>[1]> = {}): string[] {
@@ -123,6 +123,30 @@ describe('selectItems', () => {
 
       expect(select([readItem, unreadItem], { nav: { kind: 'attention' }, filters: { ...NO_FILTERS, readStates: ['unread'] } })).toEqual([`${unreadItem.id}:mention`]);
     });
+
+    it('should keep only items that name a chosen team, leaving out items that name none', () => {
+      const frontend = makeThread({ attention: [item('team-mention', { teams: ['acme/frontend'] })] });
+      const both = makeThread({ attention: [item('team-mention', { teams: ['acme/design', 'acme/platform'] })] });
+      const other = makeThread({ attention: [item('team-mention', { teams: ['acme/design'] })] });
+      const unknown = makeThread({ attention: [item('team-mention')] });
+
+      const keys = select([frontend, both, other, unknown], { nav: { kind: 'attention', category: 'team-mention' }, filters: { ...NO_FILTERS, teams: ['acme/frontend', 'acme/platform'] } });
+
+      expect(keys.sort()).toEqual([`${frontend.id}:team-mention`, `${both.id}:team-mention`].sort());
+    });
+  });
+
+  describe('teamsInList', () => {
+    it("should list each team of the open team list's items once, sorted, leaving out Done threads", () => {
+      const threads = [
+        makeThread({ attention: [item('team-mention', { teams: ['acme/platform', 'acme/frontend'] })] }),
+        makeThread({ attention: [item('team-mention', { teams: ['acme/frontend'] }), item('team-review-requested', { teams: ['acme/reviewers'] })] }),
+        makeThread({ isDone: true, attention: [item('team-mention', { teams: ['acme/archived'] })] }),
+      ];
+
+      expect(teamsInList(threads, { kind: 'attention', category: 'team-mention' })).toEqual(['acme/frontend', 'acme/platform']);
+      expect(teamsInList(threads, { kind: 'attention', category: 'team-review-requested' })).toEqual(['acme/reviewers']);
+    });
   });
 
   it('should include Done threads in Bookmarked, one item per thread', () => {
@@ -172,7 +196,7 @@ describe('selectItems', () => {
       const unchecked = pr({ subjectState: null });
       const merged = pr({ subjectState: 'merged' });
 
-      expect(select([unchecked, merged], { nav: { kind: 'authored', subject: 'pr' }, filters: { types: [], statuses: ['open'], authors: [], readStates: [] } })).toEqual([unchecked.id]);
+      expect(select([unchecked, merged], { nav: { kind: 'authored', subject: 'pr' }, filters: { types: [], statuses: ['open'], authors: [], readStates: [], teams: [] } })).toEqual([unchecked.id]);
     });
 
     it.each<['pr' | 'issue', StatusFilter[], string[]]>([
@@ -198,7 +222,7 @@ describe('selectItems', () => {
               noReason: issue({ subjectState: 'closed', closeReason: null }),
             };
 
-      const keys = select(Object.values(byName), { nav: { kind: 'authored', subject }, filters: { types: [], statuses, authors: [], readStates: [] } });
+      const keys = select(Object.values(byName), { nav: { kind: 'authored', subject }, filters: { types: [], statuses, authors: [], readStates: [], teams: [] } });
 
       expect([...keys].sort()).toEqual(expected.map((name) => byName[name].id).sort());
     });
@@ -211,12 +235,12 @@ describe('selectItems', () => {
     const discussion = () => makeThread({ subjectType: 'Discussion' });
 
     it.each<[string, Parameters<typeof selectItems>[1]['filters'], string[]]>([
-      ['no filter', { types: [], statuses: [], authors: [], readStates: [] }, ['pr', 'draft', 'issue', 'discussion', 'release']],
-      ['one type', { types: ['pull-request'], statuses: [], authors: [], readStates: [] }, ['pr', 'draft']],
-      ['two types', { types: ['issue', 'other'], statuses: [], authors: [], readStates: [] }, ['issue', 'discussion', 'release']],
-      ['a status, which leaves out subjects without one', { types: [], statuses: ['open'], authors: [], readStates: [] }, ['pr', 'issue']],
-      ['a type and a status together', { types: ['pull-request'], statuses: ['draft'], authors: [], readStates: [] }, ['draft']],
-      ['a status no subject of the type can have', { types: ['other'], statuses: ['open'], authors: [], readStates: [] }, []],
+      ['no filter', { types: [], statuses: [], authors: [], readStates: [], teams: [] }, ['pr', 'draft', 'issue', 'discussion', 'release']],
+      ['one type', { types: ['pull-request'], statuses: [], authors: [], readStates: [], teams: [] }, ['pr', 'draft']],
+      ['two types', { types: ['issue', 'other'], statuses: [], authors: [], readStates: [], teams: [] }, ['issue', 'discussion', 'release']],
+      ['a status, which leaves out subjects without one', { types: [], statuses: ['open'], authors: [], readStates: [], teams: [] }, ['pr', 'issue']],
+      ['a type and a status together', { types: ['pull-request'], statuses: ['draft'], authors: [], readStates: [], teams: [] }, ['draft']],
+      ['a status no subject of the type can have', { types: ['other'], statuses: ['open'], authors: [], readStates: [], teams: [] }, []],
     ])('should narrow a repository to %s', (_, filters, expected) => {
       const byName: Record<string, Thread> = { pr: openPr(), draft: draftPr(), issue: openIssue(), discussion: discussion(), release: makeThread({ subjectType: 'Release' }) };
 
@@ -256,15 +280,15 @@ describe('selectItems', () => {
       const mentionedPr = makeThread({ subjectType: 'PullRequest', subjectState: 'open', attention: [item('mention')] });
       const mentionedIssue = makeThread({ subjectType: 'Issue', subjectState: 'open', attention: [item('mention')] });
 
-      expect(select([mentionedPr, mentionedIssue], { filters: { types: ['pull-request'], statuses: [], authors: [], readStates: [] } }).sort()).toEqual([mentionedPr.id, `${mentionedPr.id}:mention`].sort());
-      expect(select([mentionedPr, mentionedIssue], { nav: { kind: 'attention' }, filters: { types: ['issue'], statuses: [], authors: [], readStates: [] } })).toEqual([`${mentionedIssue.id}:mention`]);
+      expect(select([mentionedPr, mentionedIssue], { filters: { types: ['pull-request'], statuses: [], authors: [], readStates: [], teams: [] } }).sort()).toEqual([mentionedPr.id, `${mentionedPr.id}:mention`].sort());
+      expect(select([mentionedPr, mentionedIssue], { nav: { kind: 'attention' }, filters: { types: ['issue'], statuses: [], authors: [], readStates: [], teams: [] } })).toEqual([`${mentionedIssue.id}:mention`]);
     });
 
     it('should filter a search of all repositories', () => {
       const pr = makeThread({ subjectType: 'PullRequest', title: 'Fix login', repoFullName: 'acme/api' });
       const anIssue = makeThread({ subjectType: 'Issue', title: 'Fix login', repoFullName: 'acme/docs' });
 
-      expect(select([pr, anIssue], { query: 'login', scope: 'all', filters: { types: ['issue'], statuses: [], authors: [], readStates: [] } })).toEqual([anIssue.id]);
+      expect(select([pr, anIssue], { query: 'login', scope: 'all', filters: { types: ['issue'], statuses: [], authors: [], readStates: [], teams: [] } })).toEqual([anIssue.id]);
     });
   });
 

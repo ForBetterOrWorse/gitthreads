@@ -69,7 +69,7 @@ describe('useAnnounceResults', () => {
 
   it.each([
     ['the read state filter', { filters: { ...NO_FILTERS, readStates: ['unread'] } }],
-    ['the type and status filters', { filters: { types: ['pull-request'], statuses: ['merged'], authors: [], readStates: [] } }],
+    ['the type and status filters', { filters: { types: ['pull-request'], statuses: ['merged'], authors: [], readStates: [], teams: [] } }],
   ] as const)('should announce the count when %s changes', (_, change) => {
     const { rerender } = setup();
 

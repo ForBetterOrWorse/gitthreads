@@ -13,4 +13,9 @@ events: Array<AttentionEventRef>, latestEventAt: string,
 /**
  * True when any of the events is unread.
  */
-unread: boolean, };
+unread: boolean, 
+/**
+ * The user's teams the events name (`org/slug`), in order of first mention. Empty for a category
+ * other than a team mention or team review request, and when the events' teams are unknown.
+ */
+teams: Array<string>, };

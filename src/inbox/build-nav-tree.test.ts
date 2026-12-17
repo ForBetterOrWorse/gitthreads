@@ -38,7 +38,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
 }
 
 function item(category: AttentionCategory, unread = true): ThreadAttention {
-  return { category, events: [{ id: 'e1', createdAt: '2026-01-01T00:00:00Z' }], latestEventAt: '2026-01-01T00:00:00Z', unread };
+  return { category, events: [{ id: 'e1', createdAt: '2026-01-01T00:00:00Z' }], latestEventAt: '2026-01-01T00:00:00Z', unread, teams: [] };
 }
 
 function logins(nodes: { login: string }[]): string[] {

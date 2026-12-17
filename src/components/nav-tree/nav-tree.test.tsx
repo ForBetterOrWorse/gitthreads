@@ -39,7 +39,7 @@ function thread(overrides: Partial<Thread>): Thread {
 }
 
 const threads: Thread[] = [
-  thread({ id: '1', attention: [{ category: 'mention', events: [{ id: 'e1', createdAt: '2026-06-01T12:00:00Z' }], latestEventAt: '2026-06-01T12:00:00Z', unread: true }], bookmarked: true }),
+  thread({ id: '1', attention: [{ category: 'mention', events: [{ id: 'e1', createdAt: '2026-06-01T12:00:00Z' }], latestEventAt: '2026-06-01T12:00:00Z', unread: true, teams: [] }], bookmarked: true }),
   thread({ id: '2' }),
   thread({ id: '3' }),
   thread({ id: '4' }),

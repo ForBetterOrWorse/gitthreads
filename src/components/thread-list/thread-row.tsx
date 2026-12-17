@@ -76,6 +76,16 @@ function subjectVisual(thread: Thread): SubjectVisual {
   return { icon: SUBJECT_ICONS[thread.subjectType], tone: 'muted', state: null };
 }
 
+/** A team of the repository's own org shows by its slug, since the repository name beside it gives the org. Past the first team, the label counts the rest. */
+export function teamLabel(teams: readonly string[], orgLogin: string): string | null {
+  if (teams.length === 0) {
+    return null;
+  }
+  const [org, slug] = teams[0].split('/');
+  const first = org.toLowerCase() === orgLogin.toLowerCase() ? slug : teams[0];
+  return teams.length === 1 ? first : `${first} +${teams.length - 1}`;
+}
+
 /** "review_requested" becomes "Review requested". */
 export function formatReason(reason: string): string {
   const text = reason.replace(/_/g, ' ');
@@ -91,6 +101,8 @@ type ThreadRowProps = {
   showRepoName: boolean;
   /** The parent Need attention view lists one thread once per category, so each row names its category. */
   showCategory?: boolean;
+  /** A team list names the teams each item mentions or requests. */
+  showTeams?: boolean;
   open: boolean;
   /** The one row (and its controls) in the tab order. */
   tabbable: boolean;
@@ -119,6 +131,7 @@ export function ThreadRow({
   offset,
   showRepoName,
   showCategory = false,
+  showTeams = false,
   open,
   tabbable,
   selected,
@@ -137,8 +150,12 @@ export function ThreadRow({
   const unread = attention ? attention.unread : thread.unread;
   const time = attention ? attention.latestEventAt : thread.updatedAt;
   const category = showCategory && attention ? ATTENTION_LABELS[attention.category] : null;
+  const team = showTeams && attention ? teamLabel(attention.teams, thread.orgLogin) : null;
+  const badge = category ?? team;
   const { icon: SubjectIcon, tone, state } = subjectVisual(thread);
-  const label = [unread ? 'Unread' : null, state, thread.number === null ? thread.title : `${thread.title} #${thread.number}`, category, thread.repoFullName, formatRelative(time)].filter(Boolean).join(', ');
+  const label = [unread ? 'Unread' : null, state, thread.number === null ? thread.title : `${thread.title} #${thread.number}`, category, team === null ? null : attention?.teams.join(', '), thread.repoFullName, formatRelative(time)]
+    .filter(Boolean)
+    .join(', ');
 
   return (
     <ListRow
@@ -170,9 +187,9 @@ export function ThreadRow({
         {thread.number === null ? null : <span className={styles.number}>{`#${thread.number}`}</span>}
       </div>
       {showRepoName ? (
-        <div className={category === null ? styles.meta : `${styles.meta} ${styles.labeledMeta}`}>
+        <div className={badge === null ? styles.meta : `${styles.meta} ${styles.labeledMeta}`}>
           <span className={styles.repo}>{thread.repoFullName}</span>
-          {category === null ? null : <Label variant="secondary">{category}</Label>}
+          {badge === null ? null : <Label variant="secondary">{badge}</Label>}
         </div>
       ) : null}
     </ListRow>

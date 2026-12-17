@@ -97,6 +97,35 @@ function matchesReadState(unread: boolean, readStates: readonly ReadFilter[]): b
   return readStates.length === 0 || readStates.includes(unread ? 'unread' : 'read');
 }
 
+/** An item whose teams are unknown matches no team. */
+function matchesTeams(attention: ThreadAttention, teams: readonly string[]): boolean {
+  return teams.length === 0 || attention.teams.some((team) => teams.includes(team));
+}
+
+/** Mentioned your team and Requested your team's review, whose items name the user's teams. */
+export function isTeamList(nav: NavKey): nav is { kind: 'attention'; category: 'team-mention' | 'team-review-requested' } {
+  return nav.kind === 'attention' && (nav.category === 'team-mention' || nav.category === 'team-review-requested');
+}
+
+/** The teams a team list's items name, sorted, so the Filter menu can offer them. Empty for every other list. */
+export function teamsInList(threads: Thread[], nav: NavKey): string[] {
+  if (!isTeamList(nav)) {
+    return [];
+  }
+  const teams = new Set<string>();
+  for (const thread of threads) {
+    if (thread.isDone) {
+      continue;
+    }
+    for (const attention of thread.attention) {
+      if (attention.category === nav.category) {
+        attention.teams.forEach((team) => teams.add(team));
+      }
+    }
+  }
+  return [...teams].sort();
+}
+
 function matchesThreadNav(thread: Thread, nav: Exclude<NavKey, { kind: 'attention' }>): boolean {
   switch (nav.kind) {
     case 'inbox':
@@ -135,7 +164,7 @@ function attentionItems(threads: Thread[], category: AttentionCategory | undefin
       continue;
     }
     for (const attention of thread.attention) {
-      if ((category === undefined || attention.category === category) && matchesReadState(attention.unread, filters.readStates)) {
+      if ((category === undefined || attention.category === category) && matchesReadState(attention.unread, filters.readStates) && matchesTeams(attention, filters.teams)) {
         items.push({ key: itemKey(thread.id, attention.category), thread, attention });
       }
     }
@@ -156,7 +185,7 @@ export function itemTime(item: ListItem): string {
  * Attention views give one item per uncleared attention item, and the other views one item per thread whose home is that list.
  * Inbox gives both: every Need attention item plus the thread items of Your PRs, Your issues, and every repository, so a thread
  * with a mention shows twice. Every list is newest first. Searching all repositories gives every non-Done thread once.
- * The filters apply to every view. An attention item filters by its thread's type and status, and by its own read state.
+ * The filters apply to every view. An attention item filters by its thread's type and status, and by its own read state and teams.
  */
 export function selectItems(threads: Thread[], options: SelectOptions): ListItem[] {
   const { nav, filters, query, scope } = options;

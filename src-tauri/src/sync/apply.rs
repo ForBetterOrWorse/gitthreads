@@ -92,6 +92,7 @@ fn store_notification_event(
         category,
         created_at: n.updated_at.clone(),
         fragment: None,
+        teams: Vec::new(),
     };
     attention_events::insert_new(tx, &n.id, &[event])?;
     Ok(())
