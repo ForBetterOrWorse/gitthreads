@@ -5,6 +5,15 @@ export const scenarios = ['none', 'rate-limited', 'server-error', 'empty', 'slow
 
 export type Scenario = (typeof scenarios)[number];
 
+/** What GitHub's status summary shows. `down` makes the status endpoint itself fail. */
+export const githubStatusStates = ['normal', 'degraded-actions', 'incident-unlisted', 'partial-pulls', 'two-incidents', 'major-api', 'maintenance', 'down'] as const;
+
+export type GithubStatusState = (typeof githubStatusStates)[number];
+
+export function isGithubStatusState(value: unknown): value is GithubStatusState {
+  return typeof value === 'string' && (githubStatusStates as readonly string[]).includes(value);
+}
+
 /** What the next device-flow code does once the app polls it. */
 export const deviceOutcomes = ['approve', 'pending-then-approve', 'slow-down', 'deny', 'expire', 'hold', 'disabled', 'server-error', 'other'] as const;
 
@@ -70,6 +79,7 @@ export interface MockState {
   accounts: Record<AccountName, AccountData>;
   pollInterval: number;
   scenario: Scenario;
+  githubStatus: GithubStatusState;
   /** The outcome given to each device code issued from now on. Not tied to the inbox, so `reset()` restores the default. */
   deviceOutcome: DeviceOutcome;
   /** The account that outcome signs in. Set whenever the outcome is one of `accountDeviceOutcomes`. */
@@ -116,6 +126,7 @@ export function createMockState({ pollInterval = 60, now = () => new Date(), ...
     accounts: buildAccounts(),
     pollInterval,
     scenario: 'none',
+    githubStatus: 'normal',
     deviceOutcome: DEFAULT_DEVICE_OUTCOME,
     deviceAccount: null,
     deviceCodes: new Map(),
@@ -138,6 +149,7 @@ export function createMockState({ pollInterval = 60, now = () => new Date(), ...
         state.accounts[name].firstAnswers.clear();
       }
       state.scenario = 'none';
+      state.githubStatus = 'normal';
       state.deviceOutcome = DEFAULT_DEVICE_OUTCOME;
       state.deviceAccount = null;
       state.deviceCodes.clear();

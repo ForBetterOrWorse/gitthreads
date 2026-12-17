@@ -14,6 +14,7 @@ export type EventTable = {
   'inbox-changed': InboxChanged;
   'queue-failing': QueueFailing;
   'news-changed': null;
+  'github-status-changed': null;
   'delete-branches-progress': DeleteBranchProgress;
   'alert-clicked': AlertClicked;
   'sync-status': SyncStatus;
@@ -36,6 +37,10 @@ export function onInboxChanged(callback: (payload: InboxChanged) => void): Promi
 
 export function onNewsChanged(callback: () => void): Promise<UnlistenFn> {
   return subscribe('news-changed', () => callback());
+}
+
+export function onGithubStatusChanged(callback: () => void): Promise<UnlistenFn> {
+  return subscribe('github-status-changed', () => callback());
 }
 
 export function onQueueFailing(callback: (payload: QueueFailing) => void): Promise<UnlistenFn> {

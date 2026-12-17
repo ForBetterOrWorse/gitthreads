@@ -178,7 +178,7 @@ The app learns Done from GitHub's done listing (its list of done threads), not f
 
 ### Known gaps
 
-- Done on github.com can take up to an hour to reach the app. Done doesn't change a thread's update time, so a thread last updated long ago sits deep in the done listing, and the app reads past its first page only in the hourly walk or at launch.
+- Done on github.com can take until the next full walk to reach the app. Done doesn't change a thread's update time, so a thread last updated long ago sits deep in the done listing, and the app reads past its first page only in the full walk or at launch.
 - A done thread comes back on new activity only if GitHub's API takes it out of the done listing, as the web inbox does. That API behavior is assumed, not confirmed.
 
 ## Auto-done
@@ -205,7 +205,7 @@ The app evaluates the rules right after a full activity check is stored, after t
 - **Only new activity counts, and turning a switch On sweeps nothing.** A sweep would spend a burst of requests and take threads out of the list the user didn't expect to lose. The user can clear older closed threads with the Filter menu and a bulk Done. A closed thread from before turn-on that gets a new comment afterward does qualify. The same holds after an import: a backup turns its switches On at import time.
 - **The user's own Delete branch counts as new activity.** GitHub doesn't update a pull request when its branch is deleted, and pressing the button shows the user is finished with the pull request.
 - **The user's own merged pull request waits for its branch.** A merged pull request whose branch still exists is unfinished work, and Your PRs is where Delete branch lives. So Opened by you, Pull requests merged marks it Done only once the branch is gone, however it was deleted. The other two groups have no such wait, because the user rarely owns the branches of pull requests other people or bots opened.
-- **The app checks for deleted branches on a timer.** GitHub sends no notification when a branch is deleted. While Opened by you, Pull requests merged is On and a listed merged pull request of the user's still has its branch, the app asks GitHub about those branches in one batched request, at most every 15 minutes. It skips the check when the request budget is low. A branch deleted with the app's own Delete branch is known at once. The app doesn't use `git ls-remote`: it keeps no clones, a private repository would need the token handed to a git process, and it costs a call per repository.
+- **The app checks for deleted branches on a timer.** GitHub sends no notification when a branch is deleted. While Opened by you, Pull requests merged is On and a listed merged pull request of the user's still has its branch, the app asks GitHub about those branches in one batched request on a timer. A branch deleted with the app's own Delete branch is known at once. The app doesn't use `git ls-remote`: it keeps no clones, a private repository would need the token handed to a git process, and it costs a call per repository.
 
 ### Opened switches
 
@@ -237,7 +237,7 @@ The user can add a bot by name, such as `dependabot`, and give it its own five s
 - The thread shows on github.com until the app's next poll sends Done.
 - A mention the activity check misses (see "Need attention", "Known gaps") doesn't block it, and the thread is marked Done anyway.
 - A thread whose check waits on the request budget shows in the list until its check runs.
-- A branch deleted on github.com takes up to 15 minutes to take its pull request out of Your PRs.
+- A branch deleted on github.com takes until the next branch check to take its pull request out of Your PRs.
 - A user's merged pull request from before the switch was turned On stays in Your PRs after its branch is deleted on github.com, until new activity. The app's own Delete branch isn't affected.
 - When a new thread's activity check doesn't fit in a tick, the thread lists, and can raise a desktop alert under a repository alert rule, until a later tick checks it. This happens when the request budget is low or many threads changed at once. Usually the poll, the activity checks, the inbox update, and the alerts run in one tick in that order, so a thread an opened switch hides in that tick never lists or alerts.
 - A thread hidden by an opened switch costs one Done request each time its opener pushes again, because the next check finds no person reply and marks it Done again.
@@ -253,15 +253,14 @@ The hold has rules that keep the screen honest:
 - Mark as read and Mark as done on a whole thread with held updates are blocked, because GitHub would apply them to activity the user hasn't seen. Actions on an event category item, and actions that don't mark anything seen, stay allowed.
 - Opening a thread with held updates doesn't mark it read until the user loads them.
 - Updates skip the hold when the user can't be disturbed by them: a sync while the window is unfocused, a Refresh click, an import, and the first sync after sign-in.
-- While the window is hidden (minimized, closed to the tray, or fully covered where the system says so), the open thread does not fetch its conversation again for each update. It fetches once, for the newest update, when the window shows again. A visible window that has lost focus, such as one on a second monitor, still refreshes at once, because the user may be reading it. Opening another thread always fetches (`docs/adr/2026-12-06-refetch-while-hidden.md`).
 
 The dock badge and desktop alerts are never held.
 
 ## Checking for updates
 
-The app polls GitHub about once a minute, reading the done listing before the notifications, and once an hour walks every page of both to learn what was finished on github.com. After each poll it checks the threads that changed, newest first, within a share of GitHub's request budget. A thread updated since the user last read it gets a full timeline read. Any other gets a cheap state check, because GitHub updates a thread for every event that notifies the user (`docs/adr/2026-11-24-batched-activity-check.md`). Until its check runs, a thread has no event items and counts as Open.
+The app polls GitHub's notifications and done listing, and periodically walks every page of both to learn what was finished on github.com. After each poll the app checks the threads that changed. A thread updated since the user last read it gets a full timeline read. Any other gets a cheap state check, because GitHub updates a thread for every event that notifies the user (`docs/adr/2026-11-24-batched-activity-check.md`). Until its check runs, a thread has no event items and counts as Open.
 
-Refresh starts a check now and shows held changes. Focusing the window or reconnecting checks early only when the last check failed because the app was offline. A sync that fails for another reason waits longer after each failure, up to 5 minutes, and shows a banner with the next try's time after two failures in a row (`docs/adr/2026-12-07-sync-timing-and-retries.md`). A saved sign-in the app can't read stops the automatic checks and shows a banner with Try again, which runs a refresh (`docs/error-handling.md`). The first sync of a new account shows a loading banner if it takes more than a moment.
+Refresh starts a check now and shows held changes. A sync that fails for a reason other than offline shows a banner with the next try's time after two failures in a row. A saved sign-in the app can't read stops the automatic checks and shows a banner with Try again, which runs a refresh (`docs/error-handling.md`). The first sync of a new account shows a loading banner if it takes more than a moment.
 
 ## Desktop alerts
 
@@ -287,7 +286,7 @@ Model:
 - **The left pane has one group per source.** Each group has a plain heading, like the inbox's Priority group, and doesn't collapse. The Changelog group has All updates and then one item per type. The Blog group has All posts and then one item per section. No item lists both sources together, and the screen opens on All updates. A post has one kind, so it sits under one item, and the counts add up. A group's All item counts its whole group.
 - **A row shows its source.** A changelog row shows the first label and how many more, such as "Copilot +2". A blog row shows its section and a book icon.
 - **A post is read or unread, and stays until the user marks it Done.** Opening a post marks it read. The user can mark one or many as read, unread, or done, from a row, the bulk bar, the post header, or a key. A done post leaves the list for good. "Seen" is a separate flag, set for every stored post when the screen opens, and it drives only the menu item's label.
-- **Posts come from GitHub's public feeds**, not its API. The app checks both feeds when a session starts and every 4 hours, and retries 30 minutes after a failure. A check fills the gap since the last one by reading older pages, so a computer that was off for days still gets the posts it missed. The first check of a source with no stored posts stores only its newest page.
+- **Posts come from GitHub's public feeds**, not its API. A check fills the gap since the last one by reading older pages, so a computer that was off for days still gets the posts it missed. The first check of a source with no stored posts stores only its newest page.
 - **The app never deletes a post the user hasn't marked Done.** It deletes a done post once the post is older than 30 days, the furthest back a check reads.
 
 Key decisions:
@@ -323,6 +322,41 @@ Known gaps:
 - A post edited on GitHub updates in the app only while it is on its feed's newest page. Older pages are read only to fill a gap.
 - A change to a feed's format stops new posts from that source until the app is updated. Saved posts stay.
 
+## GitHub status
+
+GitHub status shows GitHub's own service status inside the app, so when the inbox stops updating the user can see whether GitHub is the cause without opening githubstatus.com. A button in the navigation footer shows the overall state and opens a full page, like Settings, with the open incidents and every GitHub service's state.
+
+Model:
+
+- **A service** is one part of GitHub that the status page reports on, such as Pull Requests or Actions. Each has one of GitHub's five states, from operational to major outage. GitHub calls a service a component.
+- **An incident** is an open problem GitHub has posted, with an impact, a stage (investigating, identified, or monitoring), and an ordered timeline of updates. Each update records its stage, text, and display time. An incident may name the services it affects, and often names none.
+- **The overall state** is the worst of GitHub's own indicator, each open incident's impact, and each service's state. The incidents count because GitHub's indicator can stay normal while an incident is open (observed 2026-12-17). When the app has had no good check for 15 minutes, the state is unknown.
+- **The services that affect the app** are API Requests, Issues, and Pull Requests. An outage in one of them is the only thing that raises the outage banner.
+- **The result lives in memory**, so a restart checks again. Status shows only inside the window, so the app checks it only while the window is visible (`docs/adr/2026-12-17-status-check-while-hidden.md`).
+
+Key decisions:
+
+- **Status explains a failure and never changes a retry.** A failing sync during an incident says GitHub has an incident and offers View GitHub status. Its backoff and the rate-limit gate stay as they are, because status is a late and coarse signal, and holding the sync during an incident that doesn't touch the app would stall an inbox that still works (`docs/adr/2026-12-17-github-status-page.md`).
+- **The banner shows only for an outage GitHub ties to a service the app needs.** An incident that names no service could be about anything, so it changes the footer icon and shows on the page but raises no banner. Guessing the service from an incident's title or severity would sometimes warn about an outage that doesn't affect the app. A lighter state, or an outage elsewhere, such as in Actions, changes only the footer icon.
+- **The outage banner is a warning, not an error.** The inbox stays readable during an outage, and a red banner would outrank the failure it explains. Dismissing it hides it until the set of services in an outage changes.
+- **One banner, not two.** When the sync is failing during an outage that affects the app, the outage banner also gives the next try, and the failing banner hides.
+- **State icons, not the GitHub logo.** The footer shows a check, warning, or cross icon. GitHub's logo rules forbid modifying the logo or adding design elements to it, so a badge on it is out.
+- **No dot on the account avatar.** That dot already means a new version is ready.
+- **Services come from GitHub's data.** The page lists the services GitHub shows, in GitHub's order, so a service GitHub adds appears without an app release. Only the three services that affect the app are fixed in code.
+
+How it differs from githubstatus.com:
+
+- **Current state only.** githubstatus.com shows planned maintenance ahead of time. The app shows maintenance only as a service's state while the work runs.
+- **No uptime history.** githubstatus.com draws 90 days of bars per service from data it doesn't publish as JSON (observed 2026-12-17). The app shows each service's current state.
+- **Incident timeline.** githubstatus.com shows an incident's timeline. The app shows each update in that timeline.
+
+Known gaps:
+
+- GitHub often posts an incident many minutes after errors start (observed 2026-12-17), so a failing sync can go unexplained until GitHub posts one.
+- An incident that names no service never raises the banner, even when it affects the inbox. 14 of GitHub's last 50 incidents named no service (observed 2026-12-17).
+- The services that affect the app are fixed in code by GitHub's component ids. If GitHub rebuilds its status page and the ids change, the banner stops showing, while the page still lists every service.
+- A failing sync within a minute of the last status check waits for the next scheduled check before it names the incident.
+
 ## Accounts and sign-out
 
 One account is signed in at a time, and each account's data lives in its own folder on the user's computer (`docs/adr/2026-11-29-per-account-storage.md`, `docs/adr/2026-11-30-single-account-database.md`). Sign-in methods are in `docs/adr/2026-11-17-sign-in-methods.md`.
@@ -338,7 +372,7 @@ Closing the window hides it, and the app keeps checking GitHub and sending alert
 
 ## New versions
 
-GitThreads updates itself on every supported system, with no setting to turn it off. It looks for a new version at launch and every few hours, downloads it in the background, and installs only a version signed with the GitThreads release key. It never restarts on its own: a ready version installs from Restart to update GitThreads in the account menu, or when the user quits, unless that install would ask for a password. A failed check shows nothing and retries at the next check (`docs/adr/2026-12-02-app-updates.md`).
+GitThreads updates itself on every supported system, with no setting to turn it off. It looks for a new version in the background, downloads it in the background, and installs only a version signed with the GitThreads release key. It never restarts on its own: a ready version installs from Restart to update GitThreads in the account menu, or when the user quits, unless that install would ask for a password. A failed check shows nothing and retries at the next check (`docs/adr/2026-12-02-app-updates.md`).
 
 The longer a ready version waits, the more the dot and the Restart item ask for attention. The level is ready (green) for the first 7 days, soon (yellow) until day 14, and urgent (orange) after that. There is no red level: red means an error or a destructive action, and a red Restart item would read as destructive. A screen reader hears the level in the hidden text on the account menu button, so color is not the only signal, and a change of level is not announced, because it would interrupt unrelated work.
 

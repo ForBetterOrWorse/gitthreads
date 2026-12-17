@@ -1,11 +1,12 @@
 import { accountNames, isAccountName } from './accounts';
 import { isTickKind, tickKinds } from './control';
-import { accountDeviceOutcomes, deviceOutcomes, scenarios } from './mock-state';
+import { accountDeviceOutcomes, deviceOutcomes, githubStatusStates, scenarios } from './mock-state';
 import { DEFAULT_CONTROL_PORT, readEnvInt } from './server';
 
 export const USAGE = `Usage:
   pnpm mock:tick [${tickKinds.join('|')}] [${accountNames.join('|')}]   (no account: every account but emptyuser)
   pnpm mock:tick scenario <${scenarios.join('|')}>
+  pnpm mock:tick github-status <${githubStatusStates.join('|')}>
   pnpm mock:tick device-flow <${deviceOutcomes.filter((outcome) => !accountDeviceOutcomes.includes(outcome)).join('|')}>
   pnpm mock:tick device-flow <${accountDeviceOutcomes.join('|')}> <${accountNames.join('|')}>
   pnpm mock:tick oauth-lifetime <seconds>   (access tokens issued from now on)
@@ -28,6 +29,9 @@ export function parseCommand(args: string[]): Command | null {
   }
   if (first === 'scenario' && args.length === 2) {
     return { path: '/__mock/scenario', body: { name: second } };
+  }
+  if (first === 'github-status' && args.length === 2) {
+    return { path: '/__mock/github-status', body: { state: second } };
   }
   if (first === 'device-flow' && (args.length === 2 || args.length === 3)) {
     return { path: '/__mock/device-flow', body: { outcome: second, account: args[2] } };

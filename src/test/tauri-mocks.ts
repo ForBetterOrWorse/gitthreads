@@ -22,6 +22,7 @@ async function answerFetchConversation(result: Conversation | ConversationAnswer
 /** Commands the UI calls on its own whose result no test reads. A test that checks them passes its own handler. */
 const DEFAULT_HANDLERS: Partial<CommandTableImpl> = {
   first_screen_rendered: () => undefined,
+  set_window_hidden: () => undefined,
   fetch_pr_checks: () => ({ state: null, checks: [], totalCount: 0, checksUrl: '' }),
   get_app_update: () => ({ currentVersion: '0.1.0', ready: null }),
 };

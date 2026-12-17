@@ -1,0 +1,23 @@
+.normal {
+  color: var(--fgColor-success);
+}
+
+.maintenance {
+  color: var(--fgColor-accent);
+}
+
+.degraded {
+  color: var(--fgColor-attention);
+}
+
+.partialOutage {
+  color: var(--fgColor-severe);
+}
+
+.majorOutage {
+  color: var(--fgColor-danger);
+}
+
+.unknown {
+  color: var(--fgColor-muted);
+}

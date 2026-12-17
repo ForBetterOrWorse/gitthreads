@@ -4,6 +4,7 @@ import { AppShell } from './components/app-shell/app-shell';
 import { ShortcutsDialog } from './components/dialogs/shortcuts-dialog';
 import { FadePanel, FadeStack } from './components/fade-panel/fade-panel';
 import { KeySequenceHint } from './components/key-sequence-hint/key-sequence-hint';
+import { GithubStatusPage } from './components/github-status/github-status-page';
 import { LiveRegion } from './components/live-region/live-region';
 import { AccountMenu } from './components/nav-tree/account-menu';
 import { OutOfDateScreen } from './components/out-of-date/out-of-date-screen';
@@ -62,6 +63,11 @@ function SignedInApp() {
     });
   }, []);
 
+  const closeStatus = useCallback(() => {
+    useViewStore.getState().closeStatus();
+    requestAnimationFrame(() => focusPane('navigation'));
+  }, []);
+
   function openReplaceToken(returnFocus: HTMLElement | null) {
     settingsReturnFocusRef.current = returnFocus;
     setShowTokenForOAuth(true);
@@ -82,6 +88,9 @@ function SignedInApp() {
         </FadePanel>
         <FadePanel active={screen === 'settings'} unmountWhenHidden>
           <SettingsPage key={settingsVisit} showTokenForOAuth={showTokenForOAuth} onBack={closeSettings} />
+        </FadePanel>
+        <FadePanel active={screen === 'status'} unmountWhenHidden>
+          <GithubStatusPage onBack={closeStatus} />
         </FadePanel>
       </FadeStack>
       <KeySequenceHint />

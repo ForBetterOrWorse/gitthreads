@@ -6,7 +6,7 @@ import { issuePost, pullRequestPost } from './data/posts';
 import { createRandom } from './data/random';
 import { expireAccessTokens } from './handlers/oauth';
 import { type AccountName, accountNames, defaultTickAccounts, isAccountName } from './accounts';
-import { type AccountData, accountDeviceOutcomes, deviceOutcomes, isDeviceOutcome, isScenario, type MockState, nextUpdateTime } from './mock-state';
+import { type AccountData, accountDeviceOutcomes, deviceOutcomes, githubStatusStates, isDeviceOutcome, isGithubStatusState, isScenario, type MockState, nextUpdateTime } from './mock-state';
 
 export const tickKinds = ['new', 'new-pr', 'mention', 'team-mention', 'comment-without-mention', 'comment', 'approval', 'close-issue'] as const;
 
@@ -325,6 +325,15 @@ export function createControlHandlers(state: MockState, hooks: ControlHooks): Re
       state.scenario = name;
       state.touchAll();
       return HttpResponse.json({ scenario: name });
+    }),
+
+    http.post('/__mock/github-status', async ({ request }) => {
+      const { state: name } = await readJsonObject(request);
+      if (!isGithubStatusState(name)) {
+        return HttpResponse.json({ message: `Unknown state. Use one of: ${githubStatusStates.join(', ')}` }, { status: 400 });
+      }
+      state.githubStatus = name;
+      return HttpResponse.json({ state: name });
     }),
 
     http.post('/__mock/device-flow', async ({ request }) => {

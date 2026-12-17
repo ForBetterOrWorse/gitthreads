@@ -1,0 +1,179 @@
+.heading:focus-visible {
+  outline: 2px solid var(--focus-outlineColor);
+  outline-offset: var(--base-size-4);
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  block-size: 100vh;
+}
+
+.header {
+  flex: none;
+  padding: var(--stack-padding-normal);
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.checked {
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+}
+
+/* Pushes the link to the end of the row while it fits, and wraps below the title when it doesn't. */
+.open {
+  margin-inline-start: auto;
+}
+
+.content {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-y: auto;
+  padding: var(--stack-padding-spacious);
+}
+
+/* Caps line length for reading. */
+.sections {
+  max-inline-size: 52rem;
+  margin-inline: auto;
+}
+
+.statusBanner {
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-success-emphasis);
+  color: var(--fgColor-onEmphasis);
+}
+
+.list,
+.services {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--stack-gap-spacious);
+}
+
+.impactOperational {
+  --incident-impact: var(--bgColor-success-emphasis);
+}
+
+.impactMaintenance {
+  --incident-impact: var(--bgColor-accent-emphasis);
+}
+
+.impactDegraded {
+  --incident-impact: var(--bgColor-attention-emphasis);
+}
+
+.impactPartialOutage {
+  --incident-impact: var(--bgColor-severe-emphasis);
+}
+
+.impactMajorOutage {
+  --incident-impact: var(--bgColor-danger-emphasis);
+}
+
+.incidentCard {
+  border: var(--borderWidth-thin) solid var(--incident-impact);
+  border-radius: var(--borderRadius-small);
+  overflow: hidden;
+}
+
+.incidentHeader {
+  min-block-size: 3.75rem;
+  background-color: var(--incident-impact);
+  color: var(--fgColor-onEmphasis);
+}
+
+.incidentTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--stack-gap-condensed);
+  min-inline-size: 0;
+  font-weight: var(--base-text-weight-normal);
+}
+
+.incidentTitle svg {
+  flex: none;
+}
+
+.updates {
+  margin: 0;
+  list-style: none;
+}
+
+.updateText {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  font: var(--text-body-shorthand-large);
+}
+
+.updateStage {
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.updateTimestamp {
+  color: var(--fgColor-muted);
+  font: var(--text-body-shorthand-medium);
+}
+
+.service {
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+}
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+}
+
+.services {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--stack-gap-condensed) var(--stack-gap-spacious);
+}
+
+@media (min-width: 768px) {
+  .services {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.service {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--stack-gap-condensed);
+  padding-block: var(--stack-padding-normal);
+  padding-inline: var(--stack-padding-normal);
+}
+
+.serviceName {
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.serviceState {
+  block-size: auto;
+  padding: var(--base-size-4) var(--base-size-8);
+  border-color: var(--borderColor-muted);
+  font: var(--text-body-shorthand-small);
+  white-space: normal;
+}
+
+.serviceState .state {
+  color: var(--fgColor-default);
+}
+
+.serviceDescription {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+}

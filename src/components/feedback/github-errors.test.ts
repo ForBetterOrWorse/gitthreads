@@ -3,7 +3,7 @@ import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
 import { formatTime } from '../app-shell/format-time';
 import type { QueueFailing } from '../../ipc/bindings/QueueFailing';
-import { describeNewsLoadFailure, describeDeleteBranchFailure, describeGithubError, describeQueueFailing, type ActionId, type ErrorContext } from './github-errors';
+import { describeNewsLoadFailure, describeDeleteBranchFailure, describeGithubError, describeGithubOutage, describeQueueFailing, describeSyncFailure, type ActionId, type ErrorContext } from './github-errors';
 
 const RESUME_AT = '2026-12-05T15:00:00Z';
 const RETRY_AT = '2026-12-05T15:05:00Z';
@@ -178,6 +178,35 @@ describe('describeQueueFailing', () => {
     ['the next sync time is not known', { kinds: ['done'], retryAt: null }],
   ])('should show no notice when %s', (_name, partial) => {
     expect(describeQueueFailing(failing(partial))).toBeNull();
+  });
+});
+
+describe('describeSyncFailure', () => {
+  const at = formatTime(RETRY_AT);
+  const failing = (incidents: string[]) => describeSyncFailure('failing', { retryAt: RETRY_AT, hasInbox: true, incidents });
+
+  it.each<[string, string[], string, boolean]>([
+    ['no incident', [], `Couldn't update your inbox. You don't need to do anything. GitThreads will try again at ${at}.`, false],
+    ['one incident', ['Disruption with some GitHub services'], `Couldn't update your inbox because GitHub has an incident. GitThreads will try again at ${at}.`, true],
+    ['several incidents', ['Incident A', 'Incident B'], `Couldn't update your inbox because GitHub has incidents. GitThreads will try again at ${at}.`, true],
+  ])('should word a failing sync with %s', (_name, incidents, text, viewStatus) => {
+    expect(failing(incidents)).toMatchObject({ text, viewStatus });
+  });
+});
+
+describe('describeGithubOutage', () => {
+  const at = formatTime(RETRY_AT);
+
+  it.each<[string, string[], string]>([
+    ['one service', ['Pull Requests'], 'GitHub reports an outage in Pull Requests.'],
+    ['two services', ['Issues', 'Pull Requests'], 'GitHub reports an outage in Issues and Pull Requests.'],
+    ['three services', ['API Requests', 'Issues', 'Pull Requests'], 'GitHub reports an outage in several services.'],
+  ])('should name %s', (_name, services, lead) => {
+    expect(describeGithubOutage(services, null).text).toBe(`${lead} Some updates may not reach GitThreads until it's fixed.`);
+  });
+
+  it('should state the retry time instead when the sync is failing', () => {
+    expect(describeGithubOutage(['Pull Requests'], RETRY_AT).text).toBe(`Couldn't update your inbox because GitHub has an outage in Pull Requests. GitThreads will try again at ${at}.`);
   });
 });
 

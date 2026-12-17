@@ -9,6 +9,7 @@ import type { AutoDoneSetting } from './bindings/AutoDoneSetting';
 import type { BackupError } from './bindings/BackupError';
 import type { BackupPreferences } from './bindings/BackupPreferences';
 import type { BotLookup } from './bindings/BotLookup';
+import type { GithubStatusCheck } from './bindings/GithubStatusCheck';
 import type { News } from './bindings/News';
 import type { Conversation } from './bindings/Conversation';
 import type { ConversationAnswer } from './bindings/ConversationAnswer';
@@ -47,6 +48,8 @@ export type CommandTable = {
   mark_news_seen: { args: undefined; result: void };
   mark_news_done: { args: { guids: string[] }; result: void };
   refresh_news: { args: undefined; result: void };
+  get_github_status: { args: undefined; result: GithubStatusCheck | null };
+  refresh_github_status: { args: undefined; result: void };
   get_inbox: { args: undefined; result: Inbox };
   refresh_inbox: { args: undefined; result: void };
   check_now: { args: undefined; result: void };
@@ -80,6 +83,7 @@ export type CommandTable = {
   export_data: { args: { preferences: BackupPreferences }; result: ExportResult };
   import_data: { args: undefined; result: ImportOutcome };
   first_screen_rendered: { args: undefined; result: void };
+  set_window_hidden: { args: { hidden: boolean }; result: void };
   quit_app: { args: undefined; result: void };
   get_app_update: { args: undefined; result: AppUpdate };
   download_app_update: { args: undefined; result: AppUpdate };
@@ -268,6 +272,16 @@ export function refreshNews(): Promise<void> {
   return call('refresh_news');
 }
 
+/** The last check of GitHub's status page. Empty before the first check and when signed out. */
+export function getGithubStatus(): Promise<GithubStatusCheck | null> {
+  return call('get_github_status');
+}
+
+/** Checks GitHub's status now, unless the last check started less than a minute ago. */
+export function refreshGithubStatus(): Promise<void> {
+  return call('refresh_github_status');
+}
+
 /** Rejects with the error message string. */
 export function getInbox(): Promise<Inbox> {
   return call('get_inbox');
@@ -431,6 +445,11 @@ export function importData(): Promise<ImportOutcome> {
 /** Tells Rust that this page's first screen has rendered, so it can show the page. A new page stays out of sight until then. */
 export function firstScreenRendered(): Promise<void> {
   return call('first_screen_rendered');
+}
+
+/** Tells Rust whether anyone can see the window, so background checks nobody would see can wait. */
+export function setWindowHidden(hidden: boolean): Promise<void> {
+  return call('set_window_hidden', { hidden });
 }
 
 /** Quits the app. Changes still waiting to reach GitHub stay queued and go out at the next launch. */

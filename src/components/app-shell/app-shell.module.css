@@ -40,10 +40,23 @@
   min-inline-size: 0;
 }
 
+/* The buttons keep their size, so a narrow panel shortens the account name instead of clipping them. */
+.buttons {
+  flex-shrink: 0;
+}
+
 /* The account button shrinks with the footer so a long name truncates instead of running under the sync status. */
 .account button {
   max-inline-size: 100%;
+  /* Primer sets min-inline-size: max-content, which would override the cap above. */
+  min-inline-size: 0;
   overflow: hidden;
+}
+
+/* Primer's content wrapper does not shrink by default, so a long name would push the caret out of the button. */
+.account [data-component='buttonContent'] {
+  flex-shrink: 1;
+  min-inline-size: 0;
 }
 
 .account :global([data-component='text']) {

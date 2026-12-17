@@ -1,6 +1,7 @@
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { create } from 'zustand';
+import { setWindowHidden } from '../ipc/commands';
 import { onWindowVisibility } from '../ipc/events';
 
 type WindowVisibilityState = {
@@ -21,7 +22,16 @@ export const useWindowVisibilityStore = create<WindowVisibilityState>()((set) =>
   subscribe: async () => {
     const appWindow = getCurrentWindow();
     const parts: Parts = { minimized: false, shown: true, pageHidden: document.visibilityState === 'hidden' };
-    const publish = () => set({ hidden: parts.minimized || !parts.shown || parts.pageHidden });
+    // Rust waits on this value too, so each change, and the first reading, goes to it.
+    let sent: boolean | undefined;
+    const publish = () => {
+      const hidden = parts.minimized || !parts.shown || parts.pageHidden;
+      set({ hidden });
+      if (hidden !== sent) {
+        sent = hidden;
+        void setWindowHidden(hidden);
+      }
+    };
 
     // Several reads can be in flight, and only the newest answer counts.
     let latestRead = 0;

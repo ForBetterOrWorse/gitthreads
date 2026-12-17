@@ -11,6 +11,7 @@ pub mod db;
 pub mod dto;
 pub mod error;
 pub mod github;
+pub mod github_status;
 pub mod links;
 pub mod mcp;
 pub mod news;
@@ -36,6 +37,7 @@ use commands::session::SESSION_CHANGED_EVENT;
 use config::Config;
 use dto::Session;
 use github::GitHubClient;
+use github_status::fetch::StatusClient;
 use news::fetch::FeedClient;
 use state::AppState;
 use sync::poller::{RATE_LIMIT_HOLD_EVENT, stored_status};
@@ -74,6 +76,7 @@ fn build_state(
     } = auth::session::launch(&config, &data_dir, credentials.as_ref())?;
     let github = GitHubClient::new(&config)?;
     let news_feeds = FeedClient::feeds(&config)?;
+    let github_status_client = StatusClient::new(&config, &config.github_status_url)?;
     forward_rate_limit_holds(app, &github);
     let session = Arc::new(RwLock::new(session));
     let emitter = app.clone();
@@ -102,6 +105,11 @@ fn build_state(
         news_feeds,
         news: Mutex::new(None),
         news_check: Arc::new(Mutex::new(None)),
+        github_status_client,
+        github_status: Mutex::new(None),
+        github_status_check: Arc::new(Mutex::new(None)),
+        github_status_refresh: Arc::new(tokio::sync::Notify::new()),
+        window_visible: tokio::sync::watch::Sender::new(true),
         recently_done: Arc::new(actions::RecentlyDone::default()),
         sync_status: Arc::new(Mutex::new(sync_status)),
         device_flow: Mutex::new(None),
@@ -223,6 +231,8 @@ pub fn run() {
             commands::session::erase_account_data,
             commands::device_sign_in::start_device_sign_in,
             commands::device_sign_in::cancel_device_sign_in,
+            commands::github_status::get_github_status,
+            commands::github_status::refresh_github_status,
             commands::news::get_news,
             commands::news::get_news_post_body,
             commands::news::set_news_read,
@@ -262,6 +272,7 @@ pub fn run() {
             commands::backup::export_data,
             commands::backup::import_data,
             commands::window::first_screen_rendered,
+            commands::window::set_window_hidden,
             commands::window::quit_app,
             commands::app_update::get_app_update,
             commands::app_update::download_app_update,

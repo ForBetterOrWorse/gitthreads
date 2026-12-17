@@ -73,6 +73,23 @@ describe('window visibility store', () => {
     expect(useWindowVisibilityStore.getState().hidden).toBe(true);
   });
 
+  it('should tell Rust the first reading and each change, once per change', async () => {
+    const sent: boolean[] = [];
+    installTauriMocks({ set_window_hidden: ({ hidden }) => void sent.push(hidden) });
+    await useWindowVisibilityStore.getState().subscribe();
+
+    window.isMinimized.mockResolvedValue(true);
+    window.onResized.mock.calls[0][0]();
+    await vi.waitFor(() => expect(useWindowVisibilityStore.getState().hidden).toBe(true));
+    window.onFocusChanged.mock.calls[0][0]();
+    await settle();
+    window.isMinimized.mockResolvedValue(false);
+    window.onResized.mock.calls[0][0]();
+    await vi.waitFor(() => expect(useWindowVisibilityStore.getState().hidden).toBe(false));
+
+    expect(sent).toEqual([false, true, false]);
+  });
+
   it('should keep the newest answer when reads finish out of order', async () => {
     await useWindowVisibilityStore.getState().subscribe();
     let finishOld!: (value: boolean) => void;

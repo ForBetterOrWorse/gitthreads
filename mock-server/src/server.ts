@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { createControlHandlers, type ControlHooks } from './control';
+import { createGithubStatusHandlers } from './handlers/github-status';
 import { createGraphqlHandlers } from './handlers/graphql';
 import { createOAuthHandlers } from './handlers/oauth';
 import { createRestHandlers } from './handlers/rest';
@@ -101,6 +102,7 @@ export async function startMockServer({ port = DEFAULT_PORT, controlPort = 0, se
     ...createOAuthHandlers(state),
     ...createUpdateHandlers(update),
     ...createNewsHandlers(),
+    ...createGithubStatusHandlers(state),
     ...createControlHandlers(state, hooks)
   );
   const controlServer = createServer(...createControlHandlers(state, hooks));

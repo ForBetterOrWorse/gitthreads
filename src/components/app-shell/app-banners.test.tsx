@@ -7,7 +7,11 @@ import { setAnnouncer } from '../live-region/announce';
 import type { QueueFailing } from '../../ipc/bindings/QueueFailing';
 import { useQueueFailingStore } from '../../store/queue-failing-store';
 import { useSessionStore } from '../../store/session-store';
+import { useGithubStatusStore } from '../../store/github-status-store';
+import { useViewStore } from '../../store/view-store';
 import { useSyncStore } from '../../store/sync-store';
+import type { GithubStatus } from '../../ipc/bindings/GithubStatus';
+import type { Incident } from '../../ipc/bindings/Incident';
 import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
 import { AppBanners } from './app-banners';
 import { formatTime } from './format-time';
@@ -32,6 +36,7 @@ describe('AppBanners', () => {
     useSessionStore.setState({ signOutError: null });
     useSyncStore.setState({ rateLimitResumeAt: null, syncStatus: null, lastFailure: null });
     useQueueFailingStore.setState({ failing: null, dismissed: false });
+    useGithubStatusStore.setState({ check: null, unknown: true });
   });
 
   afterEach(() => {
@@ -203,6 +208,65 @@ describe('AppBanners', () => {
       setAnnouncer(null);
 
       expect(announcer).toHaveBeenCalledExactlyOnceWith(`Couldn't update your inbox. You don't need to do anything. GitThreads will try again at ${formatTime('2026-06-01T15:42:00Z')}.`);
+    });
+  });
+
+  describe('GitHub outage', () => {
+    const props = { session, onBannerDismissed: () => {} };
+    const RETRY_AT = '2026-06-01T15:42:00Z';
+    const OUTAGE = /GitHub reports an outage in/;
+    const INCIDENT = /Couldn't update your inbox because GitHub has an incident\./;
+    const incident: Incident = { id: 'abc', name: 'Elevated errors', stage: 'investigating', impact: 'partialOutage', updates: [], serviceIds: [] };
+    const setStatus = (appOutage: string[], incidents: Incident[] = []) => {
+      const status: GithubStatus = { overall: 'partialOutage', services: [], incidents, appOutage };
+      act(() => useGithubStatusStore.setState({ check: { status, checkedAt: NOW.toISOString(), lastAttemptOk: true }, unknown: false }));
+    };
+    const setSync = (next: SyncStatus) => act(() => useSyncStore.getState().setSyncStatus(next));
+    const failing: SyncStatus = { state: 'failing', retryAt: RETRY_AT, lastUpdatedAt: '2026-06-01T11:00:00Z' };
+
+    it('should show one banner with the retry time when the sync fails during an outage', () => {
+      setStatus(['Pull Requests'], [incident]);
+      setSync(failing);
+      render(<AppBanners {...props} />);
+
+      expect(screen.getAllByRole('region')).toHaveLength(1);
+      expect(screen.getByText(`Couldn't update your inbox because GitHub has an outage in Pull Requests. GitThreads will try again at ${formatTime(RETRY_AT)}.`)).toBeInTheDocument();
+    });
+
+    it('should name the incident in the failing banner when no app service is down', async () => {
+      setStatus([], [incident]);
+      setSync(failing);
+      render(<AppBanners {...props} />);
+
+      expect(screen.getByText(INCIDENT)).toBeInTheDocument();
+      expect(screen.queryByText(OUTAGE)).not.toBeInTheDocument();
+      await userEvent.click(screen.getAllByRole('button', { name: 'View GitHub status' })[0]);
+      expect(useViewStore.getState().screen).toBe('status');
+    });
+
+    it('should show no outage banner while offline', () => {
+      setStatus(['Pull Requests']);
+      setSync({ state: 'offline', lastUpdatedAt: null });
+      render(<AppBanners {...props} />);
+
+      expect(screen.queryByText(OUTAGE)).not.toBeInTheDocument();
+    });
+
+    it('should bring back a dismissed outage banner when another service joins the outage', async () => {
+      setStatus(['Pull Requests']);
+      setSync(sync('idle'));
+      render(<AppBanners {...props} />);
+
+      await userEvent.click(screen.getByRole('button', { name: 'Dismiss banner' }));
+      // The slot keeps a leaving banner mounted until its exit animation ends, which jsdom never plays.
+      // eslint-disable-next-line testing-library/no-node-access -- the slot has no role, and its animation end is the only way out
+      const slot = screen.getByText(OUTAGE).closest('[data-component="Banner"]')?.parentElement?.parentElement as HTMLElement;
+      fireEvent(slot, new Event('webkitAnimationEnd', { bubbles: true }));
+      setStatus(['Pull Requests']);
+      expect(screen.queryByText(OUTAGE)).not.toBeInTheDocument();
+
+      setStatus(['Pull Requests', 'Issues']);
+      expect(screen.getByText(/GitHub reports an outage in Pull Requests and Issues/)).toBeInTheDocument();
     });
   });
 

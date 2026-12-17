@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { Stack } from '@primer/react';
 import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
 import { checkNow } from '../../ipc/commands';
+import { useGithubStatusStore } from '../../store/github-status-store';
 import { useNewsStore } from '../../store/news-store';
 import { useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
@@ -21,6 +22,7 @@ import { ThreadList } from '../thread-list/thread-list';
 import { AppBanners } from './app-banners';
 import { InboxUpdates } from './inbox-updates';
 import styles from './app-shell.module.css';
+import { GithubStatusButton } from './github-status-button';
 import { SyncControl } from './sync-control';
 
 type AppShellProps = {
@@ -62,6 +64,11 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
     const unlistenInbox = useInboxStore.getState().subscribe();
     const unlistenQueue = useQueueFailingStore.getState().subscribe();
     const unlistenNews = useNewsStore.getState().subscribe();
+    const unlistenGithubStatus = useGithubStatusStore.getState().subscribe();
+    void useGithubStatusStore
+      .getState()
+      .load()
+      .catch(() => undefined);
     void useNewsStore
       .getState()
       .load()
@@ -79,6 +86,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
       void unlistenInbox.then((stop) => stop());
       void unlistenQueue.then((stop) => stop());
       void unlistenNews.then((stop) => stop());
+      void unlistenGithubStatus.then((stop) => stop());
     };
   }, []);
 
@@ -114,7 +122,10 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
         <InboxUpdates />
         <Stack direction="horizontal" align="center" gap="cozy" padding="condensed">
           {navFooter ? <div className={styles.account}>{navFooter}</div> : null}
-          <SyncControl refreshRef={refreshRef} />
+          <Stack direction="horizontal" align="center" gap="condensed" className={styles.buttons}>
+            <GithubStatusButton />
+            <SyncControl refreshRef={refreshRef} />
+          </Stack>
         </Stack>
       </Stack>
     </section>
@@ -153,7 +164,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
       <HiddenHeading level="h1">{inNews ? 'GitHub news' : 'GitHub inbox'}</HiddenHeading>
       <AppBanners session={session} onReplaceToken={onReplaceToken} onBannerDismissed={() => refreshRef.current?.focus()} />
       <Group className={styles.group} orientation="horizontal" defaultLayout={mainLayout.defaultLayout} onLayoutChanged={mainLayout.onLayoutChanged}>
-        <Panel id="nav" defaultSize="20%" minSize="12rem" maxSize="40%">
+        <Panel id="nav" defaultSize="20%" minSize="15rem" maxSize="40%">
           <div className={styles.nav}>
             <nav aria-label={inNews ? 'News navigation' : 'Inbox navigation'} data-pane="navigation" className={styles.navBody}>
               <HiddenHeading level="h2">{inNews ? 'News sources' : 'Navigation groups'}</HiddenHeading>
