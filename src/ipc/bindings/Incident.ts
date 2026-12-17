@@ -7,4 +7,4 @@ export type Incident = { id: string, name: string, stage: IncidentStage, impact:
 /**
  * Newest first, as Statuspage lists them. Updates with no text are left out.
  */
-updates: Array<IncidentUpdate>, serviceIds: Array<string>, };
+updates: Array<IncidentUpdate>, };

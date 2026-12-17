@@ -30,8 +30,6 @@ pub struct Service {
     pub name: String,
     pub description: Option<String>,
     pub state: ServiceState,
-    /// Whether an outage here breaks GitThreads itself.
-    pub affects_app: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -66,7 +64,6 @@ pub struct Incident {
     pub impact: ServiceState,
     /// Newest first, as Statuspage lists them. Updates with no text are left out.
     pub updates: Vec<IncidentUpdate>,
-    pub service_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -152,7 +149,6 @@ struct RawIncident {
     status: IncidentStage,
     impact: Impact,
     incident_updates: Vec<RawUpdate>,
-    components: Vec<RawIncidentComponent>,
 }
 
 #[derive(Deserialize)]
@@ -160,11 +156,6 @@ struct RawUpdate {
     status: UpdateStage,
     body: Option<String>,
     display_at: String,
-}
-
-#[derive(Deserialize)]
-struct RawIncidentComponent {
-    id: String,
 }
 
 impl From<Indicator> for ServiceState {
@@ -214,7 +205,6 @@ pub fn parse(body: &str) -> Result<GithubStatus, ParseError> {
     let services: Vec<Service> = listed
         .into_iter()
         .map(|component| Service {
-            affects_app: APP_SERVICE_IDS.contains(&component.id.as_str()),
             id: component.id,
             name: component.name,
             description: component.description,
@@ -227,7 +217,7 @@ pub fn parse(body: &str) -> Result<GithubStatus, ParseError> {
     let app_outage = services
         .iter()
         .filter(|service| {
-            service.affects_app
+            APP_SERVICE_IDS.contains(&service.id.as_str())
                 && matches!(
                     service.state,
                     ServiceState::PartialOutage | ServiceState::MajorOutage
@@ -266,11 +256,6 @@ fn incident(raw: RawIncident) -> Incident {
         .collect();
     Incident {
         updates,
-        service_ids: raw
-            .components
-            .into_iter()
-            .map(|component| component.id)
-            .collect(),
         id: raw.id,
         name: raw.name,
         stage: raw.status,
@@ -315,8 +300,6 @@ mod tests {
         );
         assert!(status.incidents.is_empty());
         assert!(status.app_outage.is_empty());
-        let affects: Vec<bool> = status.services.iter().map(|s| s.affects_app).collect();
-        assert_eq!(affects, [false, true, true, true, false]);
     }
 
     #[test]
@@ -351,7 +334,6 @@ mod tests {
                 },
             ]
         );
-        assert!(incident.service_ids.is_empty());
     }
 
     fn with_newest_update(status: &str, body: serde_json::Value) -> String {

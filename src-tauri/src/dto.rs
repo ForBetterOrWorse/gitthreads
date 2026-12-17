@@ -883,15 +883,16 @@ pub struct NewsCheck {
     pub next_at: String,
 }
 
-/// The last check of GitHub's status page. `status` and `checked_at` (RFC 3339, the start of that
-/// check) belong to the last good check and stay when a later check fails.
+/// The last good check of GitHub's status page. A failed check leaves it as it was.
+/// `checked_at` is RFC 3339, the start of that check. `stale` is true once it is 15 minutes old,
+/// when it no longer says what GitHub's state is now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct GithubStatusCheck {
-    pub status: Option<GithubStatus>,
-    pub checked_at: Option<String>,
-    pub last_attempt_ok: bool,
+    pub status: GithubStatus,
+    pub checked_at: String,
+    pub stale: bool,
 }
 
 /// A downloaded version. `installs_on_quit` is false where installing would ask for a password

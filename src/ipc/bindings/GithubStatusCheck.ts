@@ -2,7 +2,8 @@
 import type { GithubStatus } from "./GithubStatus";
 
 /**
- * The last check of GitHub's status page. `status` and `checked_at` (RFC 3339, the start of that
- * check) belong to the last good check and stay when a later check fails.
+ * The last good check of GitHub's status page. A failed check leaves it as it was.
+ * `checked_at` is RFC 3339, the start of that check. `stale` is true once it is 15 minutes old,
+ * when it no longer says what GitHub's state is now.
  */
-export type GithubStatusCheck = { status: GithubStatus | null, checkedAt: string | null, lastAttemptOk: boolean, };
+export type GithubStatusCheck = { status: GithubStatus, checkedAt: string, stale: boolean, };

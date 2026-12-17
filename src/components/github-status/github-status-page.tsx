@@ -83,6 +83,7 @@ export function GithubStatusPage({ onBack }: GithubStatusPageProps) {
   const unknown = useGithubStatusStore(selectIsUnknown);
   const returnScreen = useViewStore((state) => state.statusReturnScreen);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  // The page keeps showing a stale check, under a warning, rather than nothing.
   const status = check?.status ?? null;
 
   // The screen that held focus is hidden behind the page, so focus starts at the page heading.
@@ -102,7 +103,7 @@ export function GithubStatusPage({ onBack }: GithubStatusPageProps) {
           <Heading as="h1" variant="medium" ref={headingRef} tabIndex={-1} className={styles.heading}>
             GitHub status
           </Heading>
-          {check?.checkedAt != null && <span className={styles.checked}>{`Checked at ${formatTime(check.checkedAt)}`}</span>}
+          {check !== null && <span className={styles.checked}>{`Checked at ${formatTime(check.checkedAt)}`}</span>}
           <ExternalButton className={styles.open} onClick={() => void openLink(STATUS_PAGE_URL)}>
             Open githubstatus.com
           </ExternalButton>

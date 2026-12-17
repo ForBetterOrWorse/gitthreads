@@ -36,7 +36,7 @@ describe('AppBanners', () => {
     useSessionStore.setState({ signOutError: null });
     useSyncStore.setState({ rateLimitResumeAt: null, syncStatus: null, lastFailure: null });
     useQueueFailingStore.setState({ failing: null, dismissed: false });
-    useGithubStatusStore.setState({ check: null, unknown: true });
+    useGithubStatusStore.setState({ check: null });
   });
 
   afterEach(() => {
@@ -216,10 +216,10 @@ describe('AppBanners', () => {
     const RETRY_AT = '2026-06-01T15:42:00Z';
     const OUTAGE = /GitHub reports an outage in/;
     const INCIDENT = /Couldn't update your inbox because GitHub has an incident\./;
-    const incident: Incident = { id: 'abc', name: 'Elevated errors', stage: 'investigating', impact: 'partialOutage', updates: [], serviceIds: [] };
+    const incident: Incident = { id: 'abc', name: 'Elevated errors', stage: 'investigating', impact: 'partialOutage', updates: [] };
     const setStatus = (appOutage: string[], incidents: Incident[] = []) => {
       const status: GithubStatus = { overall: 'partialOutage', services: [], incidents, appOutage };
-      act(() => useGithubStatusStore.setState({ check: { status, checkedAt: NOW.toISOString(), lastAttemptOk: true }, unknown: false }));
+      act(() => useGithubStatusStore.setState({ check: { status, checkedAt: NOW.toISOString(), stale: false } }));
     };
     const setSync = (next: SyncStatus) => act(() => useSyncStore.getState().setSyncStatus(next));
     const failing: SyncStatus = { state: 'failing', retryAt: RETRY_AT, lastUpdatedAt: '2026-06-01T11:00:00Z' };

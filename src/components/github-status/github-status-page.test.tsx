@@ -10,7 +10,7 @@ const UPDATE = 'We are <b>investigating</b> slow pushes.';
 const goodCheck: GithubStatusCheck = {
   status: {
     overall: 'degraded',
-    services: [{ id: 'svc1', name: 'Git Operations', description: 'Performance of git clones, pulls, pushes, and associated operations', state: 'degraded', affectsApp: false }],
+    services: [{ id: 'svc1', name: 'Git Operations', description: 'Performance of git clones, pulls, pushes, and associated operations', state: 'degraded' }],
     incidents: [
       {
         id: 'abc123',
@@ -21,13 +21,12 @@ const goodCheck: GithubStatusCheck = {
           { stage: 'identified', body: UPDATE, displayAt: '2026-12-17T15:50:00Z' },
           { stage: 'investigating', body: 'We are investigating the issue.', displayAt: '2026-12-17T15:42:00Z' },
         ],
-        serviceIds: [],
       },
     ],
     appOutage: [],
   },
   checkedAt: new Date().toISOString(),
-  lastAttemptOk: true,
+  stale: false,
 };
 
 describe('GithubStatusPage', () => {
@@ -40,12 +39,12 @@ describe('GithubStatusPage', () => {
   });
 
   it.each([
-    { overall: 'operational', unknown: false, showBanner: true },
-    { overall: 'operational', unknown: true, showBanner: false },
-    { overall: 'degraded', unknown: false, showBanner: false },
-  ] as const)('should show an operational banner only for a current operational status: $overall, unknown=$unknown', ({ overall, unknown, showBanner }) => {
-    const check = { ...goodCheck, status: { ...goodCheck.status!, overall, incidents: [] } };
-    useGithubStatusStore.setState({ check, unknown });
+    { overall: 'operational', stale: false, showBanner: true },
+    { overall: 'operational', stale: true, showBanner: false },
+    { overall: 'degraded', stale: false, showBanner: false },
+  ] as const)('should show an operational banner only for a current operational status: $overall, stale=$stale', ({ overall, stale, showBanner }) => {
+    const check = { ...goodCheck, stale, status: { ...goodCheck.status, overall, incidents: [] } };
+    useGithubStatusStore.setState({ check });
     render(<GithubStatusPage onBack={() => undefined} />);
 
     expect(screen.queryByText('All systems operational') !== null).toBe(showBanner);
@@ -53,7 +52,7 @@ describe('GithubStatusPage', () => {
 
   it('should render incident updates newest first as plain text with local times and no incident link', () => {
     vi.stubEnv('TZ', 'America/New_York');
-    useGithubStatusStore.setState({ check: goodCheck, unknown: false });
+    useGithubStatusStore.setState({ check: goodCheck });
     render(<GithubStatusPage onBack={() => undefined} />);
 
     const article = screen.getByRole('article');
@@ -74,14 +73,14 @@ describe('GithubStatusPage', () => {
   });
 
   it('should show the service description from GitHub', () => {
-    useGithubStatusStore.setState({ check: goodCheck, unknown: false });
+    useGithubStatusStore.setState({ check: goodCheck });
     render(<GithubStatusPage onBack={() => undefined} />);
 
     expect(screen.getByText('Performance of git clones, pulls, pushes, and associated operations')).toBeInTheDocument();
   });
 
   it('should show the error text and no sections when there is no good check', () => {
-    useGithubStatusStore.setState({ check: { status: null, checkedAt: null, lastAttemptOk: false }, unknown: true });
+    useGithubStatusStore.setState({ check: null });
     render(<GithubStatusPage onBack={() => undefined} />);
 
     expect(screen.getByText("Couldn't check GitHub status.")).toBeInTheDocument();

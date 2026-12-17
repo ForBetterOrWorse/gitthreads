@@ -14,9 +14,9 @@ use crate::auth::device_flow::Cancel;
 use crate::auth::refresh::Auth;
 use crate::auth::session::SessionContext;
 use crate::config::Config;
-use crate::dto::{GithubStatusCheck, LaunchState, NewsCheck, Session, SyncStatus};
+use crate::dto::{LaunchState, NewsCheck, Session, SyncStatus};
 use crate::github::GitHubClient;
-use crate::github_status::check::{GITHUB_STATUS_CHANGED_EVENT, GithubStatusHandle};
+use crate::github_status::check::{GITHUB_STATUS_CHANGED_EVENT, GithubStatusHandle, GoodCheck};
 use crate::github_status::fetch::StatusClient;
 use crate::news::check::{NEWS_CHANGED_EVENT, NewsHandle};
 use crate::news::fetch::{FeedClient, Feeds};
@@ -63,8 +63,8 @@ pub struct AppState {
     pub github_status_client: StatusClient,
     /// The status loop. It runs exactly while the poller runs.
     pub github_status: Mutex<Option<GithubStatusHandle>>,
-    /// The last status check, cleared when the loop stops.
-    pub github_status_check: Arc<Mutex<Option<GithubStatusCheck>>>,
+    /// The last good status check, cleared when the loop stops.
+    pub github_status_check: Arc<Mutex<Option<GoodCheck>>>,
     /// Asks the status loop to check now. The refresh command and the poller, when the sync starts
     /// failing, both wake it. With no loop running, a wake does nothing.
     pub github_status_refresh: Arc<tokio::sync::Notify>,
