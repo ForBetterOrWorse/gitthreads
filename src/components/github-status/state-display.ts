@@ -1,4 +1,4 @@
-import { AlertFillIcon, CheckCircleFillIcon, QuestionIcon, ToolsIcon, XCircleFillIcon } from '@primer/octicons-react';
+import { AlertFillIcon, CheckCircleFillIcon, CircleSlashIcon, ToolsIcon, XCircleFillIcon } from '@primer/octicons-react';
 import type { ComponentType } from 'react';
 import type { ServiceState } from '../../ipc/bindings/ServiceState';
 import styles from './state-display.module.css';
@@ -22,7 +22,7 @@ const DISPLAYS: Record<StatusState, StateDisplay> = {
   degraded: { icon: AlertFillIcon, className: styles.degraded, label: 'Degraded performance', summary: 'Degraded performance' },
   partialOutage: { icon: AlertFillIcon, className: styles.partialOutage, label: 'Partial outage', summary: 'Partial outage' },
   majorOutage: { icon: XCircleFillIcon, className: styles.majorOutage, label: 'Major outage', summary: 'Major outage' },
-  unknown: { icon: QuestionIcon, className: styles.unknown, label: 'Unknown', summary: "Couldn't check GitHub status" },
+  unknown: { icon: CircleSlashIcon, className: styles.unknown, label: 'Unknown', summary: "Couldn't check GitHub status" },
 };
 
 /** The icon, color class, and wording for a state, shared by the footer button, the status page, and the banner. */
