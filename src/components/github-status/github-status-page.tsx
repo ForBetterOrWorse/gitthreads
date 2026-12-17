@@ -126,6 +126,7 @@ export function GithubStatusPage({ onBack }: GithubStatusPageProps) {
                     <li key={service.id} className={styles.service}>
                       <span className={styles.serviceName}>{service.name}</span>
                       <StateLabel state={service.state} />
+                      {service.description !== null && <p className={styles.serviceDescription}>{service.description}</p>}
                     </li>
                   ))}
                 </ul>

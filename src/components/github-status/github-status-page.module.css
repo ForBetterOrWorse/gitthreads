@@ -35,6 +35,7 @@
 /* Caps line length for reading. */
 .sections {
   max-inline-size: 48rem;
+  margin-inline: auto;
 }
 
 .list,
@@ -84,7 +85,7 @@
 .services {
   display: grid;
   grid-template-columns: 1fr;
-  gap: var(--stack-gap-condensed);
+  gap: var(--stack-gap-condensed) var(--stack-gap-spacious);
 }
 
 @media (min-width: 768px) {
@@ -104,4 +105,11 @@
 
 .serviceName {
   font-weight: var(--base-text-weight-semibold);
+}
+
+.serviceDescription {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
 }

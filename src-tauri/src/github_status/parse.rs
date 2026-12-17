@@ -30,6 +30,7 @@ pub enum ServiceState {
 pub struct Service {
     pub id: String,
     pub name: String,
+    pub description: Option<String>,
     pub state: ServiceState,
     /// Whether an outage here breaks GitThreads itself.
     pub affects_app: bool,
@@ -119,6 +120,7 @@ enum ComponentStatus {
 struct RawComponent {
     id: String,
     name: String,
+    description: Option<String>,
     status: ComponentStatus,
     position: i64,
     showcase: bool,
@@ -197,6 +199,7 @@ pub fn parse(body: &str) -> Result<GithubStatus, ParseError> {
             affects_app: APP_SERVICE_IDS.contains(&component.id.as_str()),
             id: component.id,
             name: component.name,
+            description: component.description,
             state: component.status.into(),
         })
         .collect();
@@ -303,6 +306,16 @@ mod tests {
         assert!(status.app_outage.is_empty());
         let affects: Vec<bool> = status.services.iter().map(|s| s.affects_app).collect();
         assert_eq!(affects, [false, true, true, true, false]);
+    }
+
+    #[test]
+    fn should_preserve_service_descriptions_and_nulls() {
+        let status = serde_json::to_value(parse(NORMAL).unwrap()).unwrap();
+        assert_eq!(
+            status["services"][0]["description"],
+            "Performance of git clones, pulls, pushes, and associated operations"
+        );
+        assert!(status["services"][1]["description"].is_null());
     }
 
     #[test]

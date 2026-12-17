@@ -10,7 +10,7 @@ const UPDATE = 'We are <b>investigating</b> slow pushes.';
 const goodCheck: GithubStatusCheck = {
   status: {
     overall: 'degraded',
-    services: [{ id: 'svc1', name: 'Git Operations', state: 'degraded', affectsApp: false }],
+    services: [{ id: 'svc1', name: 'Git Operations', description: 'Performance of git clones, pulls, pushes, and associated operations', state: 'degraded', affectsApp: false }],
     incidents: [
       {
         id: 'abc123',
@@ -41,6 +41,13 @@ describe('GithubStatusPage', () => {
 
     expect(screen.getByText(UPDATE)).toBeInTheDocument();
     expect(screen.queryByText('investigating')).not.toBeInTheDocument();
+  });
+
+  it('should show the service description from GitHub', () => {
+    useGithubStatusStore.setState({ check: goodCheck, unknown: false });
+    render(<GithubStatusPage onBack={() => undefined} />);
+
+    expect(screen.getByText('Performance of git clones, pulls, pushes, and associated operations')).toBeInTheDocument();
   });
 
   it('should show the error text and no sections when there is no good check', () => {
