@@ -1,6 +1,7 @@
 ---
 date: 2026-12-17
 status: accepted
+amended-by: [2026-12-17-status-check-while-hidden.md]
 ---
 
 # ADR: GitHub status page

@@ -7,6 +7,7 @@ Source of truth (read before changing behavior):
 - `docs/behavior.md`: what each core feature is for, its model and key decisions, known gaps, and how the app differs from GitHub's inbox. Exact wording and edge cases live in the tests.
 - `docs/error-handling.md`: how each failure is handled: who started the work, who retries, and where the user sees it. Read it before adding a request, an action, or an error message.
 - `docs/glossary.md`: one name per concept, with its UI label and code name.
+- `docs/fetch-strategy.md`: when the app sends each request, how often, and how it backs off. Read it before adding a request or changing a schedule.
 - `docs/architecture.md`: module map, data model, commands, events, sync, and the token security boundary.
 - `docs/development.md`: setup, scripts, checks before a commit, local data and how to reset it, the mock server.
 - `docs/releasing.md`: release batching, the release workflow, and its keys.

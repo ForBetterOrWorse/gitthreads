@@ -274,7 +274,7 @@ The mock server answers `GET /github-status/summary.json` in the format of githu
 | `maintenance`       | Codespaces under maintenance                                           | Maintenance footer icon            |
 | `down`              | `503` with no body, like an outage of the status site                  | Unknown icon after 15 minutes      |
 
-The app checks every 5 minutes, so a new state shows at the next check. Opening the status page checks at once, unless the last check was less than a minute ago. The summary is not part of the mock scenarios, so combine a scenario with a state to see a failing sync explained: `pnpm mock:tick scenario server-error` plus `pnpm mock:tick github-status incident-unlisted` shows the failing banner naming an incident, and with `partial-pulls` one outage banner gives the next try. `pnpm mock:tick offline` closes the listener, so status checks fail too.
+A new state shows at the next scheduled check, which waits while the window is hidden. Opening the status page checks at once, unless the last check was less than a minute ago. The summary is not part of the mock scenarios, so combine a scenario with a state to see a failing sync explained: `pnpm mock:tick scenario server-error` plus `pnpm mock:tick github-status incident-unlisted` shows the failing banner naming an incident, and with `partial-pulls` one outage banner gives the next try. `pnpm mock:tick offline` closes the listener, so status checks fail too.
 
 `GITTHREADS_STATUS_URL` points the app at another summary, such as a captured copy of the live one. Like the feed overrides, it works only in a debug build with `GITTHREADS_MOCK=1`, and only for a loopback URL.
 

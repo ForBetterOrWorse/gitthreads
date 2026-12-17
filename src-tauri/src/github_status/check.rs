@@ -1,6 +1,7 @@
 //! Keeps the last reading of GitHub's status page current: a check at session start and five
-//! minutes after each check starts, and a check on request. `run` takes its source, clock, and
-//! sleeper as arguments, so tests drive it with fakes.
+//! minutes after each check starts, and a check on request. A check that comes due while nobody
+//! can see the window waits until it shows. `run` takes its source, clock, and sleeper as
+//! arguments, so tests drive it with fakes.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -8,7 +9,7 @@ use std::time::Duration;
 
 use chrono::SecondsFormat;
 use tauri::async_runtime::JoinHandle;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 
 use super::fetch::{FetchError, StatusSource};
 use super::parse::{GithubStatus, ParseError, parse};
@@ -37,17 +38,24 @@ async fn check(source: &impl StatusSource) -> Result<GithubStatus, CheckError> {
 
 /// Checks at once, then five minutes after the start of each check, whether it worked or not.
 /// A wake-up from `refresh` ends the wait early once the last check started a minute ago or
-/// more. Ends when stopped.
+/// more. While `visible` is false, a due check waits for it to turn true, so a window shown
+/// without a missed check sends nothing. Ends when stopped.
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
     source: impl StatusSource,
     stopped: Arc<AtomicBool>,
     last_check: Arc<Mutex<Option<GithubStatusCheck>>>,
     refresh: Arc<Notify>,
+    mut visible: watch::Receiver<bool>,
     clock: impl Clock,
     sleeper: impl Sleeper,
     emit: impl Fn(),
 ) {
     while !stopped.load(Ordering::SeqCst) {
+        visible
+            .wait_for(|visible| *visible)
+            .await
+            .expect("the app state holds the sender while the app runs");
         let started = clock.now();
         let result = check(&source).await;
         if stopped.load(Ordering::SeqCst) {
@@ -106,6 +114,7 @@ impl GithubStatusHandle {
     pub fn start(
         source: impl StatusSource + 'static,
         last_check: Arc<Mutex<Option<GithubStatusCheck>>>,
+        visible: watch::Receiver<bool>,
         clock: impl Clock + 'static,
         sleeper: impl Sleeper + 'static,
         emit: impl Fn() + Send + 'static,
@@ -117,6 +126,7 @@ impl GithubStatusHandle {
             Arc::clone(&stopped),
             last_check,
             Arc::clone(&refresh),
+            visible,
             clock,
             sleeper,
             emit,
@@ -128,8 +138,8 @@ impl GithubStatusHandle {
         }
     }
 
-    /// Starts a check now, unless the last one started less than a minute ago. Does nothing
-    /// during a check.
+    /// Starts a check now, unless the last one started less than a minute ago, or once the window
+    /// shows when it is hidden. Does nothing during a check.
     pub fn refresh(&self) {
         self.refresh.notify_waiters();
     }
@@ -248,11 +258,13 @@ mod tests {
         stopped: Arc<AtomicBool>,
     ) -> Option<GithubStatusCheck> {
         let slot = Arc::new(Mutex::new(None));
+        let (_visible, visible_rx) = watch::channel(true);
         run(
             Arc::clone(source),
             stopped,
             Arc::clone(&slot),
             Arc::new(Notify::new()),
+            visible_rx,
             Arc::clone(time),
             Arc::clone(time),
             || {},
@@ -288,26 +300,40 @@ mod tests {
         assert_eq!(last.checked_at.as_deref(), Some("2026-12-15T12:00:00Z"));
     }
 
+    async fn settle() {
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// Starts the loop on a sleeper that never wakes, so only a refresh or a show starts a check.
+    fn spawn_waiting(
+        source: &Arc<FakeSource>,
+        stopped: &Arc<AtomicBool>,
+        time: &Arc<FakeTime>,
+        refresh: &Arc<Notify>,
+        visible: watch::Receiver<bool>,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(run(
+            Arc::clone(source),
+            Arc::clone(stopped),
+            Arc::new(Mutex::new(None)),
+            Arc::clone(refresh),
+            visible,
+            Arc::clone(time),
+            Arc::clone(time),
+            || {},
+        ))
+    }
+
     #[tokio::test]
     async fn should_ignore_a_refresh_within_a_minute_of_the_last_check_and_honor_a_later_one() {
         let stopped = Arc::new(AtomicBool::new(false));
         let time = FakeTime::new(&stopped, usize::MAX, true);
         let source = FakeSource::new(vec![Ok(NORMAL.to_owned()), Ok(NORMAL.to_owned())]);
         let refresh = Arc::new(Notify::new());
-        let task = tokio::spawn(run(
-            Arc::clone(&source),
-            Arc::clone(&stopped),
-            Arc::new(Mutex::new(None)),
-            Arc::clone(&refresh),
-            Arc::clone(&time),
-            Arc::clone(&time),
-            || {},
-        ));
-        let settle = || async {
-            for _ in 0..20 {
-                tokio::task::yield_now().await;
-            }
-        };
+        let (_visible, visible_rx) = watch::channel(true);
+        let task = spawn_waiting(&source, &stopped, &time, &refresh, visible_rx);
         settle().await;
         assert_eq!(source.requests(), 1);
 
@@ -320,6 +346,52 @@ mod tests {
         refresh.notify_waiters();
         settle().await;
         assert_eq!(source.requests(), 2);
+
+        stopped.store(true, Ordering::SeqCst);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn should_hold_a_due_check_while_the_window_is_hidden_and_send_it_when_the_window_shows()
+    {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let time = FakeTime::new(&stopped, usize::MAX, true);
+        let source = FakeSource::new(vec![Ok(NORMAL.to_owned()), Ok(NORMAL.to_owned())]);
+        let refresh = Arc::new(Notify::new());
+        let (visible, visible_rx) = watch::channel(true);
+        let task = spawn_waiting(&source, &stopped, &time, &refresh, visible_rx);
+        settle().await;
+        assert_eq!(source.requests(), 1);
+
+        visible.send_replace(false);
+        time.advance(61);
+        refresh.notify_waiters();
+        settle().await;
+        assert_eq!(source.requests(), 1);
+
+        visible.send_replace(true);
+        settle().await;
+        assert_eq!(source.requests(), 2);
+
+        stopped.store(true, Ordering::SeqCst);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn should_not_check_when_the_window_shows_with_no_check_due() {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let time = FakeTime::new(&stopped, usize::MAX, true);
+        let source = FakeSource::new(vec![Ok(NORMAL.to_owned()), Ok(NORMAL.to_owned())]);
+        let refresh = Arc::new(Notify::new());
+        let (visible, visible_rx) = watch::channel(true);
+        let task = spawn_waiting(&source, &stopped, &time, &refresh, visible_rx);
+        settle().await;
+
+        visible.send_replace(false);
+        settle().await;
+        visible.send_replace(true);
+        settle().await;
+        assert_eq!(source.requests(), 1);
 
         stopped.store(true, Ordering::SeqCst);
         task.abort();

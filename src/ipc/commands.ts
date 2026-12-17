@@ -83,6 +83,7 @@ export type CommandTable = {
   export_data: { args: { preferences: BackupPreferences }; result: ExportResult };
   import_data: { args: undefined; result: ImportOutcome };
   first_screen_rendered: { args: undefined; result: void };
+  set_window_hidden: { args: { hidden: boolean }; result: void };
   quit_app: { args: undefined; result: void };
   get_app_update: { args: undefined; result: AppUpdate };
   download_app_update: { args: undefined; result: AppUpdate };
@@ -444,6 +445,11 @@ export function importData(): Promise<ImportOutcome> {
 /** Tells Rust that this page's first screen has rendered, so it can show the page. A new page stays out of sight until then. */
 export function firstScreenRendered(): Promise<void> {
   return call('first_screen_rendered');
+}
+
+/** Tells Rust whether anyone can see the window, so background checks nobody would see can wait. */
+export function setWindowHidden(hidden: boolean): Promise<void> {
+  return call('set_window_hidden', { hidden });
 }
 
 /** Quits the app. Changes still waiting to reach GitHub stay queued and go out at the next launch. */

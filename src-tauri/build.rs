@@ -48,6 +48,7 @@ const APP_COMMANDS: &[&str] = &[
     "export_data",
     "import_data",
     "first_screen_rendered",
+    "set_window_hidden",
     "quit_app",
     "get_app_update",
     "download_app_update",

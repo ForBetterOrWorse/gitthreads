@@ -65,6 +65,8 @@ pub struct AppState {
     pub github_status: Mutex<Option<GithubStatusHandle>>,
     /// The last status check, cleared when the loop stops.
     pub github_status_check: Arc<Mutex<Option<GithubStatusCheck>>>,
+    /// Whether anyone can see the main window, as the UI reports it. The status loop waits on it.
+    pub window_visible: tokio::sync::watch::Sender<bool>,
     pub recently_done: Arc<RecentlyDone>,
     pub sync_status: Arc<Mutex<SyncStatus>>,
     pub device_flow: Mutex<Option<ActiveDeviceFlow>>,
@@ -142,6 +144,7 @@ impl AppState {
         let github_status = GithubStatusHandle::start(
             self.github_status_client.clone(),
             Arc::clone(&self.github_status_check),
+            self.window_visible.subscribe(),
             SystemClock,
             TokioSleeper,
             move || {
