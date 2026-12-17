@@ -23,7 +23,7 @@ use crate::state::{ClosableDb, lock_db};
 /// writes (classification, anchors, fragments, state fields): at the next launch the active
 /// account's live threads are checked again and their CI links are looked up again. Stored
 /// conversations stay, because no check writes into one.
-pub const CHECK_VERSION: u32 = 6;
+pub const CHECK_VERSION: u32 = 7;
 /// Threads one round of a run takes from the queue.
 pub const ROUND_LIMIT: usize = 100;
 pub const MIN_BUDGET: i64 = 200;
@@ -250,6 +250,7 @@ fn store_facts(
                 category,
                 created_at: event.created_at().to_owned(),
                 fragment: event.url().and_then(crate::links::event_fragment),
+                teams: classify::teams_named(event, category, &ctx.mentions),
             })
         })
         .collect();
@@ -2716,6 +2717,7 @@ mod tests {
                 category: crate::dto::AttentionCategory::Mention,
                 created_at: "2026-11-01T00:00:00Z".to_owned(),
                 fragment: None,
+                teams: Vec::new(),
             }],
         )
         .unwrap();

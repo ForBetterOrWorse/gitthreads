@@ -25,7 +25,7 @@ function deferred<T>() {
 const ok = { threads: [], removedThreadIds: [] };
 
 function attentionItem(category: AttentionCategory, unread = true): Thread['attention'][number] {
-  return { category, events: [{ id: 'e', createdAt: '2026-01-02T00:00:00Z' }], latestEventAt: '2026-01-02T00:00:00Z', unread };
+  return { category, events: [{ id: 'e', createdAt: '2026-01-02T00:00:00Z' }], latestEventAt: '2026-01-02T00:00:00Z', unread, teams: [] };
 }
 
 function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
@@ -622,7 +622,7 @@ describe('inbox store', () => {
       const event = (id: string, createdAt: string) => ({ id, createdAt });
       const seen = event('e1', '2026-01-02T00:00:00Z');
       const fresh = event('e2', '2026-01-03T00:00:00Z');
-      const mention = (events: { id: string; createdAt: string }[], unread = true) => ({ category: 'mention' as const, events, latestEventAt: events[events.length - 1].createdAt, unread });
+      const mention = (events: { id: string; createdAt: string }[], unread = true) => ({ category: 'mention' as const, events, latestEventAt: events[events.length - 1].createdAt, unread, teams: [] });
 
       beforeEach(() => {
         useInboxStore.setState({

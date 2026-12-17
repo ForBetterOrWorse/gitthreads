@@ -13,6 +13,8 @@ pub struct NewAttentionEvent {
     pub created_at: String,
     /// The URL fragment of the event's comment or review, when it has one.
     pub fragment: Option<String>,
+    /// The user's teams the event names (`org/slug`). Empty for an event that names no team.
+    pub teams: Vec<String>,
 }
 
 /// A stored, uncleared event, for the alert baseline.
@@ -30,29 +32,42 @@ fn parse_category(index: usize, text: &str) -> rusqlite::Result<AttentionCategor
     })
 }
 
-/// Stores the events that are not stored yet and returns how many were new. A stored event keeps its
-/// `read` and `cleared`, so a re-check that finds it again changes nothing.
+/// Stores the events that are not stored yet, updates the teams of stored ones, and returns how many
+/// rows changed. A stored event keeps its `read` and `cleared`, so a re-check that finds it again
+/// changes nothing else.
 pub fn insert_new(
     conn: &Connection,
     thread_id: &str,
     events: &[NewAttentionEvent],
 ) -> rusqlite::Result<usize> {
     let mut stmt = conn.prepare_cached(
-        "INSERT INTO attention_event (thread_id, event_id, category, created_at, fragment)
-         VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT DO NOTHING",
+        "INSERT INTO attention_event (thread_id, event_id, category, created_at, fragment, teams)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT DO UPDATE SET teams = excluded.teams WHERE teams IS NOT excluded.teams",
     )?;
-    let mut inserted = 0;
+    let mut changed = 0;
     for event in events {
-        inserted += stmt.execute(params![
+        let teams = (!event.teams.is_empty())
+            .then(|| serde_json::to_string(&event.teams).expect("a list of strings serializes"));
+        changed += stmt.execute(params![
             thread_id,
             event.event_id,
             event.category.as_str(),
             event.created_at,
             event.fragment,
+            teams,
         ])?;
     }
-    Ok(inserted)
+    Ok(changed)
+}
+
+fn parse_teams(index: usize, text: Option<String>) -> rusqlite::Result<Vec<String>> {
+    match text {
+        None => Ok(Vec::new()),
+        Some(text) => serde_json::from_str(&text).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(index, Type::Text, error.into())
+        }),
+    }
 }
 
 /// The fragment of the earliest uncleared event of one item that has one, so a link opens at the
@@ -172,7 +187,7 @@ fn grouped_for_ui(
     let ids_json = ids.map(ids_json);
     let mut stmt = conn.prepare(&format!(
         "SELECT e.thread_id, e.category, e.event_id, e.created_at, e.read,
-                t.local_unread OR t.unread_remote
+                t.local_unread OR t.unread_remote, e.teams
          FROM attention_event e
          JOIN thread t ON t.id = e.thread_id
          WHERE e.cleared = 0{id_filter}
@@ -187,12 +202,13 @@ fn grouped_for_ui(
                 row.get::<_, String>(3)?,
                 row.get::<_, bool>(4)?,
                 row.get::<_, bool>(5)?,
+                parse_teams(6, row.get(6)?)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
     let mut by_thread: HashMap<String, Vec<ThreadAttention>> = HashMap::new();
-    for (thread_id, category, event_id, created_at, read, thread_unread) in rows {
+    for (thread_id, category, event_id, created_at, read, thread_unread, teams) in rows {
         let unread = if category.is_whole_thread() {
             thread_unread
         } else {
@@ -208,6 +224,11 @@ fn grouped_for_ui(
                     created_at,
                 });
                 item.unread |= unread;
+                for team in teams {
+                    if !item.teams.contains(&team) {
+                        item.teams.push(team);
+                    }
+                }
             }
             None => items.push(ThreadAttention {
                 category,
@@ -217,6 +238,7 @@ fn grouped_for_ui(
                     created_at,
                 }],
                 unread,
+                teams,
             }),
         }
     }
@@ -273,6 +295,7 @@ mod tests {
             category,
             created_at: created_at.to_owned(),
             fragment: None,
+            teams: Vec::new(),
         }
     }
 
@@ -410,6 +433,55 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(event_ids(&items[0]), ["a"]);
         assert!(!items[0].unread);
+    }
+
+    #[test]
+    fn should_fill_the_teams_of_a_stored_event_and_keep_its_read_state() {
+        let (_dir, conn) = temp_db();
+        thread(&conn, "1");
+        let before = event("a", AttentionCategory::TeamMention, "2026-11-16T05:00:00Z");
+        insert_new(&conn, "1", std::slice::from_ref(&before)).unwrap();
+        set_read(&conn, "1", Some(AttentionCategory::TeamMention), true).unwrap();
+
+        let again = NewAttentionEvent {
+            teams: vec!["mock-org/frontend".to_owned()],
+            ..before
+        };
+        assert_eq!(
+            insert_new(&conn, "1", std::slice::from_ref(&again)).unwrap(),
+            1
+        );
+        assert_eq!(insert_new(&conn, "1", &[again]).unwrap(), 0);
+
+        let items = &for_ui(&conn).unwrap()["1"];
+        assert_eq!(items[0].teams, ["mock-org/frontend"]);
+        assert!(!items[0].unread);
+    }
+
+    #[test]
+    fn should_list_each_team_of_an_item_once_in_order_of_first_mention() {
+        let (_dir, conn) = temp_db();
+        thread(&conn, "1");
+        let with_teams = |id: &str, at: &str, teams: &[&str]| NewAttentionEvent {
+            teams: teams.iter().map(|team| (*team).to_owned()).collect(),
+            ..event(id, AttentionCategory::TeamMention, at)
+        };
+        insert_new(
+            &conn,
+            "1",
+            &[
+                with_teams("late", "2026-11-16T07:00:00Z", &["mock-org/frontend"]),
+                with_teams(
+                    "early",
+                    "2026-11-16T05:00:00Z",
+                    &["mock-org/platform", "mock-org/frontend"],
+                ),
+            ],
+        )
+        .unwrap();
+
+        let items = &for_ui(&conn).unwrap()["1"];
+        assert_eq!(items[0].teams, ["mock-org/platform", "mock-org/frontend"]);
     }
 
     #[test]

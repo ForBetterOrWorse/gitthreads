@@ -460,7 +460,7 @@ describe('ConversationPane', () => {
   });
 
   describe('an attention item', () => {
-    const mentionItem = { category: 'mention' as const, events: [{ id: 'm1', createdAt: '2026-06-01T02:00:00Z' }], latestEventAt: '2026-06-01T02:00:00Z', unread: true };
+    const mentionItem = { category: 'mention' as const, events: [{ id: 'm1', createdAt: '2026-06-01T02:00:00Z' }], latestEventAt: '2026-06-01T02:00:00Z', unread: true, teams: [] };
     const items = [comment('post', '2026-06-01T01:00:00Z', 'Opening post'), comment('m1', '2026-06-01T02:00:00Z', 'Hey @me'), comment('c2', '2026-06-01T03:00:00Z', 'Later reply')];
 
     it('should show only its events with the prompt above them', async () => {

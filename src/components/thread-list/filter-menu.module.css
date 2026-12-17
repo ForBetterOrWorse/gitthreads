@@ -1,3 +1,7 @@
+.overlay.overlay {
+  min-inline-size: min(16rem, calc(100vw - 2rem));
+}
+
 .icon {
   flex-shrink: 0;
 }

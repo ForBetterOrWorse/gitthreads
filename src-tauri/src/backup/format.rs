@@ -126,7 +126,7 @@ pub struct BackupThread {
     pub unsubscribed: bool,
 }
 
-/// Every `attention_event` column.
+/// Every `attention_event` column except `teams`, which a check derives from GitHub.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupAttentionEvent {

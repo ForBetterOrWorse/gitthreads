@@ -921,6 +921,7 @@ mod tests {
             category,
             created_at: created_at.to_owned(),
             fragment: None,
+            teams: Vec::new(),
         }
     }
 
@@ -1138,7 +1139,8 @@ mod tests {
                 "category": "mention",
                 "events": [{ "id": "c1", "createdAt": "2026-11-16T06:00:00Z" }],
                 "latestEventAt": "2026-11-16T06:00:00Z",
-                "unread": true
+                "unread": true,
+                "teams": []
             }])
         );
     }

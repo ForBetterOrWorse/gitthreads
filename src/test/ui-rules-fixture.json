@@ -50,6 +50,7 @@
             }
           ],
           "latestEventAt": "2026-11-16T05:00:00Z",
+          "teams": [],
           "unread": true
         }
       ],
@@ -114,6 +115,7 @@
             }
           ],
           "latestEventAt": "2026-11-16T05:00:00Z",
+          "teams": [],
           "unread": true
         }
       ],
@@ -152,6 +154,7 @@
             }
           ],
           "latestEventAt": "2026-11-16T05:00:00Z",
+          "teams": [],
           "unread": true
         },
         {
@@ -163,6 +166,7 @@
             }
           ],
           "latestEventAt": "2026-11-16T05:00:00Z",
+          "teams": [],
           "unread": true
         }
       ],
@@ -253,6 +257,7 @@
             }
           ],
           "latestEventAt": "2026-11-16T05:00:00Z",
+          "teams": [],
           "unread": false
         }
       ],

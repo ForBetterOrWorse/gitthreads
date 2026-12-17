@@ -289,12 +289,14 @@ mod tests {
                     category: AttentionCategory::Mention,
                     created_at: "2026-11-16T05:00:00Z".to_owned(),
                     fragment: None,
+                    teams: Vec::new(),
                 },
                 NewAttentionEvent {
                     event_id: format!("{thread}-a"),
                     category: AttentionCategory::Assign,
                     created_at: "2026-11-16T06:00:00Z".to_owned(),
                     fragment: None,
+                    teams: Vec::new(),
                 },
             ];
             attention_events::insert_new(&tx, thread, &events).unwrap();
@@ -327,6 +329,7 @@ mod tests {
             category: AttentionCategory::Mention,
             created_at: "2026-11-16T05:30:00Z".to_owned(),
             fragment: None,
+            teams: Vec::new(),
         });
         attention_events::insert_new(guard.as_ref().unwrap(), "t1", &events).unwrap();
     }

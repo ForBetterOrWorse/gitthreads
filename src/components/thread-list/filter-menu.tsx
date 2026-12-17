@@ -1,4 +1,20 @@
-import { BellIcon, CheckCircleIcon, DotFillIcon, DotIcon, FilterIcon, GitMergeIcon, GitPullRequestDraftIcon, GitPullRequestIcon, HubotIcon, IssueClosedIcon, IssueOpenedIcon, PersonIcon, XCircleIcon, type Icon } from '@primer/octicons-react';
+import {
+  CheckCircleIcon,
+  DotFillIcon,
+  DotIcon,
+  FilterIcon,
+  GitMergeIcon,
+  GitPullRequestDraftIcon,
+  GitPullRequestIcon,
+  HubotIcon,
+  IssueClosedIcon,
+  IssueOpenedIcon,
+  PeopleIcon,
+  PersonIcon,
+  SquirrelIcon,
+  XCircleIcon,
+  type Icon,
+} from '@primer/octicons-react';
 import { ActionList, ActionMenu } from '@primer/react';
 import { type SyntheticEvent } from 'react';
 import type { ListFilters } from '../../store/view-store';
@@ -14,14 +30,15 @@ export type FilterOption = { value: string; label: string; icon: Icon; tone: Ico
 
 export type FilterGroup = { id: string; heading: string; options: FilterOption[] };
 
-type InboxGroupId = keyof ListFilters;
+/** The groups with fixed choices. Team choices come from the list. */
+type InboxGroupId = Exclude<keyof ListFilters, 'teams'>;
 
 /** Status icons and colors match the state icons on thread rows, so a status reads the same in both places. */
 const INBOX_OPTIONS: Record<InboxGroupId, FilterOption[]> = {
   types: [
     { value: 'pull-request', label: 'Pull requests', icon: GitPullRequestIcon, tone: 'muted' },
     { value: 'issue', label: 'Issues', icon: IssueOpenedIcon, tone: 'muted' },
-    { value: 'other', label: 'Other', icon: BellIcon, tone: 'muted' },
+    { value: 'other', label: 'Other', icon: SquirrelIcon, tone: 'muted' },
   ],
   statuses: [
     { value: 'open', label: 'Open', icon: CheckCircleIcon, tone: 'open' },
@@ -48,9 +65,12 @@ const AUTHORED_STATUSES: Record<'pr' | 'issue', readonly string[]> = {
   issue: ['open', 'completed', 'closed'],
 };
 
-/** The inbox's filter groups. Pass the subject of a Your PRs or Your issues view to narrow them. */
-export function inboxFilterGroups(authoredSubject: 'pr' | 'issue' | null): FilterGroup[] {
-  return (Object.keys(INBOX_HEADINGS) as InboxGroupId[])
+/**
+ * The inbox's filter groups. Pass the subject of a Your PRs or Your issues view to narrow them.
+ * `teams` are the team handles a team list can narrow to. The Team group shows when there are two or more, since one choice would narrow nothing, or while one is chosen, so the user can turn it off.
+ */
+export function inboxFilterGroups(authoredSubject: 'pr' | 'issue' | null, teams: readonly string[] = [], chosenTeams: readonly string[] = []): FilterGroup[] {
+  const groups = (Object.keys(INBOX_HEADINGS) as InboxGroupId[])
     .map((id) => {
       const options = INBOX_OPTIONS[id];
       if (authoredSubject === null) {
@@ -62,6 +82,12 @@ export function inboxFilterGroups(authoredSubject: 'pr' | 'issue' | null): Filte
       return { id, heading: INBOX_HEADINGS[id], options: id === 'readStates' ? options : [] };
     })
     .filter((group) => group.options.length > 0);
+  if (teams.length < 2 && chosenTeams.length === 0) {
+    return groups;
+  }
+  const teamGroup: FilterGroup = { id: 'teams', heading: 'Team', options: teams.map((team) => ({ value: team, label: team, icon: PeopleIcon, tone: 'muted' })) };
+  // Read stays last in every list.
+  return [...groups.slice(0, -1), teamGroup, ...groups.slice(-1)];
 }
 
 type FilterMenuProps<Selection extends Record<string, readonly string[]>> = {
@@ -88,7 +114,7 @@ export function FilterMenu<Selection extends Record<string, readonly string[]>>(
       <ActionMenu.Anchor id={FILTER_BUTTON_ID}>
         <ShortcutIconButton icon={FilterIcon} aria-label={activeCount > 0 ? `Filter, ${activeCount} on` : 'Filter'} shortcut="Shift+S" notificationIndicator={activeCount > 0 ? 'icon' : undefined} />
       </ActionMenu.Anchor>
-      <ActionMenu.Overlay align="end">
+      <ActionMenu.Overlay align="end" className={styles.overlay}>
         <ActionList aria-label="Filter">
           {groups.map((group) => (
             <ActionList.Group key={group.id} selectionVariant="multiple">

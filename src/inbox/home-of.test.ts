@@ -6,7 +6,7 @@ import { UI_RULES_FIXTURE } from '../test/ui-rules-fixture';
 import { homeNav, homeOf, isWholeThread } from './home-of';
 
 function item(category: AttentionCategory): ThreadAttention {
-  return { category, events: [{ id: 'e1', createdAt: '2026-06-01T12:00:00Z' }], latestEventAt: '2026-06-01T12:00:00Z', unread: true };
+  return { category, events: [{ id: 'e1', createdAt: '2026-06-01T12:00:00Z' }], latestEventAt: '2026-06-01T12:00:00Z', unread: true, teams: [] };
 }
 
 describe('homeOf', () => {

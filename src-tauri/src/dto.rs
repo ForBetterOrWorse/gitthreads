@@ -110,6 +110,9 @@ pub struct ThreadAttention {
     pub latest_event_at: String,
     /// True when any of the events is unread.
     pub unread: bool,
+    /// The user's teams the events name (`org/slug`), in order of first mention. Empty for a category
+    /// other than a team mention or team review request, and when the events' teams are unknown.
+    pub teams: Vec<String>,
 }
 
 impl FromStr for AttentionCategory {

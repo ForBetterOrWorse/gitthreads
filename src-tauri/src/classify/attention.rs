@@ -16,7 +16,7 @@ pub struct Mentions {
     login: String,
     me: Option<Regex>,
     teams: Option<Regex>,
-    /// The team handles, lowercased.
+    /// The team handles as GitHub lists them (`org/slug`).
     team_handles: Vec<String>,
 }
 
@@ -34,10 +34,7 @@ impl Mentions {
             login: login.to_owned(),
             me,
             teams,
-            team_handles: team_handles
-                .iter()
-                .map(|handle| handle.to_lowercase())
-                .collect(),
+            team_handles: team_handles.to_vec(),
         }
     }
 
@@ -50,8 +47,31 @@ impl Mentions {
     }
 
     fn is_my_team(&self, handle: &str) -> bool {
-        let handle = handle.to_lowercase();
-        self.team_handles.contains(&handle)
+        self.my_team(handle).is_some()
+    }
+
+    /// The listed handle that `handle` names, ignoring case.
+    fn my_team(&self, handle: &str) -> Option<&String> {
+        self.team_handles
+            .iter()
+            .find(|listed| listed.eq_ignore_ascii_case(handle))
+    }
+
+    /// The user's teams a comment body mentions, as listed and in order of first mention.
+    fn teams_in(&self, body: &str) -> Vec<String> {
+        let Some(re) = &self.teams else {
+            return Vec::new();
+        };
+        let mut teams: Vec<String> = Vec::new();
+        for captures in re.captures_iter(body) {
+            let team = self
+                .my_team(&captures[1])
+                .expect("the team pattern matches only listed handles");
+            if !teams.contains(team) {
+                teams.push(team.clone());
+            }
+        }
+        teams
     }
 
     fn is_me(&self, login: Option<&str>) -> bool {
@@ -60,7 +80,7 @@ impl Mentions {
 }
 
 fn handle_regex(escaped_handle: &str) -> Regex {
-    Regex::new(&format!("(?i)@{escaped_handle}(?:$|[^A-Za-z0-9_-])"))
+    Regex::new(&format!("(?i)@({escaped_handle})(?:$|[^A-Za-z0-9_-])"))
         .expect("escaped handles always form a valid pattern")
 }
 
@@ -267,6 +287,28 @@ pub fn categorize(event: &ActivityEvent, mentions: &Mentions) -> Option<Attentio
     }
 }
 
+/// The user's teams that an event of `category` names, as `org/slug`. Empty unless `category` is a team
+/// mention or a team review request, so a comment that mentions the user and a team names none.
+pub fn teams_named(
+    event: &ActivityEvent,
+    category: AttentionCategory,
+    mentions: &Mentions,
+) -> Vec<String> {
+    if !matches!(
+        category,
+        AttentionCategory::TeamMention | AttentionCategory::TeamReviewRequested
+    ) {
+        return Vec::new();
+    }
+    match event {
+        ActivityEvent::Comment { body, .. } => mentions.teams_in(body),
+        ActivityEvent::ReviewRequested {
+            team: Some(team), ..
+        } => mentions.my_team(team).cloned().into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// The category of a notification that has no event to read: approval requests, security alerts, and
 /// mentions on subjects the activity check cannot read (commits, releases).
 pub fn notification_category(reason: &str, subject_type: SubjectType) -> Option<AttentionCategory> {
@@ -421,6 +463,42 @@ mod tests {
             categorize(&comment("cc @mock-org/frontend"), &mentions),
             None
         );
+    }
+
+    fn teams_of(event: &ActivityEvent) -> Vec<String> {
+        category_of(event).map_or_else(Vec::new, |category| {
+            teams_named(event, category, &mentions())
+        })
+    }
+
+    #[test]
+    fn should_name_each_mentioned_team_once_as_listed() {
+        let cases: [(&str, &[&str]); 6] = [
+            ("cc @mock-org/frontend", &["mock-org/frontend"]),
+            ("cc @Mock-Org/Frontend", &["mock-org/frontend"]),
+            (
+                "cc @mock-org/platform @mock-org/frontend",
+                &["mock-org/platform", "mock-org/frontend"],
+            ),
+            (
+                "@mock-org/frontend then @mock-org/frontend again",
+                &["mock-org/frontend"],
+            ),
+            ("cc @mock-org/other", &[]),
+            ("@mockuser and @mock-org/frontend", &[]),
+        ];
+        for (body, expected) in cases {
+            assert_eq!(teams_of(&comment(body)), expected, "{body:?}");
+        }
+    }
+
+    #[test]
+    fn should_name_the_team_of_a_team_review_request() {
+        assert_eq!(
+            teams_of(&team_review_requested(Some("Mock-Org/Frontend"))),
+            ["mock-org/frontend"]
+        );
+        assert!(teams_of(&team_review_requested(Some("mock-org/other"))).is_empty());
     }
 
     #[test]

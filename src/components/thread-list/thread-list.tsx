@@ -7,7 +7,7 @@ import { HiddenHeading } from '../hidden-heading';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { sectionStarts } from '../../inbox/date-sections';
-import { listNoun, selectItems, showsRepoName, type ListNoun } from '../../inbox/select-items';
+import { isTeamList, listNoun, selectItems, showsRepoName, teamsInList, type ListNoun } from '../../inbox/select-items';
 import { applyPending, useInboxStore, type TriageKind } from '../../store/inbox-store';
 import { useSyncStore } from '../../store/sync-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
@@ -90,6 +90,7 @@ export function ThreadList() {
   const mergedBranches = useDeleteMergedBranches(inYourPrs ? deletableYourPrs(items.map((item) => item.thread)) : [], inYourPrs);
   const showRepoName = showsRepoName(nav, scope, query);
   const showCategory = nav.kind === 'inbox' || (nav.kind === 'attention' && nav.category === undefined);
+  const showTeams = isTeamList(nav);
   const { exiting, entering, sliding } = useRowMotion(items, rowOffsets, JSON.stringify([nav, filters, query, scope]));
 
   const previousIds = useRef<string[]>([]);
@@ -177,7 +178,9 @@ export function ThreadList() {
     focusWithRing(tabbableRow() ?? document.getElementById('thread-list'));
   }
 
-  const filterGroups = useMemo(() => inboxFilterGroups(nav.kind === 'authored' ? nav.subject : null), [nav]);
+  // A chosen team stays a choice after its last item is done, so the user can still turn it off.
+  const teams = useMemo(() => [...new Set([...teamsInList(visible, nav), ...filters.teams])].sort(), [visible, nav, filters.teams]);
+  const filterGroups = useMemo(() => inboxFilterGroups(nav.kind === 'authored' ? nav.subject : null, teams, filters.teams), [nav, teams, filters.teams]);
   const showSkeleton = firstSync && threads.length === 0;
   const count = showSkeleton ? null : items.length;
   useAnnounceResults(count, noun, { nav, query, scope, filters });
@@ -194,7 +197,7 @@ export function ThreadList() {
     }
     if (items.length === 0) {
       const view = useViewStore.getState();
-      const narrowsByKind = filters.types.length > 0 || filters.statuses.length > 0;
+      const narrowsByKind = filters.types.length > 0 || filters.statuses.length > 0 || filters.teams.length > 0;
       if (narrowsByKind && selectItems(visible, { nav, filters: NO_FILTERS, query, scope }).length > 0) {
         // The read state stays, as when the user opens another list, so clearing a type keeps an Unread reader in Unread.
         return <EmptyList heading={`No ${noun}s match the filters`} action={{ label: 'Clear filters', onClick: () => view.setFilters({ ...NO_FILTERS, readStates: filters.readStates }) }} />;
@@ -230,6 +233,7 @@ export function ThreadList() {
               offset={offset}
               showRepoName={showRepoName}
               showCategory={showCategory}
+              showTeams={showTeams}
               open={item.key === openId}
               tabbable={item.key === tabbableId}
               selected={selection.has(item.key)}
@@ -256,6 +260,7 @@ export function ThreadList() {
               offset={row.offset}
               showRepoName={showRepoName}
               showCategory={showCategory}
+              showTeams={showTeams}
               open={false}
               tabbable={false}
               selected={false}

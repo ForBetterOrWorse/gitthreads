@@ -7,7 +7,7 @@ import { useViewStore } from '../store/view-store';
 import { installTauriMocks } from '../test/tauri-mocks';
 import { runTriageAction } from './run-triage-action';
 
-const item = (category: AttentionCategory) => ({ category, events: [{ id: 'e', createdAt: '2026-06-02T00:00:00Z' }], latestEventAt: '2026-06-02T00:00:00Z', unread: true });
+const item = (category: AttentionCategory) => ({ category, events: [{ id: 'e', createdAt: '2026-06-02T00:00:00Z' }], latestEventAt: '2026-06-02T00:00:00Z', unread: true, teams: [] });
 
 const ok = { threads: [], removedThreadIds: [] };
 

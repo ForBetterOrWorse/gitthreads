@@ -42,6 +42,8 @@ Each Need attention category, where GitThreads gets it, and the rule that gives 
 
 A category whose source is the thread's events ignores GitHub's `reason`, so a thread whose reason is `assign` can still have a Mentioned you item. Requested your team's review is a category apart from Requested your review because GitHub usually adds them from code owner rules. In a large org they arrive on most pull requests and rarely ask anything of the user, so mixing them into Requested your review would bury the requests that name the user. For the same reason its sidebar row starts Off (see "Sidebar settings"). Users who review for their team turn it on.
 
+Mentioned your team and Requested your team's review are one list each, not one list per team. A user in a large org can belong to dozens of teams, and a sidebar row per team would push the repositories out of view. Instead, each item names its teams beside the repository: by slug alone for a team of the repository's org, which the repository name already gives, and in full (`org/slug`) for another org's team. A comment that mentions several of the user's teams shows the first and a count of the rest, such as "frontend +1". When a list's items name two or more teams, its Filter menu adds a Team group (see "Filters").
+
 ## Lists and counts
 
 The sidebar is Inbox, then the Priority lists (Bookmarked, Your PRs, Your issues, Need attention), then repositories grouped by owner. It is a tree, so it reads and moves like a desktop app's sidebar (`docs/adr/2026-11-28-sidebar-tree-navigation.md`).
@@ -65,7 +67,8 @@ Filters narrow the open list, so the user can work through one kind of thread at
 - **Every thread is exactly one of People or Bots.** Bots is a thread a bot opened. People is every other thread, including subjects with no author, such as releases and CI runs, and threads not yet checked.
 - **Author is its own group, not a choice in Type.** Choices in one group widen the list, so Bots inside Type would turn Pull requests with Bots into every pull request plus every bot thread. As its own group, the same choice shows only pull requests a bot opened.
 - **An attention item filters by its thread's type, status, and author, and by its own read state.** A thread can be read while one of its attention items is not.
-- **Opening another list or pressing Clear filters clears the type, status, and author filters, and the read state stays.** A type or author picked in Inbox would otherwise empty Your issues, where the Type and Author groups are hidden. Unread is a reading mode the user keeps across lists, as in an email app.
+- **The two team lists add a Team group.** It lists each team, as `org/slug`, that an item in the list names, and keeps the items that name a chosen team. It shows only when the list names two or more teams, since one choice would narrow nothing, or while a team is chosen. A chosen team stays in the menu after its last item is done, so the user can always turn it off.
+- **Opening another list or pressing Clear filters clears the type, status, author, and team filters, and the read state stays.** A type or author picked in Inbox would otherwise empty Your issues, where the Type and Author groups are hidden. Unread is a reading mode the user keeps across lists, as in an email app.
 - **With keyboard shortcuts on, Shift+S opens the menu.** Options have no keys of their own.
 - **Counts ignore filters.** A badge counts the list, not the current view of it.
 

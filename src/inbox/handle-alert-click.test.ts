@@ -7,7 +7,7 @@ import { useWindowFocusStore } from '../store/window-focus-store';
 import { handleAlertClick } from './handle-alert-click';
 
 function attentionItem(category: AttentionCategory): Thread['attention'][number] {
-  return { category, events: [{ id: 'e', createdAt: '2026-01-02T00:00:00Z' }], latestEventAt: '2026-01-02T00:00:00Z', unread: true };
+  return { category, events: [{ id: 'e', createdAt: '2026-01-02T00:00:00Z' }], latestEventAt: '2026-01-02T00:00:00Z', unread: true, teams: [] };
 }
 
 function thread(id: string, overrides: Partial<Thread> = {}): Thread {

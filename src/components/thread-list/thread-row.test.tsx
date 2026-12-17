@@ -3,9 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ListItem } from '../../inbox/select-items';
 import { makeThread } from '../conversation/conversation-fixtures';
-import { ThreadRow } from './thread-row';
+import { teamLabel, ThreadRow } from './thread-row';
 
-const attention = { category: 'review-requested' as const, events: [{ id: 'e1', createdAt: '2026-06-02T12:00:00Z' }], latestEventAt: '2026-06-02T12:00:00Z', unread: true };
+const attention = { category: 'review-requested' as const, events: [{ id: 'e1', createdAt: '2026-06-02T12:00:00Z' }], latestEventAt: '2026-06-02T12:00:00Z', unread: true, teams: [] };
 
 function setupRow(item: ListItem, props: Partial<Parameters<typeof ThreadRow>[0]> = {}) {
   const handlers = { onToggleSelect: vi.fn(), registerRow: vi.fn(), onOpen: vi.fn(), onKeyDown: vi.fn(), onFocusRow: vi.fn(), onAction: vi.fn() };
@@ -29,6 +29,14 @@ describe('ThreadRow', () => {
     expect(screen.queryByText('Requested your review')).not.toBeInTheDocument();
   });
 
+  it('should name every team of a team list item to a screen reader', () => {
+    const thread = makeThread({ id: 't1', orgLogin: 'acme' });
+    setupRow({ key: 't1:team-mention', thread, attention: { ...attention, category: 'team-mention', teams: ['acme/frontend', 'acme/platform'] } }, { showTeams: true });
+
+    expect(screen.getByText('frontend +1')).toBeInTheDocument();
+    expect(screen.getByRole('row').getAttribute('aria-label')).toContain('acme/frontend, acme/platform');
+  });
+
   it('should take the unread state of an attention item, not of its thread', () => {
     const thread = makeThread({ id: 't1', unread: false });
     setupRow({ key: 't1:review-requested', thread, attention });
@@ -45,5 +53,17 @@ describe('ThreadRow', () => {
 
     expect(handlers.onAction).toHaveBeenCalledExactlyOnceWith('unsubscribe', 't1');
     expect(handlers.onOpen).not.toHaveBeenCalled();
+  });
+});
+
+describe('teamLabel', () => {
+  it.each([
+    ['no team', [], null],
+    ["a team of the repository's org, by its slug", ['acme/frontend'], 'frontend'],
+    ['a team of the org in another case', ['ACME/frontend'], 'frontend'],
+    ['a team of another org, in full', ['other/frontend'], 'other/frontend'],
+    ['several teams, counting the rest', ['acme/frontend', 'acme/platform', 'acme/design'], 'frontend +2'],
+  ])('should show %s', (_, teams, expected) => {
+    expect(teamLabel(teams, 'acme')).toBe(expected);
   });
 });
