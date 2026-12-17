@@ -108,6 +108,7 @@ fn build_state(
         github_status_client,
         github_status: Mutex::new(None),
         github_status_check: Arc::new(Mutex::new(None)),
+        github_status_refresh: Arc::new(tokio::sync::Notify::new()),
         window_visible: tokio::sync::watch::Sender::new(true),
         recently_done: Arc::new(actions::RecentlyDone::default()),
         sync_status: Arc::new(Mutex::new(sync_status)),

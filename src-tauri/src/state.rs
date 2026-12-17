@@ -65,6 +65,9 @@ pub struct AppState {
     pub github_status: Mutex<Option<GithubStatusHandle>>,
     /// The last status check, cleared when the loop stops.
     pub github_status_check: Arc<Mutex<Option<GithubStatusCheck>>>,
+    /// Asks the status loop to check now. The refresh command and the poller, when the sync starts
+    /// failing, both wake it. With no loop running, a wake does nothing.
+    pub github_status_refresh: Arc<tokio::sync::Notify>,
     /// Whether anyone can see the main window, as the UI reports it. The status loop waits on it.
     pub window_visible: tokio::sync::watch::Sender<bool>,
     pub recently_done: Arc<RecentlyDone>,
@@ -119,6 +122,7 @@ impl AppState {
             sleeper: Arc::new(TokioSleeper),
             action_wake: queue.wake(),
             action_tick: queue.sync_tick(),
+            status_check_wake: Arc::clone(&self.github_status_refresh),
         };
         if let Some(previous) = lock(&self.action_queue).replace(queue) {
             previous.stop();
@@ -144,6 +148,7 @@ impl AppState {
         let github_status = GithubStatusHandle::start(
             self.github_status_client.clone(),
             Arc::clone(&self.github_status_check),
+            Arc::clone(&self.github_status_refresh),
             self.window_visible.subscribe(),
             SystemClock,
             TokioSleeper,

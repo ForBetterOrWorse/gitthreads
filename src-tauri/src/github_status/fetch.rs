@@ -105,3 +105,75 @@ fn error_kind(error: &reqwest::Error) -> &'static str {
         "other"
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::github::test_support::mock_config;
+
+    async fn client_for(server: &MockServer) -> StatusClient {
+        StatusClient::new(
+            &mock_config(&server.uri()),
+            &format!("{}/summary.json", server.uri()),
+        )
+        .unwrap()
+    }
+
+    async fn answer(server: &MockServer, response: ResponseTemplate) {
+        Mock::given(method("GET"))
+            .and(path("/summary.json"))
+            .respond_with(response)
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn should_report_a_redirect_or_an_error_status_without_following_it() {
+        for status in [302, 404, 503] {
+            let server = MockServer::start().await;
+            let elsewhere = format!("{}/elsewhere.json", server.uri());
+            answer(
+                &server,
+                ResponseTemplate::new(status).insert_header("Location", elsewhere.as_str()),
+            )
+            .await;
+            Mock::given(method("GET"))
+                .and(path("/elsewhere.json"))
+                .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+                .expect(0)
+                .mount(&server)
+                .await;
+
+            let result = client_for(&server).await.fetch().await;
+
+            assert!(
+                matches!(result, Err(FetchError::Status(code)) if code.as_u16() == status),
+                "{status}: {result:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_read_a_body_up_to_one_megabyte_and_refuse_a_larger_one() {
+        let cases = [(MAX_BODY_BYTES, true), (MAX_BODY_BYTES + 1, false)];
+        for (size, accepted) in cases {
+            let server = MockServer::start().await;
+            answer(
+                &server,
+                ResponseTemplate::new(200).set_body_string("a".repeat(size)),
+            )
+            .await;
+
+            let result = client_for(&server).await.fetch().await;
+
+            if accepted {
+                assert_eq!(result.unwrap().len(), size);
+            } else {
+                assert!(matches!(result, Err(FetchError::TooLarge)), "{result:?}");
+            }
+        }
+    }
+}

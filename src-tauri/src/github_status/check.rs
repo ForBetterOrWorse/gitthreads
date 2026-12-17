@@ -114,13 +114,13 @@ impl GithubStatusHandle {
     pub fn start(
         source: impl StatusSource + 'static,
         last_check: Arc<Mutex<Option<GithubStatusCheck>>>,
+        refresh: Arc<Notify>,
         visible: watch::Receiver<bool>,
         clock: impl Clock + 'static,
         sleeper: impl Sleeper + 'static,
         emit: impl Fn() + Send + 'static,
     ) -> Self {
         let stopped = Arc::new(AtomicBool::new(false));
-        let refresh = Arc::new(Notify::new());
         let task = tauri::async_runtime::spawn(run(
             source,
             Arc::clone(&stopped),
@@ -298,6 +298,65 @@ mod tests {
         assert!(!last.last_attempt_ok);
         assert_eq!(last.status, Some(parse(NORMAL).unwrap()));
         assert_eq!(last.checked_at.as_deref(), Some("2026-12-15T12:00:00Z"));
+    }
+
+    #[tokio::test]
+    async fn should_tell_the_ui_after_every_check_whether_it_worked_or_not() {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let time = FakeTime::new(&stopped, 2, false);
+        let source = FakeSource::new(vec![bad_gateway(), Ok(NORMAL.to_owned())]);
+        let emits = Arc::new(Mutex::new(0));
+        let counter = Arc::clone(&emits);
+        let (_visible, visible_rx) = watch::channel(true);
+
+        run(
+            Arc::clone(&source),
+            stopped,
+            Arc::new(Mutex::new(None)),
+            Arc::new(Notify::new()),
+            visible_rx,
+            Arc::clone(&time),
+            Arc::clone(&time),
+            move || *counter.lock().unwrap() += 1,
+        )
+        .await;
+
+        assert_eq!(*emits.lock().unwrap(), 2);
+    }
+
+    /// Answers like GitHub, but the loop is stopped (a sign-out) while the request is in flight.
+    struct StoppedDuringCheck(Arc<AtomicBool>);
+
+    impl StatusSource for StoppedDuringCheck {
+        fn summary(&self) -> SummaryFuture<'_> {
+            self.0.store(true, Ordering::SeqCst);
+            Box::pin(std::future::ready(Ok(NORMAL.to_owned())))
+        }
+    }
+
+    #[tokio::test]
+    async fn should_neither_store_nor_announce_a_check_that_finishes_after_a_stop() {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let time = FakeTime::new(&stopped, usize::MAX, false);
+        let slot = Arc::new(Mutex::new(None));
+        let emits = Arc::new(Mutex::new(0));
+        let counter = Arc::clone(&emits);
+        let (_visible, visible_rx) = watch::channel(true);
+
+        run(
+            StoppedDuringCheck(Arc::clone(&stopped)),
+            stopped,
+            Arc::clone(&slot),
+            Arc::new(Notify::new()),
+            visible_rx,
+            Arc::clone(&time),
+            Arc::clone(&time),
+            move || *counter.lock().unwrap() += 1,
+        )
+        .await;
+
+        assert_eq!(*slot.lock().unwrap(), None);
+        assert_eq!(*emits.lock().unwrap(), 0);
     }
 
     async fn settle() {

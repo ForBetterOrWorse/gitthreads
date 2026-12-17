@@ -10,7 +10,6 @@ import { useSessionStore } from '../../store/session-store';
 import { useGithubStatusStore } from '../../store/github-status-store';
 import { useViewStore } from '../../store/view-store';
 import { useSyncStore } from '../../store/sync-store';
-import { installTauriMocks } from '../../test/tauri-mocks';
 import type { GithubStatus } from '../../ipc/bindings/GithubStatus';
 import type { Incident } from '../../ipc/bindings/Incident';
 import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
@@ -38,7 +37,6 @@ describe('AppBanners', () => {
     useSyncStore.setState({ rateLimitResumeAt: null, syncStatus: null, lastFailure: null });
     useQueueFailingStore.setState({ failing: null, dismissed: false });
     useGithubStatusStore.setState({ check: null, unknown: true });
-    installTauriMocks({ refresh_github_status: () => undefined });
   });
 
   afterEach(() => {

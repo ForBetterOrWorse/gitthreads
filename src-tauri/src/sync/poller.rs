@@ -139,6 +139,9 @@ pub struct SyncShared {
     /// Sent before `action_wake` after each successful unit of work, with the time of the next
     /// one. It releases the queued actions GitHub failed to apply, so they are sent again.
     pub action_tick: SyncTick,
+    /// Woken when the sync starts failing, so the GitHub status check runs now and the failing
+    /// banner can name an open incident without waiting for the next scheduled check.
+    pub status_check_wake: Arc<Notify>,
 }
 
 /// What the app asks of the loop. Commands queued together act as one request (see `run`).
@@ -1142,9 +1145,13 @@ impl Syncer {
                 if self.other_failures >= 2 || self.last_success_at.is_none() {
                     let retry_at =
                         Utc::now() + chrono::Duration::from_std(wait).unwrap_or_default();
+                    let was_failing = matches!(self.status.state, SyncState::Failing { .. });
                     self.set_status(SyncState::Failing {
                         retry_at: format_time(retry_at),
                     });
+                    if !was_failing {
+                        self.shared.status_check_wake.notify_waiters();
+                    }
                 } else {
                     self.set_status(SyncState::Idle);
                 }
@@ -1545,6 +1552,7 @@ mod tests {
                 }),
                 action_wake: Arc::new(Notify::new()),
                 action_tick: SyncTick::default(),
+                status_check_wake: Arc::new(Notify::new()),
             };
             Self {
                 _tmp: tmp,
@@ -2458,6 +2466,29 @@ mod tests {
         assert_eq!(syncer.status.state, SyncState::Idle);
         syncer.settle(Err(Failure::Other)).await;
         assert_eq!(syncer.status.state, SyncState::Idle);
+    }
+
+    /// Whether `settle` woke the status check: a listener armed before it reports the wake.
+    async fn wakes_status_check(syncer: &mut Syncer, result: Result<(), Failure>) -> bool {
+        let wake = Arc::clone(&syncer.shared.status_check_wake);
+        let mut notified = std::pin::pin!(wake.notified());
+        notified.as_mut().enable();
+        syncer.settle(result).await;
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        notified.as_mut().poll(&mut context).is_ready()
+    }
+
+    #[tokio::test]
+    async fn should_wake_the_status_check_once_when_the_sync_starts_failing() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        after_a_good_sync(&harness);
+        let mut syncer = harness.syncer();
+
+        assert!(!wakes_status_check(&mut syncer, Err(Failure::Other)).await);
+        assert!(wakes_status_check(&mut syncer, Err(Failure::Other)).await);
+        assert!(!wakes_status_check(&mut syncer, Err(Failure::Other)).await);
+        assert!(!wakes_status_check(&mut syncer, Ok(())).await);
     }
 
     #[tokio::test]

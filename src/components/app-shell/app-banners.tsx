@@ -5,7 +5,7 @@ import type { Session } from '../../ipc/bindings/Session';
 import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 import { useQueueFailingStore } from '../../store/queue-failing-store';
 import { useSessionStore } from '../../store/session-store';
-import { refreshGithubStatus, refreshInbox } from '../../ipc/commands';
+import { refreshInbox } from '../../ipc/commands';
 import { useGithubStatusStore } from '../../store/github-status-store';
 import { useViewStore } from '../../store/view-store';
 import { selectFailingRetryAt, selectSyncFailureBanner, useSyncStore } from '../../store/sync-store';
@@ -107,14 +107,6 @@ export function AppBanners({ session, onReplaceToken, onBannerDismissed }: AppBa
   // The key keeps a new retry time from announcing again.
   useAnnounceOnShow(!statusKnown ? undefined : (syncFailure?.text ?? null), { key: failureKind, skipInitial: true });
   useAnnounceOnShow(!statusKnown ? undefined : (outage?.text ?? null), { key: failingInOutage, skipInitial: true });
-
-  // The banner would otherwise wait up to five minutes for the next check.
-  const failing = failureKind === 'failing';
-  useEffect(() => {
-    if (failing) {
-      void refreshGithubStatus();
-    }
-  }, [failing]);
 
   const rateLimitResumeAt = useShownRateLimit();
   const connection = connectionNotice(offline, rateLimitResumeAt);
