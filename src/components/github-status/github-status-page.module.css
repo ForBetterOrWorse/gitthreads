@@ -38,6 +38,12 @@
   margin-inline: auto;
 }
 
+.statusBanner {
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-success-emphasis);
+  color: var(--fgColor-onEmphasis);
+}
+
 .list,
 .services {
   margin: 0;

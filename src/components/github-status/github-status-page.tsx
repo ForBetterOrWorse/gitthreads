@@ -1,15 +1,15 @@
-import { AlertIcon, ArrowLeftIcon } from '@primer/octicons-react';
-import { Heading, IconButton, Label, Stack } from '@primer/react';
+import { ArrowLeftIcon, CheckIcon } from '@primer/octicons-react';
+import { Banner, Heading, IconButton, Label, Stack } from '@primer/react';
 import { useEffect, useRef } from 'react';
 import type { Incident } from '../../ipc/bindings/Incident';
 import type { IncidentStage } from '../../ipc/bindings/IncidentStage';
 import { openLink, refreshGithubStatus } from '../../ipc/commands';
 import { selectIsUnknown, useGithubStatusStore } from '../../store/github-status-store';
 import { useViewStore } from '../../store/view-store';
+import { BannerSlot } from '../app-shell/banner-slot';
 import { formatDate, formatTime } from '../app-shell/format-time';
 import { ExternalButton } from '../external-button';
 import { MissingContent } from '../feedback/missing-content';
-import { MessageBanner } from '../feedback/message-banner';
 import { describeStatusState, type StatusState } from './state-display';
 import styles from './github-status-page.module.css';
 
@@ -19,8 +19,6 @@ const STATUS_PAGE_URL = 'https://www.githubstatus.com';
 const BACK_LABELS = { inbox: 'Back to inbox', news: 'Back to GitHub news' } as const;
 
 const STAGE_LABELS: Record<IncidentStage, string> = { investigating: 'Investigating', identified: 'Identified', monitoring: 'Monitoring' };
-
-const OUT_OF_DATE = { title: 'Out of date', description: 'This status may be out of date.', variant: 'warning', icon: AlertIcon, hideTitle: true } as const;
 
 /** The state's icon with its name beside it, so color is never the only signal. */
 function StateLabel({ state, pill = false }: { state: StatusState; pill?: boolean }) {
@@ -102,7 +100,18 @@ export function GithubStatusPage({ onBack }: GithubStatusPageProps) {
           <MissingContent title="Couldn't check GitHub status." />
         ) : (
           <Stack gap="spacious" className={styles.sections}>
-            {unknown && <MessageBanner message={OUT_OF_DATE} />}
+            <BannerSlot>
+              {unknown ? (
+                <Banner title="Out of date" hideTitle variant="warning" tabIndex={-1}>
+                  <Banner.Description>This status may be out of date.</Banner.Description>
+                </Banner>
+              ) : status.overall === 'operational' ? (
+                <Stack direction="horizontal" align="center" gap="condensed" padding="normal" className={styles.statusBanner}>
+                  <CheckIcon aria-hidden="true" />
+                  <span>All systems operational</span>
+                </Stack>
+              ) : null}
+            </BannerSlot>
             {status.incidents.length > 0 && (
               <section aria-labelledby="incidents-heading">
                 <Stack gap="normal">

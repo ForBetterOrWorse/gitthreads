@@ -35,6 +35,18 @@ describe('GithubStatusPage', () => {
     installTauriMocks({ refresh_github_status: () => undefined });
   });
 
+  it.each([
+    { overall: 'operational', unknown: false, showBanner: true },
+    { overall: 'operational', unknown: true, showBanner: false },
+    { overall: 'degraded', unknown: false, showBanner: false },
+  ] as const)('should show an operational banner only for a current operational status: $overall, unknown=$unknown', ({ overall, unknown, showBanner }) => {
+    const check = { ...goodCheck, status: { ...goodCheck.status!, overall, incidents: [] } };
+    useGithubStatusStore.setState({ check, unknown });
+    render(<GithubStatusPage onBack={() => undefined} />);
+
+    expect(screen.queryByText('All systems operational') !== null).toBe(showBanner);
+  });
+
   it("should show an incident's update as text, not markup", () => {
     useGithubStatusStore.setState({ check: goodCheck, unknown: false });
     render(<GithubStatusPage onBack={() => undefined} />);
