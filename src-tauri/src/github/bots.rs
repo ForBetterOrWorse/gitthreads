@@ -9,7 +9,7 @@ use crate::dto::{BotLookup, normalize_bot_login};
 /// never retries: the user is typing, and the next pause asks again.
 pub async fn look_up_bot(client: &GitHubClient, token: &SecretString, login: &str) -> BotLookup {
     let path = format!("/users/{login}%5Bbot%5D");
-    read_lookup(&client.rest_get(&path, token, None).await)
+    read_lookup(&client.rest_get("BotLookup", &path, token, None).await)
 }
 
 #[derive(serde::Deserialize)]

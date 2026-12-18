@@ -203,6 +203,29 @@ pub fn next_link(headers: &HeaderMap) -> Option<String> {
     })
 }
 
+/// Records one failed request in the diagnostic log: which API and operation, the failure's class,
+/// and the HTTP status when GitHub answered. A request that never left because of a rate-limit
+/// hold, and an offline failure, are not recorded.
+pub(crate) fn record_failure(
+    api: crate::diagnostics::event::Api,
+    op: &'static str,
+    error: &RequestError,
+    status: Option<u16>,
+) {
+    // A connection failure says nothing about GitHub or the app, and the sync that hit it
+    // records the outage.
+    let kind = error.kind();
+    if kind == crate::diagnostics::event::FailureKind::Offline {
+        return;
+    }
+    crate::diagnostics::record(crate::diagnostics::DiagEvent::RequestFailed {
+        api,
+        op,
+        kind,
+        status,
+    });
+}
+
 pub(crate) fn transport_error(error: &reqwest::Error) -> RequestError {
     if error.is_connect() || error.is_timeout() {
         RequestError::Offline
@@ -223,7 +246,7 @@ pub(crate) struct RawResponse {
 /// Sends the request and reads the whole response. Every GitHub call goes through here, so debug builds log each one.
 pub(crate) async fn read_response(
     request: RequestBuilder,
-    operation: Option<&str>,
+    operation: &'static str,
 ) -> Result<RawResponse, RequestError> {
     let (client, built) = request.build_split();
     let built = built.map_err(|e| transport_error(&e))?;
@@ -231,12 +254,12 @@ pub(crate) async fn read_response(
     let (method, path) = (built.method().to_string(), built.url().path().to_owned());
     let sent = client.execute(built).await;
     #[cfg(debug_assertions)]
-    eprintln!(
+    crate::diagnostics::debug_line(format_args!(
         "{}",
         request_log_line(
             &method,
             &path,
-            operation,
+            Some(operation),
             match &sent {
                 Ok(response) => RequestOutcome::Response {
                     status: response.status().as_u16(),
@@ -245,7 +268,7 @@ pub(crate) async fn read_response(
                 Err(_) => RequestOutcome::Error,
             },
         )
-    );
+    ));
     #[cfg(not(debug_assertions))]
     let _ = operation;
     let response = sent.map_err(|e| transport_error(&e))?;
@@ -564,11 +587,17 @@ mod tests {
         let client = mock_client(&server.uri());
         let token = SecretString::from("ghp_mock");
 
-        let first = client.rest_get("/user", &token, None).await.unwrap_err();
+        let first = client
+            .rest_get("Test", "/user", &token, None)
+            .await
+            .unwrap_err();
         let RequestError::RateLimited { resume_at } = first else {
             panic!("expected a rate limit, got {first:?}");
         };
-        let second = client.rest_get("/user", &token, None).await.unwrap_err();
+        let second = client
+            .rest_get("Test", "/user", &token, None)
+            .await
+            .unwrap_err();
         assert_eq!(second, RequestError::RateLimited { resume_at });
         let graphql = client
             .graphql::<serde_json::Value>("Op", "query Op { viewer { login } }", json!({}), &token)
@@ -612,6 +641,9 @@ mod tests {
             graphql().await,
             Err(RequestError::RateLimited { .. })
         ));
-        client.rest_get("/user", &token, None).await.unwrap();
+        client
+            .rest_get("Test", "/user", &token, None)
+            .await
+            .unwrap();
     }
 }

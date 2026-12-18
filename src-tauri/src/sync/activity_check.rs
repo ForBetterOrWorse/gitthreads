@@ -11,6 +11,8 @@ use super::auto_done;
 use crate::classify::{self, ActivityFacts};
 use crate::db::attention_events::{self, NewAttentionEvent};
 use crate::db::threads::{self, CheckedActivity, CheckedState};
+use crate::diagnostics::event::{CheckKind, FailureKind};
+use crate::diagnostics::{DiagEvent, record};
 use crate::dto::SubjectType;
 use crate::github::GitHubClient;
 use crate::github::graphql::{
@@ -104,6 +106,16 @@ pub enum CheckError {
     Request(RequestError),
     Store(rusqlite::Error),
     Stopped,
+}
+
+/// Records why a run ended, unless it ended because the app is stopping.
+pub(super) fn record_run_failure(check: CheckKind, error: Option<&CheckError>) {
+    let kind = match error {
+        Some(CheckError::Request(error)) => error.kind(),
+        Some(CheckError::Store(_)) => FailureKind::Database,
+        Some(CheckError::Stopped) | None => return,
+    };
+    record(DiagEvent::CheckFailed { check, kind });
 }
 
 #[derive(Debug, Default)]
@@ -639,6 +651,7 @@ pub async fn run_checks(
         changed: false,
     };
     let result = drain.drain().await;
+    record_run_failure(CheckKind::Activity, result.as_ref().err());
     CheckRun {
         changed: drain.changed,
         error: result.err(),

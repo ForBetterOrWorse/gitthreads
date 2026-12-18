@@ -674,7 +674,7 @@ async fn fetch_release(
     );
     let release: RawRelease = env
         .github
-        .rest_get_accept(&path, token, RELEASE_ACCEPT)
+        .rest_get_accept("Release", &path, token, RELEASE_ACCEPT)
         .await
         .map_err(map_error)?
         .json()
@@ -714,7 +714,7 @@ async fn fetch_ci_run(
             let runs_path = runs_request_path(&thread.repo_owner, &thread.repo_name, &title.branch);
             let runs: RawRunsResponse = env
                 .github
-                .rest_get(&runs_path, token, None)
+                .rest_get("CiRuns", &runs_path, token, None)
                 .await
                 .map_err(map_error)?
                 .json()
@@ -731,7 +731,7 @@ async fn fetch_ci_run(
             );
             let jobs: RawJobsResponse = env
                 .github
-                .rest_get(&jobs_path, token, None)
+                .rest_get("CiJobs", &jobs_path, token, None)
                 .await
                 .map_err(map_error)?
                 .json()

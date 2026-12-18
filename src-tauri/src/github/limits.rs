@@ -6,7 +6,8 @@ use chrono::{DateTime, Duration, Utc};
 use reqwest::header::HeaderMap;
 use tokio::sync::watch;
 
-use crate::diagnostics::event::FailureKind;
+use crate::diagnostics::event::{FailureKind, RateLimitResource};
+use crate::diagnostics::{DiagEvent, record};
 
 const FALLBACK_BACKOFF_SECONDS: i64 = 60;
 
@@ -204,6 +205,12 @@ impl RateLimitGate {
             slots.slot(*api).resume_at = Some(held);
         }
         self.publish(&slots);
+        if current.is_none() {
+            record(DiagEvent::RateLimitHold {
+                resource: rate_limit_resource(api, headers),
+                resume_in_secs: (held - now).num_seconds().max(0) as u64,
+            });
+        }
         held
     }
 
@@ -216,6 +223,9 @@ impl RateLimitGate {
         }
         *slot = Slot::default();
         self.publish(&slots);
+        if slots.latest().is_none() {
+            record(DiagEvent::RateLimitCleared);
+        }
     }
 
     fn publish(&self, slots: &Slots) {
@@ -225,6 +235,24 @@ impl RateLimitGate {
             *published = latest;
             changed
         });
+    }
+}
+
+/// The limit that was hit, from the `x-ratelimit-resource` header. A secondary limit may come
+/// without it, and then the API that answered names the resource.
+fn rate_limit_resource(api: Api, headers: &HeaderMap) -> RateLimitResource {
+    match headers
+        .get("x-ratelimit-resource")
+        .and_then(|value| value.to_str().ok())
+    {
+        None => match api {
+            Api::Rest => RateLimitResource::Core,
+            Api::GraphQl => RateLimitResource::Graphql,
+        },
+        Some("core") => RateLimitResource::Core,
+        Some("graphql") => RateLimitResource::Graphql,
+        Some("search") => RateLimitResource::Search,
+        Some(_) => RateLimitResource::Other,
     }
 }
 
@@ -320,6 +348,54 @@ mod tests {
             RequestError::GraphQl(vec![]).kind(),
             FailureKind::GraphqlError
         );
+    }
+
+    #[test]
+    fn should_map_the_rate_limit_resource_header_to_a_known_resource() {
+        let cases = [
+            (Some("core"), Api::Rest, RateLimitResource::Core),
+            (Some("graphql"), Api::GraphQl, RateLimitResource::Graphql),
+            (Some("search"), Api::Rest, RateLimitResource::Search),
+            (
+                Some("integration_manifest"),
+                Api::Rest,
+                RateLimitResource::Other,
+            ),
+            (None, Api::Rest, RateLimitResource::Core),
+            (None, Api::GraphQl, RateLimitResource::Graphql),
+        ];
+        for (value, api, expected) in cases {
+            let map = value.map_or_else(HeaderMap::new, |value| {
+                headers(&[("x-ratelimit-resource", value)])
+            });
+            assert_eq!(rate_limit_resource(api, &map), expected, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn should_record_a_hold_once_and_its_end_when_every_api_is_free() {
+        let gate = gate();
+        let lines = crate::diagnostics::test_log::lines_during(|| {
+            gate.note_rate_limit(
+                Api::GraphQl,
+                after(7777),
+                &headers(&[("x-ratelimit-resource", "graphql")]),
+                now(),
+            );
+            // A second answer during the same hold is not a new hold.
+            gate.note_rate_limit(Api::GraphQl, after(7777), &HeaderMap::new(), after(1));
+            gate.note_answer(Api::GraphQl);
+        });
+        // Tests run in parallel, so only this test's unusual wait picks its hold line.
+        let holds: Vec<&String> = lines
+            .iter()
+            .filter(|line| line.contains("resume_in_secs=7777"))
+            .collect();
+        assert_eq!(
+            holds,
+            ["WARN rate_limit.hold resource=graphql resume_in_secs=7777"]
+        );
+        assert!(lines.contains(&"INFO rate_limit.cleared".to_owned()));
     }
 
     fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {

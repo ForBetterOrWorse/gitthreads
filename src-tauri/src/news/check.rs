@@ -18,6 +18,8 @@ use super::{FeedPost, Source};
 use crate::actions::Clock;
 use crate::app_update::wait_until_next_check;
 use crate::db::news as store;
+use crate::diagnostics::event::{FailureKind, NewsSource};
+use crate::diagnostics::{DiagEvent, record};
 use crate::dto::NewsCheck;
 use crate::state::{ClosableDb, lock_db};
 use crate::sync::poller::Sleeper;
@@ -48,6 +50,31 @@ pub enum CheckError {
     Db(#[from] rusqlite::Error),
 }
 
+impl CheckError {
+    fn kind(&self) -> FailureKind {
+        match self {
+            CheckError::Fetch(FetchError::Status(status)) if status.is_server_error() => {
+                FailureKind::ServerError
+            }
+            CheckError::Fetch(FetchError::Status(status)) if status.is_client_error() => {
+                FailureKind::ClientError
+            }
+            CheckError::Fetch(FetchError::Status(_)) => FailureKind::Other,
+            CheckError::Fetch(FetchError::Network(_)) => FailureKind::Offline,
+            CheckError::Fetch(FetchError::TooLarge | FetchError::NotText)
+            | CheckError::Parse(_) => FailureKind::BadBody,
+            CheckError::Db(_) => FailureKind::Database,
+        }
+    }
+}
+
+fn logged_source(source: Source) -> NewsSource {
+    match source {
+        Source::Changelog => NewsSource::Changelog,
+        Source::Blog => NewsSource::Blog,
+    }
+}
+
 /// What one page tells the paging rule.
 struct PageFacts {
     all_unknown: bool,
@@ -69,7 +96,10 @@ pub async fn check_feeds(
             Ok(CheckOutcome::Stopped) => return Ok(CheckOutcome::Stopped),
             Ok(CheckOutcome::Checked) => {}
             Err(error) => {
-                eprintln!("gitthreads: {} news check failed: {error}", source.as_str());
+                record(DiagEvent::NewsCheckFailed {
+                    source: logged_source(source),
+                    kind: error.kind(),
+                });
                 first_error.get_or_insert(error);
             }
         }

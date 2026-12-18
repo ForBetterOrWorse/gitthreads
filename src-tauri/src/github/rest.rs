@@ -4,7 +4,8 @@ use secrecy::SecretString;
 use serde::de::DeserializeOwned;
 
 use super::limits::{Api, RequestError, classify};
-use super::{GitHubClient, body_message, read_response};
+use super::{GitHubClient, body_message, read_response, record_failure};
+use crate::diagnostics::event::Api as LoggedApi;
 
 #[derive(Debug, Clone)]
 pub struct RestResponse {
@@ -33,6 +34,7 @@ impl GitHubClient {
     /// `if_none_match` is an ETag sent verbatim. A `304` comes back as `Ok`.
     pub async fn rest_get(
         &self,
+        op: &'static str,
         path: &str,
         token: &SecretString,
         if_none_match: Option<&str>,
@@ -41,11 +43,12 @@ impl GitHubClient {
             if_none_match,
             ..Extras::default()
         };
-        self.rest(Method::GET, path, token, extras).await
+        self.rest(op, Method::GET, path, token, extras).await
     }
 
     pub async fn rest_get_accept(
         &self,
+        op: &'static str,
         path: &str,
         token: &SecretString,
         accept: &str,
@@ -54,11 +57,12 @@ impl GitHubClient {
             accept: Some(accept),
             ..Extras::default()
         };
-        self.rest(Method::GET, path, token, extras).await
+        self.rest(op, Method::GET, path, token, extras).await
     }
 
     pub async fn rest_send(
         &self,
+        op: &'static str,
         method: Method,
         path: &str,
         token: &SecretString,
@@ -68,11 +72,12 @@ impl GitHubClient {
             body,
             ..Extras::default()
         };
-        self.rest(method, path, token, extras).await
+        self.rest(op, method, path, token, extras).await
     }
 
     async fn rest(
         &self,
+        op: &'static str,
         method: Method,
         path: &str,
         token: &SecretString,
@@ -93,7 +98,9 @@ impl GitHubClient {
             request = request.json(body);
         }
 
-        let raw = read_response(request, None).await?;
+        let raw = read_response(request, op)
+            .await
+            .inspect_err(|error| record_failure(LoggedApi::Rest, op, error, None))?;
         let now = self.clock.now();
         if raw.status == StatusCode::NOT_MODIFIED.as_u16() {
             self.gate.note_answer(Api::Rest);
@@ -105,14 +112,18 @@ impl GitHubClient {
         }
         let message = body_message(&raw.body);
         if let Some(error) = classify(raw.status, &raw.headers, now, &message) {
-            return Err(self.settle(Api::Rest, error, &raw.headers, now));
+            let error = self.settle(Api::Rest, error, &raw.headers, now);
+            record_failure(LoggedApi::Rest, op, &error, Some(raw.status));
+            return Err(error);
         }
         self.gate.note_answer(Api::Rest);
         if (300..400).contains(&raw.status) {
-            return Err(RequestError::Http {
+            let error = RequestError::Http {
                 status: raw.status,
                 message: "unexpected redirect".to_owned(),
-            });
+            };
+            record_failure(LoggedApi::Rest, op, &error, Some(raw.status));
+            return Err(error);
         }
         Ok(RestResponse {
             status: raw.status,
@@ -144,6 +155,7 @@ mod tests {
         let client = mock_client(&server.uri());
         let response = client
             .rest_get(
+                "Test",
                 "/notifications",
                 &SecretString::from(TOKEN),
                 Some("\"abc\""),
@@ -167,6 +179,7 @@ mod tests {
         let client = mock_client(&server.uri());
         client
             .rest_get(
+                "Test",
                 "/notifications",
                 &SecretString::from(TOKEN),
                 Some("\"3f2a9c\""),
@@ -190,7 +203,7 @@ mod tests {
             .await;
         let client = mock_client(&server.uri());
         let response = client
-            .rest_get("/user", &SecretString::from(TOKEN), None)
+            .rest_get("Test", "/user", &SecretString::from(TOKEN), None)
             .await
             .unwrap();
         let body: serde_json::Value = response.json().unwrap();
@@ -211,6 +224,7 @@ mod tests {
         let client = mock_client(&server.uri());
         client
             .rest_get_accept(
+                "Test",
                 "/repos/o/r/releases/1",
                 &SecretString::from(TOKEN),
                 "application/vnd.github.html+json",
@@ -233,6 +247,7 @@ mod tests {
         let client = mock_client(&server.uri());
         let response = client
             .rest_send(
+                "Test",
                 Method::PATCH,
                 "/notifications/threads/1",
                 &SecretString::from(TOKEN),
@@ -299,7 +314,7 @@ mod tests {
         let client = mock_client(&format!("http://127.0.0.1:{port}"));
         assert_eq!(
             client
-                .rest_get("/user", &SecretString::from(TOKEN), None)
+                .rest_get("Test", "/user", &SecretString::from(TOKEN), None)
                 .await
                 .unwrap_err(),
             RequestError::Offline
@@ -324,7 +339,7 @@ mod tests {
             .await;
         let client = mock_client(&origin.uri());
         let error = client
-            .rest_get("/user", &SecretString::from(TOKEN), None)
+            .rest_get("Test", "/user", &SecretString::from(TOKEN), None)
             .await
             .unwrap_err();
         assert!(matches!(error, RequestError::Http { status: 302, .. }));
@@ -348,7 +363,7 @@ mod tests {
             .await;
         let client = mock_client(&server.uri());
         let response = client
-            .rest_get("/old", &SecretString::from(TOKEN), None)
+            .rest_get("Test", "/old", &SecretString::from(TOKEN), None)
             .await
             .unwrap();
         assert_eq!(response.status, 200);
@@ -366,6 +381,7 @@ mod tests {
         let client = mock_client(&server.uri());
         client
             .rest_get(
+                "Test",
                 "https://api.github.com/repos/o/r/pulls/1",
                 &SecretString::from(TOKEN),
                 None,
@@ -374,9 +390,54 @@ mod tests {
             .unwrap();
     }
 
+    #[test]
+    fn should_not_record_an_offline_request_failure() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let lines = crate::diagnostics::test_log::lines_during(|| {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let _ = mock_client(&format!("http://127.0.0.1:{port}"))
+                    .rest_get("OfflineProbe", "/user", &SecretString::from(TOKEN), None)
+                    .await;
+            });
+        });
+        assert!(lines.iter().all(|line| !line.contains("op=OfflineProbe")));
+    }
+
+    #[test]
+    fn should_record_a_failed_rest_request_without_github_text() {
+        let lines = crate::diagnostics::test_log::lines_during(|| {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let server = MockServer::start().await;
+                Mock::given(method("GET"))
+                    .respond_with(
+                        ResponseTemplate::new(403)
+                            .set_body_json(json!({"message": "no access to canary-repo"})),
+                    )
+                    .mount(&server)
+                    .await;
+                let _ = mock_client(&server.uri())
+                    .rest_get(
+                        "LoggedFailure",
+                        "/repos/o/canary-repo",
+                        &SecretString::from(TOKEN),
+                        None,
+                    )
+                    .await;
+            });
+        });
+        assert!(lines.contains(
+            &"WARN request.failed api=rest op=LoggedFailure kind=forbidden status=403".to_owned()
+        ));
+        assert!(lines.iter().all(|line| !line.contains("canary")));
+    }
+
     async fn client_get(server: &MockServer) -> Result<RestResponse, RequestError> {
         mock_client(&server.uri())
-            .rest_get("/notifications", &SecretString::from(TOKEN), None)
+            .rest_get("Test", "/notifications", &SecretString::from(TOKEN), None)
             .await
     }
 }

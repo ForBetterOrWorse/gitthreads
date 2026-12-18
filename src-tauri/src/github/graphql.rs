@@ -8,9 +8,10 @@ use serde_json::{Value, json};
 
 use super::head_branch::HeadBranchFields;
 use super::limits::{Api, RequestError, classify, explicit_resume_at, fallback_resume_at};
-use super::{GitHubClient, body_message, read_response};
+use super::{GitHubClient, body_message, read_response, record_failure};
 use crate::classify::attention::is_after;
 use crate::classify::{ActivityEvent, ActivityFacts};
+use crate::diagnostics::event::Api as LoggedApi;
 use crate::dto::{CloseReason, SubjectState, normalize_bot_login};
 
 /// The page fragments of an issue's and a pull request's timeline, shared by the first read and the
@@ -430,7 +431,7 @@ impl GitHubClient {
     /// envelope, and `RATE_LIMITED` errors fail here; other GraphQL errors are left to the caller.
     async fn send_graphql(
         &self,
-        operation: &str,
+        operation: &'static str,
         query: &str,
         variables: Value,
         token: &SecretString,
@@ -447,20 +448,33 @@ impl GitHubClient {
                 "variables": variables,
             }));
 
-        let raw = read_response(request, Some(operation)).await?;
+        let failed = |error: &RequestError, status| {
+            record_failure(LoggedApi::Graphql, operation, error, status);
+        };
+        let raw = read_response(request, operation)
+            .await
+            .inspect_err(|error| failed(error, None))?;
         let now = self.clock.now();
         let message = body_message(&raw.body);
         if let Some(error) = classify(raw.status, &raw.headers, now, &message) {
-            return Err(self.settle(Api::GraphQl, error, &raw.headers, now));
+            let error = self.settle(Api::GraphQl, error, &raw.headers, now);
+            failed(&error, Some(raw.status));
+            return Err(error);
         }
         if raw.status != 200 {
-            return Err(RequestError::Http {
+            let error = RequestError::Http {
                 status: raw.status,
                 message: "unexpected response".to_owned(),
-            });
+            };
+            failed(&error, Some(raw.status));
+            return Err(error);
         }
 
-        let envelope: Envelope = serde_json::from_str(&raw.body).map_err(|_| unexpected_body())?;
+        let envelope: Envelope = serde_json::from_str(&raw.body).map_err(|_| {
+            let error = unexpected_body();
+            failed(&error, Some(raw.status));
+            error
+        })?;
         if let Some(remaining) = envelope
             .data
             .as_ref()
@@ -477,7 +491,9 @@ impl GitHubClient {
             let resume_at =
                 explicit_resume_at(&raw.headers, now).unwrap_or_else(|| fallback_resume_at(now));
             let error = RequestError::RateLimited { resume_at };
-            return Err(self.settle(Api::GraphQl, error, &raw.headers, now));
+            let error = self.settle(Api::GraphQl, error, &raw.headers, now);
+            failed(&error, Some(raw.status));
+            return Err(error);
         }
         self.gate.note_answer(Api::GraphQl);
         Ok(GraphQlResponse {
@@ -497,7 +513,9 @@ impl GitHubClient {
             .send_graphql(operation, query, variables, token)
             .await?;
         if !response.errors.is_empty() {
-            return Err(map_errors(response.errors));
+            let error = map_errors(response.errors);
+            record_failure(LoggedApi::Graphql, operation, &error, Some(200));
+            return Err(error);
         }
         let data = response.data.ok_or_else(unexpected_body)?;
         serde_json::from_value(data).map_err(|_| unexpected_body())
@@ -520,7 +538,9 @@ impl GitHubClient {
             .send_graphql(operation, query, variables, token)
             .await?;
         if !response.errors.is_empty() && !errors_are_below_subject(&response) {
-            return Err(map_errors(response.errors));
+            let error = map_errors(response.errors);
+            record_failure(LoggedApi::Graphql, operation, &error, Some(200));
+            return Err(error);
         }
         let data = response.data.ok_or_else(unexpected_body)?;
         serde_json::from_value(data).map_err(|_| unexpected_body())
@@ -1343,6 +1363,37 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(viewer.viewer.login, "mockuser");
+    }
+
+    #[test]
+    fn should_record_a_failed_graphql_request_without_github_text() {
+        let lines = crate::diagnostics::test_log::lines_during(|| {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let server = MockServer::start().await;
+                Mock::given(method("POST"))
+                    .respond_with(
+                        ResponseTemplate::new(502)
+                            .set_body_json(json!({"message": "canary-repo down"})),
+                    )
+                    .mount(&server)
+                    .await;
+                let _ = mock_client(&server.uri())
+                    .graphql::<Viewer>(
+                        "LoggedFailure",
+                        QUERY,
+                        json!({}),
+                        &SecretString::from("ghp_mock"),
+                    )
+                    .await;
+            });
+        });
+        assert!(
+            lines.contains(
+                &"WARN request.failed api=graphql op=LoggedFailure kind=server_error status=502"
+                    .to_owned()
+            )
+        );
+        assert!(lines.iter().all(|line| !line.contains("canary")));
     }
 
     #[tokio::test]

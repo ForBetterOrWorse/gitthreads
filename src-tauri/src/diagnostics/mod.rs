@@ -1,6 +1,8 @@
 //! A local log of what went wrong, written through `tauri-plugin-log`. It never holds user data:
 //! every line is built from an `event::DiagEvent`, whose fields are enums, numbers, flags, literals
-//! from our code, and the checked types in `validated`. No function takes free text.
+//! from our code, and the checked types in `validated`. No function takes free text, with one
+//! exception: `debug_line` prints a formatted line to stderr in debug builds only. It never goes
+//! through the `log` crate, so it never reaches the file, and it does not exist in release builds.
 
 pub mod event;
 pub mod session;
@@ -22,6 +24,13 @@ const MAX_FILE_BYTES: u128 = 512 * 1024;
 
 pub fn record(event: DiagEvent) {
     log::log!(target: TARGET, event.level(), "{event}");
+}
+
+/// Prints one line to stderr in debug builds, for a developer watching the terminal. The line may
+/// carry request paths, so it bypasses the `log` crate and is never written to the log file.
+#[cfg(debug_assertions)]
+pub fn debug_line(line: std::fmt::Arguments) {
+    eprintln!("{line}");
 }
 
 /// Records where the app panicked, then lets the previous hook run. It never reads the panic
