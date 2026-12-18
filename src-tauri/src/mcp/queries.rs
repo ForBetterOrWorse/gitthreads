@@ -576,7 +576,7 @@ mod tests {
             summary.unread_count,
             threads::unread_item_count(&conn).unwrap()
         );
-        assert_eq!(summary.unread_count, 4);
+        assert_eq!(summary.unread_count, 3);
         assert_eq!(summary.account.login, "octo");
         assert!(summary.mock_mode);
         assert_eq!(
@@ -621,7 +621,7 @@ mod tests {
     fn should_serialize_the_summary_in_camel_case() {
         let (_dir, conn) = seeded();
         let value = serde_json::to_value(inbox_summary(&conn, false).unwrap()).unwrap();
-        assert_eq!(value["unreadCount"], 4);
+        assert_eq!(value["unreadCount"], 3);
         assert_eq!(value["bookmarkedCount"], 2);
         assert_eq!(value["mockMode"], false);
         assert_eq!(value["attention"]["mention"]["total"], 2);

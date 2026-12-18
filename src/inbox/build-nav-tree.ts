@@ -6,7 +6,7 @@ import { homeOf } from './home-of';
 export type RepoNode = { fullName: string; name: string; unread: number };
 export type OwnerNode = { login: string; avatarUrl: string; unread: number; repos: RepoNode[] };
 export type NavTree = {
-  /** Unread list items: Need attention's unread items plus the unread threads of Your PRs, Your issues, and every repository. The dock badge counts the same. */
+  /** Unread threads in Inbox, which shows each thread once. The dock badge counts the same. */
   inboxUnread: number;
   attention: { unread: number; categories: Record<AttentionCategory, number> };
   bookmarkedUnread: number;
@@ -42,6 +42,7 @@ function byName(a: RepoNode, b: RepoNode): number {
 export function buildNavTree(threads: Thread[], accountLogin: string | undefined): NavTree {
   const categories: Record<AttentionCategory, number> = { mention: 0, 'team-mention': 0, 'review-requested': 0, 'team-review-requested': 0, assign: 0, 'approval-requested': 0, 'security-alert': 0 };
   let attentionUnread = 0;
+  let inboxUnread = 0;
   let bookmarkedUnread = 0;
   const authored = { prs: 0, issues: 0 };
   const owners = new Map<string, { node: OwnerNode; ownerType: Thread['ownerType'] }>();
@@ -58,6 +59,9 @@ export function buildNavTree(threads: Thread[], accountLogin: string | undefined
         categories[item.category] += 1;
         attentionUnread += 1;
       }
+    }
+    if (thread.unread || thread.attention.some((item) => item.unread)) {
+      inboxUnread += 1;
     }
     const home = homeOf(thread);
     if (home === 'your-prs' || home === 'your-issues') {
@@ -100,12 +104,6 @@ export function buildNavTree(threads: Thread[], accountLogin: string | undefined
   groups.viewer.sort(byLogin);
   groups.organizations.sort(byLogin);
   groups.people.sort(byLogin);
-
-  let repoUnread = 0;
-  for (const { node } of owners.values()) {
-    repoUnread += node.unread;
-  }
-  const inboxUnread = attentionUnread + authored.prs + authored.issues + repoUnread;
 
   return { inboxUnread, attention: { unread: attentionUnread, categories }, bookmarkedUnread, authored, groups };
 }

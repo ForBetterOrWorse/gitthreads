@@ -262,21 +262,21 @@ function inboxItems(threads: Thread[]): ListItem[] {
   return selectItems(threads, { nav: { kind: 'inbox' }, filters: NO_FILTERS, query: '', scope: 'view' });
 }
 
-/** A value that changes when the item's activity does: an attention item's event ids, a thread item's `updatedAt`. */
+/** A value that changes when the item's activity does: the thread's `updatedAt`, and an attention item's event ids. */
 function itemVersion(item: ListItem): string {
-  return item.attention ? item.attention.events.map((event) => event.id).join(',') : item.thread.updatedAt;
+  return item.attention ? `${item.thread.updatedAt}:${item.attention.events.map((event) => event.id).join(',')}` : item.thread.updatedAt;
 }
 
-/** True when `item` of the newest snapshot has activity that `shown`, the same item on screen (if any), lacks. */
+/** True when `item` of the newest snapshot has activity that `shown`, the item of the same thread on screen (if any), lacks. */
 function hasNewerActivity(item: ListItem, shown: ListItem | undefined): boolean {
-  if (shown === undefined) {
+  if (shown === undefined || item.thread.updatedAt > shown.thread.updatedAt) {
     return true;
   }
   if (item.attention) {
     const shownEventIds = new Set(shown.attention?.events.map((event) => event.id));
     return item.attention.events.some((event) => !shownEventIds.has(event.id));
   }
-  return item.thread.updatedAt > shown.thread.updatedAt;
+  return false;
 }
 
 /**
@@ -285,11 +285,11 @@ function hasNewerActivity(item: ListItem, shown: ListItem | undefined): boolean 
  * moved by the user's own comment, is shown with the rest when loaded but is not new.
  */
 function newItems(shown: Thread[], incoming: Thread[]): Map<string, string> {
-  const shownItems = new Map(inboxItems(shown).map((item) => [item.key, item]));
+  const shownItems = new Map(inboxItems(shown).map((item) => [item.thread.id, item]));
   const found = new Map<string, string>();
   for (const item of inboxItems(incoming)) {
     const unread = item.attention ? item.attention.unread : item.thread.unread;
-    if (unread && hasNewerActivity(item, shownItems.get(item.key))) {
+    if (unread && hasNewerActivity(item, shownItems.get(item.thread.id))) {
       found.set(item.key, `${item.key}@${itemVersion(item)}`);
     }
   }

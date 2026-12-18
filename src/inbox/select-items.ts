@@ -176,6 +176,28 @@ function threadItems(threads: Thread[], matches: (thread: Thread) => boolean, fi
   return threads.filter((thread) => matches(thread) && matchesReadState(thread.unread, filters.readStates) && matchesFilters(thread, filters) && matchesQuery(thread, terms)).map((thread) => ({ key: thread.id, thread, attention: null }));
 }
 
+/** Lower ranks win: an unread attention item, then an unread thread, then a read attention item, then a read thread. */
+function rank(item: ListItem): number {
+  const unread = item.attention ? item.attention.unread : item.thread.unread;
+  return (unread ? 0 : 2) + (item.attention ? 0 : 1);
+}
+
+function attentionOrder(item: ListItem): number {
+  return item.attention ? ATTENTION_ORDER.indexOf(item.attention.category) : -1;
+}
+
+/** Keeps the best item of each thread, so a thread shows once. */
+function onePerThread(items: ListItem[]): ListItem[] {
+  const best = new Map<string, ListItem>();
+  for (const item of items) {
+    const current = best.get(item.thread.id);
+    if (current === undefined || rank(item) < rank(current) || (rank(item) === rank(current) && attentionOrder(item) < attentionOrder(current))) {
+      best.set(item.thread.id, item);
+    }
+  }
+  return [...best.values()];
+}
+
 /** An attention item is as new as its latest event, a thread item as its thread's last update. */
 export function itemTime(item: ListItem): string {
   return item.attention?.latestEventAt ?? item.thread.updatedAt;
@@ -183,8 +205,8 @@ export function itemTime(item: ListItem): string {
 
 /**
  * Attention views give one item per uncleared attention item, and the other views one item per thread whose home is that list.
- * Inbox gives both: every Need attention item plus the thread items of Your PRs, Your issues, and every repository, so a thread
- * with a mention shows twice. Every list is newest first. Searching all repositories gives every non-Done thread once.
+ * Inbox gives one item per thread: its unread attention item, else its unread thread item, else its read attention item, else its
+ * thread item, so a thread with a mention shows once. Every list is newest first. Searching all repositories gives every non-Done thread once.
  * The filters apply to every view. An attention item filters by its thread's type and status, and by its own read state and teams.
  */
 export function selectItems(threads: Thread[], options: SelectOptions): ListItem[] {
@@ -198,7 +220,7 @@ export function selectItems(threads: Thread[], options: SelectOptions): ListItem
   } else {
     items = threadItems(threads, (thread) => matchesThreadNav(thread, nav), filters, terms);
     if (nav.kind === 'inbox') {
-      items.push(...attentionItems(threads, undefined, filters, terms));
+      items = onePerThread([...items, ...attentionItems(threads, undefined, filters, terms)]);
     }
   }
   return items.sort((a, b) => byNewest(itemTime(a), itemTime(b)));
