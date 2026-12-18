@@ -342,7 +342,7 @@ pub async fn remove_store(app: &AppHandle, store: [u8; 16]) -> tauri::Result<()>
 #[cfg(target_vendor = "apple")]
 async fn remove_named_store(app: &AppHandle, store: [u8; 16]) -> tauri::Result<()> {
     remove_store_when_free(
-        || app.remove_data_store(store),
+        || app.remove_profile(store),
         STORE_REMOVAL_INTERVAL,
         STORE_REMOVAL_ATTEMPTS,
     )
@@ -522,12 +522,12 @@ fn build_content(app: &AppHandle, content: &Content) -> tauri::Result<()> {
     let size = window.inner_size()?;
     // Not focused: wry activates the app for a visible, focused webview, which would bring the app
     // in front of the browser when a device sign-in finishes there.
-    let builder = WebviewBuilder::new(&content.label, WebviewUrl::default())
-        .data_store_identifier(content.store)
-        .focused(false);
-    // Off Apple systems the identifier above is ignored, so each store gets a folder of its own.
+    let builder = WebviewBuilder::new(&content.label, WebviewUrl::default()).focused(false);
+    // On Apple systems each store is a named WKWebsiteDataStore. Elsewhere each store gets a folder
+    // of its own. A profile there would be a WebView2 profile on Windows, inside a new folder, so
+    // the store's existing data would be left behind.
     let builder = if cfg!(target_vendor = "apple") {
-        builder
+        builder.profile_identifier(content.store)
     } else {
         let dir = webview_data_dir(&app.path().app_local_data_dir()?, content.store);
         create_private_dir(&dir).map_err(tauri::Error::Io)?;
