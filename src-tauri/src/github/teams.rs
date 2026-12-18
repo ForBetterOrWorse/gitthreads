@@ -27,7 +27,9 @@ pub async fn fetch_team_handles(
     let mut target = Some(FIRST_PAGE.to_owned());
     for _ in 0..MAX_PAGES {
         let Some(page) = target.take() else { break };
-        let response = client.rest_get(&page, token, None).await?;
+        let response = client
+            .rest_get("TeamMemberships", &page, token, None)
+            .await?;
         let teams: Vec<Team> = response.json()?;
         handles.extend(
             teams

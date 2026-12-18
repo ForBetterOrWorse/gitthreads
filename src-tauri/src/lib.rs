@@ -8,6 +8,7 @@ pub mod commands;
 pub mod config;
 pub mod conversation;
 pub mod db;
+pub mod diagnostics;
 pub mod dto;
 pub mod error;
 pub mod github;
@@ -134,28 +135,19 @@ fn finish_pending_erases(app: &tauri::AppHandle, state: &AppState) {
             let store = storage::webview_store_id(config.mock_mode, Some(account_id));
             async move { window::remove_store(&app, store).await }
         };
-        let finished = auth::session::finish_pending_erases(
+        // Each account's steps record themselves, so only a failure to list the folders is left.
+        let listed = auth::session::finish_pending_erases(
             &config,
             &data_dir,
             credentials.as_ref(),
             remove_store,
         )
         .await;
-        match finished {
-            Ok(outcomes) => {
-                for (account_id, outcome) in outcomes {
-                    match outcome {
-                        Ok(()) => eprintln!(
-                            "gitthreads: erased account {account_id}'s store and folder at launch"
-                        ),
-                        Err(error) => eprintln!(
-                            "gitthreads: could not finish erasing account {account_id}, the next \
-                             launch retries: {error}"
-                        ),
-                    }
-                }
-            }
-            Err(error) => eprintln!("gitthreads: could not list unfinished erases: {error}"),
+        if listed.is_err() {
+            diagnostics::record(diagnostics::DiagEvent::SessionErase {
+                step: diagnostics::event::EraseStep::Folder,
+                ok: false,
+            });
         }
     });
 }
@@ -163,7 +155,8 @@ fn finish_pending_erases(app: &tauri::AppHandle, state: &AppState) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let config = Config::from_env();
-    let builder = tauri::Builder::default();
+    // First, so the logger exists before any other plugin or `setup` records an event.
+    let builder = tauri::Builder::default().plugin(diagnostics::plugin(config.mock_mode));
     // The single-instance lock is keyed on the bundle identifier, which a release build and a
     // debug build share. Mock mode keeps its own accounts, sign-ins, webview stores, and window
     // state, so it skips the lock and runs next to an installed copy of the app.
@@ -180,6 +173,17 @@ pub fn run() {
         .plugin(window::window_state_plugin(config.mock_mode))
         .plugin(tauri_plugin_updater::Builder::new().build());
     let builder = builder.plugin(window::navigation_guard_plugin());
+    // Replaces Tauri's built-in handler, which only reloads, so the reload is done here. It runs
+    // on a later turn of the event loop: called from this hook on the main thread, Tauri would
+    // handle it at once, inside WebKit's callback.
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        diagnostics::memory::record_webview_ended(diagnostics::event::WebviewEndReason::Unknown);
+        let webview = webview.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = webview.reload();
+        });
+    });
     builder
         .manage(window::MainWindowState::default())
         .manage(conversation::fetch::ConversationFetches::default())
@@ -188,6 +192,22 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
         .setup(|app| {
+            diagnostics::record(diagnostics::DiagEvent::AppStarted {
+                version: env!("CARGO_PKG_VERSION"),
+                os: std::env::consts::OS,
+                os_version: (&tauri_plugin_os::version()).into(),
+                arch: std::env::consts::ARCH,
+                mock: config.mock_mode,
+            });
+            diagnostics::install_panic_hook();
+            // The marker goes down before anything else can fail, so a crash later in launch is
+            // reported by the next run.
+            let data_dir = app.path().app_data_dir()?;
+            ensure_data_dir(&data_dir)?;
+            app.manage(diagnostics::session::SessionMarker::begin(
+                &data_dir,
+                config.mock_mode,
+            ));
             let state = build_state(app.handle(), config)?;
             let (signed_in, store) = {
                 let session = state
@@ -206,7 +226,10 @@ pub fn run() {
             if cfg!(not(target_os = "macos"))
                 && let Err(error) = tray::build(app.handle())
             {
-                eprintln!("gitthreads: could not add the tray icon: {error}");
+                diagnostics::record(diagnostics::DiagEvent::WindowFailed {
+                    step: diagnostics::event::WindowStep::Tray,
+                    kind: window::failure_kind(&error),
+                });
             }
             finish_pending_erases(app.handle(), &state);
             app_update::start(app.handle(), state.config.update_endpoint.clone())?;
@@ -219,6 +242,7 @@ pub fn run() {
             }
             app.manage(state);
             alerts::refresh_badge(app.handle());
+            diagnostics::memory::start(app.handle());
             Ok(())
         })
         .on_window_event(window::on_window_event)
@@ -283,6 +307,11 @@ pub fn run() {
         .run(|app, event| {
             window::on_run_event(app, &event);
             if matches!(event, tauri::RunEvent::Exit) {
+                diagnostics::record(diagnostics::DiagEvent::AppExit);
+                if let Some(marker) = app.try_state::<diagnostics::session::SessionMarker>() {
+                    marker.end();
+                }
+                // Last, because on Windows installing an update ends the process.
                 app_update::install_on_exit(app);
             }
         });

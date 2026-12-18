@@ -17,6 +17,8 @@ use tauri::{
 use tokio::sync::oneshot;
 
 use crate::auth::session::{held_account, remove_dir_if_present};
+use crate::diagnostics::event::{FailureKind, WindowStep};
+use crate::diagnostics::{self, DiagEvent};
 use crate::dto::{Session, WindowVisibility};
 use crate::state::AppState;
 use crate::storage::{create_private_dir, webview_data_dir, webview_store_id};
@@ -323,6 +325,14 @@ pub fn store_released(app: &AppHandle, store: [u8; 16]) -> impl Future<Output = 
 /// its files locked until that process exits, a moment after its last webview closes, so a delete
 /// in that window fails with a sharing violation.
 pub async fn remove_store(app: &AppHandle, store: [u8; 16]) -> tauri::Result<()> {
+    let removed = try_remove_store(app, store).await;
+    if let Err(error) = &removed {
+        record_failure(WindowStep::RemoveStore, error);
+    }
+    removed
+}
+
+async fn try_remove_store(app: &AppHandle, store: [u8; 16]) -> tauri::Result<()> {
     if cfg!(target_vendor = "apple") {
         return remove_named_store(app, store).await;
     }
@@ -394,16 +404,27 @@ pub fn clear_content_data(app: &AppHandle) {
     if cfg!(target_vendor = "apple") {
         return;
     }
-    let label = content_webviews(app)
-        .current
-        .as_ref()
-        .map(|content| content.label.clone());
-    let Some(webview) = label.and_then(|label| app.get_webview(&label)) else {
+    let Some(webview) = current_content(app) else {
         return;
     };
     if let Err(error) = webview.clear_all_browsing_data() {
-        eprintln!("gitthreads: could not clear the webview's browsing data: {error}");
+        record_failure(WindowStep::ClearBrowsingData, &error);
     }
+}
+
+/// The failure class of a Tauri error: a file system error, or anything else.
+pub fn failure_kind(error: &tauri::Error) -> FailureKind {
+    match error {
+        tauri::Error::Io(_) => FailureKind::Io,
+        _ => FailureKind::Other,
+    }
+}
+
+fn record_failure(step: WindowStep, error: &tauri::Error) {
+    diagnostics::record(DiagEvent::WindowFailed {
+        step,
+        kind: failure_kind(error),
+    });
 }
 
 /// The app's one native window. `None` only before `open_main_window` runs in `setup`.
@@ -504,10 +525,7 @@ pub async fn switch_main_window(app: &AppHandle, store: [u8; 16]) {
     if let Err(error) = result {
         // The current webview stays and keeps working in its store; the session change still
         // reaches it through `session-changed`.
-        eprintln!(
-            "gitthreads: could not build content webview {}: {error}",
-            content.label
-        );
+        record_failure(WindowStep::BuildWebview, &error);
         content_webviews(app).abandon(&content.label);
         return;
     }
@@ -568,9 +586,30 @@ fn build_content(app: &AppHandle, content: &Content) -> tauri::Result<()> {
     })?;
     #[cfg(target_os = "macos")]
     releases(app).track(content.store, released);
+    // On macOS the app-wide `on_web_content_process_terminate` hook covers this. Elsewhere a hook
+    // that fails to register leaves the webview working without it.
     #[cfg(not(target_os = "macos"))]
-    let _ = webview;
+    let _ = webview.with_webview(diagnostics::memory::watch_web_process);
     Ok(())
+}
+
+/// The content webview shown in the main window, if any.
+pub fn current_content(app: &AppHandle) -> Option<Webview> {
+    let label = content_webviews(app)
+        .current
+        .as_ref()
+        .map(|content| content.label.clone())?;
+    app.get_webview(&label)
+}
+
+/// Open content webviews. More than one outside a switch points at a webview that was never closed.
+pub fn content_webview_count(app: &AppHandle) -> u32 {
+    let count = app
+        .webviews()
+        .keys()
+        .filter(|label| label.starts_with(CONTENT_LABEL_PREFIX))
+        .count();
+    u32::try_from(count).unwrap_or(u32::MAX)
 }
 
 /// Drops `sender` when `object` is deallocated. The sender lives in a block attached to the object

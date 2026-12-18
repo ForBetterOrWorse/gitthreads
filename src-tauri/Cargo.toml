@@ -32,6 +32,7 @@ tauri = { version = "=2.13.0", features = ["unstable", "tray-icon"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_path_to_error = "0.1.20"
 secrecy = { version = "0.10", features = ["serde"] }
 tauri-plugin-notification = "2"
 reqwest = { version = "0.13", features = ["json"] }
@@ -52,6 +53,8 @@ sha2 = "0.11"
 semver = "1"
 tauri-plugin-dialog = "2"
 tauri-plugin-os = "2"
+tauri-plugin-log = "2"
+log = "0.4"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -76,6 +79,14 @@ block2 = "0.6"
 objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKWebViewConfiguration", "WKPreferences", "objc2-app-kit"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "NSGraphics", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSNotification", "NSString", "NSOperation", "block2"] }
+
+# The versions wry links, so the app reaches the same WebView2 and WebKitGTK objects Tauri hands out.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "3.1", features = ["v2_20"] }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"

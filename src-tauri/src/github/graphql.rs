@@ -8,9 +8,10 @@ use serde_json::{Value, json};
 
 use super::head_branch::HeadBranchFields;
 use super::limits::{Api, RequestError, classify, explicit_resume_at, fallback_resume_at};
-use super::{GitHubClient, body_message, read_response};
+use super::{GitHubClient, body_message, decode_text, decode_value, read_response, record_failure};
 use crate::classify::attention::is_after;
 use crate::classify::{ActivityEvent, ActivityFacts};
+use crate::diagnostics::event::Api as LoggedApi;
 use crate::dto::{CloseReason, SubjectState, normalize_bot_login};
 
 /// The page fragments of an issue's and a pull request's timeline, shared by the first read and the
@@ -307,23 +308,27 @@ fn batch_query(
 /// The node of one alias's value, read as the repository `R` holds it. A null repository or node is
 /// `NotFound`.
 fn read_alias<R: DeserializeOwned, N>(
+    op: &'static str,
     value: Value,
     node: impl FnOnce(R) -> Option<N>,
 ) -> Result<N, RequestError> {
-    serde_json::from_value::<Option<R>>(value)
-        .map_err(|_| unexpected_body())?
+    decode_value::<Option<R>>(op, value)?
         .and_then(node)
         .ok_or(RequestError::NotFound)
 }
 
 /// The facts of one alias's value of an `ActivityBatch` answer.
-fn alias_facts(kind: ActivityKind, value: Value) -> Result<ReadFacts, RequestError> {
+fn alias_facts(
+    op: &'static str,
+    kind: ActivityKind,
+    value: Value,
+) -> Result<ReadFacts, RequestError> {
     match kind {
-        ActivityKind::IssueOrPullRequest => read_alias(value, |repository: IssueRepository| {
+        ActivityKind::IssueOrPullRequest => read_alias(op, value, |repository: IssueRepository| {
             repository.issue_or_pull_request
         })
         .map(IssueOrPullRequest::into_facts),
-        ActivityKind::Discussion => read_alias(value, |repository: DiscussionRepository| {
+        ActivityKind::Discussion => read_alias(op, value, |repository: DiscussionRepository| {
             repository.discussion
         })
         .map(DiscussionNode::into_facts),
@@ -331,26 +336,32 @@ fn alias_facts(kind: ActivityKind, value: Value) -> Result<ReadFacts, RequestErr
 }
 
 /// The state facts of one alias's value of a `StateBatch` answer.
-fn alias_state(kind: ActivityKind, value: Value) -> Result<StateFacts, RequestError> {
+fn alias_state(
+    op: &'static str,
+    kind: ActivityKind,
+    value: Value,
+) -> Result<StateFacts, RequestError> {
     match kind {
         ActivityKind::IssueOrPullRequest => {
-            read_alias(value, |repository: IssueStateRepository| {
+            read_alias(op, value, |repository: IssueStateRepository| {
                 repository.issue_or_pull_request
             })
             .map(IssueState::into_facts)
         }
-        ActivityKind::Discussion => read_alias(value, |repository: DiscussionStateRepository| {
-            repository.discussion
-        })
-        .map(|discussion| StateFacts {
-            is_author: discussion.viewer_did_author,
-            bot: bot_author(discussion.author.as_ref()),
-            state: None,
-            close_reason: None,
-            is_draft: false,
-            head_branch_exists: None,
-            head_branch_deletable: None,
-        }),
+        ActivityKind::Discussion => {
+            read_alias(op, value, |repository: DiscussionStateRepository| {
+                repository.discussion
+            })
+            .map(|discussion| StateFacts {
+                is_author: discussion.viewer_did_author,
+                bot: bot_author(discussion.author.as_ref()),
+                state: None,
+                close_reason: None,
+                is_draft: false,
+                head_branch_exists: None,
+                head_branch_deletable: None,
+            })
+        }
     }
 }
 
@@ -363,13 +374,17 @@ pub struct BranchFacts {
 }
 
 /// The head branch of one alias's value of a `BranchBatch` answer.
-fn alias_branch(kind: ActivityKind, value: Value) -> Result<BranchFacts, RequestError> {
+fn alias_branch(
+    op: &'static str,
+    kind: ActivityKind,
+    value: Value,
+) -> Result<BranchFacts, RequestError> {
     assert_eq!(
         kind,
         ActivityKind::IssueOrPullRequest,
         "a branch batch holds no discussion"
     );
-    read_alias(value, |repository: BranchRepository| {
+    read_alias(op, value, |repository: BranchRepository| {
         repository.issue_or_pull_request
     })
     .map(|node| BranchFacts {
@@ -382,9 +397,10 @@ fn alias_branch(kind: ActivityKind, value: Value) -> Result<BranchFacts, Request
 /// Errors under an alias belong to that item. Errors under no alias end the whole batch only when
 /// `data` is null.
 fn split_batch<T>(
+    op: &'static str,
     items: &[ActivityItem<'_>],
     response: GraphQlResponse,
-    convert: fn(ActivityKind, Value) -> Result<T, RequestError>,
+    convert: fn(&'static str, ActivityKind, Value) -> Result<T, RequestError>,
 ) -> Result<Vec<Result<T, RequestError>>, RequestError> {
     let aliases: Vec<String> = (0..items.len()).map(alias).collect();
     let (scoped, unscoped): (Vec<GraphQlError>, Vec<GraphQlError>) =
@@ -420,7 +436,7 @@ fn split_batch<T>(
                 return Err(map_errors(errors));
             }
             let value = data.remove(alias).ok_or_else(unexpected_body)?;
-            convert(item.kind, value)
+            convert(op, item.kind, value)
         })
         .collect())
 }
@@ -430,7 +446,7 @@ impl GitHubClient {
     /// envelope, and `RATE_LIMITED` errors fail here; other GraphQL errors are left to the caller.
     async fn send_graphql(
         &self,
-        operation: &str,
+        operation: &'static str,
         query: &str,
         variables: Value,
         token: &SecretString,
@@ -447,20 +463,31 @@ impl GitHubClient {
                 "variables": variables,
             }));
 
-        let raw = read_response(request, Some(operation)).await?;
+        let failed = |error: &RequestError, status| {
+            record_failure(LoggedApi::Graphql, operation, error, status);
+        };
+        let raw = read_response(request, operation)
+            .await
+            .inspect_err(|error| failed(error, None))?;
         let now = self.clock.now();
         let message = body_message(&raw.body);
         if let Some(error) = classify(raw.status, &raw.headers, now, &message) {
-            return Err(self.settle(Api::GraphQl, error, &raw.headers, now));
+            let error = self.settle(Api::GraphQl, error, &raw.headers, now);
+            failed(&error, Some(raw.status));
+            return Err(error);
         }
         if raw.status != 200 {
-            return Err(RequestError::Http {
+            let error = RequestError::Http {
                 status: raw.status,
                 message: "unexpected response".to_owned(),
-            });
+            };
+            failed(&error, Some(raw.status));
+            return Err(error);
         }
 
-        let envelope: Envelope = serde_json::from_str(&raw.body).map_err(|_| unexpected_body())?;
+        let envelope: Envelope = decode_text(operation, &raw.body).inspect_err(|error| {
+            failed(error, Some(raw.status));
+        })?;
         if let Some(remaining) = envelope
             .data
             .as_ref()
@@ -477,7 +504,9 @@ impl GitHubClient {
             let resume_at =
                 explicit_resume_at(&raw.headers, now).unwrap_or_else(|| fallback_resume_at(now));
             let error = RequestError::RateLimited { resume_at };
-            return Err(self.settle(Api::GraphQl, error, &raw.headers, now));
+            let error = self.settle(Api::GraphQl, error, &raw.headers, now);
+            failed(&error, Some(raw.status));
+            return Err(error);
         }
         self.gate.note_answer(Api::GraphQl);
         Ok(GraphQlResponse {
@@ -497,10 +526,12 @@ impl GitHubClient {
             .send_graphql(operation, query, variables, token)
             .await?;
         if !response.errors.is_empty() {
-            return Err(map_errors(response.errors));
+            let error = map_errors(response.errors);
+            record_failure(LoggedApi::Graphql, operation, &error, Some(200));
+            return Err(error);
         }
         let data = response.data.ok_or_else(unexpected_body)?;
-        serde_json::from_value(data).map_err(|_| unexpected_body())
+        decode_value(operation, data)
     }
 
     /// Like `graphql`, for a conversation query. GitHub answers with partial data and an error
@@ -520,10 +551,12 @@ impl GitHubClient {
             .send_graphql(operation, query, variables, token)
             .await?;
         if !response.errors.is_empty() && !errors_are_below_subject(&response) {
-            return Err(map_errors(response.errors));
+            let error = map_errors(response.errors);
+            record_failure(LoggedApi::Graphql, operation, &error, Some(200));
+            return Err(error);
         }
         let data = response.data.ok_or_else(unexpected_body)?;
-        serde_json::from_value(data).map_err(|_| unexpected_body())
+        decode_value(operation, data)
     }
 
     /// The last GraphQL `rateLimit.remaining` seen, or `None` when none was seen in the past hour.
@@ -546,7 +579,7 @@ impl GitHubClient {
         let response = self
             .send_graphql("ActivityBatch", &query, variables, token)
             .await?;
-        let mut results = split_batch(&items, response, alias_facts)?;
+        let mut results = split_batch("ActivityBatch", &items, response, alias_facts)?;
         for _ in 0..MAX_EARLIER_PAGES {
             let wanted: Vec<(usize, String)> = results
                 .iter()
@@ -567,7 +600,7 @@ impl GitHubClient {
             let response = self
                 .send_graphql("ActivityPages", &query, variables, token)
                 .await?;
-            let pages = split_batch(&page_items, response, alias_page)?;
+            let pages = split_batch("ActivityPages", &page_items, response, alias_page)?;
             for ((index, _), page) in wanted.into_iter().zip(pages) {
                 let Ok(read) = &mut results[index] else {
                     unreachable!("only a read thread has an earlier page");
@@ -595,7 +628,7 @@ impl GitHubClient {
         let response = self
             .send_graphql("StateBatch", &query, variables, token)
             .await?;
-        split_batch(items, response, alias_state)
+        split_batch("StateBatch", items, response, alias_state)
     }
 
     /// Reads whether the head branch of every pull request still exists, in one query. Errors split
@@ -609,7 +642,7 @@ impl GitHubClient {
         let response = self
             .send_graphql("BranchBatch", &query, variables, token)
             .await?;
-        split_batch(items, response, alias_branch)
+        split_batch("BranchBatch", items, response, alias_branch)
     }
 }
 
@@ -1105,10 +1138,14 @@ struct CommentPageSubject {
 }
 
 /// The earlier page of one alias's value of an `ActivityPages` answer.
-fn alias_page(kind: ActivityKind, value: Value) -> Result<EarlierPage, RequestError> {
+fn alias_page(
+    op: &'static str,
+    kind: ActivityKind,
+    value: Value,
+) -> Result<EarlierPage, RequestError> {
     match kind {
         ActivityKind::IssueOrPullRequest => {
-            read_alias(value, |repository: TimelinePageRepository| {
+            read_alias(op, value, |repository: TimelinePageRepository| {
                 repository.issue_or_pull_request
             })
             .map(|subject| {
@@ -1120,7 +1157,7 @@ fn alias_page(kind: ActivityKind, value: Value) -> Result<EarlierPage, RequestEr
                 }
             })
         }
-        ActivityKind::Discussion => read_alias(value, |repository: CommentPageRepository| {
+        ActivityKind::Discussion => read_alias(op, value, |repository: CommentPageRepository| {
             repository.discussion
         })
         .map(|subject| {
