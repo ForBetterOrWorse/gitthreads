@@ -22,6 +22,22 @@ describe('ThreadRow', () => {
     expect(screen.getByRole('row').getAttribute('aria-label')).toContain('Requested your review');
   });
 
+  it('should show every category label of a thread item in Inbox, and draw it unread while one of its items is', () => {
+    const thread = makeThread({
+      id: 't1',
+      unread: false,
+      attention: [
+        { ...attention, category: 'assign', unread: false },
+        { ...attention, category: 'mention' },
+      ],
+    });
+    setupRow({ key: 't1', thread, attention: null }, { showCategory: true });
+
+    expect(screen.getByText('Mentioned you')).toBeInTheDocument();
+    expect(screen.getByText('Assigned')).toBeInTheDocument();
+    expect(screen.getByRole('row')).toHaveAccessibleName(/^Unread, .*Mentioned you, Assigned/);
+  });
+
   it('should leave out the category label in a category view', () => {
     const thread = makeThread({ id: 't1' });
     setupRow({ key: 't1:review-requested', thread, attention });

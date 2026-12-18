@@ -1,6 +1,6 @@
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Thread } from '../ipc/bindings/Thread';
-import { homeOf } from './home-of';
+import { homeOf, isThreadUnread } from './home-of';
 
 /** `avatarUrl` is empty until a sync has stored the owner's logo for one of the owner's threads. */
 export type RepoNode = { fullName: string; name: string; unread: number };
@@ -37,7 +37,7 @@ function byName(a: RepoNode, b: RepoNode): number {
 
 /**
  * Category counts are unread attention items. Your PRs and Your issues count unread threads, as do owner and repo nodes,
- * which hold only the threads whose home is their repo. `thread.unread` is Rust's combination of local and remote state.
+ * which hold only the threads whose home is their repo. Inbox counts every unread non-Done thread once (`isThreadUnread`).
  */
 export function buildNavTree(threads: Thread[], accountLogin: string | undefined): NavTree {
   const categories: Record<AttentionCategory, number> = { mention: 0, 'team-mention': 0, 'review-requested': 0, 'team-review-requested': 0, assign: 0, 'approval-requested': 0, 'security-alert': 0 };
@@ -48,7 +48,8 @@ export function buildNavTree(threads: Thread[], accountLogin: string | undefined
   const owners = new Map<string, { node: OwnerNode; ownerType: Thread['ownerType'] }>();
 
   for (const thread of threads) {
-    if (thread.bookmarked && thread.unread) {
+    const unread = isThreadUnread(thread);
+    if (thread.bookmarked && unread) {
       bookmarkedUnread += 1;
     }
     if (thread.isDone) {
@@ -60,12 +61,12 @@ export function buildNavTree(threads: Thread[], accountLogin: string | undefined
         attentionUnread += 1;
       }
     }
-    if (thread.unread || thread.attention.some((item) => item.unread)) {
+    if (unread) {
       inboxUnread += 1;
     }
     const home = homeOf(thread);
     if (home === 'your-prs' || home === 'your-issues') {
-      if (thread.unread) {
+      if (unread) {
         authored[home === 'your-prs' ? 'prs' : 'issues'] += 1;
       }
       continue;
@@ -84,7 +85,7 @@ export function buildNavTree(threads: Thread[], accountLogin: string | undefined
       repo = { fullName: thread.repoFullName, name: thread.repoName, unread: 0 };
       owner.node.repos.push(repo);
     }
-    if (thread.unread) {
+    if (unread) {
       repo.unread += 1;
       owner.node.unread += 1;
     }

@@ -17,8 +17,8 @@ import {
 } from '@primer/octicons-react';
 import { Label } from '@primer/react';
 import type { KeyboardEvent } from 'react';
-import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
-import type { ListItem } from '../../inbox/select-items';
+import { ATTENTION_LABELS, ATTENTION_ORDER } from '../../inbox/build-nav-tree';
+import { isItemUnread, type ListItem } from '../../inbox/select-items';
 import type { SubjectType } from '../../ipc/bindings/SubjectType';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { TriageKind } from '../../store/inbox-store';
@@ -99,7 +99,7 @@ type ThreadRowProps = {
   /** Vertical position in pixels, applied through the `--row-offset` custom property. */
   offset: number;
   showRepoName: boolean;
-  /** The parent Need attention view lists one thread once per category, so each row names its category. */
+  /** Names the categories: an attention item's own, or every category a thread item's thread has. Inbox and the parent Need attention view list threads of many categories. */
   showCategory?: boolean;
   /** A team list names the teams each item mentions or requests. */
   showTeams?: boolean;
@@ -147,13 +147,13 @@ export function ThreadRow({
   exiting = false,
 }: ThreadRowProps) {
   const { thread, attention } = item;
-  const unread = attention ? attention.unread : thread.unread;
+  const unread = isItemUnread(item);
   const time = attention ? attention.latestEventAt : thread.updatedAt;
-  const category = showCategory && attention ? ATTENTION_LABELS[attention.category] : null;
+  const categories = showCategory ? (attention ? [attention.category] : ATTENTION_ORDER.filter((category) => thread.attention.some((candidate) => candidate.category === category))).map((category) => ATTENTION_LABELS[category]) : [];
   const team = showTeams && attention ? teamLabel(attention.teams, thread.orgLogin) : null;
-  const badge = category ?? team;
+  const badges = team === null ? categories : [...categories, team];
   const { icon: SubjectIcon, tone, state } = subjectVisual(thread);
-  const label = [unread ? 'Unread' : null, state, thread.number === null ? thread.title : `${thread.title} #${thread.number}`, category, team === null ? null : attention?.teams.join(', '), thread.repoFullName, formatRelative(time)]
+  const label = [unread ? 'Unread' : null, state, thread.number === null ? thread.title : `${thread.title} #${thread.number}`, ...categories, team === null ? null : attention?.teams.join(', '), thread.repoFullName, formatRelative(time)]
     .filter(Boolean)
     .join(', ');
 
@@ -187,9 +187,13 @@ export function ThreadRow({
         {thread.number === null ? null : <span className={styles.number}>{`#${thread.number}`}</span>}
       </div>
       {showRepoName ? (
-        <div className={badge === null ? styles.meta : `${styles.meta} ${styles.labeledMeta}`}>
+        <div className={badges.length === 0 ? styles.meta : `${styles.meta} ${styles.labeledMeta}`}>
           <span className={styles.repo}>{thread.repoFullName}</span>
-          {badge === null ? null : <Label variant="secondary">{badge}</Label>}
+          {badges.map((badge) => (
+            <Label key={badge} variant="secondary">
+              {badge}
+            </Label>
+          ))}
         </div>
       ) : null}
     </ListRow>
