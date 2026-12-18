@@ -3,3 +3,8 @@ allowBuilds:
 
 # Skip versions younger than 7 days, transitive ones included. Matches Dependabot's cooldown.
 minimumReleaseAge: 10080
+
+# One copy of the Tauri JS API: the plugins' copies follow the version in package.json, which the
+# Tauri build requires on the same minor release as the `tauri` crate.
+overrides:
+  '@tauri-apps/api': $@tauri-apps/api

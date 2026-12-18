@@ -17,7 +17,7 @@ On Windows, the app creates its files without Unix permission modes. The data fo
 
 On every system:
 
-- Rust 1.90 or newer (`rustup`)
+- Rust 1.92 or newer (`rustup`)
 - Node 26
 - pnpm 12
 
