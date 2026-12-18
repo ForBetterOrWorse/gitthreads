@@ -11,8 +11,9 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 
 **2. The release PR collects the changes.**
 
-- After a `feat:` or `fix:` merge, the `release-pr` job opens `chore(main): release X.Y.Z` or updates it.
-- Updating means rewriting the version, the changelog, and the version bumps in `package.json` and the Cargo files.
+- The release PR, `chore(main): release X.Y.Z`, changes only the version, the changelog, and the version bumps in `package.json` and the Cargo files. The code it releases is already on `main`.
+- The first `feat:` or `fix:` merge since the last release makes the `release-pr` job open it. Every later merge, of any type, rebuilds it on the new `main`.
+- Merging it releases all of `main` at that moment, including `chore:` and `docs:` merges that the changelog leaves out.
 - This is the step that reruns CI on the release PR. When a merge broke `main`, the release PR's checks fail, and the ruleset blocks its merge until a fix lands. So `main` gets no separate check run of its own after each merge.
 
 **3. A maintainer merges the release PR to release.**
