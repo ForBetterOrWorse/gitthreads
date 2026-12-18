@@ -129,6 +129,9 @@ pub(crate) mod test_log {
 }
 
 #[cfg(test)]
+mod planted_names;
+
+#[cfg(test)]
 mod tests {
     use super::event::*;
     use super::validated::*;
@@ -162,6 +165,49 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Output goes through the diagnostic log, so a line written anywhere else would skip its
+    /// privacy rules. The MCP server has no log file and keeps its own stderr lines.
+    #[test]
+    fn should_write_to_the_log_only_from_diagnostics() {
+        // Assembled from parts so this file does not contain the names it forbids elsewhere.
+        let forbidden =
+            regex::Regex::new(&format!(r"\b{}::|\b(e?print(ln)?|{})!", "log", "dbg")).unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut seen = 0;
+        let mut stack = vec![root.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|extension| extension != "rs") {
+                    continue;
+                }
+                seen += 1;
+                let relative = path.strip_prefix(&root).unwrap();
+                if relative.starts_with("diagnostics") || relative.starts_with("mcp") {
+                    continue;
+                }
+                let source = std::fs::read_to_string(&path).unwrap();
+                for (number, line) in source.lines().enumerate() {
+                    let code = line.split("//").next().unwrap_or_default();
+                    if let Some(found) = forbidden.find(code) {
+                        panic!(
+                            "{}:{} uses `{}`; write through `diagnostics` instead",
+                            relative.display(),
+                            number + 1,
+                            found.as_str()
+                        );
+                    }
+                }
+            }
+        }
+        assert!(root.join("main.rs").exists(), "main.rs is not under src");
+        assert!(seen > 50, "only {seen} source files found");
     }
 
     #[test]
