@@ -8,7 +8,6 @@ import type { DuplicateSide } from "./DuplicateSide";
 import type { EventTag } from "./EventTag";
 import type { LinkedCommit } from "./LinkedCommit";
 import type { LinkedDiscussion } from "./LinkedDiscussion";
-import type { LinkedProject } from "./LinkedProject";
 import type { LinkedSubject } from "./LinkedSubject";
 import type { LockReason } from "./LockReason";
 
@@ -24,7 +23,7 @@ author: ConversationAuthor | null,
 /**
  * The name in the commit's author line, shown when `author` is `None`.
  */
-authorName: string | null, } | { "event": "headRefDeleted", refName: string, } | { "event": "headRefRestored", refName: string, } | { "event": "locked", reason: LockReason | null, } | { "event": "unlocked" } | { "event": "autoMergeEnabled", method: AutoMergeMethod, } | { "event": "autoMergeDisabled", reason: string | null, } | { "event": "transferred", fromRepository: string | null, } | { "event": "pinned" } | { "event": "unpinned" } | { "event": "addedToProject", project: LinkedProject, } | { "event": "removedFromProject", project: LinkedProject, } | { "event": "projectStatusChanged", project: LinkedProject, previousStatus: string, status: string, } | { "event": "convertedFromDraft", project: LinkedProject, } | { "event": "parentIssueAdded", parent: LinkedSubject, } | { "event": "parentIssueRemoved", parent: LinkedSubject, } | { "event": "subIssueAdded", subIssue: LinkedSubject, } | { "event": "subIssueRemoved", subIssue: LinkedSubject, } | { "event": "issueTypeAdded", issueType: string, } | { "event": "issueTypeRemoved", issueType: string, } | { "event": "issueTypeChanged", issueType: string, previousIssueType: string, } | { "event": "issueFieldAdded", field: string, value: string, } | { "event": "issueFieldChanged", field: string, 
+authorName: string | null, } | { "event": "headRefDeleted", refName: string, } | { "event": "headRefRestored", refName: string, } | { "event": "locked", reason: LockReason | null, } | { "event": "unlocked" } | { "event": "autoMergeEnabled", method: AutoMergeMethod, } | { "event": "autoMergeDisabled", reason: string | null, } | { "event": "transferred", fromRepository: string | null, } | { "event": "pinned" } | { "event": "unpinned" } | { "event": "parentIssueAdded", parent: LinkedSubject, } | { "event": "parentIssueRemoved", parent: LinkedSubject, } | { "event": "subIssueAdded", subIssue: LinkedSubject, } | { "event": "subIssueRemoved", subIssue: LinkedSubject, } | { "event": "issueTypeAdded", issueType: string, } | { "event": "issueTypeRemoved", issueType: string, } | { "event": "issueTypeChanged", issueType: string, previousIssueType: string, } | { "event": "issueFieldAdded", field: string, value: string, } | { "event": "issueFieldChanged", field: string, 
 /**
  * `None` when the field had no value before.
  */

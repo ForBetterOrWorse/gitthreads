@@ -254,16 +254,6 @@ export interface MockTransfer extends MockPlainEvent {
   fromRepository: string | null;
 }
 
-export interface MockProjectEvent extends MockPlainEvent {
-  projectTitle: string;
-  projectUrl: string;
-}
-
-export interface MockProjectStatusChange extends MockProjectEvent {
-  previousStatus: string;
-  status: string;
-}
-
 /** A parent issue or sub-issue named by a structure event. */
 export interface MockRelatedIssue extends MockPlainEvent {
   related: MockLinked;
@@ -353,8 +343,6 @@ export type MockConversationOnlyItem =
   | ({ type: 'auto-merge-disabled' } & MockAutoMergeDisabled)
   | ({ type: 'transferred' } & MockTransfer)
   | ({ type: 'marked-as-duplicate' | 'unmarked-as-duplicate' } & MockDuplicateMark)
-  | ({ type: 'added-to-project' | 'removed-from-project' | 'converted-from-draft' } & MockProjectEvent)
-  | ({ type: 'project-status-changed' } & MockProjectStatusChange)
   | ({ type: 'parent-issue-added' | 'parent-issue-removed' | 'sub-issue-added' | 'sub-issue-removed' } & MockRelatedIssue)
   | ({ type: 'issue-type-added' | 'issue-type-removed' | 'issue-type-changed' } & MockIssueTypeChange)
   | ({ type: 'issue-field-added' | 'issue-field-changed' | 'issue-field-removed' } & MockIssueFieldChange)
@@ -403,10 +391,6 @@ const CONVERSATION_ONLY_TYPES: ReadonlySet<MockTimelineItem['type']> = new Set([
   'unmarked-as-duplicate',
   'pinned',
   'unpinned',
-  'added-to-project',
-  'removed-from-project',
-  'project-status-changed',
-  'converted-from-draft',
   'parent-issue-added',
   'parent-issue-removed',
   'sub-issue-added',
@@ -2289,54 +2273,6 @@ function addMinimizedComments(r: Random, threads: MockThread[]) {
   }
 }
 
-/** Offsets the seed of the stream `addProjectEvents` draws from, so it never repeats another stream. */
-const PROJECTS_SEED_OFFSET = 122_949_829;
-const projects = [
-  { title: 'Roadmap', url: 'https://github.com/orgs/mock-org/projects/1' },
-  { title: 'Sprint board', url: 'https://github.com/orgs/mock-org/projects/2' },
-];
-const projectStatuses = ['Todo', 'In Progress', 'In Review', 'Done'];
-
-/**
- * Adds Projects (v2) events: an item added to a project, moved between statuses, and removed again, and an issue converted from a draft.
- * It draws from its own random stream and its own ids, so every other part of the inbox stays the same for a seed.
- */
-function addProjectEvents(r: Random, threads: MockThread[]) {
-  let idCounter = 0;
-  const id = (prefix: string) => {
-    idCounter += 1;
-    return `${prefix}_kwDOpj${String(idCounter).padStart(6, '0')}`;
-  };
-  for (const { conversation } of threads) {
-    if (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest') {
-      continue;
-    }
-    if (!r.chance(0.25)) {
-      continue;
-    }
-    const { timeline } = conversation;
-    const index = r.int(-1, timeline.length - 1);
-    const lower = index < 0 ? Date.parse(conversation.createdAt) : Date.parse(timeline[index].createdAt);
-    const upper = index + 1 < timeline.length ? Date.parse(timeline[index + 1].createdAt) : lower + 60 * MINUTE_MS;
-    const base = between(lower, upper, 0.5);
-    const actor = conversation.author.login;
-    const project = r.pick(projects);
-    const common = { actor, projectTitle: project.title, projectUrl: project.url };
-    const [previousStatus, status] = r.pick([
-      [projectStatuses[0], projectStatuses[1]],
-      [projectStatuses[1], projectStatuses[2]],
-      [projectStatuses[2], projectStatuses[3]],
-    ]);
-    const first: MockConversationOnlyItem =
-      conversation.kind === 'issue' && r.chance(0.4) ? { type: 'converted-from-draft', id: id('CD'), ...common, createdAt: toIso(base) } : { type: 'added-to-project', id: id('AP'), ...common, createdAt: toIso(base) };
-    const run: MockConversationOnlyItem[] = [first, { type: 'project-status-changed', id: id('PS'), ...common, previousStatus, status, createdAt: toIso(base + SECOND_MS) }];
-    if (r.chance(0.3)) {
-      run.push({ type: 'removed-from-project', id: id('RP'), ...common, createdAt: toIso(base + 2 * SECOND_MS) });
-    }
-    conversation.timeline = [...timeline.slice(0, index + 1), ...run, ...timeline.slice(index + 1)];
-  }
-}
-
 /** Offsets the seed of the stream `addIssueStructureEvents` draws from, so it never repeats another stream. */
 const ISSUE_STRUCTURE_SEED_OFFSET = 179_424_673;
 const issueTypes = ['Bug', 'Feature', 'Task'];
@@ -3362,7 +3298,6 @@ export function generateInbox({ seed = 1, threadCount = 200, login, userId, team
   addLifecycleEvents(createRandom(seed + LIFECYCLE_EVENTS_SEED_OFFSET), threads);
   addDuplicatesAndDetails(createRandom(seed + DUPLICATES_SEED_OFFSET), threads);
   addMinimizedComments(createRandom(seed + MINIMIZED_SEED_OFFSET), threads);
-  addProjectEvents(createRandom(seed + PROJECTS_SEED_OFFSET), threads);
   addIssueStructureEvents(createRandom(seed + ISSUE_STRUCTURE_SEED_OFFSET), threads);
   addBranchAndQueueEvents(createRandom(seed + BRANCH_AND_QUEUE_SEED_OFFSET), threads);
   addBlockingAndHousekeepingEvents(createRandom(seed + BLOCKING_SEED_OFFSET), threads);

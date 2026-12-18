@@ -43,10 +43,6 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
           UNPINNED_EVENT
           MARKED_AS_DUPLICATE_EVENT
           UNMARKED_AS_DUPLICATE_EVENT
-          ADDED_TO_PROJECT_V2_EVENT
-          REMOVED_FROM_PROJECT_V2_EVENT
-          PROJECT_V2_ITEM_STATUS_CHANGED_EVENT
-          CONVERTED_FROM_DRAFT_EVENT
           PARENT_ISSUE_ADDED_EVENT
           PARENT_ISSUE_REMOVED_EVENT
           SUB_ISSUE_ADDED_EVENT
@@ -498,52 +494,6 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
                   nameWithOwner
                 }
               }
-            }
-          }
-          ... on AddedToProjectV2Event {
-            id
-            createdAt
-            actor {
-              login
-            }
-            project {
-              title
-              url
-            }
-          }
-          ... on RemovedFromProjectV2Event {
-            id
-            createdAt
-            actor {
-              login
-            }
-            project {
-              title
-              url
-            }
-          }
-          ... on ProjectV2ItemStatusChangedEvent {
-            id
-            createdAt
-            actor {
-              login
-            }
-            project {
-              title
-              url
-            }
-            previousStatus
-            status
-          }
-          ... on ConvertedFromDraftEvent {
-            id
-            createdAt
-            actor {
-              login
-            }
-            project {
-              title
-              url
             }
           }
           ... on ParentIssueAddedEvent {

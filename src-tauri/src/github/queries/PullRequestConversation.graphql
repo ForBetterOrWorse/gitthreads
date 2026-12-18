@@ -80,9 +80,6 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
           AUTO_REBASE_ENABLED_EVENT
           MARKED_AS_DUPLICATE_EVENT
           UNMARKED_AS_DUPLICATE_EVENT
-          ADDED_TO_PROJECT_V2_EVENT
-          REMOVED_FROM_PROJECT_V2_EVENT
-          PROJECT_V2_ITEM_STATUS_CHANGED_EVENT
           ADDED_TO_MERGE_QUEUE_EVENT
           REMOVED_FROM_MERGE_QUEUE_EVENT
           ADDED_TO_STACK_EVENT
@@ -719,41 +716,6 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
                 }
               }
             }
-          }
-          ... on AddedToProjectV2Event {
-            id
-            createdAt
-            actor {
-              login
-            }
-            project {
-              title
-              url
-            }
-          }
-          ... on RemovedFromProjectV2Event {
-            id
-            createdAt
-            actor {
-              login
-            }
-            project {
-              title
-              url
-            }
-          }
-          ... on ProjectV2ItemStatusChangedEvent {
-            id
-            createdAt
-            actor {
-              login
-            }
-            project {
-              title
-              url
-            }
-            previousStatus
-            status
           }
           ... on AddedToMergeQueueEvent {
             id

@@ -1060,15 +1060,6 @@ pub struct LinkedCommit {
     pub url: String,
 }
 
-/// A Projects (v2) board named by a timeline event.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/ipc/bindings/")]
-pub struct LinkedProject {
-    pub title: String,
-    pub url: String,
-}
-
 /// A discussion a timeline event links to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -1221,24 +1212,6 @@ pub enum EventKind {
     },
     Pinned,
     Unpinned,
-    /// The item was added to a project.
-    AddedToProject {
-        project: LinkedProject,
-    },
-    /// The item was removed from a project.
-    RemovedFromProject {
-        project: LinkedProject,
-    },
-    /// The item's status field changed in a project.
-    ProjectStatusChanged {
-        project: LinkedProject,
-        previous_status: String,
-        status: String,
-    },
-    /// The issue was created from a draft item in a project.
-    ConvertedFromDraft {
-        project: LinkedProject,
-    },
     /// `parent` was set as this issue's parent issue.
     ParentIssueAdded {
         parent: LinkedSubject,
