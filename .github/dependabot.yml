@@ -1,6 +1,19 @@
 # Version updates run twice a month and skip releases younger than 7 days.
 # Security updates ignore both and open as soon as an advisory is published.
 version: 2
+
+# The Tauri build refuses a Tauri crate and its JS package on different minor releases, so
+# Tauri's crates and JS packages move together in one pull request. The regular npm and cargo
+# entries ignore them.
+multi-ecosystem-groups:
+  tauri:
+    schedule:
+      interval: cron
+      cronjob: '0 9 1,15 * *'
+    commit-message:
+      prefix: chore
+      include: scope
+
 updates:
   - package-ecosystem: npm
     directory: /
@@ -12,6 +25,8 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+    ignore:
+      - dependency-name: '@tauri-apps/*'
     groups:
       minor-and-patch:
         update-types: [minor, patch]
@@ -26,9 +41,27 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+    ignore:
+      - dependency-name: tauri
+      - dependency-name: tauri-build
+      - dependency-name: tauri-plugin-*
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /
+    multi-ecosystem-group: tauri
+    patterns: ['@tauri-apps/*']
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    multi-ecosystem-group: tauri
+    patterns: [tauri, tauri-build, tauri-plugin-*]
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: github-actions
     directory: /

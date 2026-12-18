@@ -47,6 +47,9 @@ jobs:
           node-version-file: package.json
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The Tauri build refuses a Tauri crate and its JS package on different minor releases, and
+      # no pull request runs the Tauri build.
+      - run: pnpm check:tauri-versions
       - uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: stable

@@ -86,7 +86,7 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 | Job              | Runs on                                                        | What it checks                                                                                                                                                                                                 |
 | ---------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `lint-workflows` | Ubuntu                                                         | `actionlint` and `zizmor` on the workflow files                                                                                                                                                                |
-| `test-webview`   | Ubuntu                                                         | `pnpm lint`, `pnpm format:check` (Prettier and `cargo fmt`), `pnpm typecheck`, `pnpm test`                                                                                                                     |
+| `test-webview`   | Ubuntu                                                         | `pnpm check:tauri-versions`, `pnpm lint`, `pnpm format:check` (Prettier and `cargo fmt`), `pnpm typecheck`, `pnpm test`                                                                                        |
 | `rust-systems`   | Ubuntu                                                         | Picks the systems `test-rust` runs on (see below)                                                                                                                                                              |
 | `test-rust`      | macOS, Windows, and Ubuntu 22.04, each on its own, when needed | `pnpm build:web`, then `pnpm lint:rust` and `pnpm test:rust`. On Ubuntu it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding you did not regenerate and commit fails the run |
 | `ci-passed`      | Ubuntu                                                         | Passes when no job above failed or was cancelled. The ruleset requires this one check, because the `test-rust` legs vary by pull request                                                                       |
@@ -114,6 +114,11 @@ After changing a `uses:` line or adding a workflow, run `gh actions-lock` (insta
 
 ### Dependency updates
 
+- **Tauri moves in one pull request.** The Tauri build refuses a Tauri crate and its JS package on different minor releases: `tauri` with `@tauri-apps/api`, and each `tauri-plugin-<name>` with `@tauri-apps/plugin-<name>`. Patch releases may differ.
+  - Dependabot's `tauri` group in `.github/dependabot.yml` spans npm and cargo, so one pull request bumps both sides. The regular npm and cargo entries ignore the Tauri packages, so neither side moves alone.
+  - The `tauri` crate is pinned exactly (`=2.x.y` in `src-tauri/Cargo.toml`), because its `unstable` window APIs have no semver promise. Dependabot raises the pin.
+  - `pnpm check:tauri-versions` runs in CI on every pull request and fails when a pair is on different minor releases. No pull request runs the Tauri build, so without it a mismatch would show up only in the release build.
+  - Plugins depend on their own range of `@tauri-apps/api`. The override in `pnpm-workspace.yaml` points them at the version in `package.json`, so one copy ships.
 - **A Dependabot pull request can fail `pnpm install`.** `minimumReleaseAge` in `pnpm-workspace.yaml` also applies to transitive packages, which Dependabot's cooldown does not check. Re-run CI once the flagged version is 7 days old. For an urgent security fix, add that exact version (`<package>@<version>`) under `minimumReleaseAgeExclude` in the pull request.
 - **npm packages get no Dependabot security alerts.** pnpm 12 writes `pnpm-lock.yaml` as two YAML documents, which GitHub's dependency graph does not read (checked 2026-12-09). Run `pnpm audit` instead.
 
