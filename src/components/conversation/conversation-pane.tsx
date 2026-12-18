@@ -2,7 +2,7 @@ import { VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
-import { isNotificationEvent, isWholeThread } from '../../inbox/home-of';
+import { isNotificationEvent, isThreadUnread, isWholeThread } from '../../inbox/home-of';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { itemKey, listNoun, resolveItem } from '../../inbox/select-items';
 import { applyPending, useInboxStore } from '../../store/inbox-store';
@@ -148,7 +148,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       if (attention?.unread) {
         runTriageAction('read', [item.key], { announce: false });
       }
-    } else if ((item.thread.unread || attention?.unread) && !item.thread.isDone) {
+    } else if (isThreadUnread(item.thread) && !item.thread.isDone) {
       runTriageAction('read', [item.thread.id], { announce: false });
     }
   }, [item, attention, showsWholeThread, hasNewUpdates, unavailableReason, lastGoodSync]);

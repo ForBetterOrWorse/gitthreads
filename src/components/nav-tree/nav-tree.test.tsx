@@ -62,13 +62,13 @@ describe('NavTree', () => {
   });
 
   describe('Inbox', () => {
-    it('should start on Inbox, alone in its own tree, counting every unread list item', () => {
+    it('should start on Inbox, alone in its own tree, counting every unread thread', () => {
       useViewStore.setState({ nav: useViewStore.getInitialState().nav });
       render(<NavTree />);
 
       const inbox = screen.getByRole('tree', { name: 'Inbox' });
       expect(within(inbox).getAllByRole('treeitem')).toHaveLength(1);
-      expect(within(inbox).getByRole('treeitem', { name: 'Inbox, 5 unread' })).toHaveAttribute('aria-current', 'true');
+      expect(within(inbox).getByRole('treeitem', { name: 'Inbox, 4 unread' })).toHaveAttribute('aria-current', 'true');
     });
 
     it('should select Inbox when it is clicked', async () => {
@@ -76,7 +76,7 @@ describe('NavTree', () => {
       useViewStore.setState({ nav: { kind: 'bookmarked' } });
       render(<NavTree />);
 
-      await user.click(screen.getByRole('treeitem', { name: 'Inbox, 5 unread' }));
+      await user.click(screen.getByRole('treeitem', { name: 'Inbox, 4 unread' }));
 
       expect(useViewStore.getState().nav).toEqual({ kind: 'inbox' });
     });

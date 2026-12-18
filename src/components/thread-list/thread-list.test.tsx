@@ -284,7 +284,7 @@ describe('ThreadList', () => {
   });
 
   it.each<[string, NavKey, string]>([
-    ['Inbox is empty', { kind: 'inbox' }, 'No items in Inbox'],
+    ['Inbox is empty', { kind: 'inbox' }, 'No threads in Inbox'],
     ['Need attention is empty', { kind: 'attention' }, 'Nothing needs your attention'],
     ['Bookmarked is empty', bookmarked, 'No bookmarked threads'],
     ['a repo is empty', { kind: 'repo', repo: 'acme/web' }, 'No threads in acme/web'],
@@ -299,7 +299,7 @@ describe('ThreadList', () => {
   });
 
   it.each<[string, NavKey, 'view' | 'all', string]>([
-    ['Inbox', { kind: 'inbox' }, 'view', 'Items in Inbox'],
+    ['Inbox', { kind: 'inbox' }, 'view', 'Threads in Inbox'],
     ['an attention category', { kind: 'attention', category: 'mention' }, 'view', 'Items in Mentioned you'],
     ['Your PRs', { kind: 'authored', subject: 'pr' }, 'view', 'Threads in Your PRs'],
     ['a repo', { kind: 'repo', repo: 'acme/web' }, 'view', 'Threads in acme/web'],
@@ -690,7 +690,7 @@ describe('ThreadList', () => {
 
       await user.type(screen.getByRole('textbox', { name: 'Search titles and numbers' }), 'login');
 
-      expect(screen.getByRole('heading', { name: 'No items match the filters' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'No threads match the filters' })).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Clear filters' }));
       expect(screen.getAllByRole('row')).toHaveLength(1);
     });

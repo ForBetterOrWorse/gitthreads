@@ -837,11 +837,10 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
     .collect()
 }
 
-/// The unread count of the app icon: unread items, the unit the sidebar counts. An item is one row
-/// of a list: an attention item in Need attention, a thread item everywhere else. A thread unread as a whole counts once
-/// per uncleared whole-thread item, or once in its home list when it has none. An event item counts once
-/// when one of its events is unread. The action queue applies: a queued done leaves the thread out (unless
-/// it is auto-done's and failing) and a queued read counts none of its items.
+/// The unread count of the app icon: the unread threads in Inbox, which shows each thread once. A thread
+/// counts once when it is unread as a whole or one of its uncleared events is unread. The action queue
+/// applies: a queued done leaves the thread out (unless it is auto-done's and failing) and a queued read
+/// counts none of its items.
 pub fn unread_item_count(conn: &Connection) -> rusqlite::Result<i64> {
     let whole_thread = AttentionCategory::ALL
         .into_iter()
@@ -853,14 +852,11 @@ pub fn unread_item_count(conn: &Connection) -> rusqlite::Result<i64> {
     conn.query_row(
         &format!(
             "SELECT COALESCE(SUM(
-                 CASE WHEN unread THEN MAX(whole_thread_items, 1) ELSE 0 END + event_items
+                 CASE WHEN unread OR event_items > 0 THEN 1 ELSE 0 END
              ), 0)
              FROM (
                  SELECT
                      (t.local_unread = 1 OR t.unread_remote = 1) AND q.want_read IS NULL AS unread,
-                     (SELECT COUNT(DISTINCT a.category) FROM attention_event a
-                      WHERE a.thread_id = t.id
-                        AND a.cleared = 0 AND a.category IN ({whole_thread})) AS whole_thread_items,
                      CASE WHEN q.want_read IS NULL THEN
                          (SELECT COUNT(DISTINCT a.category) FROM attention_event a
                           WHERE a.thread_id = t.id
@@ -1267,14 +1263,14 @@ mod tests {
                 true,
                 &[Mention],
                 none,
-                2,
+                1,
             ),
             (
                 "two event categories on a read thread",
                 false,
                 &[Mention, Assign],
                 none,
-                2,
+                1,
             ),
             (
                 "two events of one category",
@@ -1302,7 +1298,7 @@ mod tests {
                 true,
                 &[ApprovalRequested, SecurityAlert],
                 none,
-                2,
+                1,
             ),
             ("unread thread without items", true, &[], none, 1),
             (
@@ -1337,7 +1333,7 @@ mod tests {
     fn should_drop_only_the_item_when_done_clears_an_event_item() {
         let (_dir, mut conn) = temp_db();
         item_count_thread(&mut conn, "1", true, &[AttentionCategory::Mention]);
-        assert_eq!(unread_item_count(&conn).unwrap(), 2);
+        assert_eq!(unread_item_count(&conn).unwrap(), 1);
         attention_events::clear(&conn, "1", Some(AttentionCategory::Mention)).unwrap();
         assert_eq!(unread_item_count(&conn).unwrap(), 1);
         mark_read_local(&conn, &ids(&["1"]), "2026-11-20T09:00:00Z").unwrap();
@@ -1376,7 +1372,7 @@ mod tests {
         );
         let before = list_for_ui(&conn).unwrap();
         assert!(before[0].unread && before[0].attention.iter().all(|item| item.unread));
-        assert_eq!(unread_item_count(&conn).unwrap(), 2);
+        assert_eq!(unread_item_count(&conn).unwrap(), 1);
 
         queue(&conn, "1", Wanted::Read);
         let after = list_for_ui(&conn).unwrap();

@@ -140,7 +140,7 @@ The database is SQLite through `rusqlite` (bundled), and the code is in `src-tau
 - **Subscription.** GitHub's notification list carries no subscription state, so `thread.unsubscribed` stores the `ignored` value of the app's last `PUT .../subscription`. Newer activity resets it, because GitHub notifies an ignored thread only after an @mention, assignment, or review request lifts the ignore (`docs/adr/2026-11-26-local-subscription-state.md`).
 - **Queue overlay.** `list_for_ui` and `unread_item_count` left-join `action_queue` and show the wanted state without writing the thread row, so deleting a queue row reverts the screen.
 - **Preserved on upsert.** Local state and activity-check results survive a notification upsert. Only an activity check changes the activity-check columns.
-- **Unread item count.** `threads::unread_item_count` counts unread list items the way the sidebar does. It is the dock badge, the MCP summary's `unreadCount`, and Inbox's badge from `buildNavTree` when nothing is held.
+- **Unread item count.** `threads::unread_item_count` counts the unread threads of Inbox, once each, the way the sidebar does. It is the dock badge, the MCP summary's `unreadCount`, and Inbox's badge from `buildNavTree` when nothing is held.
 
 ## Credentials and session
 

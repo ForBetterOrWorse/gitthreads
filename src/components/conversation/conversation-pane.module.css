@@ -8,6 +8,8 @@
   flex: 1;
   min-block-size: 0;
   overflow-y: auto;
+  /* Contains absolutely positioned descendants, such as hidden screen reader text, so they cannot stretch the page. */
+  position: relative;
   padding: var(--base-size-16);
 }
 

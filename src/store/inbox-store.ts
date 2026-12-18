@@ -8,7 +8,7 @@ import type { TriageKind } from '../ipc/bindings/TriageKind';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import { clearAttention, getInbox, markDone, markRead, markUnread, setAttentionRead, setBookmarked, subscribe, unsubscribe } from '../ipc/commands';
 import { isWholeThread } from '../inbox/home-of';
-import { parseItemKey, selectItems, type ListItem } from '../inbox/select-items';
+import { isItemUnread, parseItemKey, selectItems, type ListItem } from '../inbox/select-items';
 import { buildNavTree } from '../inbox/build-nav-tree';
 import { isNavShown } from '../inbox/sidebar-rows';
 import { describeLocalFailure, type Noun } from '../components/feedback/github-errors';
@@ -262,21 +262,23 @@ function inboxItems(threads: Thread[]): ListItem[] {
   return selectItems(threads, { nav: { kind: 'inbox' }, filters: NO_FILTERS, query: '', scope: 'view' });
 }
 
-/** A value that changes when the item's activity does: an attention item's event ids, a thread item's `updatedAt`. */
-function itemVersion(item: ListItem): string {
-  return item.attention ? item.attention.events.map((event) => event.id).join(',') : item.thread.updatedAt;
+/** The ids of a thread's attention events. A new mention or request can arrive without moving the thread's `updatedAt`. */
+function attentionEventIds(thread: Thread): string[] {
+  return thread.attention.flatMap((attention) => attention.events.map((event) => event.id));
 }
 
-/** True when `item` of the newest snapshot has activity that `shown`, the same item on screen (if any), lacks. */
+/** A value that changes when the thread's activity does: its `updatedAt` and its attention event ids. */
+function itemVersion(item: ListItem): string {
+  return `${item.thread.updatedAt}:${attentionEventIds(item.thread).join(',')}`;
+}
+
+/** True when `item` of the newest snapshot has activity that `shown`, the same thread on screen (if any), lacks. */
 function hasNewerActivity(item: ListItem, shown: ListItem | undefined): boolean {
-  if (shown === undefined) {
+  if (shown === undefined || item.thread.updatedAt > shown.thread.updatedAt) {
     return true;
   }
-  if (item.attention) {
-    const shownEventIds = new Set(shown.attention?.events.map((event) => event.id));
-    return item.attention.events.some((event) => !shownEventIds.has(event.id));
-  }
-  return item.thread.updatedAt > shown.thread.updatedAt;
+  const shownEventIds = new Set(attentionEventIds(shown.thread));
+  return attentionEventIds(item.thread).some((id) => !shownEventIds.has(id));
 }
 
 /**
@@ -288,8 +290,7 @@ function newItems(shown: Thread[], incoming: Thread[]): Map<string, string> {
   const shownItems = new Map(inboxItems(shown).map((item) => [item.key, item]));
   const found = new Map<string, string>();
   for (const item of inboxItems(incoming)) {
-    const unread = item.attention ? item.attention.unread : item.thread.unread;
-    if (unread && hasNewerActivity(item, shownItems.get(item.key))) {
+    if (isItemUnread(item) && hasNewerActivity(item, shownItems.get(item.key))) {
       found.set(item.key, `${item.key}@${itemVersion(item)}`);
     }
   }
