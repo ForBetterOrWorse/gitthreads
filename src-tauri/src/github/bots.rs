@@ -45,6 +45,7 @@ mod tests {
 
     fn ok(status: u16, body: &str) -> Result<RestResponse, RequestError> {
         Ok(RestResponse {
+            op: "Test",
             status,
             headers: HeaderMap::new(),
             body: body.to_owned(),

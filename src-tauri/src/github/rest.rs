@@ -4,11 +4,13 @@ use secrecy::SecretString;
 use serde::de::DeserializeOwned;
 
 use super::limits::{Api, RequestError, classify};
-use super::{GitHubClient, body_message, read_response, record_failure};
+use super::{GitHubClient, body_message, decode_text, read_response, record_failure};
 use crate::diagnostics::event::Api as LoggedApi;
 
 #[derive(Debug, Clone)]
 pub struct RestResponse {
+    /// The operation name the request was sent under.
+    pub op: &'static str,
     pub status: u16,
     pub headers: HeaderMap,
     pub body: String,
@@ -16,10 +18,7 @@ pub struct RestResponse {
 
 impl RestResponse {
     pub fn json<T: DeserializeOwned>(&self) -> Result<T, RequestError> {
-        serde_json::from_str(&self.body).map_err(|_| RequestError::Http {
-            status: self.status,
-            message: "unexpected response body".to_owned(),
-        })
+        decode_text(self.op, &self.body)
     }
 }
 
@@ -105,6 +104,7 @@ impl GitHubClient {
         if raw.status == StatusCode::NOT_MODIFIED.as_u16() {
             self.gate.note_answer(Api::Rest);
             return Ok(RestResponse {
+                op,
                 status: raw.status,
                 headers: raw.headers,
                 body: raw.body,
@@ -126,6 +126,7 @@ impl GitHubClient {
             return Err(error);
         }
         Ok(RestResponse {
+            op,
             status: raw.status,
             headers: raw.headers,
             body: raw.body,
@@ -388,6 +389,47 @@ mod tests {
             )
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn should_record_the_field_path_of_a_rest_parse_failure_and_never_the_value() {
+        #[derive(serde::Deserialize, Debug)]
+        struct Items {
+            #[allow(dead_code)]
+            items: Vec<Item>,
+        }
+        #[derive(serde::Deserialize, Debug)]
+        struct Item {
+            #[allow(dead_code)]
+            id: u64,
+        }
+        let lines = crate::diagnostics::test_log::lines_during(|| {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let server = MockServer::start().await;
+                Mock::given(method("GET"))
+                    .respond_with(
+                        ResponseTemplate::new(200)
+                            .set_body_json(json!({"items": [{"id": 1}, {"id": "canary-repo"}]})),
+                    )
+                    .mount(&server)
+                    .await;
+                let response = mock_client(&server.uri())
+                    .rest_get("RestParseProbe", "/x", &SecretString::from(TOKEN), None)
+                    .await
+                    .unwrap();
+                let _ = response.json::<Items>();
+            });
+        });
+        let line = lines
+            .iter()
+            .find(|line| line.contains("op=RestParseProbe"))
+            .expect("a parse.failed line");
+        assert!(
+            line.starts_with("ERROR parse.failed op=RestParseProbe type=")
+                && line.ends_with(" path=items[1].id"),
+            "{line}"
+        );
+        assert!(lines.iter().all(|line| !line.contains("canary")));
     }
 
     #[test]
