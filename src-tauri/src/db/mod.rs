@@ -13,6 +13,8 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
+use crate::diagnostics::{self, DiagEvent};
+
 pub const SCHEMA_VERSION: i32 = 13;
 
 const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
@@ -43,7 +45,11 @@ pub enum OpenError {
 
 pub fn open(path: &Path) -> Result<Connection, OpenError> {
     let conn = Connection::open(path)?;
-    init(&conn)?;
+    let migrated_from = init(&conn)?;
+    diagnostics::record(DiagEvent::DbOpened {
+        schema_version: SCHEMA_VERSION as u32,
+        migrated_from,
+    });
     Ok(conn)
 }
 
@@ -82,13 +88,15 @@ pub fn open_in_memory() -> Result<Connection, OpenError> {
 }
 
 /// Checks the version before anything else, because switching the journal mode writes to the file.
-fn init(conn: &Connection) -> Result<(), OpenError> {
+/// Returns the version the file was at when a migration changed it. A new file has none.
+fn init(conn: &Connection) -> Result<Option<u32>, OpenError> {
     let current = user_version(conn)?;
     if current > SCHEMA_VERSION {
         return Err(OpenError::SchemaTooNew { found: current });
     }
     conn.pragma_update(None, "journal_mode", "WAL")?;
-    migrate(conn, &MIGRATIONS, current)
+    migrate(conn, &MIGRATIONS, current)?;
+    Ok((0 < current && current < SCHEMA_VERSION).then_some(current as u32))
 }
 
 /// Runs the migrations after `current`, each in its own transaction, then turns foreign keys on.
@@ -311,6 +319,19 @@ mod tests {
         INSERT INTO alert_rule (scope, key, enabled) VALUES ('group', 'g', 0);
         INSERT INTO alert_rule (scope, key, enabled) VALUES ('repo', 'o/r', 1);
     ";
+
+    /// The diagnostic log names the version a migration started from, and only when one ran.
+    #[test]
+    fn should_report_the_version_a_migration_started_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let fresh = Connection::open(dir.path().join("fresh.sqlite3")).unwrap();
+        assert_eq!(init(&fresh).unwrap(), None, "a new file");
+        assert_eq!(init(&fresh).unwrap(), None, "a file at the current version");
+        let old = Connection::open(dir.path().join("v1.sqlite3")).unwrap();
+        old.execute_batch(INITIAL_SCHEMA).unwrap();
+        old.pragma_update(None, "user_version", 1).unwrap();
+        assert_eq!(init(&old).unwrap(), Some(1));
+    }
 
     #[test]
     fn should_open_a_version_1_database_at_the_current_version_with_its_data_intact() {

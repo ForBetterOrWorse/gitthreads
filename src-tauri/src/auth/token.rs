@@ -61,7 +61,7 @@ pub async fn validate_token(
     }
 
     let response = client
-        .rest_get("/user", &token, None)
+        .rest_get("Viewer", "/user", &token, None)
         .await
         .map_err(sign_in_error)?;
     check_scopes(&granted_scopes(&response.headers)?)?;

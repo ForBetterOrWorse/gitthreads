@@ -4,13 +4,14 @@ use chrono::{DateTime, Utc};
 use secrecy::SecretString;
 use tokio::time::Instant;
 
-use super::activity_check::{CheckError, CheckRun, with_db};
+use super::activity_check::{CheckError, CheckRun, record_run_failure, with_db};
 use crate::conversation::ci_run::{
     CiMatch, PrLink, RawPull, RawRunsResponse, head_search_path, pr_for_branch,
     pr_from_head_search, resolve_match, runs_request_path,
 };
 use crate::db::account;
 use crate::db::threads::{self, CiLinkThread};
+use crate::diagnostics::event::CheckKind;
 use crate::github::GitHubClient;
 use crate::github::limits::RequestError;
 use crate::state::ClosableDb;
@@ -35,7 +36,10 @@ async fn find_pr(
     thread: &CiLinkThread,
 ) -> Result<Found, RequestError> {
     let runs_path = runs_request_path(&thread.repo_owner, &thread.repo_name, &thread.title.branch);
-    let runs: RawRunsResponse = client.rest_get(&runs_path, token, None).await?.json()?;
+    let runs: RawRunsResponse = client
+        .rest_get("CiRuns", &runs_path, token, None)
+        .await?
+        .json()?;
     let ci_match = DateTime::parse_from_rfc3339(&thread.updated_at)
         .ok()
         .and_then(|at| {
@@ -61,7 +65,10 @@ async fn find_pr(
                 &owner,
                 &thread.title.branch,
             );
-            let pulls: Vec<RawPull> = client.rest_get(&path, token, None).await?.json()?;
+            let pulls: Vec<RawPull> = client
+                .rest_get("CiPulls", &path, token, None)
+                .await?
+                .json()?;
             pr_from_head_search(&pulls)
         }
         other => other,
@@ -104,6 +111,7 @@ pub async fn run_links(
     run.error = link_threads(client, token, db, stopped, deadline, &mut run.changed)
         .await
         .err();
+    record_run_failure(CheckKind::CiRun, run.error.as_ref());
     run
 }
 

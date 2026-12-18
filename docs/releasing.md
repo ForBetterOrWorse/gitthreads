@@ -28,8 +28,8 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 
 **5. `publish` finishes the release.**
 
-- It checks that exactly 9 files arrived and writes `latest.json`.
-- It attaches 10 files and flips the draft to published and Latest.
+- It checks that exactly 12 files arrived and writes `latest.json`.
+- It attaches 13 files and flips the draft to published and Latest.
 - Installed apps see it within four hours.
 
 **Summary:** Merging feature PRs never builds anything. The release PR merge is the only trigger for a build, and the build waits for the CI checks on that commit. A failed check or build leaves a draft that users can't see (see "If a release fails").
@@ -55,13 +55,13 @@ Squash merging is the only merge method and the PR title becomes the commit on `
 
 The release pull request bumps the app's version in `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` through `extra-files` entries of type `toml`. release-please parses a TOML file into objects of the form `{ start, end, value }`, so a `jsonpath` filter compares a key's `.value`: `$.package[?(@.name.value == 'gitthreads')].version`. A path that matches nothing does not fail the run. release-please logs `No entries modified` and leaves the file unchanged, so after a release pull request opens, check that it changes both Cargo files (release-please 17.12.0, checked 2026-12-04).
 
-| Job              | Runs on                          | What it does                                                                                                                                                                                                                                                                                                                                                                                |
-| ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `release-please` | Ubuntu                           | When the release pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Leaves the release pull request to `release-pr`. Runs no repository code, because it can write to the repository                                                                                                                                                     |
-| `ci`             | The runners of `ci.yml`          | Only when a release was created. Calls `ci.yml`, so the release commit passes the same checks as a pull request, on every system. Read-only token, no environment                                                                                                                                                                                                                           |
-| `release-pr`     | Ubuntu                           | When no release was created. Opens or updates the release pull request. Runs no repository code, because it can write to the repository                                                                                                                                                                                                                                                     |
-| `build`          | macOS, Windows, and Ubuntu 22.04 | Only after `ci` passes. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                                                                                                                             |
-| `publish`        | Ubuntu                           | Checks that the build legs produced exactly the 9 expected files, writes `latest.json` from them, attaches all 10 files, puts an Installation section (the file to download per system and the install steps for macOS, Windows, and Linux, each in a collapsible block) in the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
+| Job              | Runs on                          | What it does                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `release-please` | Ubuntu                           | When the release pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Leaves the release pull request to `release-pr`. Runs no repository code, because it can write to the repository                                                                                                                                                      |
+| `ci`             | The runners of `ci.yml`          | Only when a release was created. Calls `ci.yml`, so the release commit passes the same checks as a pull request, on every system. Read-only token, no environment                                                                                                                                                                                                                            |
+| `release-pr`     | Ubuntu                           | When no release was created. Opens or updates the release pull request. Runs no repository code, because it can write to the repository                                                                                                                                                                                                                                                      |
+| `build`          | macOS, Windows, and Ubuntu 22.04 | Only after `ci` passes. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                                                                                                                              |
+| `publish`        | Ubuntu                           | Checks that the build legs produced exactly the 12 expected files, writes `latest.json` from them, attaches all 13 files, puts an Installation section (the file to download per system and the install steps for macOS, Windows, and Linux, each in a collapsible block) in the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
 
 ## What GitHub needs
 
@@ -84,14 +84,23 @@ The workflow needs a GitHub App, two environments, and a ruleset. Without the Ap
 
 ## Check the release
 
-When the Release workflow finishes, the release on GitHub is marked Latest and has 10 files:
+When the Release workflow finishes, the release on GitHub is marked Latest and has 13 files:
 
 - macOS: the `.dmg`, `GitThreads.app.tar.gz`, and its `.sig`.
 - Windows: the `-setup.exe` and its `.sig`.
 - Linux: the `.AppImage`, `.deb`, and their `.sig` files.
+- Source maps: `gitthreads-<version>-sourcemaps-macos.tar.gz`, `-windows.tar.gz`, and `-linux.tar.gz`. See "Source maps".
 - `latest.json`, with the entries `darwin-aarch64`, `windows-x86_64`, `linux-x86_64`, and `linux-x86_64-deb`.
 
 Installed copies find the new version within four hours (see "New versions" in `docs/development.md` for how to test the updater locally).
+
+## Source maps
+
+The webview log records an error as minified positions, such as `index-Bx3k9.js:1:48213`. The release's source maps turn them back into source lines.
+
+- Vite writes the maps with `build.sourcemap: 'hidden'`, so the bundle has no `sourceMappingURL` comment. `scripts/move-source-maps.mjs` moves them from `dist` to `source-maps/` (git-ignored) before Tauri bundles `dist`, so the installed app carries no maps. The build fails when it produces none.
+- Each build leg packs `source-maps/` into `gitthreads-<version>-sourcemaps-<system>.tar.gz`, and `publish` attaches the three archives to the release.
+- To read a logged frame, download the archive for the reporter's system, extract it, and look up the position in the map named like the logged file plus `.map` (`assets/index-Bx3k9.js.map`).
 
 ## If a release fails
 

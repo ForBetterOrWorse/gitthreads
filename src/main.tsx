@@ -17,8 +17,20 @@ import '@primer/primitives/dist/css/functional/typography/typography.css';
 import '@primer/primitives/dist/css/functional/motion/motion.css';
 import './global.css';
 import { App } from './app';
+import { reportError } from './diagnostics/report-error';
 
-createRoot(document.getElementById('root')!).render(
+window.addEventListener('error', (event) => reportError('uncaught', event.error));
+window.addEventListener('unhandledrejection', (event) => reportError('rejection', event.reason));
+
+// These replace React's defaults, which log the error to the console, so they log it too. The
+// uncaught default also raises a window `error` event; this one does not, so a render error is
+// reported once.
+function onRenderError(error: unknown) {
+  console.error(error);
+  reportError('render', error);
+}
+
+createRoot(document.getElementById('root')!, { onUncaughtError: onRenderError, onCaughtError: onRenderError }).render(
   <StrictMode>
     <App />
   </StrictMode>

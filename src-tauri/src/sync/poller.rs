@@ -29,6 +29,8 @@ use crate::db::account::{self, PollState, poll_state};
 use crate::db::alert_rules;
 use crate::db::attention_events::{self, AttentionEventKey};
 use crate::db::threads::{self, AlertRow};
+use crate::diagnostics::event::FailureKind;
+use crate::diagnostics::{DiagEvent, record};
 use crate::dto::{InboxChangeSource, InboxChanged, Session, SessionStatus, SyncState, SyncStatus};
 use crate::github::limits::RequestError;
 use crate::github::notification::Notification;
@@ -98,7 +100,10 @@ impl TauriEvents {
 impl SyncEvents for TauriEvents {
     fn inbox_changed(&self, new_thread_ids: &[String], source: InboxChangeSource) {
         #[cfg(debug_assertions)]
-        eprintln!("gitthreads: inbox-changed ({} new)", new_thread_ids.len());
+        crate::diagnostics::debug_line(format_args!(
+            "gitthreads: inbox-changed ({} new)",
+            new_thread_ids.len()
+        ));
         let _ = self.app.emit(
             INBOX_CHANGED_EVENT,
             InboxChanged::from_sync(new_thread_ids, source),
@@ -217,6 +222,17 @@ enum Work {
     RefreshCheck,
 }
 
+impl Work {
+    fn stage(self) -> &'static str {
+        match self {
+            Work::Launch => "launch",
+            Work::Reconcile => "reconcile",
+            Work::Poll => "poll",
+            Work::RefreshCheck => "refresh_check",
+        }
+    }
+}
+
 /// A full walk is due when none has started yet, when the last one started an hour ago or more,
 /// or when the clock moved back past it. Timing from the start keeps a walk that fails partway
 /// from repeating every poll.
@@ -260,6 +276,50 @@ enum Failure {
     SignInUnreadable,
     Other,
     Stopped,
+}
+
+impl Failure {
+    /// The failure's class for the diagnostic log. A stop is not a failure.
+    fn kind(&self) -> Option<FailureKind> {
+        match self {
+            Failure::Offline => Some(FailureKind::Offline),
+            Failure::RateLimited(_) => Some(FailureKind::RateLimited),
+            Failure::Unauthorized => Some(FailureKind::Unauthorized),
+            Failure::SignInUnreadable => Some(FailureKind::SignInUnreadable),
+            Failure::Other => Some(FailureKind::Other),
+            Failure::Stopped => None,
+        }
+    }
+}
+
+/// How many units of work in a row failed. The log shows a streak at its start and whenever the
+/// kind changes, then its end, so a long outage does not fill it.
+#[derive(Debug, Default)]
+struct FailureStreak {
+    count: u32,
+    last_kind: Option<FailureKind>,
+}
+
+impl FailureStreak {
+    fn failed(&mut self, stage: &'static str, kind: FailureKind) {
+        self.count += 1;
+        if self.last_kind != Some(kind) {
+            record(DiagEvent::SyncFailed {
+                stage,
+                kind,
+                consecutive: self.count,
+            });
+        }
+        self.last_kind = Some(kind);
+    }
+
+    fn succeeded(&mut self) {
+        if self.count > 0 {
+            record(DiagEvent::SyncRecovered { after: self.count });
+            self.count = 0;
+            self.last_kind = None;
+        }
+    }
 }
 
 impl From<RequestError> for Failure {
@@ -411,6 +471,9 @@ struct Syncer {
     /// Consecutive ticks that failed for another reason; picks the next wait.
     other_failures: usize,
     check_failures: CheckFailures,
+    /// The kind of unit that ran last, named in the log when it fails.
+    stage: &'static str,
+    streak: FailureStreak,
     /// When the last branch check sent a request. `None` until the first one after launch.
     last_branch_check: Option<Instant>,
     /// Set when a sign-in started this session; the first launch attempt takes it. A retry after
@@ -447,6 +510,8 @@ impl Syncer {
             last_success_before_tick: stored.last_success_at.clone(),
             other_failures: 0,
             check_failures: CheckFailures::default(),
+            stage: Work::Launch.stage(),
+            streak: FailureStreak::default(),
             last_branch_check: None,
             user_checked_by_sign_in: false,
             teams_unconfirmed: false,
@@ -550,7 +615,7 @@ impl Syncer {
         Ok(self
             .shared
             .github
-            .rest_get(target, token, if_none_match)
+            .rest_get("Notifications", target, token, if_none_match)
             .await?)
     }
 
@@ -636,6 +701,7 @@ impl Syncer {
     /// more with the new token; a second `401` ends it. Page applies are upserts, so a repeat is safe.
     async fn run_work(&mut self, work: Work) -> Result<(), Failure> {
         self.tick_started = Instant::now();
+        self.stage = work.stage();
         self.last_success_before_tick
             .clone_from(&self.last_success_at);
         let token = self.token().await?;
@@ -677,11 +743,18 @@ impl Syncer {
 
     /// A later stage that fails for another reason leaves its work queued for the next tick. The
     /// tick that already walked or polled still succeeds, so a failing stage cannot rerun the walk.
-    fn tolerate_other(&self, result: Result<(), Failure>, stage: &str) -> Result<(), Failure> {
+    /// The checks record their own failures, so this only notes the retry for a developer.
+    fn tolerate_other(
+        &self,
+        result: Result<(), Failure>,
+        stage: &'static str,
+    ) -> Result<(), Failure> {
         match result {
             Err(Failure::Other) => {
                 #[cfg(debug_assertions)]
-                eprintln!("gitthreads: {stage} failed, retrying next tick");
+                crate::diagnostics::debug_line(format_args!(
+                    "gitthreads: {stage} failed, retrying next tick"
+                ));
                 #[cfg(not(debug_assertions))]
                 let _ = stage;
                 Ok(())
@@ -1095,6 +1168,9 @@ impl Syncer {
     async fn settle(&mut self, result: Result<(), Failure>) -> Next {
         if result.is_ok() {
             self.other_failures = 0;
+            self.streak.succeeded();
+        } else if let Some(kind) = result.as_ref().err().and_then(Failure::kind) {
+            self.streak.failed(self.stage, kind);
         }
         match result {
             Ok(()) => {
@@ -1268,7 +1344,10 @@ pub async fn run(
             return;
         }
         #[cfg(debug_assertions)]
-        eprintln!("gitthreads: poll {}", chrono::Utc::now().to_rfc3339());
+        crate::diagnostics::debug_line(format_args!(
+            "gitthreads: poll {}",
+            chrono::Utc::now().to_rfc3339()
+        ));
         let result = syncer.run_work(work).await;
         let settled = syncer.settle(result).await;
         syncer.refresh_requested = false;
@@ -1311,6 +1390,36 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const ACCOUNT_ID: i64 = 42;
+
+    #[test]
+    fn should_count_failures_in_a_row_and_record_the_recovery() {
+        let mut streak = FailureStreak::default();
+        // Tests run in parallel and share the log, so this streak uses its own stage name and a
+        // length no other test reaches.
+        let lines = crate::diagnostics::test_log::lines_during(|| {
+            for kind in [
+                FailureKind::Offline,
+                FailureKind::Offline,
+                FailureKind::ServerError,
+                FailureKind::ServerError,
+            ] {
+                streak.failed("streak_test", kind);
+            }
+            streak.succeeded();
+            streak.succeeded();
+        });
+        let expected = [
+            "WARN sync.failed stage=streak_test kind=offline consecutive=1",
+            "WARN sync.failed stage=streak_test kind=server_error consecutive=3",
+            "INFO sync.recovered after=4",
+        ];
+        let ours: Vec<String> = lines
+            .into_iter()
+            .filter(|line| line.contains("stage=streak_test") || line.ends_with("after=4"))
+            .collect();
+        assert_eq!(ours, expected);
+        assert_eq!(streak.count, 0);
+    }
 
     #[test]
     fn should_keep_first_seen_order_and_drop_duplicate_new_ids_across_pages() {

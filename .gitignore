@@ -50,3 +50,5 @@ Thumbs.db
 .cache/
 *.local
 *.bak
+# Source maps moved out of dist by the build
+source-maps/

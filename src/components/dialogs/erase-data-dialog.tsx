@@ -1,5 +1,5 @@
 import { Banner, Dialog, Stack, Text } from '@primer/react';
-import { useRef, useState } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import type { SignOutError } from '../../ipc/bindings/SignOutError';
 import { isSignOutError } from '../../ipc/commands';
 import { useSessionStore } from '../../store/session-store';
@@ -7,6 +7,8 @@ import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import styles from './erase-data-dialog.module.css';
 
 type EraseDataDialogProps = {
+  /** The control to focus when the dialog closes. */
+  returnFocusRef: RefObject<HTMLElement | null>;
   onClose: () => void;
 };
 
@@ -14,7 +16,7 @@ function eraseErrorText(error: SignOutError): string {
   return error.kind === 'credentialAccess' ? "Couldn't erase this account's data. Nothing was erased. Allow access when your computer asks, so GitThreads can remove your saved sign-in." : "Couldn't erase this account's data.";
 }
 
-export function EraseDataDialog({ onClose }: EraseDataDialogProps) {
+export function EraseDataDialog({ onClose, returnFocusRef }: EraseDataDialogProps) {
   const login = useSessionStore((state) => {
     const account = state.session?.account;
     if (!account) {
@@ -48,6 +50,7 @@ export function EraseDataDialog({ onClose }: EraseDataDialogProps) {
       role="alertdialog"
       title={`Erase ${login}'s data?`}
       width="large"
+      returnFocusRef={returnFocusRef}
       onClose={onClose}
       footerButtons={[
         { buttonType: 'default', content: 'Cancel', autoFocus: true, onClick: onClose },

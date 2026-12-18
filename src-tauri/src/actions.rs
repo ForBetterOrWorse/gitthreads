@@ -29,6 +29,8 @@ use crate::auth::refresh::{
 };
 use crate::db::action_queue::{self, FAILING_AFTER, Origin, QueueEntry, Wanted};
 use crate::db::{account, threads};
+use crate::diagnostics::event::{FailureKind, QueuedAction};
+use crate::diagnostics::{DiagEvent, record};
 use crate::dto::{
     ActionOutcome, InboxChangeSource, InboxChanged, QueueFailing, SendQueuedResult, SyncState,
     SyncStatus, TriageKind, UnsentCause,
@@ -62,6 +64,25 @@ impl NetworkAction {
             NetworkAction::MarkRead => Method::PATCH,
             NetworkAction::MarkDone => Method::DELETE,
             NetworkAction::Unsubscribe | NetworkAction::Subscribe => Method::PUT,
+        }
+    }
+
+    /// The request's name in the diagnostic log.
+    fn op(self) -> &'static str {
+        match self {
+            NetworkAction::MarkRead => "MarkRead",
+            NetworkAction::MarkDone => "MarkDone",
+            NetworkAction::Unsubscribe => "Unsubscribe",
+            NetworkAction::Subscribe => "Subscribe",
+        }
+    }
+
+    fn logged(self) -> QueuedAction {
+        match self {
+            NetworkAction::MarkRead => QueuedAction::MarkRead,
+            NetworkAction::MarkDone => QueuedAction::MarkDone,
+            NetworkAction::Unsubscribe => QueuedAction::Unsubscribe,
+            NetworkAction::Subscribe => QueuedAction::Subscribe,
         }
     }
 
@@ -814,7 +835,13 @@ impl Worker {
         let sent = self
             .shared
             .github
-            .rest_send(action.method(), &action.path(id), &token, action.body())
+            .rest_send(
+                action.op(),
+                action.method(),
+                &action.path(id),
+                &token,
+                action.body(),
+            )
             .await;
         self.last_sent_at = Some(self.shared.clock.now());
         match sent {
@@ -824,8 +851,10 @@ impl Worker {
             Err(RequestError::Unauthorized) => Ok(self.unauthorized().await),
             Err(RequestError::NotFound) => self.dropped(id),
             Err(
-                RequestError::Forbidden(_) | RequestError::Http { .. } | RequestError::GraphQl(_),
-            ) => self.failed(id),
+                error @ (RequestError::Forbidden(_)
+                | RequestError::Http { .. }
+                | RequestError::GraphQl(_)),
+            ) => self.failed(id, action, error.kind()),
         }
     }
 
@@ -894,7 +923,7 @@ impl Worker {
             NetworkAction::Unsubscribe | NetworkAction::Subscribe => {
                 match response_ignored(response) {
                     Some(ignored) => Some(ignored),
-                    None => return self.failed(thread_id),
+                    None => return self.failed(thread_id, action, FailureKind::BadBody),
                 }
             }
             NetworkAction::MarkRead | NetworkAction::MarkDone => None,
@@ -951,15 +980,28 @@ impl Worker {
     }
 
     /// Keeps the entry, so the screen keeps the change, and holds it until the next good sync.
-    fn failed(&mut self, thread_id: &str) -> Result<Step, Halt> {
-        let listed_again = self.with_db(|conn| {
+    fn failed(
+        &mut self,
+        thread_id: &str,
+        action: NetworkAction,
+        kind: FailureKind,
+    ) -> Result<Step, Halt> {
+        let (listed_again, attempt) = self.with_db(|conn| {
             action_queue::record_failure(conn, thread_id)?;
             let entry = action_queue::stored_entry(conn, thread_id)?;
             // Auto-done's Done stops hiding the thread once it is failing.
-            Ok(entry.origin == Origin::AutoDone
-                && entry.want_done
-                && entry.failures == FAILING_AFTER)
+            Ok((
+                entry.origin == Origin::AutoDone
+                    && entry.want_done
+                    && entry.failures == FAILING_AFTER,
+                entry.failures,
+            ))
         })?;
+        record(DiagEvent::ActionFailed {
+            action: action.logged(),
+            kind,
+            attempt,
+        });
         if listed_again {
             self.listing_changed()?;
         }

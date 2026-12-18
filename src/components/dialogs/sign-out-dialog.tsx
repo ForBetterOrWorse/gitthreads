@@ -1,5 +1,5 @@
 import { Banner, Dialog, Spinner, Stack, Text, type DialogButtonProps } from '@primer/react';
-import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState, type RefObject } from 'react';
 import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 import type { UnsentCause } from '../../ipc/bindings/UnsentCause';
 import { sendQueuedActions } from '../../ipc/commands';
@@ -13,11 +13,13 @@ const SEND_TIMEOUT_MS = 10_000;
 const SENDING_TEXT = 'Sending your recent changes to GitHub before signing out.';
 
 type SignOutDialogProps = {
+  /** The control to focus when the dialog closes. */
+  returnFocusRef: RefObject<HTMLElement | null>;
   /** Called when the user cancels, and after a sign-out attempt that left the app signed in. */
   onClose: () => void;
 };
 
-export function SignOutDialog({ onClose }: SignOutDialogProps) {
+export function SignOutDialog({ onClose, returnFocusRef }: SignOutDialogProps) {
   const signOut = useSessionStore((state) => state.signOut);
   const [attempt, setAttempt] = useState(0);
   const [unsent, setUnsent] = useState<UnsentCause | null>(null);
@@ -77,7 +79,7 @@ export function SignOutDialog({ onClose }: SignOutDialogProps) {
         ];
 
   return (
-    <Dialog title="Sign out" width="large" onClose={onClose} footerButtons={footerButtons}>
+    <Dialog title="Sign out" width="large" returnFocusRef={returnFocusRef} onClose={onClose} footerButtons={footerButtons}>
       {unsentMessage !== null ? (
         <Banner id={bannerId} variant="warning" title={unsentMessage.title} hideTitle>
           <Banner.Description>

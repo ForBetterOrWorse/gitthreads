@@ -14,6 +14,7 @@ use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
 use reqwest::redirect::Policy;
 use reqwest::{Client, RequestBuilder};
 use secrecy::{ExposeSecret, SecretString};
+use serde::de::DeserializeOwned;
 use url::Url;
 
 use crate::actions::{Clock, SystemClock};
@@ -203,6 +204,83 @@ pub fn next_link(headers: &HeaderMap) -> Option<String> {
     })
 }
 
+/// Records one failed request in the diagnostic log: which API and operation, the failure's class,
+/// and the HTTP status when GitHub answered. A request that never left because of a rate-limit
+/// hold, and an offline failure, are not recorded.
+pub(crate) fn record_failure(
+    api: crate::diagnostics::event::Api,
+    op: &'static str,
+    error: &RequestError,
+    status: Option<u16>,
+) {
+    // A connection failure says nothing about GitHub or the app, and the sync that hit it
+    // records the outage.
+    let kind = error.kind();
+    if kind == crate::diagnostics::event::FailureKind::Offline {
+        return;
+    }
+    crate::diagnostics::record(crate::diagnostics::DiagEvent::RequestFailed {
+        api,
+        op,
+        kind,
+        status,
+    });
+}
+
+/// Reads `text` as a `T`. A body that does not fit records `parse.failed` and fails as an
+/// unexpected body.
+pub(crate) fn decode_text<T: DeserializeOwned>(
+    op: &'static str,
+    text: &str,
+) -> Result<T, RequestError> {
+    serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(text))
+        .map_err(|error| parse_failed::<T>(op, &error))
+}
+
+/// Reads a JSON value as a `T`, like `decode_text`.
+pub(crate) fn decode_value<T: DeserializeOwned>(
+    op: &'static str,
+    value: serde_json::Value,
+) -> Result<T, RequestError> {
+    serde_path_to_error::deserialize(value).map_err(|error| parse_failed::<T>(op, &error))
+}
+
+/// Records where a decode failed: the type, and the field names down to the value that did not
+/// fit, never the value. A syntax error has no path.
+fn parse_failed<T>(
+    op: &'static str,
+    error: &serde_path_to_error::Error<serde_json::Error>,
+) -> RequestError {
+    use crate::diagnostics::validated::{FieldPath, Segment};
+    use serde_path_to_error::Segment as Step;
+
+    let path = if error.inner().classify() == serde_json::error::Category::Data {
+        error
+            .path()
+            .iter()
+            .map(|step| match step {
+                Step::Seq { index } => Some(Segment::Index(*index)),
+                Step::Map { key } => Some(Segment::Key(key)),
+                Step::Enum { variant } => Some(Segment::Variant(variant)),
+                Step::Unknown => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .filter(|segments| !segments.is_empty())
+            .and_then(FieldPath::new)
+    } else {
+        None
+    };
+    crate::diagnostics::record(crate::diagnostics::DiagEvent::ParseFailed {
+        op,
+        type_name: std::any::type_name::<T>(),
+        path,
+    });
+    RequestError::Http {
+        status: 200,
+        message: "unexpected response body".to_owned(),
+    }
+}
+
 pub(crate) fn transport_error(error: &reqwest::Error) -> RequestError {
     if error.is_connect() || error.is_timeout() {
         RequestError::Offline
@@ -223,7 +301,7 @@ pub(crate) struct RawResponse {
 /// Sends the request and reads the whole response. Every GitHub call goes through here, so debug builds log each one.
 pub(crate) async fn read_response(
     request: RequestBuilder,
-    operation: Option<&str>,
+    operation: &'static str,
 ) -> Result<RawResponse, RequestError> {
     let (client, built) = request.build_split();
     let built = built.map_err(|e| transport_error(&e))?;
@@ -231,12 +309,12 @@ pub(crate) async fn read_response(
     let (method, path) = (built.method().to_string(), built.url().path().to_owned());
     let sent = client.execute(built).await;
     #[cfg(debug_assertions)]
-    eprintln!(
+    crate::diagnostics::debug_line(format_args!(
         "{}",
         request_log_line(
             &method,
             &path,
-            operation,
+            Some(operation),
             match &sent {
                 Ok(response) => RequestOutcome::Response {
                     status: response.status().as_u16(),
@@ -245,7 +323,7 @@ pub(crate) async fn read_response(
                 Err(_) => RequestOutcome::Error,
             },
         )
-    );
+    ));
     #[cfg(not(debug_assertions))]
     let _ = operation;
     let response = sent.map_err(|e| transport_error(&e))?;
@@ -414,6 +492,73 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn source_files(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                source_files(&path, out);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                out.push((
+                    path.display().to_string(),
+                    std::fs::read_to_string(&path).unwrap(),
+                ));
+            }
+        }
+    }
+
+    /// A parse failure logs the field names down to the value that did not fit. Those names are
+    /// ours only while no response type is keyed by data (a map from repository name to value) and
+    /// no field holds an open-ended `Value` that a decode could fail inside. A `Value` accepts any
+    /// JSON, so the two allowed ones cannot fail: `Envelope::data` is decoded later by type, and
+    /// `GraphQlError::path` is a list of keys and indexes.
+    #[test]
+    fn should_hold_no_data_keyed_maps_in_github_responses() {
+        let maps = regex::Regex::new(r"\b(HashMap|BTreeMap)<String").unwrap();
+        let value = regex::Regex::new(r"\bValue\b").unwrap();
+        let declaration = regex::Regex::new(r"^(pub(\([a-z]+\))? )?(struct|enum) ").unwrap();
+        let test_module =
+            regex::Regex::new(r"\n#\[cfg\(test\)\]\n(pub(\([a-z]+\))? )?mod ").unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        source_files(&root.join("github"), &mut files);
+        source_files(&root.join("conversation"), &mut files);
+        assert!(!files.is_empty(), "no source files found");
+        for (file, source) in files {
+            // Test modules build their own fixtures. A `#[cfg(test)]` on a single item is not one.
+            let code = test_module.split(&source).next().unwrap_or_default();
+            let mut deserialized = false;
+            let mut inside: Option<String> = None;
+            for line in code.lines() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("#[derive(") {
+                    deserialized |= trimmed.contains("Deserialize");
+                } else if inside.is_none() && declaration.is_match(trimmed) {
+                    if deserialized && trimmed.ends_with('{') {
+                        inside = trimmed.split_whitespace().find_map(|word| {
+                            word.chars()
+                                .next()
+                                .filter(|c| c.is_uppercase())
+                                .map(|_| word.trim_end_matches('{').to_owned())
+                        });
+                    }
+                    deserialized = false;
+                } else if let Some(name) = &inside {
+                    if line == "}" {
+                        inside = None;
+                    } else if maps.is_match(trimmed) {
+                        panic!("{file}: `{name}` is deserialized and is keyed by data: {trimmed}");
+                    } else if !matches!(name.as_str(), "Envelope" | "GraphQlError")
+                        && value.is_match(trimmed)
+                    {
+                        panic!("{file}: `{name}` is deserialized and holds a `Value`: {trimmed}");
+                    }
+                } else if !trimmed.starts_with("#[") {
+                    deserialized = false;
+                }
+            }
+        }
+    }
+
     #[test]
     fn should_rebase_a_foreign_host_url_onto_the_configured_base() {
         let client = mock_client("http://127.0.0.1:4010");
@@ -564,11 +709,17 @@ mod tests {
         let client = mock_client(&server.uri());
         let token = SecretString::from("ghp_mock");
 
-        let first = client.rest_get("/user", &token, None).await.unwrap_err();
+        let first = client
+            .rest_get("Test", "/user", &token, None)
+            .await
+            .unwrap_err();
         let RequestError::RateLimited { resume_at } = first else {
             panic!("expected a rate limit, got {first:?}");
         };
-        let second = client.rest_get("/user", &token, None).await.unwrap_err();
+        let second = client
+            .rest_get("Test", "/user", &token, None)
+            .await
+            .unwrap_err();
         assert_eq!(second, RequestError::RateLimited { resume_at });
         let graphql = client
             .graphql::<serde_json::Value>("Op", "query Op { viewer { login } }", json!({}), &token)
@@ -612,6 +763,9 @@ mod tests {
             graphql().await,
             Err(RequestError::RateLimited { .. })
         ));
-        client.rest_get("/user", &token, None).await.unwrap();
+        client
+            .rest_get("Test", "/user", &token, None)
+            .await
+            .unwrap();
     }
 }

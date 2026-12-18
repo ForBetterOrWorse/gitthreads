@@ -7,6 +7,11 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
+  build: {
+    // Maps are written without a sourceMappingURL comment and moved out of dist by
+    // scripts/move-source-maps.mjs, so the installed app carries none.
+    sourcemap: 'hidden',
+  },
   server: {
     port: 1420,
     strictPort: true,

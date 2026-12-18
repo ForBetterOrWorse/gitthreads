@@ -6,7 +6,11 @@ use secrecy::SecretString;
 use crate::auth::credentials::Credential;
 use crate::auth::session::{self, PreparedSignIn};
 use crate::auth::token::trimmed;
-use crate::dto::{LaunchState, Session, SessionStatus, SignInError, SignOutError, TokenCheck};
+use crate::diagnostics::event::SignInMethod;
+use crate::diagnostics::{self, DiagEvent};
+use crate::dto::{
+    AuthMethod, LaunchState, Session, SessionStatus, SignInError, SignOutError, TokenCheck,
+};
 use crate::state::AppState;
 use crate::storage::webview_store_id;
 use crate::window;
@@ -98,6 +102,12 @@ pub async fn commit_sign_in(
         }
     };
     *current = session.clone();
+    diagnostics::record(DiagEvent::SessionSignedIn {
+        method: match session.auth_method {
+            Some(AuthMethod::OAuth) => SignInMethod::DeviceFlow,
+            _ => SignInMethod::Token,
+        },
+    });
     drop(credential_lock);
     drop(current);
     announce_session(app, &session).await;
@@ -168,13 +178,8 @@ pub async fn erase_account_data(app: AppHandle) -> Result<(), SignOutError> {
         let state = handle.state::<AppState>();
         let _session = state.session.write().await;
         let store_removed = window::remove_store(&handle, account_store);
-        match session::finish_erase(&paths, store_removed).await {
-            Ok(()) => eprintln!("gitthreads: finished erasing account {account_id}"),
-            Err(error) => eprintln!(
-                "gitthreads: could not finish erasing account {account_id}, the next launch \
-                 retries: {error}"
-            ),
-        }
+        // Each step records its own outcome; a failed step leaves the marker for the next launch.
+        let _ = session::finish_erase(&paths, store_removed).await;
     });
     erased.map_err(|failure| failure.error)
 }
@@ -187,6 +192,7 @@ async fn finish_sign_out(
     mut current: tokio::sync::RwLockWriteGuard<'_, Session>,
 ) {
     state.reset_sync_status();
+    diagnostics::record(DiagEvent::SessionSignedOut);
     *current = Session::signed_out(state.config.mock_mode);
     let signed_out = current.clone();
     drop(current);
