@@ -259,7 +259,7 @@ The hold has rules that keep the screen honest:
 
 The dock badge and desktop alerts are never held.
 
-## Checking for updates
+## Checking for new notifications
 
 The app polls GitHub's notifications and done listing, and periodically walks every page of both to learn what was finished on github.com. After each poll the app checks the threads that changed. A thread updated since the user last read it gets a full timeline read. Any other gets a cheap state check, because GitHub updates a thread for every event that notifies the user (`docs/adr/2026-11-24-batched-activity-check.md`). Until its check runs, a thread has no event items and counts as Open.
 
