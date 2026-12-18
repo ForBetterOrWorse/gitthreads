@@ -79,6 +79,15 @@ words! { RateLimitResource {
     Other => "other",
 } }
 words! { CheckKind { Activity => "activity", Branch => "branch", CiRun => "ci_run" } }
+words! {
+    /// Why an activity check run ended with threads still queued: GraphQL points left fell low,
+    /// the run spent its share of points, or the next poll came due.
+    CheckStop {
+        BudgetLow => "budget_low",
+        RunBudget => "run_budget",
+        Deadline => "deadline",
+    }
+}
 words! { QueuedAction {
     MarkRead => "mark_read",
     MarkDone => "mark_done",
@@ -286,6 +295,26 @@ pub enum DiagEvent {
     SyncRecovered {
         after: u32,
     },
+    /// The launch's full walk finished. `away_secs` is the time since the last successful sync,
+    /// absent on an account's first launch.
+    SyncLaunched {
+        pages: u32,
+        new_threads: u32,
+        away_secs: Option<u64>,
+    },
+    /// The check version changed, so every live thread goes back in the activity-check queue.
+    SyncRecheckAll {
+        threads: u32,
+    },
+    /// The first activity check run in a row that ended with threads still queued.
+    ChecksBacklog {
+        left: u32,
+        stop: CheckStop,
+    },
+    /// A run emptied the queue after `after` runs in a row that left threads.
+    ChecksCaughtUp {
+        after: u32,
+    },
     CheckFailed {
         check: CheckKind,
         kind: FailureKind,
@@ -345,6 +374,10 @@ impl DiagEvent {
             | Self::SessionSignedOut
             | Self::RateLimitCleared
             | Self::SyncRecovered { .. }
+            | Self::SyncLaunched { .. }
+            | Self::SyncRecheckAll { .. }
+            | Self::ChecksBacklog { .. }
+            | Self::ChecksCaughtUp { .. }
             | Self::NewsCheckFailed { .. }
             | Self::StatusCheckFailed { .. }
             | Self::MemoryHigh { .. } => Level::Info,
@@ -438,6 +471,22 @@ impl fmt::Display for DiagEvent {
                 "sync.failed stage={stage} kind={kind} consecutive={consecutive}"
             ),
             Self::SyncRecovered { after } => write!(f, "sync.recovered after={after}"),
+            Self::SyncLaunched {
+                pages,
+                new_threads,
+                away_secs,
+            } => {
+                write!(f, "sync.launched pages={pages} new_threads={new_threads}")?;
+                if let Some(away) = away_secs {
+                    write!(f, " away_secs={away}")?;
+                }
+                Ok(())
+            }
+            Self::SyncRecheckAll { threads } => write!(f, "sync.recheck_all threads={threads}"),
+            Self::ChecksBacklog { left, stop } => {
+                write!(f, "checks.backlog left={left} stop={stop}")
+            }
+            Self::ChecksCaughtUp { after } => write!(f, "checks.caught_up after={after}"),
             Self::CheckFailed { check, kind } => {
                 write!(f, "check.failed check={check} kind={kind}")
             }
