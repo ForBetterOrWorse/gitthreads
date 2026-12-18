@@ -18,6 +18,7 @@
     "allow-start-device-sign-in",
     "allow-cancel-device-sign-in",
     "allow-record-webview-error",
+    "allow-get-diagnostic-log",
     "allow-get-news",
     "allow-get-news-post-body",
     "allow-set-news-read",

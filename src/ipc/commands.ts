@@ -44,6 +44,7 @@ export type CommandTable = {
   start_device_sign_in: { args: undefined; result: DeviceCode };
   cancel_device_sign_in: { args: undefined; result: void };
   record_webview_error: { args: { report: WebviewErrorReport }; result: void };
+  get_diagnostic_log: { args: undefined; result: string };
   get_news: { args: undefined; result: News };
   get_news_post_body: { args: { guid: string }; result: string };
   set_news_read: { args: { guids: string[]; read: boolean }; result: void };
@@ -246,6 +247,10 @@ export function cancelDeviceSignIn(): Promise<void> {
 
 export function recordWebviewError(report: WebviewErrorReport): Promise<void> {
   return call('record_webview_error', { report });
+}
+
+export function getDiagnosticLog(): Promise<string> {
+  return call('get_diagnostic_log');
 }
 
 /** Rejects with the error message string. */
