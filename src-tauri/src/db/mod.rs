@@ -320,6 +320,19 @@ mod tests {
         INSERT INTO alert_rule (scope, key, enabled) VALUES ('repo', 'o/r', 1);
     ";
 
+    /// The diagnostic log names the version a migration started from, and only when one ran.
+    #[test]
+    fn should_report_the_version_a_migration_started_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let fresh = Connection::open(dir.path().join("fresh.sqlite3")).unwrap();
+        assert_eq!(init(&fresh).unwrap(), None, "a new file");
+        assert_eq!(init(&fresh).unwrap(), None, "a file at the current version");
+        let old = Connection::open(dir.path().join("v1.sqlite3")).unwrap();
+        old.execute_batch(INITIAL_SCHEMA).unwrap();
+        old.pragma_update(None, "user_version", 1).unwrap();
+        assert_eq!(init(&old).unwrap(), Some(1));
+    }
+
     #[test]
     fn should_open_a_version_1_database_at_the_current_version_with_its_data_intact() {
         let dir = tempfile::tempdir().unwrap();

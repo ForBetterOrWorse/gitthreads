@@ -515,26 +515,24 @@ mod tests {
     fn should_hold_no_data_keyed_maps_in_github_responses() {
         let maps = regex::Regex::new(r"\b(HashMap|BTreeMap)<String").unwrap();
         let value = regex::Regex::new(r"\bValue\b").unwrap();
+        let declaration = regex::Regex::new(r"^(pub(\([a-z]+\))? )?(struct|enum) ").unwrap();
+        let test_module =
+            regex::Regex::new(r"\n#\[cfg\(test\)\]\n(pub(\([a-z]+\))? )?mod ").unwrap();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
         source_files(&root.join("github"), &mut files);
         source_files(&root.join("conversation"), &mut files);
         assert!(!files.is_empty(), "no source files found");
         for (file, source) in files {
-            // Test modules build their own fixtures.
-            let code = source.split("#[cfg(test)]").next().unwrap_or_default();
+            // Test modules build their own fixtures. A `#[cfg(test)]` on a single item is not one.
+            let code = test_module.split(&source).next().unwrap_or_default();
             let mut deserialized = false;
             let mut inside: Option<String> = None;
             for line in code.lines() {
                 let trimmed = line.trim();
                 if trimmed.starts_with("#[derive(") {
                     deserialized |= trimmed.contains("Deserialize");
-                } else if inside.is_none()
-                    && (trimmed.starts_with("struct ")
-                        || trimmed.starts_with("pub struct ")
-                        || trimmed.starts_with("enum ")
-                        || trimmed.starts_with("pub enum "))
-                {
+                } else if inside.is_none() && declaration.is_match(trimmed) {
                     if deserialized && trimmed.ends_with('{') {
                         inside = trimmed.split_whitespace().find_map(|word| {
                             word.chars()

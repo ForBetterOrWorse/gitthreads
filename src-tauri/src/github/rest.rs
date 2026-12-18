@@ -449,34 +449,6 @@ mod tests {
         assert!(lines.iter().all(|line| !line.contains("op=OfflineProbe")));
     }
 
-    #[test]
-    fn should_record_a_failed_rest_request_without_github_text() {
-        let lines = crate::diagnostics::test_log::lines_during(|| {
-            tokio::runtime::Runtime::new().unwrap().block_on(async {
-                let server = MockServer::start().await;
-                Mock::given(method("GET"))
-                    .respond_with(
-                        ResponseTemplate::new(403)
-                            .set_body_json(json!({"message": "no access to canary-repo"})),
-                    )
-                    .mount(&server)
-                    .await;
-                let _ = mock_client(&server.uri())
-                    .rest_get(
-                        "LoggedFailure",
-                        "/repos/o/canary-repo",
-                        &SecretString::from(TOKEN),
-                        None,
-                    )
-                    .await;
-            });
-        });
-        assert!(lines.contains(
-            &"WARN request.failed api=rest op=LoggedFailure kind=forbidden status=403".to_owned()
-        ));
-        assert!(lines.iter().all(|line| !line.contains("canary")));
-    }
-
     async fn client_get(server: &MockServer) -> Result<RestResponse, RequestError> {
         mock_client(&server.uri())
             .rest_get("Test", "/notifications", &SecretString::from(TOKEN), None)

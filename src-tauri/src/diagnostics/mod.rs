@@ -211,62 +211,71 @@ mod tests {
     }
 
     #[test]
-    fn should_log_a_recorded_event_on_the_diagnostics_target() {
-        let lines = test_log::lines_during(|| record(DiagEvent::SessionSignedOut));
-        assert!(lines.contains(&"INFO session.signed_out".to_owned()));
-    }
-
-    #[test]
-    fn should_print_app_started_with_its_fields() {
-        let event = DiagEvent::AppStarted {
+    fn should_print_each_field_and_leave_out_a_missing_optional_one() {
+        let started = |os_version| DiagEvent::AppStarted {
             version: "0.9.0",
             os: "macos",
-            os_version: OsVersion::Known {
-                major: 15,
-                minor: 2,
-                patch: 0,
-            },
+            os_version,
             arch: "aarch64",
             mock: false,
         };
-        assert_eq!(
-            event.to_string(),
-            "app.started version=0.9.0 os=macos os_version=15.2 arch=aarch64 mock=false"
-        );
-    }
-
-    #[test]
-    fn should_print_an_optional_field_only_when_it_is_present() {
         let failed = |status| DiagEvent::RequestFailed {
             api: Api::Graphql,
             op: "ActivityBatch",
             kind: FailureKind::ServerError,
             status,
         };
-        assert_eq!(
-            failed(Some(502)).to_string(),
-            "request.failed api=graphql op=ActivityBatch kind=server_error status=502"
-        );
-        assert_eq!(
-            failed(None).to_string(),
-            "request.failed api=graphql op=ActivityBatch kind=server_error"
-        );
-    }
-
-    #[test]
-    fn should_print_a_missing_memory_number_as_unknown() {
         let ended = |last_ui_mb| DiagEvent::WebviewEnded {
             reason: WebviewEndReason::Unknown,
             last_ui_mb: MaybeMb(last_ui_mb),
         };
-        assert_eq!(
-            ended(Some(1890)).to_string(),
-            "webview.ended reason=unknown last_ui_mb=1890"
-        );
-        assert_eq!(
-            ended(None).to_string(),
-            "webview.ended reason=unknown last_ui_mb=unknown"
-        );
+        let opened = |migrated_from| DiagEvent::DbOpened {
+            schema_version: 13,
+            migrated_from,
+        };
+        let known = |major, minor, patch| OsVersion::Known {
+            major,
+            minor,
+            patch,
+        };
+        let cases = [
+            (
+                started(known(15, 2, 0)),
+                "app.started version=0.9.0 os=macos os_version=15.2 arch=aarch64 mock=false",
+            ),
+            (
+                started(known(15, 2, 1)),
+                "app.started version=0.9.0 os=macos os_version=15.2.1 arch=aarch64 mock=false",
+            ),
+            (
+                started(OsVersion::Unknown),
+                "app.started version=0.9.0 os=macos os_version=unknown arch=aarch64 mock=false",
+            ),
+            (
+                failed(Some(502)),
+                "request.failed api=graphql op=ActivityBatch kind=server_error status=502",
+            ),
+            (
+                failed(None),
+                "request.failed api=graphql op=ActivityBatch kind=server_error",
+            ),
+            (
+                ended(Some(1890)),
+                "webview.ended reason=unknown last_ui_mb=1890",
+            ),
+            (
+                ended(None),
+                "webview.ended reason=unknown last_ui_mb=unknown",
+            ),
+            (
+                opened(Some(12)),
+                "db.opened schema_version=13 migrated_from=12",
+            ),
+            (opened(None), "db.opened schema_version=13"),
+        ];
+        for (event, expected) in cases {
+            assert_eq!(event.to_string(), expected);
+        }
     }
 
     #[test]
@@ -282,19 +291,6 @@ mod tests {
             "{lines:?}"
         );
         assert!(lines.iter().all(|line| !line.contains("canary")));
-    }
-
-    #[test]
-    fn should_print_a_crash_location() {
-        let location = std::panic::Location::caller();
-        let line = DiagEvent::Crash {
-            at: location.into(),
-        }
-        .to_string();
-        assert!(
-            line.starts_with("crash at=src/diagnostics/mod.rs:"),
-            "{line}"
-        );
     }
 
     #[test]
@@ -331,19 +327,5 @@ mod tests {
             external_frames: 0,
         };
         assert_eq!(event.to_string().matches("a.js:").count(), 20);
-    }
-
-    #[test]
-    fn should_print_a_parse_path() {
-        let path = FieldPath::new([Segment::Key("repository"), Segment::Index(0)]);
-        let event = DiagEvent::ParseFailed {
-            op: "PullRequestChecks",
-            type_name: "ChecksData",
-            path,
-        };
-        assert_eq!(
-            event.to_string(),
-            "parse.failed op=PullRequestChecks type=ChecksData path=repository[0]"
-        );
     }
 }

@@ -156,34 +156,31 @@ impl fmt::Display for FieldPath {
 mod tests {
     use super::*;
 
+    /// A path inside this crate stays, a dependency loses the build machine's home folder, and any
+    /// other path keeps only its file name.
     #[test]
-    fn should_keep_a_path_inside_this_crate() {
-        let at = CodeLocation::from_parts("src/sync/poller.rs", 684, 17);
-        assert_eq!(at.to_string(), "src/sync/poller.rs:684:17");
-    }
-
-    #[test]
-    fn should_drop_the_home_folder_from_a_dependency_path() {
-        let unix = CodeLocation::from_parts(
-            "/Users/someone/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.140/src/de.rs",
-            12,
-            3,
-        );
-        assert_eq!(unix.to_string(), "serde_json/de.rs:12:3");
-        let windows = CodeLocation::from_parts(
-            r"C:\Users\someone\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-log-2.10.2\src\lib.rs",
-            5,
-            9,
-        );
-        assert_eq!(windows.to_string(), "tauri-plugin-log/lib.rs:5:9");
-    }
-
-    #[test]
-    fn should_keep_only_the_file_name_of_any_other_path() {
-        let at = CodeLocation::from_parts("/rustc/abc123/library/core/src/option.rs", 1, 2);
-        assert_eq!(at.to_string(), "option.rs:1:2");
-        let at = CodeLocation::from_parts("/Users/someone/work/gitthreads/src/lib.rs", 1, 2);
-        assert_eq!(at.to_string(), "lib.rs:1:2");
+    fn should_keep_no_folder_outside_the_crate_in_a_code_location() {
+        let cases = [
+            ("src/sync/poller.rs", "src/sync/poller.rs"),
+            (r"src\sync\poller.rs", "src/sync/poller.rs"),
+            (
+                "/Users/someone/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.140/src/de.rs",
+                "serde_json/de.rs",
+            ),
+            (
+                r"C:\Users\someone\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-plugin-log-2.10.2\src\lib.rs",
+                "tauri-plugin-log/lib.rs",
+            ),
+            ("/rustc/abc123/library/core/src/option.rs", "option.rs"),
+            ("/Users/someone/work/gitthreads/src/lib.rs", "lib.rs"),
+        ];
+        for (file, expected) in cases {
+            assert_eq!(
+                CodeLocation::from_parts(file, 12, 3).to_string(),
+                format!("{expected}:12:3"),
+                "{file}"
+            );
+        }
     }
 
     #[test]

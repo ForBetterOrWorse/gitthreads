@@ -1369,6 +1369,28 @@ pub async fn run(
 mod tests {
     use std::net::TcpListener;
 
+    use super::*;
+    use crate::actions::Clock;
+    use crate::alerts::AlertKind;
+    use crate::auth::credentials::{Credential, CredentialStore, FileStore};
+    use crate::db;
+    use crate::db::auto_done_rules;
+    use crate::dto::{Account, AlertScope, AttentionCategory, AuthMethod, AutoDoneRule};
+    use crate::github::test_support::mock_config;
+    use crate::github::test_support::{
+        AliasAnswer, BatchResponder, batch_numbers, head_ref_json, mock_client, set_head_branch,
+    };
+    use rusqlite::{OptionalExtension, params};
+    use serde_json::{Value, json};
+    use std::collections::HashMap;
+    use tempfile::TempDir;
+    use wiremock::matchers::{
+        body_partial_json, header, method, path, query_param, query_param_is_missing,
+    };
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const ACCOUNT_ID: i64 = 42;
+
     #[test]
     fn should_count_failures_in_a_row_and_record_the_recovery() {
         let mut streak = FailureStreak::default();
@@ -1398,28 +1420,6 @@ mod tests {
         assert_eq!(ours, expected);
         assert_eq!(streak.count, 0);
     }
-
-    use super::*;
-    use crate::actions::Clock;
-    use crate::alerts::AlertKind;
-    use crate::auth::credentials::{Credential, CredentialStore, FileStore};
-    use crate::db;
-    use crate::db::auto_done_rules;
-    use crate::dto::{Account, AlertScope, AttentionCategory, AuthMethod, AutoDoneRule};
-    use crate::github::test_support::mock_config;
-    use crate::github::test_support::{
-        AliasAnswer, BatchResponder, batch_numbers, head_ref_json, mock_client, set_head_branch,
-    };
-    use rusqlite::{OptionalExtension, params};
-    use serde_json::{Value, json};
-    use std::collections::HashMap;
-    use tempfile::TempDir;
-    use wiremock::matchers::{
-        body_partial_json, header, method, path, query_param, query_param_is_missing,
-    };
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    const ACCOUNT_ID: i64 = 42;
 
     #[test]
     fn should_keep_first_seen_order_and_drop_duplicate_new_ids_across_pages() {

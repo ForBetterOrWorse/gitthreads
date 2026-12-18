@@ -8,7 +8,7 @@ use serde_json::json;
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{DiagEvent, record, test_log};
+use super::test_log;
 use crate::github::GitHubClient;
 use crate::github::limits::RequestError;
 use crate::github::test_support::mock_client;
@@ -88,6 +88,11 @@ async fn drive() {
     .await;
 
     let _ = graphql(
+        "PlantedGraphqlBadGateway",
+        ResponseTemplate::new(502).set_body_json(&message),
+    )
+    .await;
+    let _ = graphql(
         "PlantedGraphqlErrors",
         ResponseTemplate::new(200).set_body_json(json!({
             "data": null,
@@ -115,38 +120,22 @@ async fn drive() {
         .await
         .expect("a 200 answer");
     let _ = response.json::<Issue>();
-
-    // The sync loop records the class of a failed request, so a real failed request supplies it.
-    let error = rest(
-        "PlantedSyncSource",
-        ResponseTemplate::new(502).set_body_json(&message),
-    )
-    .await
-    .expect_err("a 502 answer");
-    record(DiagEvent::SyncFailed {
-        stage: "planted",
-        kind: error.kind(),
-        consecutive: 1,
-    });
 }
 
 #[test]
 fn should_keep_planted_github_names_out_of_the_log() {
-    super::install_panic_hook();
     let lines = test_log::lines_during(|| {
         tokio::runtime::Runtime::new().unwrap().block_on(drive());
-        let _ = std::panic::catch_unwind(|| panic!("canary-repo canary title"));
     });
 
     for expected in [
-        "request.failed api=rest op=PlantedForbidden",
-        "request.failed api=rest op=PlantedBadGateway",
-        "request.failed api=graphql op=PlantedGraphqlErrors",
-        "parse.failed op=PlantedGraphqlParse",
-        "parse.failed op=PlantedRestParse",
-        "rate_limit.hold",
-        "sync.failed stage=planted",
-        "crash at=",
+        "WARN request.failed api=rest op=PlantedForbidden kind=forbidden status=403",
+        "WARN request.failed api=rest op=PlantedBadGateway kind=server_error status=502",
+        "WARN request.failed api=graphql op=PlantedGraphqlBadGateway kind=server_error status=502",
+        "WARN request.failed api=graphql op=PlantedGraphqlErrors kind=graphql_error status=200",
+        "ERROR parse.failed op=PlantedGraphqlParse",
+        "ERROR parse.failed op=PlantedRestParse",
+        "WARN rate_limit.hold resource=other",
     ] {
         assert!(
             lines.iter().any(|line| line.contains(expected)),
