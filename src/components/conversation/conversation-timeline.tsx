@@ -34,6 +34,7 @@ import {
   RepoPushIcon,
   SkipIcon,
   StackIcon,
+  TableIcon,
   TagIcon,
   TrashIcon,
   XCircleFillIcon,
@@ -59,6 +60,7 @@ import type { LockReason } from '../../ipc/bindings/LockReason';
 import type { ConversationAuthor } from '../../ipc/bindings/ConversationAuthor';
 import type { LinkedCommit } from '../../ipc/bindings/LinkedCommit';
 import type { LinkedDiscussion } from '../../ipc/bindings/LinkedDiscussion';
+import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
 import { LinkDelegation } from '../link-delegation';
 import { collapseToEvents, condenseLongThread, expandRuns, isEntry, type Segment } from './collapse-to-events';
@@ -94,6 +96,10 @@ const EVENT_ICONS: Record<EventKind['event'], ReactNode> = {
   transferred: <ArrowRightIcon />,
   pinned: <PinIcon />,
   unpinned: <PinIcon />,
+  addedToProject: <TableIcon />,
+  removedFromProject: <TableIcon />,
+  projectStatusChanged: <TableIcon />,
+  convertedFromDraft: <TableIcon />,
   parentIssueAdded: <IssueTrackedByIcon />,
   parentIssueRemoved: <IssueTrackedByIcon />,
   subIssueAdded: <IssueTracksIcon />,
@@ -240,6 +246,10 @@ function CommitLink({ commit }: { commit: LinkedCommit }) {
       {commit.abbreviatedOid}
     </Link>
   );
+}
+
+function ProjectLink({ project }: { project: LinkedProject }) {
+  return <Link href={project.url}>{project.title}</Link>;
 }
 
 function DiscussionLink({ discussion }: { discussion: LinkedDiscussion }) {
@@ -459,6 +469,30 @@ function eventVerb(event: ConversationEvent): ReactNode {
       return 'pinned this issue';
     case 'unpinned':
       return 'unpinned this issue';
+    case 'addedToProject':
+      return (
+        <>
+          added this to <ProjectLink project={event.project} />
+        </>
+      );
+    case 'removedFromProject':
+      return (
+        <>
+          removed this from <ProjectLink project={event.project} />
+        </>
+      );
+    case 'projectStatusChanged':
+      return (
+        <>
+          moved this from {event.previousStatus} to {event.status} in <ProjectLink project={event.project} />
+        </>
+      );
+    case 'convertedFromDraft':
+      return (
+        <>
+          converted this from a draft in <ProjectLink project={event.project} />
+        </>
+      );
     case 'parentIssueAdded':
       return (
         <>

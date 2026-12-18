@@ -331,6 +331,14 @@ function conversationOnlyNode(item: MockConversationOnlyItem, own: OwnConversati
         canonical: item.side === 'duplicate' ? linkedNode(item.other) : self,
       };
     }
+    case 'added-to-project':
+      return { __typename: 'AddedToProjectV2Event', id: item.id, createdAt: item.createdAt, actor, project: { title: item.projectTitle, url: item.projectUrl } };
+    case 'removed-from-project':
+      return { __typename: 'RemovedFromProjectV2Event', id: item.id, createdAt: item.createdAt, actor, project: { title: item.projectTitle, url: item.projectUrl } };
+    case 'converted-from-draft':
+      return { __typename: 'ConvertedFromDraftEvent', id: item.id, createdAt: item.createdAt, actor, project: { title: item.projectTitle, url: item.projectUrl } };
+    case 'project-status-changed':
+      return { __typename: 'ProjectV2ItemStatusChangedEvent', id: item.id, createdAt: item.createdAt, actor, project: { title: item.projectTitle, url: item.projectUrl }, previousStatus: item.previousStatus, status: item.status };
     case 'parent-issue-added':
       return { __typename: 'ParentIssueAddedEvent', id: item.id, createdAt: item.createdAt, actor, parent: linkedNode(item.related) };
     case 'parent-issue-removed':
@@ -426,6 +434,10 @@ function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly 
       case 'marked-as-duplicate':
       case 'unmarked-as-duplicate':
         return true;
+      case 'added-to-project':
+      case 'removed-from-project':
+      case 'project-status-changed':
+        return true;
       case 'parent-issue-added':
       case 'parent-issue-removed':
       case 'sub-issue-added':
@@ -463,6 +475,7 @@ function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly 
       case 'transferred':
       case 'pinned':
       case 'unpinned':
+      case 'converted-from-draft':
         return !pullRequest;
       case 'commit':
       case 'force-pushed':

@@ -11,7 +11,7 @@ use crate::dto::{
     AutoMergeMethod, BlockDuration, CloseReason, Closer, CommitTag, Conversation,
     ConversationAuthor, ConversationBranch, ConversationCommit, ConversationEntry,
     ConversationEvent, ConversationItem, ConversationKind, ConversationState, DuplicateSide,
-    EntryKind, EventKind, EventTag, LinkedCommit, LinkedDiscussion, LinkedSubject,
+    EntryKind, EventKind, EventTag, LinkedCommit, LinkedDiscussion, LinkedProject, LinkedSubject,
     LinkedSubjectKind, LockReason, Minimized,
 };
 use crate::github::graphql::close_reason;
@@ -239,6 +239,10 @@ pub struct RawNode {
     pub old_base: Option<String>,
     pub new_base: Option<String>,
     pub from_repository: Option<RawRepositoryName>,
+    /// `None` when the viewer cannot see the project, or it was deleted.
+    pub project: Option<RawProject>,
+    pub previous_status: Option<String>,
+    pub status: Option<String>,
     /// The parent of a `ParentIssue*Event`. `None` when the viewer cannot see the issue.
     pub parent: Option<RawReferenced>,
     /// The issue a `BlockedBy*Event` names. `None` when the viewer cannot see the issue.
@@ -317,6 +321,12 @@ pub struct RawIssueField {
 #[derive(Debug, Deserialize)]
 pub struct RawIssueFieldOption {
     pub name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawProject {
+    pub title: String,
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -552,6 +562,15 @@ fn post(
 /// A URL from the API, kept only when it points at github.com.
 fn github_url(url: Option<String>) -> Option<String> {
     url.filter(|url| url.starts_with(GITHUB_PREFIX))
+}
+
+/// A project the viewer can see, linked on github.com. `None` for a hidden or deleted project, so its row is dropped.
+fn linked_project(raw: Option<RawProject>) -> Option<LinkedProject> {
+    let raw = raw?;
+    Some(LinkedProject {
+        title: raw.title,
+        url: github_url(raw.url)?,
+    })
 }
 
 /// What an issue field holds: the chosen options joined with a comma, else the plain value. `None` when it holds nothing.
@@ -892,6 +911,20 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
         },
         "PinnedEvent" => EventKind::Pinned,
         "UnpinnedEvent" => EventKind::Unpinned,
+        "AddedToProjectV2Event" => EventKind::AddedToProject {
+            project: linked_project(node.project.take())?,
+        },
+        "RemovedFromProjectV2Event" => EventKind::RemovedFromProject {
+            project: linked_project(node.project.take())?,
+        },
+        "ProjectV2ItemStatusChangedEvent" => EventKind::ProjectStatusChanged {
+            project: linked_project(node.project.take())?,
+            previous_status: node.previous_status.take()?,
+            status: node.status.take()?,
+        },
+        "ConvertedFromDraftEvent" => EventKind::ConvertedFromDraft {
+            project: linked_project(node.project.take())?,
+        },
         "ParentIssueAddedEvent" => EventKind::ParentIssueAdded {
             parent: related_issue(timeline, node.parent.take())?,
         },
@@ -2161,6 +2194,30 @@ mod tests {
             ("PinnedEvent", json!({}), EventKind::Pinned),
             ("UnpinnedEvent", json!({}), EventKind::Unpinned),
             (
+                "AddedToProjectV2Event",
+                json!({"project": {"title": "Roadmap", "url": "https://github.com/orgs/acme/projects/1"}}),
+                EventKind::AddedToProject { project: roadmap() },
+            ),
+            (
+                "RemovedFromProjectV2Event",
+                json!({"project": {"title": "Roadmap", "url": "https://github.com/orgs/acme/projects/1"}}),
+                EventKind::RemovedFromProject { project: roadmap() },
+            ),
+            (
+                "ProjectV2ItemStatusChangedEvent",
+                json!({"project": {"title": "Roadmap", "url": "https://github.com/orgs/acme/projects/1"}, "previousStatus": "Todo", "status": "In Progress"}),
+                EventKind::ProjectStatusChanged {
+                    project: roadmap(),
+                    previous_status: "Todo".into(),
+                    status: "In Progress".into(),
+                },
+            ),
+            (
+                "ConvertedFromDraftEvent",
+                json!({"project": {"title": "Roadmap", "url": "https://github.com/orgs/acme/projects/1"}}),
+                EventKind::ConvertedFromDraft { project: roadmap() },
+            ),
+            (
                 "ParentIssueAddedEvent",
                 json!({"parent": linked_side("Issue", "I_9", 9, "o/r")}),
                 EventKind::ParentIssueAdded {
@@ -2506,6 +2563,13 @@ mod tests {
         }
     }
 
+    fn roadmap() -> LinkedProject {
+        LinkedProject {
+            title: "Roadmap".into(),
+            url: "https://github.com/orgs/acme/projects/1".into(),
+        }
+    }
+
     fn referenced_commit(repository: &str) -> Value {
         json!({
             "abbreviatedOid": "1a2b3c4", "messageHeadline": "Fix the bug",
@@ -2667,6 +2731,25 @@ mod tests {
             states,
             [("PRR_1", Some("CHANGES_REQUESTED")), ("PRR_2", None)]
         );
+    }
+
+    #[test]
+    fn should_drop_a_project_event_whose_project_is_hidden_or_off_github() {
+        let off_github = json!({"title": "Roadmap", "url": "https://evil.example/projects/1"});
+        for (typename, project) in [
+            ("AddedToProjectV2Event", Value::Null),
+            ("RemovedFromProjectV2Event", Value::Null),
+            ("ProjectV2ItemStatusChangedEvent", Value::Null),
+            ("ConvertedFromDraftEvent", Value::Null),
+            ("AddedToProjectV2Event", off_github),
+        ] {
+            let mut node = event_node(typename, "EV_1");
+            node["project"] = project;
+            node["previousStatus"] = json!("Todo");
+            node["status"] = json!("Done");
+            let conversation = normalize_issue(&meta(), issue("OPEN", vec![node]));
+            assert_eq!(conversation.items.len(), 1, "{typename}");
+        }
     }
 
     #[test]
