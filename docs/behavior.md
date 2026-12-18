@@ -398,7 +398,9 @@ A backup made for another account is refused.
 
 ## About
 
-Settings, About GitThreads shows the running version under its heading, a link to report a bug, a description that calls the app unofficial, a separate line naming the license, a Copy diagnostics button that copies only the version, OS, and architecture, and the release notes of the running version. The notes come from `CHANGELOG.md` bundled at build time, so About makes no network call.
+Settings, About GitThreads shows the running version under its heading, a link to report a bug, a description that calls the app unofficial, a separate line naming the license, a button that opens the diagnostic log, and the release notes of the running version. The notes come from `CHANGELOG.md` bundled at build time, so About makes no network call.
+
+The diagnostic log dialog shows the exact text Copy puts on the clipboard, so the user can see it holds no notifications, repositories, or account details before pasting it into a bug report. The text starts with the version, OS, architecture, and current memory use, then the newest log lines. The log is built only from values defined in the app's code, never from GitHub's data or error text (`docs/adr/2026-12-18-diagnostic-log.md`).
 
 ## Agent access
 
