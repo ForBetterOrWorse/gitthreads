@@ -123,6 +123,9 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // counts as a new open, even for a thread already marked read when it opened.
   // GitHub can't take the read while offline or rate limited. It goes out after the first good sync once GitHub is reachable again,
   // so activity that arrived meanwhile has reached the inbox and the new-updates check sees it. A thread closed before then sends none.
+  // The read also waits for a conversation GitHub confirmed, because a failed load or a saved copy it never confirmed may lack the
+  // activity that made the thread unread. A thread closed before its conversation loads sends none.
+  const confirmed = conversation !== null && !savedCopy;
   useEffect(() => {
     if (item === null || hasNewUpdates) {
       markedFor.current = null;
@@ -139,7 +142,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       }
       return;
     }
-    if (held?.key === item.key && held.lastGoodSync === lastGoodSync) {
+    if ((held?.key === item.key && held.lastGoodSync === lastGoodSync) || !confirmed) {
       return;
     }
     heldRead.current = null;
@@ -151,7 +154,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     } else if (isThreadUnread(item.thread) && !item.thread.isDone) {
       runTriageAction('read', [item.thread.id], { announce: false });
     }
-  }, [item, attention, showsWholeThread, hasNewUpdates, unavailableReason, lastGoodSync]);
+  }, [item, attention, showsWholeThread, hasNewUpdates, unavailableReason, lastGoodSync, confirmed]);
 
   if (thread === null) {
     return (

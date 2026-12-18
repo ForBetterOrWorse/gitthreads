@@ -399,6 +399,32 @@ describe('ConversationPane', () => {
     expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
   });
 
+  it('should leave an unread thread unread while its conversation fails to load, and mark it read once a load works', async () => {
+    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    const fetchConversation = vi.fn((): Promise<Conversation> => Promise.reject({ kind: 'other', message: 'boom' } satisfies ConversationError));
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation, mark_read: markRead });
+    open([makeThread({ unread: true })]);
+    render(<ConversationPane />);
+    await screen.findByRole('button', { name: 'Try again' });
+    expect(markRead).not.toHaveBeenCalled();
+
+    fetchConversation.mockImplementation(() => Promise.resolve(makeConversation()));
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+    await vi.waitFor(() => expect(markRead).toHaveBeenCalledTimes(1));
+    expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+  });
+
+  it('should leave an unread thread unread when only a saved copy shows because the refresh failed', async () => {
+    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => Promise.reject({ kind: 'other', message: 'boom' } satisfies ConversationError), mark_read: markRead });
+    open([makeThread({ unread: true })]);
+    render(<ConversationPane />);
+
+    await screen.findByRole('region', { name: "Couldn't refresh this conversation." });
+    expect(markRead).not.toHaveBeenCalled();
+  });
+
   const unreachable: { name: string; status: SyncStatus }[] = [
     { name: 'offline', status: offline },
     { name: 'rate limited', status: { state: 'rateLimited', lastUpdatedAt: idle.lastUpdatedAt, resumeAt: new Date(Date.now() + 60_000).toISOString() } },
