@@ -1779,9 +1779,6 @@ pub enum ConversationError {
         #[serde(rename = "resumeAt")]
         resume_at: String,
     },
-    /// The GitHub token lacks a permission the conversation query requires.
-    #[error("GitThreads lacks a required GitHub permission")]
-    InsufficientScopes,
     /// An org turned on OAuth App access restrictions and has not approved the app. `org` is the
     /// org's login when GitHub's message names one.
     #[error("the organization has not approved the app")]

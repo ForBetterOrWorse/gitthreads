@@ -11,7 +11,7 @@ use super::limits::{Api, RequestError, classify, explicit_resume_at, fallback_re
 use super::{GitHubClient, body_message, decode_text, decode_value, read_response, record_failure};
 use crate::classify::attention::is_after;
 use crate::classify::{ActivityEvent, ActivityFacts};
-use crate::diagnostics::event::Api as LoggedApi;
+use crate::diagnostics::event::{Api as LoggedApi, GqlErrorType};
 use crate::dto::{CloseReason, SubjectState, normalize_bot_login};
 
 /// The page fragments of an issue's and a pull request's timeline, shared by the first read and the
@@ -125,14 +125,6 @@ fn unexpected_body() -> RequestError {
 
 /// Maps a non-empty list of errors that are not `RATE_LIMITED`.
 fn map_errors(errors: Vec<GraphQlError>) -> RequestError {
-    let gql_type = errors.iter().find_map(|error| error.kind.clone());
-    let line = errors.iter().find_map(|error| {
-        error
-            .locations
-            .as_ref()
-            .and_then(|locations| locations.first())
-            .map(|location| location.line)
-    });
     if let Some(error) = errors
         .iter()
         .find(|error| error.kind.as_deref() == Some("FORBIDDEN"))
@@ -145,11 +137,26 @@ fn map_errors(errors: Vec<GraphQlError>) -> RequestError {
     {
         return RequestError::NotFound;
     }
-    RequestError::GraphQl(
-        errors.into_iter().map(|error| error.message).collect(),
-        gql_type,
+    // A missing scope fails every retry, so it classifies the response whatever comes with it.
+    let error_type = |error: &GraphQlError| match error.kind.as_deref() {
+        Some("INSUFFICIENT_SCOPES") => GqlErrorType::InsufficientScopes,
+        Some(_) => GqlErrorType::Other,
+        None => GqlErrorType::Untyped,
+    };
+    let classifying = errors
+        .iter()
+        .find(|error| error_type(error) == GqlErrorType::InsufficientScopes)
+        .unwrap_or(&errors[0]);
+    let line = classifying
+        .locations
+        .as_ref()
+        .and_then(|locations| locations.first())
+        .map(|location| location.line);
+    RequestError::GraphQl {
+        error_type: error_type(classifying),
         line,
-    )
+        messages: errors.into_iter().map(|error| error.message).collect(),
+    }
 }
 
 const SUBJECT_FIELDS: [&str; 4] = ["issue", "pullRequest", "discussion", "object"];
@@ -1417,30 +1424,42 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             error,
-            RequestError::GraphQl(
-                vec!["Field 'x' missing".to_owned(), "Second".to_owned()],
-                Some("NOT_FOUND".to_owned()),
-                None,
-            )
+            RequestError::untyped_graphql(&["Field 'x' missing", "Second"])
         );
     }
 
     #[test]
-    fn should_keep_insufficient_scopes_and_location_in_graphql_error() {
-        let error = map_errors(vec![GraphQlError {
-            message: "Field 'timelineItems' has no scope".to_owned(),
-            kind: Some("INSUFFICIENT_SCOPES".to_owned()),
-            locations: Some(vec![GraphQlLocation { line: 724 }]),
+    fn should_classify_graphql_errors_by_a_missing_scope_before_the_first_error() {
+        let error = |kind: Option<&str>, line: u32| GraphQlError {
+            message: "message".to_owned(),
+            kind: kind.map(str::to_owned),
+            locations: Some(vec![GraphQlLocation { line }]),
             path: None,
-        }]);
-        assert_eq!(
-            error,
-            RequestError::GraphQl(
-                vec!["Field 'timelineItems' has no scope".to_owned()],
-                Some("INSUFFICIENT_SCOPES".to_owned()),
-                Some(724),
-            )
-        );
+        };
+        let cases = [
+            (
+                vec![error(None, 3), error(Some("INSUFFICIENT_SCOPES"), 724)],
+                GqlErrorType::InsufficientScopes,
+                724,
+            ),
+            (
+                vec![error(Some("SOMETHING_NEW"), 5), error(None, 9)],
+                GqlErrorType::Other,
+                5,
+            ),
+            (vec![error(None, 9)], GqlErrorType::Untyped, 9),
+        ];
+        for (errors, expected_type, expected_line) in cases {
+            let count = errors.len();
+            assert_eq!(
+                map_errors(errors),
+                RequestError::GraphQl {
+                    messages: vec!["message".to_owned(); count],
+                    error_type: expected_type,
+                    line: Some(expected_line),
+                }
+            );
+        }
     }
 
     #[tokio::test]
@@ -1961,11 +1980,9 @@ mod tests {
 
         assert_eq!(
             results,
-            vec![Err(RequestError::GraphQl(
-                vec!["Something went wrong".to_owned()],
-                None,
-                None,
-            ))]
+            vec![Err(RequestError::untyped_graphql(&[
+                "Something went wrong"
+            ]))]
         );
     }
 
@@ -2001,7 +2018,7 @@ mod tests {
             ),
             (
                 json!([{"message": "Parse error"}]),
-                RequestError::GraphQl(vec!["Parse error".to_owned()], None, None),
+                RequestError::untyped_graphql(&["Parse error"]),
             ),
         ] {
             let error = batch_with(json!({"data": null, "errors": errors}), &items)

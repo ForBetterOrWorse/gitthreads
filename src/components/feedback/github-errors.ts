@@ -166,14 +166,6 @@ function describeAlone(error: ConversationError, subject: ErrorSubject, context:
     case 'serverError':
       // A server error often passes within minutes, so once the app stops retrying, the reader can try again later.
       return { title: loadTitle, variant, icon: AlertIcon, ...serverErrorState(context) };
-    case 'insufficientScopes':
-      return {
-        title: loadTitle,
-        description: withNote("GitThreads has insufficient permission to load this conversation."),
-        variant,
-        icon: AlertIcon,
-        action: 'openOnGithub',
-      };
     case 'other':
       // What is left may pass on a second try, so the reader retries it, a few times.
       return { title: loadTitle, description: withNote(sentence(error.message)), variant: contentShown ? 'warning' : 'critical', icon: AlertIcon, action: context.retriesUsedUp ? 'openOnGithub' : 'retry' };
@@ -284,7 +276,6 @@ function describeRequestFailure(error: ConversationError, wait: DeleteBranchWait
     case 'notFound':
     case 'forbidden':
     case 'restricted':
-    case 'insufficientScopes':
       throw new Error(`Delete branch never returns a ${error.kind} request failure.`);
   }
 }
@@ -356,7 +347,6 @@ export function describeDeleteMergedBranchesEnd(end: { kind: 'allDeleted'; delet
         case 'notFound':
         case 'forbidden':
         case 'restricted':
-        case 'insufficientScopes':
           throw new Error(`A bulk branch deletion never stops on a ${end.stop.kind} request failure.`);
       }
   }

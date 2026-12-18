@@ -148,9 +148,7 @@ pub struct CheckRun {
 /// Errors tied to one thread. The thread is marked checked so it is not retried every tick.
 pub(super) fn is_thread_scoped(error: &RequestError) -> bool {
     match error {
-        RequestError::NotFound | RequestError::Forbidden(_) | RequestError::GraphQl(_, _, _) => {
-            true
-        }
+        RequestError::NotFound | RequestError::Forbidden(_) | RequestError::GraphQl { .. } => true,
         RequestError::Http { status, .. } => *status == 200,
         _ => false,
     }
@@ -162,7 +160,7 @@ pub(super) fn is_thread_scoped(error: &RequestError) -> bool {
 fn splits_request(error: &RequestError) -> bool {
     match error {
         RequestError::Http { status, .. } => *status >= 500,
-        RequestError::GraphQl(_, _, _) => true,
+        RequestError::GraphQl { .. } => true,
         _ => false,
     }
 }

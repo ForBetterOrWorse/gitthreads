@@ -57,11 +57,12 @@ words! {
 
 words! { Api { Rest => "rest", Graphql => "graphql" } }
 words! {
-    /// GitHub's GraphQL error category, mapped without retaining its text.
+    /// The `type` of a GitHub GraphQL error. Types the app doesn't act on are `Other`, so GitHub's
+    /// text never reaches the log.
     GqlErrorType {
         InsufficientScopes => "insufficient_scopes",
         Other => "other",
-        None => "none",
+        Untyped => "untyped",
     }
 }
 words! { DbOpenFailure {
@@ -284,7 +285,7 @@ pub enum DiagEvent {
         op: &'static str,
         kind: FailureKind,
         status: Option<u16>,
-        gql_type: GqlErrorType,
+        gql_type: Option<GqlErrorType>,
         line: Option<u32>,
     },
     RateLimitHold {
@@ -453,7 +454,7 @@ impl fmt::Display for DiagEvent {
                 if let Some(status) = status {
                     write!(f, " status={status}")?;
                 }
-                if *kind == FailureKind::GraphqlError {
+                if let Some(gql_type) = gql_type {
                     write!(f, " gql_type={gql_type}")?;
                 }
                 if let Some(line) = line {

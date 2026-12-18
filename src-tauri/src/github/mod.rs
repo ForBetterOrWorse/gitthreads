@@ -220,17 +220,10 @@ pub(crate) fn record_failure(
         return;
     }
     let (gql_type, line) = match error {
-        RequestError::GraphQl(_, gql_type, line) => (
-            match gql_type.as_deref() {
-                Some("INSUFFICIENT_SCOPES") => {
-                    crate::diagnostics::event::GqlErrorType::InsufficientScopes
-                }
-                Some(_) => crate::diagnostics::event::GqlErrorType::Other,
-                None => crate::diagnostics::event::GqlErrorType::None,
-            },
-            *line,
-        ),
-        _ => (crate::diagnostics::event::GqlErrorType::None, None),
+        RequestError::GraphQl {
+            error_type, line, ..
+        } => (Some(*error_type), *line),
+        _ => (None, None),
     };
     crate::diagnostics::record(crate::diagnostics::DiagEvent::RequestFailed {
         api,

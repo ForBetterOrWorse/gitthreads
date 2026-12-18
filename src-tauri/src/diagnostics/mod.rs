@@ -230,7 +230,7 @@ mod tests {
             op: "ActivityBatch",
             kind: FailureKind::ServerError,
             status,
-            gql_type: crate::diagnostics::event::GqlErrorType::None,
+            gql_type: None,
             line: None,
         };
         let ended = |last_ui_mb| DiagEvent::WebviewEnded {
@@ -273,7 +273,7 @@ mod tests {
                     op: "IssueConversation",
                     kind: FailureKind::GraphqlError,
                     status: Some(200),
-                    gql_type: crate::diagnostics::event::GqlErrorType::InsufficientScopes,
+                    gql_type: Some(crate::diagnostics::event::GqlErrorType::InsufficientScopes),
                     line: Some(724),
                 },
                 "request.failed api=graphql op=IssueConversation kind=graphql_error status=200 gql_type=insufficient_scopes line=724",

@@ -152,7 +152,6 @@ const CONVERSATION_ERROR_KIND_TABLE: Record<ConversationError['kind'], true> = {
   offline: true,
   notFound: true,
   forbidden: true,
-  insufficientScopes: true,
   rateLimited: true,
   restricted: true,
   gone: true,

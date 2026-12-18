@@ -184,17 +184,12 @@ pub fn map_error(error: RequestError) -> ConversationError {
             resume_at: resume_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         },
         RequestError::Unauthorized => ConversationError::SessionEnded,
-        RequestError::GraphQl(_, Some(gql_type), _)
-            if gql_type == "INSUFFICIENT_SCOPES" =>
-        {
-            ConversationError::InsufficientScopes
-        }
-        error @ (RequestError::Http { .. } | RequestError::GraphQl(_, _, _))
+        error @ (RequestError::Http { .. } | RequestError::GraphQl { .. })
             if error.is_transient() =>
         {
             ConversationError::ServerError
         }
-        RequestError::Http { .. } | RequestError::GraphQl(_, _, _) => other(REASON_GENERIC),
+        RequestError::Http { .. } | RequestError::GraphQl { .. } => other(REASON_GENERIC),
     }
 }
 
@@ -1786,7 +1781,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_map_graphql_and_transport_errors() {
-        let cases: [(Value, ConversationError); 4] = [
+        let cases: [(Value, ConversationError); 5] = [
             (
                 json!({"data": {"repository": {"issue": null}},
                        "errors": [{"type": "FORBIDDEN", "message": "Resource not accessible"}]}),
@@ -1803,7 +1798,7 @@ mod tests {
             ),
             (
                 json!({"data": null, "errors": [{"type": "INSUFFICIENT_SCOPES", "message": "Resource not accessible"}]}),
-                ConversationError::InsufficientScopes,
+                other(REASON_GENERIC),
             ),
             (
                 json!({"data": null, "errors": [{"message": "secret internal detail"}]}),
@@ -2729,20 +2724,8 @@ mod tests {
             ConversationError::ServerError
         );
         assert_eq!(
-            map_error(RequestError::GraphQl(
-                vec!["secret detail".to_owned()],
-                None,
-                None,
-            )),
+            map_error(RequestError::untyped_graphql(&["secret detail"])),
             ConversationError::ServerError
-        );
-        assert_eq!(
-            map_error(RequestError::GraphQl(
-                vec!["Resource not accessible".to_owned()],
-                Some("INSUFFICIENT_SCOPES".to_owned()),
-                Some(724),
-            )),
-            ConversationError::InsufficientScopes
         );
         assert_eq!(
             map_error(RequestError::Http {

@@ -853,7 +853,7 @@ impl Worker {
             Err(
                 error @ (RequestError::Forbidden(_)
                 | RequestError::Http { .. }
-                | RequestError::GraphQl(_, _, _)),
+                | RequestError::GraphQl { .. }),
             ) => self.failed(id, action, error.kind()),
         }
     }

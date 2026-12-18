@@ -97,7 +97,8 @@ async fn drive() {
         ResponseTemplate::new(200).set_body_json(json!({
             "data": null,
             "errors": [
-                {"message": "Could not resolve canary-owner/canary-repo", "type": "INSUFFICIENT_SCOPES", "locations": [{"line": 724, "column": 3}]},
+                {"message": "Could not resolve canary-owner/canary-repo", "type": "NOT_FOUND"},
+                {"message": "canary-login has no read:project on canary-owner", "type": "INSUFFICIENT_SCOPES", "locations": [{"line": 724, "column": 3}]},
                 {"message": "canary title", "path": ["canary-login"]},
             ],
         })),
