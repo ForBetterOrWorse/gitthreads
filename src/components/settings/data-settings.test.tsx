@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExportResult } from '../../ipc/bindings/ExportResult';
@@ -129,7 +129,8 @@ describe('DataSettings', () => {
     installTauriMocks({ erase_account_data: erase });
     render(<DataSettings />);
 
-    await click('Erase account data');
+    // WebKit doesn't focus a button on click, so the press must not move focus here either.
+    fireEvent.click(screen.getByRole('button', { name: 'Erase account data' }));
     expect(await screen.findByRole('alertdialog', { name: "Erase octocat's data?" })).toBeInTheDocument();
     await click('Cancel');
 
