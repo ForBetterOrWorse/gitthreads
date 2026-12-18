@@ -603,25 +603,18 @@ mod tests {
 
     #[test]
     fn should_classify_database_open_failures() {
-        use rusqlite::ErrorCode;
-        let sqlite = |code| {
-            AppError::Database(rusqlite::Error::SqliteFailure(
-                rusqlite::ffi::Error {
-                    code,
-                    extended_code: 0,
-                },
-                None,
-            ))
-        };
+        use rusqlite::ffi;
+        let sqlite =
+            |code| AppError::Database(rusqlite::Error::SqliteFailure(ffi::Error::new(code), None));
         let cases = [
-            (sqlite(ErrorCode::DatabaseBusy), DbOpenFailure::Busy),
-            (sqlite(ErrorCode::DatabaseLocked), DbOpenFailure::Busy),
-            (sqlite(ErrorCode::DatabaseCorrupt), DbOpenFailure::Corrupt),
-            (sqlite(ErrorCode::NotADatabase), DbOpenFailure::Corrupt),
-            (sqlite(ErrorCode::ReadOnly), DbOpenFailure::ReadOnly),
-            (sqlite(ErrorCode::DiskFull), DbOpenFailure::DiskFull),
-            (sqlite(ErrorCode::CannotOpen), DbOpenFailure::CannotOpen),
-            (sqlite(ErrorCode::OutOfMemory), DbOpenFailure::Other),
+            (sqlite(ffi::SQLITE_BUSY), DbOpenFailure::Busy),
+            (sqlite(ffi::SQLITE_LOCKED), DbOpenFailure::Busy),
+            (sqlite(ffi::SQLITE_CORRUPT), DbOpenFailure::Corrupt),
+            (sqlite(ffi::SQLITE_NOTADB), DbOpenFailure::Corrupt),
+            (sqlite(ffi::SQLITE_READONLY), DbOpenFailure::ReadOnly),
+            (sqlite(ffi::SQLITE_FULL), DbOpenFailure::DiskFull),
+            (sqlite(ffi::SQLITE_CANTOPEN), DbOpenFailure::CannotOpen),
+            (sqlite(ffi::SQLITE_NOMEM), DbOpenFailure::Other),
             (
                 AppError::Io(io::ErrorKind::StorageFull.into()),
                 DbOpenFailure::DiskFull,
