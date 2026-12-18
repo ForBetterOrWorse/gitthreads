@@ -251,6 +251,33 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'octocat' })).toHaveFocus();
   });
 
+  it('should return from Settings with the Back shortcut and restore focus even when shortcuts are off', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox, get_alert_rules: () => alertRules });
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'octocat' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
+    await screen.findByRole('heading', { level: 1, name: 'Settings' });
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'General' }));
+
+    await user.keyboard('{Alt>}{ArrowLeft}{/Alt}');
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'octocat' })).toHaveFocus());
+    expect(screen.getByRole('navigation', { name: 'Inbox navigation' })).toBeInTheDocument();
+  });
+
+  it('should return from GitHub status with the Back shortcut', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({ get_launch_state: ready, get_session: () => signedIn, get_inbox: () => inbox, refresh_github_status: () => undefined });
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'GitHub status' }));
+    await screen.findByRole('heading', { level: 1, name: 'GitHub status' });
+
+    await user.keyboard('{Alt>}{ArrowLeft}{/Alt}');
+
+    expect(await screen.findByRole('navigation', { name: 'Inbox navigation' })).toBeInTheDocument();
+  });
+
   it('should leave Settings for GitHub news with g b and focus the news sidebar, not the account menu trigger', async () => {
     const user = userEvent.setup();
     usePreferencesStore.setState({ singleKeyShortcuts: true });

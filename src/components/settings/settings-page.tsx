@@ -1,6 +1,7 @@
 import { ArrowLeftIcon, BellIcon, CheckIcon, DatabaseIcon, GearIcon, InfoIcon, KeyIcon, SidebarExpandIcon } from '@primer/octicons-react';
 import { Heading, IconButton, NavList, Stack } from '@primer/react';
 import { useEffect, useRef, type ReactNode } from 'react';
+import { backShortcut } from '../../hooks/use-back-shortcut';
 import { useSessionStore } from '../../store/session-store';
 import { useViewStore, type AlertPage, type AutoDonePage, type SettingsSection } from '../../store/view-store';
 import { FadePanel, FadeStack } from '../fade-panel/fade-panel';
@@ -90,7 +91,7 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
       <div className={styles.body}>
         <div className={styles.pane}>
           <Stack direction="horizontal" align="center" gap="condensed" padding="normal">
-            <IconButton icon={ArrowLeftIcon} aria-label={BACK_LABELS[returnScreen]} variant="invisible" onClick={onBack} />
+            <IconButton icon={ArrowLeftIcon} aria-label={BACK_LABELS[returnScreen]} description={BACK_LABELS[returnScreen]} variant="invisible" keybindingHint={backShortcut()} onClick={onBack} />
             <Heading as="h1" variant="medium" ref={headingRef} tabIndex={-1} className={styles.heading}>
               Settings
             </Heading>

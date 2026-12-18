@@ -1,6 +1,7 @@
 import { Banner, Dialog, Heading, Stack } from '@primer/react';
 import { KeybindingHint } from '@primer/react/experimental';
 import { useId, type ReactNode, type RefObject } from 'react';
+import { backShortcut } from '../../hooks/use-back-shortcut';
 import { usePreferencesStore } from '../../store/preferences-store';
 import styles from './shortcuts-dialog.module.css';
 
@@ -16,17 +17,21 @@ function either(first: string, second: string): ReactNode {
   );
 }
 
-const NAVIGATION: Shortcut[] = [
-  { keys: ['Mod+1'], action: 'Go to first pane' },
-  { keys: ['Mod+2'], action: 'Go to second pane' },
-  { keys: ['Mod+3'], action: 'Go to third pane' },
-  { keys: ['g n'], action: 'Go to Inbox' },
-  { keys: ['g b'], action: 'Go to GitHub news' },
-  { keys: ['/'], action: 'Go to search' },
-  { keys: ['Shift+S'], action: 'Open the filter menu' },
-  { keys: ['n'], action: 'Load new notifications' },
-  { keys: ['?'], action: 'Show keyboard shortcuts' },
-];
+// A function, because the Back keys depend on the platform.
+function navigationShortcuts(): Shortcut[] {
+  return [
+    { keys: ['Mod+1'], action: 'Go to first pane' },
+    { keys: ['Mod+2'], action: 'Go to second pane' },
+    { keys: ['Mod+3'], action: 'Go to third pane' },
+    { keys: ['g n'], action: 'Go to Inbox' },
+    { keys: ['g b'], action: 'Go to GitHub news' },
+    { keys: [backShortcut()], action: 'Go back from Settings, GitHub status, or sign-in' },
+    { keys: ['/'], action: 'Go to search' },
+    { keys: ['Shift+S'], action: 'Open the filter menu' },
+    { keys: ['n'], action: 'Load new notifications' },
+    { keys: ['?'], action: 'Show keyboard shortcuts' },
+  ];
+}
 
 const THREAD_ACTIONS: Shortcut[] = [
   { keys: ['e'], action: 'Mark as done' },
@@ -99,7 +104,7 @@ export function ShortcutsDialog({ onClose, onOpenSettings, returnFocusRef }: Sho
     <Dialog title="Keyboard shortcuts" width="large" returnFocusRef={returnFocusRef} onClose={onClose} footerButtons={[{ buttonType: 'primary', content: 'Done', autoFocus: true, onClick: onClose }]}>
       {singleKeyShortcuts ? null : <Banner variant="info" title="You haven't enabled keyboard shortcuts." primaryAction={<Banner.PrimaryAction onClick={onOpenSettings}>Go to Settings</Banner.PrimaryAction>} className={styles.banner} />}
       <Stack gap="spacious">
-        <ShortcutSection label="Navigation" shortcuts={NAVIGATION} />
+        <ShortcutSection label="Navigation" shortcuts={navigationShortcuts()} />
         <ShortcutSection label="Thread actions" shortcuts={THREAD_ACTIONS} />
       </Stack>
     </Dialog>

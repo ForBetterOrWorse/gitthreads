@@ -11,6 +11,7 @@ import { OutOfDateScreen } from './components/out-of-date/out-of-date-screen';
 import { SettingsPage } from './components/settings/settings-page';
 import { SignInScreen } from './components/sign-in/sign-in-screen';
 import { focusPane, focusWithRing } from './hooks/focus-pane';
+import { useBackShortcut } from './hooks/use-back-shortcut';
 import { handleAlertClick } from './inbox/handle-alert-click';
 import { useKeyboardShortcuts } from './hooks/use-keyboard-shortcuts';
 import type { LaunchState } from './ipc/bindings/LaunchState';
@@ -67,6 +68,8 @@ function SignedInApp() {
     useViewStore.getState().closeStatus();
     requestAnimationFrame(() => focusPane('navigation'));
   }, []);
+
+  useBackShortcut(screen === 'settings' ? closeSettings : screen === 'status' ? closeStatus : undefined);
 
   function openReplaceToken(returnFocus: HTMLElement | null) {
     settingsReturnFocusRef.current = returnFocus;

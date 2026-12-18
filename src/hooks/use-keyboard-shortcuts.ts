@@ -23,7 +23,7 @@ import { navigateToListScreen, type ListScreen } from './navigate-to-list-screen
 const CONVERSATION_PANE_SELECTOR = '#conversation-pane';
 const NEWS_POST_PANE_SELECTOR = '#news-post-pane';
 // Dialogs and menus handle their own keys.
-const OWN_KEYS_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"]';
+export const OWN_KEYS_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"]';
 
 type UseKeyboardShortcutsOptions = {
   /** Receives the element that had focus, which gets focus back when the dialog closes. */
