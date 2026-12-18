@@ -197,6 +197,15 @@ pub fn run() {
                 arch: std::env::consts::ARCH,
                 mock: config.mock_mode,
             });
+            diagnostics::install_panic_hook();
+            // The marker goes down before anything else can fail, so a crash later in launch is
+            // reported by the next run.
+            let data_dir = app.path().app_data_dir()?;
+            ensure_data_dir(&data_dir)?;
+            app.manage(diagnostics::session::SessionMarker::begin(
+                &data_dir,
+                config.mock_mode,
+            ));
             let state = build_state(app.handle(), config)?;
             let (signed_in, store) = {
                 let session = state
@@ -292,6 +301,11 @@ pub fn run() {
         .run(|app, event| {
             window::on_run_event(app, &event);
             if matches!(event, tauri::RunEvent::Exit) {
+                diagnostics::record(diagnostics::DiagEvent::AppExit);
+                if let Some(marker) = app.try_state::<diagnostics::session::SessionMarker>() {
+                    marker.end();
+                }
+                // Last, because on Windows installing an update ends the process.
                 app_update::install_on_exit(app);
             }
         });

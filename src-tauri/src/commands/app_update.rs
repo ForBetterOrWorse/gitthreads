@@ -1,6 +1,7 @@
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::app_update::{self, AppUpdates};
+use crate::diagnostics::session::SessionMarker;
 use crate::dto::{AppUpdate, AppUpdateError};
 
 pub const APP_UPDATE_CHANGED_EVENT: &str = "app-update-changed";
@@ -32,6 +33,10 @@ pub async fn restart_to_update(
 ) -> Result<(), AppUpdateError> {
     let ready = updates.begin_install()?;
     let version = ready.version.clone();
+    // Gone before the install starts, because on Windows a successful install ends the process.
+    if let Some(marker) = app.try_state::<SessionMarker>() {
+        marker.end();
+    }
     let installed = tauri::async_runtime::spawn_blocking(move || {
         app_update::install_package(ready.handle, &ready.package, true)
     })
@@ -45,6 +50,9 @@ pub async fn restart_to_update(
         }
         Err(error) => {
             updates.install_failed();
+            if let Some(marker) = app.try_state::<SessionMarker>() {
+                marker.resume();
+            }
             eprintln!("gitthreads: could not install GitThreads {version}: {error}");
             Err(AppUpdateError::InstallFailed)
         }

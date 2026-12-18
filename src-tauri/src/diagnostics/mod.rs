@@ -3,6 +3,7 @@
 //! from our code, and the checked types in `validated`. No function takes free text.
 
 pub mod event;
+pub mod session;
 pub mod validated;
 
 use chrono::Utc;
@@ -21,6 +22,22 @@ const MAX_FILE_BYTES: u128 = 512 * 1024;
 
 pub fn record(event: DiagEvent) {
     log::log!(target: TARGET, event.level(), "{event}");
+}
+
+/// Records where the app panicked, then lets the previous hook run. It never reads the panic
+/// message, which can quote user data. Release builds abort right after the hook, so the line is
+/// flushed to the file first.
+pub fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(location) = info.location() {
+            record(DiagEvent::Crash {
+                at: location.into(),
+            });
+        }
+        log::logger().flush();
+        previous(info);
+    }));
 }
 
 /// The plugin that writes diagnostics lines to `gitthreads.log` (`gitthreads-mock.log` in mock
@@ -178,6 +195,21 @@ mod tests {
             failed(None).to_string(),
             "request.failed api=graphql op=ActivityBatch kind=server_error"
         );
+    }
+
+    #[test]
+    fn should_record_the_panic_location_and_never_its_message() {
+        install_panic_hook();
+        let lines = test_log::lines_during(|| {
+            let _ = std::panic::catch_unwind(|| panic!("canary-repo secret"));
+        });
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("ERROR crash at=src/diagnostics/mod.rs:")),
+            "{lines:?}"
+        );
+        assert!(lines.iter().all(|line| !line.contains("canary")));
     }
 
     #[test]
