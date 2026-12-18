@@ -95,6 +95,23 @@ When the Release workflow finishes, the release on GitHub is marked Latest and h
 
 Installed copies find the new version within four hours (see "New versions" in `docs/development.md` for how to test the updater locally).
 
+Before merging the release pull request, a maintainer checks that the conversation queries need no scopes beyond the ones in the app's sign-in:
+
+- Run each conversation query once with the matching base scopes and once with the project part when that part exists. A matching classic token has `notifications`, `read:org`, and `repo`; add `read:project` for the project part.
+- Use a token with only those scopes. GitHub CLI's token may have extra scopes, and `gh api graphql` may report no error for a missing scope even when GitThreads's token would.
+- Confirm that `.errors` is empty for every run. This check catches scope errors that offline schema validation cannot.
+
+```sh
+gh api graphql \
+  -F owner=freeCodeCamp \
+  -F name=freeCodeCamp \
+  -F number=72084 \
+  -F query=@src-tauri/src/github/queries/IssueConversation.graphql \
+  --jq '.errors'
+```
+
+Run the same command with `PullRequestConversation.graphql`. Repeat both queries with the project part. A maintainer runs these checks; agents must not use or inspect a real token.
+
 ## Source maps
 
 The webview log records an error as minified positions, such as `index-Bx3k9.js:1:48213`. The release's source maps turn them back into source lines.
