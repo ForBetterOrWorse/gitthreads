@@ -15,6 +15,7 @@ const NOT_FOUND: ConversationError = { kind: 'notFound' };
 const FORBIDDEN: ConversationError = { kind: 'forbidden' };
 const RATE_LIMITED: ConversationError = { kind: 'rateLimited', resumeAt: RESUME_AT };
 const RESTRICTED: ConversationError = { kind: 'restricted', org: 'acme' };
+const INSUFFICIENT_SCOPES: ConversationError = { kind: 'insufficientScopes' };
 const SERVER_ERROR: ConversationError = { kind: 'serverError' };
 const OTHER: ConversationError = { kind: 'other', message: 'GitHub returned an error.' };
 
@@ -29,6 +30,8 @@ describe('describeGithubError', () => {
     ['offline, saved copy', OFFLINE, { contentShown: true, savedCopy: true }, undefined],
     ['forbidden', FORBIDDEN, {}, 'openOnGithub'],
     ['forbidden, saved copy', FORBIDDEN, { contentShown: true, savedCopy: true }, 'openOnGithub'],
+    ['insufficient scopes', INSUFFICIENT_SCOPES, {}, 'openOnGithub'],
+    ['insufficient scopes, saved copy', INSUFFICIENT_SCOPES, { contentShown: true, savedCopy: true }, 'openOnGithub'],
     ['notFound', NOT_FOUND, {}, 'openOnGithub'],
     ['notFound, saved copy', NOT_FOUND, { contentShown: true, savedCopy: true }, 'openOnGithub'],
     ['restricted, token panel available', RESTRICTED, {}, 'useToken'],
@@ -53,6 +56,8 @@ describe('describeGithubError', () => {
     ['serverError, used up', SERVER_ERROR, USED_UP, 'openOnGithub', 'GitHub is still having problems.'],
     ['serverError, saved copy, automatic retry scheduled', SERVER_ERROR, { ...SAVED, ...AUTOMATIC }, null, 'GitHub had a problem, so this may be out of date. GitThreads will try again in a moment.'],
     ['serverError, saved copy, used up', SERVER_ERROR, { ...SAVED, ...USED_UP }, 'openOnGithub', 'GitHub is still having problems, so this may be out of date.'],
+    ['insufficient scopes', INSUFFICIENT_SCOPES, {}, 'openOnGithub', 'GitThreads has insufficient permission to load this conversation.'],
+    ['insufficient scopes, saved copy', INSUFFICIENT_SCOPES, SAVED, 'openOnGithub', 'GitThreads has insufficient permission to load this conversation. This may be out of date.'],
     ['rateLimited, automatic retry scheduled', RATE_LIMITED, AUTOMATIC, null, `GitHub's rate limit was reached. You don't need to do anything. GitThreads will try again at ${TIME(RETRY_AT)}.`],
     ['rateLimited, used up', RATE_LIMITED, USED_UP, 'openOnGithub', "GitHub's rate limit was reached. GitThreads stopped trying again."],
     ['rateLimited, saved copy, automatic retry scheduled', RATE_LIMITED, { ...SAVED, ...AUTOMATIC }, null, `GitHub's rate limit was reached. You don't need to do anything. GitThreads will try again at ${TIME(RETRY_AT)}. This may be out of date.`],

@@ -94,8 +94,14 @@ struct GraphQlError {
     message: String,
     #[serde(rename = "type")]
     kind: Option<String>,
+    locations: Option<Vec<GraphQlLocation>>,
     /// Response keys from the root to the failed field. List indices are numbers.
     path: Option<Vec<Value>>,
+}
+
+#[derive(Deserialize)]
+struct GraphQlLocation {
+    line: u32,
 }
 
 impl GraphQlError {
@@ -119,6 +125,14 @@ fn unexpected_body() -> RequestError {
 
 /// Maps a non-empty list of errors that are not `RATE_LIMITED`.
 fn map_errors(errors: Vec<GraphQlError>) -> RequestError {
+    let gql_type = errors.iter().find_map(|error| error.kind.clone());
+    let line = errors.iter().find_map(|error| {
+        error
+            .locations
+            .as_ref()
+            .and_then(|locations| locations.first())
+            .map(|location| location.line)
+    });
     if let Some(error) = errors
         .iter()
         .find(|error| error.kind.as_deref() == Some("FORBIDDEN"))
@@ -131,7 +145,11 @@ fn map_errors(errors: Vec<GraphQlError>) -> RequestError {
     {
         return RequestError::NotFound;
     }
-    RequestError::GraphQl(errors.into_iter().map(|error| error.message).collect())
+    RequestError::GraphQl(
+        errors.into_iter().map(|error| error.message).collect(),
+        gql_type,
+        line,
+    )
 }
 
 const SUBJECT_FIELDS: [&str; 4] = ["issue", "pullRequest", "discussion", "object"];
@@ -1399,7 +1417,29 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             error,
-            RequestError::GraphQl(vec!["Field 'x' missing".to_owned(), "Second".to_owned()])
+            RequestError::GraphQl(
+                vec!["Field 'x' missing".to_owned(), "Second".to_owned()],
+                Some("NOT_FOUND".to_owned()),
+                None,
+            )
+        );
+    }
+
+    #[test]
+    fn should_keep_insufficient_scopes_and_location_in_graphql_error() {
+        let error = map_errors(vec![GraphQlError {
+            message: "Field 'timelineItems' has no scope".to_owned(),
+            kind: Some("INSUFFICIENT_SCOPES".to_owned()),
+            locations: Some(vec![GraphQlLocation { line: 724 }]),
+            path: None,
+        }]);
+        assert_eq!(
+            error,
+            RequestError::GraphQl(
+                vec!["Field 'timelineItems' has no scope".to_owned()],
+                Some("INSUFFICIENT_SCOPES".to_owned()),
+                Some(724),
+            )
         );
     }
 
@@ -1921,9 +1961,11 @@ mod tests {
 
         assert_eq!(
             results,
-            vec![Err(RequestError::GraphQl(vec![
-                "Something went wrong".to_owned()
-            ]))]
+            vec![Err(RequestError::GraphQl(
+                vec!["Something went wrong".to_owned()],
+                None,
+                None,
+            ))]
         );
     }
 
@@ -1959,7 +2001,7 @@ mod tests {
             ),
             (
                 json!([{"message": "Parse error"}]),
-                RequestError::GraphQl(vec!["Parse error".to_owned()]),
+                RequestError::GraphQl(vec!["Parse error".to_owned()], None, None),
             ),
         ] {
             let error = batch_with(json!({"data": null, "errors": errors}), &items)

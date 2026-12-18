@@ -104,7 +104,7 @@ fn sign_in_error(error: RequestError) -> SignInError {
         RequestError::NotFound
         | RequestError::Forbidden(_)
         | RequestError::Http { .. }
-        | RequestError::GraphQl(_) => SignInError::ServerError,
+        | RequestError::GraphQl(_, _, _) => SignInError::ServerError,
     }
 }
 

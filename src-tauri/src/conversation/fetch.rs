@@ -184,10 +184,17 @@ pub fn map_error(error: RequestError) -> ConversationError {
             resume_at: resume_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         },
         RequestError::Unauthorized => ConversationError::SessionEnded,
-        error @ (RequestError::Http { .. } | RequestError::GraphQl(_)) if error.is_transient() => {
+        RequestError::GraphQl(_, Some(gql_type), _)
+            if gql_type == "INSUFFICIENT_SCOPES" =>
+        {
+            ConversationError::InsufficientScopes
+        }
+        error @ (RequestError::Http { .. } | RequestError::GraphQl(_, _, _))
+            if error.is_transient() =>
+        {
             ConversationError::ServerError
         }
-        RequestError::Http { .. } | RequestError::GraphQl(_) => other(REASON_GENERIC),
+        RequestError::Http { .. } | RequestError::GraphQl(_, _, _) => other(REASON_GENERIC),
     }
 }
 
@@ -1795,6 +1802,10 @@ mod tests {
                 ConversationError::NotFound,
             ),
             (
+                json!({"data": null, "errors": [{"type": "INSUFFICIENT_SCOPES", "message": "Resource not accessible"}]}),
+                ConversationError::InsufficientScopes,
+            ),
+            (
                 json!({"data": null, "errors": [{"message": "secret internal detail"}]}),
                 ConversationError::ServerError,
             ),
@@ -2718,8 +2729,20 @@ mod tests {
             ConversationError::ServerError
         );
         assert_eq!(
-            map_error(RequestError::GraphQl(vec!["secret detail".to_owned()])),
+            map_error(RequestError::GraphQl(
+                vec!["secret detail".to_owned()],
+                None,
+                None,
+            )),
             ConversationError::ServerError
+        );
+        assert_eq!(
+            map_error(RequestError::GraphQl(
+                vec!["Resource not accessible".to_owned()],
+                Some("INSUFFICIENT_SCOPES".to_owned()),
+                Some(724),
+            )),
+            ConversationError::InsufficientScopes
         );
         assert_eq!(
             map_error(RequestError::Http {

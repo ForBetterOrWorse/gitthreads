@@ -80,7 +80,9 @@ fn map_error(failure: RequestError, url: &str, auth: &Auth, account_id: i64) -> 
                 _ => denied(message),
             }
         }
-        RequestError::GraphQl(messages) if !messages.is_empty() => denied(messages.join("; ")),
+        RequestError::GraphQl(messages, _, _) if !messages.is_empty() => {
+            denied(messages.join("; "))
+        }
         other => request_failed(fetch::map_error(other), url),
     }
 }
@@ -569,12 +571,12 @@ mod tests {
             ),
             (
                 "graphql keeps GitHub's messages",
-                RequestError::GraphQl(vec!["One".to_owned(), "Two".to_owned()]),
+                RequestError::GraphQl(vec!["One".to_owned(), "Two".to_owned()], None, None),
                 denied("One; Two"),
             ),
             (
                 "graphql without messages is a server error",
-                RequestError::GraphQl(vec![]),
+                RequestError::GraphQl(vec![], None, None),
                 request(ConversationError::ServerError),
             ),
             (

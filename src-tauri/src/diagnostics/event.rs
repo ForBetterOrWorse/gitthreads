@@ -56,6 +56,14 @@ words! {
 }
 
 words! { Api { Rest => "rest", Graphql => "graphql" } }
+words! {
+    /// GitHub's GraphQL error category, mapped without retaining its text.
+    GqlErrorType {
+        InsufficientScopes => "insufficient_scopes",
+        Other => "other",
+        None => "none",
+    }
+}
 words! { DbOpenFailure {
     Busy => "busy",
     Corrupt => "corrupt",
@@ -276,6 +284,8 @@ pub enum DiagEvent {
         op: &'static str,
         kind: FailureKind,
         status: Option<u16>,
+        gql_type: GqlErrorType,
+        line: Option<u32>,
     },
     RateLimitHold {
         resource: RateLimitResource,
@@ -436,10 +446,18 @@ impl fmt::Display for DiagEvent {
                 op,
                 kind,
                 status,
+                gql_type,
+                line,
             } => {
                 write!(f, "request.failed api={api} op={op} kind={kind}")?;
                 if let Some(status) = status {
                     write!(f, " status={status}")?;
+                }
+                if *kind == FailureKind::GraphqlError {
+                    write!(f, " gql_type={gql_type}")?;
+                }
+                if let Some(line) = line {
+                    write!(f, " line={line}")?;
                 }
                 Ok(())
             }

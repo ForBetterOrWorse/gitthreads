@@ -26,7 +26,7 @@ pub enum RequestError {
     #[error("HTTP {status}: {message}")]
     Http { status: u16, message: String },
     #[error("GraphQL errors: {}", .0.join("; "))]
-    GraphQl(Vec<String>),
+    GraphQl(Vec<String>, Option<String>, Option<u32>),
 }
 
 impl RequestError {
@@ -38,7 +38,7 @@ impl RequestError {
             Self::Unauthorized => FailureKind::Unauthorized,
             Self::NotFound => FailureKind::NotFound,
             Self::Forbidden(_) => FailureKind::Forbidden,
-            Self::GraphQl(_) => FailureKind::GraphqlError,
+            Self::GraphQl(_, _, _) => FailureKind::GraphqlError,
             // A 200 whose body could not be decoded.
             Self::Http { status: 200, .. } => FailureKind::BadBody,
             // A transport failure that is neither a connect failure nor a timeout.
@@ -54,11 +54,11 @@ impl RequestError {
     }
 
     /// A failure that the same request can get past on a second try: no answer in time, a GitHub
-    /// server error, or an untyped GraphQL error, which is how GitHub reports a query that timed
-    /// out on its side.
+    /// server error, or a GraphQL error other than a missing permission.
     pub fn is_transient(&self) -> bool {
         match self {
-            Self::Offline | Self::GraphQl(_) => true,
+            Self::Offline => true,
+            Self::GraphQl(_, gql_type, _) => gql_type.as_deref() != Some("INSUFFICIENT_SCOPES"),
             Self::Http { status, .. } => *status >= 500,
             Self::RateLimited { .. } | Self::Unauthorized | Self::NotFound | Self::Forbidden(_) => {
                 false
@@ -345,9 +345,18 @@ mod tests {
         assert_eq!(kind(600), FailureKind::Other);
         assert_eq!(RequestError::NotFound.kind(), FailureKind::NotFound);
         assert_eq!(
-            RequestError::GraphQl(vec![]).kind(),
+            RequestError::GraphQl(vec![], None, None).kind(),
             FailureKind::GraphqlError
         );
+    }
+
+    #[test]
+    fn should_treat_insufficient_scopes_as_a_lasting_graphql_error() {
+        let error = |gql_type| RequestError::GraphQl(vec![], gql_type, None);
+
+        assert!(!error(Some("INSUFFICIENT_SCOPES".to_owned())).is_transient());
+        assert!(error(Some("OTHER".to_owned())).is_transient());
+        assert!(error(None).is_transient());
     }
 
     #[test]
