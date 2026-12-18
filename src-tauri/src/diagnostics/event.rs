@@ -98,6 +98,29 @@ words! { WindowStep {
     ClearBrowsingData => "clear_browsing_data",
     RemoveStore => "remove_store",
 } }
+words! {
+    /// Why the UI's web content process ended, as far as the platform says.
+    WebviewEndReason {
+        Crashed => "crashed",
+        OutOfMemory => "out_of_memory",
+        Unresponsive => "unresponsive",
+        Other => "other",
+        Unknown => "unknown",
+    }
+}
+
+/// A megabyte count the platform may refuse to give, printed as `unknown` then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaybeMb(pub Option<u32>);
+
+impl fmt::Display for MaybeMb {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(mb) => write!(f, "{mb}"),
+            None => f.write_str("unknown"),
+        }
+    }
+}
 
 /// Where in the webview an error surfaced. Arrives over IPC, so an unknown value is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -297,6 +320,16 @@ pub enum DiagEvent {
         frames: Frames,
         external_frames: u32,
     },
+    MemoryHigh {
+        app_mb: u32,
+        ui_mb: MaybeMb,
+        threads: u32,
+        webviews: u32,
+    },
+    WebviewEnded {
+        reason: WebviewEndReason,
+        last_ui_mb: MaybeMb,
+    },
 }
 
 impl DiagEvent {
@@ -310,7 +343,8 @@ impl DiagEvent {
             | Self::RateLimitCleared
             | Self::SyncRecovered { .. }
             | Self::NewsCheckFailed { .. }
-            | Self::StatusCheckFailed { .. } => Level::Info,
+            | Self::StatusCheckFailed { .. }
+            | Self::MemoryHigh { .. } => Level::Info,
             Self::SessionErase { ok: true, .. } => Level::Info,
             Self::AppPreviousSession
             | Self::RequestFailed { .. }
@@ -320,7 +354,8 @@ impl DiagEvent {
             | Self::ActionFailed { .. }
             | Self::UpdateFailed { .. }
             | Self::BackupFailed { .. }
-            | Self::WindowFailed { .. } => Level::Warn,
+            | Self::WindowFailed { .. }
+            | Self::WebviewEnded { .. } => Level::Warn,
             Self::DbOpenFailed { .. }
             | Self::SessionErase { ok: false, .. }
             | Self::ParseFailed { .. }
@@ -448,6 +483,18 @@ impl fmt::Display for DiagEvent {
                     write!(f, " external_frames={external_frames}")?;
                 }
                 Ok(())
+            }
+            Self::MemoryHigh {
+                app_mb,
+                ui_mb,
+                threads,
+                webviews,
+            } => write!(
+                f,
+                "memory.high app_mb={app_mb} ui_mb={ui_mb} threads={threads} webviews={webviews}"
+            ),
+            Self::WebviewEnded { reason, last_ui_mb } => {
+                write!(f, "webview.ended reason={reason} last_ui_mb={last_ui_mb}")
             }
         }
     }

@@ -404,11 +404,7 @@ pub fn clear_content_data(app: &AppHandle) {
     if cfg!(target_vendor = "apple") {
         return;
     }
-    let label = content_webviews(app)
-        .current
-        .as_ref()
-        .map(|content| content.label.clone());
-    let Some(webview) = label.and_then(|label| app.get_webview(&label)) else {
+    let Some(webview) = current_content(app) else {
         return;
     };
     if let Err(error) = webview.clear_all_browsing_data() {
@@ -590,9 +586,30 @@ fn build_content(app: &AppHandle, content: &Content) -> tauri::Result<()> {
     })?;
     #[cfg(target_os = "macos")]
     releases(app).track(content.store, released);
+    // On macOS the app-wide `on_web_content_process_terminate` hook covers this. Elsewhere a hook
+    // that fails to register leaves the webview working without it.
     #[cfg(not(target_os = "macos"))]
-    let _ = webview;
+    let _ = webview.with_webview(diagnostics::memory::watch_web_process);
     Ok(())
+}
+
+/// The content webview shown in the main window, if any.
+pub fn current_content(app: &AppHandle) -> Option<Webview> {
+    let label = content_webviews(app)
+        .current
+        .as_ref()
+        .map(|content| content.label.clone())?;
+    app.get_webview(&label)
+}
+
+/// Open content webviews. More than one outside a switch points at a webview that was never closed.
+pub fn content_webview_count(app: &AppHandle) -> u32 {
+    let count = app
+        .webviews()
+        .keys()
+        .filter(|label| label.starts_with(CONTENT_LABEL_PREFIX))
+        .count();
+    u32::try_from(count).unwrap_or(u32::MAX)
 }
 
 /// Drops `sender` when `object` is deallocated. The sender lives in a block attached to the object

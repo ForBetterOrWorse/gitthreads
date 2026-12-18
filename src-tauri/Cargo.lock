@@ -1592,6 +1592,9 @@ dependencies = [
  "tokio",
  "ts-rs",
  "url",
+ "webkit2gtk",
+ "webview2-com",
+ "windows",
  "wiremock",
 ]
 

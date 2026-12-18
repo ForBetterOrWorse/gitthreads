@@ -173,6 +173,17 @@ pub fn run() {
         .plugin(window::window_state_plugin(config.mock_mode))
         .plugin(tauri_plugin_updater::Builder::new().build());
     let builder = builder.plugin(window::navigation_guard_plugin());
+    // Replaces Tauri's built-in handler, which only reloads, so the reload is done here. It runs
+    // on a later turn of the event loop: called from this hook on the main thread, Tauri would
+    // handle it at once, inside WebKit's callback.
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        diagnostics::memory::record_webview_ended(diagnostics::event::WebviewEndReason::Unknown);
+        let webview = webview.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = webview.reload();
+        });
+    });
     builder
         .manage(window::MainWindowState::default())
         .manage(conversation::fetch::ConversationFetches::default())
@@ -231,6 +242,7 @@ pub fn run() {
             }
             app.manage(state);
             alerts::refresh_badge(app.handle());
+            diagnostics::memory::start(app.handle());
             Ok(())
         })
         .on_window_event(window::on_window_event)

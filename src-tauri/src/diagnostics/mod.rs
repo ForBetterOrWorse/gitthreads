@@ -5,6 +5,7 @@
 //! through the `log` crate, so it never reaches the file, and it does not exist in release builds.
 
 pub mod event;
+pub mod memory;
 pub mod session;
 pub mod validated;
 
@@ -203,6 +204,22 @@ mod tests {
         assert_eq!(
             failed(None).to_string(),
             "request.failed api=graphql op=ActivityBatch kind=server_error"
+        );
+    }
+
+    #[test]
+    fn should_print_a_missing_memory_number_as_unknown() {
+        let ended = |last_ui_mb| DiagEvent::WebviewEnded {
+            reason: WebviewEndReason::Unknown,
+            last_ui_mb: MaybeMb(last_ui_mb),
+        };
+        assert_eq!(
+            ended(Some(1890)).to_string(),
+            "webview.ended reason=unknown last_ui_mb=1890"
+        );
+        assert_eq!(
+            ended(None).to_string(),
+            "webview.ended reason=unknown last_ui_mb=unknown"
         );
     }
 
