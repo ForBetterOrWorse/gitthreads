@@ -199,6 +199,20 @@ Two rules run in both languages, because the window applies them to the threads 
 GITTHREADS_UPDATE_UI_RULES_FIXTURE=1 cargo test --manifest-path src-tauri/Cargo.toml should_match_the_ui_rules_fixture
 ```
 
+### Diagnostic log
+
+The log is `gitthreads.log` in the app's log folder, and `gitthreads-mock.log` in mock mode. Settings, About, View diagnostic log shows the same text. The older rotated file sits beside it as `<name>_<date>_<time>.log`.
+
+| System  | Log folder                                             |
+| ------- | ------------------------------------------------------ |
+| macOS   | `~/Library/Logs/com.forbetterorworse.gitthreads/`      |
+| Linux   | `~/.local/share/com.forbetterorworse.gitthreads/logs/` |
+| Windows | `%LOCALAPPDATA%\com.forbetterorworse.gitthreads\logs\` |
+
+To check that a crash line is written, add a temporary `panic!()` where a command runs, and do not commit it. Run `CARGO_PROFILE_DEV_PANIC=abort pnpm debug:mock-app` on macOS. A release build aborts on a panic, and the abort setting gives the debug build the same behavior, so the line must be flushed before the process ends. The log then ends with `crash at=src/...`, and the next launch writes `app.previous_session`.
+
+To read a webview error, take its frames, such as `index-Bx3k9.js:1:48213`, and look them up in the source maps of the release the reporter ran, for the reporter's system (`docs/releasing.md`, "Source maps").
+
 ## Mock mode
 
 The mock server fakes the GitHub REST and GraphQL endpoints the app calls, from a seeded inbox. It runs on `@msw/serve` (MSW handlers served over `node:http`) and listens on `127.0.0.1` only.

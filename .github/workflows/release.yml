@@ -162,17 +162,23 @@ jobs:
               bundle=src-tauri/target/aarch64-apple-darwin/release/bundle
               mv "$bundle/dmg/GitThreads_${version}_aarch64.dmg" release-files/
               mv "$bundle/macos/GitThreads.app.tar.gz" "$bundle/macos/GitThreads.app.tar.gz.sig" release-files/
+              platform=macos
               ;;
             Windows)
               bundle=src-tauri/target/release/bundle
               mv "$bundle/nsis/GitThreads_${version}_x64-setup.exe" "$bundle/nsis/GitThreads_${version}_x64-setup.exe.sig" release-files/
+              platform=windows
               ;;
             Linux)
               bundle=src-tauri/target/release/bundle
               mv "$bundle/appimage/GitThreads_${version}_amd64.AppImage" "$bundle/appimage/GitThreads_${version}_amd64.AppImage.sig" release-files/
               mv "$bundle/deb/GitThreads_${version}_amd64.deb" "$bundle/deb/GitThreads_${version}_amd64.deb.sig" release-files/
+              platform=linux
               ;;
           esac
+          # The maps stay out of the app. They go to the release, one archive per system, because a
+          # logged error names a minified file and the maintainer needs the maps of that build.
+          tar -czf "release-files/gitthreads-${version}-sourcemaps-${platform}.tar.gz" -C source-maps .
           ls -l release-files
       - uses: actions/upload-artifact@v7.0.2
         with:
@@ -210,7 +216,7 @@ jobs:
           version="${TAG#v}"
           cd release-files
 
-          # 9 files from the build legs: macOS 3, Windows 2, Linux 4.
+          # 12 files from the build legs: macOS 4, Windows 3, Linux 5.
           expected=(
             "GitThreads_${version}_aarch64.dmg"
             "GitThreads.app.tar.gz"
@@ -221,6 +227,9 @@ jobs:
             "GitThreads_${version}_amd64.AppImage.sig"
             "GitThreads_${version}_amd64.deb"
             "GitThreads_${version}_amd64.deb.sig"
+            "gitthreads-${version}-sourcemaps-macos.tar.gz"
+            "gitthreads-${version}-sourcemaps-windows.tar.gz"
+            "gitthreads-${version}-sourcemaps-linux.tar.gz"
           )
           actual="$(find . -mindepth 1 -printf '%P\n' | sort)"
           wanted="$(printf '%s\n' "${expected[@]}" | sort)"
@@ -274,7 +283,7 @@ jobs:
               }
             }' > latest.json
 
-          # 10 files: the 9 build files and latest.json. --clobber lets a re-run of this job finish.
+          # 13 files: the 12 build files and latest.json. --clobber lets a re-run of this job finish.
           gh release upload "$TAG" "${expected[@]}" latest.json --clobber
 
           # The install section goes last, after a divider, so the changelog comes first.

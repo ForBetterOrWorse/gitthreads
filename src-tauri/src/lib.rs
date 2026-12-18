@@ -255,6 +255,8 @@ pub fn run() {
             commands::session::erase_account_data,
             commands::device_sign_in::start_device_sign_in,
             commands::device_sign_in::cancel_device_sign_in,
+            commands::diagnostics::record_webview_error,
+            commands::diagnostics::get_diagnostic_log,
             commands::github_status::get_github_status,
             commands::github_status::refresh_github_status,
             commands::news::get_news,

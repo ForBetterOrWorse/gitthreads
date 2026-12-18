@@ -32,6 +32,7 @@ import type { Session } from './bindings/Session';
 import type { SignInError } from './bindings/SignInError';
 import type { SignOutError } from './bindings/SignOutError';
 import type { TokenCheck } from './bindings/TokenCheck';
+import type { WebviewErrorReport } from './bindings/WebviewErrorReport';
 
 export type CommandTable = {
   get_launch_state: { args: undefined; result: LaunchState };
@@ -42,6 +43,8 @@ export type CommandTable = {
   erase_account_data: { args: undefined; result: void };
   start_device_sign_in: { args: undefined; result: DeviceCode };
   cancel_device_sign_in: { args: undefined; result: void };
+  record_webview_error: { args: { report: WebviewErrorReport }; result: void };
+  get_diagnostic_log: { args: undefined; result: string };
   get_news: { args: undefined; result: News };
   get_news_post_body: { args: { guid: string }; result: string };
   set_news_read: { args: { guids: string[]; read: boolean }; result: void };
@@ -240,6 +243,14 @@ export function startDeviceSignIn(): Promise<DeviceCode> {
 /** Stops polling. Emits nothing. */
 export function cancelDeviceSignIn(): Promise<void> {
   return call('cancel_device_sign_in');
+}
+
+export function recordWebviewError(report: WebviewErrorReport): Promise<void> {
+  return call('record_webview_error', { report });
+}
+
+export function getDiagnosticLog(): Promise<string> {
+  return call('get_diagnostic_log');
 }
 
 /** Rejects with the error message string. */

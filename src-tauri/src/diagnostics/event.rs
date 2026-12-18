@@ -5,6 +5,7 @@ use std::fmt;
 
 use log::Level;
 use serde::Deserialize;
+use ts_rs::TS;
 
 use super::validated::{AssetName, CodeLocation, FieldPath};
 
@@ -123,8 +124,9 @@ impl fmt::Display for MaybeMb {
 }
 
 /// Where in the webview an error surfaced. Arrives over IPC, so an unknown value is refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
 pub enum WebviewSource {
     Render,
     Uncaught,
@@ -142,7 +144,8 @@ impl WebviewSource {
 }
 
 /// The class of a thrown value. Arrives over IPC, so an unknown value is refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
 pub enum WebviewErrorType {
     Error,
     TypeError,

@@ -50,15 +50,21 @@ pub fn install_panic_hook() {
     }));
 }
 
+/// The file name, without `.log`, of the log in the app's log folder. The plugin writes it and
+/// the log viewer reads it, so both take it from here. Mock and real runs never share a file.
+pub fn log_file_stem(mock_mode: bool) -> &'static str {
+    if mock_mode {
+        "gitthreads-mock"
+    } else {
+        "gitthreads"
+    }
+}
+
 /// The plugin that writes diagnostics lines to `gitthreads.log` (`gitthreads-mock.log` in mock
 /// mode) in the app's log folder. It has no stdout target, because MCP mode speaks over stdio, and
 /// it drops every record that is not ours.
 pub fn plugin<R: Runtime>(mock_mode: bool) -> TauriPlugin<R> {
-    let file_name = if mock_mode {
-        "gitthreads-mock"
-    } else {
-        "gitthreads"
-    };
+    let file_name = log_file_stem(mock_mode);
     tauri_plugin_log::Builder::new()
         .clear_targets()
         .target(Target::new(TargetKind::LogDir {

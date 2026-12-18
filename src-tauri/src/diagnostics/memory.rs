@@ -166,7 +166,7 @@ fn to_mb(bytes: u64) -> u32 {
 /// thread inside `with_webview`. `None` when the webview closes before the read runs, as during a
 /// switch of accounts.
 #[cfg(any(target_os = "macos", windows))]
-async fn ui_sample(app: &AppHandle) -> Option<UiSample> {
+pub(crate) async fn ui_sample(app: &AppHandle) -> Option<UiSample> {
     let webview = window::current_content(app)?;
     let (sender, receiver) = tokio::sync::oneshot::channel();
     webview
@@ -178,12 +178,12 @@ async fn ui_sample(app: &AppHandle) -> Option<UiSample> {
 }
 
 #[cfg(target_os = "linux")]
-async fn ui_sample(_app: &AppHandle) -> Option<UiSample> {
+pub(crate) async fn ui_sample(_app: &AppHandle) -> Option<UiSample> {
     None
 }
 
 #[cfg(target_os = "macos")]
-fn app_mb() -> Option<u32> {
+pub(crate) fn app_mb() -> Option<u32> {
     // SAFETY: `getpid` has no preconditions.
     footprint_mb(unsafe { libc::getpid() })
 }
@@ -231,7 +231,7 @@ fn read_ui(platform: &tauri::webview::PlatformWebview) -> Option<UiSample> {
 }
 
 #[cfg(windows)]
-fn app_mb() -> Option<u32> {
+pub(crate) fn app_mb() -> Option<u32> {
     use windows::Win32::System::Threading::GetCurrentProcess;
     // SAFETY: the pseudo handle of the current process needs no closing.
     unsafe { private_bytes(GetCurrentProcess()) }.map(to_mb)
@@ -394,7 +394,7 @@ fn exit_reason(
 }
 
 #[cfg(target_os = "linux")]
-fn app_mb() -> Option<u32> {
+pub(crate) fn app_mb() -> Option<u32> {
     // Unreadable only on a kernel older than 4.14, which has no `smaps_rollup`.
     let rollup = std::fs::read_to_string("/proc/self/smaps_rollup").ok()?;
     pss_mb(&rollup)
