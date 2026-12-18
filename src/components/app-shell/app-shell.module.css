@@ -26,6 +26,8 @@
   flex: 1;
   min-block-size: 0;
   overflow-y: auto;
+  /* A scroller clips only the absolutely positioned descendants it contains. Without this, Primer's hidden screen reader text in far-down tree rows escapes it and makes the whole page scrollable, so focusing a row scrolls the window and leaves a gap at the bottom. */
+  position: relative;
   /* The top matches the search bar's padding, so the Inbox row and its divider line up with the search field and its divider. */
   padding-block: var(--base-size-8) var(--base-size-4);
   padding-inline: var(--base-size-16);
