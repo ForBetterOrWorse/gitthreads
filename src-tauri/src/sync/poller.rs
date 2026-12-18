@@ -15,7 +15,9 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 
-use super::activity_check::{CHECK_VERSION, CheckError, CheckFailures, next_batch, run_checks};
+use super::activity_check::{
+    CHECK_VERSION, CheckError, CheckFailures, next_batch, queued_count, run_checks,
+};
 use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish_reconcile};
 use super::branch_check::{self, run_branch_check};
 use super::ci_links::run_links;
@@ -29,7 +31,7 @@ use crate::db::account::{self, PollState, poll_state};
 use crate::db::alert_rules;
 use crate::db::attention_events::{self, AttentionEventKey};
 use crate::db::threads::{self, AlertRow};
-use crate::diagnostics::event::FailureKind;
+use crate::diagnostics::event::{CheckStop, FailureKind};
 use crate::diagnostics::{DiagEvent, record};
 use crate::dto::{InboxChangeSource, InboxChanged, Session, SessionStatus, SyncState, SyncStatus};
 use crate::github::limits::RequestError;
@@ -322,6 +324,36 @@ impl FailureStreak {
     }
 }
 
+/// Activity check runs in a row that ended with threads still queued. The log shows the first such
+/// run and the run that empties the queue, so a backlog that takes many ticks writes two lines.
+#[derive(Debug, Default)]
+struct CheckBacklog {
+    runs: u32,
+}
+
+impl CheckBacklog {
+    fn left_queued(&mut self, left: u32, stop: CheckStop) {
+        if self.runs == 0 {
+            record(DiagEvent::ChecksBacklog { left, stop });
+        }
+        self.runs += 1;
+    }
+
+    fn emptied(&mut self) {
+        if self.runs > 0 {
+            record(DiagEvent::ChecksCaughtUp { after: self.runs });
+            self.runs = 0;
+        }
+    }
+}
+
+/// What a full walk read, for the launch's log line.
+#[derive(Debug, PartialEq, Eq)]
+struct WalkSummary {
+    pages: usize,
+    new_threads: usize,
+}
+
 impl From<RequestError> for Failure {
     fn from(error: RequestError) -> Self {
         match error {
@@ -474,6 +506,7 @@ struct Syncer {
     /// The kind of unit that ran last, named in the log when it fails.
     stage: &'static str,
     streak: FailureStreak,
+    backlog: CheckBacklog,
     /// When the last branch check sent a request. `None` until the first one after launch.
     last_branch_check: Option<Instant>,
     /// Set when a sign-in started this session; the first launch attempt takes it. A retry after
@@ -512,6 +545,7 @@ impl Syncer {
             check_failures: CheckFailures::default(),
             stage: Work::Launch.stage(),
             streak: FailureStreak::default(),
+            backlog: CheckBacklog::default(),
             last_branch_check: None,
             user_checked_by_sign_in: false,
             teams_unconfirmed: false,
@@ -719,7 +753,9 @@ impl Syncer {
     async fn run_with_token(&mut self, work: Work, token: &SecretString) -> Result<(), Failure> {
         match work {
             Work::Launch => self.launch(token).await?,
-            Work::Reconcile => self.reconcile(token).await?,
+            Work::Reconcile => {
+                self.reconcile(token).await?;
+            }
             Work::Poll => self.poll(token).await?,
             Work::RefreshCheck => {
                 self.set_status(SyncState::Syncing);
@@ -783,6 +819,16 @@ impl Syncer {
         .await;
         if run.changed {
             self.changes.mark_changed();
+        }
+        if run.error.is_none() {
+            let left = match run.stop {
+                Some(_) => self.with_db(|conn| queued_count(conn))?,
+                None => 0,
+            };
+            match run.stop.filter(|_| left > 0) {
+                Some(stop) => self.backlog.left_queued(left, stop),
+                None => self.backlog.emptied(),
+            }
         }
         match run.error {
             None => Ok(()),
@@ -868,7 +914,12 @@ impl Syncer {
                 return Ok(());
             };
             if row.check_version < CHECK_VERSION {
-                account::reset_derived_data(conn, CHECK_VERSION)?;
+                let threads = account::reset_derived_data(conn, CHECK_VERSION)?;
+                if threads > 0 {
+                    record(DiagEvent::SyncRecheckAll {
+                        threads: u32::try_from(threads).unwrap_or(u32::MAX),
+                    });
+                }
             }
             Ok(())
         })
@@ -883,7 +934,17 @@ impl Syncer {
         if self.refresh_teams(token).await? {
             self.requeue_activity_checks()?;
         }
-        self.reconcile(token).await
+        let last_success = self.last_success_at.clone();
+        let walk = self.reconcile(token).await?;
+        let away_secs = last_success
+            .and_then(|at| DateTime::parse_from_rfc3339(&at).ok())
+            .and_then(|at| u64::try_from((Utc::now() - at.with_timezone(&Utc)).num_seconds()).ok());
+        record(DiagEvent::SyncLaunched {
+            pages: u32::try_from(walk.pages).unwrap_or(u32::MAX),
+            new_threads: u32::try_from(walk.new_threads).unwrap_or(u32::MAX),
+            away_secs,
+        });
+        Ok(())
     }
 
     /// `GET /user`: a `401` surfaces as `Unauthorized`; a new expiry value is stored and announced.
@@ -953,7 +1014,7 @@ impl Syncer {
 
     /// Walks every page, rechecks page 1, then applies the Done-elsewhere rule only when the walk
     /// reached the last page. Any request error aborts before the rule runs.
-    async fn reconcile(&mut self, token: &SecretString) -> Result<(), Failure> {
+    async fn reconcile(&mut self, token: &SecretString) -> Result<WalkSummary, Failure> {
         self.set_status(SyncState::Syncing);
         self.walk_started_at = Some(Utc::now());
         let mut ctx = self.context()?;
@@ -980,10 +1041,12 @@ impl Syncer {
         let walk_etag = etag(&response.headers);
         let mut interval = poll_interval(&response.headers);
         let mut pages = 0;
+        let mut new_threads = 0;
         let complete = loop {
             let page = parse_page(&response)?;
             seen.extend(page.iter().map(|n| n.id.clone()));
             let outcome = self.apply(&mut ctx, &page, None)?;
+            new_threads += outcome.new_ids.len();
             high_water = later(high_water, outcome.max_updated_at);
             pages += 1;
             match next_link(&response.headers) {
@@ -1000,6 +1063,7 @@ impl Syncer {
             let page = parse_page(&recheck)?;
             seen.extend(page.iter().map(|n| n.id.clone()));
             let outcome = self.apply(&mut ctx, &page, None)?;
+            new_threads += outcome.new_ids.len();
             high_water = later(high_water, outcome.max_updated_at);
             stored_etag = etag(&recheck.headers);
         }
@@ -1026,7 +1090,7 @@ impl Syncer {
             done_etag,
         };
         self.save_poll_state(&state)?;
-        Ok(())
+        Ok(WalkSummary { pages, new_threads })
     }
 
     /// One conditional request for page 1; later pages only while every item is newer than the
@@ -1419,6 +1483,31 @@ mod tests {
             .collect();
         assert_eq!(ours, expected);
         assert_eq!(streak.count, 0);
+    }
+
+    #[test]
+    fn should_record_a_check_backlog_once_and_its_end_after_the_runs_it_took() {
+        let mut backlog = CheckBacklog::default();
+        // Tests share the log, so this backlog uses a count no other test writes.
+        let lines = crate::diagnostics::test_log::lines_during(|| {
+            backlog.emptied();
+            backlog.left_queued(9_871, CheckStop::Deadline);
+            backlog.left_queued(9_870, CheckStop::RunBudget);
+            backlog.left_queued(9_869, CheckStop::Deadline);
+            backlog.emptied();
+            backlog.emptied();
+        });
+        let ours: Vec<String> = lines
+            .into_iter()
+            .filter(|line| line.contains("left=987") || line.ends_with("caught_up after=3"))
+            .collect();
+        assert_eq!(
+            ours,
+            [
+                "INFO checks.backlog left=9871 stop=deadline",
+                "INFO checks.caught_up after=3",
+            ]
+        );
     }
 
     #[test]

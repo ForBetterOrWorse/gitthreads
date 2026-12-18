@@ -11,7 +11,7 @@ use super::auto_done;
 use crate::classify::{self, ActivityFacts};
 use crate::db::attention_events::{self, NewAttentionEvent};
 use crate::db::threads::{self, CheckedActivity, CheckedState};
-use crate::diagnostics::event::{CheckKind, FailureKind};
+use crate::diagnostics::event::{CheckKind, CheckStop, FailureKind};
 use crate::diagnostics::{DiagEvent, record};
 use crate::dto::SubjectType;
 use crate::github::GitHubClient;
@@ -63,6 +63,22 @@ impl ThreadRef {
     fn needs_events(&self) -> bool {
         classify::attention::needs_events(&self.updated_at, self.anchor.as_deref())
     }
+}
+
+/// How many threads `next_batch` would return with no limit.
+pub fn queued_count(conn: &Connection) -> rusqlite::Result<u32> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM thread
+         WHERE is_done = 0
+           AND subject_type IN (?1, ?2, ?3)
+           AND checked_for IS NOT updated_at",
+        params![
+            CHECKABLE[0].as_str(),
+            CHECKABLE[1].as_str(),
+            CHECKABLE[2].as_str(),
+        ],
+        |row| row.get(0),
+    )
 }
 
 /// Threads on a checkable type that were not checked at their current `updated_at`, newest first.
@@ -124,6 +140,9 @@ pub struct CheckRun {
     /// even when the run ended in an error.
     pub changed: bool,
     pub error: Option<CheckError>,
+    /// Why an activity run ended before the queue was empty. `None` when it emptied the queue or
+    /// failed, and always for the other checks, which share this type.
+    pub stop: Option<CheckStop>,
 }
 
 /// Errors tied to one thread. The thread is marked checked so it is not retried every tick.
@@ -398,6 +417,7 @@ struct Drain<'a> {
     /// `graphql_remaining()` after the run's first response.
     first_remaining: Option<i64>,
     changed: bool,
+    stop: Option<CheckStop>,
 }
 
 impl Drain<'_> {
@@ -409,23 +429,29 @@ impl Drain<'_> {
         }
     }
 
-    /// Whether the run ends before its next request: the budget is low, the run has spent its
-    /// points, or the deadline has passed. The deadline waits for the first request so every run
-    /// makes progress. `Err` when the app is stopping.
-    fn must_end(&self) -> Result<bool, CheckError> {
+    /// Whether the run ends before its next request, and records why: the budget is low, the run
+    /// has spent its points, or the deadline has passed. The deadline waits for the first request so
+    /// every run makes progress. `Err` when the app is stopping.
+    fn must_end(&mut self) -> Result<bool, CheckError> {
         if self.stopped.load(Ordering::SeqCst) {
             return Err(CheckError::Stopped);
         }
         let remaining = self.client.graphql_remaining();
-        if remaining.is_some_and(|remaining| remaining < MIN_BUDGET) {
-            return Ok(true);
-        }
         // An hourly reset raises `remaining`, which is no spending.
         let spent = self
             .first_remaining
             .zip(remaining)
             .map_or(0, |(first, now)| (first - now).max(0));
-        Ok(spent >= RUN_POINT_CEILING || (self.sent_any && Instant::now() >= self.deadline))
+        self.stop = if remaining.is_some_and(|remaining| remaining < MIN_BUDGET) {
+            Some(CheckStop::BudgetLow)
+        } else if spent >= RUN_POINT_CEILING {
+            Some(CheckStop::RunBudget)
+        } else if self.sent_any && Instant::now() >= self.deadline {
+            Some(CheckStop::Deadline)
+        } else {
+            None
+        };
+        Ok(self.stop.is_some())
     }
 
     /// Takes rounds from the queue until one of the run's stops. A round writes `checked_for` for
@@ -649,11 +675,13 @@ pub async fn run_checks(
         sent_any: false,
         first_remaining: None,
         changed: false,
+        stop: None,
     };
     let result = drain.drain().await;
     record_run_failure(CheckKind::Activity, result.as_ref().err());
     CheckRun {
         changed: drain.changed,
+        stop: drain.stop.filter(|_| result.is_ok()),
         error: result.err(),
     }
 }
@@ -3000,6 +3028,7 @@ mod tests {
         let run = run_with(&server, &db).await;
 
         assert!(run.error.is_none());
+        assert_eq!(run.stop, Some(CheckStop::BudgetLow));
         assert_eq!(activity_requests(&server).await.len(), 1);
         assert_eq!(unchecked(&db), 150);
     }
@@ -3019,10 +3048,12 @@ mod tests {
 
         // 300 points spent after the first response's 3700: the third response reads 3100, a drop of 600.
         assert!(run.error.is_none());
+        assert_eq!(run.stop, Some(CheckStop::RunBudget));
         assert_eq!(activity_requests(&server).await.len(), 3);
         assert_eq!(unchecked(&db), 50);
 
-        run_with(&server, &db).await;
+        let next = run_with(&server, &db).await;
+        assert_eq!(next.stop, None);
 
         let requests = activity_requests(&server).await;
         assert_eq!(requests.len(), 4);
@@ -3050,6 +3081,7 @@ mod tests {
         .await;
 
         assert!(run.error.is_none());
+        assert_eq!(run.stop, Some(CheckStop::Deadline));
         assert_eq!(activity_requests(&server).await.len(), 1);
         assert_eq!(unchecked(&db), 150);
     }

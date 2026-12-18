@@ -55,15 +55,16 @@ pub fn set_first_sync_done(conn: &Connection) -> rusqlite::Result<()> {
 /// Rebuilds the account's derived thread data: puts every live thread back in the activity-check
 /// queue and the CI link queue, and records `check_version`. Stored conversations stay, because no
 /// check writes into one. One transaction, so a failure leaves the old version in place and the
-/// next launch retries. User-owned columns stay.
-pub fn reset_derived_data(conn: &Connection, check_version: u32) -> rusqlite::Result<()> {
+/// next launch retries. User-owned columns stay. Returns how many threads went back in the queue.
+pub fn reset_derived_data(conn: &Connection, check_version: u32) -> rusqlite::Result<usize> {
     let tx = conn.unchecked_transaction()?;
-    super::threads::requeue_all(&tx)?;
+    let requeued = super::threads::requeue_all(&tx)?;
     tx.execute(
         "UPDATE account SET check_version = ?1",
         params![check_version],
     )?;
-    tx.commit()
+    tx.commit()?;
+    Ok(requeued)
 }
 
 pub fn set_token_expires_at(
