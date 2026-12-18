@@ -114,9 +114,9 @@ After changing a `uses:` line or adding a workflow, run `gh actions-lock` (insta
 
 ### Dependency updates
 
-- **Tauri moves in one pull request.** The Tauri build refuses a Tauri crate and its JS package on different minor releases: `tauri` with `@tauri-apps/api`, and each `tauri-plugin-<name>` with `@tauri-apps/plugin-<name>`. Patch releases may differ.
-  - Dependabot's `tauri` group in `.github/dependabot.yml` spans npm and cargo, so one pull request bumps both sides. The regular npm and cargo entries ignore the Tauri packages, so neither side moves alone.
-  - The `tauri` crate is pinned exactly (`=2.x.y` in `src-tauri/Cargo.toml`), because its `unstable` window APIs have no semver promise. Dependabot raises the pin.
+- **Tauri moves in one pull request.** The Tauri build refuses a Tauri crate and its JS package on different minor releases: `tauri` with `@tauri-apps/api`, and each `tauri-plugin-<name>` with `@tauri-apps/plugin-<name>`. Patch releases may differ (tauri-cli source, checked 2026-12-18).
+  - Dependabot's `tauri` group in `.github/dependabot.yml` spans npm and cargo, so one pull request bumps both sides. The regular npm and cargo entries ignore the Tauri packages, so neither side moves alone. An `ignore` on a regular entry does not apply to the group's entry for the same folder (seen in public repositories using this setup, checked 2026-12-18).
+  - The `tauri` crate is pinned exactly (`=2.x.y` in `src-tauri/Cargo.toml`), because its `unstable` window APIs have no semver promise. Dependabot raises the pin (dependabot-core source, checked 2026-12-18).
   - `pnpm check:tauri-versions` runs in CI on every pull request and fails when a pair is on different minor releases. No pull request runs the Tauri build, so without it a mismatch would show up only in the release build.
   - Plugins depend on their own range of `@tauri-apps/api`. The override in `pnpm-workspace.yaml` points them at the version in `package.json`, so one copy ships.
 - **A Dependabot pull request can fail `pnpm install`.** `minimumReleaseAge` in `pnpm-workspace.yaml` also applies to transitive packages, which Dependabot's cooldown does not check. Re-run CI once the flagged version is 7 days old. For an urgent security fix, add that exact version (`<package>@<version>`) under `minimumReleaseAgeExclude` in the pull request.
