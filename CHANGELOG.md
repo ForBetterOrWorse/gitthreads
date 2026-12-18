@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.4.0...v0.5.0) (2026-12-18)
+
+
+### Features
+
+* log launch, recheck, and check backlog milestones ([#68](https://github.com/ForBetterOrWorse/gitthreads/issues/68)) ([16c7621](https://github.com/ForBetterOrWorse/gitthreads/commit/16c7621a59071fb1e8042fbbdb64cb259746fe04))
+
+
+### Bug Fixes
+
+* clarify notification checking status ([#66](https://github.com/ForBetterOrWorse/gitthreads/issues/66)) ([e7798c0](https://github.com/ForBetterOrWorse/gitthreads/commit/e7798c064ae6d61bcc43639b8c8bcf74028c00ff))
+* show each thread once in Inbox ([#69](https://github.com/ForBetterOrWorse/gitthreads/issues/69)) ([c4609e7](https://github.com/ForBetterOrWorse/gitthreads/commit/c4609e7a888df4fe51a981546195f0550097dee1))
+
 ## [0.4.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.3.0...v0.4.0) (2026-12-18)
 
 
