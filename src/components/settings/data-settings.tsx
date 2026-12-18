@@ -1,7 +1,7 @@
 import { DownloadIcon, UploadIcon } from '@primer/octicons-react';
 import { Button, Heading, Stack, Text } from '@primer/react';
 import { InlineMessage } from '@primer/react/experimental';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { importData, isBackupError } from '../../ipc/commands';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { BannerSlot } from '../app-shell/banner-slot';
@@ -33,6 +33,7 @@ function importErrorText(error: unknown): string {
 export function DataSettings() {
   const [result, setResult] = useState<BackupResult | null>(null);
   const [eraseOpen, setEraseOpen] = useState(false);
+  const eraseButtonRef = useRef<HTMLButtonElement>(null);
   // Each result is a new object, so a repeated message is announced again.
   useAnnounceOnShow(result?.text ?? null, { key: result });
 
@@ -87,13 +88,13 @@ export function DataSettings() {
               </Text>
               <Text size="medium">Erase this account&apos;s GitThreads data from this computer, including its inbox and settings. GitThreads signs you out in the process.</Text>
             </Stack>
-            <Button variant="danger" onClick={() => setEraseOpen(true)}>
+            <Button ref={eraseButtonRef} variant="danger" onClick={() => setEraseOpen(true)}>
               Erase account data
             </Button>
           </Stack>
         </div>
       </Stack>
-      {eraseOpen ? <EraseDataDialog onClose={() => setEraseOpen(false)} /> : null}
+      {eraseOpen ? <EraseDataDialog returnFocusRef={eraseButtonRef} onClose={() => setEraseOpen(false)} /> : null}
     </Stack>
   );
 }

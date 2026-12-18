@@ -219,7 +219,7 @@ pub fn run() {
                     window::store_for(&session),
                 )
             };
-            window::open_main_window(app.handle(), store)?;
+            window::open_main_window(app.handle(), store, state.config.mock_mode)?;
             // The app stays usable without a tray (the account menu quits, a second launch shows
             // the window), so a tray that fails to build, such as a Linux icon file that cannot be
             // written, does not stop the launch.

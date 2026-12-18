@@ -427,6 +427,20 @@ fn record_failure(step: WindowStep, error: &tauri::Error) {
     });
 }
 
+/// The window title. Debug builds name their kind so a `tauri dev` window and a bundled debug
+/// app can be told apart; mock mode adds "mock". Release builds are plain "GitThreads".
+fn window_title(debug_build: bool, dev_server: bool, mock_mode: bool) -> String {
+    if !debug_build {
+        return "GitThreads".to_owned();
+    }
+    let kind = if dev_server { "dev" } else { "debug" };
+    if mock_mode {
+        format!("GitThreads ({kind}, mock)")
+    } else {
+        format!("GitThreads ({kind})")
+    }
+}
+
 /// The app's one native window. `None` only before `open_main_window` runs in `setup`.
 pub fn main_window(app: &AppHandle) -> Option<Window> {
     app.get_window(MAIN_WINDOW)
@@ -434,9 +448,13 @@ pub fn main_window(app: &AppHandle) -> Option<Window> {
 
 /// Builds the main window and its first content webview, both hidden until the first screen has
 /// rendered. Runs in `setup`, on the main thread.
-pub fn open_main_window(app: &AppHandle, store: [u8; 16]) -> tauri::Result<()> {
+pub fn open_main_window(app: &AppHandle, store: [u8; 16], mock_mode: bool) -> tauri::Result<()> {
     WindowBuilder::new(app, MAIN_WINDOW)
-        .title("GitThreads")
+        .title(window_title(
+            cfg!(debug_assertions),
+            tauri::is_dev(),
+            mock_mode,
+        ))
         .inner_size(1200.0, 800.0)
         .min_inner_size(1012.0, 480.0)
         .visible(false)
@@ -750,6 +768,19 @@ mod tests {
     use super::*;
     use crate::dto::{Account, SessionStatus};
     use std::io;
+
+    #[test]
+    fn should_name_the_build_kind_in_debug_titles_only() {
+        for (debug, dev, mock, title) in [
+            (true, true, false, "GitThreads (dev)"),
+            (true, true, true, "GitThreads (dev, mock)"),
+            (true, false, false, "GitThreads (debug)"),
+            (true, false, true, "GitThreads (debug, mock)"),
+            (false, false, false, "GitThreads"),
+        ] {
+            assert_eq!(window_title(debug, dev, mock), title);
+        }
+    }
 
     const A: [u8; 16] = [1; 16];
     const B: [u8; 16] = [2; 16];

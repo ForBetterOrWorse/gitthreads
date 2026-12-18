@@ -31,11 +31,13 @@ function renderDialog() {
   render(
     <>
       <LiveRegion />
-      <SignOutDialog onClose={onClose} />
+      <SignOutDialog returnFocusRef={returnFocusRef} onClose={onClose} />
     </>
   );
   return { onClose };
 }
+
+const returnFocusRef = { current: null };
 
 describe('SignOutDialog', () => {
   beforeEach(() => {
@@ -86,7 +88,7 @@ describe('SignOutDialog', () => {
     const signOut = vi.fn();
     installTauriMocks({ send_queued_actions: () => new Promise((resolve) => (finish = resolve)), sign_out: signOut });
     const onClose = vi.fn();
-    const { unmount } = render(<SignOutDialog onClose={onClose} />);
+    const { unmount } = render(<SignOutDialog returnFocusRef={returnFocusRef} onClose={onClose} />);
 
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     unmount();

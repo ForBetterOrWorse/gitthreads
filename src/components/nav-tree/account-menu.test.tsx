@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { platform } from '@tauri-apps/plugin-os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -181,7 +181,8 @@ describe('AccountMenu', () => {
     installTauriMocks({ queued_action_count: () => 2, send_queued_actions: () => new Promise(() => {}), sign_out: signOut });
     renderMenu();
 
-    await openMenu(user);
+    // WebKit doesn't focus a button on click, so opening the menu must not move focus here either.
+    fireEvent.click(screen.getByRole('button', { name: /octocat/ }));
     await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
     expect(await screen.findByRole('dialog', { name: 'Sign out' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));

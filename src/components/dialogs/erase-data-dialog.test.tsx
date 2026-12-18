@@ -6,6 +6,8 @@ import { useSessionStore } from '../../store/session-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { EraseDataDialog } from './erase-data-dialog';
 
+const returnFocusRef = { current: null };
+
 describe('EraseDataDialog', () => {
   beforeEach(() => {
     usePreferencesStore.setState({ singleKeyShortcuts: true, colorMode: 'dark' });
@@ -13,7 +15,7 @@ describe('EraseDataDialog', () => {
   });
 
   it('should name the account in the title and focus Cancel', () => {
-    render(<EraseDataDialog onClose={vi.fn()} />);
+    render(<EraseDataDialog returnFocusRef={returnFocusRef} onClose={vi.fn()} />);
 
     expect(screen.getByRole('alertdialog', { name: "Erase octocat's data?" })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
@@ -24,7 +26,7 @@ describe('EraseDataDialog', () => {
     const erase = vi.fn();
     const onClose = vi.fn();
     installTauriMocks({ erase_account_data: erase });
-    render(<EraseDataDialog onClose={onClose} />);
+    render(<EraseDataDialog returnFocusRef={returnFocusRef} onClose={onClose} />);
 
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -37,7 +39,7 @@ describe('EraseDataDialog', () => {
     const user = userEvent.setup();
     const erase = vi.fn(() => new Promise<void>(() => {}));
     installTauriMocks({ erase_account_data: erase });
-    render(<EraseDataDialog onClose={vi.fn()} />);
+    render(<EraseDataDialog returnFocusRef={returnFocusRef} onClose={vi.fn()} />);
 
     await user.click(screen.getByRole('button', { name: 'Erase account data' }));
     await user.click(screen.getByRole('button', { name: 'Erase account data' }));
@@ -54,7 +56,7 @@ describe('EraseDataDialog', () => {
       throw { kind };
     });
     installTauriMocks({ erase_account_data: erase });
-    render(<EraseDataDialog onClose={vi.fn()} />);
+    render(<EraseDataDialog returnFocusRef={returnFocusRef} onClose={vi.fn()} />);
 
     await user.click(screen.getByRole('button', { name: 'Erase account data' }));
     expect(await screen.findByText(text)).toBeInTheDocument();
