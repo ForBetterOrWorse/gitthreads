@@ -135,28 +135,19 @@ fn finish_pending_erases(app: &tauri::AppHandle, state: &AppState) {
             let store = storage::webview_store_id(config.mock_mode, Some(account_id));
             async move { window::remove_store(&app, store).await }
         };
-        let finished = auth::session::finish_pending_erases(
+        // Each account's steps record themselves, so only a failure to list the folders is left.
+        let listed = auth::session::finish_pending_erases(
             &config,
             &data_dir,
             credentials.as_ref(),
             remove_store,
         )
         .await;
-        match finished {
-            Ok(outcomes) => {
-                for (account_id, outcome) in outcomes {
-                    match outcome {
-                        Ok(()) => eprintln!(
-                            "gitthreads: erased account {account_id}'s store and folder at launch"
-                        ),
-                        Err(error) => eprintln!(
-                            "gitthreads: could not finish erasing account {account_id}, the next \
-                             launch retries: {error}"
-                        ),
-                    }
-                }
-            }
-            Err(error) => eprintln!("gitthreads: could not list unfinished erases: {error}"),
+        if listed.is_err() {
+            diagnostics::record(diagnostics::DiagEvent::SessionErase {
+                step: diagnostics::event::EraseStep::Folder,
+                ok: false,
+            });
         }
     });
 }
@@ -224,7 +215,10 @@ pub fn run() {
             if cfg!(not(target_os = "macos"))
                 && let Err(error) = tray::build(app.handle())
             {
-                eprintln!("gitthreads: could not add the tray icon: {error}");
+                diagnostics::record(diagnostics::DiagEvent::WindowFailed {
+                    step: diagnostics::event::WindowStep::Tray,
+                    kind: window::failure_kind(&error),
+                });
             }
             finish_pending_erases(app.handle(), &state);
             app_update::start(app.handle(), state.config.update_endpoint.clone())?;

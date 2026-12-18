@@ -94,6 +94,7 @@ words! { UpdateStep {
 words! { BackupOp { Export => "export", Import => "import" } }
 words! { WindowStep {
     Tray => "tray",
+    BuildWebview => "build_webview",
     ClearBrowsingData => "clear_browsing_data",
     RemoveStore => "remove_store",
 } }
