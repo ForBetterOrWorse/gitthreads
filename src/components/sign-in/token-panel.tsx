@@ -21,6 +21,11 @@ const EXTRA_LEAD = "The token has scopes GitThreads doesn't use:";
 const EXTRA_FIX_START = 'Go to GitHub and keep only';
 const EXTRA_FIX_END = 'selected.';
 const NEEDED_SCOPES = ['notifications', 'read:org', 'repo'];
+const PROJECT_SCOPE = 'read:project';
+
+function neededScopes(keepProjectScope: boolean): string[] {
+  return keepProjectScope ? [...NEEDED_SCOPES, PROJECT_SCOPE] : NEEDED_SCOPES;
+}
 
 type TokenPanelProps = {
   /** Resolves when the token is accepted. Rejects when it is refused, after `error` is set. */
@@ -38,13 +43,15 @@ type TokenPanelProps = {
   unavailableReason?: string | null;
   /** Which action the panel serves. It words the message for a GitHub server error. */
   purpose?: SignInPurpose;
+  /** The Read project changes setting is on, so `read:project` is a scope to keep. */
+  keepProjectScope?: boolean;
 };
 
 function refusalText(signedIn: string, attempted: string, offerSignOut: boolean): string {
   return offerSignOut ? otherAccountText(signedIn, attempted) : `The token you used is for ${attempted}, and you're signed in as ${signedIn}. To switch accounts, sign out first.`;
 }
 
-function errorText(error: SignInError, offerSignOut: boolean, purpose: SignInPurpose): string {
+function errorText(error: SignInError, offerSignOut: boolean, purpose: SignInPurpose, keepProjectScope: boolean): string {
   switch (error.kind) {
     case 'invalid':
       return "Couldn't sign in with this token. Check that you copied all of it and that it hasn't expired.";
@@ -54,8 +61,10 @@ function errorText(error: SignInError, offerSignOut: boolean, purpose: SignInPur
       return "This is the token you're already signed in with. Paste a new token.";
     case 'missingScopes':
       return `${MISSING_LEAD} ${error.missing.join(', ')}. ${MISSING_FIX}`;
-    case 'extraScopes':
-      return `${EXTRA_LEAD} ${error.extra.join(', ')}. ${EXTRA_FIX_START} ${NEEDED_SCOPES.slice(0, -1).join(', ')}, and ${NEEDED_SCOPES[NEEDED_SCOPES.length - 1]} ${EXTRA_FIX_END}`;
+    case 'extraScopes': {
+      const keep = neededScopes(keepProjectScope);
+      return `${EXTRA_LEAD} ${error.extra.join(', ')}. ${EXTRA_FIX_START} ${keep.slice(0, -1).join(', ')}, and ${keep[keep.length - 1]} ${EXTRA_FIX_END}`;
+    }
     case 'offline':
     case 'rateLimited':
     case 'serverError':
@@ -82,7 +91,7 @@ function scopeList(scopes: string[], lastSeparator = ', '): ReactNode {
   ));
 }
 
-function errorContent(error: SignInError, purpose: SignInPurpose): ReactNode {
+function errorContent(error: SignInError, purpose: SignInPurpose, keepProjectScope: boolean): ReactNode {
   switch (error.kind) {
     case 'missingScopes':
       return (
@@ -93,11 +102,11 @@ function errorContent(error: SignInError, purpose: SignInPurpose): ReactNode {
     case 'extraScopes':
       return (
         <>
-          {EXTRA_LEAD} {scopeList(error.extra)}. {EXTRA_FIX_START} {scopeList(NEEDED_SCOPES, ', and ')} {EXTRA_FIX_END}
+          {EXTRA_LEAD} {scopeList(error.extra)}. {EXTRA_FIX_START} {scopeList(neededScopes(keepProjectScope), ', and ')} {EXTRA_FIX_END}
         </>
       );
     default:
-      return errorText(error, false, purpose);
+      return errorText(error, false, purpose, keepProjectScope);
   }
 }
 
@@ -115,7 +124,7 @@ function Disclosure({ summary, children }: { summary: string; children: ReactNod
   );
 }
 
-export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', successText, mockTokens, offerSignOut = false, unavailableReason = null, purpose = 'signIn' }: TokenPanelProps) {
+export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', successText, mockTokens, offerSignOut = false, unavailableReason = null, purpose = 'signIn', keepProjectScope = false }: TokenPanelProps) {
   const [token, setToken] = useState('');
   // A new object per success, so a second replacement is announced again.
   const [success, setSuccess] = useState<{ text: string } | null>(null);
@@ -137,7 +146,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
   }, [tokenError]);
 
   // Any other failure shows above the button, where focus is not, so it is announced.
-  useAnnounceOnShow(submitError ? errorText(submitError, offerSignOut, purpose) : null, { key: submitError });
+  useAnnounceOnShow(submitError ? errorText(submitError, offerSignOut, purpose, keepProjectScope) : null, { key: submitError });
   useAnnounceOnShow(success?.text ?? null, { key: success });
 
   async function handleSubmit(event: FormEvent) {
@@ -190,7 +199,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
         </Disclosure>
         <ol id={scopeStepsId} className={styles.steps} start={2}>
           <li>
-            Keep only these three scopes selected:
+            {keepProjectScope ? 'Keep only these four scopes selected:' : 'Keep only these three scopes selected:'}
             <ul className={styles.scopes}>
               <li>
                 <code className={styles.code}>notifications</code> to read your inbox.
@@ -201,6 +210,11 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
               <li>
                 <code className={styles.code}>repo</code> to read conversations and check mentions in private repositories, and to delete merged branches.
               </li>
+              {keepProjectScope ? (
+                <li>
+                  <code className={styles.code}>read:project</code> to show project changes in conversations.
+                </li>
+              ) : null}
             </ul>
           </li>
         </ol>
@@ -241,7 +255,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
         ) : null}
         {tokenError ? (
           <FormControl.Validation variant="error" id={errorId}>
-            {errorContent(tokenError, purpose)}
+            {errorContent(tokenError, purpose, keepProjectScope)}
           </FormControl.Validation>
         ) : success ? (
           <FormControl.Validation variant="success">{success.text}</FormControl.Validation>
@@ -251,7 +265,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
         {submitError?.kind === 'otherAccount' && offerSignOut ? (
           <OtherAccountBanner signedIn={submitError.signedIn} attempted={submitError.attempted} />
         ) : submitError ? (
-          <InlineMessage variant={submitError.kind === 'rateLimited' ? 'warning' : 'critical'}>{errorText(submitError, offerSignOut, purpose)}</InlineMessage>
+          <InlineMessage variant={submitError.kind === 'rateLimited' ? 'warning' : 'critical'}>{errorText(submitError, offerSignOut, purpose, keepProjectScope)}</InlineMessage>
         ) : null}
       </BannerSlot>
       <Stack direction="horizontal" justify="end" gap="none">
