@@ -395,7 +395,7 @@ describe('ConversationPane', () => {
     render(strict ? <StrictMode>{pane}</StrictMode> : pane);
     await screen.findByText('Open');
 
-    expect(markRead).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(markRead).toHaveBeenCalledTimes(1));
     expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
   });
 
@@ -511,7 +511,7 @@ describe('ConversationPane', () => {
       render(strict ? <StrictMode>{pane}</StrictMode> : pane);
       await screen.findByText('Hey @me');
 
-      expect(setRead.mock.calls).toEqual([[{ threadId: 't1', category: 'mention', read: true, eventIds: ['m1'] }]]);
+      await vi.waitFor(() => expect(setRead.mock.calls).toEqual([[{ threadId: 't1', category: 'mention', read: true, eventIds: ['m1'] }]]));
       expect(markRead).not.toHaveBeenCalled();
     });
 
@@ -531,7 +531,7 @@ describe('ConversationPane', () => {
       expect(screen.getByRole('button', { name: 'Show less' })).toHaveFocus();
       expect(screen.getByText('Opening post')).toBeInTheDocument();
       expect(screen.getByText('Later reply')).toBeInTheDocument();
-      expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+      await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] }));
 
       await user.click(screen.getByRole('button', { name: 'Show less' }));
 
@@ -557,7 +557,7 @@ describe('ConversationPane', () => {
       await user.click(screen.getByRole('button', { name: 'Load more' }));
 
       expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
-      expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+      await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] }));
     });
 
     it('should show only its events again when the item is opened again', async () => {
@@ -586,7 +586,7 @@ describe('ConversationPane', () => {
       render(<ConversationPane />);
 
       expect(await screen.findByText('This thread has no other activity.')).toBeInTheDocument();
-      expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+      await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] }));
     });
 
     it('should offer Mark thread as done only once the whole thread shows, and mark the thread done and close the item on it', async () => {
@@ -654,7 +654,7 @@ describe('ConversationPane', () => {
       expect(await screen.findByText('Opening post')).toBeInTheDocument();
       expect(screen.queryByRole('heading', { name: 'Showing comments that mention you' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Show all' })).not.toBeInTheDocument();
-      expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+      await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] }));
     });
 
     it('should show the whole conversation and mark the thread read for a whole-thread item', async () => {
@@ -666,7 +666,7 @@ describe('ConversationPane', () => {
 
       expect(await screen.findByText('Opening post')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Show all' })).not.toBeInTheDocument();
-      expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+      await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] }));
     });
 
     it('should mark the thread read for an unread whole-thread item even when GitHub reports the thread read', async () => {
@@ -677,7 +677,7 @@ describe('ConversationPane', () => {
       render(<ConversationPane />);
       await screen.findByText('Opening post');
 
-      expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+      await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] }));
     });
   });
 
