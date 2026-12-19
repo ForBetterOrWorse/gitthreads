@@ -147,7 +147,7 @@ describe('PermissionsSettings', () => {
       await act(async () => emitMockEvent('device-sign-in-failed', { reason: { kind: 'expired' } }));
 
       expect(screen.queryByTestId('device-code')).not.toBeInTheDocument();
-      expect(await screen.findByText('The code expired. Try again.')).toBeInTheDocument();
+      expect(await screen.findByText("You didn't approve in time. Try again.")).toBeInTheDocument();
       expect(isOn()).toBe(false);
     });
 
@@ -158,7 +158,7 @@ describe('PermissionsSettings', () => {
 
       await act(async () => emitMockEvent('device-sign-in-failed', { reason: { kind: 'expired' } }));
 
-      expect(screen.queryByText('The code expired. Try again.')).not.toBeInTheDocument();
+      expect(screen.queryByText("You didn't approve in time. Try again.")).not.toBeInTheDocument();
     });
   });
 });

@@ -11,7 +11,7 @@ export function failureText(failure: PanelFailure): string {
     case 'denied':
       return 'Sign-in failed. Try again.';
     case 'expired':
-      return 'The code expired. Try again.';
+      return "You didn't approve in time. Try again.";
     case 'disabled':
       return 'Sign in with GitHub is currently unavailable. Check back later.';
     case 'storage':
