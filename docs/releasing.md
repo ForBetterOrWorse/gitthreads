@@ -106,6 +106,7 @@ Before merging each release PR, a maintainer checks that each query needs no sco
    ```
 
    This writes `IssueConversation.graphql` and `PullRequestConversation.graphql`, and the same two with `-projects` for the Read project changes setting, to `src-tauri/target/queries/`.
+
 2. Create a classic token with only `notifications`, `read:org`, and `repo`, and a second one that adds `read:project`. GitHub CLI's own token usually holds more scopes, so it would pass a query the app's token fails.
 3. Run each default query with the first token and each `-projects` query with the second. Use a public issue and a public pull request:
 

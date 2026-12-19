@@ -29,13 +29,13 @@ Optional permission handling also must work across both sign-in methods. A brows
 
 ## Alternatives considered
 
-| Option | Outcome | Reason |
-| --- | --- | --- |
-| Request every optional scope at sign-in | Rejected | It asks every user for access they may not use and widens the stored credential. |
-| Drop project events without a setting | Rejected | Users cannot discover or opt into data that GitThreads silently leaves out. |
-| Keep the setting on after a scope is lost | Rejected | The conversation query would keep requesting fields GitHub refuses, and the setting would claim a permission the app no longer has. |
-| Show project event fields from a token that lacks `read:project` | Rejected | GitHub requires the scope for every field on project event types, even if the thread has no project events. |
-| Store optional permissions only in the webview | Rejected | Rust builds GitHub queries and MCP reads cached conversations, so webview state would not be authoritative. |
+| Option                                                           | Outcome  | Reason                                                                                                                              |
+| ---------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Request every optional scope at sign-in                          | Rejected | It asks every user for access they may not use and widens the stored credential.                                                    |
+| Drop project events without a setting                            | Rejected | Users cannot discover or opt into data that GitThreads silently leaves out.                                                         |
+| Keep the setting on after a scope is lost                        | Rejected | The conversation query would keep requesting fields GitHub refuses, and the setting would claim a permission the app no longer has. |
+| Show project event fields from a token that lacks `read:project` | Rejected | GitHub requires the scope for every field on project event types, even if the thread has no project events.                         |
+| Store optional permissions only in the webview                   | Rejected | Rust builds GitHub queries and MCP reads cached conversations, so webview state would not be authoritative.                         |
 
 ## Consequences
 

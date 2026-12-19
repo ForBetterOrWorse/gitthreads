@@ -407,12 +407,7 @@ const issueEvents: readonly MockStateEvent['event'][] = ['closed', 'reopened'];
 const pullRequestEvents: readonly MockStateEvent['event'][] = ['merged', 'closed', 'reopened'];
 
 /** The timeline item types the `IssueConversation` and `PullRequestConversation` queries ask for. */
-function filterTimeline(
-  timeline: readonly MockTimelineItem[],
-  events: readonly MockStateEvent['event'][],
-  pullRequest: boolean,
-  includeProjectEvents: boolean,
-): ConversationItem[] {
+function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly MockStateEvent['event'][], pullRequest: boolean, includeProjectEvents: boolean): ConversationItem[] {
   return timeline.filter((item) => {
     switch (item.type) {
       case 'comment':
@@ -516,12 +511,7 @@ function projectEventCount(timeline: readonly MockTimelineItem[], pullRequest: b
   }).length;
 }
 
-export function issueShape(
-  issue: MockIssueConversation,
-  after: string | null | undefined,
-  includeProjectEvents = false,
-  includeProjectEventCount = false,
-) {
+export function issueShape(issue: MockIssueConversation, after: string | null | undefined, includeProjectEvents = false, includeProjectEventCount = false) {
   return {
     id: nodeId(issue),
     title: issue.title,
@@ -533,9 +523,7 @@ export function issueShape(
     createdAt: issue.createdAt,
     author: author(issue.author),
     timelineItems: paginate(filterTimeline(issue.timeline, issueEvents, false, includeProjectEvents), after, (item) => timelineNode(item, { id: nodeId(issue), typename: 'Issue' })),
-    ...(includeProjectEventCount
-      ? { projectEvents: { totalCount: projectEventCount(issue.timeline, false) } }
-      : {}),
+    ...(includeProjectEventCount ? { projectEvents: { totalCount: projectEventCount(issue.timeline, false) } } : {}),
   };
 }
 
@@ -561,12 +549,7 @@ function headBranchShape(pullRequest: MockPullRequestConversation) {
   };
 }
 
-export function pullRequestShape(
-  pullRequest: MockPullRequestConversation,
-  after: string | null | undefined,
-  includeProjectEvents = false,
-  includeProjectEventCount = false,
-) {
+export function pullRequestShape(pullRequest: MockPullRequestConversation, after: string | null | undefined, includeProjectEvents = false, includeProjectEventCount = false) {
   return {
     id: nodeId(pullRequest),
     title: pullRequest.title,
@@ -586,9 +569,7 @@ export function pullRequestShape(
       defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name },
     },
     timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true, includeProjectEvents), after, (item) => timelineNode(item, { id: nodeId(pullRequest), typename: 'PullRequest' }), PARENT_PAGE_SIZE),
-    ...(includeProjectEventCount
-      ? { projectEvents: { totalCount: projectEventCount(pullRequest.timeline, true) } }
-      : {}),
+    ...(includeProjectEventCount ? { projectEvents: { totalCount: projectEventCount(pullRequest.timeline, true) } } : {}),
   };
 }
 
