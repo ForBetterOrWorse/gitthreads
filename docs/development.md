@@ -4,9 +4,10 @@ How to build, run, and check GitThreads. Conventions for code and docs are in `A
 
 ## Supported systems
 
+GitThreads runs on macOS 26 or newer (Apple Silicon), Windows 11, and Linux with glibc 2.39 or newer (Ubuntu 24.04, Debian 13, or a system of the same age). The rule: support a system only while its vendor ships security fixes for it, and not when it is within about a year of losing them.
 GitThreads is developed on macOS, so macOS is the system every script and check here is known to work on.
 
-- **macOS 14 or newer:** fully supported.
+- **macOS:** fully supported.
 - **Linux and Windows:** CI builds the Rust core and runs its tests on both (see "CI"), but only user reports check the app there, so treat the steps below as untested. `docs/platform-notes.md`, "Windows and Linux", lists how the app differs there: tray icon, badge, alerts, and webview data.
 
 On Windows, the app creates its files without Unix permission modes. The data folder under `%APPDATA%` inherits the user profile's access list, which already keeps other standard users out.
@@ -32,7 +33,7 @@ System packages:
 
   For other distributions, see the Linux section of Tauri's [prerequisites](https://tauri.app/start/prerequisites/).
 
-- **Windows:** Microsoft C++ Build Tools with the "Desktop development with C++" workload, and WebView2, which Windows 10 (version 1803 and later) and Windows 11 already include. See the Windows section of Tauri's [prerequisites](https://tauri.app/start/prerequisites/).
+- **Windows:** Microsoft C++ Build Tools with the "Desktop development with C++" workload, and WebView2, which Windows 11 already includes. See the Windows section of Tauri's [prerequisites](https://tauri.app/start/prerequisites/).
 
 Install dependencies with `pnpm install`.
 
@@ -83,13 +84,13 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 
 `.github/workflows/ci.yml` runs on every pull request. The Release workflow also calls it on the release commit, and a pass there lets it build the release (see `docs/releasing.md`):
 
-| Job              | Runs on                                                        | What it checks                                                                                                                                                                                                 |
-| ---------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lint-workflows` | Ubuntu                                                         | `actionlint` and `zizmor` on the workflow files                                                                                                                                                                |
-| `test-webview`   | Ubuntu                                                         | `pnpm check:tauri-versions`, `pnpm lint`, `pnpm format:check` (Prettier and `cargo fmt`), `pnpm typecheck`, `pnpm test`                                                                                        |
-| `rust-systems`   | Ubuntu                                                         | Picks the systems `test-rust` runs on (see below)                                                                                                                                                              |
-| `test-rust`      | macOS, Windows, and Ubuntu 22.04, each on its own, when needed | `pnpm build:web`, then `pnpm lint:rust` and `pnpm test:rust`. On Ubuntu it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding you did not regenerate and commit fails the run |
-| `ci-passed`      | Ubuntu                                                         | Passes when no job above failed or was cancelled. The ruleset requires this one check, because the `test-rust` legs vary by pull request                                                                       |
+| Job              | Runs on                                                           | What it checks                                                                                                                                                                                                 |
+| ---------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lint-workflows` | Ubuntu                                                            | `actionlint` and `zizmor` on the workflow files                                                                                                                                                                |
+| `test-webview`   | Ubuntu                                                            | `pnpm check:tauri-versions`, `pnpm lint`, `pnpm format:check` (Prettier and `cargo fmt`), `pnpm typecheck`, `pnpm test`                                                                                        |
+| `rust-systems`   | Ubuntu                                                            | Picks the systems `test-rust` runs on (see below)                                                                                                                                                              |
+| `test-rust`      | macOS 26, Windows, and Ubuntu 24.04, each on its own, when needed | `pnpm build:web`, then `pnpm lint:rust` and `pnpm test:rust`. On Ubuntu it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding you did not regenerate and commit fails the run |
+| `ci-passed`      | Ubuntu                                                            | Passes when no job above failed or was cancelled. The ruleset requires this one check, because the `test-rust` legs vary by pull request                                                                       |
 
 - **`test-rust` runs only where it can catch something.** Each change gets the Rust checks once before it ships, so CI spends no runners checking the same code twice:
   - A pull request that changes `src-tauri/`, `src/ipc/bindings/`, or `ci.yml` runs every leg.
@@ -100,7 +101,7 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 - **Only `main` saves the Rust build cache.** That means the release commit's run, and every pull request reads its cache. A copy per pull request is about 1 GB per system, and a few of them fill the repository's 10 GB cache allowance, so GitHub evicts `main`'s copy. The cache holds only dependencies, and Cargo rebuilds any whose version changed. A pull request that bumps a crate therefore recompiles that crate on each push.
 - **CI builds keep only line tables for debug info** (`CARGO_PROFILE_DEV_DEBUG`). Panics still name the file and line, and the cache is much smaller than with full debug info.
 - **`pnpm build:web` comes first** because `tauri::generate_context!` embeds `dist/` at compile time, and a fresh checkout has none.
-- **Ubuntu 22.04** is the oldest Linux base the app supports. Building there keeps the Linux binary's glibc requirement low.
+- **CI runs on each system's minimum.** A Linux binary needs at least the glibc of the system it was built on, so building on Ubuntu 24.04 sets the glibc 2.39 minimum. `macos-26` is named, not `macos-latest`, so CI stays on the minimum when GitHub moves `macos-latest` to a newer version. GitHub offers no Windows 11 runner. Its Windows Server runners run the same WebView2.
 - **Each OS compiles different code:** `objc2` on macOS, and a different credential store on each OS through `keyring`. A Rust change that passes locally on macOS can still fail on the other two.
 - **No Rust test opens the system credential store.** Runners have no unlocked Keychain or running Secret Service, so tests use `FileStore` in a temporary folder.
 

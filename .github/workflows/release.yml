@@ -92,7 +92,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-26
             artifact: release-macos
             bundles: app,dmg
             rust-target: aarch64-apple-darwin
@@ -100,7 +100,7 @@ jobs:
             artifact: release-windows
             bundles: nsis
             rust-target: ''
-          - os: ubuntu-22.04
+          - os: ubuntu-24.04
             artifact: release-linux
             bundles: appimage,deb
             rust-target: ''
@@ -300,12 +300,12 @@ jobs:
 
           Download the file for your system.
 
-          | System                | File                                                  |
-          | --------------------- | ----------------------------------------------------- |
-          | macOS (Apple Silicon) | `GitThreads_@VERSION@_aarch64.dmg`                    |
-          | macOS (Intel)         | Not supported                                         |
-          | Windows (x64)         | `GitThreads_@VERSION@_x64-setup.exe`                  |
-          | Linux (x64)           | `GitThreads_@VERSION@_amd64.AppImage` or `_amd64.deb` |
+          | System                | Needs                                        | File                                                  |
+          | --------------------- | -------------------------------------------- | ----------------------------------------------------- |
+          | macOS (Apple Silicon) | macOS 26 or later                            | `GitThreads_@VERSION@_aarch64.dmg`                    |
+          | macOS (Intel)         | Not supported                                |                                                       |
+          | Windows (x64)         | Windows 11                                   | `GitThreads_@VERSION@_x64-setup.exe`                  |
+          | Linux (x64)           | Ubuntu 24.04, Debian 13, or a newer system   | `GitThreads_@VERSION@_amd64.AppImage` or `_amd64.deb` |
 
           ### macOS
 

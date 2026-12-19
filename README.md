@@ -77,6 +77,8 @@
 
 ## Installation
 
+GitThreads needs macOS 26 or later on Apple Silicon, Windows 11, or Linux on Ubuntu 24.04, Debian 13, or a newer system.
+
 Download GitThreads from the latest [release](https://github.com/ForBetterOrWorse/gitthreads/releases/latest#installation) and follow the installation instructions for your system.
 
 ## Signing in
