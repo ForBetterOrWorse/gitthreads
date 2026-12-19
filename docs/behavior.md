@@ -58,7 +58,7 @@ Each thread has one home list, so the user can tell where it went:
 - A pull request or issue the user opened lives in Your PRs or Your issues.
 - Every other thread lives under its repository.
 
-Need attention and Bookmarked also list threads that live elsewhere. Inbox lists every non-Done thread once, newest first, and is the view the app opens with. Each entry is the whole thread, labeled with the category of every attention item it has, so the entry never changes as the user reads. Opening it shows the whole conversation, and Done marks the thread Done. Done on an attention item in Need attention clears only that item, so the thread stays in Inbox without that label.
+Need attention and Bookmarked also list threads that live elsewhere. Inbox lists every non-Done thread once, newest first, and is the view the app opens with. Each entry is the whole thread, so the entry never changes as the user reads. Opening it shows the whole conversation, and Done marks the thread Done. Done on an attention item in Need attention clears only that item, and the thread stays in Inbox. Inbox rows carry no category labels, because the categories already have their own lists. The parent Need attention list keeps them, because there the label says why each row is in the list.
 
 Counts work like an email app's: a badge counts unread list items, where a list item is an attention item in Need attention and a thread everywhere else. A thread has one read state that every list shows, as an email is read or unread in every folder it is filed in: it is unread while the thread or one of its attention items is. Reading only a mention in Need attention leaves the thread unread in Inbox when it has other unread activity. Inbox counts each unread thread once, and its count is the dock badge's number. Bookmarked adds nothing to it, because each bookmarked thread already counts in its home list.
 
@@ -85,6 +85,15 @@ Settings, Sidebar, lets the user choose which rows the sidebar shows. Its pages 
 - **The switches change only the sidebar.** Inbox, Need attention, the counts, the dock badge, and desktop alerts treat a row that is Off as if it were On. Leaving threads out of the app is a different feature, and it would belong in the Rust core, because the counts and alerts come from there.
 - **Turning off the open view's row opens Inbox,** so the open list always has a row in the sidebar.
 - **The switches are a per-account preference of the webview, not a database table.** Only the sidebar reads them. The webview keeps one data store per account (`docs/adr/2026-12-02-webview-data-folders.md`), so each account keeps its own choices, and backups carry them with the theme and the keyboard shortcuts setting.
+
+### Update types
+
+A row shows what kind of real update the thread got since the user last read it, such as a comment, an approval, or a push, so the user can tell what changed without opening the thread. A thread can have several kinds. The row shows the newest one and a count of the others.
+
+- **What happened, not why it matters.** An update type is apart from a category. A category says why a thread concerns the user (Requested your review). An update type says what happened (a push). One row can have both, so their labels use different wording.
+- **No ranking.** The newest kind leads by time. The app does not judge whether an approval matters more than a comment.
+- **Only while unread.** Reading the thread clears the update types. Mark as unread brings them back, because it keeps the thread's anchor.
+- **From the timeline, not GitHub's `reason`.** The activity check reads the kinds from the thread's events. A push is a changed head commit by someone other than the user, dated by its commit date, which can be earlier than the push itself.
 
 ## Need attention
 

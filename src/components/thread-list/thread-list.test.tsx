@@ -266,7 +266,7 @@ describe('ThreadList', () => {
 
   it('should keep the first visible row in place when a thread arrives in a new date section above it', () => {
     // makeThreads dates are months old, so they share one "Older" section: its header (32px) sits above row 0,
-    // and row n starts at 32 + 56n. At 600px the first visible row is row 10 (592 to 648).
+    // and row n starts at 32 + 64n. At 600px the first visible row is row 8 (544 to 608).
     useInboxStore.setState({ threads: makeThreads(30) });
     render(<ThreadList />);
     const scroller = screen.getByTestId('thread-list-scroller');
@@ -281,8 +281,8 @@ describe('ThreadList', () => {
 
     act(() => useInboxStore.setState({ threads: [thread({ id: 'fresh', title: 'Brand new', activityAt: new Date().toISOString() }), ...makeThreads(30)] }));
 
-    // A "Today" header (32) and row (56) now sit above the "Older" header, so row 10 moved down 88px.
-    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 688 }));
+    // A "Today" header (32) and row (64) now sit above the "Older" header, so row 8 moved down 96px.
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 696 }));
   });
 
   it.each<[string, NavKey, string]>([

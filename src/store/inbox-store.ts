@@ -96,7 +96,7 @@ function optimisticChange(kind: TriageKind, thread: Thread, category: AttentionC
       return thread.bookmarked ? { isDone: true, attention: [] } : 'removed';
     case 'read':
       if (category === null || isWholeThread(category)) {
-        return { unread: false, attention: setItemsUnread(thread, () => true, false) };
+        return { unread: false, updates: [], attention: setItemsUnread(thread, () => true, false) };
       }
       return { attention: setItemsUnread(thread, (itemCategory) => itemCategory === category, false) };
     case 'unread':
@@ -154,7 +154,7 @@ function takeOwnFields(shown: Thread, returned: Thread, source: TriageKind): Thr
         const current = returned.attention.find((candidate) => candidate.category === item.category);
         return current ? [{ ...item, unread: current.unread }] : [];
       });
-      return { ...shown, unread: returned.unread, isDone: returned.isDone, attention };
+      return { ...shown, unread: returned.unread, updates: returned.updates, isDone: returned.isDone, attention };
     }
     case 'bookmark':
     case 'unbookmark':

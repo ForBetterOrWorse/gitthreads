@@ -22,9 +22,10 @@ import { isItemUnread, type ListItem } from '../../inbox/select-items';
 import type { SubjectType } from '../../ipc/bindings/SubjectType';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { TriageKind } from '../../store/inbox-store';
-import { ListRow } from './list-row';
+import { ListRow, type RowLayout } from './list-row';
 import { formatRelative } from './list-metrics';
 import { RowActions } from './row-actions';
+import { UPDATE_LABELS, updateSummary } from './update-labels';
 import styles from './list-row.module.css';
 
 const SUBJECT_ICONS: Record<SubjectType, Icon> = {
@@ -99,7 +100,7 @@ type ThreadRowProps = {
   /** Vertical position in pixels, applied through the `--row-offset` custom property. */
   offset: number;
   showRepoName: boolean;
-  /** Names the categories: an attention item's own, or every category a thread item's thread has. Inbox and the parent Need attention view list threads of many categories. */
+  /** Names the categories: an attention item's own, or every category a thread item's thread has. The parent Need attention view lists items of many categories, and the label says why each is there. */
   showCategory?: boolean;
   /** A team list names the teams each item mentions or requests. */
   showTeams?: boolean;
@@ -153,7 +154,20 @@ export function ThreadRow({
   const team = showTeams && attention ? teamLabel(attention.teams, thread.orgLogin) : null;
   const badges = team === null ? categories : [...categories, team];
   const { icon: SubjectIcon, tone, state } = subjectVisual(thread);
-  const label = [unread ? 'Unread' : null, state, thread.number === null ? thread.title : `${thread.title} #${thread.number}`, ...categories, team === null ? null : attention?.teams.join(', '), thread.repoFullName, formatRelative(time)]
+  // An attention item has its own read state, so a read item shows no updates even while the thread has some.
+  const updates = unread ? thread.updates : [];
+  const updateKinds = updates.map((kind) => UPDATE_LABELS[kind]);
+  const layout: RowLayout = showRepoName ? (badges.length === 0 ? 'meta' : 'labeledMeta') : updates.length === 0 ? 'title' : 'updateLine';
+  const label = [
+    unread ? 'Unread' : null,
+    state,
+    thread.number === null ? thread.title : `${thread.title} #${thread.number}`,
+    ...categories,
+    team === null ? null : attention?.teams.join(', '),
+    thread.repoFullName,
+    formatRelative(time),
+    ...updateKinds,
+  ]
     .filter(Boolean)
     .join(', ');
 
@@ -166,6 +180,8 @@ export function ThreadRow({
       title={thread.title}
       unread={unread}
       time={time}
+      update={updateSummary(updates)}
+      layout={layout}
       open={open}
       tabbable={tabbable}
       selected={selected}
@@ -187,7 +203,7 @@ export function ThreadRow({
         {thread.number === null ? null : <span className={styles.number}>{`#${thread.number}`}</span>}
       </div>
       {showRepoName ? (
-        <div className={badges.length === 0 ? styles.meta : `${styles.meta} ${styles.labeledMeta}`}>
+        <div className={styles.meta}>
           <span className={styles.repo}>{thread.repoFullName}</span>
           {badges.map((badge) => (
             <Label key={badge} variant="secondary">
