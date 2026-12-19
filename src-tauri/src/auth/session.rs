@@ -118,7 +118,11 @@ fn save_account_row(conn: &mut Connection, info: &TokenInfo) -> rusqlite::Result
     let tx = conn.transaction()?;
     account::upsert(&tx, &info.account)?;
     account::set_token_expires_at(&tx, info.token_expires_at.as_deref())?;
-    let project_scope = if info.granted_scopes.iter().any(|scope| scope == "read:project") {
+    let project_scope = if info
+        .granted_scopes
+        .iter()
+        .any(|scope| scope == "read:project")
+    {
         ProjectScopeStatus::Granted
     } else {
         ProjectScopeStatus::Missing

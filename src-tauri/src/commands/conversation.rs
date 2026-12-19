@@ -56,7 +56,8 @@ pub async fn fetch_conversation(
         held_updated_at.as_deref(),
     )
     .await;
-    if before.is_some_and(|before| read_project_settings(&state.db).is_some_and(|after| before != after))
+    if before
+        .is_some_and(|before| read_project_settings(&state.db).is_some_and(|after| before != after))
     {
         let _ = app.emit(
             crate::commands::settings::READ_PROJECT_CHANGES_CHANGED_EVENT,
@@ -66,9 +67,7 @@ pub async fn fetch_conversation(
     report_unreadable(&state, result)
 }
 
-fn read_project_settings(
-    db: &crate::state::ClosableDb,
-) -> Option<ReadProjectChangesSettings> {
+fn read_project_settings(db: &crate::state::ClosableDb) -> Option<ReadProjectChangesSettings> {
     let db = crate::state::lock_db(db);
     permissions::read(db.as_ref()?).ok()
 }

@@ -3,7 +3,8 @@ use rusqlite::{Connection, Row, types::Type};
 
 use super::format::{
     BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupAlertRule, BackupAttentionEvent,
-    BackupAutoDoneBot, BackupAutoDoneRule, BackupPreferences, BackupReadProjectChanges, BackupThread,
+    BackupAutoDoneBot, BackupAutoDoneRule, BackupPreferences, BackupReadProjectChanges,
+    BackupThread,
 };
 use crate::db::{account, auto_done_bots, auto_done_rules, permissions};
 use crate::dto::{

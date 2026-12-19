@@ -327,14 +327,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_accept_read_project_as_an_optional_scope() {
+        let server = server_with(user_response(
+            Some("notifications, read:org, read:project, repo"),
+            None,
+        ))
+        .await;
+        assert!(validate(&server, "ghp_mock").await.is_ok());
+    }
+
+    #[test]
+    fn should_still_require_the_base_scopes_alongside_read_project() {
+        let granted: Vec<String> = ["read:org", "read:project"].map(str::to_owned).to_vec();
+        assert_eq!(
+            check_scopes(&granted),
+            Err(SignInError::MissingScopes {
+                missing: vec!["notifications".to_owned(), "repo".to_owned()]
+            })
+        );
+    }
+
+    #[tokio::test]
     async fn should_accept_repo_in_place_of_notifications() {
         let server = server_with(user_response(Some("repo, read:org"), None)).await;
         assert!(validate(&server, "ghp_mock").await.is_ok());
     }
 
     #[test]
-    fn should_refuse_scopes_beyond_the_three_the_app_uses() {
+    fn should_refuse_scopes_the_app_does_not_use() {
         for (granted, extra) in [
+            // `project` holds `read:project` but can also change projects.
+            ("notifications, read:org, repo, project", vec!["project"]),
             // A parent of an allowed scope is still more than the app uses.
             ("notifications, admin:org, repo", vec!["admin:org"]),
             (

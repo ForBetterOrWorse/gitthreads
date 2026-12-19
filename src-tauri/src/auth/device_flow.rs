@@ -304,7 +304,8 @@ impl DeviceFlow<'_> {
 
     /// `POST /login/device/code` with the optional project scope.
     pub async fn request_project_device_code(&self) -> Result<DeviceGrant, Failure> {
-        self.request_device_code_with_scope(PROJECT_SCOPE_PARAM).await
+        self.request_device_code_with_scope(PROJECT_SCOPE_PARAM)
+            .await
     }
 
     async fn request_device_code_with_scope(

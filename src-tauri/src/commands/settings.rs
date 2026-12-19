@@ -5,8 +5,8 @@ use tauri::{AppHandle, Manager};
 use crate::actions::in_account;
 use crate::auth::refresh::{AuthError, fresh_access_token};
 use crate::auth::token::{check_scopes, inspect_token};
-use crate::db::permissions;
 use crate::db::alert_rules::{self, GROUP_KEYS};
+use crate::db::permissions;
 use crate::db::{auto_done_bots, auto_done_rules};
 use crate::dto::{
     AlertRule, AlertScope, AttentionCategory, AuthMethod, AutoDoneBot, AutoDoneRule,
@@ -104,16 +104,15 @@ pub async fn set_read_project_changes(
     enabled: bool,
 ) -> Result<Option<DeviceCode>, SignInError> {
     let state = app.state::<AppState>();
-    let before = in_account(&state.db, permissions::read).map_err(|_| {
-        SignInError::Storage {
-            cause: StorageCause::Other,
-        }
+    let before = in_account(&state.db, permissions::read).map_err(|_| SignInError::Storage {
+        cause: StorageCause::Other,
     })?;
     if !enabled {
-        in_account(&state.db, |conn| permissions::set_enabled(conn, false))
-            .map_err(|_| SignInError::Storage {
+        in_account(&state.db, |conn| permissions::set_enabled(conn, false)).map_err(|_| {
+            SignInError::Storage {
                 cause: StorageCause::Other,
-            })?;
+            }
+        })?;
         emit_if_settings_changed(&app, &state.db, before);
         return Ok(None);
     }
@@ -127,10 +126,12 @@ pub async fn set_read_project_changes(
         return Err(SignInError::Invalid);
     }
     match session.auth_method {
-        Some(AuthMethod::OAuth) => crate::commands::device_sign_in::start_project_permission_device_sign_in(app)
-            .await
-            .map(Some)
-            .map_err(device_failure_as_sign_in_error),
+        Some(AuthMethod::OAuth) => {
+            crate::commands::device_sign_in::start_project_permission_device_sign_in(app)
+                .await
+                .map(Some)
+                .map_err(device_failure_as_sign_in_error)
+        }
         Some(AuthMethod::Pat) => {
             let account = session.account.ok_or(SignInError::Invalid)?;
             let token = fresh_access_token(&state.auth)
@@ -173,11 +174,7 @@ pub async fn set_read_project_changes(
     }
 }
 
-fn emit_if_settings_changed(
-    app: &AppHandle,
-    db: &ClosableDb,
-    before: ReadProjectChangesSettings,
-) {
+fn emit_if_settings_changed(app: &AppHandle, db: &ClosableDb, before: ReadProjectChangesSettings) {
     if in_account(db, permissions::read).is_ok_and(|after| after != before) {
         let _ = app.emit(READ_PROJECT_CHANGES_CHANGED_EVENT, ());
     }

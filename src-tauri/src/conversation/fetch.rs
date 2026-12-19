@@ -33,8 +33,8 @@ use crate::auth::refresh::{
 use crate::db::account;
 use crate::db::conversations::{self, FetchThread};
 use crate::db::permissions;
-use crate::diagnostics::event::GqlErrorType;
 use crate::db::threads;
+use crate::diagnostics::event::GqlErrorType;
 use crate::dto::{
     AuthMethod, CiRun, CiRunDetails, CiRunResult, Conversation, ConversationAnswer,
     ConversationError, ConversationKind, ProjectEvents, ProjectScopeStatus, SubjectType,
@@ -42,8 +42,8 @@ use crate::dto::{
 use crate::error::AppError;
 use crate::github::GitHubClient;
 use crate::github::graphql::{
-    COMMIT_CONVERSATION, DISCUSSION_CONVERSATION, find_discussion_number,
-    issue_conversation_query, pull_request_conversation_query,
+    COMMIT_CONVERSATION, DISCUSSION_CONVERSATION, find_discussion_number, issue_conversation_query,
+    pull_request_conversation_query,
 };
 use crate::github::limits::RequestError;
 use crate::links::{runs_url, subject_id, thread_html_url};
@@ -522,16 +522,15 @@ where
 {
     match fetch_pages(request, subject, timeline).await {
         Ok(page) => Ok((page, include_project_events)),
-        Err(PagesError::Request(error))
-            if include_project_events && insufficient_scope(&error) =>
-        {
+        Err(PagesError::Request(error)) if include_project_events && insufficient_scope(&error) => {
             disable_lost_project_scope(env)?;
-            let page = fetch_pages(fallback, subject, timeline)
-                .await
-                .map_err(|error| match error {
-                    PagesError::Request(error) => map_error(error),
-                    PagesError::NotFound => ConversationError::NotFound,
-                })?;
+            let page =
+                fetch_pages(fallback, subject, timeline)
+                    .await
+                    .map_err(|error| match error {
+                        PagesError::Request(error) => map_error(error),
+                        PagesError::NotFound => ConversationError::NotFound,
+                    })?;
             Ok((page, false))
         }
         Err(PagesError::Request(error)) => Err(map_error(error)),
@@ -896,8 +895,7 @@ async fn fetch_with_token(
     match source {
         Source::IssueOrPullRequest => {
             let include_project_events = flight.key.include_project_events;
-            fetch_issue_or_pull_request(env, thread_id, thread, token, include_project_events)
-                .await
+            fetch_issue_or_pull_request(env, thread_id, thread, token, include_project_events).await
         }
         Source::Discussion => fetch_discussion(env, thread_id, thread, token, flight).await,
         Source::Commit => fetch_commit(env, thread_id, thread, token).await,
@@ -1026,7 +1024,7 @@ mod tests {
 
     use rusqlite::params;
     use serde_json::{Value, json};
-    use wiremock::matchers::{body_partial_json, header, method, path};
+    use wiremock::matchers::{body_partial_json, body_string_contains, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -1162,6 +1160,46 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
             .mount(server)
             .await;
+    }
+
+    #[tokio::test]
+    async fn should_turn_the_setting_off_and_load_without_project_events_after_a_scope_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("... on AddedToProjectV2Event"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": null,
+                "errors": [{"type": "INSUFFICIENT_SCOPES", "locations": [{"line": 90, "column": 11}],
+                    "message": "The 'id' field requires one of the following scopes: ['read:project']"}],
+            })))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let mut page = issue_page(vec![comment("IC_1")], None);
+        page["data"]["repository"]["issue"]["projectEvents"]["totalCount"] = json!(2);
+        mount_page(&server, "IssueConversation", Value::Null, page).await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        {
+            let guard = lock_db(&db);
+            let conn = guard.as_ref().unwrap();
+            permissions::set_scope_status(conn, ProjectScopeStatus::Granted).unwrap();
+            permissions::set_enabled(conn, true).unwrap();
+        }
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(
+            conversation.project_events,
+            Some(ProjectEvents::Hidden { count: 2 })
+        );
+        assert_eq!(request_count(&server).await, 2);
+        let settings = permissions::read(lock_db(&db).as_ref().unwrap()).unwrap();
+        assert!(!settings.enabled && settings.turned_off_by_app);
+        assert_eq!(
+            cached(&db, "t1").unwrap().unwrap().project_events,
+            Some(ProjectEvents::Hidden { count: 2 })
+        );
     }
 
     async fn request_count(server: &MockServer) -> usize {

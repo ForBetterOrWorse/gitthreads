@@ -1409,6 +1409,72 @@ mod tests {
         viewer: Login,
     }
 
+    const PROJECT_TYPENAMES: [&str; 4] = [
+        "AddedToProjectV2Event",
+        "RemovedFromProjectV2Event",
+        "ProjectV2ItemStatusChangedEvent",
+        "ConvertedFromDraftEvent",
+    ];
+
+    /// Writes each conversation query as the app sends it, with and without the project part, to
+    /// the folder named by `GITTHREADS_QUERY_DIR`, for the release scope check in
+    /// `docs/releasing.md`. Does nothing without that variable.
+    #[test]
+    fn should_write_conversation_queries_when_asked() {
+        let Some(dir) = std::env::var_os("GITTHREADS_QUERY_DIR") else {
+            return;
+        };
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir).unwrap();
+        for (name, query) in [
+            ("IssueConversation.graphql", issue_conversation_query(false)),
+            (
+                "IssueConversation-projects.graphql",
+                issue_conversation_query(true),
+            ),
+            (
+                "PullRequestConversation.graphql",
+                pull_request_conversation_query(false),
+            ),
+            (
+                "PullRequestConversation-projects.graphql",
+                pull_request_conversation_query(true),
+            ),
+        ] {
+            std::fs::write(dir.join(name), query).unwrap();
+        }
+    }
+
+    #[test]
+    fn should_read_project_event_fields_only_with_the_project_part() {
+        type Build = fn(bool) -> String;
+        let cases: [(Build, &[&str]); 2] = [
+            (issue_conversation_query, &PROJECT_TYPENAMES),
+            (pull_request_conversation_query, &PROJECT_TYPENAMES[..3]),
+        ];
+        for (build, typenames) in cases {
+            let default = build(false);
+            assert!(default.contains("projectEvents: timelineItems"));
+            for typename in PROJECT_TYPENAMES {
+                assert!(
+                    !default.contains(typename),
+                    "{typename} in the default query"
+                );
+            }
+
+            let with_part = build(true);
+            for typename in typenames {
+                assert!(
+                    with_part.contains(&format!("... on {typename} {{")),
+                    "{typename}"
+                );
+            }
+            // Listed once in the count and once in the timeline's item types.
+            assert_eq!(with_part.matches("ADDED_TO_PROJECT_V2_EVENT").count(), 2);
+        }
+        assert!(!pull_request_conversation_query(true).contains("ConvertedFromDraftEvent"));
+    }
+
     #[derive(Deserialize, Debug, PartialEq)]
     struct Login {
         login: String,

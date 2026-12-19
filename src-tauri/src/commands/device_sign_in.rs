@@ -69,10 +69,7 @@ async fn finish_device_sign_in(
         .map_err(|_| SignInError::Storage {
             cause: crate::dto::StorageCause::Other,
         })?;
-        let _ = app.emit(
-            super::settings::READ_PROJECT_CHANGES_CHANGED_EVENT,
-            (),
-        );
+        let _ = app.emit(super::settings::READ_PROJECT_CHANGES_CHANGED_EVENT, ());
     }
     Ok(())
 }
@@ -106,14 +103,11 @@ async fn run_flow(
     let result = match outcome {
         // A flow cancelled after approval must not sign in behind the user's back.
         Ok(_) if cancel.is_cancelled() => Ok(()),
-        Ok(credential) => finish_device_sign_in(
-            &app,
-            credential,
-            &cancel,
-            enable_read_project_changes,
-        )
-            .await
-            .map_err(failure_for),
+        Ok(credential) => {
+            finish_device_sign_in(&app, credential, &cancel, enable_read_project_changes)
+                .await
+                .map_err(failure_for)
+        }
         Err(Stop::Cancelled) => Ok(()),
         Err(Stop::Failed(failure)) => Err(failure.into_dto()),
     };
