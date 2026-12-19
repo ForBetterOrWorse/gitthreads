@@ -148,7 +148,7 @@ export function ThreadRow({
 }: ThreadRowProps) {
   const { thread, attention } = item;
   const unread = isItemUnread(item);
-  const time = attention ? attention.latestEventAt : thread.updatedAt;
+  const time = attention ? attention.latestEventAt : thread.activityAt;
   const categories = showCategory ? (attention ? [attention.category] : ATTENTION_ORDER.filter((category) => thread.attention.some((candidate) => candidate.category === category))).map((category) => ATTENTION_LABELS[category]) : [];
   const team = showTeams && attention ? teamLabel(attention.teams, thread.orgLogin) : null;
   const badges = team === null ? categories : [...categories, team];

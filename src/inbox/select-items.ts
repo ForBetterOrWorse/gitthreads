@@ -181,9 +181,9 @@ function threadItems(threads: Thread[], matches: (thread: Thread) => boolean, fi
   return threads.filter((thread) => matches(thread) && matchesReadState(isThreadUnread(thread), filters.readStates) && matchesFilters(thread, filters) && matchesQuery(thread, terms)).map((thread) => ({ key: thread.id, thread, attention: null }));
 }
 
-/** An attention item is as new as its latest event, a thread item as its thread's last update. */
+/** An attention item is as new as its latest event, a thread item as its thread's last real update (`activityAt`, which housekeeping does not move). */
 export function itemTime(item: ListItem): string {
-  return item.attention?.latestEventAt ?? item.thread.updatedAt;
+  return item.attention?.latestEventAt ?? item.thread.activityAt;
 }
 
 /**

@@ -138,7 +138,7 @@ describe('inbox store', () => {
     }
 
     it('should keep threads and count new and changed list items in incoming', async () => {
-      const incoming = [makeThread('a', { updatedAt: '2026-02-01T00:00:00Z' }), makeThread('b'), makeThread('c'), makeThread('d'), withAttention('e', 'e1'), withAttention('f', 'e2')];
+      const incoming = [makeThread('a', { activityAt: '2026-02-01T00:00:00Z' }), makeThread('b'), makeThread('c'), makeThread('d'), withAttention('e', 'e1'), withAttention('f', 'e2')];
       await start(() => incoming);
 
       await emitSync();
@@ -152,19 +152,19 @@ describe('inbox store', () => {
     });
 
     it('should keep one hold id while later syncs replace the held changes, and start another after they are shown', async () => {
-      let next = [makeThread('a', { updatedAt: '2026-02-01T00:00:00Z' }), makeThread('b')];
+      let next = [makeThread('a', { activityAt: '2026-02-01T00:00:00Z' }), makeThread('b')];
       await start(() => next);
       const before = useInboxStore.getState().holdId;
 
       await emitSync();
       await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(next));
-      next = [makeThread('a', { updatedAt: '2026-02-02T00:00:00Z' }), makeThread('b')];
+      next = [makeThread('a', { activityAt: '2026-02-02T00:00:00Z' }), makeThread('b')];
       await emitSync();
       await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(next));
       expect(useInboxStore.getState().holdId).toBe(before + 1);
 
       useInboxStore.getState().showHeld();
-      next = [makeThread('a', { updatedAt: '2026-02-03T00:00:00Z' }), makeThread('b')];
+      next = [makeThread('a', { activityAt: '2026-02-03T00:00:00Z' }), makeThread('b')];
       await emitSync();
       await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(next));
       expect(useInboxStore.getState().holdId).toBe(before + 2);
@@ -184,9 +184,10 @@ describe('inbox store', () => {
     });
 
     it.each([
-      ['a thread the user already read on GitHub', [makeThread('a', { unread: false, updatedAt: '2026-02-01T00:00:00Z' }), makeThread('b')]],
+      ['a thread the user already read on GitHub', [makeThread('a', { unread: false, activityAt: '2026-02-01T00:00:00Z' }), makeThread('b')]],
       ['a new thread that arrives read', [...shown, makeThread('c', { unread: false })]],
-      ['a thread whose update time did not move forward', [makeThread('a', { updatedAt: '2025-12-01T00:00:00Z' }), makeThread('b')]],
+      ['a thread only housekeeping touched, such as a label change', [makeThread('a', { updatedAt: '2026-02-01T00:00:00Z' }), makeThread('b')]],
+      ['a thread whose update time did not move forward', [makeThread('a', { activityAt: '2025-12-01T00:00:00Z' }), makeThread('b')]],
     ])('should hold but not count %s', async (_case, incoming) => {
       const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
       await start(() => incoming);
