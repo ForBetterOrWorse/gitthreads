@@ -63,7 +63,8 @@
   --row-tint: var(--bgColor-muted);
 }
 
-.row:hover {
+.row:hover,
+.row:focus-visible {
   --row-tint: var(--bgColor-muted);
   --row-overlay: linear-gradient(var(--bgColor-accent-muted), var(--bgColor-accent-muted));
 }
@@ -189,7 +190,8 @@
   font-weight: var(--base-text-weight-semibold);
 }
 
-.row:hover .title {
+.row:hover .title,
+.row:focus-visible .title {
   color: var(--fgColor-default);
 }
 
