@@ -1,5 +1,9 @@
 import type { UpdateKind } from '../../ipc/bindings/UpdateKind';
 
+/**
+ * What happened, in event wording. The parent Need attention list shows a row's categories ("Requested your review") beside its update
+ * label, so no update label repeats a category label ("Assigned").
+ */
 export const UPDATE_LABELS: Record<UpdateKind, string> = {
   opened: 'Opened',
   commented: 'Commented',
@@ -11,7 +15,7 @@ export const UPDATE_LABELS: Record<UpdateKind, string> = {
   closed: 'Closed',
   reopened: 'Reopened',
   'review-requested': 'Review requested',
-  assigned: 'Assigned',
+  assigned: 'Assigned to you',
 };
 
 /** The newest kind, then a count of the other kinds: "Commented +2". `updates` comes distinct and newest first. */
