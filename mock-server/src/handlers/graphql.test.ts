@@ -678,14 +678,29 @@ describe('ActivityBatch issueOrPullRequest', () => {
     expect(first).toEqual({ pageInfo: { hasPreviousPage: false, startCursor: 'before:0' }, ids: ['0', '1', '2', '3', '4'] });
   });
 
-  it('should leave state events out', async () => {
+  it('should return state events, review states, and the head commit of a pull request', async () => {
     const state = createState();
-    const thread = find(state, (t) => t.conversation.kind === 'pullRequest' && t.conversation.timeline.some((item) => item.type === 'event'));
+    const thread = find(state, (t) => t.conversation.kind === 'pullRequest' && t.conversation.timeline.some((item) => item.type === 'event') && t.conversation.timeline.some((item) => item.type === 'review'));
+
+    const subject = await activity(state, thread);
+    const nodes = subject.timelineItems.nodes as { __typename: string; state?: string }[];
+
+    expect(nodes.map((node) => node.__typename)).toEqual(expect.arrayContaining(['PullRequestReview', 'MergedEvent']));
+    for (const review of nodes.filter((node) => node.__typename === 'PullRequestReview')) {
+      expect(['COMMENTED', 'APPROVED', 'CHANGES_REQUESTED', 'DISMISSED']).toContain(review.state);
+    }
+    expect(subject.commits.nodes).toEqual([{ commit: { committedDate: expect.any(String), author: { user: { login: expect.any(String) } } } }]);
+  });
+
+  it('should leave merge events out of an issue timeline', async () => {
+    const state = createState();
+    const { thread, conversation } = threadOfKind(state.accounts.mainuser.inbox, 'issue');
+    conversation.timeline.push({ type: 'event', id: 'E_merged', event: 'merged', actor: null, createdAt: '2026-12-01T00:00:00Z' }, { type: 'event', id: 'E_closed', event: 'closed', actor: null, createdAt: '2026-12-01T00:00:01Z' });
 
     const nodes = (await activity(state, thread)).timelineItems.nodes as { __typename: string }[];
 
+    expect(nodes.map((node) => node.__typename)).toContain('ClosedEvent');
     expect(nodes.map((node) => node.__typename)).not.toContain('MergedEvent');
-    expect(nodes.map((node) => node.__typename)).not.toContain('ClosedEvent');
   });
 });
 
@@ -747,9 +762,9 @@ function nodesOf(value: unknown): Record<string, unknown>[] {
     return [];
   }
   const record = value as Record<string, unknown>;
-  // A rule node carries only its type, which the app never keys on.
+  // A rule node carries only its type, and the head commit only its date and author, which the app never keys on.
   const nested = Object.entries(record)
-    .filter(([key]) => key !== 'rules')
+    .filter(([key]) => key !== 'rules' && key !== 'commits')
     .flatMap(([key, child]) => (key === 'nodes' ? (child as unknown[]).filter((node) => node !== null).flatMap((node) => [node as Record<string, unknown>, ...nodesOf(node)]) : nodesOf(child)));
   return nested;
 }

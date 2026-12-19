@@ -24,5 +24,13 @@ fragment IssueTimelinePage on IssueTimelineItemsConnection {
         }
       }
     }
+    ... on ClosedEvent {
+      id
+      createdAt
+    }
+    ... on ReopenedEvent {
+      id
+      createdAt
+    }
   }
 }

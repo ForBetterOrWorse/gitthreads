@@ -31,15 +31,31 @@ fn rule(scope: AlertScope, key: &str, enabled: bool) -> AlertRule {
 }
 
 /// The rules every group and category row has when nothing is stored, in nav order. Need attention
-/// is On and every other group is Off. Every category is On.
+/// is On and every other group is Off. Every category that can alert is On.
 pub fn defaults() -> Vec<AlertRule> {
     let groups = GROUP_KEYS
         .into_iter()
         .map(|key| rule(AlertScope::Group, key, key == NEED_ATTENTION));
     let categories = AttentionCategory::ALL
         .into_iter()
+        .filter(|category| category.is_alertable())
         .map(|category| rule(AlertScope::Category, category.as_str(), true));
     groups.chain(categories).collect()
+}
+
+/// Whether a rule key fits its scope. Group and category keys are fixed (a category only when it can
+/// alert); owners and repos are any login or `owner/name`.
+pub fn is_valid_key(scope: AlertScope, key: &str) -> bool {
+    match scope {
+        AlertScope::Group => GROUP_KEYS.contains(&key),
+        AlertScope::Category => key
+            .parse::<AttentionCategory>()
+            .is_ok_and(AttentionCategory::is_alertable),
+        AlertScope::Owner => !key.is_empty(),
+        AlertScope::Repo => key
+            .split_once('/')
+            .is_some_and(|(owner, name)| !owner.is_empty() && !name.is_empty()),
+    }
 }
 
 /// Every group and category rule with defaults applied, then every stored `owner` and
@@ -121,7 +137,8 @@ mod tests {
         for category in AttentionCategory::ALL {
             assert_eq!(
                 enabled_of(&rules, AlertScope::Category, category.as_str()),
-                Some(true)
+                category.is_alertable().then_some(true),
+                "{category:?}"
             );
         }
     }
@@ -133,7 +150,7 @@ mod tests {
         set(&conn, AlertScope::Group, YOUR_PRS, true).unwrap();
         set(&conn, AlertScope::Group, NEED_ATTENTION, false).unwrap();
         let rules = list(&conn).unwrap();
-        assert_eq!(rules.len(), 14);
+        assert_eq!(rules.len(), 13);
         assert_eq!(
             enabled_of(&rules, AlertScope::Category, "assign"),
             Some(false)
@@ -151,9 +168,9 @@ mod tests {
         set(&conn, AlertScope::Repo, "acme/web", true).unwrap();
         set(&conn, AlertScope::Owner, "acme", false).unwrap();
         let rules = list(&conn).unwrap();
-        assert_eq!(&rules[..14], defaults().as_slice());
+        assert_eq!(&rules[..13], defaults().as_slice());
         assert_eq!(
-            rules[14..],
+            rules[13..],
             [
                 rule(AlertScope::Owner, "acme", false),
                 rule(AlertScope::Repo, "acme/web", true),

@@ -1,0 +1,85 @@
+use std::collections::HashMap;
+
+use rusqlite::{Connection, params, params_from_iter, types::Type};
+
+use crate::db::attention_events;
+use crate::db::threads::THREAD_UNREAD_SQL;
+use crate::dto::UpdateKind;
+
+/// A real update the activity check found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewUpdateEvent {
+    /// The GitHub node id, `post` for the opening post, or `push:<commit id>` for a push.
+    pub event_id: String,
+    pub kind: UpdateKind,
+    pub created_at: String,
+}
+
+/// Stores the events that are not stored yet and returns how many it stored. A recheck that finds a
+/// stored event again changes nothing.
+pub fn insert_new(
+    conn: &Connection,
+    thread_id: &str,
+    events: &[NewUpdateEvent],
+) -> rusqlite::Result<usize> {
+    let mut stmt = conn.prepare_cached(
+        "INSERT INTO update_event (thread_id, event_id, kind, created_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT DO NOTHING",
+    )?;
+    let mut inserted = 0;
+    for event in events {
+        inserted += stmt.execute(params![
+            thread_id,
+            event.event_id,
+            event.kind.as_str(),
+            event.created_at,
+        ])?;
+    }
+    Ok(inserted)
+}
+
+/// The kinds of each unread thread's update events after its attention anchor, every kind once, the
+/// kind with the newest event first. A read thread, or one with a queued read, has none. `ids` limits
+/// it to those threads.
+pub fn for_ui(
+    conn: &Connection,
+    ids: Option<&[String]>,
+) -> rusqlite::Result<HashMap<String, Vec<UpdateKind>>> {
+    let id_filter = if ids.is_some() {
+        " AND u.thread_id IN (SELECT value FROM json_each(?1))"
+    } else {
+        ""
+    };
+    let ids_json = ids.map(attention_events::ids_json);
+    let mut stmt = conn.prepare(&format!(
+        "SELECT u.thread_id, u.kind
+         FROM update_event u
+         JOIN thread t ON t.id = u.thread_id
+         LEFT JOIN action_queue q ON q.thread_id = t.id
+         WHERE {THREAD_UNREAD_SQL} AND q.want_read IS NULL
+           AND (COALESCE(t.unread_since, t.last_read_at) IS NULL
+                OR julianday(u.created_at) > julianday(COALESCE(t.unread_since, t.last_read_at))){id_filter}
+         GROUP BY u.thread_id, u.kind
+         ORDER BY u.thread_id, MAX(julianday(u.created_at)) DESC, u.kind"
+    ))?;
+    let rows = stmt.query_map(params_from_iter(ids_json.iter()), |row| {
+        let kind: String = row.get(1)?;
+        let kind = kind.parse::<UpdateKind>().map_err(|_| {
+            rusqlite::Error::FromSqlConversionFailure(1, Type::Text, "unknown update kind".into())
+        })?;
+        Ok((row.get::<_, String>(0)?, kind))
+    })?;
+    let mut by_thread: HashMap<String, Vec<UpdateKind>> = HashMap::new();
+    for row in rows {
+        let (thread_id, kind) = row?;
+        by_thread.entry(thread_id).or_default().push(kind);
+    }
+    Ok(by_thread)
+}
+
+/// Deletes every stored update event, so the next checks rebuild them.
+pub fn delete_all(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM update_event", [])?;
+    Ok(())
+}

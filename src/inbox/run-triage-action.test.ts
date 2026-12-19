@@ -88,7 +88,7 @@ describe('runTriageAction', () => {
     beforeEach(() => {
       useInboxStore.setState({
         threads: [shownA, makeThread({ id: 'b' })],
-        incoming: [makeThread({ id: 'a', unread: true, updatedAt: '2026-06-03T00:00:00Z', attention: [item('mention')] }), makeThread({ id: 'b' })],
+        incoming: [makeThread({ id: 'a', unread: true, activityAt: '2026-06-03T00:00:00Z', attention: [item('mention')] }), makeThread({ id: 'b' })],
       });
     });
 
@@ -151,12 +151,12 @@ describe('runTriageAction', () => {
       useViewStore.getState().failure?.action?.onAction();
 
       expect(useInboxStore.getState().incoming).toBeNull();
-      expect(useInboxStore.getState().threads[0].updatedAt).toBe('2026-06-03T00:00:00Z');
+      expect(useInboxStore.getState().threads[0].activityAt).toBe('2026-06-03T00:00:00Z');
       expect(useViewStore.getState().nav).toEqual({ kind: 'inbox' });
     });
 
     it('should let Done go through on a thread whose held update is already read', () => {
-      useInboxStore.setState({ incoming: [makeThread({ id: 'a', unread: false, updatedAt: '2026-06-03T00:00:00Z', attention: [] }), makeThread({ id: 'b' })] });
+      useInboxStore.setState({ incoming: [makeThread({ id: 'a', unread: false, activityAt: '2026-06-03T00:00:00Z', attention: [] }), makeThread({ id: 'b' })] });
       const mocks = commands();
       installTauriMocks(mocks);
 

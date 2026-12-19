@@ -634,7 +634,7 @@ describe('ConversationPane', () => {
       const user = userEvent.setup();
       const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
       installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), set_attention_read: () => ({ threads: [], removedThreadIds: [] }), mark_read: markRead });
-      useInboxStore.setState({ incoming: [makeThread({ unread: true, updatedAt: '2026-06-02T12:00:00Z', attention: [mentionItem] })] });
+      useInboxStore.setState({ incoming: [makeThread({ unread: true, activityAt: '2026-06-02T12:00:00Z', attention: [mentionItem] })] });
       open([makeThread({ unread: true, attention: [mentionItem] })], 't1:mention');
       render(<ConversationPane />);
 
@@ -774,7 +774,7 @@ describe('ConversationPane', () => {
 
   describe('with new updates held', () => {
     const conversation = makeConversation({ items: [comment('c0', '2026-05-30T12:00:00Z', 'Seen'), comment('c1', '2026-06-02T12:00:00Z', 'Fresh')] });
-    const loaded = makeThread({ unread: true, updatedAt: '2026-06-02T12:00:00Z', newSince: '2026-06-01T12:00:00Z' });
+    const loaded = makeThread({ unread: true, updatedAt: '2026-06-02T12:00:00Z', activityAt: '2026-06-02T12:00:00Z', newSince: '2026-06-01T12:00:00Z' });
 
     it('should show only the new updates banner over a failed refresh, and the error once the fetch after Load fails too', async () => {
       const user = userEvent.setup();

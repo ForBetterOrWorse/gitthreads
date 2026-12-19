@@ -1,5 +1,6 @@
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Thread } from '../ipc/bindings/Thread';
+import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
 import type { NavKey } from '../store/view-store';
 
 export type Home = 'attention' | 'your-prs' | 'your-issues' | 'repo';
@@ -22,7 +23,15 @@ export function isNotificationEvent(event: { id: string }): boolean {
  * state, as an email is read or unread in every folder it is filed in. Mirrors the rule of `threads::unread_item_count` in Rust.
  */
 export function isThreadUnread(thread: Thread): boolean {
-  return thread.unread || thread.attention.some((item) => item.unread);
+  return thread.unread || thread.attention.some(countsTowardUnread);
+}
+
+/**
+ * Whether an unread attention item makes its thread unread and counts toward Need attention and the app icon badge. Requested your
+ * team's review never does: it shows unread only in its own list. Mirrors the same rule in Rust.
+ */
+export function countsTowardUnread(item: ThreadAttention): boolean {
+  return item.unread && item.category !== 'team-review-requested';
 }
 
 /** The one list that holds a thread. `thread.attention` holds uncleared items only. */

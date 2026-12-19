@@ -1,6 +1,6 @@
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Thread } from '../ipc/bindings/Thread';
-import { homeOf, isThreadUnread } from './home-of';
+import { countsTowardUnread, homeOf, isThreadUnread } from './home-of';
 
 /** `avatarUrl` is empty until a sync has stored the owner's logo for one of the owner's threads. */
 export type RepoNode = { fullName: string; name: string; unread: number };
@@ -58,6 +58,8 @@ export function buildNavTree(threads: Thread[], accountLogin: string | undefined
     for (const item of thread.attention) {
       if (item.unread) {
         categories[item.category] += 1;
+      }
+      if (countsTowardUnread(item)) {
         attentionUnread += 1;
       }
     }

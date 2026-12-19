@@ -29,6 +29,8 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     closeReason: null,
     unread: true,
     updatedAt: '2026-01-01T00:00:00Z',
+    activityAt: '2026-01-01T00:00:00Z',
+    updates: [],
     bookmarked: false,
     unsubscribed: false,
     isDone: false,
@@ -58,8 +60,8 @@ describe('selectItems', () => {
     });
 
     it('should order threads by update, newest first', () => {
-      const newer = makeThread({ updatedAt: '2026-01-02T00:00:00Z', attention: [item('mention', { latestEventAt: '2026-01-02T00:00:00Z' })] });
-      const older = makeThread({ updatedAt: '2026-01-01T00:00:00Z' });
+      const newer = makeThread({ activityAt: '2026-01-02T00:00:00Z', attention: [item('mention', { latestEventAt: '2026-01-02T00:00:00Z' })] });
+      const older = makeThread({ activityAt: '2026-01-01T00:00:00Z' });
 
       expect(select([older, newer])).toEqual([newer.id, older.id]);
     });
@@ -121,8 +123,8 @@ describe('selectItems', () => {
     });
 
     it('should sort by the newest event, not by the thread update time', () => {
-      const old = makeThread({ updatedAt: '2026-05-01T00:00:00Z', attention: [item('mention', { latestEventAt: '2026-01-01T00:00:00Z' })] });
-      const fresh = makeThread({ updatedAt: '2026-02-01T00:00:00Z', attention: [item('mention', { latestEventAt: '2026-03-01T00:00:00Z' })] });
+      const old = makeThread({ activityAt: '2026-05-01T00:00:00Z', attention: [item('mention', { latestEventAt: '2026-01-01T00:00:00Z' })] });
+      const fresh = makeThread({ activityAt: '2026-02-01T00:00:00Z', attention: [item('mention', { latestEventAt: '2026-03-01T00:00:00Z' })] });
 
       expect(select([old, fresh], { nav: { kind: 'attention' } })).toEqual([`${fresh.id}:mention`, `${old.id}:mention`]);
     });
@@ -170,7 +172,7 @@ describe('selectItems', () => {
   describe('repo views', () => {
     it('should list every non-Done thread whose home is the repo', () => {
       const inRepo = makeThread();
-      const withEvent = makeThread({ attention: [item('mention')], updatedAt: '2026-01-02T00:00:00Z' });
+      const withEvent = makeThread({ attention: [item('mention')], activityAt: '2026-01-02T00:00:00Z' });
       const otherRepo = makeThread({ repoFullName: 'acme/api', repoName: 'api' });
       const done = makeThread({ isDone: true });
 
@@ -357,10 +359,10 @@ describe('selectItems', () => {
     expect(select([makeThread()], { nav: { kind: 'attention' }, scope: 'all', query: ' ' })).toEqual([]);
   });
 
-  it('should sort threads by updatedAt descending without mutating the input', () => {
-    const old = makeThread({ updatedAt: '2026-01-01T00:00:00Z' });
-    const newest = makeThread({ updatedAt: '2026-03-01T00:00:00Z' });
-    const mid = makeThread({ updatedAt: '2026-02-01T00:00:00Z' });
+  it('should sort threads by activityAt descending, not updatedAt, without mutating the input', () => {
+    const old = makeThread({ activityAt: '2026-01-01T00:00:00Z', updatedAt: '2026-04-01T00:00:00Z' });
+    const newest = makeThread({ activityAt: '2026-03-01T00:00:00Z', updatedAt: '2026-03-01T00:00:00Z' });
+    const mid = makeThread({ activityAt: '2026-02-01T00:00:00Z', updatedAt: '2026-02-01T00:00:00Z' });
     const input = [old, newest, mid];
 
     expect(select(input, { nav: { kind: 'repo', repo: 'acme/web' } })).toEqual([newest.id, mid.id, old.id]);

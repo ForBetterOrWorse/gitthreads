@@ -262,19 +262,19 @@ function inboxItems(threads: Thread[]): ListItem[] {
   return selectItems(threads, { nav: { kind: 'inbox' }, filters: NO_FILTERS, query: '', scope: 'view' });
 }
 
-/** The ids of a thread's attention events. A new mention or request can arrive without moving the thread's `updatedAt`. */
+/** The ids of a thread's attention events. A new mention or request can arrive without moving the thread's `activityAt`. */
 function attentionEventIds(thread: Thread): string[] {
   return thread.attention.flatMap((attention) => attention.events.map((event) => event.id));
 }
 
-/** A value that changes when the thread's activity does: its `updatedAt` and its attention event ids. */
+/** A value that changes when the thread's activity does: its `activityAt`, its update kinds, and its attention event ids. A housekeeping-only change moves none of them. */
 function itemVersion(item: ListItem): string {
-  return `${item.thread.updatedAt}:${attentionEventIds(item.thread).join(',')}`;
+  return `${item.thread.activityAt}:${attentionEventIds(item.thread).join(',')}:${item.thread.updates.join(',')}`;
 }
 
 /** True when `item` of the newest snapshot has activity that `shown`, the same thread on screen (if any), lacks. */
 function hasNewerActivity(item: ListItem, shown: ListItem | undefined): boolean {
-  if (shown === undefined || item.thread.updatedAt > shown.thread.updatedAt) {
+  if (shown === undefined || item.thread.activityAt > shown.thread.activityAt) {
     return true;
   }
   const shownEventIds = new Set(attentionEventIds(shown.thread));

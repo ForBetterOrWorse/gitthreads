@@ -186,10 +186,11 @@ mod tests {
         conn.execute(
             "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
                 repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at,
-                checked_for, bookmarked, bookmarked_at, local_unread, unread_since, unsubscribed)
+                checked_for, bookmarked, bookmarked_at, local_unread, unread_since, unsubscribed,
+                activity_at, head_oid)
              VALUES (?1, 'o/r', 'o', 'r', 0, 'https://github.com/o/r', 'Issue', 't', 'subscribed',
                 0, '2026-11-16T06:00:00Z', '2026-11-16T06:00:00Z', 1, '2026-11-10T00:00:00Z', 1,
-                '2026-11-09T00:00:00Z', 1)",
+                '2026-11-09T00:00:00Z', 1, '2026-11-15T00:00:00Z', 'abc')",
             params![id],
         )
         .unwrap();
@@ -202,6 +203,12 @@ mod tests {
         conn.execute(
             "INSERT INTO attention_event (thread_id, event_id, category, created_at, read, cleared)
              VALUES (?1, 'e1', 'mention', '2026-11-16T06:00:00Z', 1, 1)",
+            params![id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO update_event (thread_id, event_id, kind, created_at)
+             VALUES (?1, 'e1', 'commented', '2026-11-15T00:00:00Z')",
             params![id],
         )
         .unwrap();
@@ -250,6 +257,16 @@ mod tests {
         assert_eq!(owned_after, owned_before);
         assert_eq!((unchecked, conversations, version), (2, 2, 3));
         assert_eq!(get(&conn).unwrap().unwrap().check_version, 3);
+        let (update_events, head_oids, activity_ats): (i64, i64, i64) = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM update_event), COUNT(head_oid),
+                        SUM(activity_at = '2026-11-15T00:00:00Z')
+                 FROM thread",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((update_events, head_oids, activity_ats), (0, 0, 2));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use super::head_branch::HeadBranchFields;
 use super::limits::{Api, RequestError, classify, explicit_resume_at, fallback_resume_at};
 use super::{GitHubClient, body_message, decode_text, decode_value, read_response, record_failure};
 use crate::classify::attention::is_after;
-use crate::classify::{ActivityEvent, ActivityFacts};
+use crate::classify::{ActivityEvent, ActivityFacts, HeadCommit, ReviewState, StateChange};
 use crate::diagnostics::event::{Api as LoggedApi, GqlErrorType};
 use crate::dto::{CloseReason, SubjectState, normalize_bot_login};
 
@@ -35,9 +35,8 @@ const DISCUSSION_ACTIVITY_FIELDS: &str = concat!(
     include_str!("queries/DiscussionCommentPage.graphql"),
 );
 /// The timeline item types the activity check reads. `IssueActivityFields.graphql` lists the same.
-const ISSUE_TIMELINE_TYPES: &str = "ISSUE_COMMENT, ASSIGNED_EVENT";
-const PULL_REQUEST_TIMELINE_TYPES: &str =
-    "ISSUE_COMMENT, PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT";
+const ISSUE_TIMELINE_TYPES: &str = "ISSUE_COMMENT, ASSIGNED_EVENT, CLOSED_EVENT, REOPENED_EVENT";
+const PULL_REQUEST_TIMELINE_TYPES: &str = "ISSUE_COMMENT, PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT";
 /// Top-level items per earlier page of a full check.
 const EARLIER_PAGE_ITEMS: usize = 50;
 /// The most earlier pages a full check reads per thread, after its first window. With the first
@@ -426,6 +425,7 @@ fn alias_state(
                 is_draft: false,
                 head_branch_exists: None,
                 head_branch_deletable: None,
+                head_oid: None,
             })
         }
     }
@@ -726,6 +726,8 @@ pub struct StateFacts {
     pub head_branch_exists: Option<bool>,
     /// Whether a merged pull request's head branch may be deleted. `None` for everything else.
     pub head_branch_deletable: Option<bool>,
+    /// The pull request's head commit id. `None` for an issue or a discussion.
+    pub head_oid: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -776,6 +778,7 @@ impl IssueState {
             is_draft,
             head_branch_exists: head_branch_exists(state, self.head.head_ref.is_some()),
             head_branch_deletable: head_branch_deletable(state, &self.head),
+            head_oid: self.head.head_ref_oid,
         }
     }
 }
@@ -937,13 +940,14 @@ struct BodyNode {
 }
 
 impl BodyNode {
-    fn into_event(self) -> ActivityEvent {
+    fn into_event(self, in_review: bool) -> ActivityEvent {
         ActivityEvent::Comment {
             id: self.id,
             body: self.body,
             created_at: self.created_at,
             url: self.url,
             by_bot: by_bot(self.author.as_ref()),
+            in_review,
         }
     }
 }
@@ -968,14 +972,24 @@ struct TimelineNode {
     url: Option<String>,
     author: Option<Commenter>,
     comments: Option<Nodes<BodyNode>>,
+    /// Only a review has it.
+    state: Option<String>,
     #[serde(rename = "requestedReviewer")]
     requested_reviewer: Option<Actor>,
     assignee: Option<Actor>,
 }
 
 impl TimelineNode {
-    /// A review gives its body as a comment when it has one, else a `Review` that anchors its URL,
-    /// then each of its comments.
+    fn state_changed(&self, to: StateChange) -> ActivityEvent {
+        ActivityEvent::StateChanged {
+            id: self.id.clone(),
+            created_at: self.created_at.clone(),
+            to,
+        }
+    }
+
+    /// A review gives a `Review` that holds its body and anchors its URL, then a `Comment` for each of
+    /// its inline comments.
     fn into_events(self) -> Vec<ActivityEvent> {
         match self.typename.as_str() {
             "ReviewRequestedEvent" => {
@@ -995,28 +1009,39 @@ impl TimelineNode {
                 user_login: self.assignee.and_then(|actor| actor.login),
                 created_at: self.created_at,
             }],
-            _ => {
-                let by_bot = by_bot(self.author.as_ref());
-                let head = match self.body.filter(|body| !body.is_empty()) {
-                    Some(body) => Some(ActivityEvent::Comment {
-                        id: self.id,
-                        body,
-                        created_at: self.created_at,
-                        url: self.url,
-                        by_bot,
-                    }),
-                    None if self.typename == "PullRequestReview" => Some(ActivityEvent::Review {
-                        id: self.id,
-                        url: self.url,
-                        created_at: self.created_at,
-                        by_bot,
-                    }),
-                    None => None,
+            "MergedEvent" => vec![self.state_changed(StateChange::Merged)],
+            "ClosedEvent" => vec![self.state_changed(StateChange::Closed)],
+            "ReopenedEvent" => vec![self.state_changed(StateChange::Reopened)],
+            "PullRequestReview" => {
+                let review = ActivityEvent::Review {
+                    id: self.id,
+                    url: self.url,
+                    created_at: self.created_at,
+                    by_bot: by_bot(self.author.as_ref()),
+                    state: review_state(self.state.as_deref()),
+                    body: self.body.unwrap_or_default(),
                 };
-                head.into_iter()
-                    .chain(items(self.comments).into_iter().map(BodyNode::into_event))
+                std::iter::once(review)
+                    .chain(
+                        items(self.comments)
+                            .into_iter()
+                            .map(|comment| comment.into_event(true)),
+                    )
                     .collect()
             }
+            _ => self
+                .body
+                .filter(|body| !body.is_empty())
+                .map(|body| ActivityEvent::Comment {
+                    id: self.id,
+                    body,
+                    created_at: self.created_at,
+                    url: self.url,
+                    by_bot: by_bot(self.author.as_ref()),
+                    in_review: false,
+                })
+                .into_iter()
+                .collect(),
         }
     }
 }
@@ -1046,10 +1071,48 @@ struct IssueOrPullRequest {
     created_at: String,
     #[serde(rename = "timelineItems")]
     timeline_items: Option<Nodes<TimelineNode>>,
+    /// Only a pull request has it.
+    commits: Option<Nodes<CommitNode>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommitNode {
+    commit: CommitFields,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommitFields {
+    #[serde(rename = "committedDate")]
+    committed_date: String,
+    /// `null` for a deleted account or a bot.
+    author: Option<CommitAuthor>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommitAuthor {
+    /// `null` when the commit email matches no GitHub account.
+    user: Option<Login>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Login {
+    login: String,
 }
 
 /// The event id of the opening post, the same id the conversation gives it.
 const OPENING_POST_ID: &str = "post";
+
+/// The state of a review. `state` is `None` only on timeline nodes that are not reviews. A value
+/// GitHub adds later reads as `Commented`, a plain review.
+fn review_state(state: Option<&str>) -> ReviewState {
+    match state {
+        Some("APPROVED") => ReviewState::Approved,
+        Some("CHANGES_REQUESTED") => ReviewState::ChangesRequested,
+        Some("DISMISSED") => ReviewState::Dismissed,
+        Some("PENDING") => ReviewState::Pending,
+        _ => ReviewState::Commented,
+    }
+}
 
 fn subject_state(state: &str) -> Option<SubjectState> {
     match state {
@@ -1079,7 +1142,7 @@ fn is_later(candidate: &str, baseline: &str) -> bool {
     }
 }
 
-/// The body of the newest comment event, by `createdAt`.
+/// The body of the newest comment event, by `createdAt`. A review counts only when it has a body.
 fn newest_comment_body(events: &[ActivityEvent]) -> Option<String> {
     events
         .iter()
@@ -1087,6 +1150,9 @@ fn newest_comment_body(events: &[ActivityEvent]) -> Option<String> {
             ActivityEvent::Comment {
                 body, created_at, ..
             } => Some((body, created_at)),
+            ActivityEvent::Review {
+                body, created_at, ..
+            } if !body.is_empty() => Some((body, created_at)),
             _ => None,
         })
         .reduce(|newest, candidate| {
@@ -1122,6 +1188,8 @@ fn facts(
         close_reason,
         head_branch_exists: None,
         head_branch_deletable: None,
+        head_oid: None,
+        head_commit: None,
         latest_comment_body: newest_comment_body(&events),
         events,
         window_start,
@@ -1175,8 +1243,9 @@ fn discussion_events(comments: Vec<DiscussionComment>) -> Vec<ActivityEvent> {
                 created_at: comment.created_at,
                 url: comment.url,
                 by_bot: by_bot(comment.author.as_ref()),
+                in_review: false,
             })
-            .chain(replies.into_iter().map(BodyNode::into_event))
+            .chain(replies.into_iter().map(|reply| reply.into_event(false)))
         })
         .collect()
 }
@@ -1247,6 +1316,17 @@ impl IssueOrPullRequest {
         );
         let head_branch_exists = head_branch_exists(state, subject.head.head_ref.is_some());
         let head_branch_deletable = head_branch_deletable(state, &subject.head);
+        let head_commit = items(subject.commits)
+            .into_iter()
+            .next()
+            .map(|node| HeadCommit {
+                committed_at: node.commit.committed_date,
+                author_login: node
+                    .commit
+                    .author
+                    .and_then(|author| author.user)
+                    .map(|user| user.login),
+            });
         let timeline = window(subject.timeline_items, |node| &node.created_at);
         let bot = bot_author(subject.author.as_ref());
         let opening_post = ActivityEvent::Comment {
@@ -1255,11 +1335,14 @@ impl IssueOrPullRequest {
             created_at: subject.created_at,
             url: None,
             by_bot: bot.is_some(),
+            in_review: false,
         };
         ReadFacts {
             facts: ActivityFacts {
                 head_branch_exists,
                 head_branch_deletable,
+                head_oid: subject.head.head_ref_oid,
+                head_commit,
                 ..facts(
                     subject.viewer_did_author,
                     bot,
@@ -1314,6 +1397,7 @@ impl DiscussionNode {
             created_at: discussion.created_at,
             url: None,
             by_bot: bot.is_some(),
+            in_review: false,
         };
         ReadFacts {
             facts: facts(
@@ -1859,6 +1943,8 @@ mod tests {
             url: Some("https://github.com/o/r/pull/1#pullrequestreview-2".to_owned()),
             created_at: "2026-11-03T00:00:00Z".to_owned(),
             by_bot: false,
+            state: ReviewState::Commented,
+            body: String::new(),
         }));
         let anchor = Some("2026-11-02T12:00:00Z");
         assert_eq!(
@@ -1874,6 +1960,7 @@ mod tests {
             .iter()
             .filter_map(|event| match event {
                 ActivityEvent::Comment { url, .. } => Some(url.as_deref()),
+                ActivityEvent::Review { url, body, .. } if !body.is_empty() => Some(url.as_deref()),
                 _ => None,
             })
             .collect()
@@ -2251,6 +2338,7 @@ mod tests {
             is_draft,
             head_branch_exists: (state == SubjectState::Merged).then_some(false),
             head_branch_deletable: (state == SubjectState::Merged).then_some(false),
+            head_oid: None,
         }
     }
 
@@ -2319,6 +2407,183 @@ mod tests {
                 assert_eq!(by_bot, expected, "{author}");
             }
         }
+    }
+
+    fn events_of(node: Value) -> Vec<ActivityEvent> {
+        serde_json::from_value::<TimelineNode>(node)
+            .unwrap()
+            .into_events()
+    }
+
+    #[test]
+    fn should_read_every_review_state() {
+        let cases = [
+            ("COMMENTED", ReviewState::Commented),
+            ("APPROVED", ReviewState::Approved),
+            ("CHANGES_REQUESTED", ReviewState::ChangesRequested),
+            ("DISMISSED", ReviewState::Dismissed),
+            ("PENDING", ReviewState::Pending),
+        ];
+        for (raw, expected) in cases {
+            let events = events_of(json!({
+                "__typename": "PullRequestReview", "id": "PRR_1", "state": raw, "body": "",
+                "createdAt": "2026-11-20T10:00:00Z",
+            }));
+            assert!(
+                matches!(&events[..], [ActivityEvent::Review { state, .. }] if *state == expected),
+                "{raw}: {events:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_keep_a_review_body_and_mark_its_inline_comments() {
+        let events = events_of(json!({
+            "__typename": "PullRequestReview", "id": "PRR_1", "state": "CHANGES_REQUESTED",
+            "body": "please fix", "createdAt": "2026-11-20T10:00:00Z",
+            "comments": {"nodes": [{"id": "PRRC_1", "body": "inline @mockuser", "createdAt": "2026-11-20T10:00:01Z"}]},
+        }));
+
+        assert!(matches!(
+            &events[0],
+            ActivityEvent::Review { body, state: ReviewState::ChangesRequested, .. } if body == "please fix"
+        ));
+        assert!(matches!(
+            &events[1],
+            ActivityEvent::Comment {
+                in_review: true,
+                ..
+            }
+        ));
+        let mentions = crate::classify::Mentions::new("mockuser", &[]);
+        assert_eq!(
+            crate::classify::categorize(&events[1], &mentions),
+            Some(crate::dto::AttentionCategory::Mention)
+        );
+    }
+
+    #[test]
+    fn should_categorize_a_review_body_that_mentions_the_user_or_a_team() {
+        let mentions = crate::classify::Mentions::new("mockuser", &["o/web".to_owned()]);
+        let cases = [
+            ("cc @mockuser", Some(crate::dto::AttentionCategory::Mention)),
+            (
+                "cc @o/web",
+                Some(crate::dto::AttentionCategory::TeamMention),
+            ),
+            ("looks good", None),
+        ];
+        for (body, expected) in cases {
+            let events = events_of(json!({
+                "__typename": "PullRequestReview", "id": "PRR_1", "state": "COMMENTED",
+                "body": body, "createdAt": "2026-11-20T10:00:00Z",
+            }));
+            assert_eq!(
+                crate::classify::categorize(&events[0], &mentions),
+                expected,
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_read_merged_closed_and_reopened_events() {
+        let cases = [
+            ("MergedEvent", StateChange::Merged),
+            ("ClosedEvent", StateChange::Closed),
+            ("ReopenedEvent", StateChange::Reopened),
+        ];
+        for (typename, expected) in cases {
+            let events = events_of(json!({
+                "__typename": typename, "id": "E_1", "createdAt": "2026-11-20T10:00:00Z",
+            }));
+            assert_eq!(
+                events,
+                [ActivityEvent::StateChanged {
+                    id: "E_1".to_owned(),
+                    created_at: "2026-11-20T10:00:00Z".to_owned(),
+                    to: expected,
+                }],
+                "{typename}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_read_the_head_commit_id_and_newest_commit_of_a_pull_request() {
+        let pull_request = |commit: Value| {
+            let mut subject = json!({
+                "__typename": "PullRequest", "viewerDidAuthor": false, "state": "OPEN",
+                "isDraft": false, "body": "b", "createdAt": "2026-11-01T00:00:00Z",
+                "timelineItems": {"nodes": []},
+                "commits": {"nodes": [{"commit": commit}]},
+            });
+            set_head_branch(&mut subject, head_ref_json());
+            subject
+        };
+        let response = json!({"data": {
+            "t0": {"issueOrPullRequest": pull_request(json!({
+                "committedDate": "2026-11-02T00:00:00Z",
+                "author": {"user": {"login": "octocat"}},
+            }))},
+            "t1": {"issueOrPullRequest": pull_request(json!({
+                "committedDate": "2026-11-03T00:00:00Z",
+                "author": {"user": null},
+            }))},
+            "t2": {"issueOrPullRequest": {
+                "__typename": "Issue", "viewerDidAuthor": false, "state": "OPEN", "stateReason": null,
+                "body": "b", "createdAt": "2026-11-01T00:00:00Z", "timelineItems": {"nodes": []},
+            }},
+        }});
+        let results = batch_with(
+            response,
+            &[
+                item("o", 1, ActivityKind::IssueOrPullRequest),
+                item("o", 2, ActivityKind::IssueOrPullRequest),
+                item("o", 3, ActivityKind::IssueOrPullRequest),
+            ],
+        )
+        .await
+        .unwrap();
+
+        let commit = |facts: &ActivityFacts| facts.head_commit.clone();
+        let first = results[0].as_ref().unwrap();
+        assert_eq!(first.head_oid.as_deref(), Some("abc"));
+        assert_eq!(
+            commit(first),
+            Some(HeadCommit {
+                committed_at: "2026-11-02T00:00:00Z".to_owned(),
+                author_login: Some("octocat".to_owned()),
+            })
+        );
+        assert_eq!(
+            commit(results[1].as_ref().unwrap()),
+            Some(HeadCommit {
+                committed_at: "2026-11-03T00:00:00Z".to_owned(),
+                author_login: None,
+            })
+        );
+        let issue = results[2].as_ref().unwrap();
+        assert_eq!((issue.head_oid.clone(), commit(issue)), (None, None));
+    }
+
+    #[tokio::test]
+    async fn should_read_the_head_commit_id_in_a_state_batch() {
+        let mut pull_request = json!({
+            "__typename": "PullRequest", "viewerDidAuthor": true, "state": "OPEN", "isDraft": false,
+        });
+        set_head_branch(&mut pull_request, head_ref_json());
+        let outcomes = state_with(
+            json!({"data": {"t0": {"issueOrPullRequest": pull_request}}}),
+            &[item("o", 1, ActivityKind::IssueOrPullRequest)],
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            outcomes[0].as_ref().unwrap().head_oid.as_deref(),
+            Some("abc")
+        );
     }
 
     #[test]
@@ -2416,6 +2681,7 @@ mod tests {
                 is_draft: false,
                 head_branch_exists: None,
                 head_branch_deletable: None,
+                head_oid: None,
             })
         );
         assert!(matches!(outcomes[6], Err(RequestError::NotFound)));
@@ -2452,12 +2718,15 @@ mod tests {
                 created_at: "2026-11-20T10:00:00Z".to_owned(),
                 url: None,
                 by_bot: false,
+                in_review: false,
             },
             ActivityEvent::Review {
                 id: "PRR_1".to_owned(),
                 url: Some("https://github.com/o/r/pull/1#pullrequestreview-2".to_owned()),
                 created_at: "2026-11-21T10:00:00Z".to_owned(),
                 by_bot: false,
+                state: ReviewState::Commented,
+                body: String::new(),
             },
         ];
 

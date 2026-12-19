@@ -2,11 +2,13 @@
   "homes": {
     "approval-cleared": "repo",
     "approval-on-your-pr": "attention",
+    "label-after-read": "repo",
     "mention-on-read": "repo",
     "mention-on-your-pr": "your-prs",
     "repo-read": "repo",
     "repo-unread": "repo",
     "security-alert-read": "attention",
+    "team-review-on-read": "repo",
     "your-discussion": "repo",
     "your-issue": "your-issues",
     "your-pr": "your-prs"
@@ -14,6 +16,7 @@
   "inboxUnread": 8,
   "threads": [
     {
+      "activityAt": "2026-11-16T06:00:00Z",
       "attention": [],
       "bookmarked": false,
       "branchDeletable": false,
@@ -37,9 +40,11 @@
       "title": "approval-cleared",
       "unread": true,
       "unsubscribed": false,
-      "updatedAt": "2026-11-16T06:00:00Z"
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": []
     },
     {
+      "activityAt": "2026-11-16T06:00:00Z",
       "attention": [
         {
           "category": "approval-requested",
@@ -76,9 +81,11 @@
       "title": "approval-on-your-pr",
       "unread": true,
       "unsubscribed": false,
-      "updatedAt": "2026-11-16T06:00:00Z"
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": []
     },
     {
+      "activityAt": "2026-11-16T06:00:00Z",
       "attention": [],
       "bookmarked": true,
       "branchDeletable": false,
@@ -102,9 +109,11 @@
       "title": "done-bookmarked",
       "unread": true,
       "unsubscribed": false,
-      "updatedAt": "2026-11-16T06:00:00Z"
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": []
     },
     {
+      "activityAt": "2026-11-16T06:00:00Z",
       "attention": [
         {
           "category": "mention",
@@ -141,9 +150,11 @@
       "title": "mention-on-read",
       "unread": false,
       "unsubscribed": false,
-      "updatedAt": "2026-11-16T06:00:00Z"
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": []
     },
     {
+      "activityAt": "2026-11-16T06:00:00Z",
       "attention": [
         {
           "category": "mention",
@@ -192,9 +203,11 @@
       "title": "mention-on-your-pr",
       "unread": true,
       "unsubscribed": false,
-      "updatedAt": "2026-11-16T06:00:00Z"
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": []
     },
     {
+      "activityAt": "2026-11-16T06:00:00Z",
       "attention": [],
       "bookmarked": false,
       "branchDeletable": false,
@@ -218,9 +231,11 @@
       "title": "repo-read",
       "unread": false,
       "unsubscribed": false,
-      "updatedAt": "2026-11-16T06:00:00Z"
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": []
     },
     {
+      "activityAt": "2026-11-16T06:00:00Z",
       "attention": [],
       "bookmarked": false,
       "branchDeletable": false,
@@ -244,9 +259,11 @@
       "title": "repo-unread",
       "unread": true,
       "unsubscribed": false,
-      "updatedAt": "2026-11-16T06:00:00Z"
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": []
     },
     {
+      "activityAt": "2026-11-16T06:00:00Z",
       "attention": [
         {
           "category": "security-alert",
@@ -283,9 +300,52 @@
       "title": "security-alert-read",
       "unread": false,
       "unsubscribed": false,
-      "updatedAt": "2026-11-16T06:00:00Z"
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": []
     },
     {
+      "activityAt": "2026-11-16T06:00:00Z",
+      "attention": [
+        {
+          "category": "team-review-requested",
+          "events": [
+            {
+              "createdAt": "2026-11-16T05:00:00Z",
+              "id": "team-review-on-read-0"
+            }
+          ],
+          "latestEventAt": "2026-11-16T05:00:00Z",
+          "teams": [],
+          "unread": true
+        }
+      ],
+      "bookmarked": false,
+      "branchDeletable": false,
+      "closeReason": null,
+      "id": "team-review-on-read",
+      "isAuthor": false,
+      "isDone": false,
+      "isDraft": false,
+      "isPrivate": true,
+      "newSince": null,
+      "number": 1,
+      "openedByBot": false,
+      "orgAvatarUrl": "https://avatars.githubusercontent.com/u/1?v=4",
+      "orgLogin": "octo-org",
+      "ownerType": "organization",
+      "reason": "review_requested",
+      "repoFullName": "octo-org/octo-repo",
+      "repoName": "octo-repo",
+      "subjectState": null,
+      "subjectType": "PullRequest",
+      "title": "team-review-on-read",
+      "unread": false,
+      "unsubscribed": false,
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": []
+    },
+    {
+      "activityAt": "2026-11-16T06:00:00Z",
       "attention": [],
       "bookmarked": false,
       "branchDeletable": false,
@@ -309,9 +369,11 @@
       "title": "your-discussion",
       "unread": true,
       "unsubscribed": false,
-      "updatedAt": "2026-11-16T06:00:00Z"
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": []
     },
     {
+      "activityAt": "2026-11-16T06:00:00Z",
       "attention": [],
       "bookmarked": false,
       "branchDeletable": false,
@@ -335,9 +397,11 @@
       "title": "your-issue",
       "unread": true,
       "unsubscribed": false,
-      "updatedAt": "2026-11-16T06:00:00Z"
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": []
     },
     {
+      "activityAt": "2026-11-16T06:00:00Z",
       "attention": [],
       "bookmarked": false,
       "branchDeletable": false,
@@ -361,7 +425,36 @@
       "title": "your-pr",
       "unread": true,
       "unsubscribed": false,
-      "updatedAt": "2026-11-16T06:00:00Z"
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": []
+    },
+    {
+      "activityAt": "2026-11-16T05:00:00Z",
+      "attention": [],
+      "bookmarked": false,
+      "branchDeletable": false,
+      "closeReason": null,
+      "id": "label-after-read",
+      "isAuthor": false,
+      "isDone": false,
+      "isDraft": false,
+      "isPrivate": true,
+      "newSince": null,
+      "number": 1,
+      "openedByBot": false,
+      "orgAvatarUrl": "https://avatars.githubusercontent.com/u/1?v=4",
+      "orgLogin": "octo-org",
+      "ownerType": "organization",
+      "reason": "subscribed",
+      "repoFullName": "octo-org/octo-repo",
+      "repoName": "octo-repo",
+      "subjectState": null,
+      "subjectType": "Issue",
+      "title": "label-after-read",
+      "unread": false,
+      "unsubscribed": false,
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": []
     }
   ]
 }

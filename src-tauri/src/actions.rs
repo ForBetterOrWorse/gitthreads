@@ -1041,7 +1041,7 @@ mod tests {
     use super::*;
     use crate::auth::credentials::{Credential, CredentialStore, FileStore};
     use crate::auth::refresh::test_support::auth_at;
-    use crate::db::test_support::temp_db;
+    use crate::db::test_support::{fill_activity, temp_db};
     use crate::dto::Account;
     use crate::github::notification::Notification;
     use crate::github::test_support::mock_client;
@@ -1223,6 +1223,7 @@ mod tests {
             let tx = conn.transaction().unwrap();
             apply_page(&tx, &ctx, &page, None).unwrap();
             tx.commit().unwrap();
+            fill_activity(&conn);
             let time = Arc::new(FakeTime::new());
             let recorder = Arc::new(Recorder::default());
             let api_url = api_url.unwrap_or_else(|| server.uri());

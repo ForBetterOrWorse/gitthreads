@@ -690,6 +690,7 @@ function activityNode(item: Exclude<MockTimelineItem, MockConversationOnlyItem>,
       return {
         __typename: 'PullRequestReview',
         ...bodyAndTime(item),
+        state: item.dismissed === true ? 'DISMISSED' : item.state,
         url: `${pageUrl}#pullrequestreview-${numericId(item.id, position)}`,
         comments: {
           nodes: item.comments.map((comment, index) => ({ ...bodyAndTime(comment), url: `${pageUrl}#discussion_r${numericId(comment.id, nestedPosition(position, index))}` })).slice(-ACTIVITY_NESTED_ITEMS),
@@ -700,7 +701,7 @@ function activityNode(item: Exclude<MockTimelineItem, MockConversationOnlyItem>,
     case 'assigned':
       return { __typename: 'AssignedEvent', id: item.id, createdAt: item.createdAt, assignee: { __typename: 'User', login: item.assignee } };
     case 'event':
-      throw new Error('ActivityBatch never asks for state events');
+      return { __typename: eventTypenames[item.event], id: item.id, createdAt: item.createdAt };
   }
 }
 
@@ -713,7 +714,8 @@ function isActivityItem(item: Exclude<MockTimelineItem, MockConversationOnlyItem
     case 'review-requested':
       return pullRequest;
     case 'event':
-      return false;
+      // An issue's timeline has no merge event.
+      return pullRequest || item.event !== 'merged';
   }
 }
 
@@ -740,6 +742,15 @@ function activityNodes(conversation: MockIssueConversation | MockPullRequestConv
     .map(({ item, position }) => activityNode(item, position, pageUrl));
 }
 
+/** The newest commit as `IssueActivityFields` reads it: the last commit in the timeline, or the pull request's opening when the fixture has none. */
+function headCommitShape(pullRequest: MockPullRequestConversation) {
+  const commit = pullRequest.timeline.filter((item) => item.type === 'commit').at(-1);
+  const commitAuthor = commit === undefined ? pullRequest.author : commit.author;
+  return {
+    nodes: [{ commit: { committedDate: commit?.createdAt ?? pullRequest.createdAt, author: { user: commitAuthor === null ? null : { login: commitAuthor.login } } } }],
+  };
+}
+
 /** `issueOrPullRequest` for an `ActivityBatch` alias. `viewerDidAuthor` compares the author with the signed-in login. */
 export function issueActivityShape(conversation: MockIssueConversation | MockPullRequestConversation, login: string, ref: ActivityRef) {
   return {
@@ -747,7 +758,7 @@ export function issueActivityShape(conversation: MockIssueConversation | MockPul
     viewerDidAuthor: conversation.author.login === login,
     author: author(conversation.author),
     state: conversation.state,
-    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, ...headBranchShape(conversation) }),
+    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, ...headBranchShape(conversation), commits: headCommitShape(conversation) }),
     body: conversation.body,
     createdAt: conversation.createdAt,
     timelineItems: lastPage(activityNodes(conversation, ref), ACTIVITY_TIMELINE_ITEMS),

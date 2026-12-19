@@ -31,6 +31,8 @@ function thread(overrides: Partial<Thread>): Thread {
     closeReason: null,
     unread: true,
     updatedAt: '2026-06-01T12:00:00Z',
+    activityAt: '2026-06-01T12:00:00Z',
+    updates: [],
     bookmarked: true,
     unsubscribed: false,
     isDone: false,
@@ -42,7 +44,7 @@ function thread(overrides: Partial<Thread>): Thread {
 
 /** Threads sorted newest first: "Thread 0" is the newest. */
 function makeThreads(count: number): Thread[] {
-  return Array.from({ length: count }, (_, index) => thread({ id: `id-${index}`, title: `Thread ${index}`, updatedAt: new Date(Date.UTC(2026, 5, 1) - index * 60_000).toISOString() }));
+  return Array.from({ length: count }, (_, index) => thread({ id: `id-${index}`, title: `Thread ${index}`, activityAt: new Date(Date.UTC(2026, 5, 1) - index * 60_000).toISOString() }));
 }
 
 const bookmarked: NavKey = { kind: 'bookmarked' };
@@ -80,7 +82,7 @@ describe('ThreadList', () => {
 
   it('should name each row with its title with its number, unread state, repository, and relative time', () => {
     const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000).toISOString();
-    useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Fix the flaky test', updatedAt: twoHoursAgo })] });
+    useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Fix the flaky test', activityAt: twoHoursAgo })] });
     render(<ThreadList />);
 
     expect(screen.getByRole('row', { name: 'Unread, Fix the flaky test #1, acme/frontend, 2 hours ago' })).toBeInTheDocument();
@@ -240,7 +242,7 @@ describe('ThreadList', () => {
     await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
     const before = activeRow();
 
-    act(() => useInboxStore.setState({ threads: [thread({ id: 'fresh', title: 'Brand new', updatedAt: '2026-07-01T00:00:00Z' }), ...threads] }));
+    act(() => useInboxStore.setState({ threads: [thread({ id: 'fresh', title: 'Brand new', activityAt: '2026-07-01T00:00:00Z' }), ...threads] }));
 
     expect(activeRow()).toBe(before);
     expect(useViewStore.getState().focusedId).toBe('id-3');
@@ -251,7 +253,7 @@ describe('ThreadList', () => {
     const user = userEvent.setup();
     const now = Date.now();
     useInboxStore.setState({
-      threads: [thread({ id: 'today', title: 'Today thread', updatedAt: new Date(now).toISOString() }), thread({ id: 'old', title: 'Old thread', updatedAt: new Date(now - 60 * 86_400_000).toISOString() })],
+      threads: [thread({ id: 'today', title: 'Today thread', activityAt: new Date(now).toISOString() }), thread({ id: 'old', title: 'Old thread', activityAt: new Date(now - 60 * 86_400_000).toISOString() })],
     });
     render(<ThreadList />);
 
@@ -277,7 +279,7 @@ describe('ThreadList', () => {
       scroller.dispatchEvent(new Event('scroll'));
     });
 
-    act(() => useInboxStore.setState({ threads: [thread({ id: 'fresh', title: 'Brand new', updatedAt: new Date().toISOString() }), ...makeThreads(30)] }));
+    act(() => useInboxStore.setState({ threads: [thread({ id: 'fresh', title: 'Brand new', activityAt: new Date().toISOString() }), ...makeThreads(30)] }));
 
     // A "Today" header (32) and row (56) now sit above the "Older" header, so row 10 moved down 88px.
     expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 688 }));
@@ -351,7 +353,7 @@ describe('ThreadList', () => {
 
     it('should filter the rows on each keystroke', async () => {
       const user = userEvent.setup();
-      useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Fix login' }), thread({ id: 'b', title: 'Fix logout', updatedAt: '2026-05-01T12:00:00Z' }), thread({ id: 'c', title: 'Add docs', updatedAt: '2026-04-01T12:00:00Z' })] });
+      useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Fix login' }), thread({ id: 'b', title: 'Fix logout', activityAt: '2026-05-01T12:00:00Z' }), thread({ id: 'c', title: 'Add docs', activityAt: '2026-04-01T12:00:00Z' })] });
       render(<ThreadList />);
 
       await user.type(search(), 'fix');
@@ -364,7 +366,7 @@ describe('ThreadList', () => {
 
     it('should show repository names for All repositories', async () => {
       const user = userEvent.setup();
-      useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Fix login', bookmarked: true }), thread({ id: 'b', title: 'Fix logout', orgLogin: 'beta', repoFullName: 'beta/api', bookmarked: false, updatedAt: '2026-05-01T12:00:00Z' })] });
+      useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Fix login', bookmarked: true }), thread({ id: 'b', title: 'Fix logout', orgLogin: 'beta', repoFullName: 'beta/api', bookmarked: false, activityAt: '2026-05-01T12:00:00Z' })] });
       useViewStore.setState({ nav: { kind: 'repo', repo: 'acme/frontend' } });
       render(<ThreadList />);
 
@@ -380,7 +382,7 @@ describe('ThreadList', () => {
 
     it('should not move list focus when j is typed in the field', async () => {
       const user = userEvent.setup();
-      useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Jam one' }), thread({ id: 'b', title: 'Jam two', updatedAt: '2026-05-01T12:00:00Z' })] });
+      useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Jam one' }), thread({ id: 'b', title: 'Jam two', activityAt: '2026-05-01T12:00:00Z' })] });
       render(<ThreadList />);
       focusFirstRow();
       await user.click(search());

@@ -296,9 +296,9 @@ pub(crate) mod tests {
         conn.execute(
             "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
                  repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at,
-                 unsubscribed)
+                 unsubscribed, activity_at)
              VALUES (?1, 'o/r', 'o', 'r', 0, 'https://github.com/o/r', 'Issue', 'Title',
-                 'mention', ?2, '2026-11-16T06:00:00Z', ?3)",
+                 'mention', ?2, '2026-11-16T06:00:00Z', ?3, '2026-11-16T06:00:00Z')",
             params![id, unread, unsubscribed],
         )
         .unwrap();

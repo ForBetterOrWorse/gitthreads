@@ -8,6 +8,7 @@ pub mod conversations;
 pub mod news;
 pub mod permissions;
 pub mod threads;
+pub mod update_events;
 
 use std::path::Path;
 use std::time::Duration;
@@ -154,6 +155,15 @@ pub(crate) mod test_support {
         let dir = tempfile::tempdir().unwrap();
         let conn = super::open(&dir.path().join("test.sqlite3")).unwrap();
         (dir, conn)
+    }
+
+    /// Fills `activity_at` of every row waiting for its first activity check, as that check would.
+    pub fn fill_activity(conn: &Connection) {
+        conn.execute(
+            "UPDATE thread SET activity_at = updated_at WHERE activity_at IS NULL",
+            [],
+        )
+        .unwrap();
     }
 
     /// A file saved by a newer GitThreads, in the default rollback journal mode so any write on open

@@ -29,6 +29,8 @@ function thread(overrides: Partial<Thread>): Thread {
     closeReason: null,
     unread: true,
     updatedAt: '2026-06-01T12:00:00Z',
+    activityAt: '2026-06-01T12:00:00Z',
+    updates: [],
     bookmarked: false,
     unsubscribed: false,
     isDone: false,
