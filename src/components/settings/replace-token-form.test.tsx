@@ -58,7 +58,7 @@ describe('ReplaceTokenForm', () => {
     const user = userEvent.setup();
     const validate = vi.fn(() => ({ account, sameAccount: true }));
     installTauriMocks({ validate_token: validate });
-    useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+    useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } });
     render(<Harness />);
 
     await openAndSubmit(user);

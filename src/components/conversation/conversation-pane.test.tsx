@@ -18,8 +18,8 @@ import { makeCiRun, makeConversation, makeThread } from './conversation-fixtures
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
 import { ConversationPane } from './conversation-pane';
 
-const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' };
-const offline: SyncStatus = { state: 'offline', lastUpdatedAt: '2026-06-01T12:00:00Z' };
+const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z', firstSyncLeft: null };
+const offline: SyncStatus = { state: 'offline', lastUpdatedAt: '2026-06-01T12:00:00Z', firstSyncLeft: null };
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -317,7 +317,7 @@ describe('ConversationPane', () => {
     const saved = makeConversation();
     const fetchConversation = vi.fn<() => Promise<Conversation>>().mockRejectedValueOnce({ kind: 'signInUnreadable' }).mockResolvedValue(makeConversation());
     installTauriMocks({ get_cached_conversation: () => saved, fetch_conversation: fetchConversation });
-    useSyncStore.setState({ syncStatus: { state: 'signInUnreadable', lastUpdatedAt: '2026-06-01T12:00:00Z' } });
+    useSyncStore.setState({ syncStatus: { state: 'signInUnreadable', lastUpdatedAt: '2026-06-01T12:00:00Z', firstSyncLeft: null } });
     open([makeThread()]);
     render(<ConversationPane />);
 
@@ -334,7 +334,7 @@ describe('ConversationPane', () => {
   it('should say the conversation could not load, with no loading state or button, when the sign-in is unreadable and no copy is saved', async () => {
     const fetchConversation = vi.fn<() => Promise<Conversation>>().mockRejectedValueOnce({ kind: 'signInUnreadable' }).mockResolvedValue(makeConversation());
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation });
-    useSyncStore.setState({ syncStatus: { state: 'signInUnreadable', lastUpdatedAt: '2026-06-01T12:00:00Z' } });
+    useSyncStore.setState({ syncStatus: { state: 'signInUnreadable', lastUpdatedAt: '2026-06-01T12:00:00Z', firstSyncLeft: null } });
     open([makeThread()]);
     render(<ConversationPane />);
 
@@ -378,7 +378,7 @@ describe('ConversationPane', () => {
   it('should name the rate limit time in the header tooltip while rate limited', async () => {
     const resumeAt = new Date(Date.now() + 10 * 60_000).toISOString();
     installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => makeConversation() });
-    useSyncStore.setState({ syncStatus: { state: 'rateLimited', lastUpdatedAt: null, resumeAt } });
+    useSyncStore.setState({ syncStatus: { state: 'rateLimited', lastUpdatedAt: null, firstSyncLeft: null, resumeAt } });
     open([makeThread()]);
     render(<ConversationPane />);
 
@@ -427,7 +427,7 @@ describe('ConversationPane', () => {
 
   const unreachable: { name: string; status: SyncStatus }[] = [
     { name: 'offline', status: offline },
-    { name: 'rate limited', status: { state: 'rateLimited', lastUpdatedAt: idle.lastUpdatedAt, resumeAt: new Date(Date.now() + 60_000).toISOString() } },
+    { name: 'rate limited', status: { state: 'rateLimited', lastUpdatedAt: idle.lastUpdatedAt, firstSyncLeft: null, resumeAt: new Date(Date.now() + 60_000).toISOString() } },
   ];
 
   it.each(unreachable)('should mark a thread opened while $name read once, after the first good sync once GitHub is reachable', async ({ status }) => {
@@ -440,10 +440,10 @@ describe('ConversationPane', () => {
     expect(markRead).not.toHaveBeenCalled();
 
     // Reachable again, but the sync that brings in what happened meanwhile hasn't finished.
-    act(() => useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: idle.lastUpdatedAt } }));
+    act(() => useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: idle.lastUpdatedAt, firstSyncLeft: null } }));
     expect(markRead).not.toHaveBeenCalled();
 
-    act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:05:00Z' } }));
+    act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:05:00Z', firstSyncLeft: null } }));
     await vi.waitFor(() => expect(markRead).toHaveBeenCalledTimes(1));
     expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
   });
@@ -457,7 +457,7 @@ describe('ConversationPane', () => {
     await screen.findByText('Open');
 
     act(() => useViewStore.setState({ openId: null }));
-    act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:05:00Z' } }));
+    act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:05:00Z', firstSyncLeft: null } }));
 
     await screen.findByText('Select a thread to read it');
     expect(markRead).not.toHaveBeenCalled();

@@ -317,6 +317,8 @@ pub enum DiagEvent {
     SyncRecheckAll {
         threads: u32,
     },
+    /// The first sync after sign-in ended: every thread had its first activity check.
+    SyncFirstDone,
     /// The first activity check run in a row that ended with threads still queued.
     ChecksBacklog {
         left: u32,
@@ -399,6 +401,7 @@ impl DiagEvent {
             | Self::SyncRecovered { .. }
             | Self::SyncLaunched { .. }
             | Self::SyncRecheckAll { .. }
+            | Self::SyncFirstDone
             | Self::ChecksBacklog { .. }
             | Self::ChecksRun { .. }
             | Self::ChecksCaughtUp { .. }
@@ -515,6 +518,7 @@ impl fmt::Display for DiagEvent {
                 Ok(())
             }
             Self::SyncRecheckAll { threads } => write!(f, "sync.recheck_all threads={threads}"),
+            Self::SyncFirstDone => f.write_str("sync.first_done"),
             Self::ChecksBacklog { left, held, stop } => {
                 write!(f, "checks.backlog left={left} held={held} stop={stop}")
             }

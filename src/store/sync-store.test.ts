@@ -4,7 +4,7 @@ import { emitMockEvent, installTauriMocks } from '../test/tauri-mocks';
 import { selectFailingRetryAt, selectGithubUnavailableReason, selectShownRateLimit, selectSyncFailureBanner, useSyncStore } from './sync-store';
 import { formatTime } from '../components/app-shell/format-time';
 
-const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-01-01T00:00:00Z' };
+const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-01-01T00:00:00Z', firstSyncLeft: null };
 const offline: SyncStatus = { ...idle, state: 'offline' };
 
 describe('sync store', () => {
@@ -23,8 +23,8 @@ describe('sync store', () => {
   });
 
   describe('sync failure banner', () => {
-    const failing: SyncStatus = { state: 'failing', retryAt: '2026-01-01T01:00:00Z', lastUpdatedAt: null };
-    const unreadable: SyncStatus = { state: 'signInUnreadable', lastUpdatedAt: null };
+    const failing: SyncStatus = { state: 'failing', retryAt: '2026-01-01T01:00:00Z', lastUpdatedAt: null, firstSyncLeft: null };
+    const unreadable: SyncStatus = { state: 'signInUnreadable', lastUpdatedAt: null, firstSyncLeft: null };
     const syncing: SyncStatus = { ...idle, state: 'syncing' };
     const banner = () => selectSyncFailureBanner(useSyncStore.getState());
 
@@ -79,7 +79,7 @@ describe('shown rate limit', () => {
   const stateOf = ({ hold, waiters = [], sync = 'idle' }: Case) => ({
     rateLimitResumeAt: hold ?? null,
     rateLimitWaiters: new Map(waiters.map((time, index) => [`read:${index}`, time])),
-    syncStatus: sync === 'rateLimited' ? ({ state: sync, lastUpdatedAt: null, resumeAt: LATER } as const) : ({ state: sync, lastUpdatedAt: null } as const),
+    syncStatus: sync === 'rateLimited' ? ({ state: sync, lastUpdatedAt: null, firstSyncLeft: null, resumeAt: LATER } as const) : ({ state: sync, lastUpdatedAt: null, firstSyncLeft: null } as const),
   });
 
   it.each<[string, Case, string | null]>([

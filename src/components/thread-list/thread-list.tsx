@@ -9,7 +9,7 @@ import { runTriageAction } from '../../inbox/run-triage-action';
 import { sectionStarts } from '../../inbox/date-sections';
 import { isTeamList, listNoun, selectItems, showsRepoName, teamsInList, type ListNoun } from '../../inbox/select-items';
 import { applyPending, useInboxStore, type TriageKind } from '../../store/inbox-store';
-import { useSyncStore } from '../../store/sync-store';
+import { selectLoadingInbox, useSyncStore } from '../../store/sync-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
 import styles from './thread-list.module.css';
 import { BulkActionBar, type BulkActionKind } from './bulk-action-bar';
@@ -67,7 +67,7 @@ export function ThreadList() {
   const openId = useViewStore((state) => state.openId);
   const selection = useViewStore((state) => state.selection);
   const unavailableReason = useGithubUnavailableReason();
-  const firstSync = useSyncStore((state) => state.syncStatus?.state === 'syncing' && state.syncStatus.lastUpdatedAt === null);
+  const firstSync = useSyncStore(selectLoadingInbox);
 
   const visible = useMemo(() => applyPending(threads, pending), [threads, pending]);
   const items = useMemo(() => selectItems(visible, { nav, filters, query, scope }), [visible, nav, filters, query, scope]);

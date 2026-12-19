@@ -164,12 +164,12 @@ describe('DeleteBranchBanner', () => {
     });
 
     it('should keep Delete branch disabled, with the reason as its description, until the app is back online', async () => {
-      useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+      useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } });
       const button = await failWith({ kind: 'offline' });
       expect(button).toHaveAttribute('aria-disabled', 'true');
       expect(button).toHaveAccessibleDescription(/back online/);
 
-      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null } }));
+      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null, firstSyncLeft: null } }));
 
       expect(button).not.toHaveAttribute('aria-disabled', 'true');
     });
