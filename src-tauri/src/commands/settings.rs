@@ -174,7 +174,11 @@ pub async fn set_read_project_changes(
     }
 }
 
-fn emit_if_settings_changed(app: &AppHandle, db: &ClosableDb, before: ReadProjectChangesSettings) {
+pub(crate) fn emit_if_settings_changed(
+    app: &AppHandle,
+    db: &ClosableDb,
+    before: ReadProjectChangesSettings,
+) {
     if in_account(db, permissions::read).is_ok_and(|after| after != before) {
         let _ = app.emit(READ_PROJECT_CHANGES_CHANGED_EVENT, ());
     }
