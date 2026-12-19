@@ -95,22 +95,30 @@ When the Release workflow finishes, the release on GitHub is marked Latest and h
 
 Installed copies find the new version within four hours (see "New versions" in `docs/development.md` for how to test the updater locally).
 
-Before merging the release pull request, a maintainer checks that the conversation queries need no scopes beyond the ones in the app's sign-in:
+## Check the conversation queries' scopes
 
-- Run each conversation query once with the matching base scopes and once with the project part when that part exists. A matching classic token has `notifications`, `read:org`, and `repo`; add `read:project` for the project part.
-- Use a token with only those scopes. GitHub CLI's token may have extra scopes, and `gh api graphql` may report no error for a missing scope even when GitThreads's token would.
-- Confirm that `.errors` is empty for every run. This check catches scope errors that offline schema validation cannot.
+Before merging a release PR that changes a conversation query, a maintainer checks that each query needs no scope beyond the ones the app holds. GitHub refuses a whole query when one field needs a missing scope, and offline schema validation can't catch it, because the schema doesn't list scopes.
 
-```sh
-gh api graphql \
-  -F owner=freeCodeCamp \
-  -F name=freeCodeCamp \
-  -F number=72084 \
-  -F query=@src-tauri/src/github/queries/IssueConversation.graphql \
-  --jq '.errors'
-```
+1. Write the queries as the app sends them:
 
-Run the same command with `PullRequestConversation.graphql`. Repeat both queries with the project part. A maintainer runs these checks; agents must not use or inspect a real token.
+   ```sh
+   GITTHREADS_QUERY_DIR=target/queries cargo test --manifest-path src-tauri/Cargo.toml should_write_conversation_queries_when_asked
+   ```
+
+   This writes `IssueConversation.graphql` and `PullRequestConversation.graphql`, and the same two with `-projects` for the Read project changes setting, to `src-tauri/target/queries/`.
+2. Create a classic token with only `notifications`, `read:org`, and `repo`, and a second one that adds `read:project`. GitHub CLI's own token usually holds more scopes, so it would pass a query the app's token fails.
+3. Run each default query with the first token and each `-projects` query with the second. Use a public issue and a public pull request:
+
+   ```sh
+   GH_TOKEN=<token> gh api graphql \
+     -F owner=<owner> -F name=<repo> -F number=<number> \
+     -F query=@src-tauri/target/queries/IssueConversation.graphql \
+     --jq '.errors'
+   ```
+
+4. Confirm that every run prints `null`.
+
+Only a maintainer runs these commands. Agents never use or read a real token.
 
 ## Source maps
 
