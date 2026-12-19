@@ -10,7 +10,7 @@ use super::apply::SyncContext;
 use super::auto_done;
 use crate::classify::{self, ActivityFacts};
 use crate::db::attention_events::{self, NewAttentionEvent};
-use crate::db::threads::{self, CheckedActivity, CheckedState};
+use crate::db::threads::{self, CheckWrite, CheckedActivity, CheckedState};
 use crate::db::update_events::{self, NewUpdateEvent};
 use crate::diagnostics::event::{CheckKind, CheckStop, FailureKind};
 use crate::diagnostics::{DiagEvent, record};
@@ -64,6 +64,20 @@ impl ThreadRef {
     fn needs_events(&self) -> bool {
         classify::attention::needs_events(&self.updated_at, self.anchor.as_deref())
     }
+}
+
+/// Live checkable threads still waiting for their first check, which keeps them out of the inbox.
+pub fn held_count(conn: &Connection) -> rusqlite::Result<u32> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM thread
+         WHERE is_done = 0 AND activity_at IS NULL AND subject_type IN (?1, ?2, ?3)",
+        params![
+            CHECKABLE[0].as_str(),
+            CHECKABLE[1].as_str(),
+            CHECKABLE[2].as_str(),
+        ],
+        |row| row.get(0),
+    )
 }
 
 /// How many threads `next_batch` would return with no limit.
@@ -136,6 +150,69 @@ pub(super) fn record_run_failure(check: CheckKind, error: Option<&CheckError>) {
     record(DiagEvent::CheckFailed { check, kind });
 }
 
+/// What a run did to threads whose outcome the log explains. The counts are per thread. A thread that
+/// failed open also counts as revived when it was Done and waiting.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct CheckTally {
+    /// Full checks that found only housekeeping, so the thread stayed quiet.
+    pub quiet: u32,
+    /// Done threads a check brought back.
+    pub revived: u32,
+    /// Done threads a check left Done.
+    pub stayed_done: u32,
+    /// Checks counted as a real update because the timeline window starts after the anchor.
+    pub window_cut: u32,
+    /// Checks counted as a real update because the thread could not be read: an error tied to the
+    /// thread, the give-up after repeated failures, or a skipped thread.
+    pub unreadable: u32,
+}
+
+impl CheckTally {
+    fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+
+    fn add(&mut self, other: Self) {
+        self.quiet += other.quiet;
+        self.revived += other.revived;
+        self.stayed_done += other.stayed_done;
+        self.window_cut += other.window_cut;
+        self.unreadable += other.unreadable;
+    }
+
+    fn waiting(&mut self, write: CheckWrite) {
+        if write.revived {
+            self.revived += 1;
+        } else if write.waiting {
+            self.stayed_done += 1;
+        }
+    }
+
+    fn full(write: CheckWrite, real_update: bool, window_cut: bool) -> Self {
+        let mut tally = Self::default();
+        tally.waiting(write);
+        if !real_update && !write.waiting {
+            tally.quiet += 1;
+        }
+        if window_cut {
+            tally.window_cut += 1;
+        }
+        tally
+    }
+
+    fn state(write: CheckWrite) -> Self {
+        let mut tally = Self::default();
+        tally.waiting(write);
+        tally
+    }
+
+    fn unreadable(write: CheckWrite) -> Self {
+        let mut tally = Self::state(write);
+        tally.unreadable += 1;
+        tally
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct CheckRun {
     /// Whether any check stored a new attention event or changed a thread's authorship or state. Set
@@ -145,6 +222,8 @@ pub struct CheckRun {
     /// Why an activity run ended before the queue was empty. `None` when it emptied the queue or
     /// failed, and always for the other checks, which share this type.
     pub stop: Option<CheckStop>,
+    /// What the run did to quiet, Done, and failed-open threads.
+    pub tally: CheckTally,
 }
 
 /// Errors tied to one thread. The thread is marked checked so it is not retried every tick.
@@ -371,9 +450,10 @@ fn store_facts(
         first_new_anchor: anchor,
         real_update,
     };
-    let fields_changed = threads::store_activity(conn, &thread.id, &activity, &thread.updated_at)?;
+    let write = threads::store_activity(conn, &thread.id, &activity, &thread.updated_at)?;
     Ok(Stored::Found {
-        changed: inserted > 0 || fields_changed,
+        changed: inserted > 0 || write.changed,
+        tally: CheckTally::full(write, real_update, window_cut),
     })
 }
 
@@ -382,7 +462,7 @@ enum Stored {
     /// The thread's row is gone.
     Gone,
     /// The thread was stored. `changed` says whether anything the inbox shows changed.
-    Found { changed: bool },
+    Found { changed: bool, tally: CheckTally },
 }
 
 /// Stores the authorship and state a state check found, and leaves the thread's attention events and
@@ -391,7 +471,7 @@ fn store_state(
     conn: &Connection,
     thread: &ThreadRef,
     facts: &StateFacts,
-) -> rusqlite::Result<bool> {
+) -> rusqlite::Result<CheckWrite> {
     let state = CheckedState {
         is_author: facts.is_author,
         bot: facts.bot.clone(),
@@ -404,7 +484,7 @@ fn store_state(
     };
     match threads::store_state(conn, &thread.id, &state, &thread.updated_at) {
         // Marked Done and deleted while the request was in flight.
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(CheckWrite::default()),
         other => other,
     }
 }
@@ -413,7 +493,7 @@ fn mark_checked(
     db: &ClosableDb,
     stopped: &AtomicBool,
     thread: &ThreadRef,
-) -> Result<bool, CheckError> {
+) -> Result<CheckWrite, CheckError> {
     with_db(db, stopped, |conn| {
         threads::mark_checked(conn, &thread.id, &thread.updated_at)
     })
@@ -483,6 +563,7 @@ struct Drain<'a> {
     /// `graphql_remaining()` after the run's first response.
     first_remaining: Option<i64>,
     changed: bool,
+    tally: CheckTally,
     stop: Option<CheckStop>,
 }
 
@@ -561,11 +642,11 @@ impl Drain<'_> {
             match found {
                 Ok(Resolved::Number(number)) => resolved.push((thread, number)),
                 Ok(Resolved::Skip) => {
-                    self.changed |= mark_checked(self.db, self.stopped, &thread)?;
+                    self.give_up_on(&thread)?;
                     checked += 1;
                 }
                 Err(error) if is_thread_scoped(&error) => {
-                    self.changed |= mark_checked(self.db, self.stopped, &thread)?;
+                    self.give_up_on(&thread)?;
                     checked += 1;
                 }
                 Err(error) => return Err(CheckError::Request(error)),
@@ -589,6 +670,14 @@ impl Drain<'_> {
         Ok(Some(checked))
     }
 
+    /// Marks a thread the check cannot read as checked, which counts as a real update.
+    fn give_up_on(&mut self, thread: &ThreadRef) -> Result<(), CheckError> {
+        let write = mark_checked(self.db, self.stopped, thread)?;
+        self.changed |= write.changed;
+        self.tally.add(CheckTally::unreadable(write));
+        Ok(())
+    }
+
     /// Sends one request for `chunk` and stores each thread's result. A request that fails as a
     /// whole on GitHub's side is sent again in smaller pieces. `Ok(false)` when the run ends here:
     /// one thread alone still fails, or a stop condition holds between pieces.
@@ -610,7 +699,7 @@ impl Drain<'_> {
                     if piece.len() > 1 {
                         pending.extend(piece.chunks(split_size(piece.len())).rev());
                     } else if self.failures.record(&piece[0].0) >= MAX_SINGLE_FAILURES {
-                        self.changed |= mark_checked(self.db, self.stopped, &piece[0].0)?;
+                        self.give_up_on(&piece[0].0)?;
                     } else {
                         return Ok(false);
                     }
@@ -667,17 +756,22 @@ impl Drain<'_> {
     ) -> Result<(), CheckError> {
         let (db, stopped, ctx) = (self.db, self.stopped, self.ctx);
         let failures = &mut self.failures;
-        let changed = with_db(db, stopped, |conn| {
+        let (changed, tally) = with_db(db, stopped, |conn| {
             let tx = conn.transaction()?;
             let switches = auto_done::AutoDoneSwitches::load(&tx)?;
             let mut changed = false;
+            let mut tally = CheckTally::default();
             for ((thread, _), outcome) in piece.iter().zip(outcomes) {
                 changed |= match outcome {
                     Ok(Found::Full(facts)) => {
                         failures.forget(thread);
                         match store_facts(&tx, ctx, thread, &facts)? {
                             Stored::Gone => false,
-                            Stored::Found { changed } => {
+                            Stored::Found {
+                                changed,
+                                tally: stored,
+                            } => {
+                                tally.add(stored);
                                 // Runs after the events are stored, so a mention found by this
                                 // check keeps the thread in the inbox.
                                 let queued = !switches.is_empty()
@@ -694,18 +788,23 @@ impl Drain<'_> {
                     }
                     Ok(Found::State(facts)) => {
                         failures.forget(thread);
-                        store_state(&tx, thread, &facts)?
+                        let write = store_state(&tx, thread, &facts)?;
+                        tally.add(CheckTally::state(write));
+                        write.changed
                     }
                     Err(error) => {
                         debug_assert!(is_thread_scoped(&error), "{error:?}");
-                        threads::mark_checked(&tx, &thread.id, &thread.updated_at)?
+                        let write = threads::mark_checked(&tx, &thread.id, &thread.updated_at)?;
+                        tally.add(CheckTally::unreadable(write));
+                        write.changed
                     }
                 };
             }
             tx.commit()?;
-            Ok(changed)
+            Ok((changed, tally))
         })?;
         self.changed |= changed;
+        self.tally.add(tally);
         Ok(())
     }
 }
@@ -740,11 +839,23 @@ pub async fn run_checks(
         sent_any: false,
         first_remaining: None,
         changed: false,
+        tally: CheckTally::default(),
         stop: None,
     };
     let result = drain.drain().await;
     record_run_failure(CheckKind::Activity, result.as_ref().err());
+    let tally = drain.tally;
+    if !tally.is_empty() {
+        record(DiagEvent::ChecksRun {
+            quiet: tally.quiet,
+            revived: tally.revived,
+            stayed_done: tally.stayed_done,
+            window_cut: tally.window_cut,
+            unreadable: tally.unreadable,
+        });
+    }
     CheckRun {
+        tally,
         changed: drain.changed,
         stop: drain.stop.filter(|_| result.is_ok()),
         error: result.err(),
@@ -2998,7 +3109,9 @@ mod tests {
             head_oid: None,
         };
 
-        let changed = store_state(&conn, &thread_ref(SubjectType::Issue, Some(7)), &facts).unwrap();
+        let changed = store_state(&conn, &thread_ref(SubjectType::Issue, Some(7)), &facts)
+            .unwrap()
+            .changed;
 
         assert!(!changed);
         let rows: i64 = conn
@@ -3283,7 +3396,7 @@ mod tests {
     fn check_with(conn: &Connection, facts: &ActivityFacts) -> bool {
         let thread = next_batch(conn, 1).unwrap().pop().unwrap();
         match store_facts(conn, &ctx(&[]), &thread, facts).unwrap() {
-            Stored::Found { changed } => changed,
+            Stored::Found { changed, .. } => changed,
             Stored::Gone => panic!("the thread is stored"),
         }
     }
@@ -3634,5 +3747,80 @@ mod tests {
             poll(&mut conn, CHECKED_AT);
             assert_eq!(flag(&conn, "is_done"), !back, "{name} (relisted)");
         }
+    }
+
+    #[tokio::test]
+    async fn should_count_quiet_revived_stayed_done_and_unreadable_threads_in_a_run() {
+        let server = MockServer::start().await;
+        batch_mock(
+            |number| match number {
+                // Quiet: housekeeping only.
+                1 | 3 => AliasAnswer::Value(json!({"issueOrPullRequest": subject(
+                    "Issue", false, "OPEN", Value::Null, json!([])
+                )})),
+                // Revives: a comment after the read.
+                2 => AliasAnswer::Value(json!({"issueOrPullRequest": subject(
+                    "Issue", false, "OPEN", Value::Null,
+                    json!([comment("hi", "2026-11-12T00:00:00Z")])
+                )})),
+                _ => AliasAnswer::Error("NOT_FOUND"),
+            },
+            4000,
+        )
+        .mount(&server)
+        .await;
+        let (_dir, conn) = temp_db();
+        for (number, is_done) in [(1, false), (2, true), (3, true), (4, false)] {
+            let id = format!("t{number}");
+            insert(
+                &conn,
+                &Row {
+                    number: Some(number),
+                    last_read_at: Some(LAST_READ_AT),
+                    is_done,
+                    ..Row::issue(&id, CHECKED_AT)
+                },
+            );
+        }
+        conn.execute(
+            "UPDATE thread SET activity_at = ?1, revive_pending = is_done",
+            params![EARLIER_ACTIVITY],
+        )
+        .unwrap();
+        let db = shared_db(conn);
+
+        let run = run_with(&server, &db).await;
+
+        assert!(run.error.is_none());
+        assert_eq!(
+            run.tally,
+            CheckTally {
+                quiet: 1,
+                revived: 1,
+                stayed_done: 1,
+                window_cut: 0,
+                unreadable: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn should_count_a_window_that_starts_after_the_read_as_a_fail_open() {
+        let (_dir, conn) = read_issue_db();
+        let thread = next_batch(&conn, 1).unwrap().pop().unwrap();
+        let facts = checked_facts(vec![], Some("2026-11-12T00:00:00Z"));
+
+        let Stored::Found { tally, .. } = store_facts(&conn, &ctx(&[]), &thread, &facts).unwrap()
+        else {
+            panic!("the thread is stored");
+        };
+
+        assert_eq!(
+            tally,
+            CheckTally {
+                window_cut: 1,
+                ..CheckTally::default()
+            }
+        );
     }
 }

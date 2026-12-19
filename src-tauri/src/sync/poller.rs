@@ -16,7 +16,7 @@ use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 
 use super::activity_check::{
-    CHECK_VERSION, CheckError, CheckFailures, next_batch, queued_count, run_checks,
+    CHECK_VERSION, CheckError, CheckFailures, held_count, next_batch, queued_count, run_checks,
 };
 use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish_reconcile};
 use super::branch_check::{self, run_branch_check};
@@ -332,9 +332,14 @@ struct CheckBacklog {
 }
 
 impl CheckBacklog {
-    fn left_queued(&mut self, left: u32, stop: CheckStop) {
-        if self.runs == 0 {
-            record(DiagEvent::ChecksBacklog { left, stop });
+    /// Whether the next run that leaves threads writes the backlog line.
+    fn is_new(&self) -> bool {
+        self.runs == 0
+    }
+
+    fn left_queued(&mut self, left: u32, held: u32, stop: CheckStop) {
+        if self.is_new() {
+            record(DiagEvent::ChecksBacklog { left, held, stop });
         }
         self.runs += 1;
     }
@@ -833,7 +838,14 @@ impl Syncer {
                 None => 0,
             };
             match run.stop.filter(|_| left > 0) {
-                Some(stop) => self.backlog.left_queued(left, stop),
+                Some(stop) => {
+                    let held = if self.backlog.is_new() {
+                        self.with_db(|conn| held_count(conn))?
+                    } else {
+                        0
+                    };
+                    self.backlog.left_queued(left, held, stop);
+                }
                 None => self.backlog.emptied(),
             }
         }
@@ -1517,9 +1529,9 @@ mod tests {
         // Tests share the log, so this backlog uses a count no other test writes.
         let lines = crate::diagnostics::test_log::lines_during(|| {
             backlog.emptied();
-            backlog.left_queued(9_871, CheckStop::Deadline);
-            backlog.left_queued(9_870, CheckStop::RunBudget);
-            backlog.left_queued(9_869, CheckStop::Deadline);
+            backlog.left_queued(9_871, 12, CheckStop::Deadline);
+            backlog.left_queued(9_870, 0, CheckStop::RunBudget);
+            backlog.left_queued(9_869, 0, CheckStop::Deadline);
             backlog.emptied();
             backlog.emptied();
         });
@@ -1530,7 +1542,7 @@ mod tests {
         assert_eq!(
             ours,
             [
-                "INFO checks.backlog left=9871 stop=deadline",
+                "INFO checks.backlog left=9871 held=12 stop=deadline",
                 "INFO checks.caught_up after=3",
             ]
         );

@@ -320,7 +320,19 @@ pub enum DiagEvent {
     /// The first activity check run in a row that ended with threads still queued.
     ChecksBacklog {
         left: u32,
+        /// How many of `left` are live threads still held out of the inbox for their first check.
+        held: u32,
         stop: CheckStop,
+    },
+    /// An activity check run's outcomes that the inbox does not show: threads that stayed quiet on
+    /// housekeeping, Done threads that came back or stayed Done, and checks counted as a real
+    /// update because the check could not tell. Written only when one of the counts is not zero.
+    ChecksRun {
+        quiet: u32,
+        revived: u32,
+        stayed_done: u32,
+        window_cut: u32,
+        unreadable: u32,
     },
     /// A run emptied the queue after `after` runs in a row that left threads.
     ChecksCaughtUp {
@@ -388,6 +400,7 @@ impl DiagEvent {
             | Self::SyncLaunched { .. }
             | Self::SyncRecheckAll { .. }
             | Self::ChecksBacklog { .. }
+            | Self::ChecksRun { .. }
             | Self::ChecksCaughtUp { .. }
             | Self::NewsCheckFailed { .. }
             | Self::StatusCheckFailed { .. }
@@ -502,9 +515,19 @@ impl fmt::Display for DiagEvent {
                 Ok(())
             }
             Self::SyncRecheckAll { threads } => write!(f, "sync.recheck_all threads={threads}"),
-            Self::ChecksBacklog { left, stop } => {
-                write!(f, "checks.backlog left={left} stop={stop}")
+            Self::ChecksBacklog { left, held, stop } => {
+                write!(f, "checks.backlog left={left} held={held} stop={stop}")
             }
+            Self::ChecksRun {
+                quiet,
+                revived,
+                stayed_done,
+                window_cut,
+                unreadable,
+            } => write!(
+                f,
+                "checks.run quiet={quiet} revived={revived} stayed_done={stayed_done} window_cut={window_cut} unreadable={unreadable}"
+            ),
             Self::ChecksCaughtUp { after } => write!(f, "checks.caught_up after={after}"),
             Self::CheckFailed { check, kind } => {
                 write!(f, "check.failed check={check} kind={kind}")

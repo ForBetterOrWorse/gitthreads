@@ -288,16 +288,28 @@ pub struct CheckedActivity {
     pub real_update: bool,
 }
 
+/// What a check's write did to a thread.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CheckWrite {
+    /// Whether any field the inbox shows changed.
+    pub changed: bool,
+    /// Whether the thread was Done and waiting in `revive_pending` for this check.
+    pub waiting: bool,
+    /// Whether the thread was waiting and the check brought it back.
+    pub revived: bool,
+}
+
 /// Whether any field the inbox shows differs from the stored row, or a check is about to fill an empty
-/// `activity_at`. `Err(QueryReturnedNoRows)` when the thread is gone.
+/// `activity_at`, and whether the thread is waiting in `revive_pending`.
+/// `Err(QueryReturnedNoRows)` when the thread is gone.
 fn shown_fields_differ(
     conn: &Connection,
     id: &str,
     state: &CheckedState,
-) -> rusqlite::Result<bool> {
+) -> rusqlite::Result<(bool, bool)> {
     conn.query_row(
         "SELECT is_author IS NOT ?2 OR subject_state IS NOT ?3 OR close_reason IS NOT ?4 OR is_draft IS NOT ?5
-                OR opened_by_bot IS NOT ?6 OR activity_at IS NULL
+                OR opened_by_bot IS NOT ?6 OR activity_at IS NULL, revive_pending
          FROM thread WHERE id = ?1",
         params![
             id,
@@ -307,20 +319,20 @@ fn shown_fields_differ(
             state.is_draft,
             state.bot.is_some()
         ],
-        |row| row.get::<_, bool>(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )
 }
 
 /// Writes a check's result and marks the thread checked for `checked_for`. A real update moves
 /// `activity_at` to `checked_for` and brings back a thread waiting in `revive_pending`; any check fills
-/// an empty `activity_at`. Reports whether any field the inbox shows changed.
+/// an empty `activity_at`. Reports what the write did.
 pub fn store_activity(
     conn: &Connection,
     id: &str,
     activity: &CheckedActivity,
     checked_for: &str,
-) -> rusqlite::Result<bool> {
-    let shown = shown_fields_differ(conn, id, &activity.state)?;
+) -> rusqlite::Result<CheckWrite> {
+    let (shown, waiting) = shown_fields_differ(conn, id, &activity.state)?;
     let moved: bool = conn.query_row(
         "SELECT ?2 AND (activity_at IS NOT ?3 OR revive_pending) FROM thread WHERE id = ?1",
         params![id, activity.real_update, checked_for],
@@ -358,20 +370,24 @@ pub fn store_activity(
             activity.real_update,
         ],
     )?;
-    Ok(shown || moved)
+    Ok(CheckWrite {
+        changed: shown || moved,
+        waiting,
+        revived: waiting && activity.real_update,
+    })
 }
 
 /// Writes a state check's result and marks the thread checked for `checked_for`, leaving the latest
 /// comment alone. A state check reads no events, so it fills only an empty `activity_at`, and a thread
-/// waiting in `revive_pending` stays Done. Reports whether any field the inbox shows changed.
+/// waiting in `revive_pending` stays Done. Reports what the write did.
 /// `Err(QueryReturnedNoRows)` when the thread is gone.
 pub fn store_state(
     conn: &Connection,
     id: &str,
     state: &CheckedState,
     checked_for: &str,
-) -> rusqlite::Result<bool> {
-    let changed = shown_fields_differ(conn, id, state)?;
+) -> rusqlite::Result<CheckWrite> {
+    let (changed, waiting) = shown_fields_differ(conn, id, state)?;
     conn.execute(
         "UPDATE thread SET is_author = ?2, subject_state = ?3, close_reason = ?4,
             is_draft = ?5, checked_for = ?6, head_branch_exists = ?7,
@@ -394,21 +410,29 @@ pub fn store_state(
             state.head_oid,
         ],
     )?;
-    Ok(changed)
+    Ok(CheckWrite {
+        changed,
+        waiting,
+        revived: false,
+    })
 }
 
 /// Marks a thread checked for `checked_for` when the check gave up on it. What happened is unknown,
 /// so it counts as a real update: `activity_at` moves to `checked_for` and a thread waiting in
-/// `revive_pending` comes back. Reports whether either changed.
-pub fn mark_checked(conn: &Connection, id: &str, checked_for: &str) -> rusqlite::Result<bool> {
-    let changed = conn
+/// `revive_pending` comes back. Reports what the write did.
+pub fn mark_checked(
+    conn: &Connection,
+    id: &str,
+    checked_for: &str,
+) -> rusqlite::Result<CheckWrite> {
+    let (moved, waiting) = conn
         .query_row(
-            "SELECT activity_at IS NOT ?2 OR revive_pending FROM thread WHERE id = ?1",
+            "SELECT activity_at IS NOT ?2 OR revive_pending, revive_pending FROM thread WHERE id = ?1",
             params![id, checked_for],
-            |row| row.get(0),
+            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
         )
         .optional()?
-        .unwrap_or(false);
+        .unwrap_or((false, false));
     conn.execute(
         "UPDATE thread SET checked_for = ?2, activity_at = ?2,
             is_done = CASE WHEN revive_pending THEN 0 ELSE is_done END,
@@ -417,7 +441,11 @@ pub fn mark_checked(conn: &Connection, id: &str, checked_for: &str) -> rusqlite:
          WHERE id = ?1",
         params![id, checked_for],
     )?;
-    Ok(changed)
+    Ok(CheckWrite {
+        changed: moved,
+        waiting,
+        revived: waiting,
+    })
 }
 
 /// A CI notification thread whose pull request is still to be found.
@@ -1240,7 +1268,11 @@ mod tests {
         );
         assert!(column::<bool>(&conn, "1", "revive_pending"));
 
-        assert!(mark_checked(&conn, "1", "2026-11-16T08:00:00Z").unwrap());
+        assert!(
+            mark_checked(&conn, "1", "2026-11-16T08:00:00Z")
+                .unwrap()
+                .changed
+        );
 
         assert!(!column::<bool>(&conn, "1", "is_done"));
         assert!(!column::<bool>(&conn, "1", "revive_pending"));
@@ -2027,8 +2059,16 @@ mod tests {
             first_new_anchor: None,
             real_update: false,
         };
-        assert!(store_activity(&conn, "1", &activity, "2026-11-16T06:00:00Z").unwrap());
-        assert!(!store_activity(&conn, "1", &activity, "2026-11-16T06:00:00Z").unwrap());
+        assert!(
+            store_activity(&conn, "1", &activity, "2026-11-16T06:00:00Z")
+                .unwrap()
+                .changed
+        );
+        assert!(
+            !store_activity(&conn, "1", &activity, "2026-11-16T06:00:00Z")
+                .unwrap()
+                .changed
+        );
         let merged = CheckedActivity {
             state: CheckedState {
                 subject_state: Some(SubjectState::Merged),
@@ -2036,7 +2076,11 @@ mod tests {
             },
             ..activity.clone()
         };
-        assert!(store_activity(&conn, "1", &merged, "2026-11-16T06:00:00Z").unwrap());
+        assert!(
+            store_activity(&conn, "1", &merged, "2026-11-16T06:00:00Z")
+                .unwrap()
+                .changed
+        );
         let draft = CheckedActivity {
             state: CheckedState {
                 is_draft: true,
@@ -2044,7 +2088,11 @@ mod tests {
             },
             ..merged.clone()
         };
-        assert!(store_activity(&conn, "1", &draft, "2026-11-16T06:00:00Z").unwrap());
+        assert!(
+            store_activity(&conn, "1", &draft, "2026-11-16T06:00:00Z")
+                .unwrap()
+                .changed
+        );
         assert!(list_for_ui(&conn).unwrap()[0].is_draft);
         let thread = &list_for_ui(&conn).unwrap()[0];
         assert_eq!(thread.subject_state, Some(SubjectState::Merged));
@@ -2139,7 +2187,11 @@ mod tests {
             }),
             ..human
         };
-        assert!(store_state(&conn, "1", &bot, "2026-11-16T07:00:00Z").unwrap());
+        assert!(
+            store_state(&conn, "1", &bot, "2026-11-16T07:00:00Z")
+                .unwrap()
+                .changed
+        );
         assert!(column::<bool>(&conn, "1", "opened_by_bot"));
         assert_eq!(
             column::<Option<String>>(&conn, "1", "bot_login").as_deref(),
@@ -2150,7 +2202,11 @@ mod tests {
             Some("https://avatars.githubusercontent.com/in/29110")
         );
         assert!(list_for_ui(&conn).unwrap()[0].opened_by_bot);
-        assert!(!store_state(&conn, "1", &bot, "2026-11-16T08:00:00Z").unwrap());
+        assert!(
+            !store_state(&conn, "1", &bot, "2026-11-16T08:00:00Z")
+                .unwrap()
+                .changed
+        );
     }
 
     #[test]
