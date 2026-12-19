@@ -1,6 +1,9 @@
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::actions::in_account;
 use crate::alerts;
+use crate::commands::settings;
+use crate::db::permissions;
 use secrecy::SecretString;
 
 use crate::auth::credentials::Credential;
@@ -74,6 +77,9 @@ pub async fn commit_sign_in(
     state.stop_sync();
     // After the session lock: a refresh in flight must not overwrite the new credential.
     let credential_lock = state.auth.lock_credential().await;
+    // A new token for the same account can add or drop `read:project`, which changes the setting
+    // while the window stays on the same page.
+    let project_settings_before = in_account(&state.db, permissions::read).ok();
     // The sign-in screen runs in the sign-in screen's store, so no webview holds the account's
     // store when a marked folder's erase is finished here. WebKit may still be tearing down the
     // erased account's last page, which `remove_store` waits out.
@@ -111,6 +117,11 @@ pub async fn commit_sign_in(
     drop(credential_lock);
     drop(current);
     announce_session(app, &session).await;
+    let same_account = signed_in.as_ref().map(|account| account.id)
+        == session.account.as_ref().map(|account| account.id);
+    if same_account && let Some(before) = project_settings_before {
+        settings::emit_if_settings_changed(app, &state.db, before);
+    }
     state.start_sync_after_sign_in(app);
     Ok(session)
 }

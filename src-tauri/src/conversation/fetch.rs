@@ -24,23 +24,26 @@ use super::ci_run::{
 use super::normalize::{
     CONVERSATION_FORMAT, Connection, RawCommit, RawDiscussion, RawDiscussionNode, RawIssue,
     RawPullRequest, RawRelease, ThreadMeta, normalize_commit, normalize_discussion,
-    normalize_issue, normalize_pull_request, normalize_release,
+    normalize_issue_with_project_events, normalize_pull_request_with_project_events,
+    normalize_release,
 };
 use crate::auth::refresh::{
     Auth, AuthError, fresh_access_token, invalidate_rejected_token, refresh_after_unauthorized,
 };
 use crate::db::account;
 use crate::db::conversations::{self, FetchThread};
+use crate::db::permissions;
 use crate::db::threads;
+use crate::diagnostics::event::GqlErrorType;
 use crate::dto::{
     AuthMethod, CiRun, CiRunDetails, CiRunResult, Conversation, ConversationAnswer,
-    ConversationError, ConversationKind, SubjectType,
+    ConversationError, ConversationKind, ProjectEvents, ProjectScopeStatus, SubjectType,
 };
 use crate::error::AppError;
 use crate::github::GitHubClient;
 use crate::github::graphql::{
-    COMMIT_CONVERSATION, DISCUSSION_CONVERSATION, ISSUE_CONVERSATION, PULL_REQUEST_CONVERSATION,
-    find_discussion_number,
+    COMMIT_CONVERSATION, DISCUSSION_CONVERSATION, find_discussion_number, issue_conversation_query,
+    pull_request_conversation_query,
 };
 use crate::github::limits::RequestError;
 use crate::links::{runs_url, subject_id, thread_html_url};
@@ -65,6 +68,7 @@ struct FetchKey {
     account_id: i64,
     thread_id: String,
     updated_at: String,
+    include_project_events: bool,
 }
 
 type SharedFetch = Arc<OnceCell<Result<Conversation, ConversationError>>>;
@@ -184,10 +188,12 @@ pub fn map_error(error: RequestError) -> ConversationError {
             resume_at: resume_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         },
         RequestError::Unauthorized => ConversationError::SessionEnded,
-        error @ (RequestError::Http { .. } | RequestError::GraphQl(_)) if error.is_transient() => {
+        error @ (RequestError::Http { .. } | RequestError::GraphQl { .. })
+            if error.is_transient() =>
+        {
             ConversationError::ServerError
         }
-        RequestError::Http { .. } | RequestError::GraphQl(_) => other(REASON_GENERIC),
+        RequestError::Http { .. } | RequestError::GraphQl { .. } => other(REASON_GENERIC),
     }
 }
 
@@ -253,10 +259,20 @@ pub fn cached(db: &ClosableDb, thread_id: &str) -> Result<Option<Conversation>, 
     Ok(payload.and_then(|payload| serde_json::from_str(&payload).ok()))
 }
 
+/// Whether a conversation has the shape the current setting fetches. Changing the setting drops
+/// stored conversations, so only a fetch that was in flight during the change can differ.
+fn matches_project_mode(conversation: &Conversation, include_project_events: bool) -> bool {
+    !matches!(
+        (conversation.project_events, include_project_events),
+        (Some(ProjectEvents::Included), false) | (Some(ProjectEvents::Hidden { .. }), true)
+    )
+}
+
 pub(super) struct Lookup {
     pub(super) account_id: i64,
     pub(super) viewer_login: String,
     pub(super) thread: FetchThread,
+    pub(super) include_project_events: bool,
 }
 
 /// The stored payload of a thread's conversation, when it was fetched for the thread's current
@@ -281,6 +297,8 @@ fn read_lookup(
     let thread = conversations::fetch_thread(conn, thread_id)
         .map_err(storage)?
         .ok_or(ConversationError::Gone)?;
+    let include_project_events =
+        permissions::should_include_project_events(conn).map_err(storage)?;
     let copy = if with_copy {
         conversations::get(conn, thread_id)
             .map_err(storage)?
@@ -297,6 +315,7 @@ fn read_lookup(
             account_id: row.account.id,
             viewer_login: row.account.login,
             thread,
+            include_project_events,
         },
         CurrentCopy(copy),
     ))
@@ -368,15 +387,17 @@ fn none_conversation(
         items: Vec::new(),
         branch: None,
         ci_run: None,
+        project_events: None,
         fetched_for_updated_at: thread.updated_at.clone(),
     })
 }
 
+#[derive(Clone, Copy)]
 struct Request<'a> {
     client: &'a GitHubClient,
     token: &'a SecretString,
     operation: &'static str,
-    query: &'static str,
+    query: &'a str,
     owner: &'a str,
     name: &'a str,
     number: i64,
@@ -385,6 +406,11 @@ struct Request<'a> {
 
 /// The wait before a later page is sent again.
 const PAGE_RETRY_WAIT: Duration = Duration::from_secs(2);
+
+enum PagesError {
+    Request(RequestError),
+    NotFound,
+}
 
 /// `PAGE_RETRY_WAIT` times a random factor from 0.8 to 1.2, so clients that failed together do not
 /// resend together.
@@ -427,7 +453,7 @@ async fn fetch_pages<D, T, N>(
     request: &Request<'_>,
     subject: fn(D) -> Option<T>,
     timeline: fn(&mut T) -> &mut Connection<N>,
-) -> Result<T, ConversationError>
+) -> Result<T, PagesError>
 where
     D: DeserializeOwned,
 {
@@ -436,8 +462,8 @@ where
     for _ in 0..MAX_PAGES {
         let data: D = fetch_page(request, after.as_deref())
             .await
-            .map_err(map_error)?;
-        let mut page = subject(data).ok_or(ConversationError::NotFound)?;
+            .map_err(PagesError::Request)?;
+        let mut page = subject(data).ok_or(PagesError::NotFound)?;
         let (has_next, end_cursor, nodes) = {
             let current = timeline(&mut page);
             (
@@ -463,7 +489,53 @@ where
             _ => break,
         }
     }
-    first.ok_or(ConversationError::NotFound)
+    first.ok_or(PagesError::NotFound)
+}
+
+fn insufficient_scope(error: &RequestError) -> bool {
+    matches!(
+        error,
+        RequestError::GraphQl {
+            error_type: GqlErrorType::InsufficientScopes,
+            ..
+        }
+    )
+}
+
+fn disable_lost_project_scope(env: &FetchEnv<'_>) -> Result<(), ConversationError> {
+    let db = lock_db(env.db);
+    let conn = db.as_ref().ok_or(ConversationError::Gone)?;
+    permissions::set_scope_status(conn, ProjectScopeStatus::Missing).map_err(storage)?;
+    Ok(())
+}
+
+async fn fetch_pages_with_project_fallback<D, T, N>(
+    env: &FetchEnv<'_>,
+    request: &Request<'_>,
+    fallback: &Request<'_>,
+    include_project_events: bool,
+    subject: fn(D) -> Option<T>,
+    timeline: fn(&mut T) -> &mut Connection<N>,
+) -> Result<(T, bool), ConversationError>
+where
+    D: DeserializeOwned,
+{
+    match fetch_pages(request, subject, timeline).await {
+        Ok(page) => Ok((page, include_project_events)),
+        Err(PagesError::Request(error)) if include_project_events && insufficient_scope(&error) => {
+            disable_lost_project_scope(env)?;
+            let page =
+                fetch_pages(fallback, subject, timeline)
+                    .await
+                    .map_err(|error| match error {
+                        PagesError::Request(error) => map_error(error),
+                        PagesError::NotFound => ConversationError::NotFound,
+                    })?;
+            Ok((page, false))
+        }
+        Err(PagesError::Request(error)) => Err(map_error(error)),
+        Err(PagesError::NotFound) => Err(ConversationError::NotFound),
+    }
 }
 
 /// Why no token could be had. A refused refresh has already set the session to `tokenInvalid`.
@@ -524,41 +596,69 @@ async fn fetch_issue_or_pull_request(
     thread_id: &str,
     thread: &FetchThread,
     token: &SecretString,
+    include_project_events: bool,
 ) -> Result<Conversation, ConversationError> {
     let number = thread.subject_number.ok_or_else(|| other(REASON_GENERIC))?;
     let meta = thread_meta(thread_id, thread, Some(number))?;
     let is_issue = thread.subject_type == SubjectType::Issue;
-    let (operation, query) = if is_issue {
-        ("IssueConversation", ISSUE_CONVERSATION)
-    } else {
-        ("PullRequestConversation", PULL_REQUEST_CONVERSATION)
-    };
-    let request = Request {
-        client: env.github,
-        token,
-        operation,
-        query,
-        owner: &thread.repo_owner,
-        name: &thread.repo_name,
-        number,
-        sleeper: env.sleeper,
-    };
     if is_issue {
-        let issue = fetch_pages::<IssueData, RawIssue, _>(
+        let query = issue_conversation_query(include_project_events);
+        let fallback_query = issue_conversation_query(false);
+        let request = Request {
+            client: env.github,
+            token,
+            operation: "IssueConversation",
+            query: &query,
+            owner: &thread.repo_owner,
+            name: &thread.repo_name,
+            number,
+            sleeper: env.sleeper,
+        };
+        let fallback = Request {
+            query: &fallback_query,
+            ..request
+        };
+        let (issue, included) = fetch_pages_with_project_fallback(
+            env,
             &request,
-            |data| data.repository?.issue,
-            |issue| &mut issue.timeline_items,
+            &fallback,
+            include_project_events,
+            |data: IssueData| data.repository?.issue,
+            |issue: &mut RawIssue| &mut issue.timeline_items,
         )
         .await?;
-        Ok(normalize_issue(&meta, issue))
+        Ok(normalize_issue_with_project_events(&meta, issue, included))
     } else {
-        let pull_request = fetch_pages::<PullRequestData, RawPullRequest, _>(
+        let query = pull_request_conversation_query(include_project_events);
+        let fallback_query = pull_request_conversation_query(false);
+        let request = Request {
+            client: env.github,
+            token,
+            operation: "PullRequestConversation",
+            query: &query,
+            owner: &thread.repo_owner,
+            name: &thread.repo_name,
+            number,
+            sleeper: env.sleeper,
+        };
+        let fallback = Request {
+            query: &fallback_query,
+            ..request
+        };
+        let (pull_request, included) = fetch_pages_with_project_fallback(
+            env,
             &request,
-            |data| data.repository?.pull_request,
-            |pull_request| &mut pull_request.timeline_items,
+            &fallback,
+            include_project_events,
+            |data: PullRequestData| data.repository?.pull_request,
+            |pull_request: &mut RawPullRequest| &mut pull_request.timeline_items,
         )
         .await?;
-        Ok(normalize_pull_request(&meta, pull_request))
+        Ok(normalize_pull_request_with_project_events(
+            &meta,
+            pull_request,
+            included,
+        ))
     }
 }
 
@@ -622,7 +722,11 @@ async fn fetch_discussion(
         |data| data.repository?.discussion,
         |discussion| &mut discussion.comments,
     )
-    .await?;
+    .await
+    .map_err(|error| match error {
+        PagesError::Request(error) => map_error(error),
+        PagesError::NotFound => ConversationError::NotFound,
+    })?;
     Ok(normalize_discussion(&meta, discussion))
 }
 
@@ -774,6 +878,7 @@ async fn fetch_ci_run(
             runs_url: fallback_url,
             result,
         }),
+        project_events: None,
         fetched_for_updated_at: thread.updated_at.clone(),
     })
 }
@@ -789,7 +894,8 @@ async fn fetch_with_token(
 ) -> Result<Conversation, ConversationError> {
     match source {
         Source::IssueOrPullRequest => {
-            fetch_issue_or_pull_request(env, thread_id, thread, token).await
+            let include_project_events = flight.key.include_project_events;
+            fetch_issue_or_pull_request(env, thread_id, thread, token, include_project_events).await
         }
         Source::Discussion => fetch_discussion(env, thread_id, thread, token, flight).await,
         Source::Commit => fetch_commit(env, thread_id, thread, token).await,
@@ -835,6 +941,7 @@ pub async fn fetch_conversation(
             account_id,
             viewer_login,
             thread,
+            include_project_events,
         },
         CurrentCopy(current),
     ) = read_lookup(env.db, thread_id, true)?;
@@ -852,6 +959,7 @@ pub async fn fetch_conversation(
         account_id,
         thread_id: thread_id.to_owned(),
         updated_at: thread.updated_at.clone(),
+        include_project_events,
     };
     let cell = Arc::clone(locked(&fetches.in_flight).entry(key.clone()).or_default());
     let result = cell
@@ -893,14 +1001,18 @@ async fn fetch_and_store(
     if let Ok(payload) = serde_json::to_string(&conversation) {
         let db = lock_db(env.db);
         if let Some(conn) = db.as_ref() {
-            // The thread may have gone since the lookup. The caller still gets the conversation.
-            let _ = conversations::put(
-                conn,
-                thread_id,
-                &conversation.fetched_for_updated_at,
-                CONVERSATION_FORMAT,
-                &payload,
-            );
+            let mode_still_matches = permissions::should_include_project_events(conn)
+                .is_ok_and(|enabled| matches_project_mode(&conversation, enabled));
+            if mode_still_matches {
+                // The thread may have gone since the lookup. The caller still gets the conversation.
+                let _ = conversations::put(
+                    conn,
+                    thread_id,
+                    &conversation.fetched_for_updated_at,
+                    CONVERSATION_FORMAT,
+                    &payload,
+                );
+            }
         }
     }
     Ok(conversation)
@@ -912,7 +1024,7 @@ mod tests {
 
     use rusqlite::params;
     use serde_json::{Value, json};
-    use wiremock::matchers::{body_partial_json, header, method, path};
+    use wiremock::matchers::{body_partial_json, body_string_contains, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -1031,6 +1143,7 @@ mod tests {
             "url": "https://github.com/o/r/issues/7", "bodyHTML": "<p>body</p>",
             "createdAt": "2026-11-14T09:00:00Z",
             "author": {"login": "carol", "avatarUrl": "https://a/carol"},
+            "projectEvents": {"totalCount": 0},
             "timelineItems": {
                 "pageInfo": {"hasNextPage": next.is_some(), "endCursor": next},
                 "nodes": nodes,
@@ -1047,6 +1160,46 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
             .mount(server)
             .await;
+    }
+
+    #[tokio::test]
+    async fn should_turn_the_setting_off_and_load_without_project_events_after_a_scope_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("... on AddedToProjectV2Event"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": null,
+                "errors": [{"type": "INSUFFICIENT_SCOPES", "locations": [{"line": 90, "column": 11}],
+                    "message": "The 'id' field requires one of the following scopes: ['read:project']"}],
+            })))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let mut page = issue_page(vec![comment("IC_1")], None);
+        page["data"]["repository"]["issue"]["projectEvents"]["totalCount"] = json!(2);
+        mount_page(&server, "IssueConversation", Value::Null, page).await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        {
+            let guard = lock_db(&db);
+            let conn = guard.as_ref().unwrap();
+            permissions::set_scope_status(conn, ProjectScopeStatus::Granted).unwrap();
+            permissions::set_enabled(conn, true).unwrap();
+        }
+
+        let conversation = run(&server, &db).await.unwrap();
+
+        assert_eq!(
+            conversation.project_events,
+            Some(ProjectEvents::Hidden { count: 2 })
+        );
+        assert_eq!(request_count(&server).await, 2);
+        let settings = permissions::read(lock_db(&db).as_ref().unwrap()).unwrap();
+        assert!(!settings.enabled && settings.turned_off_by_app);
+        assert_eq!(
+            cached(&db, "t1").unwrap().unwrap().project_events,
+            Some(ProjectEvents::Hidden { count: 2 })
+        );
     }
 
     async fn request_count(server: &MockServer) -> usize {
@@ -1731,6 +1884,7 @@ mod tests {
                 "headRefName": "fix", "headRefOid": "abc",
                 "headRef": {"id": "REF_1", "name": "fix", "target": {"oid": "abc"}},
                 "headRepository": {"nameWithOwner": "o/r", "defaultBranchRef": {"name": "main"}},
+                "projectEvents": {"totalCount": 0},
                 "timelineItems": {
                     "pageInfo": {"hasNextPage": false, "endCursor": null},
                     "nodes": [{
@@ -1779,7 +1933,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_map_graphql_and_transport_errors() {
-        let cases: [(Value, ConversationError); 4] = [
+        let cases: [(Value, ConversationError); 5] = [
             (
                 json!({"data": {"repository": {"issue": null}},
                        "errors": [{"type": "FORBIDDEN", "message": "Resource not accessible"}]}),
@@ -1793,6 +1947,10 @@ mod tests {
             (
                 json!({"data": {"repository": null}}),
                 ConversationError::NotFound,
+            ),
+            (
+                json!({"data": null, "errors": [{"type": "INSUFFICIENT_SCOPES", "message": "Resource not accessible"}]}),
+                other(REASON_GENERIC),
             ),
             (
                 json!({"data": null, "errors": [{"message": "secret internal detail"}]}),
@@ -2718,7 +2876,7 @@ mod tests {
             ConversationError::ServerError
         );
         assert_eq!(
-            map_error(RequestError::GraphQl(vec!["secret detail".to_owned()])),
+            map_error(RequestError::untyped_graphql(&["secret detail"])),
             ConversationError::ServerError
         );
         assert_eq!(

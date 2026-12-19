@@ -219,11 +219,19 @@ pub(crate) fn record_failure(
     if kind == crate::diagnostics::event::FailureKind::Offline {
         return;
     }
+    let (gql_type, line) = match error {
+        RequestError::GraphQl {
+            error_type, line, ..
+        } => (Some(*error_type), *line),
+        _ => (None, None),
+    };
     crate::diagnostics::record(crate::diagnostics::DiagEvent::RequestFailed {
         api,
         op,
         kind,
         status,
+        gql_type,
+        line,
     });
 }
 

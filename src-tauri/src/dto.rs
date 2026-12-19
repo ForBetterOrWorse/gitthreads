@@ -1017,6 +1017,60 @@ pub struct ConversationBranch {
     pub repo_name_with_owner: String,
 }
 
+/// Whether the current credential grants optional project access.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum ProjectScopeStatus {
+    Unknown,
+    Missing,
+    Granted,
+    WriteAccess,
+}
+
+impl ProjectScopeStatus {
+    pub fn as_db(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Missing => "missing",
+            Self::Granted => "granted",
+            Self::WriteAccess => "write_access",
+        }
+    }
+
+    pub fn from_db(value: &str) -> Self {
+        match value {
+            "missing" => Self::Missing,
+            "granted" => Self::Granted,
+            "write_access" => Self::WriteAccess,
+            "unknown" => Self::Unknown,
+            other => panic!("unknown project scope status in database: {other}"),
+        }
+    }
+}
+
+/// Settings shown in the Permissions section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ReadProjectChangesSettings {
+    pub enabled: bool,
+    pub turned_off_by_app: bool,
+    pub scope_status: ProjectScopeStatus,
+}
+
+/// Whether project events were included in a conversation query, or hidden with their count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum ProjectEvents {
+    Included,
+    Hidden {
+        #[ts(type = "number")]
+        count: i64,
+    },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -1539,6 +1593,8 @@ pub struct Conversation {
     pub branch: Option<ConversationBranch>,
     /// Set only when `kind` is `ciRun`.
     pub ci_run: Option<CiRun>,
+    /// Present only on issue and pull request conversations.
+    pub project_events: Option<ProjectEvents>,
     pub fetched_for_updated_at: String,
 }
 

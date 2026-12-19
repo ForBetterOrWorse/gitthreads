@@ -12,7 +12,7 @@ import { useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
-import { installTauriMocks } from '../../test/tauri-mocks';
+import { emitMockEvent, installTauriMocks } from '../../test/tauri-mocks';
 import { setAnnouncer } from '../live-region/announce';
 import { makeCiRun, makeConversation, makeThread } from './conversation-fixtures';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
@@ -395,8 +395,34 @@ describe('ConversationPane', () => {
     render(strict ? <StrictMode>{pane}</StrictMode> : pane);
     await screen.findByText('Open');
 
-    expect(markRead).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(markRead).toHaveBeenCalledTimes(1));
     expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+  });
+
+  it('should leave an unread thread unread while its conversation fails to load, and mark it read once a load works', async () => {
+    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    const fetchConversation = vi.fn((): Promise<Conversation> => Promise.reject({ kind: 'other', message: 'boom' } satisfies ConversationError));
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation, mark_read: markRead });
+    open([makeThread({ unread: true })]);
+    render(<ConversationPane />);
+    await screen.findByRole('button', { name: 'Try again' });
+    expect(markRead).not.toHaveBeenCalled();
+
+    fetchConversation.mockImplementation(() => Promise.resolve(makeConversation()));
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+    await vi.waitFor(() => expect(markRead).toHaveBeenCalledTimes(1));
+    expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+  });
+
+  it('should leave an unread thread unread when only a saved copy shows because the refresh failed', async () => {
+    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => Promise.reject({ kind: 'other', message: 'boom' } satisfies ConversationError), mark_read: markRead });
+    open([makeThread({ unread: true })]);
+    render(<ConversationPane />);
+
+    await screen.findByRole('region', { name: "Couldn't refresh this conversation." });
+    expect(markRead).not.toHaveBeenCalled();
   });
 
   const unreachable: { name: string; status: SyncStatus }[] = [
@@ -485,7 +511,7 @@ describe('ConversationPane', () => {
       render(strict ? <StrictMode>{pane}</StrictMode> : pane);
       await screen.findByText('Hey @me');
 
-      expect(setRead.mock.calls).toEqual([[{ threadId: 't1', category: 'mention', read: true, eventIds: ['m1'] }]]);
+      await vi.waitFor(() => expect(setRead.mock.calls).toEqual([[{ threadId: 't1', category: 'mention', read: true, eventIds: ['m1'] }]]));
       expect(markRead).not.toHaveBeenCalled();
     });
 
@@ -505,7 +531,7 @@ describe('ConversationPane', () => {
       expect(screen.getByRole('button', { name: 'Show less' })).toHaveFocus();
       expect(screen.getByText('Opening post')).toBeInTheDocument();
       expect(screen.getByText('Later reply')).toBeInTheDocument();
-      expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+      await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] }));
 
       await user.click(screen.getByRole('button', { name: 'Show less' }));
 
@@ -531,7 +557,7 @@ describe('ConversationPane', () => {
       await user.click(screen.getByRole('button', { name: 'Load more' }));
 
       expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
-      expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+      await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] }));
     });
 
     it('should show only its events again when the item is opened again', async () => {
@@ -560,7 +586,7 @@ describe('ConversationPane', () => {
       render(<ConversationPane />);
 
       expect(await screen.findByText('This thread has no other activity.')).toBeInTheDocument();
-      expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+      await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] }));
     });
 
     it('should offer Mark thread as done only once the whole thread shows, and mark the thread done and close the item on it', async () => {
@@ -628,7 +654,7 @@ describe('ConversationPane', () => {
       expect(await screen.findByText('Opening post')).toBeInTheDocument();
       expect(screen.queryByRole('heading', { name: 'Showing comments that mention you' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Show all' })).not.toBeInTheDocument();
-      expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+      await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] }));
     });
 
     it('should show the whole conversation and mark the thread read for a whole-thread item', async () => {
@@ -640,7 +666,7 @@ describe('ConversationPane', () => {
 
       expect(await screen.findByText('Opening post')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Show all' })).not.toBeInTheDocument();
-      expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+      await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] }));
     });
 
     it('should mark the thread read for an unread whole-thread item even when GitHub reports the thread read', async () => {
@@ -651,7 +677,7 @@ describe('ConversationPane', () => {
       render(<ConversationPane />);
       await screen.findByText('Opening post');
 
-      expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] });
+      await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] }));
     });
   });
 
@@ -899,6 +925,52 @@ describe('ConversationPane', () => {
     await screen.findByText(/acme-org hasn't approved GitThreads/);
 
     expect(screen.queryByRole('button', { name: 'Use a token' })).not.toBeInTheDocument();
+  });
+
+  describe('project changes', () => {
+    it.each([
+      ['pullRequest', 'pull request'],
+      ['issue', 'issue'],
+    ] as const)('should end a %s that hides project changes with a footer that opens Permissions', async (kind, noun) => {
+      const user = userEvent.setup();
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ kind, projectEvents: { kind: 'hidden', count: 2 } }) });
+      open([makeThread()]);
+      render(<ConversationPane />);
+
+      expect(await screen.findByText(`This ${noun} has project changes that aren't shown because Read project changes is off.`, { exact: false })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Open Permissions settings' }));
+
+      expect(useViewStore.getState().screen).toBe('settings');
+      expect(useViewStore.getState().settingsSection).toBe('permissions');
+    });
+
+    it.each([
+      ['no hidden changes', { kind: 'hidden', count: 0 }],
+      ['included changes', { kind: 'included' }],
+      ['no project data', null],
+    ] as const)('should show no footer for %s', async (_name, projectEvents) => {
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ state: 'merged', projectEvents }) });
+      open([makeThread()]);
+      render(<ConversationPane />);
+      await screen.findByText('Merged');
+
+      expect(screen.queryByRole('button', { name: 'Open Permissions settings' })).not.toBeInTheDocument();
+    });
+
+    it('should fetch the open conversation again when Read project changes changes', async () => {
+      const fetchConversation = vi.fn<() => Conversation>(() => makeConversation({ projectEvents: { kind: 'hidden', count: 1 } }));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation });
+      open([makeThread()]);
+      render(<ConversationPane />);
+      await screen.findByRole('button', { name: 'Open Permissions settings' });
+      await vi.waitFor(() => expect(fetchConversation).toHaveBeenCalledTimes(1));
+      fetchConversation.mockImplementation(() => makeConversation({ projectEvents: { kind: 'included' } }));
+
+      await act(async () => emitMockEvent('read-project-changes-changed', null));
+
+      await vi.waitFor(() => expect(fetchConversation).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Open Permissions settings' })).not.toBeInTheDocument());
+    });
   });
 
   describe('the divider', () => {

@@ -35,6 +35,12 @@ describe('TokenPanel', () => {
     expect(field).toHaveFocus();
   });
 
+  it('should tell the user to keep read:project when Read project changes is on', () => {
+    render(<TokenPanel onSubmit={noop} error={{ kind: 'extraScopes', extra: ['project'] }} busy={false} keepProjectScope />);
+
+    expect(screen.getByLabelText('Personal access token')).toHaveAccessibleDescription(expect.stringContaining('keep only notifications, read:org, repo, and read:project selected.'));
+  });
+
   it.each<[string, SignInError, string]>([
     ['full disk', { kind: 'storage', cause: 'diskFull' }, "Couldn't save the session because your disk is full."],
     ['blocked storage', { kind: 'storage', cause: 'credentialStore' }, "Couldn't save the session to your computer's storage. Unlock it, or allow access if it asks."],

@@ -95,6 +95,32 @@ When the Release workflow finishes, the release on GitHub is marked Latest and h
 
 Installed copies find the new version within four hours (see "New versions" in `docs/development.md` for how to test the updater locally).
 
+## Check the conversation queries' scopes
+
+Before merging each release PR, a maintainer checks that each query needs no scope beyond the ones the app holds. GitHub refuses a whole query when one field needs a missing scope, and offline schema validation can't catch it, because the schema doesn't list scopes.
+
+1. Write the queries as the app sends them:
+
+   ```sh
+   GITTHREADS_QUERY_DIR=target/queries cargo test --manifest-path src-tauri/Cargo.toml should_write_conversation_queries_when_asked -- --ignored
+   ```
+
+   This writes `IssueConversation.graphql` and `PullRequestConversation.graphql`, and the same two with `-projects` for the Read project changes setting, to `src-tauri/target/queries/`.
+
+2. Create a classic token with only `notifications`, `read:org`, and `repo`, and a second one that adds `read:project`. GitHub CLI's own token usually holds more scopes, so it would pass a query the app's token fails.
+3. Run each default query with the first token and each `-projects` query with the second. Use a public issue and a public pull request:
+
+   ```sh
+   GH_TOKEN=<token> gh api graphql \
+     -F owner=<owner> -F name=<repo> -F number=<number> \
+     -F query=@src-tauri/target/queries/IssueConversation.graphql \
+     --jq '.errors'
+   ```
+
+4. Confirm that every run prints `null`.
+
+Only a maintainer runs these commands. Agents never use or read a real token.
+
 ## Source maps
 
 The webview log records an error as minified positions, such as `index-Bx3k9.js:1:48213`. The release's source maps turn them back into source lines.

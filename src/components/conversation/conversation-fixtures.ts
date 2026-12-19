@@ -44,6 +44,7 @@ export function makeConversation(overrides: Partial<Conversation> = {}): Convers
     items: [],
     branch: null,
     ciRun: null,
+    projectEvents: { kind: 'hidden', count: 0 },
     fetchedForUpdatedAt: '2026-06-01T12:00:00Z',
     ...overrides,
   };

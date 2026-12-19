@@ -98,6 +98,7 @@ async fn drive() {
             "data": null,
             "errors": [
                 {"message": "Could not resolve canary-owner/canary-repo", "type": "NOT_FOUND"},
+                {"message": "canary-login has no read:project on canary-owner", "type": "INSUFFICIENT_SCOPES", "locations": [{"line": 724, "column": 3}]},
                 {"message": "canary title", "path": ["canary-login"]},
             ],
         })),
@@ -132,7 +133,7 @@ fn should_keep_planted_github_names_out_of_the_log() {
         "WARN request.failed api=rest op=PlantedForbidden kind=forbidden status=403",
         "WARN request.failed api=rest op=PlantedBadGateway kind=server_error status=502",
         "WARN request.failed api=graphql op=PlantedGraphqlBadGateway kind=server_error status=502",
-        "WARN request.failed api=graphql op=PlantedGraphqlErrors kind=graphql_error status=200",
+        "WARN request.failed api=graphql op=PlantedGraphqlErrors kind=graphql_error status=200 gql_type=insufficient_scopes line=724",
         "ERROR parse.failed op=PlantedGraphqlParse",
         "ERROR parse.failed op=PlantedRestParse",
         "WARN rate_limit.hold resource=other",

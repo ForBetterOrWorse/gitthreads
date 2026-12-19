@@ -27,6 +27,7 @@ import type { KnownBot } from './bindings/KnownBot';
 import type { LaunchState } from './bindings/LaunchState';
 import type { LinkTarget } from './bindings/LinkTarget';
 import type { PullRequestChecks } from './bindings/PullRequestChecks';
+import type { ReadProjectChangesSettings } from './bindings/ReadProjectChangesSettings';
 import type { SendQueuedResult } from './bindings/SendQueuedResult';
 import type { Session } from './bindings/Session';
 import type { SignInError } from './bindings/SignInError';
@@ -77,6 +78,8 @@ export type CommandTable = {
   set_alert_rules: { args: { rules: AlertRule[] }; result: void };
   get_auto_done_rules: { args: undefined; result: AutoDoneSetting[] };
   set_auto_done_rule: { args: { rule: AutoDoneRule; enabled: boolean }; result: void };
+  get_read_project_changes: { args: undefined; result: ReadProjectChangesSettings };
+  set_read_project_changes: { args: { enabled: boolean }; result: DeviceCode | null };
   get_auto_done_bots: { args: undefined; result: AutoDoneBot[] };
   add_auto_done_bot: { args: { login: string }; result: void };
   remove_auto_done_bot: { args: { login: string }; result: void };
@@ -411,6 +414,21 @@ export function getAutoDoneRules(): Promise<AutoDoneSetting[]> {
 /** Turning a switch on makes it act only on activity from now on. Rejects with the error message string. */
 export function setAutoDoneRule(rule: AutoDoneRule, enabled: boolean): Promise<void> {
   return call('set_auto_done_rule', { rule, enabled });
+}
+
+/** The Read project changes setting and the project scope of the current credential. Rejects with the error message string. */
+export function getReadProjectChanges(): Promise<ReadProjectChangesSettings> {
+  return call('get_read_project_changes');
+}
+
+/**
+ * Turning off always succeeds. Turning on with browser sign-in starts a device flow and resolves
+ * with its code; the setting turns on when GitHub grants the scope, and `device-sign-in-failed`
+ * reports a failed flow. With token sign-in it rereads the token's scopes and resolves with
+ * `null`; read the setting again to see whether it turned on. Rejects with a `SignInError`.
+ */
+export function setReadProjectChanges(enabled: boolean): Promise<DeviceCode | null> {
+  return call('set_read_project_changes', { enabled });
 }
 
 /** Each listed bot with its five switches, On or Off. Rejects with the error message string. */

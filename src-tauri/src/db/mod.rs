@@ -6,6 +6,7 @@ pub mod auto_done_bots;
 pub mod auto_done_rules;
 pub mod conversations;
 pub mod news;
+pub mod permissions;
 pub mod threads;
 
 use std::path::Path;
@@ -15,7 +16,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::diagnostics::{self, DiagEvent};
 
-pub const SCHEMA_VERSION: i32 = 13;
+pub const SCHEMA_VERSION: i32 = 14;
 
 const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0001_initial.sql"),
@@ -31,6 +32,7 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0011_auto_done_bots.sql"),
     include_str!("migrations/0012_news.sql"),
     include_str!("migrations/0013_attention_event_teams.sql"),
+    include_str!("migrations/0014_project_permissions.sql"),
 ];
 
 /// Why opening the app's database failed.

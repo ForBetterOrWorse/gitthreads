@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import { type FetchError, useGithubFetch } from '../../hooks/use-github-fetch';
 import { fetchConversation, getCachedConversation } from '../../ipc/commands';
+import { onReadProjectChangesChanged } from '../../ipc/events';
 import { useWindowVisibilityStore } from '../../store/window-visibility-store';
 
 export type UseConversationResult = {
@@ -29,7 +30,7 @@ export type UseConversationResult = {
  * names the copy the reader holds, so a stored copy that is current is not sent again. The fetch
  * rules (stale answers, reconnecting, rate limits) live in `useGithubFetch`. It fetches again when a sync moves the
  * thread's `updatedAt` while the thread is open, except while the window is hidden: then it holds the revision it last
- * fetched, and one fetch applies the newest when the window shows again. A thread's first fetch is never held.
+ * fetched, and one fetch applies the newest when the window shows again. A thread's first fetch is never held. It also fetches again when the Read project changes setting changes, since the conversation's project rows depend on it.
  */
 export function useConversation(threadId: string | null, updatedAt: string | null): UseConversationResult {
   const [saved, setSaved] = useState<{ threadId: string; conversation: Conversation } | null>(null);
@@ -38,6 +39,14 @@ export function useConversation(threadId: string | null, updatedAt: string | nul
   if (applied.current.threadId !== threadId || !hidden) {
     applied.current = { threadId, revision: updatedAt };
   }
+  // Turning Read project changes on or off changes what a conversation holds, so each change counts as a new revision.
+  const [projectSettingChanges, setProjectSettingChanges] = useState(0);
+  useEffect(() => {
+    const unlisten = onReadProjectChangesChanged(() => setProjectSettingChanges((count) => count + 1)).catch(() => null);
+    return () => {
+      void unlisten.then((stop) => stop?.());
+    };
+  }, []);
   const held = useRef<Conversation | null>(null);
   const fetched = useGithubFetch(
     threadId,
@@ -53,7 +62,7 @@ export function useConversation(threadId: string | null, updatedAt: string | nul
       }
       return offered;
     },
-    { fetchName: 'conversation', revision: applied.current.revision }
+    { fetchName: 'conversation', revision: `${applied.current.revision}:${projectSettingChanges}` }
   );
 
   useEffect(() => {

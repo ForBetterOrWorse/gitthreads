@@ -435,7 +435,7 @@ The API listener serves `POST /login/device/code` and `POST /login/oauth/access_
 
 Set the outcome of codes issued from then on with `pnpm mock:tick device-flow <outcome> [account]` or `POST /__mock/device-flow {"outcome": "<outcome>", "account": "<account>"}`. An outcome that signs an account in (`approve`, `pending-then-approve`, `slow-down`) needs the account (`mainuser`, `otheruser`, or `emptyuser`), and the command fails with `400` without one. The other outcomes take no account. A reset restores the default.
 
-To sign in as an account in the app: click "Sign in with GitHub", and while the code screen waits, run `pnpm mock:tick device-flow approve otheruser` (or `mainuser`). The waiting code follows the new outcome, and the app signs in as that account.
+To sign in as an account in the app: click "Sign in with GitHub", and while the code screen waits, run `pnpm mock:tick device-flow approve otheruser` (or `mainuser`). The waiting code follows the new outcome, and the app signs in as that account. The issued token's scope is the union of the scopes requested for that account so far, so asking for `read:project` once keeps it on every later sign-in, as on GitHub. A conversation query with the project part fails with `INSUFFICIENT_SCOPES` for a token without `read:project`.
 
 | Outcome                | Polling result                                                                                                                                                   |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -463,16 +463,18 @@ An approved poll returns a new pair `gho_<n>_<account>` / `ghr_<n>_<account>` fo
 
 Send any of these as `Authorization: Bearer <token>`. Every token names its account in its last `_` segment (`mainuser`, `otheruser`, or `emptyuser`), and every request answers for that account: `/user`, notifications, threads, teams, and GraphQL. A token with a known prefix (`ghp_`, `github_pat_`, `gho_`) but no account segment (`ghp_nobody`, `ghp_mainuser_x`) gets `401`, like a token with any other prefix and like `ghp_invalid`. Tokens issued by the device flow follow the same rule (`gho_3_otheruser`).
 
-| Token                        | Behavior                                                               |
-| ---------------------------- | ---------------------------------------------------------------------- |
-| `ghp_<account>`              | All scopes (`notifications, read:org, repo`) and an expiry 60 days out |
-| `ghp_no_expiry_<account>`    | All scopes and no expiry header                                        |
-| `ghp_missing_repo_<account>` | Scopes without `repo`, expiry 60 days out                              |
-| `ghp_extra_scopes_<account>` | All scopes plus `user` and `workflow`, expiry 60 days out              |
-| `ghp_expiring_<account>`     | All scopes and an expiry 3 days out                                    |
-| `github_pat_<account>`       | Fine-grained shape: no `x-oauth-scopes` header, expiry 60 days out     |
-| `gho_<account>`              | OAuth-shaped token the mock never issued: all scopes, never expires    |
-| `ghp_invalid`                | `401` on every endpoint (it names no account)                          |
+| Token                        | Behavior                                                                                        |
+| ---------------------------- | ----------------------------------------------------------------------------------------------- |
+| `ghp_<account>`              | All scopes (`notifications, read:org, repo`) and an expiry 60 days out                          |
+| `ghp_no_expiry_<account>`    | All scopes and no expiry header                                                                 |
+| `ghp_missing_repo_<account>` | Scopes without `repo`, expiry 60 days out                                                       |
+| `ghp_extra_scopes_<account>` | All scopes plus `user` and `workflow`, expiry 60 days out                                       |
+| `ghp_read_project_<account>` | All scopes plus `read:project`, expiry 60 days out                                              |
+| `ghp_project_<account>`      | All scopes plus `project` (which the app does not accept as `read:project`), expiry 60 days out |
+| `ghp_expiring_<account>`     | All scopes and an expiry 3 days out                                                             |
+| `github_pat_<account>`       | Fine-grained shape: no `x-oauth-scopes` header, expiry 60 days out                              |
+| `gho_<account>`              | OAuth-shaped token the mock never issued: all scopes, never expires                             |
+| `ghp_invalid`                | `401` on every endpoint (it names no account)                                                   |
 
 Other `ghp_*` and `github_pat_*` values that end in an account behave like `ghp_<account>` and `github_pat_<account>`, and other `gho_*` values like `gho_<account>`. So the full set is, for example, `ghp_mainuser`, `ghp_otheruser`, `ghp_no_expiry_mainuser`, and `ghp_no_expiry_otheruser`.
 

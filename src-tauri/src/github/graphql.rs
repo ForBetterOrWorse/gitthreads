@@ -11,7 +11,7 @@ use super::limits::{Api, RequestError, classify, explicit_resume_at, fallback_re
 use super::{GitHubClient, body_message, decode_text, decode_value, read_response, record_failure};
 use crate::classify::attention::is_after;
 use crate::classify::{ActivityEvent, ActivityFacts};
-use crate::diagnostics::event::Api as LoggedApi;
+use crate::diagnostics::event::{Api as LoggedApi, GqlErrorType};
 use crate::dto::{CloseReason, SubjectState, normalize_bot_login};
 
 /// The page fragments of an issue's and a pull request's timeline, shared by the first read and the
@@ -47,13 +47,54 @@ const ISSUE_STATE_FIELDS: &str = include_str!("queries/IssueStateFields.graphql"
 const DISCUSSION_STATE_FIELDS: &str = include_str!("queries/DiscussionStateFields.graphql");
 const ISSUE_BRANCH_FIELDS: &str = include_str!("queries/IssueBranchFields.graphql");
 const FIND_DISCUSSION: &str = include_str!("queries/FindDiscussion.graphql");
-pub const ISSUE_CONVERSATION: &str = include_str!("queries/IssueConversation.graphql");
-pub const PULL_REQUEST_CONVERSATION: &str = include_str!("queries/PullRequestConversation.graphql");
+const ISSUE_CONVERSATION: &str = include_str!("queries/IssueConversation.graphql");
+const PULL_REQUEST_CONVERSATION: &str = include_str!("queries/PullRequestConversation.graphql");
+const PROJECT_EVENT_FIELDS: &str = include_str!("queries/ProjectEventFields.graphql");
 pub const DISCUSSION_CONVERSATION: &str = include_str!("queries/DiscussionConversation.graphql");
 pub const COMMIT_CONVERSATION: &str = include_str!("queries/CommitConversation.graphql");
 pub const PULL_REQUEST_CHECKS: &str = include_str!("queries/PullRequestChecks.graphql");
 pub const PULL_REQUEST_HEAD: &str = include_str!("queries/PullRequestHead.graphql");
 pub const DELETE_REF: &str = include_str!("queries/DeleteRef.graphql");
+
+/// Project timeline types, which `PROJECT_EVENT_FIELDS` reads. Every field on them needs the
+/// `read:project` scope, so the conversation queries include them only for the Read project
+/// changes setting. Without them, the queries still count them, which needs no extra scope.
+const PROJECT_EVENT_TYPES: &str =
+    "ADDED_TO_PROJECT_V2_EVENT REMOVED_FROM_PROJECT_V2_EVENT PROJECT_V2_ITEM_STATUS_CHANGED_EVENT";
+/// Issues only: a pull request's timeline has no `ConvertedFromDraftEvent`.
+const CONVERTED_FROM_DRAFT_TYPE: &str = "CONVERTED_FROM_DRAFT_EVENT";
+const CONVERTED_FROM_DRAFT_FIELDS: &str =
+    include_str!("queries/ConvertedFromDraftEventFields.graphql");
+const TYPES_MARKER: &str = "# PROJECT_EVENT_TYPES";
+const FIELDS_MARKER: &str = "# PROJECT_EVENT_FIELDS";
+
+pub fn issue_conversation_query(include_project_events: bool) -> String {
+    let types = format!("{PROJECT_EVENT_TYPES} {CONVERTED_FROM_DRAFT_TYPE}");
+    let fields = format!("{PROJECT_EVENT_FIELDS}{CONVERTED_FROM_DRAFT_FIELDS}");
+    with_project_part(ISSUE_CONVERSATION, include_project_events, &types, &fields)
+}
+
+pub fn pull_request_conversation_query(include_project_events: bool) -> String {
+    with_project_part(
+        PULL_REQUEST_CONVERSATION,
+        include_project_events,
+        PROJECT_EVENT_TYPES,
+        PROJECT_EVENT_FIELDS,
+    )
+}
+
+fn with_project_part(query: &str, include: bool, types: &str, fields: &str) -> String {
+    assert!(
+        query.contains(TYPES_MARKER) && query.contains(FIELDS_MARKER),
+        "a conversation query lost its project event markers"
+    );
+    if !include {
+        return query.to_owned();
+    }
+    query
+        .replace(TYPES_MARKER, types)
+        .replace(FIELDS_MARKER, fields)
+}
 
 /// GitHub resets the GraphQL budget hourly, so an observation older than this no longer applies.
 const BUDGET_WINDOW_MINUTES: i64 = 60;
@@ -94,8 +135,14 @@ struct GraphQlError {
     message: String,
     #[serde(rename = "type")]
     kind: Option<String>,
+    locations: Option<Vec<GraphQlLocation>>,
     /// Response keys from the root to the failed field. List indices are numbers.
     path: Option<Vec<Value>>,
+}
+
+#[derive(Deserialize)]
+struct GraphQlLocation {
+    line: u32,
 }
 
 impl GraphQlError {
@@ -131,7 +178,26 @@ fn map_errors(errors: Vec<GraphQlError>) -> RequestError {
     {
         return RequestError::NotFound;
     }
-    RequestError::GraphQl(errors.into_iter().map(|error| error.message).collect())
+    // A missing scope fails every retry, so it classifies the response whatever comes with it.
+    let error_type = |error: &GraphQlError| match error.kind.as_deref() {
+        Some("INSUFFICIENT_SCOPES") => GqlErrorType::InsufficientScopes,
+        Some(_) => GqlErrorType::Other,
+        None => GqlErrorType::Untyped,
+    };
+    let classifying = errors
+        .iter()
+        .find(|error| error_type(error) == GqlErrorType::InsufficientScopes)
+        .unwrap_or(&errors[0]);
+    let line = classifying
+        .locations
+        .as_ref()
+        .and_then(|locations| locations.first())
+        .map(|location| location.line);
+    RequestError::GraphQl {
+        error_type: error_type(classifying),
+        line,
+        messages: errors.into_iter().map(|error| error.message).collect(),
+    }
 }
 
 const SUBJECT_FIELDS: [&str; 4] = ["issue", "pullRequest", "discussion", "object"];
@@ -543,7 +609,7 @@ impl GitHubClient {
     pub async fn graphql_conversation<T: DeserializeOwned>(
         &self,
         operation: &'static str,
-        query: &'static str,
+        query: &str,
         variables: Value,
         token: &SecretString,
     ) -> Result<T, RequestError> {
@@ -1343,6 +1409,71 @@ mod tests {
         viewer: Login,
     }
 
+    const PROJECT_TYPENAMES: [&str; 4] = [
+        "AddedToProjectV2Event",
+        "RemovedFromProjectV2Event",
+        "ProjectV2ItemStatusChangedEvent",
+        "ConvertedFromDraftEvent",
+    ];
+
+    /// Writes each conversation query as the app sends it, with and without the project part, to
+    /// the folder named by `GITTHREADS_QUERY_DIR`, for the release scope check in
+    /// `docs/releasing.md`. A tool, not a check, so it runs only with `--ignored`.
+    #[test]
+    #[ignore = "writes files for the release scope check"]
+    fn should_write_conversation_queries_when_asked() {
+        let dir = std::env::var_os("GITTHREADS_QUERY_DIR").expect("set GITTHREADS_QUERY_DIR");
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir).unwrap();
+        for (name, query) in [
+            ("IssueConversation.graphql", issue_conversation_query(false)),
+            (
+                "IssueConversation-projects.graphql",
+                issue_conversation_query(true),
+            ),
+            (
+                "PullRequestConversation.graphql",
+                pull_request_conversation_query(false),
+            ),
+            (
+                "PullRequestConversation-projects.graphql",
+                pull_request_conversation_query(true),
+            ),
+        ] {
+            std::fs::write(dir.join(name), query).unwrap();
+        }
+    }
+
+    #[test]
+    fn should_read_project_event_fields_only_with_the_project_part() {
+        type Build = fn(bool) -> String;
+        let cases: [(Build, &[&str]); 2] = [
+            (issue_conversation_query, &PROJECT_TYPENAMES),
+            (pull_request_conversation_query, &PROJECT_TYPENAMES[..3]),
+        ];
+        for (build, typenames) in cases {
+            let default = build(false);
+            assert!(default.contains("projectEvents: timelineItems"));
+            for typename in PROJECT_TYPENAMES {
+                assert!(
+                    !default.contains(typename),
+                    "{typename} in the default query"
+                );
+            }
+
+            let with_part = build(true);
+            for typename in typenames {
+                assert!(
+                    with_part.contains(&format!("... on {typename} {{")),
+                    "{typename}"
+                );
+            }
+            // Listed once in the count and once in the timeline's item types.
+            assert_eq!(with_part.matches("ADDED_TO_PROJECT_V2_EVENT").count(), 2);
+        }
+        assert!(!pull_request_conversation_query(true).contains("ConvertedFromDraftEvent"));
+    }
+
     #[derive(Deserialize, Debug, PartialEq)]
     struct Login {
         login: String,
@@ -1399,8 +1530,42 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             error,
-            RequestError::GraphQl(vec!["Field 'x' missing".to_owned(), "Second".to_owned()])
+            RequestError::untyped_graphql(&["Field 'x' missing", "Second"])
         );
+    }
+
+    #[test]
+    fn should_classify_graphql_errors_by_a_missing_scope_before_the_first_error() {
+        let error = |kind: Option<&str>, line: u32| GraphQlError {
+            message: "message".to_owned(),
+            kind: kind.map(str::to_owned),
+            locations: Some(vec![GraphQlLocation { line }]),
+            path: None,
+        };
+        let cases = [
+            (
+                vec![error(None, 3), error(Some("INSUFFICIENT_SCOPES"), 724)],
+                GqlErrorType::InsufficientScopes,
+                724,
+            ),
+            (
+                vec![error(Some("SOMETHING_NEW"), 5), error(None, 9)],
+                GqlErrorType::Other,
+                5,
+            ),
+            (vec![error(None, 9)], GqlErrorType::Untyped, 9),
+        ];
+        for (errors, expected_type, expected_line) in cases {
+            let count = errors.len();
+            assert_eq!(
+                map_errors(errors),
+                RequestError::GraphQl {
+                    messages: vec!["message".to_owned(); count],
+                    error_type: expected_type,
+                    line: Some(expected_line),
+                }
+            );
+        }
     }
 
     #[tokio::test]
@@ -1921,8 +2086,8 @@ mod tests {
 
         assert_eq!(
             results,
-            vec![Err(RequestError::GraphQl(vec![
-                "Something went wrong".to_owned()
+            vec![Err(RequestError::untyped_graphql(&[
+                "Something went wrong"
             ]))]
         );
     }
@@ -1959,7 +2124,7 @@ mod tests {
             ),
             (
                 json!([{"message": "Parse error"}]),
-                RequestError::GraphQl(vec!["Parse error".to_owned()]),
+                RequestError::untyped_graphql(&["Parse error"]),
             ),
         ] {
             let error = batch_with(json!({"data": null, "errors": errors}), &items)

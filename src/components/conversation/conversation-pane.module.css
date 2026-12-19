@@ -22,3 +22,12 @@
   min-block-size: 0;
   padding: var(--base-size-16);
 }
+
+.footer {
+  margin: 0;
+  margin-block-start: var(--stack-gap-normal);
+  padding-block-start: var(--stack-gap-normal);
+  border-block-start: var(--borderWidth-thin) solid var(--borderColor-muted);
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+}

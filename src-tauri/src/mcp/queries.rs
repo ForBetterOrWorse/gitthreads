@@ -799,6 +799,7 @@ mod tests {
             items,
             branch: None,
             ci_run: None,
+            project_events: None,
             fetched_for_updated_at: fetched_for.into(),
         };
         conversations::put(
