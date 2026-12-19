@@ -97,12 +97,12 @@ Installed copies find the new version within four hours (see "New versions" in `
 
 ## Check the conversation queries' scopes
 
-Before merging a release PR that changes a conversation query, a maintainer checks that each query needs no scope beyond the ones the app holds. GitHub refuses a whole query when one field needs a missing scope, and offline schema validation can't catch it, because the schema doesn't list scopes.
+Before merging each release PR, a maintainer checks that each query needs no scope beyond the ones the app holds. GitHub refuses a whole query when one field needs a missing scope, and offline schema validation can't catch it, because the schema doesn't list scopes.
 
 1. Write the queries as the app sends them:
 
    ```sh
-   GITTHREADS_QUERY_DIR=target/queries cargo test --manifest-path src-tauri/Cargo.toml should_write_conversation_queries_when_asked
+   GITTHREADS_QUERY_DIR=target/queries cargo test --manifest-path src-tauri/Cargo.toml should_write_conversation_queries_when_asked -- --ignored
    ```
 
    This writes `IssueConversation.graphql` and `PullRequestConversation.graphql`, and the same two with `-projects` for the Read project changes setting, to `src-tauri/target/queries/`.

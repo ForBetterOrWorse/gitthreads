@@ -1418,12 +1418,11 @@ mod tests {
 
     /// Writes each conversation query as the app sends it, with and without the project part, to
     /// the folder named by `GITTHREADS_QUERY_DIR`, for the release scope check in
-    /// `docs/releasing.md`. Does nothing without that variable.
+    /// `docs/releasing.md`. A tool, not a check, so it runs only with `--ignored`.
     #[test]
+    #[ignore = "writes files for the release scope check"]
     fn should_write_conversation_queries_when_asked() {
-        let Some(dir) = std::env::var_os("GITTHREADS_QUERY_DIR") else {
-            return;
-        };
+        let dir = std::env::var_os("GITTHREADS_QUERY_DIR").expect("set GITTHREADS_QUERY_DIR");
         let dir = std::path::Path::new(&dir);
         std::fs::create_dir_all(dir).unwrap();
         for (name, query) in [
