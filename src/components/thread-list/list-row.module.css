@@ -187,6 +187,28 @@
   color: var(--fgColor-muted);
   font-size: var(--text-body-size-small);
   line-height: var(--text-body-lineHeight-medium);
+  min-block-size: calc(var(--text-body-size-small) * var(--text-body-lineHeight-medium));
+}
+
+/*
+ * A repository view row with an update has an empty metadata line, which holds the label's line. It keeps the checkbox, dot, and icon on the title line,
+ * not centered on the empty two-line block.
+ */
+.row:has(.emptyMeta) .content {
+  align-items: flex-start;
+}
+
+.row:has(.emptyMeta) .dot {
+  margin-block-start: calc(var(--row-title-line) / 2 - var(--base-size-4));
+}
+
+.row:has(.emptyMeta) .icon {
+  margin-block-start: calc(var(--row-title-line) / 2 - var(--base-size-8));
+}
+
+.row:has(.emptyMeta) > .cell:first-child {
+  align-self: flex-start;
+  margin-block-start: calc(var(--row-block-size) / 2 - var(--row-meta-line) / 2 - var(--base-size-8));
 }
 
 /* Room for the category pill: the pill is taller than the text line and needs space below the title. */
@@ -238,8 +260,7 @@
 
 /*
  * The time lines up with the centered text block's title line, with or without a metadata line. The
- * update label sits under it, centered on the metadata line (the category pill's line when there is one). A row with no metadata line (a repository
- * view) keeps the time on the title line, so the label sits a line lower than the text block.
+ * update label sits under it, centered on the metadata line (the category pill's line when there is one).
  * The time and the label fade as one element.
  */
 .stamp {

@@ -209,7 +209,9 @@ export function ThreadRow({
             </Label>
           ))}
         </div>
-      ) : null}
+      ) : updates.length === 0 ? null : (
+        <div className={`${styles.meta} ${styles.emptyMeta}`} aria-hidden="true" />
+      )}
     </ListRow>
   );
 }
