@@ -204,13 +204,7 @@ GITTHREADS_UPDATE_UI_RULES_FIXTURE=1 cargo test --manifest-path src-tauri/Cargo.
 
 ### Diagnostic log
 
-The log is `gitthreads.log` in the app's log folder, and `gitthreads-mock.log` in mock mode. Settings, About, View diagnostic log shows the same text. The older rotated file sits beside it as `<name>_<date>_<time>.log`.
-
-| System  | Log folder                                             |
-| ------- | ------------------------------------------------------ |
-| macOS   | `~/Library/Logs/com.forbetterorworse.gitthreads/`      |
-| Linux   | `~/.local/share/com.forbetterorworse.gitthreads/logs/` |
-| Windows | `%LOCALAPPDATA%\com.forbetterorworse.gitthreads\logs\` |
+The log is `gitthreads-mock.log` in mock mode, in the app's log folder (`docs/diagnostic-log.md`, "Where it is and how it leaves"). Settings, About, View diagnostic log shows the same text.
 
 To check that a crash line is written, add a temporary `panic!()` where a command runs, and do not commit it. Run `CARGO_PROFILE_DEV_PANIC=abort pnpm debug:mock-app` on macOS. A release build aborts on a panic, and the abort setting gives the debug build the same behavior, so the line must be flushed before the process ends. The log then ends with `crash at=src/...`, and the next launch writes `app.previous_session`.
 
