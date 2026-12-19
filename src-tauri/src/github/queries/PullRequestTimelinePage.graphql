@@ -16,6 +16,7 @@ fragment PullRequestTimelinePage on PullRequestTimelineItemsConnection {
     }
     ... on PullRequestReview {
       id
+      state
       body
       createdAt
       url
@@ -56,6 +57,18 @@ fragment PullRequestTimelinePage on PullRequestTimelineItemsConnection {
           login
         }
       }
+    }
+    ... on MergedEvent {
+      id
+      createdAt
+    }
+    ... on ClosedEvent {
+      id
+      createdAt
+    }
+    ... on ReopenedEvent {
+      id
+      createdAt
     }
   }
 }

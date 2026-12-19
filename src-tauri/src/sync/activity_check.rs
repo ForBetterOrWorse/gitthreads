@@ -692,7 +692,7 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::classify::ActivityEvent;
+    use crate::classify::{ActivityEvent, ReviewState};
     use crate::db::action_queue::{self, Origin, Wanted};
     use crate::db::auto_done_rules;
     use crate::db::test_support::temp_db;
@@ -1000,6 +1000,7 @@ mod tests {
             created_at: OPENED_AT.to_owned(),
             url: None,
             by_bot: false,
+            in_review: false,
         }
     }
 
@@ -1120,6 +1121,8 @@ mod tests {
                 close_reason: None,
                 head_branch_exists: Some(true),
                 head_branch_deletable: Some(true),
+                head_oid: Some("abc".to_owned()),
+                head_commit: None,
                 events: vec![
                     opening("opening"),
                     ActivityEvent::Comment {
@@ -1128,12 +1131,15 @@ mod tests {
                         created_at: at("2026-11-02T00:00:00Z"),
                         url: None,
                         by_bot: false,
+                        in_review: false,
                     },
                     ActivityEvent::Review {
                         id: "PRR_1".to_owned(),
                         url: None,
                         created_at: at("2026-11-03T00:00:00Z"),
                         by_bot: false,
+                        state: ReviewState::Commented,
+                        body: String::new(),
                     },
                     ActivityEvent::Comment {
                         id: "PRRC_1".to_owned(),
@@ -1141,6 +1147,7 @@ mod tests {
                         created_at: at("2026-11-03T00:00:01Z"),
                         url: None,
                         by_bot: false,
+                        in_review: true,
                     },
                     ActivityEvent::ReviewRequested {
                         id: "RRE_1".to_owned(),
@@ -2918,6 +2925,7 @@ mod tests {
             is_draft: false,
             head_branch_exists: None,
             head_branch_deletable: None,
+            head_oid: None,
         };
 
         let changed = store_state(&conn, &thread_ref(SubjectType::Issue, Some(7)), &facts).unwrap();

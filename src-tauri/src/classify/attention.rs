@@ -97,14 +97,24 @@ pub enum ActivityEvent {
         url: Option<String>,
         /// Whether a bot wrote it.
         by_bot: bool,
+        /// Whether it is an inline comment of a pull request review.
+        in_review: bool,
     },
-    /// A review with an empty body. It has no text to categorize, but its `url` anchors a link at the
-    /// review.
+    /// A pull request review. Its `body` is empty when the reviewer wrote none, and its `url` anchors a
+    /// link at the review. Its inline comments follow as `Comment` events.
     Review {
         id: String,
         url: Option<String>,
         created_at: String,
         by_bot: bool,
+        state: ReviewState,
+        body: String,
+    },
+    /// The subject was merged, closed, or reopened.
+    StateChanged {
+        id: String,
+        created_at: String,
+        to: StateChange,
     },
     /// `user_login` is set when a user was requested and `team` (as `org/slug`) when a team was; both
     /// are `None` for a bot or other reviewer.
@@ -122,13 +132,33 @@ pub enum ActivityEvent {
     },
 }
 
+/// The state a pull request review was submitted in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewState {
+    Commented,
+    Approved,
+    ChangesRequested,
+    Dismissed,
+    /// The viewer's own review, not submitted yet.
+    Pending,
+}
+
+/// What a state event changed the subject to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateChange {
+    Merged,
+    Closed,
+    Reopened,
+}
+
 impl ActivityEvent {
     pub fn id(&self) -> &str {
         match self {
             ActivityEvent::Comment { id, .. }
             | ActivityEvent::Review { id, .. }
             | ActivityEvent::ReviewRequested { id, .. }
-            | ActivityEvent::Assigned { id, .. } => id,
+            | ActivityEvent::Assigned { id, .. }
+            | ActivityEvent::StateChanged { id, .. } => id,
         }
     }
 
@@ -137,7 +167,8 @@ impl ActivityEvent {
             ActivityEvent::Comment { created_at, .. }
             | ActivityEvent::Review { created_at, .. }
             | ActivityEvent::ReviewRequested { created_at, .. }
-            | ActivityEvent::Assigned { created_at, .. } => created_at,
+            | ActivityEvent::Assigned { created_at, .. }
+            | ActivityEvent::StateChanged { created_at, .. } => created_at,
         }
     }
 
@@ -147,9 +178,19 @@ impl ActivityEvent {
             ActivityEvent::Comment { url, .. } | ActivityEvent::Review { url, .. } => {
                 url.as_deref()
             }
-            ActivityEvent::ReviewRequested { .. } | ActivityEvent::Assigned { .. } => None,
+            ActivityEvent::ReviewRequested { .. }
+            | ActivityEvent::Assigned { .. }
+            | ActivityEvent::StateChanged { .. } => None,
         }
     }
+}
+
+/// The newest commit of a pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadCommit {
+    pub committed_at: String,
+    /// The GitHub login of the commit's author, `None` when the author has no GitHub account.
+    pub author_login: Option<String>,
 }
 
 /// What one activity check read from GitHub.
@@ -167,6 +208,10 @@ pub struct ActivityFacts {
     pub head_branch_exists: Option<bool>,
     /// Whether a merged pull request's head branch may be deleted. `None` for everything else.
     pub head_branch_deletable: Option<bool>,
+    /// The pull request's head commit id (`headRefOid`). `None` for an issue or a discussion.
+    pub head_oid: Option<String>,
+    /// The pull request's newest commit. `None` for an issue or a discussion.
+    pub head_commit: Option<HeadCommit>,
     pub events: Vec<ActivityEvent>,
     /// Set only when GitHub has top-level items older than the ones fetched: the `created_at` of the
     /// oldest top-level item fetched. Events before it are unknown.
@@ -257,7 +302,7 @@ pub fn first_new_fragment(
 /// review request or assignment (another team, a bot, someone else) gives `None`.
 pub fn categorize(event: &ActivityEvent, mentions: &Mentions) -> Option<AttentionCategory> {
     match event {
-        ActivityEvent::Comment { body, .. } => {
+        ActivityEvent::Comment { body, .. } | ActivityEvent::Review { body, .. } => {
             if mentions.mentions_me(body) {
                 Some(AttentionCategory::Mention)
             } else if mentions.mentions_team(body) {
@@ -266,7 +311,7 @@ pub fn categorize(event: &ActivityEvent, mentions: &Mentions) -> Option<Attentio
                 None
             }
         }
-        ActivityEvent::Review { .. } => None,
+        ActivityEvent::StateChanged { .. } => None,
         ActivityEvent::ReviewRequested {
             user_login, team, ..
         } => {
@@ -301,7 +346,9 @@ pub fn teams_named(
         return Vec::new();
     }
     match event {
-        ActivityEvent::Comment { body, .. } => mentions.teams_in(body),
+        ActivityEvent::Comment { body, .. } | ActivityEvent::Review { body, .. } => {
+            mentions.teams_in(body)
+        }
         ActivityEvent::ReviewRequested {
             team: Some(team), ..
         } => mentions.my_team(team).cloned().into_iter().collect(),
@@ -348,6 +395,7 @@ mod tests {
             created_at: created_at.to_owned(),
             url: None,
             by_bot: false,
+            in_review: false,
         }
     }
 
@@ -358,6 +406,7 @@ mod tests {
             created_at: created_at.to_owned(),
             url: Some(format!("https://github.com/o/r/issues/7#{fragment}")),
             by_bot: false,
+            in_review: false,
         }
     }
 
@@ -369,6 +418,8 @@ mod tests {
             url: Some(format!("https://github.com/o/r/pull/7#{fragment}")),
             created_at: created_at.to_owned(),
             by_bot: false,
+            state: ReviewState::Commented,
+            body: String::new(),
         }
     }
 
@@ -676,6 +727,7 @@ mod tests {
                 created_at: "2026-11-16T08:00:00Z".to_owned(),
                 url: Some("https://github.com/o/r/issues/7#top".to_owned()),
                 by_bot: false,
+                in_review: false,
             },
         ];
         assert_eq!(first_new_fragment(&events, Some(ANCHOR), None), None);
@@ -711,6 +763,8 @@ mod tests {
             close_reason: None,
             head_branch_exists: None,
             head_branch_deletable: None,
+            head_oid: None,
+            head_commit: None,
             events,
             window_start: window_start.map(str::to_owned),
             latest_comment_body: None,
@@ -732,17 +786,22 @@ mod tests {
                 created_at,
                 url,
                 by_bot: true,
+                in_review: false,
             },
             ActivityEvent::Review {
                 id,
                 url,
                 created_at,
+                state,
+                body,
                 ..
             } => ActivityEvent::Review {
                 id,
                 url,
                 created_at,
                 by_bot: true,
+                state,
+                body,
             },
             other => other,
         };
