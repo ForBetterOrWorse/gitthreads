@@ -88,8 +88,8 @@ describe('PermissionsSettings', () => {
   });
 
   it.each([
-    ['pat', 'because your token no longer has the'],
-    ['oauth', 'because GitThreads no longer has permission to read your projects'],
+    ['pat', "because your token doesn't have the"],
+    ['oauth', "because GitThreads doesn't have permission to read your projects"],
   ] as const)('should say why the app turned the setting off for %s sign-in, until the setting is on', async (authMethod, text) => {
     signInWith(authMethod);
     const { current } = setup({ enabled: false, turnedOffByApp: true, scopeStatus: 'missing' });

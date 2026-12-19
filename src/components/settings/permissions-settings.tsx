@@ -29,8 +29,8 @@ const TOKEN_LINE = 'Go to [token settings] and add the `read:project` scope to y
 
 const SCOPE_MISSING = "Your token doesn't have the `read:project` scope. Go to [GitHub] and add it to your token, then turn on this setting.";
 const SCOPE_WRITE_ACCESS = 'Your token has the `project` scope, which can also change your projects. Go to [GitHub] and select `read:project` instead, then turn on this setting.';
-const TURNED_OFF_TOKEN = 'This setting was turned off because your token no longer has the `read:project` scope. Go to [GitHub] and add it to your token, then turn the setting back on.';
-const TURNED_OFF_BROWSER = 'This setting was turned off because GitThreads no longer has permission to read your projects. Turn the setting back on, then approve the `read:project` scope on GitHub.';
+const TURNED_OFF_TOKEN = "This setting was turned off because your token doesn't have the `read:project` scope. Go to [GitHub] and add it to your token, then turn the setting back on.";
+const TURNED_OFF_BROWSER = "This setting was turned off because GitThreads doesn't have permission to read your projects. Turn the setting back on, then approve the `read:project` scope on GitHub.";
 
 /** Text with `code` spans and one [link] in it. Keeping one string per message lets the screen reader announcement use the same words. */
 function plain(text: string): string {
@@ -213,7 +213,7 @@ export function PermissionsSettings() {
       </Stack>
       {message === null ? null : (
         <InlineMessage id={messageId} variant={message.variant}>
-          {rich(message.text, message.onLink)}
+          <span>{rich(message.text, message.onLink)}</span>
         </InlineMessage>
       )}
       {code === null ? null : (
