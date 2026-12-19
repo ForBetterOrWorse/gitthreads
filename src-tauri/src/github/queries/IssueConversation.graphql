@@ -18,6 +18,16 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
         login
         avatarUrl
       }
+      projectEvents: timelineItems(
+        itemTypes: [
+          ADDED_TO_PROJECT_V2_EVENT
+          REMOVED_FROM_PROJECT_V2_EVENT
+          PROJECT_V2_ITEM_STATUS_CHANGED_EVENT
+          CONVERTED_FROM_DRAFT_EVENT
+        ]
+      ) {
+        totalCount
+      }
       timelineItems(
         first: 100
         after: $after
@@ -62,6 +72,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
           USER_BLOCKED_EVENT
           ISSUE_COMMENT_PINNED_EVENT
           ISSUE_COMMENT_UNPINNED_EVENT
+          # PROJECT_EVENT_TYPES
         ]
       ) {
         pageInfo {
@@ -70,6 +81,7 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
         }
         nodes {
           __typename
+          # PROJECT_EVENT_FIELDS
           ... on IssueComment {
             id
             bodyHTML

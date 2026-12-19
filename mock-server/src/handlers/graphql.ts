@@ -47,7 +47,7 @@ interface Operation {
   /** Full name of the repository the operation touches, or null when it cannot be told. */
   repoOf(inbox: MockInbox, variables: GraphQLVariables): string | null;
   /** `changed` records a change to the inbox, which a mutation calls. */
-  resolve(inbox: MockInbox, variables: GraphQLVariables, changed: () => void): Outcome;
+  resolve(inbox: MockInbox, variables: GraphQLVariables, changed: () => void, query: string): Outcome;
   /** Set on an operation that a thread's `failure` can name: which operation it is, and the thread a request is about. */
   failable?: { operation: MockFailureOperation; threadOf(inbox: MockInbox, variables: GraphQLVariables): MockThread | null };
 }
@@ -193,7 +193,12 @@ const repositoryOperations: Operation[] = [
     kind: 'query',
     path: ['repository', 'issue'],
     repoOf: (_inbox, variables) => repoName(variables),
-    resolve: (inbox, variables) => lookup(inbox, variables, 'issue', 'issue', 'an Issue', (issue) => issueShape(issue, variables.after as string | null | undefined)),
+    resolve: (inbox, variables, _changed, query) => lookup(inbox, variables, 'issue', 'issue', 'an Issue', (issue) => issueShape(
+      issue,
+      variables.after as string | null | undefined,
+      query.includes('... on AddedToProjectV2Event'),
+      query.includes('projectEvents: timelineItems'),
+    )),
     failable: { operation: 'conversation', threadOf: (inbox, variables) => findThread(inbox, variables, 'issue') },
   },
   {
@@ -201,7 +206,12 @@ const repositoryOperations: Operation[] = [
     kind: 'query',
     path: ['repository', 'pullRequest'],
     repoOf: (_inbox, variables) => repoName(variables),
-    resolve: (inbox, variables) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => pullRequestShape(pullRequest, variables.after as string | null | undefined)),
+    resolve: (inbox, variables, _changed, query) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => pullRequestShape(
+      pullRequest,
+      variables.after as string | null | undefined,
+      query.includes('... on AddedToProjectV2Event'),
+      query.includes('projectEvents: timelineItems'),
+    )),
     failable: { operation: 'conversation', threadOf: (inbox, variables) => findThread(inbox, variables, 'pullRequest') },
   },
   {
@@ -453,7 +463,7 @@ export function createGraphqlHandlers(state: MockState, { sleep = defaultSleep }
   }
 
   function handle(operation: Operation) {
-    return register(operation.name, operation.kind, (account, _query, variables, extra) => {
+    return register(operation.name, operation.kind, (account, query, variables, extra) => {
       const { inbox } = state.accounts[account];
       const repo = operation.repoOf(inbox, variables);
       const forbidden = state.scenario === 'forbidden-repo' && repo !== null && repo === findForbiddenRepo(inbox);
@@ -463,7 +473,7 @@ export function createGraphqlHandlers(state: MockState, { sleep = defaultSleep }
       if (failed) {
         return failed;
       }
-      const outcome: Outcome = forbidden ? { error: { type: 'FORBIDDEN', path: operation.path, message: `Resource not accessible by personal access token for ${repo}` } } : operation.resolve(inbox, variables, () => state.touch(account));
+      const outcome: Outcome = forbidden ? { error: { type: 'FORBIDDEN', path: operation.path, message: `Resource not accessible by personal access token for ${repo}` } } : operation.resolve(inbox, variables, () => state.touch(account), query);
 
       if ('error' in outcome) {
         const { error } = outcome;

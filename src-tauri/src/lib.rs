@@ -287,6 +287,8 @@ pub fn run() {
             commands::links::open_on_github,
             commands::settings::get_alert_rules,
             commands::settings::set_alert_rules,
+            commands::settings::get_read_project_changes,
+            commands::settings::set_read_project_changes,
             commands::settings::get_auto_done_rules,
             commands::settings::set_auto_done_rule,
             commands::settings::get_auto_done_bots,

@@ -5,7 +5,7 @@ use super::format::{
     BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupAlertRule, BackupAttentionEvent,
     BackupAutoDoneBot, BackupAutoDoneRule, BackupPreferences, BackupThread,
 };
-use crate::db::{account, auto_done_bots, auto_done_rules};
+use crate::db::{account, auto_done_bots, auto_done_rules, permissions};
 use crate::dto::{
     AlertScope, AttentionCategory, AutoDoneRule, CloseReason, SubjectState, SubjectType,
 };
@@ -34,6 +34,7 @@ fn read_account(
     conn: &Connection,
     account: &crate::dto::Account,
 ) -> rusqlite::Result<BackupAccount> {
+    let project_changes = permissions::read(conn)?;
     Ok(BackupAccount {
         id: account.id,
         login: account.login.clone(),
@@ -41,6 +42,8 @@ fn read_account(
         alert_rules: read_alert_rules(conn)?,
         auto_done_rules: read_auto_done_rules(conn)?,
         auto_done_bots: read_auto_done_bots(conn)?,
+        read_project_changes: project_changes.enabled,
+        read_project_changes_turned_off: project_changes.turned_off_by_app,
         threads: read_threads(conn)?,
         attention_events: read_attention_events(conn)?,
     })

@@ -658,6 +658,7 @@ mod tests {
                 repo_name_with_owner: "o/r".to_owned(),
             }),
             ci_run: None,
+            project_events: None,
             fetched_for_updated_at: UPDATED.to_owned(),
         };
         let guard = lock_db(db);

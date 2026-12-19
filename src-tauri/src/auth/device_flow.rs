@@ -25,6 +25,7 @@ const DEVICE_CODE_PATH: &str = "/login/device/code";
 pub(super) const ACCESS_TOKEN_PATH: &str = "/login/oauth/access_token";
 /// Space-separated in the request. The token response lists the granted scopes comma-separated.
 const SCOPE_PARAM: &str = "notifications read:org repo";
+const PROJECT_SCOPE_PARAM: &str = "notifications read:org read:project repo";
 const GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 const DEFAULT_EXPIRES_IN_SECS: i64 = 900;
 const DEFAULT_INTERVAL_SECS: u64 = 5;
@@ -153,6 +154,12 @@ impl OAuthToken {
     fn check_grant(&self) -> Result<(), Failure> {
         let scopes = self.scopes.as_deref().ok_or(Failure::Other)?;
         check_scopes(scopes).map_err(|_| Failure::ScopeMismatch)
+    }
+
+    fn has_scope(&self, scope: &str) -> bool {
+        self.scopes
+            .as_ref()
+            .is_some_and(|scopes| scopes.iter().any(|granted| granted == scope))
     }
 
     /// Turns relative lifetimes into absolute RFC 3339 expiries at receipt. Without a refresh
@@ -292,9 +299,21 @@ impl DeviceFlow<'_> {
 
     /// `POST /login/device/code`.
     pub async fn request_device_code(&self) -> Result<DeviceGrant, Failure> {
+        self.request_device_code_with_scope(SCOPE_PARAM).await
+    }
+
+    /// `POST /login/device/code` with the optional project scope.
+    pub async fn request_project_device_code(&self) -> Result<DeviceGrant, Failure> {
+        self.request_device_code_with_scope(PROJECT_SCOPE_PARAM).await
+    }
+
+    async fn request_device_code_with_scope(
+        &self,
+        scope: &'static str,
+    ) -> Result<DeviceGrant, Failure> {
         let fields = [
             ("client_id", self.config.oauth_client_id.as_str()),
-            ("scope", SCOPE_PARAM),
+            ("scope", scope),
         ];
         let body: DeviceCodeBody = match self.post(DEVICE_CODE_PATH, &fields).await {
             Reply::Body(body) => body,
@@ -389,6 +408,17 @@ impl DeviceFlow<'_> {
     pub async fn await_credential(&self, grant: &DeviceGrant) -> Result<Credential, Stop> {
         let token = self.poll_for_token(grant).await?;
         token.check_grant()?;
+        Ok(token.into_credential((self.clock)()))
+    }
+
+    /// Like `await_credential`, but refuses a successful response without the requested optional
+    /// scope before storing the credential.
+    pub async fn await_project_credential(&self, grant: &DeviceGrant) -> Result<Credential, Stop> {
+        let token = self.poll_for_token(grant).await?;
+        token.check_grant()?;
+        if !token.has_scope("read:project") {
+            return Err(Failure::ScopeMismatch.into());
+        }
         Ok(token.into_credential((self.clock)()))
     }
 }

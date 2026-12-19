@@ -4,9 +4,10 @@ use crate::alerts;
 use crate::conversation::delete_branch::DELETE_BRANCHES_PROGRESS_EVENT;
 use crate::conversation::fetch::{self, ConversationFetches, FetchEnv};
 use crate::conversation::{checks, delete_branch};
+use crate::db::permissions;
 use crate::dto::{
     Conversation, ConversationAnswer, ConversationError, DeleteBranchError, DeleteBranchFailure,
-    DeleteBranchesSummary, InboxChanged, PullRequestChecks,
+    DeleteBranchesSummary, InboxChanged, PullRequestChecks, ReadProjectChangesSettings,
 };
 use crate::error::AppError;
 use crate::state::AppState;
@@ -41,6 +42,7 @@ pub async fn fetch_conversation(
     held_updated_at: Option<String>,
 ) -> Result<ConversationAnswer, ConversationError> {
     let state = app.state::<AppState>();
+    let before = read_project_settings(&state.db);
     let env = FetchEnv {
         github: &state.github,
         auth: &state.auth,
@@ -54,7 +56,21 @@ pub async fn fetch_conversation(
         held_updated_at.as_deref(),
     )
     .await;
+    if before.is_some_and(|before| read_project_settings(&state.db).is_some_and(|after| before != after))
+    {
+        let _ = app.emit(
+            crate::commands::settings::READ_PROJECT_CHANGES_CHANGED_EVENT,
+            (),
+        );
+    }
     report_unreadable(&state, result)
+}
+
+fn read_project_settings(
+    db: &crate::state::ClosableDb,
+) -> Option<ReadProjectChangesSettings> {
+    let db = crate::state::lock_db(db);
+    permissions::read(db.as_ref()?).ok()
 }
 
 /// A pull request's current checks, always from GitHub and never stored.

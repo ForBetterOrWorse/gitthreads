@@ -7,7 +7,7 @@ use super::format::{
     BackupThread, ImportSummary,
 };
 use crate::db::threads::is_newer;
-use crate::db::{account, alert_rules, auto_done_bots, auto_done_rules};
+use crate::db::{account, alert_rules, auto_done_bots, auto_done_rules, permissions};
 use crate::dto::{OwnerType, validate_bot_login};
 
 const GITHUB_PREFIX: &str = "https://github.com/";
@@ -146,6 +146,11 @@ fn merge_account(
     account: &BackupAccount,
     now: DateTime<Utc>,
 ) -> rusqlite::Result<()> {
+    permissions::import(
+        tx,
+        account.read_project_changes,
+        account.read_project_changes_turned_off,
+    )?;
     for rule in &account.alert_rules {
         alert_rules::set(tx, rule.scope, &rule.key, rule.enabled)?;
     }

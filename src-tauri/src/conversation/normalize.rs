@@ -12,7 +12,7 @@ use crate::dto::{
     ConversationAuthor, ConversationBranch, ConversationCommit, ConversationEntry,
     ConversationEvent, ConversationItem, ConversationKind, ConversationState, DuplicateSide,
     EntryKind, EventKind, EventTag, LinkedCommit, LinkedDiscussion, LinkedProject, LinkedSubject,
-    LinkedSubjectKind, LockReason, Minimized,
+    LinkedSubjectKind, LockReason, Minimized, ProjectEvents,
 };
 use crate::github::graphql::close_reason;
 use crate::github::head_branch::{HeadBranchFacts, HeadRef};
@@ -22,7 +22,7 @@ const GITHUB_PREFIX: &str = "https://github.com/";
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 11;
+pub const CONVERSATION_FORMAT: i64 = 12;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -378,7 +378,14 @@ pub struct RawIssue {
     pub body_html: Option<String>,
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
+    pub project_events: RawProjectEventCount,
     pub timeline_items: Timeline,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawProjectEventCount {
+    pub total_count: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -417,6 +424,7 @@ pub struct RawPullRequest {
     pub head_ref_oid: Option<String>,
     pub head_ref: Option<HeadRef>,
     pub head_repository: Option<RawHeadRepository>,
+    pub project_events: RawProjectEventCount,
     pub timeline_items: Timeline,
 }
 
@@ -1198,6 +1206,14 @@ fn drop_closed_events_at_merge(items: &mut Vec<ConversationItem>) {
 }
 
 pub fn normalize_issue(meta: &ThreadMeta, issue: RawIssue) -> Conversation {
+    normalize_issue_with_project_events(meta, issue, false)
+}
+
+pub fn normalize_issue_with_project_events(
+    meta: &ThreadMeta,
+    issue: RawIssue,
+    include_project_events: bool,
+) -> Conversation {
     let state = if issue.state.eq_ignore_ascii_case("CLOSED") {
         ConversationState::Closed
     } else {
@@ -1219,6 +1235,13 @@ pub fn normalize_issue(meta: &ThreadMeta, issue: RawIssue) -> Conversation {
         ConversationState::Closed => close_reason(issue.state_reason.as_deref()),
         _ => None,
     };
+    let project_events = if include_project_events {
+        ProjectEvents::Included
+    } else {
+        ProjectEvents::Hidden {
+            count: issue.project_events.total_count,
+        }
+    };
     Conversation {
         thread_id: meta.thread_id.clone(),
         kind: ConversationKind::Issue,
@@ -1230,6 +1253,7 @@ pub fn normalize_issue(meta: &ThreadMeta, issue: RawIssue) -> Conversation {
         items,
         branch: None,
         ci_run: None,
+        project_events: Some(project_events),
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }
@@ -1259,6 +1283,14 @@ fn branch(pull_request: &RawPullRequest) -> Option<ConversationBranch> {
 }
 
 pub fn normalize_pull_request(meta: &ThreadMeta, pull_request: RawPullRequest) -> Conversation {
+    normalize_pull_request_with_project_events(meta, pull_request, false)
+}
+
+pub fn normalize_pull_request_with_project_events(
+    meta: &ThreadMeta,
+    pull_request: RawPullRequest,
+    include_project_events: bool,
+) -> Conversation {
     let state = if pull_request.merged || pull_request.state.eq_ignore_ascii_case("MERGED") {
         ConversationState::Merged
     } else if pull_request.state.eq_ignore_ascii_case("CLOSED") {
@@ -1282,6 +1314,13 @@ pub fn normalize_pull_request(meta: &ThreadMeta, pull_request: RawPullRequest) -
     };
     items.extend(timeline_items(meta, &of, pull_request.timeline_items));
     drop_closed_events_at_merge(&mut items);
+    let project_events = if include_project_events {
+        ProjectEvents::Included
+    } else {
+        ProjectEvents::Hidden {
+            count: pull_request.project_events.total_count,
+        }
+    };
     Conversation {
         thread_id: meta.thread_id.clone(),
         kind: ConversationKind::PullRequest,
@@ -1293,6 +1332,7 @@ pub fn normalize_pull_request(meta: &ThreadMeta, pull_request: RawPullRequest) -
         items,
         branch,
         ci_run: None,
+        project_events: Some(project_events),
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }
@@ -1352,6 +1392,7 @@ pub fn normalize_discussion(meta: &ThreadMeta, discussion: RawDiscussion) -> Con
         items,
         branch: None,
         ci_run: None,
+        project_events: None,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }
@@ -1380,6 +1421,7 @@ pub fn normalize_commit(meta: &ThreadMeta, commit: RawCommit) -> Option<Conversa
         items,
         branch: None,
         ci_run: None,
+        project_events: None,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     })
 }
@@ -1407,6 +1449,7 @@ pub fn normalize_release(
         items: vec![post("post", release.body_html, published, release.author)],
         branch: None,
         ci_run: None,
+        project_events: None,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }
@@ -1492,6 +1535,7 @@ mod tests {
             "url": "https://github.com/o/r/issues/7",
             "bodyHTML": "<p>It <b>crashes</b></p><script>x()</script>",
             "createdAt": "2026-11-14T09:00:00Z", "author": author_json("carol"),
+            "projectEvents": {"totalCount": 0},
             "timelineItems": timeline(nodes),
         }))
         .unwrap()
@@ -1505,6 +1549,7 @@ mod tests {
             "headRefName": "fix-it", "headRefOid": "abc123",
             "headRef": {"id": "REF_1", "name": "fix-it", "target": {"oid": "abc123"}},
             "headRepository": {"nameWithOwner": "o/r", "defaultBranchRef": {"name": "main"}},
+            "projectEvents": {"totalCount": 0},
             "timelineItems": timeline(nodes),
         });
         for (key, replacement) in overrides.as_object().unwrap() {

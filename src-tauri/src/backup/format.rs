@@ -9,7 +9,7 @@ use crate::dto::{
 };
 
 pub const BACKUP_FORMAT: &str = "gitthreads-backup";
-pub const BACKUP_VERSION: u32 = 3;
+pub const BACKUP_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +62,12 @@ pub struct BackupAccount {
     /// bots, and import never removes a bot.
     #[serde(default)]
     pub auto_done_bots: Vec<BackupAutoDoneBot>,
+    /// The project timeline setting. Missing in backups made before version 4.
+    #[serde(default)]
+    pub read_project_changes: bool,
+    /// Whether GitThreads turned the setting off after losing its scope.
+    #[serde(default)]
+    pub read_project_changes_turned_off: bool,
     pub threads: Vec<BackupThread>,
     pub attention_events: Vec<BackupAttentionEvent>,
 }

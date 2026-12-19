@@ -49,11 +49,48 @@ const ISSUE_BRANCH_FIELDS: &str = include_str!("queries/IssueBranchFields.graphq
 const FIND_DISCUSSION: &str = include_str!("queries/FindDiscussion.graphql");
 pub const ISSUE_CONVERSATION: &str = include_str!("queries/IssueConversation.graphql");
 pub const PULL_REQUEST_CONVERSATION: &str = include_str!("queries/PullRequestConversation.graphql");
+const PROJECT_EVENT_FIELDS: &str = include_str!("queries/ProjectEventFields.graphql");
 pub const DISCUSSION_CONVERSATION: &str = include_str!("queries/DiscussionConversation.graphql");
 pub const COMMIT_CONVERSATION: &str = include_str!("queries/CommitConversation.graphql");
 pub const PULL_REQUEST_CHECKS: &str = include_str!("queries/PullRequestChecks.graphql");
 pub const PULL_REQUEST_HEAD: &str = include_str!("queries/PullRequestHead.graphql");
 pub const DELETE_REF: &str = include_str!("queries/DeleteRef.graphql");
+
+pub fn issue_conversation_query(include_project_events: bool) -> String {
+    conversation_query(ISSUE_CONVERSATION, include_project_events, true)
+}
+
+pub fn pull_request_conversation_query(include_project_events: bool) -> String {
+    conversation_query(
+        PULL_REQUEST_CONVERSATION,
+        include_project_events,
+        false,
+    )
+}
+
+fn conversation_query(
+    query: &str,
+    include_project_events: bool,
+    issue: bool,
+) -> String {
+    let types = if include_project_events {
+        if issue {
+            "\n          ADDED_TO_PROJECT_V2_EVENT\n          REMOVED_FROM_PROJECT_V2_EVENT\n          PROJECT_V2_ITEM_STATUS_CHANGED_EVENT\n          CONVERTED_FROM_DRAFT_EVENT"
+        } else {
+            "\n          ADDED_TO_PROJECT_V2_EVENT\n          REMOVED_FROM_PROJECT_V2_EVENT\n          PROJECT_V2_ITEM_STATUS_CHANGED_EVENT"
+        }
+    } else {
+        ""
+    };
+    let fields = if include_project_events {
+        PROJECT_EVENT_FIELDS
+    } else {
+        ""
+    };
+    query
+        .replace("# PROJECT_EVENT_TYPES", types)
+        .replace("# PROJECT_EVENT_FIELDS", fields)
+}
 
 /// GitHub resets the GraphQL budget hourly, so an observation older than this no longer applies.
 const BUDGET_WINDOW_MINUTES: i64 = 60;
@@ -568,7 +605,7 @@ impl GitHubClient {
     pub async fn graphql_conversation<T: DeserializeOwned>(
         &self,
         operation: &'static str,
-        query: &'static str,
+        query: &str,
         variables: Value,
         token: &SecretString,
     ) -> Result<T, RequestError> {

@@ -19,6 +19,15 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
         login
         avatarUrl
       }
+      projectEvents: timelineItems(
+        itemTypes: [
+          ADDED_TO_PROJECT_V2_EVENT
+          REMOVED_FROM_PROJECT_V2_EVENT
+          PROJECT_V2_ITEM_STATUS_CHANGED_EVENT
+        ]
+      ) {
+        totalCount
+      }
       headRefName
       headRefOid
       headRef {
@@ -94,6 +103,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
           DEPLOYMENT_ENVIRONMENT_CHANGED_EVENT
           ISSUE_COMMENT_PINNED_EVENT
           ISSUE_COMMENT_UNPINNED_EVENT
+          # PROJECT_EVENT_TYPES
         ]
       ) {
         pageInfo {
@@ -102,6 +112,7 @@ query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $a
         }
         nodes {
           __typename
+          # PROJECT_EVENT_FIELDS
           ... on IssueComment {
             id
             bodyHTML

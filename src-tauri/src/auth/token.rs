@@ -19,7 +19,7 @@ const EXPIRY_HEADER: &str = "github-authentication-token-expiration";
 
 /// The only scopes a token may carry. A classic token can do whatever its scopes allow, and
 /// anything beyond what the app uses is risk to the user with no benefit, so it is refused.
-const ALLOWED_SCOPES: [&str; 3] = ["notifications", "read:org", "repo"];
+const ALLOWED_SCOPES: [&str; 4] = ["notifications", "read:org", "read:project", "repo"];
 
 /// Each required scope and the allowed scopes that satisfy it. `repo` also reads notifications.
 const REQUIRED_SCOPES: [(&str, &[&str]); 3] = [
@@ -32,6 +32,7 @@ const REQUIRED_SCOPES: [(&str, &[&str]); 3] = [
 pub struct TokenInfo {
     pub account: Account,
     pub token_expires_at: Option<String>,
+    pub granted_scopes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -51,6 +52,18 @@ pub async fn validate_token(
     config: &Config,
     token: &SecretString,
 ) -> Result<TokenInfo, SignInError> {
+    let info = inspect_token(client, config, token).await?;
+    check_scopes(&info.granted_scopes)?;
+    Ok(info)
+}
+
+/// Reads the account and its scopes without applying the sign-in allowlist. Settings uses this to
+/// distinguish a missing read-only scope from the broader `project` scope.
+pub async fn inspect_token(
+    client: &GitHubClient,
+    config: &Config,
+    token: &SecretString,
+) -> Result<TokenInfo, SignInError> {
     let token = trimmed(token);
     let token_text = token.expose_secret();
     if config.mock_mode && has_real_token_shape(token_text) {
@@ -64,7 +77,7 @@ pub async fn validate_token(
         .rest_get("Viewer", "/user", &token, None)
         .await
         .map_err(sign_in_error)?;
-    check_scopes(&granted_scopes(&response.headers)?)?;
+    let granted_scopes = granted_scopes(&response.headers)?;
     let user: UserBody = response.json().map_err(sign_in_error)?;
     Ok(TokenInfo {
         account: Account {
@@ -73,6 +86,7 @@ pub async fn validate_token(
             avatar_url: user.avatar_url,
         },
         token_expires_at: token_expires_at(&response.headers),
+        granted_scopes,
     })
 }
 
@@ -225,6 +239,11 @@ mod tests {
                     avatar_url: "https://avatars/42".to_owned(),
                 },
                 token_expires_at: Some("2026-11-23T07:00:00Z".to_owned()),
+                granted_scopes: vec![
+                    "notifications".to_owned(),
+                    "read:org".to_owned(),
+                    "repo".to_owned(),
+                ],
             }
         );
     }
