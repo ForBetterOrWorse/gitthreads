@@ -217,6 +217,39 @@ mod tests {
     }
 
     #[test]
+    fn should_list_every_event_and_field_in_the_diagnostic_log_doc() {
+        let source = include_str!("event.rs");
+        let display = &source[source
+            .find("impl fmt::Display for DiagEvent")
+            .expect("event.rs has no Display for DiagEvent")..];
+        let name = regex::Regex::new(r#""([a-z][a-z_]*(?:\.[a-z_]+)?)[ "]"#).unwrap();
+        let doc = include_str!("../../../docs/diagnostic-log.md");
+        let names: Vec<&str> = name
+            .captures_iter(display)
+            .map(|found| found.get(1).unwrap().as_str())
+            .collect();
+        for name in &names {
+            assert!(
+                doc.contains(&format!("| `{name}`")),
+                "docs/diagnostic-log.md has no row for `{name}`"
+            );
+        }
+        assert!(names.len() > 20, "only {} events found", names.len());
+        let field = regex::Regex::new(r"\b([a-z_]+)=").unwrap();
+        let fields: Vec<&str> = field
+            .captures_iter(display)
+            .map(|found| found.get(1).unwrap().as_str())
+            .collect();
+        for field in &fields {
+            assert!(
+                doc.contains(&format!("`{field}`")) || doc.contains(&format!("`{field}=")),
+                "docs/diagnostic-log.md does not describe the field `{field}`"
+            );
+        }
+        assert!(fields.len() > 30, "only {} fields found", fields.len());
+    }
+
+    #[test]
     fn should_print_each_field_and_leave_out_a_missing_optional_one() {
         let started = |os_version| DiagEvent::AppStarted {
             version: "0.9.0",
