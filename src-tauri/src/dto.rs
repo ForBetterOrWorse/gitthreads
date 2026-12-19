@@ -126,6 +126,68 @@ impl FromStr for AttentionCategory {
     }
 }
 
+/// What kind of real update one event of a thread was. Housekeeping (labels, edits, cross-references,
+/// review requests for someone else) has no kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum UpdateKind {
+    Opened,
+    Commented,
+    Reviewed,
+    Approved,
+    ChangesRequested,
+    Pushed,
+    Merged,
+    Closed,
+    Reopened,
+    ReviewRequested,
+    Assigned,
+}
+
+impl UpdateKind {
+    pub const ALL: [UpdateKind; 11] = [
+        UpdateKind::Opened,
+        UpdateKind::Commented,
+        UpdateKind::Reviewed,
+        UpdateKind::Approved,
+        UpdateKind::ChangesRequested,
+        UpdateKind::Pushed,
+        UpdateKind::Merged,
+        UpdateKind::Closed,
+        UpdateKind::Reopened,
+        UpdateKind::ReviewRequested,
+        UpdateKind::Assigned,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UpdateKind::Opened => "opened",
+            UpdateKind::Commented => "commented",
+            UpdateKind::Reviewed => "reviewed",
+            UpdateKind::Approved => "approved",
+            UpdateKind::ChangesRequested => "changes-requested",
+            UpdateKind::Pushed => "pushed",
+            UpdateKind::Merged => "merged",
+            UpdateKind::Closed => "closed",
+            UpdateKind::Reopened => "reopened",
+            UpdateKind::ReviewRequested => "review-requested",
+            UpdateKind::Assigned => "assigned",
+        }
+    }
+}
+
+impl FromStr for UpdateKind {
+    type Err = ParseEnumError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        UpdateKind::ALL
+            .into_iter()
+            .find(|kind| kind.as_str() == value)
+            .ok_or(ParseEnumError)
+    }
+}
+
 /// The level of the nav tree an alert rule applies to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]

@@ -8,6 +8,7 @@ pub mod conversations;
 pub mod news;
 pub mod permissions;
 pub mod threads;
+pub mod update_events;
 
 use std::path::Path;
 use std::time::Duration;

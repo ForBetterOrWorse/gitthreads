@@ -1,7 +1,7 @@
 use chrono::DateTime;
 use regex::Regex;
 
-use crate::dto::{AttentionCategory, CloseReason, SubjectState, SubjectType};
+use crate::dto::{AttentionCategory, CloseReason, SubjectState, SubjectType, UpdateKind};
 use crate::github::graphql::BotAuthor;
 use crate::links::event_fragment;
 
@@ -74,7 +74,7 @@ impl Mentions {
         teams
     }
 
-    fn is_me(&self, login: Option<&str>) -> bool {
+    pub(crate) fn is_me(&self, login: Option<&str>) -> bool {
         !self.login.is_empty() && login.is_some_and(|login| login.eq_ignore_ascii_case(&self.login))
     }
 }
@@ -329,6 +329,32 @@ pub fn categorize(event: &ActivityEvent, mentions: &Mentions) -> Option<Attentio
         ActivityEvent::Assigned { user_login, .. } => mentions
             .is_me(user_login.as_deref())
             .then_some(AttentionCategory::Assign),
+    }
+}
+
+/// The kind of real update an event is. `None` for an inline review comment (its review counts), the
+/// user's own pending review, and a review request or assignment that names someone else or a team.
+pub fn update_kind(event: &ActivityEvent, mentions: &Mentions) -> Option<UpdateKind> {
+    match event {
+        ActivityEvent::Comment { id, .. } if id == "post" => Some(UpdateKind::Opened),
+        ActivityEvent::Comment { in_review, .. } => (!in_review).then_some(UpdateKind::Commented),
+        ActivityEvent::Review { state, .. } => match state {
+            ReviewState::Commented | ReviewState::Dismissed => Some(UpdateKind::Reviewed),
+            ReviewState::Approved => Some(UpdateKind::Approved),
+            ReviewState::ChangesRequested => Some(UpdateKind::ChangesRequested),
+            ReviewState::Pending => None,
+        },
+        ActivityEvent::StateChanged { to, .. } => Some(match to {
+            StateChange::Merged => UpdateKind::Merged,
+            StateChange::Closed => UpdateKind::Closed,
+            StateChange::Reopened => UpdateKind::Reopened,
+        }),
+        ActivityEvent::ReviewRequested { user_login, .. } => mentions
+            .is_me(user_login.as_deref())
+            .then_some(UpdateKind::ReviewRequested),
+        ActivityEvent::Assigned { user_login, .. } => mentions
+            .is_me(user_login.as_deref())
+            .then_some(UpdateKind::Assigned),
     }
 }
 
@@ -835,5 +861,131 @@ mod tests {
         let facts = facts_with(vec![comment_at("opening", "2026-11-16T05:00:00Z")], None);
         assert!(!facts.has_person_reply());
         assert_eq!(facts.opened_at(), "2026-11-16T05:00:00Z");
+    }
+
+    #[test]
+    fn should_give_an_update_kind_only_to_real_updates() {
+        let review = |state, body: &str| ActivityEvent::Review {
+            id: "r".to_owned(),
+            url: None,
+            created_at: AT.to_owned(),
+            by_bot: false,
+            state,
+            body: body.to_owned(),
+        };
+        let state_changed = |to| ActivityEvent::StateChanged {
+            id: "s".to_owned(),
+            created_at: AT.to_owned(),
+            to,
+        };
+        let requested =
+            |user_login: Option<&str>, team: Option<&str>| ActivityEvent::ReviewRequested {
+                id: "rr".to_owned(),
+                user_login: user_login.map(str::to_owned),
+                team: team.map(str::to_owned),
+                created_at: AT.to_owned(),
+            };
+        let assigned = |user_login: Option<&str>| ActivityEvent::Assigned {
+            id: "a".to_owned(),
+            user_login: user_login.map(str::to_owned),
+            created_at: AT.to_owned(),
+        };
+        let opening = ActivityEvent::Comment {
+            id: "post".to_owned(),
+            body: "opening".to_owned(),
+            created_at: AT.to_owned(),
+            url: None,
+            by_bot: false,
+            in_review: false,
+        };
+        let comment_by = |by_bot, in_review| ActivityEvent::Comment {
+            id: "c".to_owned(),
+            body: "hi".to_owned(),
+            created_at: AT.to_owned(),
+            url: None,
+            by_bot,
+            in_review,
+        };
+        let cases = [
+            ("opening post", opening, Some(UpdateKind::Opened)),
+            (
+                "comment",
+                comment_by(false, false),
+                Some(UpdateKind::Commented),
+            ),
+            (
+                "bot comment",
+                comment_by(true, false),
+                Some(UpdateKind::Commented),
+            ),
+            ("inline review comment", comment_by(false, true), None),
+            (
+                "review with a body",
+                review(ReviewState::Commented, "looks fine"),
+                Some(UpdateKind::Reviewed),
+            ),
+            (
+                "bare review",
+                review(ReviewState::Commented, ""),
+                Some(UpdateKind::Reviewed),
+            ),
+            (
+                "dismissed review",
+                review(ReviewState::Dismissed, ""),
+                Some(UpdateKind::Reviewed),
+            ),
+            (
+                "approval",
+                review(ReviewState::Approved, ""),
+                Some(UpdateKind::Approved),
+            ),
+            (
+                "changes requested",
+                review(ReviewState::ChangesRequested, "fix"),
+                Some(UpdateKind::ChangesRequested),
+            ),
+            ("pending review", review(ReviewState::Pending, ""), None),
+            (
+                "merged",
+                state_changed(StateChange::Merged),
+                Some(UpdateKind::Merged),
+            ),
+            (
+                "closed",
+                state_changed(StateChange::Closed),
+                Some(UpdateKind::Closed),
+            ),
+            (
+                "reopened",
+                state_changed(StateChange::Reopened),
+                Some(UpdateKind::Reopened),
+            ),
+            (
+                "review requested from the user",
+                requested(Some("MockUser"), None),
+                Some(UpdateKind::ReviewRequested),
+            ),
+            (
+                "review requested from someone else",
+                requested(Some("other"), None),
+                None,
+            ),
+            (
+                "review requested from the user's team",
+                requested(None, Some("mock-org/frontend")),
+                None,
+            ),
+            ("review requested from a bot", requested(None, None), None),
+            (
+                "assigned to the user",
+                assigned(Some("mockuser")),
+                Some(UpdateKind::Assigned),
+            ),
+            ("assigned to someone else", assigned(Some("other")), None),
+            ("assigned to a non-user", assigned(None), None),
+        ];
+        for (name, event, expected) in cases {
+            assert_eq!(update_kind(&event, &mentions()), expected, "{name}");
+        }
     }
 }
