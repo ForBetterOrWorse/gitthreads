@@ -9,9 +9,9 @@ use crate::db::alert_rules;
 use crate::db::permissions;
 use crate::db::{auto_done_bots, auto_done_rules};
 use crate::dto::{
-    AlertRule, AlertScope, AuthMethod, AutoDoneBot, AutoDoneRule,
-    AutoDoneSetting, BotLookup, DeviceCode, DeviceSignInFailure, KnownBot, ProjectScopeStatus,
-    ReadProjectChangesSettings, SessionStatus, SignInError, StorageCause, validate_bot_login,
+    AlertRule, AlertScope, AuthMethod, AutoDoneBot, AutoDoneRule, AutoDoneSetting, BotLookup,
+    DeviceCode, DeviceSignInFailure, KnownBot, ProjectScopeStatus, ReadProjectChangesSettings,
+    SessionStatus, SignInError, StorageCause, validate_bot_login,
 };
 use crate::error::AppError;
 use crate::github::bots;
