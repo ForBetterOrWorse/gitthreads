@@ -6,7 +6,7 @@ import { OPENS_BROWSER_ICON } from '../external-button';
 import { ShortcutIconButton } from '../shortcut-icon-button';
 import { SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { formatRelative } from '../thread-list/list-metrics';
-import { ListRow } from '../thread-list/list-row';
+import { ListRow, type RowLayout } from '../thread-list/list-row';
 import styles from '../thread-list/list-row.module.css';
 import { newsKind, isKnownNewsKind } from './news-kind';
 
@@ -44,6 +44,8 @@ export function NewsRow({ post, index, offset, open, tabbable, selected, onToggl
   // A blog post has no labels, so its section fills the line a changelog post gives to labels.
   const meta = blog ? (post.kind ?? '') : shownProducts;
 
+  const layout: RowLayout = showKind ? 'labeledMeta' : meta !== '' ? 'meta' : 'title';
+
   return (
     <ListRow
       id={post.guid}
@@ -53,6 +55,7 @@ export function NewsRow({ post, index, offset, open, tabbable, selected, onToggl
       title={post.title}
       unread={unread}
       time={post.publishedAt}
+      layout={layout}
       open={open}
       tabbable={tabbable}
       selected={selected}
@@ -85,7 +88,7 @@ export function NewsRow({ post, index, offset, open, tabbable, selected, onToggl
         </div>
       </div>
       {showKind || meta !== '' ? (
-        <div className={showKind ? `${styles.meta} ${styles.labeledMeta}` : styles.meta}>
+        <div className={styles.meta}>
           {showKind ? <Label variant="secondary">{post.kind}</Label> : null}
           <span title={blog ? meta : labels} className={styles.repo}>
             {meta}

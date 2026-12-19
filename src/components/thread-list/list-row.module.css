@@ -16,8 +16,6 @@
   --row-block-size: var(--base-size-64);
   --action-count: 4;
   --row-title-line: calc(var(--text-body-size-medium) * var(--text-body-lineHeight-medium));
-  --row-meta-line: 0px;
-  --row-meta-gap: 0px;
   --row-tint: transparent;
   --row-overlay: none;
 }
@@ -27,11 +25,26 @@
   --action-count: 3;
 }
 
-.row:has(.meta) {
-  --row-meta-line: calc(var(--text-body-size-small) * var(--text-body-lineHeight-medium));
+/*
+ * Each layout sets the height of the line under the title (`--row-meta-line`) and the gap above it
+ * (`--row-meta-gap`). The time, the update label, and the layout's own rules read them.
+ *   title: the title alone, centered.
+ *   meta: a title and a metadata line.
+ *   labeledMeta: a metadata line that holds a pill, which is taller than text.
+ *   updateLine: a title alone, with an empty line below for the update label.
+ */
+.row[data-layout='title'] {
+  --row-meta-line: 0px;
+  --row-meta-gap: 0px;
 }
 
-.row:has(.labeledMeta) {
+.row[data-layout='meta'],
+.row[data-layout='updateLine'] {
+  --row-meta-line: calc(var(--text-body-size-small) * var(--text-body-lineHeight-medium));
+  --row-meta-gap: 0px;
+}
+
+.row[data-layout='labeledMeta'] {
   --row-meta-gap: var(--base-size-4);
   --row-meta-line: calc(var(--row-meta-gap) + var(--base-size-20));
 }
@@ -187,32 +200,35 @@
   color: var(--fgColor-muted);
   font-size: var(--text-body-size-small);
   line-height: var(--text-body-lineHeight-medium);
-  min-block-size: calc(var(--text-body-size-small) * var(--text-body-lineHeight-medium));
 }
 
 /*
- * A repository view row with an update has an empty metadata line, which holds the label's line. It keeps the checkbox, dot, and icon on the title line,
- * not centered on the empty two-line block.
+ * The updateLine layout (a repository view row with an update) reserves the line below the title for the label. It keeps the checkbox, dot, and icon on the title line,
+ * not centered on the two-line block.
  */
-.row:has(.emptyMeta) .content {
+.row[data-layout='updateLine'] .text {
+  min-block-size: calc(var(--row-title-line) + var(--row-meta-line));
+}
+
+.row[data-layout='updateLine'] .content {
   align-items: flex-start;
 }
 
-.row:has(.emptyMeta) .dot {
+.row[data-layout='updateLine'] .dot {
   margin-block-start: calc(var(--row-title-line) / 2 - var(--base-size-4));
 }
 
-.row:has(.emptyMeta) .icon {
+.row[data-layout='updateLine'] .icon {
   margin-block-start: calc(var(--row-title-line) / 2 - var(--base-size-8));
 }
 
-.row:has(.emptyMeta) > .cell:first-child {
+.row[data-layout='updateLine'] > .cell:first-child {
   align-self: flex-start;
   margin-block-start: calc(var(--row-block-size) / 2 - var(--row-meta-line) / 2 - var(--base-size-8));
 }
 
 /* Room for the category pill: the pill is taller than the text line and needs space below the title. */
-.labeledMeta {
+.row[data-layout='labeledMeta'] .meta {
   margin-block-start: var(--base-size-4);
   min-block-size: var(--base-size-20);
 }

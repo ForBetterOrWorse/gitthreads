@@ -22,7 +22,7 @@ import { isItemUnread, type ListItem } from '../../inbox/select-items';
 import type { SubjectType } from '../../ipc/bindings/SubjectType';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { TriageKind } from '../../store/inbox-store';
-import { ListRow } from './list-row';
+import { ListRow, type RowLayout } from './list-row';
 import { formatRelative } from './list-metrics';
 import { RowActions } from './row-actions';
 import { UPDATE_LABELS, updateSummary } from './update-labels';
@@ -157,6 +157,7 @@ export function ThreadRow({
   // An attention item has its own read state, so a read item shows no updates even while the thread has some.
   const updates = unread ? thread.updates : [];
   const updateKinds = updates.map((kind) => UPDATE_LABELS[kind]);
+  const layout: RowLayout = showRepoName ? (badges.length === 0 ? 'meta' : 'labeledMeta') : updates.length === 0 ? 'title' : 'updateLine';
   const label = [
     unread ? 'Unread' : null,
     state,
@@ -180,6 +181,7 @@ export function ThreadRow({
       unread={unread}
       time={time}
       update={updateSummary(updates)}
+      layout={layout}
       open={open}
       tabbable={tabbable}
       selected={selected}
@@ -201,7 +203,7 @@ export function ThreadRow({
         {thread.number === null ? null : <span className={styles.number}>{`#${thread.number}`}</span>}
       </div>
       {showRepoName ? (
-        <div className={badges.length === 0 ? styles.meta : `${styles.meta} ${styles.labeledMeta}`}>
+        <div className={styles.meta}>
           <span className={styles.repo}>{thread.repoFullName}</span>
           {badges.map((badge) => (
             <Label key={badge} variant="secondary">
@@ -209,9 +211,7 @@ export function ThreadRow({
             </Label>
           ))}
         </div>
-      ) : updates.length === 0 ? null : (
-        <div className={`${styles.meta} ${styles.emptyMeta}`} aria-hidden="true" />
-      )}
+      ) : null}
     </ListRow>
   );
 }
