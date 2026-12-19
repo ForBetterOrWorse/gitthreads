@@ -13,10 +13,11 @@
   background-color: var(--row-tint);
   background-image: var(--row-overlay);
   cursor: pointer;
-  --row-block-size: calc(var(--base-size-48) + var(--base-size-8));
+  --row-block-size: var(--base-size-64);
   --action-count: 4;
   --row-title-line: calc(var(--text-body-size-medium) * var(--text-body-lineHeight-medium));
   --row-meta-line: 0px;
+  --row-meta-gap: 0px;
   --row-tint: transparent;
   --row-overlay: none;
 }
@@ -31,7 +32,8 @@
 }
 
 .row:has(.labeledMeta) {
-  --row-meta-line: calc(var(--base-size-4) + var(--base-size-20));
+  --row-meta-gap: var(--base-size-4);
+  --row-meta-line: calc(var(--row-meta-gap) + var(--base-size-20));
 }
 
 .row::before {
@@ -236,7 +238,7 @@
 
 /*
  * The time lines up with the centered text block's title line, with or without a metadata line. The
- * update label sits under it at the metadata line's height. A row with no metadata line (a repository
+ * update label sits under it, centered on the metadata line (the category pill's line when there is one). A row with no metadata line (a repository
  * view) keeps the time on the title line, so the label sits a line lower than the text block.
  * The time and the label fade as one element.
  */
@@ -255,6 +257,10 @@
 }
 
 .update {
+  display: flex;
+  align-items: center;
+  margin-block-start: var(--row-meta-gap);
+  min-block-size: max(calc(var(--text-body-size-small) * var(--text-body-lineHeight-medium)), calc(var(--row-meta-line) - var(--row-meta-gap)));
   line-height: var(--text-body-lineHeight-medium);
 }
 

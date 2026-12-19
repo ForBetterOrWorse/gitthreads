@@ -154,7 +154,9 @@ export function ThreadRow({
   const team = showTeams && attention ? teamLabel(attention.teams, thread.orgLogin) : null;
   const badges = team === null ? categories : [...categories, team];
   const { icon: SubjectIcon, tone, state } = subjectVisual(thread);
-  const updateKinds = thread.updates.map((kind) => UPDATE_LABELS[kind]);
+  // An attention item has its own read state, so a read item shows no updates even while the thread has some.
+  const updates = unread ? thread.updates : [];
+  const updateKinds = updates.map((kind) => UPDATE_LABELS[kind]);
   const label = [
     unread ? 'Unread' : null,
     state,
@@ -177,7 +179,7 @@ export function ThreadRow({
       title={thread.title}
       unread={unread}
       time={time}
-      update={updateSummary(thread.updates)}
+      update={updateSummary(updates)}
       open={open}
       tabbable={tabbable}
       selected={selected}

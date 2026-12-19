@@ -37,11 +37,18 @@ describe('ThreadRow', () => {
   });
 
   it('should show the newest update kind with a count of the others, and name every kind to a screen reader', () => {
-    const thread = makeThread({ id: 't1', updates: ['commented', 'pushed'] });
+    const thread = makeThread({ id: 't1', unread: true, updates: ['commented', 'pushed'] });
     setupRow({ key: 't1', thread, attention: null });
 
     expect(screen.getByText('Commented +1')).toBeInTheDocument();
     expect(screen.getByRole('row')).toHaveAccessibleName(/Commented, Pushed$/);
+  });
+
+  it('should show no update on a read attention item while its thread has updates', () => {
+    const thread = makeThread({ id: 't1', unread: true, updates: ['commented'] });
+    setupRow({ key: 't1:review-requested', thread, attention: { ...attention, unread: false } });
+
+    expect(screen.queryByText('Commented')).not.toBeInTheDocument();
   });
 
   it('should leave out the category label in a category view', () => {
