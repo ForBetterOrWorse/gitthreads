@@ -41,10 +41,10 @@ jobs:
           manifest-file: .release-please-manifest.json
           skip-github-pull-request: true
 
-  # The pull request checks, on every system, run on the release commit before the build.
-  # The ruleset checked the release PR before the merge, but not the merged commit, and the
-  # release PR skips macOS. Other pushes skip this: the release PR's own checks rerun when
-  # release-pr updates it, so a broken main can't be released.
+  # The pull request checks, on every system, run on the release commit alongside the build,
+  # and publish waits for both. The ruleset checked the release PR before the merge, but not
+  # the merged commit, and the release PR skips macOS. Other pushes skip this: the release PR's
+  # own checks rerun when release-pr updates it, so a broken main can't be released.
   ci:
     needs: release-please
     if: needs.release-please.outputs.created == 'true'
@@ -81,8 +81,10 @@ jobs:
           skip-github-release: true
 
   # Runs repository code (pnpm install, the build), so it gets a read-only token.
+  # It doesn't wait for ci: building writes nothing anywhere users can see, and publish
+  # releases nothing until ci has passed too.
   build:
-    needs: [release-please, ci]
+    needs: release-please
     if: needs.release-please.outputs.created == 'true'
     strategy:
       # publish needs every leg, so a failed leg already blocks the release.
@@ -190,7 +192,7 @@ jobs:
   # Holds a write token, so it runs no repository code: no checkout. It accepts only the exact
   # files it expects from the build legs and builds every URL in latest.json itself.
   publish:
-    needs: [release-please, build]
+    needs: [release-please, ci, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

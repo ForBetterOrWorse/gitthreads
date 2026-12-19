@@ -97,6 +97,8 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
   - The release PR reruns after every merge, so it rechecks everything merged since the last release, on Windows and Ubuntu. It skips macOS, because GitHub's macOS runners are often unavailable, and a job that waits too long for one is cancelled.
   - The release commit runs every leg before the release builds.
 - **`test-rust` waits for `lint-workflows` and `test-webview`.** The multi-OS matrix is the costly part, so it does not start when a cheap check has already failed. A new push cancels the run in progress.
+- **Only `main` saves the Rust build cache.** That means the release commit's run, and every pull request reads its cache. A copy per pull request is about 1 GB per system, and a few of them fill the repository's 10 GB cache allowance, so GitHub evicts `main`'s copy. The cache holds only dependencies, and Cargo rebuilds any whose version changed. A pull request that bumps a crate therefore recompiles that crate on each push.
+- **CI builds keep only line tables for debug info** (`CARGO_PROFILE_DEV_DEBUG`). Panics still name the file and line, and the cache is much smaller than with full debug info.
 - **`pnpm build:web` comes first** because `tauri::generate_context!` embeds `dist/` at compile time, and a fresh checkout has none.
 - **Ubuntu 22.04** is the oldest Linux base the app supports. Building there keeps the Linux binary's glibc requirement low.
 - **Each OS compiles different code:** `objc2` on macOS, and a different credential store on each OS through `keyring`. A Rust change that passes locally on macOS can still fail on the other two.
