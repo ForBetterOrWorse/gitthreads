@@ -4,6 +4,8 @@ status: accepted
 amends:
   - 2026-11-18-local-bookmarks.md
   - 2026-11-28-action-queue.md
+amended-by:
+  - 2026-12-19-quiet-housekeeping-updates.md
 ---
 
 # ADR: Learn Done from the done listing
