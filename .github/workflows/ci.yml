@@ -81,8 +81,8 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          all='["macos-latest","windows-latest","ubuntu-22.04"]'
-          without_macos='["windows-latest","ubuntu-22.04"]'
+          all='["macos-26","windows-latest","ubuntu-24.04"]'
+          without_macos='["windows-latest","ubuntu-24.04"]'
           if [[ "$EVENT" != pull_request ]]; then
             os="$all"
           elif [[ "$HEAD_REF" == release-please--* ]]; then
