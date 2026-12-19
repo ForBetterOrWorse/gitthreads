@@ -660,14 +660,18 @@ pub enum SyncState {
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct SyncStatus {
     pub last_updated_at: Option<String>,
+    /// Present while the first sync since sign-in is still loading the inbox: how many threads still
+    /// wait for their first activity check before they show. `0` before the first listing arrives.
+    pub first_sync_left: Option<u32>,
     #[serde(flatten)]
     pub state: SyncState,
 }
 
 impl SyncStatus {
-    pub fn idle(last_updated_at: Option<String>) -> Self {
+    pub fn idle(last_updated_at: Option<String>, first_sync_left: Option<u32>) -> Self {
         Self {
             last_updated_at,
+            first_sync_left,
             state: SyncState::Idle,
         }
     }
@@ -741,7 +745,8 @@ impl InboxChanged {
 }
 
 /// What changed the stored threads outside any triage command. `FirstSync` is a sync of an account
-/// whose first sync since sign-in has not finished, and `Refresh` is the sync a Refresh press started;
+/// whose first sync since sign-in has not finished, which lasts until every thread had its first
+/// activity check, and `Refresh` is the sync a Refresh press started;
 /// the UI applies both at once instead of holding them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

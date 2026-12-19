@@ -20,7 +20,7 @@ const NOW = new Date('2026-06-01T12:00:00Z');
 const inDays = (days: number) => new Date(NOW.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
 
 const session: Session = { status: 'signedIn', account: null, authMethod: 'pat', tokenExpiresAt: inDays(60), mockMode: false };
-const sync = (state: 'idle' | 'offline'): SyncStatus => ({ state, lastUpdatedAt: null });
+const sync = (state: 'idle' | 'offline'): SyncStatus => ({ state, lastUpdatedAt: null, firstSyncLeft: null });
 
 const OFFLINE = /You're offline/;
 const RATE_LIMITED = /rate limit was reached/;
@@ -72,7 +72,9 @@ describe('AppBanners', () => {
     const FIRST_SYNC = /Loading your inbox from GitHub/;
     const announcer = vi.fn();
     const props = { session, onBannerDismissed: () => {} };
-    const syncing = (lastUpdatedAt: string | null): SyncStatus => ({ state: 'syncing', lastUpdatedAt });
+    const syncing = (lastUpdatedAt: string | null): SyncStatus => ({ state: 'syncing', lastUpdatedAt, firstSyncLeft: null });
+    const loading = (state: 'syncing' | 'idle', firstSyncLeft: number): SyncStatus => ({ state, lastUpdatedAt: null, firstSyncLeft });
+    const loaded: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z', firstSyncLeft: null };
 
     const showAfterDelay = () => act(() => vi.advanceTimersByTime(1000));
 
@@ -88,7 +90,7 @@ describe('AppBanners', () => {
     });
 
     it('should show the banner and announce its text during the first sync', () => {
-      useSyncStore.setState({ syncStatus: syncing(null) });
+      useSyncStore.setState({ syncStatus: loading('syncing', 0) });
       render(<AppBanners {...props} />);
       showAfterDelay();
 
@@ -96,22 +98,34 @@ describe('AppBanners', () => {
       expect(announcer).toHaveBeenCalledExactlyOnceWith('Loading your inbox from GitHub. This can take a few minutes.');
     });
 
+    it('should keep the banner between checks and update its count without announcing it again', () => {
+      useSyncStore.setState({ syncStatus: loading('idle', 1601) });
+      render(<AppBanners {...props} />);
+      showAfterDelay();
+      expect(announcer).toHaveBeenCalledExactlyOnceWith('Loading your inbox from GitHub. Notifications left: 1,601.');
+
+      act(() => useSyncStore.setState({ syncStatus: loading('syncing', 1200) }));
+
+      expect(screen.getByText('Loading your inbox from GitHub. Notifications left: 1,200.')).toBeInTheDocument();
+      expect(announcer).toHaveBeenCalledOnce();
+    });
+
     it('should announce Inbox loaded when the first sync ends', () => {
-      useSyncStore.setState({ syncStatus: syncing(null) });
+      useSyncStore.setState({ syncStatus: loading('idle', 1601) });
       render(<AppBanners {...props} />);
       showAfterDelay();
       announcer.mockClear();
 
-      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' } }));
+      act(() => useSyncStore.setState({ syncStatus: loaded }));
 
       expect(announcer).toHaveBeenCalledExactlyOnceWith('Inbox loaded');
     });
 
     it('should show no banner and announce nothing when the first sync ends within a second', () => {
-      useSyncStore.setState({ syncStatus: syncing(null) });
+      useSyncStore.setState({ syncStatus: loading('syncing', 0) });
       render(<AppBanners {...props} />);
       act(() => vi.advanceTimersByTime(500));
-      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' } }));
+      act(() => useSyncStore.setState({ syncStatus: loaded }));
       showAfterDelay();
 
       expect(screen.queryByText(FIRST_SYNC)).not.toBeInTheDocument();
@@ -123,26 +137,26 @@ describe('AppBanners', () => {
       render(<AppBanners {...props} />);
       announcer.mockClear();
       act(() => useSyncStore.setState({ syncStatus: syncing('2026-06-01T12:00:00Z') }));
-      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:01:00Z' } }));
+      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:01:00Z', firstSyncLeft: null } }));
 
       expect(screen.queryByText(FIRST_SYNC)).not.toBeInTheDocument();
       expect(announcer).not.toHaveBeenCalled();
     });
 
     it('should announce nothing when the app launches after a sync completed', () => {
-      useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' } });
+      useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z', firstSyncLeft: null } });
       render(<AppBanners {...props} />);
 
       expect(announcer).not.toHaveBeenCalled();
     });
 
     it('should leave the offline banner to announce when the first sync ends offline', () => {
-      useSyncStore.setState({ syncStatus: syncing(null) });
+      useSyncStore.setState({ syncStatus: loading('syncing', 1601) });
       render(<AppBanners {...props} />);
       showAfterDelay();
       announcer.mockClear();
 
-      act(() => useSyncStore.setState({ syncStatus: sync('offline') }));
+      act(() => useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: 1601 } }));
 
       expect(announcer).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(OFFLINE));
     });
@@ -153,9 +167,9 @@ describe('AppBanners', () => {
     const LAST_UPDATED = '2026-06-01T11:00:00Z';
     const status = (state: SyncStatus['state'], lastUpdatedAt: string | null = LAST_UPDATED): SyncStatus => {
       if (state === 'failing') {
-        return { state, retryAt: '2026-06-01T15:42:00Z', lastUpdatedAt };
+        return { state, retryAt: '2026-06-01T15:42:00Z', lastUpdatedAt, firstSyncLeft: null };
       }
-      return { state, lastUpdatedAt } as SyncStatus;
+      return { state, lastUpdatedAt, firstSyncLeft: null } as SyncStatus;
     };
     const setStatus = (next: SyncStatus) => act(() => useSyncStore.getState().setSyncStatus(next));
 
@@ -204,7 +218,7 @@ describe('AppBanners', () => {
       render(<AppBanners {...props} />);
 
       setStatus(status('failing'));
-      setStatus({ state: 'failing', retryAt: '2026-06-01T16:00:00Z', lastUpdatedAt: LAST_UPDATED });
+      setStatus({ state: 'failing', retryAt: '2026-06-01T16:00:00Z', lastUpdatedAt: LAST_UPDATED, firstSyncLeft: null });
       setAnnouncer(null);
 
       expect(announcer).toHaveBeenCalledExactlyOnceWith(`Couldn't update your inbox. You don't need to do anything. GitThreads will try again at ${formatTime('2026-06-01T15:42:00Z')}.`);
@@ -222,7 +236,7 @@ describe('AppBanners', () => {
       act(() => useGithubStatusStore.setState({ check: { status, checkedAt: NOW.toISOString(), stale: false } }));
     };
     const setSync = (next: SyncStatus) => act(() => useSyncStore.getState().setSyncStatus(next));
-    const failing: SyncStatus = { state: 'failing', retryAt: RETRY_AT, lastUpdatedAt: '2026-06-01T11:00:00Z' };
+    const failing: SyncStatus = { state: 'failing', retryAt: RETRY_AT, lastUpdatedAt: '2026-06-01T11:00:00Z', firstSyncLeft: null };
 
     it('should show one banner with the retry time when the sync fails during an outage', () => {
       setStatus(['Pull Requests'], [incident]);
@@ -246,7 +260,7 @@ describe('AppBanners', () => {
 
     it('should show no outage banner while offline', () => {
       setStatus(['Pull Requests']);
-      setSync({ state: 'offline', lastUpdatedAt: null });
+      setSync({ state: 'offline', lastUpdatedAt: null, firstSyncLeft: null });
       render(<AppBanners {...props} />);
 
       expect(screen.queryByText(OUTAGE)).not.toBeInTheDocument();
@@ -358,8 +372,8 @@ describe('AppBanners', () => {
     it.each<[string, SyncStatus, string | null]>([
       ['offline', sync('offline'), null],
       ['rate limited', sync('idle'), inDays(0.01)],
-      ['a failing sync', { state: 'failing', retryAt: SECOND, lastUpdatedAt: null }, null],
-      ['an unreadable sign-in', { state: 'signInUnreadable', lastUpdatedAt: null }, null],
+      ['a failing sync', { state: 'failing', retryAt: SECOND, lastUpdatedAt: null, firstSyncLeft: null }, null],
+      ['an unreadable sign-in', { state: 'signInUnreadable', lastUpdatedAt: null, firstSyncLeft: null }, null],
     ])('should stay hidden while %s', (_name, status, hold) => {
       useSyncStore.setState({ syncStatus: status, rateLimitResumeAt: hold });
       useQueueFailingStore.setState({ failing: failing(FIRST) });

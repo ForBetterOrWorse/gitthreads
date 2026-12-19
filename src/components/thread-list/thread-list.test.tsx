@@ -338,7 +338,7 @@ describe('ThreadList', () => {
   });
 
   it('should show skeleton rows during the first sync only while the inbox is empty', () => {
-    useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: null } });
+    useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: null, firstSyncLeft: 0 } });
     render(<ThreadList />);
 
     expect(screen.getByRole('status', { name: 'Loading threads' })).toBeInTheDocument();
@@ -735,7 +735,7 @@ describe('ThreadList', () => {
         arrange: () => {
           useInboxStore.setState({ threads: [] });
           useViewStore.setState({ nav: { kind: 'attention' } });
-          useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: null } });
+          useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: null, firstSyncLeft: 0 } });
         },
         check: () => {
           expect(screen.getByRole('status', { name: 'Loading items' })).toBeInTheDocument();
@@ -785,7 +785,7 @@ describe('ThreadList', () => {
   describe('triage actions', () => {
     const org: NavKey = { kind: 'repo', repo: 'acme/frontend' };
     const ok = { threads: [], removedThreadIds: [] };
-    const sync = { state: 'idle', lastUpdatedAt: null } as const;
+    const sync = { state: 'idle', lastUpdatedAt: null, firstSyncLeft: null } as const;
     // Threads that are not bookmarked, so Done removes them from the view.
     const plain = (count: number) => makeThreads(count).map((item) => ({ ...item, bookmarked: false }));
     const row = (title: string) => screen.getByRole('row', { name: new RegExp(`${title} #1,`) });
@@ -908,7 +908,7 @@ describe('ThreadList', () => {
       const user = userEvent.setup();
       const markDone = vi.fn(() => ok);
       installTauriMocks({ mark_done: markDone });
-      useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+      useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } });
       useInboxStore.setState({ threads: plain(2) });
       useViewStore.setState({ selection: new Set(['id-0']) });
       render(<ThreadList />);

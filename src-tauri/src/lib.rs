@@ -91,7 +91,7 @@ fn build_state(
     )?;
     let sync_status = conn
         .as_ref()
-        .map_or_else(|| SyncStatus::idle(None), stored_status);
+        .map_or_else(|| SyncStatus::idle(None, None), stored_status);
     Ok(AppState {
         launch,
         config,

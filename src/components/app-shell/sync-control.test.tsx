@@ -11,7 +11,7 @@ import { installTauriMocks } from '../../test/tauri-mocks';
 import { makeThread } from '../conversation/conversation-fixtures';
 import { SyncControl } from './sync-control';
 
-const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' };
+const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z', firstSyncLeft: null };
 
 function renderControl(syncStatus: SyncStatus | null) {
   useSyncStore.setState({ syncStatus });

@@ -13,7 +13,7 @@ import { setAnnouncer } from '../live-region/announce';
 import { AppShell } from './app-shell';
 
 const session: Session = { status: 'signedIn', account: null, authMethod: 'pat', tokenExpiresAt: '2099-01-01T00:00:00Z', mockMode: true };
-const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' };
+const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z', firstSyncLeft: null };
 
 // jsdom has no layout, so the list's virtualizer reads its viewport size from `clientHeight`.
 const originalHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');

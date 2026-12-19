@@ -408,7 +408,7 @@ describe('useKeyboardShortcuts', () => {
     const user = userEvent.setup();
     const messages: string[] = [];
     setAnnouncer((message) => messages.push(message));
-    useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+    useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } });
     render(<Harness />);
     focusRow('Alpha');
 
@@ -422,7 +422,7 @@ describe('useKeyboardShortcuts', () => {
     const user = userEvent.setup();
     const messages: string[] = [];
     setAnnouncer((message) => messages.push(message));
-    useSyncStore.setState({ syncStatus: { state: 'rateLimited', resumeAt: new Date(Date.now() + 60_000).toISOString(), lastUpdatedAt: null } });
+    useSyncStore.setState({ syncStatus: { state: 'rateLimited', resumeAt: new Date(Date.now() + 60_000).toISOString(), lastUpdatedAt: null, firstSyncLeft: null } });
     render(<Harness />);
     focusRow('Alpha');
 
@@ -434,7 +434,7 @@ describe('useKeyboardShortcuts', () => {
 
   it.each(['{Shift>}R{/Shift}', 'b', '{Shift>}B{/Shift}'])('should still run %s while offline', async (key) => {
     const user = userEvent.setup();
-    useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+    useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } });
     render(<Harness />);
     focusRow('Alpha');
 
@@ -447,7 +447,7 @@ describe('useKeyboardShortcuts', () => {
     const user = userEvent.setup();
     const messages: string[] = [];
     setAnnouncer((message) => messages.push(message));
-    useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+    useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } });
     render(<Harness />);
     focusRow('Alpha');
 

@@ -301,11 +301,11 @@ describe('NavTree', () => {
 
   it('should show skeleton rows only while the first sync has no threads', () => {
     useInboxStore.setState({ threads: [] });
-    useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: null } });
+    useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: null, firstSyncLeft: 0 } });
     render(<NavTree />);
     expect(screen.getByRole('status', { name: 'Loading inbox' })).toBeInTheDocument();
 
-    act(() => useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: '2026-06-01T12:00:00Z' } }));
+    act(() => useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: '2026-06-01T12:00:00Z', firstSyncLeft: null } }));
 
     expect(screen.queryByRole('status', { name: 'Loading inbox' })).not.toBeInTheDocument();
   });

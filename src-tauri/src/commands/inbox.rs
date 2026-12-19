@@ -249,7 +249,7 @@ mod tests {
         tx.commit().unwrap();
         fill_activity(&conn);
         let db: ClosableDb = Mutex::new(Some(conn));
-        let status = SyncStatus::idle(Some("2026-11-16T07:00:00Z".to_owned()));
+        let status = SyncStatus::idle(Some("2026-11-16T07:00:00Z".to_owned()), None);
         let hold = RateLimitHold {
             resume_at: "2026-11-16T07:05:00Z".to_owned(),
         };
@@ -265,7 +265,7 @@ mod tests {
     #[test]
     fn should_read_an_empty_inbox_when_signed_out() {
         let db: ClosableDb = Mutex::new(None);
-        let inbox = read_inbox(&db, SyncStatus::idle(None), None, None).unwrap();
+        let inbox = read_inbox(&db, SyncStatus::idle(None, None), None, None).unwrap();
         assert!(inbox.threads.is_empty());
     }
 

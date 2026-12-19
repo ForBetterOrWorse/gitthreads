@@ -22,9 +22,9 @@ describe('runTriageAction', () => {
   describe('while GitHub is unavailable', () => {
     const IN_AN_HOUR = new Date(Date.now() + 3_600_000).toISOString();
     const states = {
-      offline: () => useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } }),
-      'rate limited': () => useSyncStore.setState({ syncStatus: { state: 'rateLimited', lastUpdatedAt: null, resumeAt: IN_AN_HOUR } }),
-      online: () => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null } }),
+      offline: () => useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } }),
+      'rate limited': () => useSyncStore.setState({ syncStatus: { state: 'rateLimited', lastUpdatedAt: null, firstSyncLeft: null, resumeAt: IN_AN_HOUR } }),
+      online: () => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null, firstSyncLeft: null } }),
     };
     const gated = new Set<TriageKind>(['done', 'read', 'subscribe', 'unsubscribe']);
     const kinds: TriageKind[] = ['done', 'read', 'unread', 'bookmark', 'unbookmark', 'subscribe', 'unsubscribe'];

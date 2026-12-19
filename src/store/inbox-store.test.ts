@@ -12,7 +12,7 @@ import { usePreferencesStore } from './preferences-store';
 import { useViewStore } from './view-store';
 import { useWindowFocusStore } from './window-focus-store';
 
-const sync = { state: 'idle', lastUpdatedAt: null } as const;
+const sync = { state: 'idle', lastUpdatedAt: null, firstSyncLeft: null } as const;
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

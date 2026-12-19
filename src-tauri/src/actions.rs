@@ -1234,7 +1234,7 @@ mod tests {
                     Arc::clone(&credentials) as Arc<dyn CredentialStore>,
                 )),
                 db: Arc::new(Mutex::new(Some(conn))),
-                status: Arc::new(Mutex::new(SyncStatus::idle(None))),
+                status: Arc::new(Mutex::new(SyncStatus::idle(None, None))),
                 recently_done: Arc::new(RecentlyDone::default()),
                 events: Arc::clone(&recorder) as Arc<dyn ActionEvents>,
                 sleeper: Arc::clone(&time) as Arc<dyn Sleeper>,

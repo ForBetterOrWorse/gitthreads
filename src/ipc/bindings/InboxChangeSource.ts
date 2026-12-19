@@ -2,7 +2,8 @@
 
 /**
  * What changed the stored threads outside any triage command. `FirstSync` is a sync of an account
- * whose first sync since sign-in has not finished, and `Refresh` is the sync a Refresh press started;
+ * whose first sync since sign-in has not finished, which lasts until every thread had its first
+ * activity check, and `Refresh` is the sync a Refresh press started;
  * the UI applies both at once instead of holding them.
  */
 export type InboxChangeSource = "sync" | "firstSync" | "refresh" | "import" | "userAction";

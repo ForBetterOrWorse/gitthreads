@@ -8,7 +8,7 @@ import { useSessionStore } from '../../store/session-store';
 import { refreshInbox } from '../../ipc/commands';
 import { selectCurrentStatus, useGithubStatusStore } from '../../store/github-status-store';
 import { useViewStore } from '../../store/view-store';
-import { selectFailingRetryAt, selectSyncFailureBanner, useSyncStore } from '../../store/sync-store';
+import { selectFailingRetryAt, selectLoadingInbox, selectSyncFailureBanner, useSyncStore } from '../../store/sync-store';
 import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
 import { signOutErrorText } from '../sign-in/sign-out-error-text';
 import { describeGithubOutage, describeQueueFailing, describeSyncFailure } from '../feedback/github-errors';
@@ -24,6 +24,10 @@ import { InstallFailedBanner } from './install-failed-banner';
 import { useDelayedShow } from './use-delayed-show';
 
 const FIRST_SYNC_TEXT = 'Loading your inbox from GitHub. This can take a few minutes.';
+
+function firstSyncText(left: number): string {
+  return left > 0 ? `Loading your inbox from GitHub. Notifications left: ${left.toLocaleString()}.` : FIRST_SYNC_TEXT;
+}
 /** A first sync shorter than this finishes before the banner would show, so the inbox does not jump. */
 const FIRST_SYNC_BANNER_DELAY_MS = 1000;
 const EXPIRY_WARNING_MS = 7 * 24 * 60 * 60 * 1000;
@@ -72,8 +76,9 @@ export function AppBanners({ session, onReplaceToken, onBannerDismissed }: AppBa
   // Primitives only, so a check that finishes with nothing new does not render the banners again.
   const statusKnown = useSyncStore((store) => store.syncStatus !== null);
   const offline = useSyncStore((store) => store.syncStatus?.state === 'offline');
-  const syncing = useSyncStore((store) => store.syncStatus?.state === 'syncing');
   const hasSynced = useSyncStore((store) => (store.syncStatus?.lastUpdatedAt ?? null) !== null);
+  const firstSyncLeft = useSyncStore((store) => store.syncStatus?.firstSyncLeft ?? null);
+  const loadingInbox = useSyncStore(selectLoadingInbox);
   const [dismissed, setDismissed] = useState(readDismissed);
   const [readForSession, setReadForSession] = useState(session);
 
@@ -119,16 +124,19 @@ export function AppBanners({ session, onReplaceToken, onBannerDismissed }: AppBa
   // The key keeps a new retry time from announcing again.
   useAnnounceOnShow(!statusKnown ? undefined : queueText, { key: 'queue-failing' });
 
-  // An offline or rate limited end with nothing loaded drops this banner without an announcement; the connection banner takes over.
-  const firstSync = useDelayedShow(syncing && !hasSynced, FIRST_SYNC_BANNER_DELAY_MS);
-  useAnnounceOnShow(!statusKnown ? undefined : firstSync ? FIRST_SYNC_TEXT : null, { key: 'first-sync' });
+  // Going offline or rate limited drops this banner without an announcement; the connection banner takes over.
+  const firstSync = useDelayedShow(loadingInbox, FIRST_SYNC_BANNER_DELAY_MS);
+  const firstSyncBannerText = firstSync && firstSyncLeft !== null ? firstSyncText(firstSyncLeft) : null;
+  // The key keeps a new count from announcing again.
+  useAnnounceOnShow(!statusKnown ? undefined : firstSyncBannerText, { key: 'first-sync' });
   const wasFirstSync = useRef(false);
+  const firstSyncDone = firstSyncLeft === null;
   useEffect(() => {
-    if (wasFirstSync.current && hasSynced) {
+    if (wasFirstSync.current && firstSyncDone) {
       announce('Inbox loaded');
     }
     wasFirstSync.current = firstSync;
-  }, [firstSync, hasSynced]);
+  }, [firstSync, firstSyncDone]);
 
   const signOutError = useSessionStore((state) => state.signOutError);
   const signOut = useSessionStore((state) => state.signOut);
@@ -164,9 +172,9 @@ export function AppBanners({ session, onReplaceToken, onBannerDismissed }: AppBa
   return (
     <>
       <BannerSlot>
-        {firstSync ? (
+        {firstSyncBannerText ? (
           <Banner title="Loading inbox" hideTitle variant="info" flush>
-            <Banner.Description>{FIRST_SYNC_TEXT}</Banner.Description>
+            <Banner.Description>{firstSyncBannerText}</Banner.Description>
           </Banner>
         ) : null}
       </BannerSlot>
