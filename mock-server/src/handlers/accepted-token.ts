@@ -12,6 +12,29 @@ export function tokenKind(token: string): string {
   return token.slice(0, token.lastIndexOf('_'));
 }
 
+export const BASE_SCOPES = ['notifications', 'read:org', 'repo'];
+
+/** The classic scopes a token carries, or null for a token that has none to report (fine-grained). Issued `gho_` tokens carry what their device flow granted. */
+export function tokenScopes(state: Pick<MockState, 'oauth'>, token: string): string[] | null {
+  const kind = tokenKind(token);
+  if (kind === 'ghp_missing_repo') {
+    return ['notifications', 'read:org'];
+  }
+  if (kind === 'ghp_extra_scopes') {
+    return [...BASE_SCOPES, 'user', 'workflow'];
+  }
+  if (kind === 'ghp_read_project') {
+    return ['notifications', 'read:org', 'read:project', 'repo'];
+  }
+  if (kind === 'ghp_project') {
+    return ['notifications', 'project', 'read:org', 'repo'];
+  }
+  if (token.startsWith('github_pat_')) {
+    return null;
+  }
+  return state.oauth.tokenScopes.get(token) ?? BASE_SCOPES;
+}
+
 /** The mock server knows classic (`ghp_*`), fine-grained (`github_pat_*`), and OAuth (`gho_*`) tokens. Anything else is refused like GitHub refuses an unknown token. */
 function hasKnownPrefix(token: string): boolean {
   return token.startsWith('ghp_') || token.startsWith('github_pat_') || token.startsWith('gho_');

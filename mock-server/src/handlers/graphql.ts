@@ -3,7 +3,7 @@ import { graphql, type GraphQLHandler, type GraphQLVariables } from 'msw/graphql
 import type { MockBranchChange, MockConversation, MockDiscussionConversation, MockFailureKind, MockFailureOperation, MockInbox, MockIssueConversation, MockPullRequestConversation, MockThread } from '../data/generate-inbox';
 import type { AccountName } from '../accounts';
 import { type MockState, nextUpdateTime } from '../mock-state';
-import { authenticate } from './accepted-token';
+import { authenticate, tokenScopes } from './accepted-token';
 import {
   type ActivityRef,
   commitShape,
@@ -193,12 +193,8 @@ const repositoryOperations: Operation[] = [
     kind: 'query',
     path: ['repository', 'issue'],
     repoOf: (_inbox, variables) => repoName(variables),
-    resolve: (inbox, variables, _changed, query) => lookup(inbox, variables, 'issue', 'issue', 'an Issue', (issue) => issueShape(
-      issue,
-      variables.after as string | null | undefined,
-      query.includes('... on AddedToProjectV2Event'),
-      query.includes('projectEvents: timelineItems'),
-    )),
+    resolve: (inbox, variables, _changed, query) =>
+      lookup(inbox, variables, 'issue', 'issue', 'an Issue', (issue) => issueShape(issue, variables.after as string | null | undefined, query.includes('... on AddedToProjectV2Event'), query.includes('projectEvents: timelineItems'))),
     failable: { operation: 'conversation', threadOf: (inbox, variables) => findThread(inbox, variables, 'issue') },
   },
   {
@@ -206,12 +202,10 @@ const repositoryOperations: Operation[] = [
     kind: 'query',
     path: ['repository', 'pullRequest'],
     repoOf: (_inbox, variables) => repoName(variables),
-    resolve: (inbox, variables, _changed, query) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => pullRequestShape(
-      pullRequest,
-      variables.after as string | null | undefined,
-      query.includes('... on AddedToProjectV2Event'),
-      query.includes('projectEvents: timelineItems'),
-    )),
+    resolve: (inbox, variables, _changed, query) =>
+      lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) =>
+        pullRequestShape(pullRequest, variables.after as string | null | undefined, query.includes('... on AddedToProjectV2Event'), query.includes('projectEvents: timelineItems'))
+      ),
     failable: { operation: 'conversation', threadOf: (inbox, variables) => findThread(inbox, variables, 'pullRequest') },
   },
   {
@@ -381,6 +375,15 @@ function bearerToken(request: Request): string | null {
   return header.replace(/^(token|bearer)\s+/i, '').trim() || null;
 }
 
+/** GitHub fails a whole query that has fields on project event types when the token lacks `read:project`: `data` is null and the error has no `path`. */
+function insufficientScopes(query: string, tokenScopeList: string[]): Response {
+  const offset = query.indexOf('... on AddedToProjectV2Event');
+  const before = query.slice(0, offset).split('\n');
+  const message = `Your token has not been granted the required scopes to execute this query. The 'id' field requires one of the following scopes: ['read:project'], but your token has only been granted the: [${tokenScopeList.map((scope) => `'${scope}'`).join(', ')}] scopes. Please modify your token's OAuth Scopes at https://github.com/settings/tokens.`;
+  const errors = [{ type: 'INSUFFICIENT_SCOPES', locations: [{ line: before.length, column: before[before.length - 1].length + 1 }], message }];
+  return HttpResponse.json({ data: null, errors });
+}
+
 function badCredentials(): Response {
   return Response.json({ message: 'Bad credentials' }, { status: 401 });
 }
@@ -420,6 +423,10 @@ export function createGraphqlHandlers(state: MockState, { sleep = defaultSleep }
       if (rateLimited) {
         const errors = [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }];
         return HttpResponse.json({ data: wantsRateLimit ? extra : null, errors });
+      }
+      const scopes = tokenScopes(state, token as string);
+      if (scopes !== null && query.includes('... on AddedToProjectV2Event') && !scopes.includes('read:project')) {
+        return insufficientScopes(query, scopes);
       }
       return respond(account, query, variables, extra);
     });

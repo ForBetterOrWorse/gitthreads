@@ -37,7 +37,9 @@ interface GraphqlBody {
 }
 
 async function run(state: MockState, operationName: string, variables: Record<string, unknown>, options: { token?: string | null; sleep?: (ms: number) => Promise<void>; query?: string } = {}) {
-  const { token = 'ghp_mainuser', sleep, query = queries[operationName] } = options;
+  const { sleep, query = queries[operationName] } = options;
+  // A query with the project part needs a token that can read projects.
+  const { token = query.includes('... on AddedToProjectV2Event') ? 'ghp_read_project_mainuser' : 'ghp_mainuser' } = options;
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (token !== null) {
     headers.authorization = `token ${token}`;
@@ -180,22 +182,10 @@ describe('project events in conversation queries', () => {
     { kind: 'pullRequest', operation: 'PullRequestConversation', field: 'pullRequest' },
   ] as const)('should return the project-event count without project fields by default for $kind', async ({ kind, operation, field }) => {
     const state = createState();
-    const { conversation, owner, name } = threadOfKind(
-      state.accounts.mainuser.inbox,
-      kind,
-      (candidate) => candidate.timeline.some((item) =>
-        item.type === 'added-to-project' ||
-        item.type === 'removed-from-project' ||
-        item.type === 'project-status-changed' ||
-        (kind === 'issue' && item.type === 'converted-from-draft'),
-      ),
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, kind, (candidate) =>
+      candidate.timeline.some((item) => item.type === 'added-to-project' || item.type === 'removed-from-project' || item.type === 'project-status-changed' || (kind === 'issue' && item.type === 'converted-from-draft'))
     );
-    const projectEvents = conversation.timeline.filter((item) =>
-      item.type === 'added-to-project' ||
-      item.type === 'removed-from-project' ||
-      item.type === 'project-status-changed' ||
-      (kind === 'issue' && item.type === 'converted-from-draft'),
-    );
+    const projectEvents = conversation.timeline.filter((item) => item.type === 'added-to-project' || item.type === 'removed-from-project' || item.type === 'project-status-changed' || (kind === 'issue' && item.type === 'converted-from-draft'));
     const variables = { owner, name, number: conversation.number };
     const query = withField(operation, PROJECT_EVENT_COUNT);
 
@@ -203,30 +193,65 @@ describe('project events in conversation queries', () => {
     const result = body.data?.repository[field];
 
     expect(result.projectEvents.totalCount).toBe(projectEvents.length);
-    expect(result.timelineItems.nodes.filter(({ __typename }: { __typename: string }) =>
-      ['AddedToProjectV2Event', 'RemovedFromProjectV2Event', 'ProjectV2ItemStatusChangedEvent', 'ConvertedFromDraftEvent'].includes(__typename),
-    )).toEqual([]);
+    expect(result.timelineItems.nodes.filter(({ __typename }: { __typename: string }) => ['AddedToProjectV2Event', 'RemovedFromProjectV2Event', 'ProjectV2ItemStatusChangedEvent', 'ConvertedFromDraftEvent'].includes(__typename))).toEqual([]);
   });
 
   it('should include project events when the query contains the optional fragments', async () => {
     const state = createState();
-    const { conversation, owner, name } = threadOfKind(
-      state.accounts.mainuser.inbox,
-      'issue',
-      (candidate) => candidate.timeline.some((item) => item.type === 'added-to-project'),
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, 'issue', (candidate) => candidate.timeline.some((item) => item.type === 'added-to-project'));
+
+    const { body } = await run(
+      state,
+      'IssueConversation',
+      {
+        owner,
+        name,
+        number: conversation.number,
+      },
+      {
+        query: withField('IssueConversation', PROJECT_EVENT_PART),
+      }
     );
 
-    const { body } = await run(state, 'IssueConversation', {
-      owner,
-      name,
-      number: conversation.number,
-    }, {
-      query: withField('IssueConversation', PROJECT_EVENT_PART),
-    });
+    expect(body.data?.repository.issue.timelineItems.nodes).toEqual(expect.arrayContaining([expect.objectContaining({ __typename: 'AddedToProjectV2Event' })]));
+  });
+});
 
-    expect(body.data?.repository.issue.timelineItems.nodes).toEqual(
-      expect.arrayContaining([expect.objectContaining({ __typename: 'AddedToProjectV2Event' })]),
-    );
+describe('project scope', () => {
+  const projectQuery = withField('IssueConversation', PROJECT_EVENT_PART);
+
+  function projectIssue(state: MockState) {
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, 'issue', (candidate) => candidate.timeline.some((item) => item.type === 'added-to-project'));
+    return { owner, name, number: conversation.number };
+  }
+
+  it('should fail the whole query with INSUFFICIENT_SCOPES when the token lacks read:project', async () => {
+    const state = createState();
+
+    const { status, body } = await run(state, 'IssueConversation', projectIssue(state), { query: projectQuery, token: 'ghp_mainuser' });
+
+    expect(status).toBe(200);
+    expect(body.data).toBeNull();
+    expect(body.errors).toEqual([expect.objectContaining({ type: 'INSUFFICIENT_SCOPES', message: expect.stringContaining("only been granted the: ['notifications', 'read:org', 'repo']") })]);
+    expect(body.errors?.[0].path).toBeUndefined();
+  });
+
+  it('should return project rows for a token with read:project', async () => {
+    const state = createState();
+
+    const { body } = await run(state, 'IssueConversation', projectIssue(state), { query: projectQuery, token: 'ghp_read_project_mainuser' });
+
+    expect(body.errors).toBeUndefined();
+    expect(body.data?.repository.issue.timelineItems.nodes).toEqual(expect.arrayContaining([expect.objectContaining({ __typename: 'AddedToProjectV2Event' })]));
+  });
+
+  it('should answer a query without the project part for a token that lacks read:project', async () => {
+    const state = createState();
+
+    const { body } = await run(state, 'IssueConversation', projectIssue(state), { query: withField('IssueConversation', PROJECT_EVENT_COUNT) });
+
+    expect(body.errors).toBeUndefined();
+    expect(body.data?.repository.issue).toBeTruthy();
   });
 });
 
@@ -870,10 +895,7 @@ describe('conversation events', () => {
     const pullRequestQuery = withField('PullRequestConversation', PROJECT_EVENT_PART);
     const issueQuery = withField('IssueConversation', PROJECT_EVENT_PART);
     const conversation = (
-      await Promise.all([
-        ...pullRequests.map((thread) => conversationNodes(state, 'PullRequestConversation', thread, pullRequestQuery)),
-        ...issues.map((thread) => conversationNodes(state, 'IssueConversation', thread, issueQuery)),
-      ])
+      await Promise.all([...pullRequests.map((thread) => conversationNodes(state, 'PullRequestConversation', thread, pullRequestQuery)), ...issues.map((thread) => conversationNodes(state, 'IssueConversation', thread, issueQuery))])
     ).flat();
     const activity = await Promise.all(
       [...pullRequests, ...issues].map(async ({ notification, conversation: thread }) => {
