@@ -371,6 +371,24 @@ describe('inbox store', () => {
       expect(useInboxStore.getState().threads[0]).toEqual(makeThread('a', owned));
     });
 
+    it('should drop the update kinds at once when the thread is marked read', () => {
+      installTauriMocks({ mark_read: () => new Promise(() => undefined) });
+      useInboxStore.setState({ threads: [makeThread('a', { updates: ['commented'] })] });
+
+      void useInboxStore.getState().applyAction('read', ['a']);
+
+      expect(useInboxStore.getState().visibleThreads()[0].updates).toEqual([]);
+    });
+
+    it('should show the update kinds a returned row has after Mark as unread', async () => {
+      installTauriMocks({ mark_unread: () => ({ threads: [makeThread('a', { updates: ['approved'] })], removedThreadIds: [] }) });
+      useInboxStore.setState({ threads: [makeThread('a', { unread: false })] });
+
+      await useInboxStore.getState().applyAction('unread', ['a']);
+
+      expect(useInboxStore.getState().threads[0].updates).toEqual(['approved']);
+    });
+
     it('should neither add nor reveal attention items the screen does not show', async () => {
       const shown = makeThread('a', { attention: [attentionItem('mention')] });
       const returned = makeThread('a', { unread: false, attention: [attentionItem('mention', false), attentionItem('assign')] });

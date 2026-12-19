@@ -15,6 +15,8 @@ type ListRowProps = {
   unread: boolean;
   /** ISO time shown in the time cell. */
   time: string;
+  /** What changed since the user last read it, shown under the time. The accessible name in `label` lists it in full. */
+  update?: string | null;
   open: boolean;
   /** The one row (and its controls) in the tab order. */
   tabbable: boolean;
@@ -49,6 +51,7 @@ export function ListRow({
   title,
   unread,
   time,
+  update = null,
   open,
   tabbable,
   selected,
@@ -111,9 +114,12 @@ export function ListRow({
         <div className={styles.text}>{children}</div>
       </div>
       <div role="gridcell" className={`${styles.cell} ${styles.trailing}`}>
-        <span className={styles.time}>
-          <RelativeTime date={new Date(time)} />
-        </span>
+        <div className={styles.stamp}>
+          <span className={styles.time}>
+            <RelativeTime date={new Date(time)} />
+          </span>
+          {update ? <span className={styles.update}>{update}</span> : null}
+        </div>
         <div className={styles.actions}>{actions}</div>
       </div>
     </div>

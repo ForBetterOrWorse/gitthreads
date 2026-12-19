@@ -89,7 +89,7 @@ export function ThreadList() {
   const inYourPrs = nav.kind === 'authored' && nav.subject === 'pr';
   const mergedBranches = useDeleteMergedBranches(inYourPrs ? deletableYourPrs(items.map((item) => item.thread)) : [], inYourPrs);
   const showRepoName = showsRepoName(nav, scope, query);
-  const showCategory = nav.kind === 'inbox' || (nav.kind === 'attention' && nav.category === undefined);
+  const showCategory = nav.kind === 'attention' && nav.category === undefined;
   const showTeams = isTeamList(nav);
   const { exiting, entering, sliding } = useRowMotion(items, rowOffsets, JSON.stringify([nav, filters, query, scope]));
 
