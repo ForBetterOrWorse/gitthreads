@@ -63,7 +63,7 @@ jobs:
   # Picks the systems test-rust runs on, if any. A pull request that leaves the Rust code, the
   # bindings, and this file alone skips test-rust. The release pull request rechecks everything
   # merged since the last release on Windows and Linux, and the release commit gets every
-  # system before it builds. The release pull request skips macOS, because GitHub's macOS
+  # system before it publishes. The release pull request skips macOS, because GitHub's macOS
   # runners are often unavailable and it reruns after every merge.
   # Runs no repository code: no checkout.
   rust-systems:
@@ -107,6 +107,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
+    env:
+      # Panics and backtraces still name the file and line, and the build cache is a fraction of
+      # its size with full debug info. No one attaches a debugger in CI.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -132,6 +136,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: src-tauri
+          # Only main saves: the release commit's run (release.yml), which every pull request can
+          # read. A cache per pull request is a full copy per system, and a few of them fill the
+          # repository's 10 GB, so GitHub evicts main's. The cache holds only dependencies, and
+          # Cargo rebuilds any whose version changed, so an older cache costs time, never correctness.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # On every OS that runs, because each compiles code the others don't.
       - run: pnpm lint:rust
       - run: pnpm test:rust
