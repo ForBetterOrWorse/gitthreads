@@ -24,7 +24,7 @@ const DESCRIPTION = [
   "Shows when a thread is added to or removed from a project, or the thread's status in the project changes.",
   'Requires the `read:project` scope. This scope can read every GitHub project you have access to, including private ones.',
 ];
-const BROWSER_LINE = 'When you turn on this setting, GitHub opens in your browser to approve the scope.';
+const BROWSER_LINE = 'When you turn on this setting, GitThreads shows a code to enter on GitHub.';
 const TOKEN_LINE = 'Go to [token settings] and add the `read:project` scope to your token, then turn on this setting.';
 
 const SCOPE_MISSING = "Your token doesn't have the `read:project` scope. Go to [GitHub] and add it to your token, then turn on this setting.";

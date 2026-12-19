@@ -75,8 +75,8 @@ describe('PermissionsSettings', () => {
   });
 
   it.each([
-    ['pat', 'token settings', 'GitHub opens in your browser'],
-    ['oauth', 'GitHub opens in your browser', 'token settings'],
+    ['pat', 'token settings', 'GitThreads shows a code to enter on GitHub'],
+    ['oauth', 'GitThreads shows a code to enter on GitHub', 'token settings'],
   ] as const)('should show the %s instruction and not the other', async (authMethod, shown, hidden) => {
     signInWith(authMethod);
     setup(off);
