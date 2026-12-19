@@ -12,7 +12,7 @@ import { useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
-import { installTauriMocks } from '../../test/tauri-mocks';
+import { emitMockEvent, installTauriMocks } from '../../test/tauri-mocks';
 import { setAnnouncer } from '../live-region/announce';
 import { makeCiRun, makeConversation, makeThread } from './conversation-fixtures';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
@@ -925,6 +925,52 @@ describe('ConversationPane', () => {
     await screen.findByText(/acme-org hasn't approved GitThreads/);
 
     expect(screen.queryByRole('button', { name: 'Use a token' })).not.toBeInTheDocument();
+  });
+
+  describe('project changes', () => {
+    it.each([
+      ['pullRequest', 'pull request'],
+      ['issue', 'issue'],
+    ] as const)('should end a %s that hides project changes with a footer that opens Permissions', async (kind, noun) => {
+      const user = userEvent.setup();
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ kind, projectEvents: { kind: 'hidden', count: 2 } }) });
+      open([makeThread()]);
+      render(<ConversationPane />);
+
+      expect(await screen.findByText(`This ${noun} has project changes that aren't shown because Read project changes is off.`, { exact: false })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Open Permissions settings' }));
+
+      expect(useViewStore.getState().screen).toBe('settings');
+      expect(useViewStore.getState().settingsSection).toBe('permissions');
+    });
+
+    it.each([
+      ['no hidden changes', { kind: 'hidden', count: 0 }],
+      ['included changes', { kind: 'included' }],
+      ['no project data', null],
+    ] as const)('should show no footer for %s', async (_name, projectEvents) => {
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ state: 'merged', projectEvents }) });
+      open([makeThread()]);
+      render(<ConversationPane />);
+      await screen.findByText('Merged');
+
+      expect(screen.queryByRole('button', { name: 'Open Permissions settings' })).not.toBeInTheDocument();
+    });
+
+    it('should fetch the open conversation again when Read project changes changes', async () => {
+      const fetchConversation = vi.fn<() => Conversation>(() => makeConversation({ projectEvents: { kind: 'hidden', count: 1 } }));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation });
+      open([makeThread()]);
+      render(<ConversationPane />);
+      await screen.findByRole('button', { name: 'Open Permissions settings' });
+      await vi.waitFor(() => expect(fetchConversation).toHaveBeenCalledTimes(1));
+      fetchConversation.mockImplementation(() => makeConversation({ projectEvents: { kind: 'included' } }));
+
+      await act(async () => emitMockEvent('read-project-changes-changed', null));
+
+      await vi.waitFor(() => expect(fetchConversation).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Open Permissions settings' })).not.toBeInTheDocument());
+    });
   });
 
   describe('the divider', () => {

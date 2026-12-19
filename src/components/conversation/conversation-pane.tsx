@@ -14,6 +14,7 @@ import type { Message, MessageAction } from '../feedback/message';
 import { MessageBanner } from '../feedback/message-banner';
 import { MissingContent } from '../feedback/missing-content';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
+import { Link } from '../link';
 import { AttentionPrompt } from './attention-prompt';
 import { CiRunView } from './ci-run-view';
 import { ConversationHeader } from './conversation-header';
@@ -26,6 +27,17 @@ import { PrChecks } from './pr-checks';
 import { useAttentionExpansion } from './use-attention-expansion';
 import { useConversation } from './use-conversation';
 import { useGithubUnavailableReason, useShownRateLimit } from '../../hooks/use-rate-limit-hold';
+
+function ProjectChangesFooter({ kind }: { kind: 'issue' | 'pullRequest' }) {
+  return (
+    <p className={styles.footer}>
+      This {kind === 'pullRequest' ? 'pull request' : 'issue'} has project changes that aren&apos;t shown because Read project changes is off.{' '}
+      <Link underline as="button" type="button" onClick={() => useViewStore.getState().openSettings('permissions')}>
+        Open Permissions settings
+      </Link>
+    </p>
+  );
+}
 
 type ConversationPaneProps = {
   /** Opens the personal access token panel. Without it, the "Use a token" action does not render. Receives the button so focus can return to it. */
@@ -242,6 +254,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
         {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} expansion={expansion} unavailableReason={unavailableReason} />}
         <DeleteBranchBanner threadId={thread.id} conversation={conversation} unavailableReason={unavailableReason} />
         {body}
+        {showsWholeThread && (conversation?.kind === 'issue' || conversation?.kind === 'pullRequest') && conversation.projectEvents?.kind === 'hidden' && conversation.projectEvents.count > 0 && <ProjectChangesFooter kind={conversation.kind} />}
       </div>
     </div>
   );

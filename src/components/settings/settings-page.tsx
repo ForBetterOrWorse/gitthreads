@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, BellIcon, CheckIcon, DatabaseIcon, GearIcon, InfoIcon, KeyIcon, SidebarExpandIcon } from '@primer/octicons-react';
+import { ArrowLeftIcon, BellIcon, CheckIcon, DatabaseIcon, GearIcon, InfoIcon, KeyIcon, ShieldLockIcon, SidebarExpandIcon } from '@primer/octicons-react';
 import { Heading, IconButton, NavList, Stack } from '@primer/react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { backShortcut } from '../../hooks/use-back-shortcut';
@@ -10,6 +10,7 @@ import { AlertIntro, AlertSettings } from './alert-settings';
 import { AutoDoneIntro, AutoDoneSettings } from './auto-done-settings';
 import { DataSettings } from './data-settings';
 import { GeneralSettings } from './general-settings';
+import { PermissionsIntro, PermissionsSettings } from './permissions-settings';
 import { ReplaceTokenForm } from './replace-token-form';
 import { SidebarIntro, SidebarSettings } from './sidebar-settings';
 import { ConnectionBanner } from './connection-banner';
@@ -18,6 +19,7 @@ import styles from './settings-page.module.css';
 type Section = { id: SettingsSection; label: string; rulePage?: { kind: 'alerts' | 'sidebar'; page: AlertPage }; autoDonePage?: AutoDonePage };
 
 const GENERAL: Section = { id: 'general', label: 'General' };
+const PERMISSIONS: Section = { id: 'permissions', label: 'Permissions' };
 const DATA: Section = { id: 'data', label: 'Data' };
 const REPLACE_TOKEN: Section = { id: 'replace-token', label: 'Replace token' };
 const ABOUT: Section = { id: 'about', label: 'About' };
@@ -66,7 +68,7 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
   const returnScreen = useViewStore((state) => state.settingsReturnScreen);
   const authMethod = useSessionStore((state) => state.session?.authMethod);
   const showToken = authMethod !== 'oauth' || showTokenForOAuth;
-  const sections = [GENERAL, ...SIDEBAR_SECTIONS, ...ALERT_SECTIONS, ...AUTO_DONE_SECTIONS, DATA, ...(showToken ? [REPLACE_TOKEN] : []), ABOUT];
+  const sections = [GENERAL, ...SIDEBAR_SECTIONS, ...ALERT_SECTIONS, ...AUTO_DONE_SECTIONS, PERMISSIONS, DATA, ...(showToken ? [REPLACE_TOKEN] : []), ABOUT];
   const headingRef = useRef<HTMLHeadingElement>(null);
   const contentRef = useRef<HTMLElement>(null);
 
@@ -139,6 +141,11 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
                 ))}
               </NavList.SubNav>
             </NavList.Item>
+            <SectionItem id={PERMISSIONS.id} label={PERMISSIONS.label} current={section}>
+              <NavList.LeadingVisual>
+                <ShieldLockIcon />
+              </NavList.LeadingVisual>
+            </SectionItem>
             <SectionItem id={DATA.id} label={DATA.label} current={section}>
               <NavList.LeadingVisual>
                 <DatabaseIcon />
@@ -174,7 +181,7 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
                         </Heading>
                       )}
                     </div>
-                    {rulePage?.kind === 'sidebar' ? <SidebarIntro /> : rulePage?.kind === 'alerts' ? <AlertIntro /> : autoDonePage ? <AutoDoneIntro /> : null}
+                    {rulePage?.kind === 'sidebar' ? <SidebarIntro /> : rulePage?.kind === 'alerts' ? <AlertIntro /> : autoDonePage ? <AutoDoneIntro /> : id === 'permissions' ? <PermissionsIntro /> : null}
                   </Stack>
                   {rulePage?.kind === 'alerts' ? (
                     <AlertSettings page={rulePage.page} />
@@ -184,6 +191,8 @@ export function SettingsPage({ showTokenForOAuth = false, onBack }: SettingsPage
                     <ReplaceTokenForm />
                   ) : autoDonePage ? (
                     <AutoDoneSettings page={autoDonePage} />
+                  ) : id === 'permissions' ? (
+                    <PermissionsSettings />
                   ) : id === 'data' ? (
                     <DataSettings />
                   ) : id === 'about' ? (

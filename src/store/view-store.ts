@@ -41,7 +41,7 @@ export type AlertPage = 'priority' | 'viewer' | 'organizations' | 'people';
 
 export type AutoDonePage = 'you' | 'people' | 'bots';
 
-export type SettingsSection = 'general' | 'data' | 'about' | 'replace-token' | `auto-done-${AutoDonePage}` | `alerts-${AlertPage}` | `sidebar-${AlertPage}`;
+export type SettingsSection = 'general' | 'data' | 'permissions' | 'about' | 'replace-token' | `auto-done-${AutoDonePage}` | `alerts-${AlertPage}` | `sidebar-${AlertPage}`;
 
 /** The GitHub news screen's own view. A post is identified by its guid. An empty `readStates` or `labels` leaves that part unfiltered. */
 export type NewsView = {

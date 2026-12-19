@@ -1,0 +1,16 @@
+.intro {
+  margin: 0;
+}
+
+.caption {
+  margin: 0;
+  color: var(--fgColor-muted);
+}
+
+.code {
+  padding-inline: var(--base-size-4);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-neutral-muted);
+  font-family: var(--fontStack-monospace);
+  font-size: var(--text-codeInline-size);
+}
