@@ -1,0 +1,11 @@
+... on ConvertedFromDraftEvent {
+  id
+  createdAt
+  actor {
+    login
+  }
+  project {
+    title
+    url
+  }
+}

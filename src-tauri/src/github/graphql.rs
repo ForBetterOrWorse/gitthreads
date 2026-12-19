@@ -47,8 +47,8 @@ const ISSUE_STATE_FIELDS: &str = include_str!("queries/IssueStateFields.graphql"
 const DISCUSSION_STATE_FIELDS: &str = include_str!("queries/DiscussionStateFields.graphql");
 const ISSUE_BRANCH_FIELDS: &str = include_str!("queries/IssueBranchFields.graphql");
 const FIND_DISCUSSION: &str = include_str!("queries/FindDiscussion.graphql");
-pub const ISSUE_CONVERSATION: &str = include_str!("queries/IssueConversation.graphql");
-pub const PULL_REQUEST_CONVERSATION: &str = include_str!("queries/PullRequestConversation.graphql");
+const ISSUE_CONVERSATION: &str = include_str!("queries/IssueConversation.graphql");
+const PULL_REQUEST_CONVERSATION: &str = include_str!("queries/PullRequestConversation.graphql");
 const PROJECT_EVENT_FIELDS: &str = include_str!("queries/ProjectEventFields.graphql");
 pub const DISCUSSION_CONVERSATION: &str = include_str!("queries/DiscussionConversation.graphql");
 pub const COMMIT_CONVERSATION: &str = include_str!("queries/CommitConversation.graphql");
@@ -56,40 +56,44 @@ pub const PULL_REQUEST_CHECKS: &str = include_str!("queries/PullRequestChecks.gr
 pub const PULL_REQUEST_HEAD: &str = include_str!("queries/PullRequestHead.graphql");
 pub const DELETE_REF: &str = include_str!("queries/DeleteRef.graphql");
 
+/// Project timeline types, which `PROJECT_EVENT_FIELDS` reads. Every field on them needs the
+/// `read:project` scope, so the conversation queries include them only for the Read project
+/// changes setting. Without them, the queries still count them, which needs no extra scope.
+const PROJECT_EVENT_TYPES: &str =
+    "ADDED_TO_PROJECT_V2_EVENT REMOVED_FROM_PROJECT_V2_EVENT PROJECT_V2_ITEM_STATUS_CHANGED_EVENT";
+/// Issues only: a pull request's timeline has no `ConvertedFromDraftEvent`.
+const CONVERTED_FROM_DRAFT_TYPE: &str = "CONVERTED_FROM_DRAFT_EVENT";
+const CONVERTED_FROM_DRAFT_FIELDS: &str =
+    include_str!("queries/ConvertedFromDraftEventFields.graphql");
+const TYPES_MARKER: &str = "# PROJECT_EVENT_TYPES";
+const FIELDS_MARKER: &str = "# PROJECT_EVENT_FIELDS";
+
 pub fn issue_conversation_query(include_project_events: bool) -> String {
-    conversation_query(ISSUE_CONVERSATION, include_project_events, true)
+    let types = format!("{PROJECT_EVENT_TYPES} {CONVERTED_FROM_DRAFT_TYPE}");
+    let fields = format!("{PROJECT_EVENT_FIELDS}{CONVERTED_FROM_DRAFT_FIELDS}");
+    with_project_part(ISSUE_CONVERSATION, include_project_events, &types, &fields)
 }
 
 pub fn pull_request_conversation_query(include_project_events: bool) -> String {
-    conversation_query(
+    with_project_part(
         PULL_REQUEST_CONVERSATION,
         include_project_events,
-        false,
+        PROJECT_EVENT_TYPES,
+        PROJECT_EVENT_FIELDS,
     )
 }
 
-fn conversation_query(
-    query: &str,
-    include_project_events: bool,
-    issue: bool,
-) -> String {
-    let types = if include_project_events {
-        if issue {
-            "\n          ADDED_TO_PROJECT_V2_EVENT\n          REMOVED_FROM_PROJECT_V2_EVENT\n          PROJECT_V2_ITEM_STATUS_CHANGED_EVENT\n          CONVERTED_FROM_DRAFT_EVENT"
-        } else {
-            "\n          ADDED_TO_PROJECT_V2_EVENT\n          REMOVED_FROM_PROJECT_V2_EVENT\n          PROJECT_V2_ITEM_STATUS_CHANGED_EVENT"
-        }
-    } else {
-        ""
-    };
-    let fields = if include_project_events {
-        PROJECT_EVENT_FIELDS
-    } else {
-        ""
-    };
+fn with_project_part(query: &str, include: bool, types: &str, fields: &str) -> String {
+    assert!(
+        query.contains(TYPES_MARKER) && query.contains(FIELDS_MARKER),
+        "a conversation query lost its project event markers"
+    );
+    if !include {
+        return query.to_owned();
+    }
     query
-        .replace("# PROJECT_EVENT_TYPES", types)
-        .replace("# PROJECT_EVENT_FIELDS", fields)
+        .replace(TYPES_MARKER, types)
+        .replace(FIELDS_MARKER, fields)
 }
 
 /// GitHub resets the GraphQL budget hourly, so an observation older than this no longer applies.

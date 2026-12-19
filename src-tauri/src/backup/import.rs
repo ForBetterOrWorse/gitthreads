@@ -146,11 +146,9 @@ fn merge_account(
     account: &BackupAccount,
     now: DateTime<Utc>,
 ) -> rusqlite::Result<()> {
-    permissions::import(
-        tx,
-        account.read_project_changes,
-        account.read_project_changes_turned_off,
-    )?;
+    if let Some(setting) = account.read_project_changes {
+        permissions::import(tx, setting.enabled, setting.turned_off_by_app)?;
+    }
     for rule in &account.alert_rules {
         alert_rules::set(tx, rule.scope, &rule.key, rule.enabled)?;
     }

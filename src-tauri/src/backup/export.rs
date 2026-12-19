@@ -3,7 +3,7 @@ use rusqlite::{Connection, Row, types::Type};
 
 use super::format::{
     BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupAlertRule, BackupAttentionEvent,
-    BackupAutoDoneBot, BackupAutoDoneRule, BackupPreferences, BackupThread,
+    BackupAutoDoneBot, BackupAutoDoneRule, BackupPreferences, BackupReadProjectChanges, BackupThread,
 };
 use crate::db::{account, auto_done_bots, auto_done_rules, permissions};
 use crate::dto::{
@@ -42,8 +42,10 @@ fn read_account(
         alert_rules: read_alert_rules(conn)?,
         auto_done_rules: read_auto_done_rules(conn)?,
         auto_done_bots: read_auto_done_bots(conn)?,
-        read_project_changes: project_changes.enabled,
-        read_project_changes_turned_off: project_changes.turned_off_by_app,
+        read_project_changes: Some(BackupReadProjectChanges {
+            enabled: project_changes.enabled,
+            turned_off_by_app: project_changes.turned_off_by_app,
+        }),
         threads: read_threads(conn)?,
         attention_events: read_attention_events(conn)?,
     })

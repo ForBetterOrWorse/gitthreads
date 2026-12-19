@@ -244,7 +244,7 @@ pub(super) fn forbidden_unless_oauth(
 /// the pane shows its loader instead of content that is about to change shape. The payload is
 /// parsed after the database lock is released.
 pub fn cached(db: &ClosableDb, thread_id: &str) -> Result<Option<Conversation>, AppError> {
-    let (payload, include_project_events) = {
+    let payload = {
         let db = lock_db(db);
         let Some(conn) = db.as_ref() else {
             return Ok(None);
@@ -252,30 +252,20 @@ pub fn cached(db: &ClosableDb, thread_id: &str) -> Result<Option<Conversation>, 
         if account::get(conn)?.is_none() {
             return Ok(None);
         }
-        (
-            conversations::get(conn, thread_id)?
-                .filter(|stored| stored.format == CONVERSATION_FORMAT)
-                .map(|stored| stored.payload_json),
-            permissions::should_include_project_events(conn)?,
-        )
+        conversations::get(conn, thread_id)?
+            .filter(|stored| stored.format == CONVERSATION_FORMAT)
+            .map(|stored| stored.payload_json)
     };
-    Ok(payload.and_then(|payload| {
-        serde_json::from_str::<Conversation>(&payload)
-            .ok()
-            .filter(|conversation| {
-                conversation_matches_project_mode(conversation, include_project_events)
-            })
-    }))
+    Ok(payload.and_then(|payload| serde_json::from_str(&payload).ok()))
 }
 
-fn conversation_matches_project_mode(
-    conversation: &Conversation,
-    include_project_events: bool,
-) -> bool {
-    match (conversation.project_events, include_project_events) {
-        (None, _) | (Some(ProjectEvents::Included), true) | (Some(ProjectEvents::Hidden { .. }), false) => true,
-        _ => false,
-    }
+/// Whether a conversation has the shape the current setting fetches. Changing the setting drops
+/// stored conversations, so only a fetch that was in flight during the change can differ.
+fn matches_project_mode(conversation: &Conversation, include_project_events: bool) -> bool {
+    !matches!(
+        (conversation.project_events, include_project_events),
+        (Some(ProjectEvents::Included), false) | (Some(ProjectEvents::Hidden { .. }), true)
+    )
 }
 
 pub(super) struct Lookup {
@@ -902,10 +892,10 @@ async fn fetch_with_token(
     viewer_login: &str,
     source: &Source,
     flight: &Flight<'_>,
-    include_project_events: bool,
 ) -> Result<Conversation, ConversationError> {
     match source {
         Source::IssueOrPullRequest => {
+            let include_project_events = flight.key.include_project_events;
             fetch_issue_or_pull_request(env, thread_id, thread, token, include_project_events)
                 .await
         }
@@ -927,19 +917,9 @@ async fn fetch_from_github(
     thread: &FetchThread,
     source: &Source,
     flight: &Flight<'_>,
-    include_project_events: bool,
 ) -> Result<Conversation, ConversationError> {
     with_fresh_token(env, auth_error, is_unauthorized, |token| async move {
-        fetch_with_token(
-            env,
-            thread_id,
-            thread,
-            &token,
-            viewer_login,
-            source,
-            flight,
-            include_project_events,
-        )
+        fetch_with_token(env, thread_id, thread, &token, viewer_login, source, flight)
             .await
             .map_err(|error| forbidden_unless_oauth(error, env.auth, account_id))
     })
@@ -968,12 +948,10 @@ pub async fn fetch_conversation(
         CurrentCopy(current),
     ) = read_lookup(env.db, thread_id, true)?;
     if let Some(payload) = current {
-        if let Ok(conversation) = serde_json::from_str::<Conversation>(&payload)
-            && conversation_matches_project_mode(&conversation, include_project_events)
-        {
-            if held_updated_at == Some(thread.updated_at.as_str()) {
-                return Ok(ConversationAnswer::Unchanged);
-            }
+        if held_updated_at == Some(thread.updated_at.as_str()) {
+            return Ok(ConversationAnswer::Unchanged);
+        }
+        if let Ok(conversation) = serde_json::from_str(&payload) {
             return Ok(ConversationAnswer::Full {
                 conversation: Box::new(conversation),
             });
@@ -1020,14 +998,13 @@ async fn fetch_and_store(
         thread,
         &source,
         &flight,
-        key.include_project_events,
     )
     .await?;
     if let Ok(payload) = serde_json::to_string(&conversation) {
         let db = lock_db(env.db);
         if let Some(conn) = db.as_ref() {
             let mode_still_matches = permissions::should_include_project_events(conn)
-                .is_ok_and(|enabled| conversation_matches_project_mode(&conversation, enabled));
+                .is_ok_and(|enabled| matches_project_mode(&conversation, enabled));
             if mode_still_matches {
                 // The thread may have gone since the lookup. The caller still gets the conversation.
                 let _ = conversations::put(
@@ -1168,6 +1145,7 @@ mod tests {
             "url": "https://github.com/o/r/issues/7", "bodyHTML": "<p>body</p>",
             "createdAt": "2026-11-14T09:00:00Z",
             "author": {"login": "carol", "avatarUrl": "https://a/carol"},
+            "projectEvents": {"totalCount": 0},
             "timelineItems": {
                 "pageInfo": {"hasNextPage": next.is_some(), "endCursor": next},
                 "nodes": nodes,
@@ -1868,6 +1846,7 @@ mod tests {
                 "headRefName": "fix", "headRefOid": "abc",
                 "headRef": {"id": "REF_1", "name": "fix", "target": {"oid": "abc"}},
                 "headRepository": {"nameWithOwner": "o/r", "defaultBranchRef": {"name": "main"}},
+                "projectEvents": {"totalCount": 0},
                 "timelineItems": {
                     "pageInfo": {"hasNextPage": false, "endCursor": null},
                     "nodes": [{

@@ -48,6 +48,13 @@ pub struct BackupPreferences {
     pub sidebar_rows: Option<BTreeMap<String, bool>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupReadProjectChanges {
+    pub enabled: bool,
+    pub turned_off_by_app: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupAccount {
@@ -62,12 +69,10 @@ pub struct BackupAccount {
     /// bots, and import never removes a bot.
     #[serde(default)]
     pub auto_done_bots: Vec<BackupAutoDoneBot>,
-    /// The project timeline setting. Missing in backups made before version 4.
+    /// The Read project changes setting, and whether the app turned it off after losing its scope.
+    /// Missing in backups made before version 4, and then import keeps the current setting.
     #[serde(default)]
-    pub read_project_changes: bool,
-    /// Whether GitThreads turned the setting off after losing its scope.
-    #[serde(default)]
-    pub read_project_changes_turned_off: bool,
+    pub read_project_changes: Option<BackupReadProjectChanges>,
     pub threads: Vec<BackupThread>,
     pub attention_events: Vec<BackupAttentionEvent>,
 }

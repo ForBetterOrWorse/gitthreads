@@ -19,6 +19,15 @@ const queries: Record<string, string> = {
   DeleteRef: 'mutation DeleteRef($refId: ID!) { deleteRef(input: { refId: $refId }) { clientMutationId } }',
 };
 
+/** The project event count every issue and pull request conversation query asks for. */
+const PROJECT_EVENT_COUNT = 'projectEvents: timelineItems(itemTypes: [ADDED_TO_PROJECT_V2_EVENT]) { totalCount }';
+/** The project part the conversation queries carry when the Read project changes setting is on. */
+const PROJECT_EVENT_PART = 'timelineItems { nodes { ... on AddedToProjectV2Event { id } } }';
+
+function withField(operation: 'IssueConversation' | 'PullRequestConversation', field: string) {
+  return queries[operation].replace('{ title }', `{ title ${field} }`);
+}
+
 interface GraphqlBody {
   // Responses are asserted by path, so the payload stays loosely typed.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -188,7 +197,7 @@ describe('project events in conversation queries', () => {
       (kind === 'issue' && item.type === 'converted-from-draft'),
     );
     const variables = { owner, name, number: conversation.number };
-    const query = `${queries[operation]} projectEvents: timelineItems`;
+    const query = withField(operation, PROJECT_EVENT_COUNT);
 
     const { body } = await run(state, operation, variables, { query });
     const result = body.data?.repository[field];
@@ -212,7 +221,7 @@ describe('project events in conversation queries', () => {
       name,
       number: conversation.number,
     }, {
-      query: `${queries.IssueConversation} ... on AddedToProjectV2Event`,
+      query: withField('IssueConversation', PROJECT_EVENT_PART),
     });
 
     expect(body.data?.repository.issue.timelineItems.nodes).toEqual(
@@ -777,10 +786,10 @@ describe('node ids', () => {
 });
 
 describe('conversation events', () => {
-  async function conversationNodes(state: MockState, operation: 'IssueConversation' | 'PullRequestConversation', thread: MockThread) {
+  async function conversationNodes(state: MockState, operation: 'IssueConversation' | 'PullRequestConversation', thread: MockThread, query = queries[operation]) {
     const { owner, name } = split(thread.notification.repository.full_name);
     const { number } = thread.conversation as { number: number };
-    const { body } = await run(state, operation, { owner, name, number });
+    const { body } = await run(state, operation, { owner, name, number }, { query });
     const field = operation === 'IssueConversation' ? 'issue' : 'pullRequest';
     // An unreadable node comes back null, and the app drops it.
     return (body.data?.repository[field].timelineItems.nodes as (Record<string, unknown> | null)[]).filter((node) => node !== null);
@@ -853,12 +862,19 @@ describe('conversation events', () => {
     'review-dismissed': 'ReviewDismissedEvent',
   };
 
-  it('should serve every conversation-only item type to the conversation queries and keep each out of the activity window', async () => {
+  it('should serve every conversation-only item type to the conversation queries with their project part and keep each out of the activity window', async () => {
     const state = createState();
     const threads = state.accounts.mainuser.inbox.threads.filter((t) => t.failure === undefined);
     const pullRequests = threads.filter((t) => t.conversation.kind === 'pullRequest');
     const issues = threads.filter((t) => t.conversation.kind === 'issue');
-    const conversation = (await Promise.all([...pullRequests.map((thread) => conversationNodes(state, 'PullRequestConversation', thread)), ...issues.map((thread) => conversationNodes(state, 'IssueConversation', thread))])).flat();
+    const pullRequestQuery = withField('PullRequestConversation', PROJECT_EVENT_PART);
+    const issueQuery = withField('IssueConversation', PROJECT_EVENT_PART);
+    const conversation = (
+      await Promise.all([
+        ...pullRequests.map((thread) => conversationNodes(state, 'PullRequestConversation', thread, pullRequestQuery)),
+        ...issues.map((thread) => conversationNodes(state, 'IssueConversation', thread, issueQuery)),
+      ])
+    ).flat();
     const activity = await Promise.all(
       [...pullRequests, ...issues].map(async ({ notification, conversation: thread }) => {
         const { owner, name } = split(notification.repository.full_name);

@@ -33,14 +33,3 @@
   previousStatus
   status
 }
-... on ConvertedFromDraftEvent {
-  id
-  createdAt
-  actor {
-    login
-  }
-  project {
-    title
-    url
-  }
-}

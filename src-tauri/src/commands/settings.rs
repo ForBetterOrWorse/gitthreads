@@ -206,10 +206,10 @@ fn device_failure_as_sign_in_error(error: DeviceSignInFailure) -> SignInError {
             signed_in,
             attempted,
         },
-        DeviceSignInFailure::ScopeMismatch => SignInError::ExtraScopes {
-            extra: vec!["project".to_owned()],
-        },
-        DeviceSignInFailure::Denied
+        // Only a finished flow can be denied, expire, or return other scopes, and those end
+        // through the device sign-in failed event, not this command.
+        DeviceSignInFailure::ScopeMismatch
+        | DeviceSignInFailure::Denied
         | DeviceSignInFailure::Expired
         | DeviceSignInFailure::Disabled
         | DeviceSignInFailure::Other => SignInError::ServerError,
