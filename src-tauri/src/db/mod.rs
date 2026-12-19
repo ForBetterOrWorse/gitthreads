@@ -157,6 +157,15 @@ pub(crate) mod test_support {
         (dir, conn)
     }
 
+    /// Fills `activity_at` of every row waiting for its first activity check, as that check would.
+    pub fn fill_activity(conn: &Connection) {
+        conn.execute(
+            "UPDATE thread SET activity_at = updated_at WHERE activity_at IS NULL",
+            [],
+        )
+        .unwrap();
+    }
+
     /// A file saved by a newer GitThreads, in the default rollback journal mode so any write on open
     /// would change its bytes.
     pub fn write_newer_database(path: &Path) {

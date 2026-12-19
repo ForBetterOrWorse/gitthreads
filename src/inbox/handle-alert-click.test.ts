@@ -31,6 +31,8 @@ function thread(id: string, overrides: Partial<Thread> = {}): Thread {
     closeReason: null,
     unread: true,
     updatedAt: '2026-01-01T00:00:00Z',
+    activityAt: '2026-01-01T00:00:00Z',
+    updates: [],
     bookmarked: false,
     unsubscribed: false,
     isDone: false,

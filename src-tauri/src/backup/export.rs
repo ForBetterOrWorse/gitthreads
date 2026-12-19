@@ -6,7 +6,7 @@ use super::format::{
     BackupAutoDoneBot, BackupAutoDoneRule, BackupPreferences, BackupReadProjectChanges,
     BackupThread,
 };
-use crate::db::{account, auto_done_bots, auto_done_rules, permissions};
+use crate::db::{account, alert_rules, auto_done_bots, auto_done_rules, permissions};
 use crate::dto::{
     AlertScope, AttentionCategory, AutoDoneRule, CloseReason, SubjectState, SubjectType,
 };
@@ -52,21 +52,27 @@ fn read_account(
     })
 }
 
+/// Leaves out a stored rule whose key no longer has a row, so the backup imports again.
 fn read_alert_rules(conn: &Connection) -> rusqlite::Result<Vec<BackupAlertRule>> {
     let mut stmt =
         conn.prepare("SELECT scope, key, enabled FROM alert_rule ORDER BY scope, key")?;
-    stmt.query_map([], |row| {
-        let scope: AlertScope = row
-            .get::<_, String>(0)?
-            .parse()
-            .map_err(|_| conversion_error(0, "unknown alert scope"))?;
-        Ok(BackupAlertRule {
-            scope,
-            key: row.get(1)?,
-            enabled: row.get(2)?,
-        })
-    })?
-    .collect()
+    let rules = stmt
+        .query_map([], |row| {
+            let scope: AlertScope = row
+                .get::<_, String>(0)?
+                .parse()
+                .map_err(|_| conversion_error(0, "unknown alert scope"))?;
+            Ok(BackupAlertRule {
+                scope,
+                key: row.get(1)?,
+                enabled: row.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rules
+        .into_iter()
+        .filter(|rule| alert_rules::is_valid_key(rule.scope, &rule.key))
+        .collect())
 }
 
 fn read_auto_done_rules(conn: &Connection) -> rusqlite::Result<Vec<BackupAutoDoneRule>> {

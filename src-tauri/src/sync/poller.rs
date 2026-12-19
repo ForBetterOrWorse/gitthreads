@@ -403,18 +403,11 @@ enum Wait {
 
 #[derive(Debug, Default)]
 struct Changes {
-    new_ids: Vec<String>,
-    seen_new_ids: HashSet<String>,
     changed: bool,
 }
 
 impl Changes {
     fn record(&mut self, outcome: &PageOutcome) {
-        for id in &outcome.new_ids {
-            if self.seen_new_ids.insert(id.clone()) {
-                self.new_ids.push(id.clone());
-            }
-        }
         self.changed |= !outcome.changed_ids.is_empty();
     }
 
@@ -423,7 +416,7 @@ impl Changes {
     }
 
     fn is_empty(&self) -> bool {
-        !self.changed && self.new_ids.is_empty()
+        !self.changed
     }
 }
 
@@ -493,6 +486,9 @@ struct Syncer {
     resume_at: Option<DateTime<Utc>>,
     changes: Changes,
     baseline: Option<TickBaseline>,
+    /// The ids of the threads that showed before the first write since the last flush. The flush
+    /// announces the threads that show now and were not among them.
+    shown_before: Option<HashSet<String>>,
     /// True from a Refresh press until the unit of work it started settles.
     refresh_requested: bool,
     /// When the unit of work in progress, or the last one, began.
@@ -538,6 +534,7 @@ impl Syncer {
             resume_at: None,
             changes: Changes::default(),
             baseline: None,
+            shown_before: None,
             refresh_requested: false,
             tick_started: Instant::now(),
             last_success_before_tick: stored.last_success_at.clone(),
@@ -657,8 +654,18 @@ impl Syncer {
     /// compares calls this first: listing pages and done pages (`apply`, `apply_done`, and the
     /// reconcile that follows its own `apply`), the activity checks (`check_activity`), and the
     /// branch checks (`check_branches`). Other writes of a tick (poll state, token expiry, team
-    /// handles, requeued checks, CI links) leave every column an alert reads as it is.
+    /// handles, requeued checks, CI links) leave every column an alert reads as it is. It also takes
+    /// the ids that show, unless held, which the next flush compares against and drops whether or
+    /// not the tick succeeded, so a thread is announced as new once.
     fn capture_baseline(&mut self) -> Result<(), Failure> {
+        if self.shown_before.is_none() {
+            self.shown_before = Some(self.with_db(|conn| {
+                Ok(threads::alert_rows(conn)?
+                    .into_iter()
+                    .map(|row| row.id)
+                    .collect())
+            })?);
+        }
         if self.baseline.is_some() {
             return Ok(());
         }
@@ -1186,9 +1193,27 @@ impl Syncer {
         }
     }
 
+    /// The threads that show now and did not before the first write since the last flush: new
+    /// threads, threads whose first check found them, and Done threads a real update brought back.
+    fn newly_shown_ids(&self, shown_before: Option<HashSet<String>>) -> Vec<String> {
+        let Some(shown_before) = shown_before else {
+            return Vec::new();
+        };
+        self.with_db(|conn| threads::alert_rows(conn))
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|row| row.id)
+                    .filter(|id| !shown_before.contains(id))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     fn flush_changes(&mut self) {
         let changes = std::mem::take(&mut self.changes);
+        let shown_before = self.shown_before.take();
         if !changes.is_empty() {
+            let new_ids = self.newly_shown_ids(shown_before);
             // A baseline is held until its alerts are raised. It is taken before the writes that
             // matter to alerts, so it is present for every flush except one holding only CI links.
             if let Some(baseline) = self.baseline.as_mut() {
@@ -1205,7 +1230,7 @@ impl Syncer {
             } else {
                 InboxChangeSource::Sync
             };
-            self.shared.events.inbox_changed(&changes.new_ids, source);
+            self.shared.events.inbox_changed(&new_ids, source);
             self.update_badge();
         }
     }
@@ -1439,6 +1464,7 @@ mod tests {
     use crate::auth::credentials::{Credential, CredentialStore, FileStore};
     use crate::db;
     use crate::db::auto_done_rules;
+    use crate::db::test_support::fill_activity;
     use crate::dto::{Account, AlertScope, AttentionCategory, AuthMethod, AutoDoneRule};
     use crate::github::test_support::mock_config;
     use crate::github::test_support::{
@@ -1510,21 +1536,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn should_keep_first_seen_order_and_drop_duplicate_new_ids_across_pages() {
-        let page = |ids: &[&str]| PageOutcome {
-            new_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
-            changed_ids: Vec::new(),
-            all_newer_than_high_water: false,
-            max_updated_at: None,
-        };
-        let mut changes = Changes::default();
-
-        changes.record(&page(&["b", "a", "b"]));
-        changes.record(&page(&["c", "a"]));
-
-        assert_eq!(changes.new_ids, ["b", "a", "c"]);
-    }
     const STORED_EXPIRY: &str = "2026-11-23T07:00:00Z";
     const STORED_EXPIRY_HEADER: &str = "2026-11-23 07:00:00 UTC";
     const WAIT_LIMIT: Duration = Duration::from_secs(10);
@@ -1862,6 +1873,7 @@ mod tests {
             let tx = conn.transaction().unwrap();
             apply_page(&tx, &ctx, &page, None).unwrap();
             tx.commit().unwrap();
+            fill_activity(conn);
         }
     }
 
@@ -3554,16 +3566,17 @@ mod tests {
         }
 
         /// Stands in for a check that stored a mention earlier.
+        /// Stores a mention event and fills the thread's empty `activity_at`, as a check would.
         fn store_mention_event(&self, thread_id: &str, event_id: &str, created_at: &str) {
             let db = lock_db(&self.shared.db);
-            db.as_ref()
-                .unwrap()
-                .execute(
-                    "INSERT INTO attention_event (thread_id, event_id, category, created_at)
-                     VALUES (?1, ?2, 'mention', ?3)",
-                    params![thread_id, event_id, created_at],
-                )
-                .unwrap();
+            let conn = db.as_ref().unwrap();
+            conn.execute(
+                "INSERT INTO attention_event (thread_id, event_id, category, created_at)
+                 VALUES (?1, ?2, 'mention', ?3)",
+                params![thread_id, event_id, created_at],
+            )
+            .unwrap();
+            fill_activity(conn);
         }
     }
 
@@ -3650,7 +3663,9 @@ mod tests {
         assert_eq!(first.len(), 30);
         assert_eq!(first[0], 30);
         assert_eq!(harness.attention_of("t30").as_deref(), Some("mention"));
-        assert_eq!(harness.recorder.inbox_changes(), vec![Vec::<String>::new()]);
+        // Every seeded thread waited for its first check, so this tick shows each one for the first time.
+        let shown: Vec<String> = (1..=30).rev().map(|n| format!("t{n}")).collect();
+        assert_eq!(harness.recorder.inbox_changes(), vec![shown]);
 
         let requests_before = server.received_requests().await.unwrap().len();
         let result = syncer.run_work(Work::Poll).await;
@@ -4066,7 +4081,8 @@ mod tests {
                 let db = lock_db(&harness.shared.db);
                 let conn = db.as_ref().unwrap();
                 conn.execute(
-                    "UPDATE thread SET is_author = 1, subject_state = 'open' WHERE id = 't1'",
+                    "UPDATE thread SET is_author = 1, subject_state = 'open', activity_at = updated_at
+                     WHERE id = 't1'",
                     [],
                 )
                 .unwrap();
@@ -4415,6 +4431,41 @@ mod tests {
 
         assert!(harness.recorder.alert_batches().is_empty());
         assert!(syncer.baseline.is_none());
+    }
+
+    #[tokio::test]
+    async fn should_announce_a_thread_as_new_once_on_the_tick_its_first_check_shows_it() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        harness.mark_first_sync_done();
+        let mut syncer = harness.syncer();
+
+        // Inserted, waiting for its first check.
+        syncer.capture_baseline().unwrap();
+        harness.seed_values(vec![mention_notification(
+            "t1",
+            "2026-11-16T06:00:00Z",
+            "mention",
+            1,
+        )]);
+        syncer.changes.mark_changed();
+        syncer.settle(Ok(())).await;
+
+        // The check fills `activity_at`; the tick then fails, which keeps the alert baseline.
+        syncer.capture_baseline().unwrap();
+        fill_activity(lock_db(&harness.shared.db).as_ref().unwrap());
+        syncer.changes.mark_changed();
+        syncer.settle(Err(Failure::Offline)).await;
+
+        // A later change does not announce it again.
+        syncer.capture_baseline().unwrap();
+        syncer.changes.mark_changed();
+        syncer.settle(Ok(())).await;
+
+        assert_eq!(
+            harness.recorder.inbox_changes(),
+            [vec![], vec!["t1".to_owned()], vec![]]
+        );
     }
 
     #[tokio::test]

@@ -3,6 +3,7 @@ use std::str::FromStr;
 
 use rusqlite::{Connection, OptionalExtension, params, types::Type};
 
+use crate::db::threads::THREAD_UNREAD_SQL;
 use crate::dto::{AttentionCategory, AttentionEventRef, ThreadAttention};
 
 /// An event the activity check or the notification apply found.
@@ -187,7 +188,7 @@ fn grouped_for_ui(
     let ids_json = ids.map(ids_json);
     let mut stmt = conn.prepare(&format!(
         "SELECT e.thread_id, e.category, e.event_id, e.created_at, e.read,
-                t.local_unread OR t.unread_remote, e.teams
+                {THREAD_UNREAD_SQL}, e.teams
          FROM attention_event e
          JOIN thread t ON t.id = e.thread_id
          WHERE e.cleared = 0{id_filter}

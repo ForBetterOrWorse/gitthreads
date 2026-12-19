@@ -208,6 +208,18 @@ pub fn upsert_from_notification(
     })
 }
 
+/// Whether the thread row aliased `t` is unread, as SQL: marked unread in the app, or unread on
+/// GitHub with a real update after the attention anchor (or never read). A notification GitHub raised
+/// for housekeeping alone, such as a label change, leaves a read thread read. Callers that apply the
+/// action queue add its queued read themselves.
+pub(crate) const THREAD_UNREAD_SQL: &str = "(t.local_unread = 1 OR (t.unread_remote = 1 AND (
+        COALESCE(t.unread_since, t.last_read_at) IS NULL
+        OR julianday(t.activity_at) > julianday(COALESCE(t.unread_since, t.last_read_at)))))";
+
+/// Whether the thread row aliased `t` can show, as SQL. A row the activity check has not read yet
+/// has no `activity_at`, and waits until the check tells whether it holds a real update.
+const THREAD_CHECKED_SQL: &str = "t.activity_at IS NOT NULL";
+
 /// The "New since you last read" anchor: the read time saved before the app marked the thread read,
 /// else GitHub's last read time. `None` when the thread was never read. `Err(QueryReturnedNoRows)`
 /// when the thread is gone.
@@ -565,7 +577,8 @@ pub fn set_subject_number(conn: &Connection, id: &str, number: i64) -> rusqlite:
 /// leaves the thread out, as Done does, unless it is bookmarked, which then stays with `isDone` and no
 /// attention items (as `mark_done_local` leaves it). Auto-done's Done stops applying once it is
 /// failing, so the thread lists as before until GitHub takes it. A queued read lists the thread and every item
-/// read. A queued subscription change sets `unsubscribed`.
+/// read. A queued subscription change sets `unsubscribed`. A thread the activity check has not read
+/// yet is left out. Newest activity first.
 pub fn list_for_ui(conn: &Connection) -> rusqlite::Result<Vec<Thread>> {
     list_threads(conn, None)
 }
@@ -577,23 +590,23 @@ pub fn list_for_ui_ids(conn: &Connection, ids: &[String]) -> rusqlite::Result<Ve
 }
 
 fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<Vec<Thread>> {
-    // Two disjoint branches rather than one `OR`, so each can use its own index: bookmarked rows
-    // (any done state) use `thread_bookmarked_updated`, and the rest use `thread_done_updated`
+    // Two disjoint branches rather than one `OR`, so each can use its own index to filter: bookmarked
+    // rows (any done state) use `thread_bookmarked_updated`, and the rest use `thread_done_updated`
     // without reading Done rows. The sort is by column position because the select list has no
-    // names to sort by in a compound query: 13 is `updated_at`, 1 is `id`.
+    // names to sort by in a compound query: 26 is `activity_at`, 1 is `id`.
     let hidden = action_queue::hides_as_done();
+    let unread = format!("{THREAD_UNREAD_SQL} AND q.want_read IS NULL");
     let columns = format!(
         "t.id, t.repo_full_name, t.repo_owner, t.repo_name, t.repo_private, t.subject_type,
                 t.subject_title, t.subject_number, t.reason, t.owner_type, t.is_author,
-                (t.local_unread OR t.unread_remote) AND q.want_read IS NULL,
+                {unread},
                 t.updated_at, t.bookmarked, t.is_done OR {hidden},
-                CASE WHEN (t.local_unread OR t.unread_remote) AND q.want_read IS NULL
-                    THEN COALESCE(t.unread_since, t.last_read_at) END,
+                CASE WHEN {unread} THEN COALESCE(t.unread_since, t.last_read_at) END,
                 t.repo_owner_avatar_url, t.subject_state, t.close_reason, t.is_draft,
                 COALESCE(q.want_ignored, t.unsubscribed),
                 q.want_read IS NOT NULL, {hidden},
                 COALESCE(t.subject_state = 'merged' AND t.head_branch_deletable = 1, 0),
-                t.opened_by_bot"
+                t.opened_by_bot, t.activity_at"
     );
     // The ids go in as one JSON array, so a bulk action of any size uses one parameter.
     let ids_json = ids.map(attention_events::ids_json);
@@ -608,18 +621,19 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
         "SELECT {columns}
          FROM {source}
          LEFT JOIN action_queue q ON q.thread_id = t.id
-         WHERE t.bookmarked = 1
+         WHERE t.bookmarked = 1 AND {THREAD_CHECKED_SQL}
          UNION ALL
          SELECT {columns}
          FROM {source}
          LEFT JOIN action_queue q ON q.thread_id = t.id
-         WHERE t.bookmarked = 0 AND t.is_done = 0 AND NOT {hidden}
-         ORDER BY 13 DESC, 1"
+         WHERE t.bookmarked = 0 AND t.is_done = 0 AND NOT {hidden} AND {THREAD_CHECKED_SQL}
+         ORDER BY 26 DESC, 1"
     ))?;
     let mut attention = match ids {
         Some(ids) => attention_events::for_ui_ids(conn, ids)?,
         None => attention_events::for_ui(conn)?,
     };
+    let mut updates = update_events::for_ui(conn, ids)?;
     stmt.query_map(params_from_iter(ids_json.iter()), |row| {
         let repo_full_name: String = row.get(1)?;
         let repo_owner: String = row.get(2)?;
@@ -635,6 +649,7 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
         let owner_type = parse_text(9, &row.get::<_, String>(9)?, OwnerType::from_db)?;
         let id: String = row.get(0)?;
         let mut items = attention.remove(&id).unwrap_or_default();
+        let thread_updates = updates.remove(&id).unwrap_or_default();
         if row.get::<_, bool>(22)? {
             items.clear();
         } else if row.get::<_, bool>(21)? {
@@ -661,6 +676,8 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
             is_draft: row.get(19)?,
             unread: row.get(11)?,
             updated_at: row.get(12)?,
+            activity_at: row.get(25)?,
+            updates: thread_updates,
             bookmarked: row.get(13)?,
             unsubscribed: row.get(20)?,
             is_done: row.get(14)?,
@@ -870,7 +887,7 @@ pub struct AlertRow {
     pub id: String,
     pub title: String,
     pub is_done: bool,
-    pub updated_at: String,
+    pub activity_at: String,
     pub unread: bool,
     pub bookmarked: bool,
     pub is_author: bool,
@@ -881,24 +898,24 @@ pub struct AlertRow {
     pub owner_type: OwnerType,
 }
 
-/// Every thread that is not Done and not queued as Done, newest first, with what the alert
-/// triggers read.
+/// Every thread that shows and is not Done or queued as Done, newest activity first, with what the
+/// alert triggers read.
 pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
-    let mut stmt = conn.prepare(
-        "SELECT t.id, t.subject_title, t.updated_at,
-                t.local_unread OR t.unread_remote, t.bookmarked, t.is_author, t.subject_type,
+    let mut stmt = conn.prepare(&format!(
+        "SELECT t.id, t.subject_title, t.activity_at,
+                {THREAD_UNREAD_SQL}, t.bookmarked, t.is_author, t.subject_type,
                 t.subject_state, t.repo_full_name, t.repo_owner, t.owner_type
          FROM thread t
          LEFT JOIN action_queue q ON q.thread_id = t.id
-         WHERE t.is_done = 0 AND q.want_done IS NULL
-         ORDER BY t.updated_at DESC, t.id",
-    )?;
+         WHERE t.is_done = 0 AND q.want_done IS NULL AND {THREAD_CHECKED_SQL}
+         ORDER BY t.activity_at DESC, t.id"
+    ))?;
     stmt.query_map([], |row| {
         Ok(AlertRow {
             id: row.get(0)?,
             title: row.get(1)?,
             is_done: false,
-            updated_at: row.get(2)?,
+            activity_at: row.get(2)?,
             unread: row.get(3)?,
             bookmarked: row.get(4)?,
             is_author: row.get(5)?,
@@ -913,13 +930,13 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
 }
 
 /// The unread count of the app icon: the unread threads in Inbox, which shows each thread once. A thread
-/// counts once when it is unread as a whole or one of its uncleared events is unread. The action queue
-/// applies: a queued done leaves the thread out (unless it is auto-done's and failing) and a queued read
-/// counts none of its items.
+/// counts once when it is unread as a whole or one of its uncleared events is unread. A team review
+/// request never counts. The action queue applies: a queued done leaves the thread out (unless it is
+/// auto-done's and failing) and a queued read counts none of its items.
 pub fn unread_item_count(conn: &Connection) -> rusqlite::Result<i64> {
-    let whole_thread = AttentionCategory::ALL
+    let not_event_items = AttentionCategory::ALL
         .into_iter()
-        .filter(|category| category.is_whole_thread())
+        .filter(|category| category.is_whole_thread() || !category.is_alertable())
         .map(|category| format!("'{}'", category.as_str()))
         .collect::<Vec<_>>()
         .join(", ");
@@ -931,15 +948,16 @@ pub fn unread_item_count(conn: &Connection) -> rusqlite::Result<i64> {
              ), 0)
              FROM (
                  SELECT
-                     (t.local_unread = 1 OR t.unread_remote = 1) AND q.want_read IS NULL AS unread,
+                     {THREAD_UNREAD_SQL} AND q.want_read IS NULL AS unread,
                      CASE WHEN q.want_read IS NULL THEN
                          (SELECT COUNT(DISTINCT a.category) FROM attention_event a
                           WHERE a.thread_id = t.id
-                            AND a.cleared = 0 AND a.read = 0 AND a.category NOT IN ({whole_thread}))
+                            AND a.cleared = 0 AND a.read = 0
+                            AND a.category NOT IN ({not_event_items}))
                      ELSE 0 END AS event_items
                  FROM thread t
                  LEFT JOIN action_queue q ON q.thread_id = t.id
-                 WHERE t.is_done = 0 AND NOT {hidden}
+                 WHERE t.is_done = 0 AND NOT {hidden} AND {THREAD_CHECKED_SQL}
              )"
         ),
         [],
@@ -979,9 +997,15 @@ mod tests {
         .unwrap()
     }
 
+    /// Upserts a pull request and, for a new row, fills `activity_at` as its first check would.
     fn upsert(conn: &mut Connection, n: &Notification, number: Option<i64>) -> UpsertOutcome {
         let tx = conn.transaction().unwrap();
         let outcome = upsert_from_notification(&tx, n, SubjectType::PullRequest, number).unwrap();
+        tx.execute(
+            "UPDATE thread SET activity_at = updated_at WHERE id = ?1 AND activity_at IS NULL",
+            params![n.id],
+        )
+        .unwrap();
         tx.commit().unwrap();
         outcome
     }
@@ -1375,7 +1399,7 @@ mod tests {
         use AttentionCategory::*;
         type Setup = fn(&Connection);
         let none: Setup = |_| {};
-        let cases: [(&str, bool, &[AttentionCategory], Setup, i64); 10] = [
+        let cases: [(&str, bool, &[AttentionCategory], Setup, i64); 11] = [
             (
                 "unread mention item on a read thread",
                 false,
@@ -1427,6 +1451,13 @@ mod tests {
             ),
             ("unread thread without items", true, &[], none, 1),
             (
+                "team review item on a read thread",
+                false,
+                &[TeamReviewRequested],
+                none,
+                0,
+            ),
+            (
                 "read event item",
                 false,
                 &[Mention],
@@ -1452,6 +1483,138 @@ mod tests {
             setup(&conn);
             assert_eq!(unread_item_count(&conn).unwrap(), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn should_keep_a_thread_read_and_in_place_when_github_reports_only_housekeeping() {
+        let (_dir, mut conn) = temp_db();
+        upsert(
+            &mut conn,
+            &notification("labeled", "2026-11-16T06:00:00Z", true),
+            None,
+        );
+        upsert(
+            &mut conn,
+            &notification("newer", "2026-11-16T07:00:00Z", false),
+            None,
+        );
+        mark_read_local(&conn, &ids(&["labeled"]), "2026-11-16T08:00:00Z").unwrap();
+        // A label change: GitHub marks the thread unread with a newer time, and the check finds no
+        // real update, so `activity_at` stays.
+        let mut labeled = notification("labeled", "2026-11-16T09:00:00Z", true);
+        labeled.last_read_at = Some("2026-11-16T08:00:00Z".to_owned());
+        upsert(&mut conn, &labeled, None);
+        assert!(column::<bool>(&conn, "labeled", "unread_remote"));
+
+        let listed = list_for_ui(&conn).unwrap();
+        let order: Vec<&str> = listed.iter().map(|thread| thread.id.as_str()).collect();
+        assert_eq!(order, ["newer", "labeled"]);
+        assert!(!listed[1].unread);
+        assert_eq!(listed[1].new_since, None);
+        assert_eq!(unread_item_count(&conn).unwrap(), 0);
+        let alert = alert_rows(&conn).unwrap();
+        assert_eq!(alert[1].id, "labeled");
+        assert!(!alert[1].unread);
+    }
+
+    #[test]
+    fn should_hide_a_thread_until_its_first_check_fills_activity_at() {
+        let (_dir, mut conn) = temp_db();
+        let tx = conn.transaction().unwrap();
+        upsert_from_notification(
+            &tx,
+            &notification("1", "2026-11-16T06:00:00Z", true),
+            SubjectType::PullRequest,
+            Some(42),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        assert!(list_for_ui(&conn).unwrap().is_empty());
+        assert!(list_for_ui_ids(&conn, &ids(&["1"])).unwrap().is_empty());
+        assert!(alert_rows(&conn).unwrap().is_empty());
+        assert_eq!(unread_item_count(&conn).unwrap(), 0);
+
+        let state = CheckedState {
+            is_author: false,
+            bot: None,
+            subject_state: Some(SubjectState::Open),
+            is_draft: false,
+            close_reason: None,
+            head_branch_exists: None,
+            head_branch_deletable: None,
+            head_oid: None,
+        };
+        store_state(&conn, "1", &state, "2026-11-16T06:00:00Z").unwrap();
+
+        let listed = list_for_ui(&conn).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].activity_at, "2026-11-16T06:00:00Z");
+        assert_eq!(alert_rows(&conn).unwrap().len(), 1);
+        assert_eq!(unread_item_count(&conn).unwrap(), 1);
+    }
+
+    #[test]
+    fn should_count_nothing_for_a_team_review_request_alone_but_list_it_unread() {
+        let (_dir, mut conn) = temp_db();
+        item_count_thread(
+            &mut conn,
+            "1",
+            false,
+            &[AttentionCategory::TeamReviewRequested],
+        );
+        assert_eq!(unread_item_count(&conn).unwrap(), 0);
+        let listed = list_for_ui(&conn).unwrap();
+        assert!(!listed[0].unread);
+        assert_eq!(
+            listed[0].attention[0].category,
+            AttentionCategory::TeamReviewRequested
+        );
+        assert!(listed[0].attention[0].unread);
+    }
+
+    #[test]
+    fn should_list_the_kinds_of_updates_after_the_anchor_newest_first_while_unread() {
+        use crate::db::update_events::{self, NewUpdateEvent};
+        use crate::dto::UpdateKind;
+        let (_dir, mut conn) = temp_db();
+        let mut n = notification("1", "2026-11-16T09:00:00Z", true);
+        n.last_read_at = Some("2026-11-16T06:00:00Z".to_owned());
+        upsert(&mut conn, &n, None);
+        let update = |id: &str, kind, created_at: &str| NewUpdateEvent {
+            event_id: id.to_owned(),
+            kind,
+            created_at: created_at.to_owned(),
+        };
+        update_events::insert_new(
+            &conn,
+            "1",
+            &[
+                update("before", UpdateKind::Merged, "2026-11-16T05:00:00Z"),
+                update("c1", UpdateKind::Commented, "2026-11-16T07:00:00Z"),
+                update("review", UpdateKind::Approved, "2026-11-16T07:15:00Z"),
+                update("push", UpdateKind::Pushed, "2026-11-16T08:00:00Z"),
+                update("c2", UpdateKind::Commented, "2026-11-16T08:30:00Z"),
+            ],
+        )
+        .unwrap();
+        let expected = [
+            UpdateKind::Commented,
+            UpdateKind::Pushed,
+            UpdateKind::Approved,
+        ];
+        assert_eq!(list_for_ui(&conn).unwrap()[0].updates, expected);
+        assert_eq!(
+            list_for_ui_ids(&conn, &ids(&["1"])).unwrap()[0].updates,
+            expected
+        );
+
+        // Reading in the app keeps the anchor, so the events are still after it.
+        mark_read_local(&conn, &ids(&["1"]), "2026-11-16T10:00:00Z").unwrap();
+        assert_eq!(
+            attention_anchor(&conn, "1").unwrap().as_deref(),
+            Some("2026-11-16T06:00:00Z")
+        );
+        assert!(list_for_ui(&conn).unwrap()[0].updates.is_empty());
     }
 
     #[test]
@@ -1633,6 +1796,7 @@ mod tests {
         let mut later = notification("1", "2026-11-22T06:00:00Z", true);
         later.last_read_at = Some("2026-11-20T09:00:00Z".to_string());
         upsert(&mut conn, &later, None);
+        mark_checked(&conn, "1", "2026-11-22T06:00:00Z").unwrap();
         assert_eq!(
             list_for_ui(&conn).unwrap()[0].new_since.as_deref(),
             Some("2026-11-20T09:00:00Z")
@@ -2436,6 +2600,44 @@ mod tests {
                 },
             },
             RuleCase {
+                id: "team-review-on-read",
+                reason: "review_requested",
+                subject_type: SubjectType::PullRequest,
+                unread: false,
+                categories: &[TeamReviewRequested],
+                setup: none,
+            },
+            RuleCase {
+                id: "label-after-read",
+                reason: "subscribed",
+                subject_type: SubjectType::Issue,
+                unread: true,
+                categories: &[],
+                setup: |conn| {
+                    conn.execute(
+                        "UPDATE thread SET last_read_at = '2026-11-16T05:30:00Z',
+                            activity_at = '2026-11-16T05:00:00Z'
+                         WHERE id = 'label-after-read'",
+                        [],
+                    )
+                    .unwrap();
+                },
+            },
+            RuleCase {
+                id: "waiting-for-check",
+                reason: "mention",
+                subject_type: SubjectType::Issue,
+                unread: true,
+                categories: &[Mention],
+                setup: |conn| {
+                    conn.execute(
+                        "UPDATE thread SET activity_at = NULL WHERE id = 'waiting-for-check'",
+                        [],
+                    )
+                    .unwrap();
+                },
+            },
+            RuleCase {
                 id: "done-bookmarked",
                 reason: "mention",
                 subject_type: SubjectType::PullRequest,
@@ -2458,6 +2660,12 @@ mod tests {
             )
             .unwrap();
             tx.commit().unwrap();
+            // As the first activity check would; a case's setup may change it.
+            conn.execute(
+                "UPDATE thread SET activity_at = updated_at WHERE id = ?1",
+                params![case.id],
+            )
+            .unwrap();
             for (index, category) in case.categories.iter().enumerate() {
                 store_events(
                     &conn,

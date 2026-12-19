@@ -70,6 +70,12 @@ impl AttentionCategory {
             AttentionCategory::ApprovalRequested | AttentionCategory::SecurityAlert
         )
     }
+
+    /// Whether an unread item of this category counts toward unread and can raise an alert. A team
+    /// review request is shown in its own list but never asks for the user's attention.
+    pub fn is_alertable(self) -> bool {
+        self != AttentionCategory::TeamReviewRequested
+    }
 }
 
 /// One stored attention event: the GitHub node id of its comment, review, or timeline event (`post` for the
@@ -537,6 +543,11 @@ pub struct Thread {
     pub close_reason: Option<CloseReason>,
     pub unread: bool,
     pub updated_at: String,
+    /// GitHub's `updated_at` of the last notification that carried a real update. Lists sort by it.
+    pub activity_at: String,
+    /// The kinds of the real updates since the user last read the thread, newest first. Empty when the
+    /// thread is read.
+    pub updates: Vec<UpdateKind>,
     pub bookmarked: bool,
     /// GitHub's `ignored` for the thread, stored from the last subscription response.
     pub unsubscribed: bool,

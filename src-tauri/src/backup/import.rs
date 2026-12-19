@@ -73,6 +73,13 @@ fn check_account(account: &BackupAccount, rules: &UrlRules) -> Result<(), Backup
     if !bots_ok {
         return Err(BackupError::Damaged);
     }
+    let alert_rules_ok = account
+        .alert_rules
+        .iter()
+        .all(|rule| alert_rules::is_valid_key(rule.scope, &rule.key));
+    if !alert_rules_ok {
+        return Err(BackupError::Damaged);
+    }
     account
         .threads
         .iter()
@@ -962,6 +969,46 @@ mod tests {
         let backup = validate_value(&value).unwrap();
 
         assert_eq!(backup.preferences.sidebar_rows, None);
+    }
+
+    #[test]
+    fn should_report_damaged_for_an_alert_rule_key_without_a_row() {
+        let (_a, conn) = populated();
+        let keys = [
+            ("category", "team-review-requested"),
+            ("category", "nope"),
+            ("group", "archived"),
+            ("repo", "web"),
+        ];
+        for (scope, key) in keys {
+            let mut value = value_of(&conn);
+            value["accounts"][0]["alertRules"] =
+                json!([{ "scope": scope, "key": key, "enabled": true }]);
+            assert_eq!(
+                validate_value(&value),
+                Err(BackupError::Damaged),
+                "{scope}:{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_export_a_backup_that_imports_again_with_a_stored_team_review_rule() {
+        let (_a, conn) = populated();
+        alert_rules::set(
+            &conn,
+            crate::dto::AlertScope::Category,
+            "team-review-requested",
+            false,
+        )
+        .unwrap();
+        let backup = validate_value(&value_of(&conn)).unwrap();
+        assert!(
+            backup.accounts[0]
+                .alert_rules
+                .iter()
+                .all(|rule| rule.key != "team-review-requested")
+        );
     }
 
     #[test]

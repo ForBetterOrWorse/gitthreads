@@ -222,7 +222,8 @@ fn closed_kind(row: &AlertRow, previous: Option<&AlertRow>) -> Option<AlertKind>
 /// trigger that matches, so it alerts at most once:
 ///
 /// 1. Need attention: an uncleared attention event that was not stored before the tick, created
-///    after the previous successful poll, in a category that resolves On.
+///    after the previous successful poll, in a category that resolves On. A team review request
+///    has no alert rule and never alerts.
 /// 2. Your PRs and Your issues: an authored pull request or issue that was open before and is now
 ///    merged or closed, or that has new activity while unread, when its group resolves On. A state
 ///    that was unknown before is no event.
@@ -230,7 +231,8 @@ fn closed_kind(row: &AlertRow, previous: Option<&AlertRow>) -> Option<AlertKind>
 /// 4. Owner or repo: new activity in an unread thread whose home is its repo, when its group,
 ///    owner, and repo rules are all On. A thread lifted to another list alerts through that list.
 ///
-/// Every trigger also needs the event to be newer than the previous successful poll. Without one
+/// New activity is a real update (`activity_at`) newer than the thread had before the tick. Every
+/// trigger also needs the event to be newer than the previous successful poll. Without one
 /// nothing can be shown to be newer, so nothing qualifies.
 pub fn new_alert_items(
     before: &[AlertRow],
@@ -253,7 +255,8 @@ pub fn new_alert_items(
     // The first category in nav order among each thread's new events that resolve On.
     let mut new_events: HashMap<&str, AttentionCategory> = HashMap::new();
     for key in after_keys {
-        let is_new = !stored.contains(&(key.thread_id.as_str(), key.event_id.as_str()))
+        let is_new = key.category.is_alertable()
+            && !stored.contains(&(key.thread_id.as_str(), key.event_id.as_str()))
             && is_strictly_newer(&key.created_at, last_success_at)
             && rules.resolve_category(key.category);
         if is_new {
@@ -274,9 +277,9 @@ pub fn new_alert_items(
         .filter_map(|row| {
             let previous = before.get(row.id.as_str()).copied();
             let is_new_activity = row.unread
-                && is_strictly_newer(&row.updated_at, last_success_at)
+                && is_strictly_newer(&row.activity_at, last_success_at)
                 && previous.is_none_or(|previous| {
-                    is_strictly_newer(&row.updated_at, &previous.updated_at)
+                    is_strictly_newer(&row.activity_at, &previous.activity_at)
                 });
             let need_attention = || {
                 new_events
@@ -451,7 +454,7 @@ mod tests {
             id: id.to_owned(),
             title: format!("Title {id}"),
             is_done: false,
-            updated_at: OLD.to_owned(),
+            activity_at: OLD.to_owned(),
             unread: true,
             bookmarked: false,
             is_author: false,
@@ -683,6 +686,19 @@ mod tests {
     }
 
     #[test]
+    fn should_never_alert_for_a_team_review_request() {
+        let after = [
+            key("1", "a", AttentionCategory::TeamReviewRequested, NEW),
+            key("2", "b", AttentionCategory::TeamReviewRequested, NEW),
+            key("2", "c", AttentionCategory::Assign, NEW),
+        ];
+        assert_eq!(
+            event_alerts(&[], &after),
+            vec![need("2", AttentionCategory::Assign)]
+        );
+    }
+
+    #[test]
     fn should_alert_with_the_first_category_in_nav_order_among_a_threads_new_events() {
         let after = [
             key("1", "s", AttentionCategory::SecurityAlert, NEW),
@@ -809,11 +825,11 @@ mod tests {
     #[test]
     fn should_alert_on_new_activity_in_an_unread_authored_thread_only_when_its_group_is_on() {
         let mut pr_before = authored("1", SubjectType::PullRequest, Some(SubjectState::Open));
-        pr_before.updated_at = OLD.to_owned();
+        pr_before.activity_at = OLD.to_owned();
         let mut pr = pr_before.clone();
-        pr.updated_at = NEW.to_owned();
+        pr.activity_at = NEW.to_owned();
         let mut issue = authored("2", SubjectType::Issue, Some(SubjectState::Open));
-        issue.updated_at = NEW.to_owned();
+        issue.activity_at = NEW.to_owned();
         let before = [pr_before];
         let after = [pr.clone(), issue.clone()];
 
@@ -837,9 +853,9 @@ mod tests {
     #[test]
     fn should_alert_once_for_an_authored_thread_that_merged_with_new_activity() {
         let mut before = authored("1", SubjectType::PullRequest, Some(SubjectState::Open));
-        before.updated_at = OLD.to_owned();
+        before.activity_at = OLD.to_owned();
         let mut after = authored("1", SubjectType::PullRequest, Some(SubjectState::Merged));
-        after.updated_at = NEW.to_owned();
+        after.activity_at = NEW.to_owned();
 
         assert_eq!(
             alerts_with(&[before], &[after], &authored_rules()),
@@ -850,7 +866,7 @@ mod tests {
     #[test]
     fn should_not_raise_a_repo_alert_for_an_authored_thread() {
         let mut pr = authored("1", SubjectType::PullRequest, Some(SubjectState::Open));
-        pr.updated_at = NEW.to_owned();
+        pr.activity_at = NEW.to_owned();
         let repo_on = rules(&[group_on(ORGANIZATIONS)]);
 
         assert!(alerts_with(&[], &[pr], &repo_on).is_empty());
@@ -859,7 +875,7 @@ mod tests {
     #[test]
     fn should_not_raise_a_repo_alert_for_a_thread_lifted_by_a_whole_thread_event() {
         let mut thread = row("1");
-        thread.updated_at = NEW.to_owned();
+        thread.activity_at = NEW.to_owned();
         let repo_on = rules(&[
             group_on(ORGANIZATIONS),
             (AlertScope::Category, "approval-requested", false),
@@ -882,7 +898,7 @@ mod tests {
     #[test]
     fn should_raise_a_repo_alert_again_once_a_lifting_event_is_cleared() {
         let mut thread = row("1");
-        thread.updated_at = NEW.to_owned();
+        thread.activity_at = NEW.to_owned();
         let repo_on = rules(&[group_on(ORGANIZATIONS)]);
 
         // A cleared event is absent from `alert_keys`, so the thread is back in its repo.
@@ -908,10 +924,10 @@ mod tests {
 
     // Bookmarked
 
-    fn bookmarked(id: &str, updated_at: &str) -> AlertRow {
+    fn bookmarked(id: &str, activity_at: &str) -> AlertRow {
         AlertRow {
             bookmarked: true,
-            updated_at: updated_at.to_owned(),
+            activity_at: activity_at.to_owned(),
             ..row(id)
         }
     }
@@ -951,13 +967,13 @@ mod tests {
         owner: &str,
         repo: &str,
         owner_type: OwnerType,
-        updated_at: &str,
+        activity_at: &str,
     ) -> AlertRow {
         AlertRow {
             repo_owner: owner.to_owned(),
             repo_full_name: repo.to_owned(),
             owner_type,
-            updated_at: updated_at.to_owned(),
+            activity_at: activity_at.to_owned(),
             ..row(id)
         }
     }
@@ -1051,7 +1067,7 @@ mod tests {
         let keys = [mention_key("1", "c1", NEW)];
         let matching = AlertRow {
             bookmarked: true,
-            updated_at: NEW.to_owned(),
+            activity_at: NEW.to_owned(),
             ..authored("1", SubjectType::PullRequest, Some(SubjectState::Merged))
         };
         let alert = |rows: &[AlertRow], keys: &[AttentionEventKey]| {

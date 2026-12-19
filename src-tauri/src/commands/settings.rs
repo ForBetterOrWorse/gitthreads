@@ -5,11 +5,11 @@ use tauri::{AppHandle, Manager};
 use crate::actions::in_account;
 use crate::auth::refresh::{AuthError, fresh_access_token};
 use crate::auth::token::{check_scopes, inspect_token};
-use crate::db::alert_rules::{self, GROUP_KEYS};
+use crate::db::alert_rules;
 use crate::db::permissions;
 use crate::db::{auto_done_bots, auto_done_rules};
 use crate::dto::{
-    AlertRule, AlertScope, AttentionCategory, AuthMethod, AutoDoneBot, AutoDoneRule,
+    AlertRule, AlertScope, AuthMethod, AutoDoneBot, AutoDoneRule,
     AutoDoneSetting, BotLookup, DeviceCode, DeviceSignInFailure, KnownBot, ProjectScopeStatus,
     ReadProjectChangesSettings, SessionStatus, SignInError, StorageCause, validate_bot_login,
 };
@@ -20,17 +20,8 @@ use tauri::Emitter;
 
 pub const READ_PROJECT_CHANGES_CHANGED_EVENT: &str = "read-project-changes-changed";
 
-/// The scope's keys are fixed except for owners and repos, which are any login or `owner/name`.
 fn validate(scope: AlertScope, key: &str) -> Result<(), AppError> {
-    let valid = match scope {
-        AlertScope::Group => GROUP_KEYS.contains(&key),
-        AlertScope::Category => key.parse::<AttentionCategory>().is_ok(),
-        AlertScope::Owner => !key.is_empty(),
-        AlertScope::Repo => key
-            .split_once('/')
-            .is_some_and(|(owner, name)| !owner.is_empty() && !name.is_empty()),
-    };
-    if valid {
+    if alert_rules::is_valid_key(scope, key) {
         Ok(())
     } else {
         Err(AppError::InvalidAlertRule)
@@ -310,7 +301,7 @@ mod tests {
     use super::*;
     use crate::db::account;
     use crate::db::test_support::temp_db;
-    use crate::dto::Account;
+    use crate::dto::{Account, AttentionCategory};
 
     fn signed_in_db() -> (tempfile::TempDir, ClosableDb) {
         let (dir, conn) = temp_db();
@@ -347,10 +338,13 @@ mod tests {
     #[test]
     fn should_accept_every_valid_rule_shape() {
         let (_dir, db) = signed_in_db();
-        for key in GROUP_KEYS {
+        for key in alert_rules::GROUP_KEYS {
             write_alert_rules(&db, &[rule(AlertScope::Group, key, false)]).unwrap();
         }
-        for category in AttentionCategory::ALL {
+        for category in AttentionCategory::ALL
+            .into_iter()
+            .filter(|category| category.is_alertable())
+        {
             write_alert_rules(&db, &[rule(AlertScope::Category, category.as_str(), false)])
                 .unwrap();
         }
@@ -366,6 +360,7 @@ mod tests {
             (AlertScope::Group, "merged-and-closed"),
             (AlertScope::Category, "mentions"),
             (AlertScope::Category, "authored-pr"),
+            (AlertScope::Category, "team-review-requested"),
             (AlertScope::Owner, ""),
             (AlertScope::Repo, "web"),
             (AlertScope::Repo, "acme/"),

@@ -477,9 +477,9 @@ mod tests {
         conn.execute(
             "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
                 repo_html_url, subject_type, subject_title, subject_url, subject_number, reason,
-                unread_remote, local_unread, updated_at, bookmarked, is_done)
+                unread_remote, local_unread, updated_at, bookmarked, is_done, activity_at)
              VALUES (?1, ?2, ?3, ?4, 0, ?5, 'Issue', ?6, ?7, 12, 'mention',
-                ?8, ?9, ?10, ?11, ?12)",
+                ?8, ?9, ?10, ?11, ?12, ?10)",
             params![
                 row.id,
                 row.repo,
