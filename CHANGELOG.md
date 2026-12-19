@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.4.0...v0.5.0) (2026-12-19)
+
+
+### Features
+
+* display row update type in thread list items ([#75](https://github.com/ForBetterOrWorse/gitthreads/issues/75)) ([598fe66](https://github.com/ForBetterOrWorse/gitthreads/commit/598fe66183afd2c55051ebb7b21d359d758d4a03))
+* log launch, recheck, and check backlog milestones ([#68](https://github.com/ForBetterOrWorse/gitthreads/issues/68)) ([16c7621](https://github.com/ForBetterOrWorse/gitthreads/commit/16c7621a59071fb1e8042fbbdb64cb259746fe04))
+* quiet housekeeping updates ([#74](https://github.com/ForBetterOrWorse/gitthreads/issues/74)) ([a1ebffe](https://github.com/ForBetterOrWorse/gitthreads/commit/a1ebffe345949971a3ebb4907ae593524677d8c3))
+
+
+### Bug Fixes
+
+* clarify notification checking status ([#66](https://github.com/ForBetterOrWorse/gitthreads/issues/66)) ([e7798c0](https://github.com/ForBetterOrWorse/gitthreads/commit/e7798c064ae6d61bcc43639b8c8bcf74028c00ff))
+* conversation load failure ([#70](https://github.com/ForBetterOrWorse/gitthreads/issues/70)) ([8b3e70f](https://github.com/ForBetterOrWorse/gitthreads/commit/8b3e70fe0a2109579dff7d8439b1da9e1a508d2d))
+* require macOS 26, Windows 11, and Ubuntu 24.04 or newer ([#72](https://github.com/ForBetterOrWorse/gitthreads/issues/72)) ([a1c30fe](https://github.com/ForBetterOrWorse/gitthreads/commit/a1c30fe612812f7b3c422a706dbfbd27ab0c2dbd))
+* show each thread once in Inbox ([#69](https://github.com/ForBetterOrWorse/gitthreads/issues/69)) ([c4609e7](https://github.com/ForBetterOrWorse/gitthreads/commit/c4609e7a888df4fe51a981546195f0550097dee1))
+
 ## [0.4.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.3.0...v0.4.0) (2026-12-18)
 
 
