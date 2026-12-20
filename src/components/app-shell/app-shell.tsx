@@ -20,7 +20,7 @@ import { NavTree } from '../nav-tree/nav-tree';
 import { DeleteMergedBranchesDialog } from '../thread-list/delete-merged-branches';
 import { ThreadList } from '../thread-list/thread-list';
 import { AppBanners } from './app-banners';
-import { InboxUpdates } from './inbox-updates';
+import { FooterUpdates } from './footer-updates';
 import styles from './app-shell.module.css';
 import { GithubStatusButton } from './github-status-button';
 import { SyncControl } from './sync-control';
@@ -117,9 +117,9 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
   }
 
   const footer = (
-    <section aria-label="Account and inbox updates" className={styles.navFooter}>
+    <section aria-label="Account and updates" className={styles.navFooter}>
       <Stack direction="vertical" gap="none">
-        <InboxUpdates />
+        <FooterUpdates />
         <Stack direction="horizontal" align="center" gap="cozy" padding="condensed">
           {navFooter ? <div className={styles.account}>{navFooter}</div> : null}
           <Stack direction="horizontal" align="center" gap="condensed" className={styles.buttons}>

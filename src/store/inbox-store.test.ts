@@ -63,7 +63,7 @@ function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
 describe('inbox store', () => {
   beforeEach(() => {
     useInboxStore.setState(useInboxStore.getInitialState(), true);
-    useViewStore.setState({ failure: null });
+    useViewStore.setState({ failure: null, screen: 'inbox' });
     usePreferencesStore.setState({ singleKeyShortcuts: false });
     useWindowFocusStore.setState({ focused: true });
     vi.restoreAllMocks();
@@ -222,6 +222,17 @@ describe('inbox store', () => {
       expect(useInboxStore.getState().incoming).toBeNull();
     });
 
+    it.each(['news', 'settings'] as const)('should apply a sync directly while the %s screen shows', async (screen) => {
+      useViewStore.setState({ screen });
+      const incoming = [...shown, makeThread('c')];
+      await start(() => incoming);
+
+      await emitSync();
+
+      await vi.waitFor(() => expect(useInboxStore.getState().threads).toEqual(incoming));
+      expect(useInboxStore.getState().incoming).toBeNull();
+    });
+
     it.each(['import', 'firstSync', 'refresh'] as const)('should apply a %s change directly', async (source) => {
       const incoming = [...shown, makeThread('c')];
       await start(() => incoming);
@@ -260,7 +271,7 @@ describe('inbox store', () => {
 
     it.each([
       [true, '1 new notification. Press N to load them.'],
-      [false, '1 new notification. Go to Account and inbox updates to load them.'],
+      [false, '1 new notification. Go to Account and updates to load them.'],
     ])('should announce a held item with single-key shortcuts %j as "%s"', async (singleKeyShortcuts, message) => {
       usePreferencesStore.setState({ singleKeyShortcuts });
       const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
@@ -277,7 +288,7 @@ describe('inbox store', () => {
 
       await emitSync();
 
-      await vi.waitFor(() => expect(announce).toHaveBeenCalledWith('2 new notifications. Go to Account and inbox updates to load them.'));
+      await vi.waitFor(() => expect(announce).toHaveBeenCalledWith('2 new notifications. Go to Account and updates to load them.'));
     });
 
     it('should announce again only for items not announced before', async () => {
@@ -295,7 +306,7 @@ describe('inbox store', () => {
       await emitSync();
 
       await vi.waitFor(() => expect(announce).toHaveBeenCalledTimes(2));
-      expect(announce).toHaveBeenLastCalledWith('2 new notifications. Go to Account and inbox updates to load them.');
+      expect(announce).toHaveBeenLastCalledWith('2 new notifications. Go to Account and updates to load them.');
     });
 
     it('should announce nothing when the sync adds nothing new', async () => {

@@ -4,6 +4,7 @@ import type { AppUpdate } from './bindings/AppUpdate';
 import type { DeleteBranchProgress } from './bindings/DeleteBranchProgress';
 import type { DeviceSignInFailed } from './bindings/DeviceSignInFailed';
 import type { InboxChanged } from './bindings/InboxChanged';
+import type { NewsChanged } from './bindings/NewsChanged';
 import type { QueueFailing } from './bindings/QueueFailing';
 import type { RateLimitHold } from './bindings/RateLimitHold';
 import type { Session } from './bindings/Session';
@@ -13,7 +14,7 @@ import type { WindowVisibility } from './bindings/WindowVisibility';
 export type EventTable = {
   'inbox-changed': InboxChanged;
   'queue-failing': QueueFailing;
-  'news-changed': null;
+  'news-changed': NewsChanged;
   'github-status-changed': null;
   'delete-branches-progress': DeleteBranchProgress;
   'alert-clicked': AlertClicked;
@@ -36,8 +37,8 @@ export function onInboxChanged(callback: (payload: InboxChanged) => void): Promi
   return subscribe('inbox-changed', callback);
 }
 
-export function onNewsChanged(callback: () => void): Promise<UnlistenFn> {
-  return subscribe('news-changed', () => callback());
+export function onNewsChanged(callback: (payload: NewsChanged) => void): Promise<UnlistenFn> {
+  return subscribe('news-changed', callback);
 }
 
 export function onGithubStatusChanged(callback: () => void): Promise<UnlistenFn> {

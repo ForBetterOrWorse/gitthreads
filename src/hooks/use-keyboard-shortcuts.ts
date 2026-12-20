@@ -6,6 +6,7 @@ import { unavailableReasonNow } from '../inbox/github-availability';
 import { loadHeldItems } from '../inbox/load-held-items';
 import { runTriageAction } from '../inbox/run-triage-action';
 import { openLink } from '../ipc/commands';
+import { loadHeldPosts } from '../news/load-held-posts';
 import { openItemsOnGithub } from '../components/conversation/open-on-github';
 import { FILTER_BUTTON_ID } from '../components/thread-list/filter-menu';
 import { SEARCH_FIELD_SELECTOR } from '../components/thread-list/search-box';
@@ -122,6 +123,13 @@ function handleNewsKey(event: KeyboardEvent, inContent: boolean) {
   const cursor = newsCursor();
   if (key === 'escape') {
     if (clearSelection(cursor)) {
+      event.preventDefault();
+    }
+    return;
+  }
+  if (key === 'n') {
+    if (useNewsStore.getState().newPostGuids().length > 0) {
+      loadHeldPosts();
       event.preventDefault();
     }
     return;

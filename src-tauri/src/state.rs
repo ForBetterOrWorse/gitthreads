@@ -14,7 +14,7 @@ use crate::auth::device_flow::Cancel;
 use crate::auth::refresh::Auth;
 use crate::auth::session::SessionContext;
 use crate::config::Config;
-use crate::dto::{LaunchState, NewsCheck, Session, SyncStatus};
+use crate::dto::{LaunchState, NewsChanged, NewsCheck, Session, SyncStatus};
 use crate::github::GitHubClient;
 use crate::github_status::check::{GITHUB_STATUS_CHANGED_EVENT, GithubStatusHandle, GoodCheck};
 use crate::github_status::fetch::StatusClient;
@@ -137,8 +137,8 @@ impl AppState {
             Arc::clone(&self.news_check),
             SystemClock,
             TokioSleeper,
-            move || {
-                let _ = emitter.emit(NEWS_CHANGED_EVENT, ());
+            move |source| {
+                let _ = emitter.emit(NEWS_CHANGED_EVENT, NewsChanged { source });
             },
         );
         if let Some(previous) = lock(&self.news).replace(news) {

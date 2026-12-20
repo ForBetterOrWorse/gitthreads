@@ -53,7 +53,7 @@ describe('AppShell', () => {
     render(<AppShell />);
     await vi.waitFor(() => expect(useSyncStore.getState().syncStatus).toEqual(idle));
 
-    const footer = screen.getByRole('region', { name: 'Account and inbox updates' });
+    const footer = screen.getByRole('region', { name: 'Account and updates' });
     expect(screen.getByRole('navigation', { name: 'Inbox navigation' })).not.toContainElement(footer);
     expect(within(footer).getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
   });
@@ -199,7 +199,7 @@ describe('AppShell', () => {
   it('should put the sync status and refresh button in the navigation footer', () => {
     render(<AppShell navFooter={<button type="button">Account</button>} />);
 
-    const footer = screen.getByRole('region', { name: 'Account and inbox updates' });
+    const footer = screen.getByRole('region', { name: 'Account and updates' });
     expect(footer).toContainElement(screen.getByRole('button', { name: 'Account' }));
     expect(footer).toContainElement(screen.getByRole('button', { name: 'Refresh' }));
   });
