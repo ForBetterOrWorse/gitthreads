@@ -221,7 +221,7 @@ const repositoryOperations: Operation[] = [
     kind: 'query',
     path: ['repository', 'pullRequest'],
     repoOf: (_inbox, variables) => repoName(variables),
-    resolve: (inbox, variables) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => pullRequestChecksShape(pullRequest.checks)),
+    resolve: (inbox, variables) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => pullRequestChecksShape(pullRequest)),
     failable: { operation: 'checks', threadOf: (inbox, variables) => findThread(inbox, variables, 'pullRequest') },
   },
   {

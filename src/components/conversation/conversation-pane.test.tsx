@@ -979,6 +979,7 @@ describe('ConversationPane', () => {
     const LATER = '2026-06-01T13:00:00Z';
     const checkAt = (startedAt: string): PullRequestChecks => ({
       state: 'success',
+      mergeConflicts: false,
       totalCount: 1,
       checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
       checks: [{ name: 'lint', workflowName: 'CI', event: 'pull_request', status: 'completed', conclusion: 'success', startedAt, completedAt: null, url: null, isRequired: false }],

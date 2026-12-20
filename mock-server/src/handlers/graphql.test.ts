@@ -12,7 +12,8 @@ const queries: Record<string, string> = {
   IssueConversation: 'query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { issue(number: $number) { title } } }',
   PullRequestConversation: 'query PullRequestConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { title } } }',
   PullRequestHead: 'query PullRequestHead($owner: String!, $name: String!, $number: Int!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { merged } } }',
-  PullRequestChecks: 'query PullRequestChecks($owner: String!, $name: String!, $number: Int!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { statusCheckRollup { state } } } }',
+  PullRequestChecks:
+    'query PullRequestChecks($owner: String!, $name: String!, $number: Int!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { state mergeable statusCheckRollup { state } } } }',
   DiscussionConversation: 'query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { discussion(number: $number) { title } } }',
   CommitConversation: 'query CommitConversation($owner: String!, $name: String!, $oid: GitObjectID!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { object(oid: $oid) { oid } } }',
   FindDiscussion: 'query FindDiscussion($query: String!) { rateLimit { cost remaining } search(type: DISCUSSION, first: 5, query: $query) { nodes { ... on Discussion { number } } } }',
@@ -299,6 +300,19 @@ describe('PullRequestChecks', () => {
     const { body } = await run(state, 'PullRequestChecks', { owner, name, number: conversation.number });
     return (body.data?.repository.pullRequest as { statusCheckRollup: Rollup }).statusCheckRollup;
   }
+
+  it('should report merge conflicts and clean pull requests correctly', async () => {
+    const state = createState();
+    const conflict = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest', (pr) => pr.mergeConflicts === true);
+    const clean = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest', (pr) => pr.checks?.state === 'SUCCESS' && !pr.mergeConflicts);
+
+    const conflictedResponse = await run(state, 'PullRequestChecks', { owner: conflict.owner, name: conflict.name, number: conflict.conversation.number });
+    const cleanResponse = await run(state, 'PullRequestChecks', { owner: clean.owner, name: clean.name, number: clean.conversation.number });
+
+    expect(conflictedResponse.body.data?.repository.pullRequest).toMatchObject({ state: 'OPEN', mergeable: 'CONFLICTING' });
+    expect(cleanResponse.body.data?.repository.pullRequest).toMatchObject({ mergeable: 'MERGEABLE' });
+    expect(conflict.thread.notification.repository.full_name).not.toBe('mock-org/error-cases');
+  });
 
   it('should return a failing pull request with one check of every state GitHub shows', async () => {
     const rollup = await rollupOf(createState(), (checks) => checks?.state === 'FAILURE');

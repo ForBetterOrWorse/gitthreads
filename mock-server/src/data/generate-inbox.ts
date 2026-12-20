@@ -533,6 +533,7 @@ export interface MockPullRequestConversation {
   headRepository: { nameWithOwner: string; defaultBranchRef: { name: string } };
   timeline: MockTimelineItem[];
   checks?: MockPullRequestChecks | null;
+  mergeConflicts?: boolean;
 }
 
 export interface MockDiscussionConversation {
@@ -2637,6 +2638,9 @@ function addPullRequestChecks(r: Random, ctx: Context, threads: MockThread[]) {
   const ciRepo = ctx.ciThreads.find((ci) => ci.seeded && !ci.form && ci.outcome === 'one')?.repo.full_name;
   const failing = open.find(({ thread }) => thread.notification.repository.full_name === ciRepo) ?? open[0];
   const unchecked = pullRequests.find((pullRequest) => pullRequest !== failing && pullRequest.conversation.state === 'CLOSED') ?? pullRequests.find((pullRequest) => pullRequest !== failing);
+  if (failing) {
+    failing.conversation.mergeConflicts = true;
+  }
   let jobId = 0;
   for (const pullRequest of pullRequests) {
     if (pullRequest === unchecked) {
