@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.6.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.5.1...v0.6.0) (2026-12-20)
+
+
+### Features
+
+* allow copying a page's link by right-clicking any control that opens it ([#89](https://github.com/ForBetterOrWorse/gitthreads/issues/89)) ([40a30a9](https://github.com/ForBetterOrWorse/gitthreads/commit/40a30a9fdb75d8aeef09ed3372764104868b09c8))
+* show merge conflicts on open pull requests ([#83](https://github.com/ForBetterOrWorse/gitthreads/issues/83)) ([10db60f](https://github.com/ForBetterOrWorse/gitthreads/commit/10db60feb011ad7a5d1e04f5b0252e84ca401763))
+
+
+### Bug Fixes
+
+* count new posts in the footer on the news screen ([#84](https://github.com/ForBetterOrWorse/gitthreads/issues/84)) ([4b1b57f](https://github.com/ForBetterOrWorse/gitthreads/commit/4b1b57f0e02b899b2f08fb27b1afd5350b39fdc7))
+* download a missing update again when installing ([#86](https://github.com/ForBetterOrWorse/gitthreads/issues/86)) ([0e9bc24](https://github.com/ForBetterOrWorse/gitthreads/commit/0e9bc2493589477671409ab21cd67235797075d3))
+* offer Delete branch only when the user can write to the branch's repo ([#88](https://github.com/ForBetterOrWorse/gitthreads/issues/88)) ([56a3e88](https://github.com/ForBetterOrWorse/gitthreads/commit/56a3e88bec8c3501d6b7c1deedac745e6a4f2599))
+* sign macOS releases with one certificate so Keychain access persists ([#87](https://github.com/ForBetterOrWorse/gitthreads/issues/87)) ([9fc265e](https://github.com/ForBetterOrWorse/gitthreads/commit/9fc265e3e4b819423edf8b2f1a66f349e5852297))
+
 ## [0.5.1](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.5.0...v0.5.1) (2026-12-20)
 
 
