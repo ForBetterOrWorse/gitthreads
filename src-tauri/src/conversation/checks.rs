@@ -492,7 +492,11 @@ mod tests {
 
     #[test]
     fn should_return_no_state_for_a_pull_request_without_a_rollup() {
-        let data = json!({"repository": {"pullRequest": {"statusCheckRollup": null}}});
+        let data = json!({"repository": {"pullRequest": {
+            "state": "OPEN",
+            "mergeable": "MERGEABLE",
+            "statusCheckRollup": null
+        }}});
 
         let checks = parsed(&data);
 
