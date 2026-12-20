@@ -2,12 +2,12 @@ import { CheckIcon, DotFillIcon, ReadIcon } from '@primer/octicons-react';
 import { ActionBar, Heading, Label, Stack } from '@primer/react';
 import '@primer/css/dist/markdown.css';
 import { useEffect, useId, useState } from 'react';
-import { getNewsPostBody, openLink } from '../../ipc/commands';
+import { getNewsPostBody } from '../../ipc/commands';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import { useNewsStore } from '../../store/news-store';
 import { useViewStore } from '../../store/view-store';
 import { formatDate } from '../app-shell/format-time';
-import { OPENS_BROWSER_ICON } from '../external-button';
+import { OpenOnGithubButton } from '../external-button';
 import { MissingContent } from '../feedback/missing-content';
 import { LinkDelegation } from '../link-delegation';
 import { ShortcutIconButton } from '../shortcut-icon-button';
@@ -73,7 +73,7 @@ function PostHeader({ post, titleId }: { post: NewsPost; titleId: string }) {
             shortcut={SHORTCUT_KEYS[post.read ? 'unread' : 'read']}
             onClick={() => void useNewsStore.getState().setRead([post.guid], !post.read)}
           />
-          <ShortcutIconButton inActionBar icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" shortcut="o" onClick={() => void openLink(post.url)} />
+          <OpenOnGithubButton inActionBar link={{ url: post.url }} />
         </ActionBar>
       </Stack>
     </Stack>

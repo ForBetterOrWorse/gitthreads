@@ -47,6 +47,8 @@
     "allow-delete-merged-branches",
     "allow-open-link",
     "allow-open-on-github",
+    "allow-copy-link",
+    "allow-copy-github-link",
     "allow-get-alert-rules",
     "allow-set-alert-rules",
     "allow-get-read-project-changes",

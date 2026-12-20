@@ -1,8 +1,7 @@
 import { Banner, Button, Stack } from '@primer/react';
 import { useId, type Ref } from 'react';
 import { BannerSlot } from '../app-shell/banner-slot';
-import { OPENS_BROWSER_ICON } from '../external-button';
-import type { Message } from './message';
+import { actionButtonProps, type Message } from './message';
 import styles from './message-banner.module.css';
 
 type MessageBannerProps = {
@@ -36,13 +35,7 @@ function MessageAsBanner({ message, variant, id, ref }: MessageAsBannerProps) {
       title={message.title}
       hideTitle={message.hideTitle}
       variant={variant}
-      primaryAction={
-        message.action && (
-          <Banner.PrimaryAction onClick={message.action.onClick} trailingVisual={message.action.external ? OPENS_BROWSER_ICON : undefined}>
-            {message.action.label}
-          </Banner.PrimaryAction>
-        )
-      }
+      primaryAction={message.action && <Banner.PrimaryAction {...actionButtonProps(message.action)}>{message.action.label}</Banner.PrimaryAction>}
     >
       {message.description !== null && <Banner.Description>{message.description}</Banner.Description>}
     </Banner>
@@ -62,7 +55,7 @@ function MutedBox({ message, id, ref }: { message: Message; id?: string; ref?: R
           {message.title}
         </span>
         {message.action && (
-          <Button size="small" trailingVisual={message.action.external ? OPENS_BROWSER_ICON : undefined} onClick={message.action.onClick}>
+          <Button size="small" {...actionButtonProps(message.action)}>
             {message.action.label}
           </Button>
         )}

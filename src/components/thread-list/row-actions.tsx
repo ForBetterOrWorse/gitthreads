@@ -7,10 +7,10 @@ import { itemKey } from '../../inbox/select-items';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
 import type { TriageKind } from '../../store/inbox-store';
-import { openItemOnGithub } from '../conversation/open-on-github';
-import { OPENS_BROWSER_ICON } from '../external-button';
+import { copyItemLink, openItemOnGithub } from '../conversation/open-on-github';
+import { OpenOnGithubButton } from '../external-button';
 import { ShortcutIconButton } from '../shortcut-icon-button';
-import { ActionMenuItem, OpenOnGithubMenuItem } from './action-menu-items';
+import { ActionMenuItem, CopyLinkMenuItem, OpenOnGithubMenuItem } from './action-menu-items';
 
 type RowActionsProps = {
   thread: Thread;
@@ -60,7 +60,7 @@ const MoreActionsButton = forwardRef<HTMLButtonElement, Omit<IconButtonProps, 'i
 const IN_MENU: ReadonlySet<TriageKind> = new Set(['subscribe', 'unsubscribe']);
 
 /**
- * At most four buttons fit the row. Subscribe or Unsubscribe and Open on GitHub sit in a More actions menu after the other actions.
+ * At most four buttons fit the row. Subscribe or Unsubscribe, Open on GitHub, and Copy link sit in a More actions menu after the other actions.
  * A done thread offers only its bookmark toggle, so Open on GitHub is a button beside it.
  */
 export function RowActions({ thread, attention = null, unavailableReason, onAction }: RowActionsProps) {
@@ -95,7 +95,7 @@ export function RowActions({ thread, attention = null, unavailableReason, onActi
           );
         })}
       {thread.isDone ? (
-        <ShortcutIconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" shortcut="o" variant="invisible" size="small" tabIndex={-1} onClick={() => openItemOnGithub(key)} />
+        <OpenOnGithubButton link={{ itemKey: key }} variant="invisible" size="small" tabIndex={-1} />
       ) : (
         <ActionMenu>
           <ActionMenu.Anchor>
@@ -110,6 +110,7 @@ export function RowActions({ thread, attention = null, unavailableReason, onActi
                   return <ActionMenuItem key={kind} label={label} icon={icon} shortcut={SHORTCUT_KEYS[kind]} reason={reason} onSelect={() => run(kind, reason)} />;
                 })}
               <OpenOnGithubMenuItem onSelect={() => openItemOnGithub(key)} />
+              <CopyLinkMenuItem onSelect={() => copyItemLink(key)} />
             </ActionList>
           </ActionMenu.Overlay>
         </ActionMenu>

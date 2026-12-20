@@ -42,6 +42,7 @@ const THREAD_ACTIONS: Shortcut[] = [
   { keys: ['m'], action: 'Unsubscribe' },
   { keys: ['Shift+M'], action: 'Subscribe' },
   { keys: ['o'], action: 'Open on GitHub' },
+  { keys: ['Mod+Shift+C'], action: 'Copy link' },
   { keys: ['x'], action: either('Select', 'deselect the focused thread') },
 ];
 

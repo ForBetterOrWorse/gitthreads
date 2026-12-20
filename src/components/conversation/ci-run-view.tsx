@@ -11,7 +11,7 @@ import { ExternalButton } from '../external-button';
 import { MissingContent } from '../feedback/missing-content';
 import { CheckItem } from './check-item';
 import type { Tone } from './check-item';
-import { ExternalLink, openExternal } from './external-link';
+import { ExternalLink } from './external-link';
 import styles from './ci-run-view.module.css';
 
 function appearance(conclusion: CiConclusion): { Icon: Icon; tone: Tone } {
@@ -133,7 +133,7 @@ function FoundRun({ ciRun, details }: { ciRun: CiRun; details: CiRunDetails }) {
             )}
           </span>
         </Stack>
-        <ExternalButton size="small" onClick={() => openExternal(details.htmlUrl)}>
+        <ExternalButton size="small" link={{ url: details.htmlUrl }}>
           Open on GitHub
         </ExternalButton>
       </Stack>
@@ -179,5 +179,5 @@ export function CiRunView({ ciRun }: CiRunViewProps) {
     return <FoundRun ciRun={ciRun} details={result} />;
   }
   // No workflow run, or more than one, matches the notification. Either way the reader sees the same thing: the summary the found view would lead with, and no jobs.
-  return <MissingContent title={`${ciRun.workflowName}: ${runSummary(ciRun.outcome)}`} description="Details for this notification aren't available." action={{ label: 'Open on GitHub', external: true, onClick: () => openExternal(ciRun.runsUrl) }} />;
+  return <MissingContent title={`${ciRun.workflowName}: ${runSummary(ciRun.outcome)}`} description="Details for this notification aren't available." action={{ label: 'Open on GitHub', link: { url: ciRun.runsUrl } }} />;
 }

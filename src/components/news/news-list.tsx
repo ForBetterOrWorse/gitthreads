@@ -4,7 +4,6 @@ import { useMemo } from 'react';
 import { labelsOf, selectPosts } from '../../news/select-posts';
 import { focusWithRing } from '../../hooks/focus-pane';
 import { sectionStartsOf } from '../../inbox/date-sections';
-import { openLink } from '../../ipc/commands';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import type { Source } from '../../ipc/bindings/Source';
 import { useNewsStore } from '../../store/news-store';
@@ -155,7 +154,6 @@ export function NewsList() {
               onFocusRow={handleFocusRow}
               onDone={(target) => void useNewsStore.getState().markDone([target.guid])}
               onToggleRead={(target) => void useNewsStore.getState().setRead([target.guid], !target.read)}
-              onOpenOnGithub={(target) => void openLink(target.url)}
             />
           );
         }}

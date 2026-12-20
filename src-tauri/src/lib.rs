@@ -188,6 +188,7 @@ pub fn run() {
         .manage(window::MainWindowState::default())
         .manage(conversation::fetch::ConversationFetches::default())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
@@ -285,6 +286,8 @@ pub fn run() {
             commands::conversation::delete_merged_branches,
             commands::links::open_link,
             commands::links::open_on_github,
+            commands::links::copy_link,
+            commands::links::copy_github_link,
             commands::settings::get_alert_rules,
             commands::settings::set_alert_rules,
             commands::settings::get_read_project_changes,

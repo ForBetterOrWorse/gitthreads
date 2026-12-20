@@ -1,12 +1,10 @@
 import type { Icon } from '@primer/octicons-react';
 import type { MouseEvent, ReactNode } from 'react';
+import { OPENS_BROWSER_ICON } from '../external-button';
+import { pageLinkHandlers, type PageLink } from '../page-link';
 
-export type MessageAction = {
-  label: string;
-  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
-  /** Opens a page in the browser: draws the external-link icon after the label. */
-  external?: boolean;
-};
+/** Runs `onClick`, or opens `link` in the browser with the external-link icon after the label and copies it on right-click. */
+export type MessageAction = { label: string } & ({ onClick: (event: MouseEvent<HTMLButtonElement>) => void } | { link: PageLink });
 
 export type Message = {
   title: string;
@@ -20,3 +18,8 @@ export type Message = {
   /** The one step that can help. A message offers one at most, so the reader never has to choose between ways out. */
   action?: MessageAction;
 };
+
+/** The button props of a message's action. */
+export function actionButtonProps(action: MessageAction) {
+  return 'link' in action ? { ...pageLinkHandlers(action.link), trailingVisual: OPENS_BROWSER_ICON } : { onClick: action.onClick };
+}

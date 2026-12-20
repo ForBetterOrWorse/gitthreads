@@ -74,6 +74,8 @@ export type CommandTable = {
   delete_merged_branches: { args: { threadIds: string[] }; result: DeleteBranchesSummary };
   open_link: { args: { url: string }; result: void };
   open_on_github: { args: { threadId: string; target: LinkTarget }; result: void };
+  copy_link: { args: { url: string }; result: void };
+  copy_github_link: { args: { threadId: string; target: LinkTarget }; result: void };
   get_alert_rules: { args: undefined; result: AlertRule[] };
   set_alert_rules: { args: { rules: AlertRule[] }; result: void };
   get_auto_done_rules: { args: undefined; result: AutoDoneSetting[] };
@@ -314,6 +316,11 @@ export function openLink(url: string): Promise<void> {
   return call('open_link', { url });
 }
 
+/** Puts the link on the clipboard. Rejects with the error message string. */
+export function copyLink(url: string): Promise<void> {
+  return call('copy_link', { url });
+}
+
 /**
  * Each triage wrapper resolves with the rows of the ids it was given as they list now, with queued changes applied;
  * a thread that no longer lists is in `removedThreadIds`. It rejects with the error message string, for example when signed out.
@@ -365,6 +372,11 @@ export function setBookmarked(ids: string[], bookmarked: boolean): Promise<Actio
 /** Rejects with the error message string. */
 export function openOnGithub(threadId: string, target: LinkTarget): Promise<void> {
   return call('open_on_github', { threadId, target });
+}
+
+/** Puts the link `openOnGithub` opens on the clipboard. Rejects with the error message string. */
+export function copyGithubLink(threadId: string, target: LinkTarget): Promise<void> {
+  return call('copy_github_link', { threadId, target });
 }
 
 /** Reads SQLite only. Resolves `null` when nothing is stored. Rejects with the error message string. */

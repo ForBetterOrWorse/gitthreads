@@ -37,6 +37,8 @@ const APP_COMMANDS: &[&str] = &[
     "delete_merged_branches",
     "open_link",
     "open_on_github",
+    "copy_link",
+    "copy_github_link",
     "get_alert_rules",
     "set_alert_rules",
     "get_read_project_changes",

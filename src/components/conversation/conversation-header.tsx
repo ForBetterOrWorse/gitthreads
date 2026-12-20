@@ -5,12 +5,11 @@ import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
 import { reasonFor } from '../../inbox/github-availability';
 import { itemKey } from '../../inbox/select-items';
 import { runTriageAction } from '../../inbox/run-triage-action';
-import { OPENS_BROWSER_ICON } from '../external-button';
+import { OpenOnGithubButton } from '../external-button';
 import { ShortcutIconButton } from '../shortcut-icon-button';
 import { actionsFor, SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { CiRunTitle } from './ci-run-view';
 import styles from './conversation-header.module.css';
-import { openItemOnGithub } from './open-on-github';
 
 type ConversationHeaderProps = {
   /** The list row. The header renders from it before the conversation loads. */
@@ -88,7 +87,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
                 />
               );
             })}
-            <ShortcutIconButton inActionBar icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" shortcut="o" onClick={() => openItemOnGithub(itemKey(thread.id, attention?.category))} />
+            <OpenOnGithubButton inActionBar link={{ itemKey: itemKey(thread.id, attention?.category) }} />
           </ActionBar>
         </Stack>
       </Stack>

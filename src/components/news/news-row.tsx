@@ -2,7 +2,7 @@ import { CheckIcon, DotFillIcon, ReadIcon } from '@primer/octicons-react';
 import { Label, Stack } from '@primer/react';
 import type { KeyboardEvent } from 'react';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
-import { OPENS_BROWSER_ICON } from '../external-button';
+import { OpenOnGithubButton } from '../external-button';
 import { ShortcutIconButton } from '../shortcut-icon-button';
 import { SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { formatRelative } from '../thread-list/list-metrics';
@@ -28,10 +28,9 @@ type NewsRowProps = {
   onFocusRow: (guid: string) => void;
   onDone: (post: NewsPost) => void;
   onToggleRead: (post: NewsPost) => void;
-  onOpenOnGithub: (post: NewsPost) => void;
 };
 
-export function NewsRow({ post, index, offset, open, tabbable, selected, onToggleSelect, registerRow, onOpen, onKeyDown, onFocusRow, onDone, onToggleRead, onOpenOnGithub }: NewsRowProps) {
+export function NewsRow({ post, index, offset, open, tabbable, selected, onToggleSelect, registerRow, onOpen, onKeyDown, onFocusRow, onDone, onToggleRead }: NewsRowProps) {
   const unread = !post.read;
   const labels = post.labels.join(', ');
   // GitHub's page shows the first label and how many more. The row's name and the post header list them all.
@@ -72,7 +71,7 @@ export function NewsRow({ post, index, offset, open, tabbable, selected, onToggl
             tabIndex={-1}
             onClick={() => onToggleRead(post)}
           />
-          <ShortcutIconButton icon={OPENS_BROWSER_ICON} aria-label="Open on GitHub" shortcut="o" variant="invisible" size="small" tabIndex={-1} onClick={() => onOpenOnGithub(post)} />
+          <OpenOnGithubButton link={{ url: post.url }} variant="invisible" size="small" tabIndex={-1} />
         </Stack>
       }
       className={styles.threeActions}

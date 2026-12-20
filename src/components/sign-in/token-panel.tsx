@@ -3,11 +3,10 @@ import { Button, Details, FormControl, Stack, TextInput, Tooltip, VisuallyHidden
 import { InlineMessage } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { SignInError } from '../../ipc/bindings/SignInError';
-import { openLink } from '../../ipc/commands';
 import { BannerSlot } from '../app-shell/banner-slot';
 import { describeSignInProblem, type SignInPurpose } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
-import { Link } from '../link';
+import { ExternalLinkButton } from '../external-button';
 import { NEW_TOKEN_URL } from './new-token-url';
 import { OtherAccountBanner, otherAccountText } from './other-account-banner';
 import { ScopeIllustration } from './scope-illustration';
@@ -166,10 +165,6 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
     }
   }
 
-  function handleOpenLink() {
-    void openLink(NEW_TOKEN_URL);
-  }
-
   const describedBy = [stepsId, scopeStepsId, moreStepsId, mockTokens ? mockHintId : null, tokenError ? errorId : null].filter(Boolean).join(' ');
 
   const submitButton = (
@@ -183,11 +178,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
       <Stack gap="normal">
         <ol id={stepsId} className={styles.steps}>
           <li>
-            Go to{' '}
-            <Link underline as="button" type="button" onClick={handleOpenLink}>
-              GitHub&apos;s classic token page
-            </Link>
-            .
+            Go to <ExternalLinkButton link={{ url: NEW_TOKEN_URL }}>GitHub&apos;s classic token page</ExternalLinkButton>.
           </li>
         </ol>
         <Disclosure summary="Why a personal access token?">
