@@ -8,10 +8,12 @@ use secrecy::SecretString;
 use super::credentials::{Credential, CredentialError, CredentialStore};
 use super::token::{TokenInfo, trimmed, validate_token};
 use crate::config::Config;
-use crate::db::{self, account, action_queue};
+use crate::db::{self, account, action_queue, permissions};
+use crate::diagnostics::event::{DbOpenFailure, EraseStep};
+use crate::diagnostics::{self, DiagEvent};
 use crate::dto::{
-    Account, LaunchState, Session, SessionStatus, SignInError, SignOutError, StorageCause,
-    TokenCheck,
+    Account, LaunchState, ProjectScopeStatus, Session, SessionStatus, SignInError, SignOutError,
+    StorageCause, TokenCheck,
 };
 use crate::error::AppError;
 use crate::github::GitHubClient;
@@ -116,6 +118,16 @@ fn save_account_row(conn: &mut Connection, info: &TokenInfo) -> rusqlite::Result
     let tx = conn.transaction()?;
     account::upsert(&tx, &info.account)?;
     account::set_token_expires_at(&tx, info.token_expires_at.as_deref())?;
+    let project_scope = if info
+        .granted_scopes
+        .iter()
+        .any(|scope| scope == "read:project")
+    {
+        ProjectScopeStatus::Granted
+    } else {
+        ProjectScopeStatus::Missing
+    };
+    permissions::set_scope_status(&tx, project_scope)?;
     tx.commit()
 }
 
@@ -163,6 +175,38 @@ pub fn ensure_data_dir(dir: &Path) -> io::Result<()> {
 /// Creates the file before SQLite opens it, with mode 0600 on Unix; SQLite gives `-wal` and `-shm`
 /// the same mode.
 pub fn open_database(path: &Path) -> Result<Connection, AppError> {
+    let opened = open_database_file(path);
+    if let Err(error) = &opened {
+        diagnostics::record(DiagEvent::DbOpenFailed {
+            kind: open_failure(error),
+        });
+    }
+    opened
+}
+
+fn open_failure(error: &AppError) -> DbOpenFailure {
+    use rusqlite::ErrorCode;
+    match error {
+        AppError::Database(rusqlite::Error::SqliteFailure(failure, _)) => match failure.code {
+            ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => DbOpenFailure::Busy,
+            ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase => DbOpenFailure::Corrupt,
+            ErrorCode::ReadOnly => DbOpenFailure::ReadOnly,
+            ErrorCode::DiskFull => DbOpenFailure::DiskFull,
+            ErrorCode::CannotOpen => DbOpenFailure::CannotOpen,
+            _ => DbOpenFailure::Other,
+        },
+        AppError::Io(error) => match error.kind() {
+            io::ErrorKind::StorageFull => DbOpenFailure::DiskFull,
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+                DbOpenFailure::ReadOnly
+            }
+            _ => DbOpenFailure::CannotOpen,
+        },
+        _ => DbOpenFailure::Other,
+    }
+}
+
+fn open_database_file(path: &Path) -> Result<Connection, AppError> {
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -349,11 +393,8 @@ where
     if paths.erase_marker().exists() {
         finish_erase(&paths, remove_store(account_id))
             .await
-            .map_err(|error| {
-                eprintln!("gitthreads: could not finish erasing account {account_id}: {error}");
-                SignInError::Storage {
-                    cause: StorageCause::Other,
-                }
+            .map_err(|_| SignInError::Storage {
+                cause: StorageCause::Other,
             })?;
     }
     ctx.save_account(&credential, &info)
@@ -427,21 +468,28 @@ pub fn sign_out(ctx: &SessionContext<'_>) -> Result<(), SignOutFailure> {
 pub fn erase_account_data(ctx: &SessionContext<'_>, account_id: i64) -> Result<(), SignOutFailure> {
     let paths = ctx.account_paths(account_id);
     let mut db = lock_db(ctx.db);
-    fs::write(paths.erase_marker(), "")
-        .map_err(|_| SignOutFailure::unchanged(SignOutError::Other))?;
-    if ctx.credentials.delete(account_id).is_err() {
+    let marked = fs::write(paths.erase_marker(), "");
+    record_erase(EraseStep::Marker, marked.is_ok());
+    marked.map_err(|_| SignOutFailure::unchanged(SignOutError::Other))?;
+    let deleted = ctx.credentials.delete(account_id);
+    record_erase(EraseStep::Credential, deleted.is_ok());
+    if deleted.is_err() {
         // A marker that cannot be removed stays, and the next launch erases the account, which
         // is what the user asked for.
-        if let Err(error) = fs::remove_file(paths.erase_marker()) {
-            eprintln!(
-                "gitthreads: could not remove the erase marker of account {account_id}: {error}"
-            );
+        let removed = fs::remove_file(paths.erase_marker());
+        if removed.is_err() {
+            record_erase(EraseStep::Marker, false);
         }
         return Err(SignOutFailure::unchanged(SignOutError::CredentialAccess));
     }
     drop(db.take());
-    active_account::clear(&ctx.pointer_path())
-        .map_err(|_| SignOutFailure::after_credential_delete())
+    let cleared = active_account::clear(&ctx.pointer_path());
+    record_erase(EraseStep::Pointer, cleared.is_ok());
+    cleared.map_err(|_| SignOutFailure::after_credential_delete())
+}
+
+fn record_erase(step: EraseStep, ok: bool) {
+    diagnostics::record(DiagEvent::SessionErase { step, ok });
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -469,10 +517,14 @@ pub async fn finish_erase<E: std::fmt::Display>(
     if !paths.erase_marker().exists() {
         return Ok(());
     }
-    store_removed
+    let store = store_removed
         .await
-        .map_err(|error| EraseCleanupError::Store(error.to_string()))?;
-    remove_dir_if_present(paths.dir()).map_err(EraseCleanupError::Folder)
+        .map_err(|error| EraseCleanupError::Store(error.to_string()));
+    record_erase(EraseStep::Store, store.is_ok());
+    store?;
+    let folder = remove_dir_if_present(paths.dir());
+    record_erase(EraseStep::Folder, folder.is_ok());
+    folder.map_err(EraseCleanupError::Folder)
 }
 
 /// Finishes every erase a previous run left unfinished, one account at a time, and reports each
@@ -498,11 +550,13 @@ where
     for account_id in pending_erases(&root)? {
         let paths = AccountPaths::new(&root, account_id);
         let outcome = async {
-            credentials
-                .delete(account_id)
-                .map_err(EraseCleanupError::Credential)?;
+            let deleted = credentials.delete(account_id);
+            record_erase(EraseStep::Credential, deleted.is_ok());
+            deleted.map_err(EraseCleanupError::Credential)?;
             if active_account::read(&pointer) == Some(account_id) {
-                active_account::clear(&pointer).map_err(EraseCleanupError::Pointer)?;
+                let cleared = active_account::clear(&pointer);
+                record_erase(EraseStep::Pointer, cleared.is_ok());
+                cleared.map_err(EraseCleanupError::Pointer)?;
             }
             finish_erase(&paths, remove_store(account_id)).await
         }
@@ -556,6 +610,46 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const SCOPES: &str = "notifications, read:org, repo";
+
+    #[test]
+    fn should_classify_database_open_failures() {
+        use rusqlite::ErrorCode;
+        let sqlite = |code| {
+            AppError::Database(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error {
+                    code,
+                    extended_code: 0,
+                },
+                None,
+            ))
+        };
+        let cases = [
+            (sqlite(ErrorCode::DatabaseBusy), DbOpenFailure::Busy),
+            (sqlite(ErrorCode::DatabaseLocked), DbOpenFailure::Busy),
+            (sqlite(ErrorCode::DatabaseCorrupt), DbOpenFailure::Corrupt),
+            (sqlite(ErrorCode::NotADatabase), DbOpenFailure::Corrupt),
+            (sqlite(ErrorCode::ReadOnly), DbOpenFailure::ReadOnly),
+            (sqlite(ErrorCode::DiskFull), DbOpenFailure::DiskFull),
+            (sqlite(ErrorCode::CannotOpen), DbOpenFailure::CannotOpen),
+            (sqlite(ErrorCode::OutOfMemory), DbOpenFailure::Other),
+            (
+                AppError::Io(io::ErrorKind::StorageFull.into()),
+                DbOpenFailure::DiskFull,
+            ),
+            (
+                AppError::Io(io::ErrorKind::PermissionDenied.into()),
+                DbOpenFailure::ReadOnly,
+            ),
+            (
+                AppError::Io(io::ErrorKind::NotFound.into()),
+                DbOpenFailure::CannotOpen,
+            ),
+            (AppError::DataNewerThanApp, DbOpenFailure::Other),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(open_failure(&error), expected);
+        }
+    }
 
     /// Starts signed out, like a launch with no pointer: no account folder and no open database.
     struct Fixture {

@@ -213,7 +213,7 @@ mod tests {
 
     use super::*;
     use crate::db::attention_events::NewAttentionEvent;
-    use crate::db::test_support::temp_db;
+    use crate::db::test_support::{fill_activity, temp_db};
     use crate::dto::Account;
     use crate::github::notification::Notification;
     use crate::sync::apply::{SyncContext, apply_page};
@@ -247,8 +247,9 @@ mod tests {
         let tx = conn.transaction().unwrap();
         apply_page(&tx, &ctx, &[notification("t1")], None).unwrap();
         tx.commit().unwrap();
+        fill_activity(&conn);
         let db: ClosableDb = Mutex::new(Some(conn));
-        let status = SyncStatus::idle(Some("2026-11-16T07:00:00Z".to_owned()));
+        let status = SyncStatus::idle(Some("2026-11-16T07:00:00Z".to_owned()), None);
         let hold = RateLimitHold {
             resume_at: "2026-11-16T07:05:00Z".to_owned(),
         };
@@ -264,7 +265,7 @@ mod tests {
     #[test]
     fn should_read_an_empty_inbox_when_signed_out() {
         let db: ClosableDb = Mutex::new(None);
-        let inbox = read_inbox(&db, SyncStatus::idle(None), None, None).unwrap();
+        let inbox = read_inbox(&db, SyncStatus::idle(None, None), None, None).unwrap();
         assert!(inbox.threads.is_empty());
     }
 
@@ -302,6 +303,7 @@ mod tests {
             attention_events::insert_new(&tx, thread, &events).unwrap();
         }
         tx.commit().unwrap();
+        fill_activity(&conn);
         (dir, Mutex::new(Some(conn)))
     }
 

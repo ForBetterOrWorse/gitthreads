@@ -21,6 +21,8 @@ use crate::actions::Clock;
 use crate::auth::session::remove_dir_if_present;
 use crate::commands::app_update::APP_UPDATE_CHANGED_EVENT;
 use crate::config::UpdateEndpoint;
+use crate::diagnostics::event::{FailureKind, UpdateStep};
+use crate::diagnostics::{self, DiagEvent};
 use crate::dto::{AppUpdate, AppUpdateError, ReadyUpdate};
 use crate::storage::create_private_dir;
 use crate::sync::poller::{Sleeper, TokioSleeper};
@@ -228,8 +230,8 @@ impl WaitingStore {
         if record.from_version == current.to_string() {
             return Some(record.since);
         }
-        if let Err(error) = std::fs::remove_file(&self.path) {
-            eprintln!("gitthreads: could not delete the update waiting record: {error}");
+        if std::fs::remove_file(&self.path).is_err() {
+            record_failure(UpdateStep::Cleanup, FailureKind::Io);
         }
         None
     }
@@ -255,19 +257,23 @@ pub struct Found<H> {
     pub handle: H,
 }
 
-/// Why a check or a download failed. `reason` is the text for the log. `offline` is set when the
-/// computer could not reach the server at all.
+/// Why a check or a download failed. `offline` is set when the computer could not reach the
+/// server at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceError {
     pub offline: bool,
-    pub reason: String,
 }
 
 impl SourceError {
-    fn other(reason: impl ToString) -> Self {
-        Self {
-            offline: false,
-            reason: reason.to_string(),
+    fn other() -> Self {
+        Self { offline: false }
+    }
+
+    fn kind(&self) -> FailureKind {
+        if self.offline {
+            FailureKind::Offline
+        } else {
+            FailureKind::Other
         }
     }
 }
@@ -279,10 +285,7 @@ impl From<tauri_plugin_updater::Error> for SourceError {
             &error,
             tauri_plugin_updater::Error::Reqwest(source) if source.is_connect() || source.is_timeout()
         );
-        Self {
-            offline,
-            reason: error.to_string(),
-        }
+        Self { offline }
     }
 }
 
@@ -308,38 +311,40 @@ pub enum CheckOutcome {
     NoNewer,
 }
 
-/// Why a check ended without a version. Each holds the log line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CheckFailure {
-    /// The computer could not reach the server.
-    Offline(String),
-    Check(String),
-    Download(String),
+/// Why a check ended without a version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckFailure {
+    step: UpdateStep,
+    kind: FailureKind,
 }
 
 impl CheckFailure {
-    fn log(&self) {
-        let (Self::Offline(line) | Self::Check(line) | Self::Download(line)) = self;
-        eprintln!("gitthreads: {line}");
+    fn log(self) {
+        record_failure(self.step, self.kind);
+    }
+
+    /// The computer could not reach the server.
+    fn is_offline(self) -> bool {
+        self.kind == FailureKind::Offline
     }
 
     fn check(error: SourceError) -> Self {
-        let line = format!("could not check for a new version: {}", error.reason);
-        if error.offline {
-            Self::Offline(line)
-        } else {
-            Self::Check(line)
+        Self {
+            step: UpdateStep::Check,
+            kind: error.kind(),
         }
     }
 
-    fn download(version: &Version, error: SourceError) -> Self {
-        let line = format!("could not download GitThreads {version}: {}", error.reason);
-        if error.offline {
-            Self::Offline(line)
-        } else {
-            Self::Download(line)
+    fn download(error: SourceError) -> Self {
+        Self {
+            step: UpdateStep::Download,
+            kind: error.kind(),
         }
     }
+}
+
+fn record_failure(step: UpdateStep, kind: FailureKind) {
+    diagnostics::record(DiagEvent::UpdateFailed { step, kind });
 }
 
 /// Checks at once, then four hours after the start of each check by the wall clock. Every failure
@@ -408,11 +413,10 @@ pub async fn download_now<S: VersionSource>(
         Ok(CheckOutcome::NoNewer) => Err(AppUpdateError::NoNewerVersion),
         Err(failure) => {
             failure.log();
-            Err(match failure {
-                CheckFailure::Offline(_) => AppUpdateError::Offline,
-                CheckFailure::Check(_) | CheckFailure::Download(_) => {
-                    AppUpdateError::DownloadFailed
-                }
+            Err(if failure.is_offline() {
+                AppUpdateError::Offline
+            } else {
+                AppUpdateError::DownloadFailed
             })
         }
     }
@@ -450,10 +454,11 @@ async fn check_once<S: VersionSource>(
     let bytes = source
         .download(&found)
         .await
-        .map_err(|error| CheckFailure::download(version, error))?;
-    let package = store
-        .write(version, &bytes)
-        .map_err(|error| CheckFailure::download(version, SourceError::other(error)))?;
+        .map_err(CheckFailure::download)?;
+    let package = store.write(version, &bytes).map_err(|_| CheckFailure {
+        step: UpdateStep::Download,
+        kind: FailureKind::Io,
+    })?;
     let (replaced, status, new_record) = {
         let mut state = lock(state);
         let first = state.waiting_since().is_none();
@@ -472,14 +477,14 @@ async fn check_once<S: VersionSource>(
         (replaced, state.status(installs_on_quit), new_record)
     };
     if let Some((current, since)) = new_record
-        && let Err(error) = waiting.save(&current, since)
+        && waiting.save(&current, since).is_err()
     {
-        eprintln!("gitthreads: could not save when the update started waiting: {error}");
+        record_failure(UpdateStep::Cleanup, FailureKind::Io);
     }
     if let Some(replaced) = replaced
-        && let Err(error) = PackageStore::remove(&replaced)
+        && PackageStore::remove(&replaced).is_err()
     {
-        eprintln!("gitthreads: could not delete the old package: {error}");
+        record_failure(UpdateStep::Cleanup, FailureKind::Io);
     }
     emit(status);
     Ok(CheckOutcome::Ready)
@@ -579,7 +584,7 @@ impl VersionSource for PluginSource {
         Box::pin(async move {
             let mut builder = self.app.updater_builder();
             if let UpdateEndpoint::Loopback(url) = &self.endpoint {
-                let url = url.parse().map_err(SourceError::other)?;
+                let url = url.parse().map_err(|_| SourceError::other())?;
                 builder = builder.endpoints(vec![url])?;
             }
             // The plugin skips every version that is not newer than the newest one the app has.
@@ -589,7 +594,8 @@ impl VersionSource for PluginSource {
             let update = updater.check().await?;
             update
                 .map(|update| {
-                    let version = Version::parse(&update.version).map_err(SourceError::other)?;
+                    let version =
+                        Version::parse(&update.version).map_err(|_| SourceError::other())?;
                     Ok(Found {
                         version,
                         handle: update,
@@ -613,8 +619,8 @@ pub fn start(app: &AppHandle, endpoint: UpdateEndpoint) -> tauri::Result<()> {
     // `CARGO_PKG_VERSION` would not follow.
     let current = app.package_info().version.clone();
     let store = PackageStore::new(app.path().app_cache_dir()?.join(PACKAGE_DIR_NAME));
-    if let Err(error) = store.clear() {
-        eprintln!("gitthreads: could not clear old new-version packages: {error}");
+    if store.clear().is_err() {
+        record_failure(UpdateStep::Cleanup, FailureKind::Io);
     }
     let waiting = WaitingStore::new(app.path().app_data_dir()?.join(WAITING_FILE_NAME));
     let waiting_since = waiting.resume(&current);
@@ -656,12 +662,12 @@ pub fn start(app: &AppHandle, endpoint: UpdateEndpoint) -> tauri::Result<()> {
 /// Installs `package` with the plugin. The plugin verifies the bytes again first. On Windows a
 /// successful install exits the process after launching the installer, which reopens the app only
 /// when `reopen` is true.
-pub fn install_package(update: Update, package: &Path, reopen: bool) -> Result<(), String> {
-    let bytes = PackageStore::read(package).map_err(|error| error.to_string())?;
+pub fn install_package(update: Update, package: &Path, reopen: bool) -> Result<(), FailureKind> {
+    let bytes = PackageStore::read(package).map_err(|_| FailureKind::Io)?;
     update
         .restart_after_install(reopen)
         .install(bytes)
-        .map_err(|error| error.to_string())
+        .map_err(|_| FailureKind::Other)
 }
 
 /// Installs the ready version when the app exits, unless that would ask for a password or a
@@ -674,11 +680,8 @@ pub fn install_on_exit(app: &AppHandle) {
     let Some(ready) = updates.take_for_quit() else {
         return;
     };
-    if let Err(error) = install_package(ready.handle, &ready.package, false) {
-        eprintln!(
-            "gitthreads: could not install GitThreads {} at quit: {error}",
-            ready.version
-        );
+    if let Err(kind) = install_package(ready.handle, &ready.package, false) {
+        record_failure(UpdateStep::Install, kind);
     }
 }
 
@@ -940,7 +943,6 @@ mod tests {
     fn source_error(reason: &str) -> SourceError {
         SourceError {
             offline: reason == "offline",
-            reason: reason.to_owned(),
         }
     }
 

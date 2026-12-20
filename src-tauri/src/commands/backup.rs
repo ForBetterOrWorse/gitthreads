@@ -11,6 +11,8 @@ use crate::alerts;
 use crate::backup::export;
 use crate::backup::format::{BackupError, BackupPreferences, ExportError, ImportSummary};
 use crate::backup::import::{self, UrlRules};
+use crate::diagnostics::event::{BackupOp, FailureKind};
+use crate::diagnostics::{self, DiagEvent};
 use crate::dto::{InboxChanged, SessionStatus};
 use crate::state::{AppState, lock_db};
 use crate::sync::poller::INBOX_CHANGED_EVENT;
@@ -98,7 +100,7 @@ pub async fn export_data(
     preferences: BackupPreferences,
 ) -> Result<ExportResult, ExportError> {
     let Ok(chosen) = pick_path(&app, true).await else {
-        return Err(ExportError::Other);
+        return Err(export_failed(ExportError::Other, FailureKind::Other));
     };
     let Some(path) = chosen else {
         return Ok(ExportResult::Cancelled);
@@ -108,28 +110,36 @@ pub async fn export_data(
         let db = lock_db(&state.db);
         // Closed only while signed out, and Settings is reachable only while signed in, so this
         // is a bug if it happens.
-        let conn = db.as_ref().ok_or(ExportError::Other)?;
-        export::build(conn, preferences).map_err(|_| ExportError::Other)?
+        let conn = db
+            .as_ref()
+            .ok_or_else(|| export_failed(ExportError::Other, FailureKind::Other))?;
+        export::build(conn, preferences)
+            .map_err(|_| export_failed(ExportError::Other, FailureKind::Database))?
     };
-    let bytes = serde_json::to_vec_pretty(&backup).map_err(|_| ExportError::Other)?;
-    write_private_file(&path, &bytes).map_err(|error| ExportError::from_io_kind(error.kind()))?;
+    let bytes = serde_json::to_vec_pretty(&backup)
+        .map_err(|_| export_failed(ExportError::Other, FailureKind::Other))?;
+    write_private_file(&path, &bytes)
+        .map_err(|error| export_failed(ExportError::from_io_kind(error.kind()), FailureKind::Io))?;
     Ok(ExportResult::Saved)
 }
 
 #[tauri::command]
 pub async fn import_data(app: AppHandle) -> Result<ImportOutcome, BackupError> {
     let Ok(chosen) = pick_path(&app, false).await else {
-        return Err(BackupError::Other);
+        return Err(import_failed(BackupError::Other, FailureKind::Other));
     };
     let Some(path) = chosen else {
         return Ok(ImportOutcome::Cancelled);
     };
-    let bytes = fs::read(&path).map_err(|_| BackupError::Other)?;
+    let bytes = fs::read(&path).map_err(|_| import_failed(BackupError::Other, FailureKind::Io))?;
     let state = app.state::<AppState>();
     let rules = UrlRules {
         allow_data_svg_avatars: state.config.mock_mode,
     };
-    let backup = import::validate(&bytes, &rules)?;
+    let backup = import::validate(&bytes, &rules).map_err(|error| {
+        let kind = import_failure_kind(&error);
+        import_failed(error, kind)
+    })?;
     // Same order as `sign_out`: a sign-out or sign-in cannot interleave with the merge.
     let current = state.session.write().await;
     let was_signed_in = current.status == SessionStatus::SignedIn;
@@ -146,10 +156,40 @@ pub async fn import_data(app: AppHandle) -> Result<ImportOutcome, BackupError> {
     if was_signed_in {
         state.start_sync(&app);
     }
-    let summary = merged?;
+    let summary = merged.map_err(|error| {
+        let kind = import_failure_kind(&error);
+        import_failed(error, kind)
+    })?;
     alerts::refresh_badge(&app);
     let _ = app.emit(INBOX_CHANGED_EVENT, InboxChanged::from_import());
     Ok(ImportOutcome::Imported(summary))
+}
+
+fn export_failed(error: ExportError, kind: FailureKind) -> ExportError {
+    diagnostics::record(DiagEvent::BackupFailed {
+        op: BackupOp::Export,
+        kind,
+    });
+    error
+}
+
+fn import_failed(error: BackupError, kind: FailureKind) -> BackupError {
+    diagnostics::record(DiagEvent::BackupFailed {
+        op: BackupOp::Import,
+        kind,
+    });
+    error
+}
+
+/// For a failure of the file's content or of the merge. `Other` there is the merge transaction.
+fn import_failure_kind(error: &BackupError) -> FailureKind {
+    match error {
+        BackupError::NotABackup | BackupError::TooNew | BackupError::Damaged => {
+            FailureKind::BadBody
+        }
+        BackupError::OtherAccount { .. } => FailureKind::Other,
+        BackupError::Other => FailureKind::Database,
+    }
 }
 
 /// Commits only when the merge succeeded; dropping the transaction on an error rolls it back.
@@ -161,6 +201,30 @@ fn merge_in_transaction(
     let summary = import::merge(&tx, backup, chrono::Utc::now())?;
     tx.commit().map_err(|_| BackupError::Other)?;
     Ok(summary)
+}
+
+#[cfg(test)]
+mod failure_kind_tests {
+    use super::*;
+
+    #[test]
+    fn should_classify_import_failures_by_what_failed() {
+        let cases = [
+            (BackupError::NotABackup, FailureKind::BadBody),
+            (BackupError::TooNew, FailureKind::BadBody),
+            (BackupError::Damaged, FailureKind::BadBody),
+            (
+                BackupError::OtherAccount {
+                    signed_in: "octocat".into(),
+                },
+                FailureKind::Other,
+            ),
+            (BackupError::Other, FailureKind::Database),
+        ];
+        for (error, kind) in cases {
+            assert_eq!(import_failure_kind(&error), kind);
+        }
+    }
 }
 
 #[cfg(all(test, unix))]

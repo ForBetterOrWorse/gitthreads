@@ -6,6 +6,9 @@ use chrono::{DateTime, Duration, Utc};
 use reqwest::header::HeaderMap;
 use tokio::sync::watch;
 
+use crate::diagnostics::event::{FailureKind, GqlErrorType, RateLimitResource};
+use crate::diagnostics::{DiagEvent, record};
+
 const FALLBACK_BACKOFF_SECONDS: i64 = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -22,17 +25,55 @@ pub enum RequestError {
     Forbidden(String),
     #[error("HTTP {status}: {message}")]
     Http { status: u16, message: String },
-    #[error("GraphQL errors: {}", .0.join("; "))]
-    GraphQl(Vec<String>),
+    /// GitHub's GraphQL `errors`. `error_type` and `line` come from the one error that classifies
+    /// the response; `line` is its first location in the query text.
+    #[error("GraphQL errors: {}", messages.join("; "))]
+    GraphQl {
+        messages: Vec<String>,
+        error_type: GqlErrorType,
+        line: Option<u32>,
+    },
 }
 
 impl RequestError {
+    /// The failure's class for the diagnostic log. Never reads GitHub's message.
+    pub fn kind(&self) -> FailureKind {
+        match self {
+            Self::Offline => FailureKind::Offline,
+            Self::RateLimited { .. } => FailureKind::RateLimited,
+            Self::Unauthorized => FailureKind::Unauthorized,
+            Self::NotFound => FailureKind::NotFound,
+            Self::Forbidden(_) => FailureKind::Forbidden,
+            Self::GraphQl { .. } => FailureKind::GraphqlError,
+            // A 200 whose body could not be decoded.
+            Self::Http { status: 200, .. } => FailureKind::BadBody,
+            // A transport failure that is neither a connect failure nor a timeout.
+            Self::Http { status: 0, .. } => FailureKind::Other,
+            Self::Http {
+                status: 500..=599, ..
+            } => FailureKind::ServerError,
+            Self::Http {
+                status: 400..=499, ..
+            } => FailureKind::ClientError,
+            Self::Http { .. } => FailureKind::Other,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn untyped_graphql(messages: &[&str]) -> Self {
+        Self::GraphQl {
+            messages: messages.iter().map(|&message| message.to_owned()).collect(),
+            error_type: GqlErrorType::Untyped,
+            line: None,
+        }
+    }
+
     /// A failure that the same request can get past on a second try: no answer in time, a GitHub
-    /// server error, or an untyped GraphQL error, which is how GitHub reports a query that timed
-    /// out on its side.
+    /// server error, or a GraphQL error other than a missing permission.
     pub fn is_transient(&self) -> bool {
         match self {
-            Self::Offline | Self::GraphQl(_) => true,
+            Self::Offline => true,
+            Self::GraphQl { error_type, .. } => *error_type != GqlErrorType::InsufficientScopes,
             Self::Http { status, .. } => *status >= 500,
             Self::RateLimited { .. } | Self::Unauthorized | Self::NotFound | Self::Forbidden(_) => {
                 false
@@ -179,6 +220,12 @@ impl RateLimitGate {
             slots.slot(*api).resume_at = Some(held);
         }
         self.publish(&slots);
+        if current.is_none() {
+            record(DiagEvent::RateLimitHold {
+                resource: rate_limit_resource(api, headers),
+                resume_in_secs: (held - now).num_seconds().max(0) as u64,
+            });
+        }
         held
     }
 
@@ -191,6 +238,9 @@ impl RateLimitGate {
         }
         *slot = Slot::default();
         self.publish(&slots);
+        if slots.latest().is_none() {
+            record(DiagEvent::RateLimitCleared);
+        }
     }
 
     fn publish(&self, slots: &Slots) {
@@ -200,6 +250,24 @@ impl RateLimitGate {
             *published = latest;
             changed
         });
+    }
+}
+
+/// The limit that was hit, from the `x-ratelimit-resource` header. A secondary limit may come
+/// without it, and then the API that answered names the resource.
+fn rate_limit_resource(api: Api, headers: &HeaderMap) -> RateLimitResource {
+    match headers
+        .get("x-ratelimit-resource")
+        .and_then(|value| value.to_str().ok())
+    {
+        None => match api {
+            Api::Rest => RateLimitResource::Core,
+            Api::GraphQl => RateLimitResource::Graphql,
+        },
+        Some("core") => RateLimitResource::Core,
+        Some("graphql") => RateLimitResource::Graphql,
+        Some("search") => RateLimitResource::Search,
+        Some(_) => RateLimitResource::Other,
     }
 }
 
@@ -271,6 +339,91 @@ mod tests {
 
     fn now() -> DateTime<Utc> {
         DateTime::from_timestamp(1_800_000_000, 0).unwrap()
+    }
+
+    #[test]
+    fn should_class_an_http_failure_by_its_status() {
+        let kind = |status| {
+            RequestError::Http {
+                status,
+                message: "x".into(),
+            }
+            .kind()
+        };
+        assert_eq!(kind(0), FailureKind::Other);
+        assert_eq!(kind(200), FailureKind::BadBody);
+        assert_eq!(kind(302), FailureKind::Other);
+        assert_eq!(kind(404), FailureKind::ClientError);
+        assert_eq!(kind(499), FailureKind::ClientError);
+        assert_eq!(kind(500), FailureKind::ServerError);
+        assert_eq!(kind(599), FailureKind::ServerError);
+        assert_eq!(kind(600), FailureKind::Other);
+        assert_eq!(RequestError::NotFound.kind(), FailureKind::NotFound);
+        assert_eq!(
+            RequestError::untyped_graphql(&[]).kind(),
+            FailureKind::GraphqlError
+        );
+    }
+
+    #[test]
+    fn should_treat_insufficient_scopes_as_a_lasting_graphql_error() {
+        let error = |error_type| RequestError::GraphQl {
+            messages: vec![],
+            error_type,
+            line: None,
+        };
+
+        assert!(!error(GqlErrorType::InsufficientScopes).is_transient());
+        assert!(error(GqlErrorType::Other).is_transient());
+        assert!(error(GqlErrorType::Untyped).is_transient());
+    }
+
+    #[test]
+    fn should_map_the_rate_limit_resource_header_to_a_known_resource() {
+        let cases = [
+            (Some("core"), Api::Rest, RateLimitResource::Core),
+            (Some("graphql"), Api::GraphQl, RateLimitResource::Graphql),
+            (Some("search"), Api::Rest, RateLimitResource::Search),
+            (
+                Some("integration_manifest"),
+                Api::Rest,
+                RateLimitResource::Other,
+            ),
+            (None, Api::Rest, RateLimitResource::Core),
+            (None, Api::GraphQl, RateLimitResource::Graphql),
+        ];
+        for (value, api, expected) in cases {
+            let map = value.map_or_else(HeaderMap::new, |value| {
+                headers(&[("x-ratelimit-resource", value)])
+            });
+            assert_eq!(rate_limit_resource(api, &map), expected, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn should_record_a_hold_once_and_its_end_when_every_api_is_free() {
+        let gate = gate();
+        let lines = crate::diagnostics::test_log::lines_during(|| {
+            gate.note_rate_limit(
+                Api::GraphQl,
+                after(7777),
+                &headers(&[("x-ratelimit-resource", "graphql")]),
+                now(),
+            );
+            // A second answer during the same hold is not a new hold.
+            gate.note_rate_limit(Api::GraphQl, after(7777), &HeaderMap::new(), after(1));
+            gate.note_answer(Api::GraphQl);
+        });
+        // Tests run in parallel, so only this test's unusual wait picks its hold line.
+        let holds: Vec<&String> = lines
+            .iter()
+            .filter(|line| line.contains("resume_in_secs=7777"))
+            .collect();
+        assert_eq!(
+            holds,
+            ["WARN rate_limit.hold resource=graphql resume_in_secs=7777"]
+        );
+        assert!(lines.contains(&"INFO rate_limit.cleared".to_owned()));
     }
 
     fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {

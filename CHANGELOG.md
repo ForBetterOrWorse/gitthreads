@@ -1,5 +1,70 @@
 # Changelog
 
+## [0.5.1](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.5.0...v0.5.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* correct selected thread background color and ensure app theme is respected ([#80](https://github.com/ForBetterOrWorse/gitthreads/issues/80)) ([1c2a76c](https://github.com/ForBetterOrWorse/gitthreads/commit/1c2a76caf22b1d6768aa869f1fa8e63693bce18f))
+* hide the focus ring on the next row after a click removes one ([#82](https://github.com/ForBetterOrWorse/gitthreads/issues/82)) ([5cbaefd](https://github.com/ForBetterOrWorse/gitthreads/commit/5cbaefdff0cfc3365553ad74d518125cd55665cc))
+* keep the first sync going until every thread is checked ([#78](https://github.com/ForBetterOrWorse/gitthreads/issues/78)) ([4148f2e](https://github.com/ForBetterOrWorse/gitthreads/commit/4148f2e15255e70e9d180550ac653e37a4a690ac))
+* move focus to the content when a thread or post opens ([#81](https://github.com/ForBetterOrWorse/gitthreads/issues/81)) ([2ad09e6](https://github.com/ForBetterOrWorse/gitthreads/commit/2ad09e6dc8f372db77bab7f566c607359c649f5d))
+
+## [0.5.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.4.0...v0.5.0) (2026-12-19)
+
+
+### Features
+
+* display row update type in thread list items ([#75](https://github.com/ForBetterOrWorse/gitthreads/issues/75)) ([598fe66](https://github.com/ForBetterOrWorse/gitthreads/commit/598fe66183afd2c55051ebb7b21d359d758d4a03))
+* log launch, recheck, and check backlog milestones ([#68](https://github.com/ForBetterOrWorse/gitthreads/issues/68)) ([16c7621](https://github.com/ForBetterOrWorse/gitthreads/commit/16c7621a59071fb1e8042fbbdb64cb259746fe04))
+* quiet housekeeping updates ([#74](https://github.com/ForBetterOrWorse/gitthreads/issues/74)) ([a1ebffe](https://github.com/ForBetterOrWorse/gitthreads/commit/a1ebffe345949971a3ebb4907ae593524677d8c3))
+
+
+### Bug Fixes
+
+* clarify notification checking status ([#66](https://github.com/ForBetterOrWorse/gitthreads/issues/66)) ([e7798c0](https://github.com/ForBetterOrWorse/gitthreads/commit/e7798c064ae6d61bcc43639b8c8bcf74028c00ff))
+* conversation load failure ([#70](https://github.com/ForBetterOrWorse/gitthreads/issues/70)) ([8b3e70f](https://github.com/ForBetterOrWorse/gitthreads/commit/8b3e70fe0a2109579dff7d8439b1da9e1a508d2d))
+* require macOS 26, Windows 11, and Ubuntu 24.04 or newer ([#72](https://github.com/ForBetterOrWorse/gitthreads/issues/72)) ([a1c30fe](https://github.com/ForBetterOrWorse/gitthreads/commit/a1c30fe612812f7b3c422a706dbfbd27ab0c2dbd))
+* show each thread once in Inbox ([#69](https://github.com/ForBetterOrWorse/gitthreads/issues/69)) ([c4609e7](https://github.com/ForBetterOrWorse/gitthreads/commit/c4609e7a888df4fe51a981546195f0550097dee1))
+
+## [0.4.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.3.0...v0.4.0) (2026-12-18)
+
+
+### Features
+
+* add a Back keyboard shortcut ([#65](https://github.com/ForBetterOrWorse/gitthreads/issues/65)) ([396b696](https://github.com/ForBetterOrWorse/gitthreads/commit/396b6961bea072345a26cfc5f97fd6ee3c7bc0d9))
+* add build kind title to allow differentiating build types ([#63](https://github.com/ForBetterOrWorse/gitthreads/issues/63)) ([9484dda](https://github.com/ForBetterOrWorse/gitthreads/commit/9484dda03e8f194d7517d587f13c17fe632a1d83))
+* add github blog ([#44](https://github.com/ForBetterOrWorse/gitthreads/issues/44)) ([4133a0b](https://github.com/ForBetterOrWorse/gitthreads/commit/4133a0b6ce7550f95123789df4e7e98ef0f4dc16))
+* add GitHub changelog core ([#41](https://github.com/ForBetterOrWorse/gitthreads/issues/41)) ([cf0f6bb](https://github.com/ForBetterOrWorse/gitthreads/commit/cf0f6bb0bdbc14ca96e8ecf2123759a357d6817f))
+* add GitHub changelog page ([#42](https://github.com/ForBetterOrWorse/gitthreads/issues/42)) ([786b7ea](https://github.com/ForBetterOrWorse/gitthreads/commit/786b7ea9570fdf7c4c1c640744cd438895284a7d))
+* add github status page ([#51](https://github.com/ForBetterOrWorse/gitthreads/issues/51)) ([f293cda](https://github.com/ForBetterOrWorse/gitthreads/commit/f293cda142dd0fa2446c216f2f22953f94c133e7))
+* add icons to the account menu ([aebb515](https://github.com/ForBetterOrWorse/gitthreads/commit/aebb5150d955621af6eb4d6fe16476549118546a))
+* add the Requested your team's review category ([#16](https://github.com/ForBetterOrWorse/gitthreads/issues/16)) ([0b6b449](https://github.com/ForBetterOrWorse/gitthreads/commit/0b6b449b504fdde0eb5497ce3b3fa19eed87200e))
+* allow adding custom auto-done rules to "By bots"  ([#35](https://github.com/ForBetterOrWorse/gitthreads/issues/35)) ([0c52e25](https://github.com/ForBetterOrWorse/gitthreads/commit/0c52e25e28b958061b39caab47402ee0987d5ab9))
+* allow toggling the visibility of inbox sidebar items ([#24](https://github.com/ForBetterOrWorse/gitthreads/issues/24)) ([acf68a2](https://github.com/ForBetterOrWorse/gitthreads/commit/acf68a2f2881b1f0b1dad645a85b3d80be42ae0c))
+* auto done ([#26](https://github.com/ForBetterOrWorse/gitthreads/issues/26)) ([57faa63](https://github.com/ForBetterOrWorse/gitthreads/commit/57faa6353c5c8ed5cbe4936907152ac8d8fda31c))
+* condense long threads like GitHub ([2e5af6c](https://github.com/ForBetterOrWorse/gitthreads/commit/2e5af6c1658ac029890aad2b63d3768b332e391a))
+* crash log foundation and event recording ([#61](https://github.com/ForBetterOrWorse/gitthreads/issues/61)) ([5676236](https://github.com/ForBetterOrWorse/gitthreads/commit/5676236d63b7be98ff191dee7963cce41524019b))
+* crash log UI ([#62](https://github.com/ForBetterOrWorse/gitthreads/issues/62)) ([c1e1f4f](https://github.com/ForBetterOrWorse/gitthreads/commit/c1e1f4f3373ddd83a51c774ea9fbe6d39601ca8f))
+* delete merged branches ([#27](https://github.com/ForBetterOrWorse/gitthreads/issues/27)) ([9ed8044](https://github.com/ForBetterOrWorse/gitthreads/commit/9ed804402163d2c36da8ca6c278b3132f70e8a65))
+* filter lists by type, status, and read state ([#13](https://github.com/ForBetterOrWorse/gitthreads/issues/13)) ([c733b34](https://github.com/ForBetterOrWorse/gitthreads/commit/c733b34504b8f7ebc9e15dd04feb223a378071d2))
+* move the pane keys to Cmd or Ctrl with 1 to 3 ([#12](https://github.com/ForBetterOrWorse/gitthreads/issues/12)) ([feabd82](https://github.com/ForBetterOrWorse/gitthreads/commit/feabd822bfd15e345ce23fa35250e2c1d2162519))
+* show and filter team mentions by team ([#54](https://github.com/ForBetterOrWorse/gitthreads/issues/54)) ([43b90ec](https://github.com/ForBetterOrWorse/gitthreads/commit/43b90ecc2bbde20e20f68e9aaa9851537c91940b))
+* support `gn` and `gb` shortcuts on Settings ([#50](https://github.com/ForBetterOrWorse/gitthreads/issues/50)) ([9451e77](https://github.com/ForBetterOrWorse/gitthreads/commit/9451e776fbd60d7648bba8ca73bc780f8993a1f4))
+* support bot tag, bot author in filter, and bot group in auto-done ([#33](https://github.com/ForBetterOrWorse/gitthreads/issues/33)) ([f5dde5a](https://github.com/ForBetterOrWorse/gitthreads/commit/f5dde5a0eebbaf51208706109d92706ff2e609d1))
+
+
+### Bug Fixes
+
+* add hidden screen and panel headings for screen reader navigation ([#43](https://github.com/ForBetterOrWorse/gitthreads/issues/43)) ([0867a6d](https://github.com/ForBetterOrWorse/gitthreads/commit/0867a6ddc01351df37e495a1bf222054524119f1))
+* change app update prompt placement and display logic ([#48](https://github.com/ForBetterOrWorse/gitthreads/issues/48)) ([8866b05](https://github.com/ForBetterOrWorse/gitthreads/commit/8866b05b7e132c45d8dcd4dc7a05410c6cf424ac))
+* error handling ([#28](https://github.com/ForBetterOrWorse/gitthreads/issues/28)) ([24aabaa](https://github.com/ForBetterOrWorse/gitthreads/commit/24aabaa3cc67a16872774c5fe811763faa5ca3bf))
+* error screens ([#29](https://github.com/ForBetterOrWorse/gitthreads/issues/29)) ([7d143a1](https://github.com/ForBetterOrWorse/gitthreads/commit/7d143a18b5766de44d8999b9e29f7b15208ffd29))
+* move the tauri crate to 2.13 to match the Tauri JS API ([#55](https://github.com/ForBetterOrWorse/gitthreads/issues/55)) ([e950a5c](https://github.com/ForBetterOrWorse/gitthreads/commit/e950a5c0d4b211ab6c1603733af90ad1a6b51d37))
+* read activity back to the last read time ([#31](https://github.com/ForBetterOrWorse/gitthreads/issues/31)) ([852fe30](https://github.com/ForBetterOrWorse/gitthreads/commit/852fe307e36bfb8117ff26b90684920c8b5c5de0))
+* save an alert switch and the switches it changes together ([#32](https://github.com/ForBetterOrWorse/gitthreads/issues/32)) ([cf6eb57](https://github.com/ForBetterOrWorse/gitthreads/commit/cf6eb57b215f9fff7d8cf1e9da91404f3ff36053))
+* show bot avatar in auto-done custom rules  ([#36](https://github.com/ForBetterOrWorse/gitthreads/issues/36)) ([e2900a5](https://github.com/ForBetterOrWorse/gitthreads/commit/e2900a5f38fbe6d46cb29be20279651cdf8e0da2))
+
 ## [0.3.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.2.0...v0.3.0) (2026-12-06)
 
 

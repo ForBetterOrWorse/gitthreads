@@ -31,6 +31,8 @@ export interface DeviceCodeRecord {
   outcome: DeviceOutcome;
   /** The account the code signs in. Null for outcomes that issue no token. */
   account: AccountName | null;
+  /** The scopes the code request asked for. */
+  scopes: string[];
   polls: number;
 }
 
@@ -50,6 +52,10 @@ export interface OAuthTokens {
   refreshTokens: Map<string, string>;
   /** Counter that keeps each issued pair unique. */
   issued: number;
+  /** Every scope a device flow has granted each account so far. GitHub keeps them all, so a later flow gets the union. */
+  grantedScopes: Map<AccountName, string[]>;
+  /** The scopes each issued access token carries. A refreshed token keeps its predecessor's. */
+  tokenScopes: Map<string, string[]>;
 }
 
 /** The first answer to an error case that changes after it: a refresh case, or a pull request whose branch changes. */
@@ -131,7 +137,7 @@ export function createMockState({ pollInterval = 60, now = () => new Date(), ...
     deviceAccount: null,
     deviceCodes: new Map(),
     offline: false,
-    oauth: { accessTokenLifetime: DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS, accessTokens: new Map(), refreshTokens: new Map(), issued: 0 },
+    oauth: { accessTokenLifetime: DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS, accessTokens: new Map(), refreshTokens: new Map(), issued: 0, grantedScopes: new Map(), tokenScopes: new Map() },
     now,
     touch(account) {
       const data = state.accounts[account];

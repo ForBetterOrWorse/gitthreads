@@ -147,6 +147,8 @@ describe('GET /user', () => {
     ['ghp_no_expiry_mainuser', 'notifications, read:org, repo', null],
     ['ghp_missing_repo_mainuser', 'notifications, read:org', '2027-01-15 12:00:00 UTC'],
     ['ghp_extra_scopes_mainuser', 'notifications, read:org, repo, user, workflow', '2027-01-15 12:00:00 UTC'],
+    ['ghp_read_project_mainuser', 'notifications, read:org, read:project, repo', '2027-01-15 12:00:00 UTC'],
+    ['ghp_project_mainuser', 'notifications, project, read:org, repo', '2027-01-15 12:00:00 UTC'],
     ['ghp_expiring_mainuser', 'notifications, read:org, repo', '2026-11-19 12:00:00 UTC'],
     ['github_pat_mainuser', null, '2027-01-15 12:00:00 UTC'],
     ['gho_mainuser', 'notifications, read:org, repo', null],

@@ -121,4 +121,15 @@ describe('SettingsPage', () => {
     expect(await screen.findByRole('heading', { level: 2, name: 'Auto-done: By bots' })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Add custom rule' })).toBeInTheDocument();
   });
+
+  it('should open the Permissions section from its navigation item', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({ get_read_project_changes: () => ({ enabled: false, turnedOffByApp: false, scopeStatus: 'unknown' }) });
+    render(<SettingsPage onBack={closeSettings} />);
+
+    await user.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'Permissions' }));
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'Permissions' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Read project changes' })).toBeInTheDocument();
+  });
 });

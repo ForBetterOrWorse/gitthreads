@@ -5,9 +5,10 @@ use chrono::Utc;
 use rusqlite::{Connection, params};
 use secrecy::SecretString;
 
-use super::activity_check::{CheckError, MIN_BUDGET, STATE_CHUNK, with_db};
+use super::activity_check::{CheckError, MIN_BUDGET, STATE_CHUNK, record_run_failure, with_db};
 use super::auto_done;
 use crate::db::auto_done_rules;
+use crate::diagnostics::event::CheckKind;
 use crate::dto::AutoDoneRule;
 use crate::github::GitHubClient;
 use crate::github::graphql::{ActivityItem, ActivityKind, BranchFacts};
@@ -119,6 +120,7 @@ pub async fn run_branch_check(
             }
         }
     }
+    record_run_failure(CheckKind::Branch, run.error.as_ref());
     run
 }
 

@@ -11,7 +11,7 @@ fragment IssueActivityFields on IssueOrPullRequest {
     stateReason
     body
     createdAt
-    timelineItems(last: 25, itemTypes: [ISSUE_COMMENT, ASSIGNED_EVENT]) {
+    timelineItems(last: 25, itemTypes: [ISSUE_COMMENT, ASSIGNED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) {
       ...IssueTimelinePage
     }
   }
@@ -45,9 +45,21 @@ fragment IssueActivityFields on IssueOrPullRequest {
         name
       }
     }
+    commits(last: 1) {
+      nodes {
+        commit {
+          committedDate
+          author {
+            user {
+              login
+            }
+          }
+        }
+      }
+    }
     body
     createdAt
-    timelineItems(last: 25, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) {
+    timelineItems(last: 25, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) {
       ...PullRequestTimelinePage
     }
   }

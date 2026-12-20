@@ -11,8 +11,9 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 
 **2. The release PR collects the changes.**
 
-- After a `feat:` or `fix:` merge, the `release-pr` job opens `chore(main): release X.Y.Z` or updates it.
-- Updating means rewriting the version, the changelog, and the version bumps in `package.json` and the Cargo files.
+- The release PR, `chore(main): release X.Y.Z`, changes only the version, the changelog, and the version bumps in `package.json` and the Cargo files. The code it releases is already on `main`.
+- The first `feat:` or `fix:` merge since the last release makes the `release-pr` job open it. Every later merge, of any type, rebuilds it on the new `main`.
+- Merging it releases all of `main` at that moment, including `chore:` and `docs:` merges that the changelog leaves out.
 - This is the step that reruns CI on the release PR. When a merge broke `main`, the release PR's checks fail, and the ruleset blocks its merge until a fix lands. So `main` gets no separate check run of its own after each merge.
 
 **3. A maintainer merges the release PR to release.**
@@ -20,19 +21,20 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 - That merge is a push to `main`, so the workflow runs again.
 - This time `release-please` sees a merged release PR. It creates the tag `vX.Y.Z` and a draft release with the changelog as its notes, and it reports `created=true`.
 
-**4. The checks run again, then the build starts.**
+**4. The checks and the build run side by side.**
 
 - The `ci` job runs every CI check, on every system, on the release commit. The release PR passed its checks before the merge, but it skips macOS, and the merged commit and the stable Rust toolchain can differ from what that run checked.
-- The `build` job starts only after every check passes. It runs on macOS, Windows, and Ubuntu 22.04. Each runner checks out the tag, builds, and signs with the updater key.
+- The `build` job starts at the same time. It runs on macOS 26, Windows, and Ubuntu 24.04. Each runner checks out the tag, builds, and signs with the updater key. Building releases nothing, so it doesn't wait for the checks.
 - Each leg uploads its files as a workflow artifact.
 
 **5. `publish` finishes the release.**
 
-- It checks that exactly 9 files arrived and writes `latest.json`.
-- It attaches 10 files and flips the draft to published and Latest.
+- It starts only after every check and every build leg passes.
+- It checks that exactly 12 files arrived and writes `latest.json`.
+- It attaches 13 files and flips the draft to published and Latest.
 - Installed apps see it within four hours.
 
-**Summary:** Merging feature PRs never builds anything. The release PR merge is the only trigger for a build, and the build waits for the CI checks on that commit. A failed check or build leaves a draft that users can't see (see "If a release fails").
+**Summary:** Merging feature PRs never builds anything. The release PR merge is the only trigger for a build, and publishing waits for the CI checks on that commit. A failed check or build leaves a draft that users can't see (see "If a release fails").
 
 ## Commit titles
 
@@ -55,13 +57,13 @@ Squash merging is the only merge method and the PR title becomes the commit on `
 
 The release pull request bumps the app's version in `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` through `extra-files` entries of type `toml`. release-please parses a TOML file into objects of the form `{ start, end, value }`, so a `jsonpath` filter compares a key's `.value`: `$.package[?(@.name.value == 'gitthreads')].version`. A path that matches nothing does not fail the run. release-please logs `No entries modified` and leaves the file unchanged, so after a release pull request opens, check that it changes both Cargo files (release-please 17.12.0, checked 2026-12-04).
 
-| Job              | Runs on                          | What it does                                                                                                                                                                                                                                                                                                                                                                                |
-| ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `release-please` | Ubuntu                           | When the release pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Leaves the release pull request to `release-pr`. Runs no repository code, because it can write to the repository                                                                                                                                                     |
-| `ci`             | The runners of `ci.yml`          | Only when a release was created. Calls `ci.yml`, so the release commit passes the same checks as a pull request, on every system. Read-only token, no environment                                                                                                                                                                                                                           |
-| `release-pr`     | Ubuntu                           | When no release was created. Opens or updates the release pull request. Runs no repository code, because it can write to the repository                                                                                                                                                                                                                                                     |
-| `build`          | macOS, Windows, and Ubuntu 22.04 | Only after `ci` passes. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                                                                                                                             |
-| `publish`        | Ubuntu                           | Checks that the build legs produced exactly the 9 expected files, writes `latest.json` from them, attaches all 10 files, puts an Installation section (the file to download per system and the install steps for macOS, Windows, and Linux, each in a collapsible block) in the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
+| Job              | Runs on                             | What it does                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `release-please` | Ubuntu                              | When the release pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Leaves the release pull request to `release-pr`. Runs no repository code, because it can write to the repository                                                                                                                                                                                                  |
+| `ci`             | The runners of `ci.yml`             | Only when a release was created. Calls `ci.yml`, so the release commit passes the same checks as a pull request, on every system. Read-only token, no environment                                                                                                                                                                                                                                                                        |
+| `release-pr`     | Ubuntu                              | When no release was created. Opens or updates the release pull request. Runs no repository code, because it can write to the repository                                                                                                                                                                                                                                                                                                  |
+| `build`          | macOS 26, Windows, and Ubuntu 24.04 | Only when a release was created, alongside `ci`. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                                                                                                                                                 |
+| `publish`        | Ubuntu                              | Only after `ci` and every `build` leg pass. Checks that the build legs produced exactly the 12 expected files, writes `latest.json` from them, attaches all 13 files, puts an Installation section (the file to download per system and the install steps for macOS, Windows, and Linux, each in a collapsible block) in the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
 
 ## What GitHub needs
 
@@ -84,14 +86,49 @@ The workflow needs a GitHub App, two environments, and a ruleset. Without the Ap
 
 ## Check the release
 
-When the Release workflow finishes, the release on GitHub is marked Latest and has 10 files:
+When the Release workflow finishes, the release on GitHub is marked Latest and has 13 files:
 
 - macOS: the `.dmg`, `GitThreads.app.tar.gz`, and its `.sig`.
 - Windows: the `-setup.exe` and its `.sig`.
 - Linux: the `.AppImage`, `.deb`, and their `.sig` files.
+- Source maps: `gitthreads-<version>-sourcemaps-macos.tar.gz`, `-windows.tar.gz`, and `-linux.tar.gz`. See "Source maps".
 - `latest.json`, with the entries `darwin-aarch64`, `windows-x86_64`, `linux-x86_64`, and `linux-x86_64-deb`.
 
 Installed copies find the new version within four hours (see "New versions" in `docs/development.md` for how to test the updater locally).
+
+## Check the conversation queries' scopes
+
+Before merging each release PR, a maintainer checks that each query needs no scope beyond the ones the app holds. GitHub refuses a whole query when one field needs a missing scope, and offline schema validation can't catch it, because the schema doesn't list scopes.
+
+1. Write the queries as the app sends them:
+
+   ```sh
+   GITTHREADS_QUERY_DIR=target/queries cargo test --manifest-path src-tauri/Cargo.toml should_write_conversation_queries_when_asked -- --ignored
+   ```
+
+   This writes `IssueConversation.graphql` and `PullRequestConversation.graphql`, and the same two with `-projects` for the Read project changes setting, to `src-tauri/target/queries/`.
+
+2. Create a classic token with only `notifications`, `read:org`, and `repo`, and a second one that adds `read:project`. GitHub CLI's own token usually holds more scopes, so it would pass a query the app's token fails.
+3. Run each default query with the first token and each `-projects` query with the second. Use a public issue and a public pull request:
+
+   ```sh
+   GH_TOKEN=<token> gh api graphql \
+     -F owner=<owner> -F name=<repo> -F number=<number> \
+     -F query=@src-tauri/target/queries/IssueConversation.graphql \
+     --jq '.errors'
+   ```
+
+4. Confirm that every run prints `null`.
+
+Only a maintainer runs these commands. Agents never use or read a real token.
+
+## Source maps
+
+The webview log records an error as minified positions, such as `index-Bx3k9.js:1:48213`. The release's source maps turn them back into source lines.
+
+- Vite writes the maps with `build.sourcemap: 'hidden'`, so the bundle has no `sourceMappingURL` comment. `scripts/move-source-maps.mjs` moves them from `dist` to `source-maps/` (git-ignored) before Tauri bundles `dist`, so the installed app carries no maps. The build fails when it produces none.
+- Each build leg packs `source-maps/` into `gitthreads-<version>-sourcemaps-<system>.tar.gz`, and `publish` attaches the three archives to the release.
+- To read a logged frame, download the archive for the reporter's system, extract it, and look up the position in the map named like the logged file plus `.map` (`assets/index-Bx3k9.js.map`).
 
 ## If a release fails
 

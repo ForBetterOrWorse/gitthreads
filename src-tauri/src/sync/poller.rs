@@ -15,7 +15,9 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 
-use super::activity_check::{CHECK_VERSION, CheckError, CheckFailures, next_batch, run_checks};
+use super::activity_check::{
+    CHECK_VERSION, CheckError, CheckFailures, held_count, next_batch, queued_count, run_checks,
+};
 use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish_reconcile};
 use super::branch_check::{self, run_branch_check};
 use super::ci_links::run_links;
@@ -29,6 +31,8 @@ use crate::db::account::{self, PollState, poll_state};
 use crate::db::alert_rules;
 use crate::db::attention_events::{self, AttentionEventKey};
 use crate::db::threads::{self, AlertRow};
+use crate::diagnostics::event::{CheckStop, FailureKind};
+use crate::diagnostics::{DiagEvent, record};
 use crate::dto::{InboxChangeSource, InboxChanged, Session, SessionStatus, SyncState, SyncStatus};
 use crate::github::limits::RequestError;
 use crate::github::notification::Notification;
@@ -98,7 +102,10 @@ impl TauriEvents {
 impl SyncEvents for TauriEvents {
     fn inbox_changed(&self, new_thread_ids: &[String], source: InboxChangeSource) {
         #[cfg(debug_assertions)]
-        eprintln!("gitthreads: inbox-changed ({} new)", new_thread_ids.len());
+        crate::diagnostics::debug_line(format_args!(
+            "gitthreads: inbox-changed ({} new)",
+            new_thread_ids.len()
+        ));
         let _ = self.app.emit(
             INBOX_CHANGED_EVENT,
             InboxChanged::from_sync(new_thread_ids, source),
@@ -198,14 +205,24 @@ impl SyncHandle {
     }
 }
 
-/// The status to show before the poller has run: idle, with the stored last success time.
+/// The status to show before the poller has run: idle, with the stored last success time and the
+/// first sync's progress.
 pub fn stored_status(conn: &Connection) -> SyncStatus {
     let last_success_at = account::get(conn)
         .ok()
         .flatten()
         .and_then(|_| poll_state::get(conn).ok())
         .and_then(|state| state.last_success_at);
-    SyncStatus::idle(last_success_at)
+    SyncStatus::idle(last_success_at, first_sync_left(conn).ok().flatten())
+}
+
+/// The threads the first sync since sign-in still has to check before they show, or `None` once it
+/// finished or without an account.
+fn first_sync_left(conn: &Connection) -> rusqlite::Result<Option<u32>> {
+    match account::get(conn)? {
+        Some(row) if !row.first_sync_done => Ok(Some(held_count(conn)?)),
+        _ => Ok(None),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,6 +232,17 @@ enum Work {
     Poll,
     /// A Refresh press between full walks: a poll that shows the syncing state while it runs.
     RefreshCheck,
+}
+
+impl Work {
+    fn stage(self) -> &'static str {
+        match self {
+            Work::Launch => "launch",
+            Work::Reconcile => "reconcile",
+            Work::Poll => "poll",
+            Work::RefreshCheck => "refresh_check",
+        }
+    }
 }
 
 /// A full walk is due when none has started yet, when the last one started an hour ago or more,
@@ -260,6 +288,85 @@ enum Failure {
     SignInUnreadable,
     Other,
     Stopped,
+}
+
+impl Failure {
+    /// The failure's class for the diagnostic log. A stop is not a failure.
+    fn kind(&self) -> Option<FailureKind> {
+        match self {
+            Failure::Offline => Some(FailureKind::Offline),
+            Failure::RateLimited(_) => Some(FailureKind::RateLimited),
+            Failure::Unauthorized => Some(FailureKind::Unauthorized),
+            Failure::SignInUnreadable => Some(FailureKind::SignInUnreadable),
+            Failure::Other => Some(FailureKind::Other),
+            Failure::Stopped => None,
+        }
+    }
+}
+
+/// How many units of work in a row failed. The log shows a streak at its start and whenever the
+/// kind changes, then its end, so a long outage does not fill it.
+#[derive(Debug, Default)]
+struct FailureStreak {
+    count: u32,
+    last_kind: Option<FailureKind>,
+}
+
+impl FailureStreak {
+    fn failed(&mut self, stage: &'static str, kind: FailureKind) {
+        self.count += 1;
+        if self.last_kind != Some(kind) {
+            record(DiagEvent::SyncFailed {
+                stage,
+                kind,
+                consecutive: self.count,
+            });
+        }
+        self.last_kind = Some(kind);
+    }
+
+    fn succeeded(&mut self) {
+        if self.count > 0 {
+            record(DiagEvent::SyncRecovered { after: self.count });
+            self.count = 0;
+            self.last_kind = None;
+        }
+    }
+}
+
+/// Activity check runs in a row that ended with threads still queued. The log shows the first such
+/// run and the run that empties the queue, so a backlog that takes many ticks writes two lines.
+#[derive(Debug, Default)]
+struct CheckBacklog {
+    runs: u32,
+}
+
+impl CheckBacklog {
+    /// Whether the next run that leaves threads writes the backlog line.
+    fn is_new(&self) -> bool {
+        self.runs == 0
+    }
+
+    fn left_queued(&mut self, left: u32, held: u32, stop: CheckStop) {
+        if self.is_new() {
+            record(DiagEvent::ChecksBacklog { left, held, stop });
+        }
+        self.runs += 1;
+    }
+
+    fn emptied(&mut self) {
+        if self.runs > 0 {
+            record(DiagEvent::ChecksCaughtUp { after: self.runs });
+            self.runs = 0;
+        }
+    }
+}
+
+/// What a full walk read, for the launch's log line.
+#[derive(Debug, PartialEq, Eq)]
+struct WalkSummary {
+    pages: usize,
+    new_threads: usize,
 }
 
 impl From<RequestError> for Failure {
@@ -311,18 +418,11 @@ enum Wait {
 
 #[derive(Debug, Default)]
 struct Changes {
-    new_ids: Vec<String>,
-    seen_new_ids: HashSet<String>,
     changed: bool,
 }
 
 impl Changes {
     fn record(&mut self, outcome: &PageOutcome) {
-        for id in &outcome.new_ids {
-            if self.seen_new_ids.insert(id.clone()) {
-                self.new_ids.push(id.clone());
-            }
-        }
         self.changed |= !outcome.changed_ids.is_empty();
     }
 
@@ -331,7 +431,7 @@ impl Changes {
     }
 
     fn is_empty(&self) -> bool {
-        !self.changed && self.new_ids.is_empty()
+        !self.changed
     }
 }
 
@@ -401,6 +501,9 @@ struct Syncer {
     resume_at: Option<DateTime<Utc>>,
     changes: Changes,
     baseline: Option<TickBaseline>,
+    /// The ids of the threads that showed before the first write since the last flush. The flush
+    /// announces the threads that show now and were not among them.
+    shown_before: Option<HashSet<String>>,
     /// True from a Refresh press until the unit of work it started settles.
     refresh_requested: bool,
     /// When the unit of work in progress, or the last one, began.
@@ -411,6 +514,12 @@ struct Syncer {
     /// Consecutive ticks that failed for another reason; picks the next wait.
     other_failures: usize,
     check_failures: CheckFailures,
+    /// The kind of unit that ran last, named in the log when it fails.
+    stage: &'static str,
+    streak: FailureStreak,
+    backlog: CheckBacklog,
+    /// `SyncStatus.first_sync_left`, read again after each launch and each successful tick.
+    first_sync_left: Option<u32>,
     /// When the last branch check sent a request. `None` until the first one after launch.
     last_branch_check: Option<Instant>,
     /// Set when a sign-in started this session; the first launch attempt takes it. A retry after
@@ -424,16 +533,19 @@ struct Syncer {
 
 impl Syncer {
     fn new(shared: SyncShared, stopped: Arc<AtomicBool>) -> Self {
-        let stored = {
+        let (stored, first_sync_left) = {
             let db = lock_db(&shared.db);
-            db.as_ref().and_then(|conn| {
+            let stored = db.as_ref().and_then(|conn| {
                 account::get(conn).ok().flatten()?;
                 poll_state::get(conn).ok()
-            })
-        }
-        .unwrap_or_default();
+            });
+            let left = db
+                .as_ref()
+                .and_then(|conn| first_sync_left(conn).ok().flatten());
+            (stored.unwrap_or_default(), left)
+        };
         Self {
-            status: SyncStatus::idle(stored.last_success_at.clone()),
+            status: SyncStatus::idle(stored.last_success_at.clone(), first_sync_left),
             last_success_at: stored.last_success_at.clone(),
             walk_started_at: None,
             poll_interval_secs: stored.poll_interval_secs,
@@ -442,11 +554,16 @@ impl Syncer {
             resume_at: None,
             changes: Changes::default(),
             baseline: None,
+            shown_before: None,
             refresh_requested: false,
             tick_started: Instant::now(),
             last_success_before_tick: stored.last_success_at.clone(),
             other_failures: 0,
             check_failures: CheckFailures::default(),
+            stage: Work::Launch.stage(),
+            streak: FailureStreak::default(),
+            backlog: CheckBacklog::default(),
+            first_sync_left,
             last_branch_check: None,
             user_checked_by_sign_in: false,
             teams_unconfirmed: false,
@@ -550,7 +667,7 @@ impl Syncer {
         Ok(self
             .shared
             .github
-            .rest_get(target, token, if_none_match)
+            .rest_get("Notifications", target, token, if_none_match)
             .await?)
     }
 
@@ -558,8 +675,18 @@ impl Syncer {
     /// compares calls this first: listing pages and done pages (`apply`, `apply_done`, and the
     /// reconcile that follows its own `apply`), the activity checks (`check_activity`), and the
     /// branch checks (`check_branches`). Other writes of a tick (poll state, token expiry, team
-    /// handles, requeued checks, CI links) leave every column an alert reads as it is.
+    /// handles, requeued checks, CI links) leave every column an alert reads as it is. It also takes
+    /// the ids that show, unless held, which the next flush compares against and drops whether or
+    /// not the tick succeeded, so a thread is announced as new once.
     fn capture_baseline(&mut self) -> Result<(), Failure> {
+        if self.shown_before.is_none() {
+            self.shown_before = Some(self.with_db(|conn| {
+                Ok(threads::alert_rows(conn)?
+                    .into_iter()
+                    .map(|row| row.id)
+                    .collect())
+            })?);
+        }
         if self.baseline.is_some() {
             return Ok(());
         }
@@ -583,7 +710,7 @@ impl Syncer {
 
     /// Alerts for items that became Need attention since the baseline. A baseline whose ticks
     /// flushed no change is dropped without reading, since nothing could have changed an alert. The
-    /// first sync after sign-in raises none and marks itself done, changes or not.
+    /// first sync after sign-in raises none, including the tick that finishes it.
     fn announce_attention(&mut self) {
         let Some(baseline) = self.baseline.take() else {
             return;
@@ -596,7 +723,6 @@ impl Syncer {
                 return Ok(None);
             };
             if !baseline.first_sync_done {
-                account::set_first_sync_done(conn)?;
                 return Ok(None);
             }
             let after = threads::alert_rows(conn)?;
@@ -636,6 +762,7 @@ impl Syncer {
     /// more with the new token; a second `401` ends it. Page applies are upserts, so a repeat is safe.
     async fn run_work(&mut self, work: Work) -> Result<(), Failure> {
         self.tick_started = Instant::now();
+        self.stage = work.stage();
         self.last_success_before_tick
             .clone_from(&self.last_success_at);
         let token = self.token().await?;
@@ -653,7 +780,9 @@ impl Syncer {
     async fn run_with_token(&mut self, work: Work, token: &SecretString) -> Result<(), Failure> {
         match work {
             Work::Launch => self.launch(token).await?,
-            Work::Reconcile => self.reconcile(token).await?,
+            Work::Reconcile => {
+                self.reconcile(token).await?;
+            }
             Work::Poll => self.poll(token).await?,
             Work::RefreshCheck => {
                 self.set_status(SyncState::Syncing);
@@ -677,11 +806,18 @@ impl Syncer {
 
     /// A later stage that fails for another reason leaves its work queued for the next tick. The
     /// tick that already walked or polled still succeeds, so a failing stage cannot rerun the walk.
-    fn tolerate_other(&self, result: Result<(), Failure>, stage: &str) -> Result<(), Failure> {
+    /// The checks record their own failures, so this only notes the retry for a developer.
+    fn tolerate_other(
+        &self,
+        result: Result<(), Failure>,
+        stage: &'static str,
+    ) -> Result<(), Failure> {
         match result {
             Err(Failure::Other) => {
                 #[cfg(debug_assertions)]
-                eprintln!("gitthreads: {stage} failed, retrying next tick");
+                crate::diagnostics::debug_line(format_args!(
+                    "gitthreads: {stage} failed, retrying next tick"
+                ));
                 #[cfg(not(debug_assertions))]
                 let _ = stage;
                 Ok(())
@@ -710,6 +846,23 @@ impl Syncer {
         .await;
         if run.changed {
             self.changes.mark_changed();
+        }
+        if run.error.is_none() {
+            let left = match run.stop {
+                Some(_) => self.with_db(|conn| queued_count(conn))?,
+                None => 0,
+            };
+            match run.stop.filter(|_| left > 0) {
+                Some(stop) => {
+                    let held = if self.backlog.is_new() {
+                        self.with_db(|conn| held_count(conn))?
+                    } else {
+                        0
+                    };
+                    self.backlog.left_queued(left, held, stop);
+                }
+                None => self.backlog.emptied(),
+            }
         }
         match run.error {
             None => Ok(()),
@@ -788,14 +941,24 @@ impl Syncer {
 
     /// Local only, so an offline launch still runs it. When the active account's derived thread data
     /// was built by an older `CHECK_VERSION`, every live thread is checked again and its CI link is
-    /// looked up again. Stored conversations stay.
+    /// looked up again. Stored conversations stay. When threads are hidden until that check, as after
+    /// a migration that adds the activity time, the inbox loads again like a first sync: it fills in
+    /// as checks finish, shows its progress, and raises no alerts.
     fn rebuild_outdated_data(&self) -> Result<(), Failure> {
         self.with_db(|conn| {
             let Some(row) = account::get(conn)? else {
                 return Ok(());
             };
             if row.check_version < CHECK_VERSION {
-                account::reset_derived_data(conn, CHECK_VERSION)?;
+                let threads = account::reset_derived_data(conn, CHECK_VERSION)?;
+                if threads > 0 {
+                    record(DiagEvent::SyncRecheckAll {
+                        threads: u32::try_from(threads).unwrap_or(u32::MAX),
+                    });
+                }
+                if held_count(conn)? > 0 {
+                    account::reset_first_sync_done(conn)?;
+                }
             }
             Ok(())
         })
@@ -804,13 +967,25 @@ impl Syncer {
     async fn launch(&mut self, token: &SecretString) -> Result<(), Failure> {
         self.set_status(SyncState::Syncing);
         self.rebuild_outdated_data()?;
+        self.refresh_first_sync_left();
+        self.set_status(SyncState::Syncing);
         if !std::mem::take(&mut self.user_checked_by_sign_in) {
             self.check_user(token).await?;
         }
         if self.refresh_teams(token).await? {
             self.requeue_activity_checks()?;
         }
-        self.reconcile(token).await
+        let last_success = self.last_success_at.clone();
+        let walk = self.reconcile(token).await?;
+        let away_secs = last_success
+            .and_then(|at| DateTime::parse_from_rfc3339(&at).ok())
+            .and_then(|at| u64::try_from((Utc::now() - at.with_timezone(&Utc)).num_seconds()).ok());
+        record(DiagEvent::SyncLaunched {
+            pages: u32::try_from(walk.pages).unwrap_or(u32::MAX),
+            new_threads: u32::try_from(walk.new_threads).unwrap_or(u32::MAX),
+            away_secs,
+        });
+        Ok(())
     }
 
     /// `GET /user`: a `401` surfaces as `Unauthorized`; a new expiry value is stored and announced.
@@ -880,7 +1055,7 @@ impl Syncer {
 
     /// Walks every page, rechecks page 1, then applies the Done-elsewhere rule only when the walk
     /// reached the last page. Any request error aborts before the rule runs.
-    async fn reconcile(&mut self, token: &SecretString) -> Result<(), Failure> {
+    async fn reconcile(&mut self, token: &SecretString) -> Result<WalkSummary, Failure> {
         self.set_status(SyncState::Syncing);
         self.walk_started_at = Some(Utc::now());
         let mut ctx = self.context()?;
@@ -907,10 +1082,12 @@ impl Syncer {
         let walk_etag = etag(&response.headers);
         let mut interval = poll_interval(&response.headers);
         let mut pages = 0;
+        let mut new_threads = 0;
         let complete = loop {
             let page = parse_page(&response)?;
             seen.extend(page.iter().map(|n| n.id.clone()));
             let outcome = self.apply(&mut ctx, &page, None)?;
+            new_threads += outcome.new_ids.len();
             high_water = later(high_water, outcome.max_updated_at);
             pages += 1;
             match next_link(&response.headers) {
@@ -927,6 +1104,7 @@ impl Syncer {
             let page = parse_page(&recheck)?;
             seen.extend(page.iter().map(|n| n.id.clone()));
             let outcome = self.apply(&mut ctx, &page, None)?;
+            new_threads += outcome.new_ids.len();
             high_water = later(high_water, outcome.max_updated_at);
             stored_etag = etag(&recheck.headers);
         }
@@ -953,7 +1131,7 @@ impl Syncer {
             done_etag,
         };
         self.save_poll_state(&state)?;
-        Ok(())
+        Ok(WalkSummary { pages, new_threads })
     }
 
     /// One conditional request for page 1; later pages only while every item is newer than the
@@ -1027,7 +1205,31 @@ impl Syncer {
     fn build_status(&self, state: SyncState) -> SyncStatus {
         SyncStatus {
             last_updated_at: self.last_success_at.clone(),
+            first_sync_left: self.first_sync_left,
             state,
+        }
+    }
+
+    /// Reads the first sync's progress again after a write that can change it. A failed read keeps
+    /// the last known value.
+    fn refresh_first_sync_left(&mut self) {
+        if let Ok(left) = self.with_db(|conn| first_sync_left(conn)) {
+            self.first_sync_left = left;
+        }
+    }
+
+    /// Ends the first sync after a successful tick once no thread waits for its first check. Until
+    /// then every tick counts as the first sync, so the inbox fills in as the checks finish instead
+    /// of being held, and no alerts are raised.
+    fn finish_first_sync(&mut self) {
+        self.refresh_first_sync_left();
+        if self.first_sync_left == Some(0)
+            && self
+                .with_db(|conn| account::set_first_sync_done(conn))
+                .is_ok()
+        {
+            self.first_sync_left = None;
+            record(DiagEvent::SyncFirstDone);
         }
     }
 
@@ -1049,9 +1251,27 @@ impl Syncer {
         }
     }
 
+    /// The threads that show now and did not before the first write since the last flush: new
+    /// threads, threads whose first check found them, and Done threads a real update brought back.
+    fn newly_shown_ids(&self, shown_before: Option<HashSet<String>>) -> Vec<String> {
+        let Some(shown_before) = shown_before else {
+            return Vec::new();
+        };
+        self.with_db(|conn| threads::alert_rows(conn))
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|row| row.id)
+                    .filter(|id| !shown_before.contains(id))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     fn flush_changes(&mut self) {
         let changes = std::mem::take(&mut self.changes);
+        let shown_before = self.shown_before.take();
         if !changes.is_empty() {
+            let new_ids = self.newly_shown_ids(shown_before);
             // A baseline is held until its alerts are raised. It is taken before the writes that
             // matter to alerts, so it is present for every flush except one holding only CI links.
             if let Some(baseline) = self.baseline.as_mut() {
@@ -1068,7 +1288,7 @@ impl Syncer {
             } else {
                 InboxChangeSource::Sync
             };
-            self.shared.events.inbox_changed(&changes.new_ids, source);
+            self.shared.events.inbox_changed(&new_ids, source);
             self.update_badge();
         }
     }
@@ -1095,11 +1315,15 @@ impl Syncer {
     async fn settle(&mut self, result: Result<(), Failure>) -> Next {
         if result.is_ok() {
             self.other_failures = 0;
+            self.streak.succeeded();
+        } else if let Some(kind) = result.as_ref().err().and_then(Failure::kind) {
+            self.streak.failed(self.stage, kind);
         }
         match result {
             Ok(()) => {
                 self.resume_at = None;
                 self.flush_changes();
+                self.finish_first_sync();
                 let status = self.build_status(SyncState::Idle);
                 self.publish(status);
                 self.announce_attention();
@@ -1268,7 +1492,10 @@ pub async fn run(
             return;
         }
         #[cfg(debug_assertions)]
-        eprintln!("gitthreads: poll {}", chrono::Utc::now().to_rfc3339());
+        crate::diagnostics::debug_line(format_args!(
+            "gitthreads: poll {}",
+            chrono::Utc::now().to_rfc3339()
+        ));
         let result = syncer.run_work(work).await;
         let settled = syncer.settle(result).await;
         syncer.refresh_requested = false;
@@ -1296,6 +1523,7 @@ mod tests {
     use crate::auth::credentials::{Credential, CredentialStore, FileStore};
     use crate::db;
     use crate::db::auto_done_rules;
+    use crate::db::test_support::fill_activity;
     use crate::dto::{Account, AlertScope, AttentionCategory, AuthMethod, AutoDoneRule};
     use crate::github::test_support::mock_config;
     use crate::github::test_support::{
@@ -1313,20 +1541,60 @@ mod tests {
     const ACCOUNT_ID: i64 = 42;
 
     #[test]
-    fn should_keep_first_seen_order_and_drop_duplicate_new_ids_across_pages() {
-        let page = |ids: &[&str]| PageOutcome {
-            new_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
-            changed_ids: Vec::new(),
-            all_newer_than_high_water: false,
-            max_updated_at: None,
-        };
-        let mut changes = Changes::default();
-
-        changes.record(&page(&["b", "a", "b"]));
-        changes.record(&page(&["c", "a"]));
-
-        assert_eq!(changes.new_ids, ["b", "a", "c"]);
+    fn should_count_failures_in_a_row_and_record_the_recovery() {
+        let mut streak = FailureStreak::default();
+        // Tests run in parallel and share the log, so this streak uses its own stage name and a
+        // length no other test reaches.
+        let lines = crate::diagnostics::test_log::lines_during(|| {
+            for kind in [
+                FailureKind::Offline,
+                FailureKind::Offline,
+                FailureKind::ServerError,
+                FailureKind::ServerError,
+            ] {
+                streak.failed("streak_test", kind);
+            }
+            streak.succeeded();
+            streak.succeeded();
+        });
+        let expected = [
+            "WARN sync.failed stage=streak_test kind=offline consecutive=1",
+            "WARN sync.failed stage=streak_test kind=server_error consecutive=3",
+            "INFO sync.recovered after=4",
+        ];
+        let ours: Vec<String> = lines
+            .into_iter()
+            .filter(|line| line.contains("stage=streak_test") || line.ends_with("after=4"))
+            .collect();
+        assert_eq!(ours, expected);
+        assert_eq!(streak.count, 0);
     }
+
+    #[test]
+    fn should_record_a_check_backlog_once_and_its_end_after_the_runs_it_took() {
+        let mut backlog = CheckBacklog::default();
+        // Tests share the log, so this backlog uses a count no other test writes.
+        let lines = crate::diagnostics::test_log::lines_during(|| {
+            backlog.emptied();
+            backlog.left_queued(9_871, 12, CheckStop::Deadline);
+            backlog.left_queued(9_870, 0, CheckStop::RunBudget);
+            backlog.left_queued(9_869, 0, CheckStop::Deadline);
+            backlog.emptied();
+            backlog.emptied();
+        });
+        let ours: Vec<String> = lines
+            .into_iter()
+            .filter(|line| line.contains("left=987") || line.ends_with("caught_up after=3"))
+            .collect();
+        assert_eq!(
+            ours,
+            [
+                "INFO checks.backlog left=9871 held=12 stop=deadline",
+                "INFO checks.caught_up after=3",
+            ]
+        );
+    }
+
     const STORED_EXPIRY: &str = "2026-11-23T07:00:00Z";
     const STORED_EXPIRY_HEADER: &str = "2026-11-23 07:00:00 UTC";
     const WAIT_LIMIT: Duration = Duration::from_secs(10);
@@ -1543,7 +1811,7 @@ mod tests {
                 db: Arc::new(Mutex::new(Some(conn))),
                 session,
                 recently_done: Arc::new(RecentlyDone::default()),
-                status: Arc::new(Mutex::new(SyncStatus::idle(None))),
+                status: Arc::new(Mutex::new(SyncStatus::idle(None, None))),
                 events: Arc::clone(&recorder) as Arc<dyn SyncEvents>,
                 sleeper: Arc::new(ScriptedSleeper {
                     requests,
@@ -1621,6 +1889,11 @@ mod tests {
                 .unwrap();
         }
 
+        fn execute(&self, sql: &str) {
+            let db = lock_db(&self.shared.db);
+            db.as_ref().unwrap().execute(sql, []).unwrap();
+        }
+
         fn query<T: rusqlite::types::FromSql>(&self, sql: &str) -> T {
             let db = lock_db(&self.shared.db);
             db.as_ref()
@@ -1664,6 +1937,7 @@ mod tests {
             let tx = conn.transaction().unwrap();
             apply_page(&tx, &ctx, &page, None).unwrap();
             tx.commit().unwrap();
+            fill_activity(conn);
         }
     }
 
@@ -3314,7 +3588,7 @@ mod tests {
         let db = lock_db(&harness.shared.db);
         assert_eq!(
             stored_status(db.as_ref().unwrap()),
-            SyncStatus::idle(Some("2026-11-16T07:00:00Z".to_owned()))
+            SyncStatus::idle(Some("2026-11-16T07:00:00Z".to_owned()), Some(0))
         );
     }
 
@@ -3356,16 +3630,17 @@ mod tests {
         }
 
         /// Stands in for a check that stored a mention earlier.
+        /// Stores a mention event and fills the thread's empty `activity_at`, as a check would.
         fn store_mention_event(&self, thread_id: &str, event_id: &str, created_at: &str) {
             let db = lock_db(&self.shared.db);
-            db.as_ref()
-                .unwrap()
-                .execute(
-                    "INSERT INTO attention_event (thread_id, event_id, category, created_at)
-                     VALUES (?1, ?2, 'mention', ?3)",
-                    params![thread_id, event_id, created_at],
-                )
-                .unwrap();
+            let conn = db.as_ref().unwrap();
+            conn.execute(
+                "INSERT INTO attention_event (thread_id, event_id, category, created_at)
+                 VALUES (?1, ?2, 'mention', ?3)",
+                params![thread_id, event_id, created_at],
+            )
+            .unwrap();
+            fill_activity(conn);
         }
     }
 
@@ -3452,7 +3727,9 @@ mod tests {
         assert_eq!(first.len(), 30);
         assert_eq!(first[0], 30);
         assert_eq!(harness.attention_of("t30").as_deref(), Some("mention"));
-        assert_eq!(harness.recorder.inbox_changes(), vec![Vec::<String>::new()]);
+        // Every seeded thread waited for its first check, so this tick shows each one for the first time.
+        let shown: Vec<String> = (1..=30).rev().map(|n| format!("t{n}")).collect();
+        assert_eq!(harness.recorder.inbox_changes(), vec![shown]);
 
         let requests_before = server.received_requests().await.unwrap().len();
         let result = syncer.run_work(Work::Poll).await;
@@ -3868,7 +4145,8 @@ mod tests {
                 let db = lock_db(&harness.shared.db);
                 let conn = db.as_ref().unwrap();
                 conn.execute(
-                    "UPDATE thread SET is_author = 1, subject_state = 'open' WHERE id = 't1'",
+                    "UPDATE thread SET is_author = 1, subject_state = 'open', activity_at = updated_at
+                     WHERE id = 't1'",
                     [],
                 )
                 .unwrap();
@@ -4144,6 +4422,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_keep_the_first_sync_going_until_every_thread_had_its_first_check() {
+        let harness = Harness::new("http://127.0.0.1:9");
+        harness.seed(&[
+            ("t1", "2026-11-16T06:00:00Z"),
+            ("t2", "2026-11-16T05:00:00Z"),
+        ]);
+        harness.execute("UPDATE thread SET activity_at = NULL");
+        let mut syncer = harness.syncer();
+
+        // (thread a tick checks, first sync done afterward, threads left in the status)
+        for (id, first_sync_done, left) in [("t1", false, Some(1)), ("t2", true, None)] {
+            harness.execute(&format!(
+                "UPDATE thread SET activity_at = updated_at, checked_for = updated_at WHERE id = '{id}'"
+            ));
+            syncer.capture_baseline().unwrap();
+            syncer.baseline.as_mut().unwrap().changed = true;
+            syncer.settle(Ok(())).await;
+
+            assert_eq!(harness.first_sync_done(), first_sync_done, "after {id}");
+            assert_eq!(
+                harness.recorder.statuses().last().unwrap().first_sync_left,
+                left,
+                "after {id}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_load_the_inbox_again_when_a_rebuild_leaves_threads_waiting_for_a_check() {
+        // (case, threads have an activity time, first sync done afterward)
+        for (name, checked, first_sync_done) in [
+            ("threads hidden until checked", false, false),
+            ("threads still showing", true, true),
+        ] {
+            let address = reserve_closed_port();
+            let harness = Harness::new(&format!("http://{address}"));
+            harness.arrange_checked_threads(CHECK_VERSION - 1);
+            if checked {
+                harness.execute("UPDATE thread SET activity_at = updated_at");
+            }
+            harness.mark_first_sync_done();
+
+            let mut syncer = harness.syncer();
+            assert!(syncer.run_work(Work::Launch).await.is_err());
+
+            assert_eq!(harness.first_sync_done(), first_sync_done, "case {name}");
+        }
+    }
+
+    #[tokio::test]
     async fn should_not_alert_for_a_plain_new_notification() {
         let server = start_server().await;
         mount_single_page_inbox(&server, &[("2", "2026-11-16T07:00:00Z")], "\"e2\"").await;
@@ -4217,6 +4545,41 @@ mod tests {
 
         assert!(harness.recorder.alert_batches().is_empty());
         assert!(syncer.baseline.is_none());
+    }
+
+    #[tokio::test]
+    async fn should_announce_a_thread_as_new_once_on_the_tick_its_first_check_shows_it() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        harness.mark_first_sync_done();
+        let mut syncer = harness.syncer();
+
+        // Inserted, waiting for its first check.
+        syncer.capture_baseline().unwrap();
+        harness.seed_values(vec![mention_notification(
+            "t1",
+            "2026-11-16T06:00:00Z",
+            "mention",
+            1,
+        )]);
+        syncer.changes.mark_changed();
+        syncer.settle(Ok(())).await;
+
+        // The check fills `activity_at`; the tick then fails, which keeps the alert baseline.
+        syncer.capture_baseline().unwrap();
+        fill_activity(lock_db(&harness.shared.db).as_ref().unwrap());
+        syncer.changes.mark_changed();
+        syncer.settle(Err(Failure::Offline)).await;
+
+        // A later change does not announce it again.
+        syncer.capture_baseline().unwrap();
+        syncer.changes.mark_changed();
+        syncer.settle(Ok(())).await;
+
+        assert_eq!(
+            harness.recorder.inbox_changes(),
+            [vec![], vec!["t1".to_owned()], vec![]]
+        );
     }
 
     #[tokio::test]

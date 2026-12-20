@@ -249,7 +249,12 @@ function CommitLink({ commit }: { commit: LinkedCommit }) {
 }
 
 function ProjectLink({ project }: { project: LinkedProject }) {
-  return <Link href={project.url}>{project.title}</Link>;
+  return (
+    <Link href={project.url} className={styles.projectLink}>
+      <TableIcon size={16} className={styles.projectIcon} />
+      {project.title}
+    </Link>
+  );
 }
 
 function DiscussionLink({ discussion }: { discussion: LinkedDiscussion }) {

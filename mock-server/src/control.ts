@@ -1,5 +1,5 @@
 import { http, HttpResponse, type RequestHandler } from 'msw';
-import { ERROR_CASES_REPO, type MockAuthor, type MockComment, type MockInbox, type MockIssueConversation, type MockNotification, type MockThread } from './data/generate-inbox';
+import { ERROR_CASES_REPO, type MockAuthor, type MockComment, type MockInbox, type MockIssueConversation, type MockNotification, type MockPullRequestConversation, type MockThread } from './data/generate-inbox';
 import { mockAvatarUrl } from './data/avatar';
 import { paragraphHtml } from './data/markdown';
 import { issuePost, pullRequestPost } from './data/posts';
@@ -8,7 +8,7 @@ import { expireAccessTokens } from './handlers/oauth';
 import { type AccountName, accountNames, defaultTickAccounts, isAccountName } from './accounts';
 import { type AccountData, accountDeviceOutcomes, deviceOutcomes, githubStatusStates, isDeviceOutcome, isGithubStatusState, isScenario, type MockState, nextUpdateTime } from './mock-state';
 
-export const tickKinds = ['new', 'new-pr', 'mention', 'team-mention', 'comment-without-mention', 'comment', 'approval', 'close-issue'] as const;
+export const tickKinds = ['new', 'new-pr', 'mention', 'team-mention', 'comment-without-mention', 'comment', 'approval', 'close-issue', 'label', 'push', 'own-push', 'team-review-request'] as const;
 
 export type TickKind = (typeof tickKinds)[number];
 
@@ -258,6 +258,83 @@ function closeIssueTick(data: AccountData, updatedAt: string): MockThread {
   return target;
 }
 
+type PullRequestThread = MockThread & { conversation: MockPullRequestConversation };
+
+/** The newest issue or pull request outside the error-cases repository, the one a tick on the top row changes. */
+function newestWithTimeline(data: AccountData): MockThread & { conversation: MockIssueConversation | MockPullRequestConversation } {
+  const target = data.inbox.threads
+    .filter(
+      (thread): thread is MockThread & { conversation: MockIssueConversation | MockPullRequestConversation } =>
+        (thread.conversation.kind === 'issue' || thread.conversation.kind === 'pullRequest') && thread.notification.repository.full_name !== ERROR_CASES_REPO
+    )
+    .sort(oldestFirst)
+    .at(-1);
+  if (!target) {
+    throw new TickError('The inbox has no issue or pull request to update', 409);
+  }
+  return target;
+}
+
+function newestPullRequest(data: AccountData): PullRequestThread {
+  const target = data.inbox.threads
+    .filter((thread): thread is PullRequestThread => thread.conversation.kind === 'pullRequest' && thread.notification.repository.full_name !== ERROR_CASES_REPO)
+    .sort(oldestFirst)
+    .at(-1);
+  if (!target) {
+    throw new TickError('The inbox has no pull request to update', 409);
+  }
+  return target;
+}
+
+/** Adds a label to the newest issue or pull request. A label is housekeeping: the thread's `updated_at` moves and nothing a person would read arrives. */
+function labelTick(data: AccountData, updatedAt: string): MockThread {
+  const target = newestWithTimeline(data);
+  target.conversation.timeline.push({ type: 'labeled', id: `LE_tick_${data.version}_${target.notification.id}`, actor: TICK_AUTHOR.login, label: 'mock-tick', createdAt: updatedAt });
+  bump(target, updatedAt);
+  toFront(data, target);
+  return target;
+}
+
+/** Pushes one commit to the newest pull request, as someone else or as the signed-in user. */
+function pushTick(data: AccountData, updatedAt: string, byUser: boolean): MockThread {
+  const target = newestPullRequest(data);
+  const { conversation } = target;
+  const { login } = data.inbox.user;
+  const author: MockAuthor = byUser ? { login, avatarUrl: mockAvatarUrl(login) } : TICK_AUTHOR;
+  const oid = `${data.version.toString(16)}${Number(target.notification.id).toString(16)}`.padStart(40, 'f');
+  const abbreviatedOid = oid.slice(0, 7);
+  conversation.headRefOid = oid;
+  if (conversation.headRef) {
+    conversation.headRef.target.oid = oid;
+  }
+  conversation.timeline.push({
+    type: 'commit',
+    id: `PRC_tick_${data.version}_${target.notification.id}`,
+    abbreviatedOid,
+    htmlUrl: `${conversation.htmlUrl}/commits/${oid}`,
+    headline: 'Address review feedback',
+    author,
+    authorName: author.login,
+    createdAt: updatedAt,
+  });
+  bump(target, updatedAt);
+  toFront(data, target);
+  return target;
+}
+
+/** Asks a team for a review of the newest pull request. A request aimed at a team is housekeeping for the signed-in user. */
+function teamReviewRequestTick(data: AccountData, updatedAt: string): MockThread {
+  const { teams } = data.inbox;
+  if (teams.length === 0) {
+    throw new TickError('The inbox has no teams to request', 409);
+  }
+  const target = newestPullRequest(data);
+  target.conversation.timeline.push({ type: 'review-requested', id: `RRE_tick_${data.version}_${target.notification.id}`, actor: TICK_AUTHOR.login, reviewer: { kind: 'team', slug: teams[data.version % teams.length] }, createdAt: updatedAt });
+  bump(target, updatedAt);
+  toFront(data, target);
+  return target;
+}
+
 export function applyTick(state: MockState, account: AccountName, kind: TickKind): { threadId: string } {
   const data = state.accounts[account];
   const updatedAt = nextUpdateTime(data);
@@ -286,6 +363,18 @@ export function applyTick(state: MockState, account: AccountName, kind: TickKind
       break;
     case 'close-issue':
       thread = closeIssueTick(data, updatedAt);
+      break;
+    case 'label':
+      thread = labelTick(data, updatedAt);
+      break;
+    case 'push':
+      thread = pushTick(data, updatedAt, false);
+      break;
+    case 'own-push':
+      thread = pushTick(data, updatedAt, true);
+      break;
+    case 'team-review-request':
+      thread = teamReviewRequestTick(data, updatedAt);
       break;
   }
   state.touch(account);

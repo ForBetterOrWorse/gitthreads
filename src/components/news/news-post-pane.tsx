@@ -1,7 +1,7 @@
 import { CheckIcon, DotFillIcon, ReadIcon } from '@primer/octicons-react';
 import { ActionBar, Heading, Label, Stack } from '@primer/react';
 import '@primer/css/dist/markdown.css';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { getNewsPostBody, openLink } from '../../ipc/commands';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import { useNewsStore } from '../../store/news-store';
@@ -41,13 +41,13 @@ function PostBody({ guid }: { guid: string }) {
   );
 }
 
-function PostHeader({ post }: { post: NewsPost }) {
+function PostHeader({ post, titleId }: { post: NewsPost; titleId: string }) {
   const kindVisual = post.kind === null ? null : newsKind(post.source, post.kind);
 
   return (
     <Stack direction="vertical" gap="condensed" padding="normal" className={styles.header}>
       <Stack direction="horizontal" align="start" gap="normal" className={styles.titleRow}>
-        <Heading as="h2" variant="small" className={styles.title}>
+        <Heading as="h2" variant="small" id={titleId} className={styles.title}>
           {post.title}
         </Heading>
         <time className={styles.date} dateTime={post.publishedAt}>
@@ -84,6 +84,7 @@ function PostHeader({ post }: { post: NewsPost }) {
 export function NewsPostPane() {
   const openId = useViewStore((state) => state.news.openId);
   const post = useNewsStore((state) => state.posts.find((candidate) => candidate.guid === openId));
+  const titleId = useId();
 
   if (post === undefined) {
     return (
@@ -96,9 +97,12 @@ export function NewsPostPane() {
   }
   return (
     <div className={styles.pane}>
-      <PostHeader post={post} />
-      <div className={styles.body}>
-        <PostBody key={post.guid} guid={post.guid} />
+      <PostHeader post={post} titleId={titleId} />
+      <div className={styles.bodyFrame}>
+        {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a scrollable region must be focusable (WCAG 2.1.1). */}
+        <div role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body}>
+          <PostBody key={post.guid} guid={post.guid} />
+        </div>
       </div>
     </div>
   );

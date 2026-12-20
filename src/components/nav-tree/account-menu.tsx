@@ -80,15 +80,6 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
   // Linux desktop may show no tray, so the menu carries the exit.
   const showQuit = platform() !== 'macos';
 
-  // The dialog opens from a menu item that is gone by the time it closes, so focus goes back to the trigger by hand.
-  const wasSignOutOpen = useRef(false);
-  useEffect(() => {
-    if (wasSignOutOpen.current && !signOutOpen) {
-      triggerRef.current?.focus();
-    }
-    wasSignOutOpen.current = signOutOpen;
-  }, [signOutOpen]);
-
   async function handleSignOut() {
     if ((await queuedActionCount()) === 0) {
       await signOut();
@@ -192,7 +183,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
           </ActionList>
         </ActionMenu.Overlay>
       </ActionMenu>
-      {signOutOpen ? <SignOutDialog onClose={() => setSignOutOpen(false)} /> : null}
+      {signOutOpen ? <SignOutDialog returnFocusRef={triggerRef} onClose={() => setSignOutOpen(false)} /> : null}
     </>
   );
 }

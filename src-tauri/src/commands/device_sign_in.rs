@@ -4,11 +4,15 @@ use chrono::Utc;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::session::commit_sign_in;
+use crate::actions::in_account;
 use crate::auth::credentials::Credential;
 use crate::auth::device_flow::{Cancel, DeviceFlow, DeviceGrant, Failure, Stop, build_http_client};
 use crate::auth::session;
 use crate::config::Config;
-use crate::dto::{DeviceCode, DeviceSignInFailed, DeviceSignInFailure, SignInError};
+use crate::db::permissions;
+use crate::dto::{
+    DeviceCode, DeviceSignInFailed, DeviceSignInFailure, ProjectScopeStatus, SignInError,
+};
 use crate::state::AppState;
 use crate::sync::poller::{Sleeper, TokioSleeper};
 
@@ -46,6 +50,7 @@ async fn finish_device_sign_in(
     app: &AppHandle,
     credential: Credential,
     cancel: &Cancel,
+    enable_read_project_changes: bool,
 ) -> Result<(), SignInError> {
     let state = app.state::<AppState>();
     let prepared = session::prepare_sign_in(&state.session_context(), credential).await?;
@@ -53,7 +58,20 @@ async fn finish_device_sign_in(
     if cancel.is_cancelled() {
         return Ok(());
     }
-    commit_sign_in(app, prepared).await.map(|_| ())
+    commit_sign_in(app, prepared).await?;
+    if enable_read_project_changes {
+        let state = app.state::<AppState>();
+        in_account(&state.db, |conn| {
+            permissions::set_scope_status(conn, ProjectScopeStatus::Granted)?;
+            permissions::set_enabled(conn, true)?;
+            Ok(())
+        })
+        .map_err(|_| SignInError::Storage {
+            cause: crate::dto::StorageCause::Other,
+        })?;
+        let _ = app.emit(super::settings::READ_PROJECT_CHANGES_CHANGED_EVENT, ());
+    }
+    Ok(())
 }
 
 /// Runs to the end of one flow. A cancelled flow ends silently; any other end emits
@@ -65,6 +83,7 @@ async fn run_flow(
     config: Config,
     grant: DeviceGrant,
     cancel: Cancel,
+    enable_read_project_changes: bool,
 ) {
     let sleeper: Arc<dyn Sleeper> = Arc::new(TokioSleeper);
     let outcome = {
@@ -75,14 +94,20 @@ async fn run_flow(
             cancel: &cancel,
             clock: &Utc::now,
         };
-        flow.await_credential(&grant).await
+        if enable_read_project_changes {
+            flow.await_project_credential(&grant).await
+        } else {
+            flow.await_credential(&grant).await
+        }
     };
     let result = match outcome {
         // A flow cancelled after approval must not sign in behind the user's back.
         Ok(_) if cancel.is_cancelled() => Ok(()),
-        Ok(credential) => finish_device_sign_in(&app, credential, &cancel)
-            .await
-            .map_err(failure_for),
+        Ok(credential) => {
+            finish_device_sign_in(&app, credential, &cancel, enable_read_project_changes)
+                .await
+                .map_err(failure_for)
+        }
         Err(Stop::Cancelled) => Ok(()),
         Err(Stop::Failed(failure)) => Err(failure.into_dto()),
     };
@@ -96,28 +121,53 @@ async fn run_flow(
 /// previous flow. The `device_code` stays in Rust. Rejects with a `DeviceSignInFailure`.
 #[tauri::command]
 pub async fn start_device_sign_in(app: AppHandle) -> Result<DeviceCode, DeviceSignInFailure> {
+    start_flow(app, false).await
+}
+
+/// Starts a device flow for the Read project changes permission.
+pub async fn start_project_permission_device_sign_in(
+    app: AppHandle,
+) -> Result<DeviceCode, DeviceSignInFailure> {
+    start_flow(app, true).await
+}
+
+async fn start_flow(
+    app: AppHandle,
+    enable_read_project_changes: bool,
+) -> Result<DeviceCode, DeviceSignInFailure> {
     let state = app.state::<AppState>();
     let (id, cancel) = state.begin_device_flow();
     let config = state.config.clone();
     let started = async {
         let http = build_http_client(&config)?;
         let sleeper = TokioSleeper;
-        let grant = DeviceFlow {
+        let flow = DeviceFlow {
             http: &http,
             config: &config,
             sleeper: &sleeper,
             cancel: &cancel,
             clock: &Utc::now,
-        }
-        .request_device_code()
-        .await?;
+        };
+        let grant = if enable_read_project_changes {
+            flow.request_project_device_code().await?
+        } else {
+            flow.request_device_code().await?
+        };
         Ok::<_, Failure>((http, grant))
     }
     .await;
     match started {
         Ok((http, grant)) => {
             let code = grant.to_dto();
-            tauri::async_runtime::spawn(run_flow(app.clone(), id, http, config, grant, cancel));
+            tauri::async_runtime::spawn(run_flow(
+                app.clone(),
+                id,
+                http,
+                config,
+                grant,
+                cancel,
+                enable_read_project_changes,
+            ));
             Ok(code)
         }
         Err(failure) => {

@@ -20,6 +20,8 @@ type ConversationHeaderProps = {
   conversation: Conversation | null;
   /** Why GitHub is unavailable (offline or a rate limit), or `null`. Only the actions that need GitHub become unavailable. */
   unavailableReason: string | null;
+  /** The `id` of the title, so the pane's body can take its name from it. */
+  titleId?: string;
 };
 
 type StateStatus = 'issueOpened' | 'issueClosed' | 'issueClosedNotPlanned' | 'pullOpened' | 'pullClosed' | 'pullMerged' | 'draft' | 'open' | 'closed';
@@ -43,14 +45,14 @@ function stateStatus(conversation: Conversation): StateStatus | null {
   return state === 'closed' || state === 'merged' ? 'closed' : 'open';
 }
 
-export function ConversationHeader({ thread, attention = null, conversation, unavailableReason }: ConversationHeaderProps) {
+export function ConversationHeader({ thread, attention = null, conversation, unavailableReason, titleId }: ConversationHeaderProps) {
   const number = thread.number ?? conversation?.number ?? null;
   const status = conversation ? stateStatus(conversation) : null;
 
   return (
     <Stack as="header" justify="center" gap="condensed" padding="normal" className={styles.header}>
       <Stack direction="horizontal" align="center" gap="condensed">
-        <Heading as="h2" variant="small" className={styles.title} title={thread.title}>
+        <Heading as="h2" variant="small" id={titleId} className={styles.title} title={thread.title}>
           {conversation?.ciRun ? <CiRunTitle title={thread.title} branch={conversation.ciRun.branch} /> : thread.title}
           {number === null ? null : (
             <>

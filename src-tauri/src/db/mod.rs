@@ -6,14 +6,18 @@ pub mod auto_done_bots;
 pub mod auto_done_rules;
 pub mod conversations;
 pub mod news;
+pub mod permissions;
 pub mod threads;
+pub mod update_events;
 
 use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
-pub const SCHEMA_VERSION: i32 = 13;
+use crate::diagnostics::{self, DiagEvent};
+
+pub const SCHEMA_VERSION: i32 = 14;
 
 const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0001_initial.sql"),
@@ -29,6 +33,7 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0011_auto_done_bots.sql"),
     include_str!("migrations/0012_news.sql"),
     include_str!("migrations/0013_attention_event_teams.sql"),
+    include_str!("migrations/0014_project_permissions.sql"),
 ];
 
 /// Why opening the app's database failed.
@@ -43,7 +48,11 @@ pub enum OpenError {
 
 pub fn open(path: &Path) -> Result<Connection, OpenError> {
     let conn = Connection::open(path)?;
-    init(&conn)?;
+    let migrated_from = init(&conn)?;
+    diagnostics::record(DiagEvent::DbOpened {
+        schema_version: SCHEMA_VERSION as u32,
+        migrated_from,
+    });
     Ok(conn)
 }
 
@@ -82,13 +91,15 @@ pub fn open_in_memory() -> Result<Connection, OpenError> {
 }
 
 /// Checks the version before anything else, because switching the journal mode writes to the file.
-fn init(conn: &Connection) -> Result<(), OpenError> {
+/// Returns the version the file was at when a migration changed it. A new file has none.
+fn init(conn: &Connection) -> Result<Option<u32>, OpenError> {
     let current = user_version(conn)?;
     if current > SCHEMA_VERSION {
         return Err(OpenError::SchemaTooNew { found: current });
     }
     conn.pragma_update(None, "journal_mode", "WAL")?;
-    migrate(conn, &MIGRATIONS, current)
+    migrate(conn, &MIGRATIONS, current)?;
+    Ok((0 < current && current < SCHEMA_VERSION).then_some(current as u32))
 }
 
 /// Runs the migrations after `current`, each in its own transaction, then turns foreign keys on.
@@ -144,6 +155,15 @@ pub(crate) mod test_support {
         let dir = tempfile::tempdir().unwrap();
         let conn = super::open(&dir.path().join("test.sqlite3")).unwrap();
         (dir, conn)
+    }
+
+    /// Fills `activity_at` of every row waiting for its first activity check, as that check would.
+    pub fn fill_activity(conn: &Connection) {
+        conn.execute(
+            "UPDATE thread SET activity_at = updated_at WHERE activity_at IS NULL",
+            [],
+        )
+        .unwrap();
     }
 
     /// A file saved by a newer GitThreads, in the default rollback journal mode so any write on open
@@ -311,6 +331,19 @@ mod tests {
         INSERT INTO alert_rule (scope, key, enabled) VALUES ('group', 'g', 0);
         INSERT INTO alert_rule (scope, key, enabled) VALUES ('repo', 'o/r', 1);
     ";
+
+    /// The diagnostic log names the version a migration started from, and only when one ran.
+    #[test]
+    fn should_report_the_version_a_migration_started_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let fresh = Connection::open(dir.path().join("fresh.sqlite3")).unwrap();
+        assert_eq!(init(&fresh).unwrap(), None, "a new file");
+        assert_eq!(init(&fresh).unwrap(), None, "a file at the current version");
+        let old = Connection::open(dir.path().join("v1.sqlite3")).unwrap();
+        old.execute_batch(INITIAL_SCHEMA).unwrap();
+        old.pragma_update(None, "user_version", 1).unwrap();
+        assert_eq!(init(&old).unwrap(), Some(1));
+    }
 
     #[test]
     fn should_open_a_version_1_database_at_the_current_version_with_its_data_intact() {

@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { http, HttpResponse, type RequestHandler } from 'msw';
 import type { AccountName } from '../accounts';
 import type { DeviceOutcome, MockState } from '../mock-state';
-import { accountOfToken } from './accepted-token';
+import { accountOfToken, BASE_SCOPES } from './accepted-token';
 
 export const MOCK_CLIENT_ID = 'mock-client-id';
 /** Issued tokens are these prefixes plus a counter and the account, as in `gho_3_mainuser`. The `_` keeps them clear of the real-token shape that mock mode refuses. */
 export const ACCESS_TOKEN_PREFIX = 'gho_';
 export const REFRESH_TOKEN_PREFIX = 'ghr_';
-export const GRANTED_SCOPES = 'notifications,read:org,repo';
+export const GRANTED_SCOPES = BASE_SCOPES.join(',');
 export const DEVICE_GRANT_TYPE = 'urn:ietf:params:oauth:grant-type:device_code';
 export const REFRESH_GRANT_TYPE = 'refresh_token';
 /** GitHub's refresh-token lifetime: about 6 months. */
@@ -44,18 +44,24 @@ function incorrectClient() {
   return oauthError('incorrect_client_credentials', 'The client_id and/or client_secret passed are incorrect.');
 }
 
-/** Issues a new pair, like GitHub does for an app with expiring user tokens. */
-function issueTokens(state: MockState, account: AccountName, scope = GRANTED_SCOPES) {
+/** The scopes in a device code request's `scope` field, which GitHub reads as space-separated (or comma-separated). */
+function requestedScopes(scope: string | undefined): string[] {
+  return (scope ?? '').split(/[\s,]+/).filter(Boolean);
+}
+
+/** Issues a new pair, like GitHub does for an app with expiring user tokens. The token carries `scopes`; a device flow first adds the scopes it asked for to the account's granted ones. */
+function issueTokens(state: MockState, account: AccountName, scopes: string[]) {
   const { oauth } = state;
   oauth.issued += 1;
   const accessToken = `${ACCESS_TOKEN_PREFIX}${oauth.issued}_${account}`;
   const refreshToken = `${REFRESH_TOKEN_PREFIX}${oauth.issued}_${account}`;
   oauth.accessTokens.set(accessToken, state.now().getTime() + oauth.accessTokenLifetime * 1000);
   oauth.refreshTokens.set(refreshToken, accessToken);
+  oauth.tokenScopes.set(accessToken, scopes);
   return HttpResponse.json({
     access_token: accessToken,
     token_type: 'bearer',
-    scope,
+    scope: scopes.join(','),
     refresh_token: refreshToken,
     expires_in: oauth.accessTokenLifetime,
     refresh_token_expires_in: REFRESH_TOKEN_EXPIRES_IN,
@@ -74,7 +80,14 @@ function refreshTokens(state: MockState, refreshToken: string) {
   if (account === null) {
     throw new Error(`Issued access token ${accessToken} names no account`);
   }
-  return issueTokens(state, account);
+  return issueTokens(state, account, state.oauth.tokenScopes.get(accessToken) ?? BASE_SCOPES);
+}
+
+/** Adds the requested scopes to what the account has been granted and returns the union, sorted. */
+function grantScopes(state: MockState, account: AccountName, requested: string[]): string[] {
+  const union = [...new Set([...BASE_SCOPES, ...(state.oauth.grantedScopes.get(account) ?? []), ...requested])].sort();
+  state.oauth.grantedScopes.set(account, union);
+  return union;
 }
 
 /** Ends every access token issued so far, as if each one's 8 hours ran out. Refresh tokens stay valid. */
@@ -97,12 +110,12 @@ interface PollAnswer {
 }
 
 /** The answer to one poll of a code, given how many polls it has had (this one included). */
-function pollAnswer(state: MockState, outcome: DeviceOutcome, account: AccountName | null, poll: number): PollAnswer {
+function pollAnswer(state: MockState, outcome: DeviceOutcome, account: AccountName | null, poll: number, requested: string[]): PollAnswer {
   const approvedToken = () => {
     if (account === null) {
       throw new Error(`The ${outcome} outcome needs an account`);
     }
-    return issueTokens(state, account);
+    return issueTokens(state, account, grantScopes(state, account, requested));
   };
   const pending = (response: Response): PollAnswer => ({ response, final: false });
   const done = (response: Response): PollAnswer => ({ response, final: true });
@@ -161,7 +174,7 @@ export function createOAuthHandlers(state: MockState): RequestHandler[] {
         return failure;
       }
       const deviceCode = `mock-device-code-${randomUUID()}`;
-      state.deviceCodes.set(deviceCode, { outcome: state.deviceOutcome, account: state.deviceAccount, polls: 0 });
+      state.deviceCodes.set(deviceCode, { outcome: state.deviceOutcome, account: state.deviceAccount, scopes: requestedScopes(fields.scope), polls: 0 });
       return HttpResponse.json({
         device_code: deviceCode,
         user_code: USER_CODE,
@@ -188,7 +201,7 @@ export function createOAuthHandlers(state: MockState): RequestHandler[] {
       }
       record.polls += 1;
       const held = record.outcome === 'hold';
-      const { response, final } = pollAnswer(state, held ? state.deviceOutcome : record.outcome, held ? state.deviceAccount : record.account, record.polls);
+      const { response, final } = pollAnswer(state, held ? state.deviceOutcome : record.outcome, held ? state.deviceAccount : record.account, record.polls, record.scopes);
       if (final) {
         state.deviceCodes.delete(fields.device_code);
       }

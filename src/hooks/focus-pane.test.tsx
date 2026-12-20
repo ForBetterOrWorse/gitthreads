@@ -2,6 +2,11 @@ import { TreeView } from '@primer/react';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConversationPane } from '../components/conversation/conversation-pane';
+import { makeThread } from '../components/conversation/conversation-fixtures';
+import { useInboxStore } from '../store/inbox-store';
+import { useViewStore } from '../store/view-store';
+import { installTauriMocks } from '../test/tauri-mocks';
 import { usePreferencesStore } from '../store/preferences-store';
 import { useKeyboardShortcuts } from './use-keyboard-shortcuts';
 
@@ -30,6 +35,15 @@ function Panes() {
   );
 }
 
+function ShellWithConversation() {
+  useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
+  return (
+    <section id="conversation-pane" data-pane="content" tabIndex={-1} aria-label="Conversation">
+      <ConversationPane />
+    </section>
+  );
+}
+
 function SplitNav({ currentInSecond }: { currentInSecond: boolean }) {
   useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
   return (
@@ -52,7 +66,11 @@ describe('pane shortcuts', () => {
     usePreferencesStore.setState({ singleKeyShortcuts: true });
   });
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    useInboxStore.setState(useInboxStore.getInitialState(), true);
+    useViewStore.setState(useViewStore.getInitialState(), true);
+  });
 
   it('should focus the current tree item with Ctrl+1 even after another item had focus', async () => {
     const user = userEvent.setup();
@@ -106,6 +124,19 @@ describe('pane shortcuts', () => {
     await user.keyboard('{Control>}3{/Control}');
 
     expect(screen.getByRole('region', { name: 'Conversation' })).toHaveFocus();
+  });
+
+  it('should focus the body, named by the thread title, with Ctrl+3 when a thread is open', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => new Promise(() => undefined) });
+    const thread = makeThread();
+    useInboxStore.setState({ threads: [thread], pending: new Map() });
+    useViewStore.setState({ openId: thread.id });
+    render(<ShellWithConversation />);
+
+    await user.keyboard('{Control>}3{/Control}');
+
+    expect(screen.getByRole('region', { name: `${thread.title} #${thread.number}` })).toHaveFocus();
   });
 
   it.each(['1', '2', '3'])('should ask for a visible focus ring when Ctrl+%s moves focus', async (key) => {

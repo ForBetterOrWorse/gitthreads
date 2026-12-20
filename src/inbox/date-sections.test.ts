@@ -7,8 +7,8 @@ import type { ListItem } from './select-items';
 // Local times, so the cases hold in every time zone. "Now" is the morning of Friday, December 4, 2026.
 const today = new Date(2026, 11, 4);
 
-function threadItem(updatedAt: Date): ListItem {
-  return { key: updatedAt.toISOString(), thread: { updatedAt: updatedAt.toISOString() } as Thread, attention: null };
+function threadItem(activityAt: Date): ListItem {
+  return { key: activityAt.toISOString(), thread: { activityAt: activityAt.toISOString() } as Thread, attention: null };
 }
 
 describe('sectionStarts', () => {
@@ -34,7 +34,7 @@ describe('sectionStarts', () => {
 
   it('should place an attention item by its latest event, the time its row shows', () => {
     const attention = { latestEventAt: new Date(2026, 11, 4, 8).toISOString() } as ThreadAttention;
-    const item: ListItem = { key: 'a', thread: { updatedAt: new Date(2026, 9, 1).toISOString() } as Thread, attention };
+    const item: ListItem = { key: 'a', thread: { activityAt: new Date(2026, 9, 1).toISOString() } as Thread, attention };
 
     expect(sectionStarts([item], today)).toEqual(['today']);
   });

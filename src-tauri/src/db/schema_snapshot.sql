@@ -21,7 +21,7 @@ CREATE TABLE account (
     poll_interval_secs INTEGER NOT NULL DEFAULT 60,
     poll_high_water_updated_at TEXT,
     poll_last_success_at TEXT
-, poll_done_etag TEXT);
+, poll_done_etag TEXT, read_project_changes INTEGER NOT NULL DEFAULT 0, read_project_changes_turned_off INTEGER NOT NULL DEFAULT 0, read_project_scope TEXT NOT NULL DEFAULT 'unknown');
 
 CREATE TABLE action_queue (
     thread_id TEXT PRIMARY KEY,
@@ -137,4 +137,12 @@ CREATE TABLE thread (
     first_new_fragment TEXT,
     -- The attention anchor the last full activity check used, so a link opens at the first new comment only for the divider that anchor produced.
     first_new_anchor TEXT
-, ci_pr_number INTEGER, ci_pr_checked_for TEXT, ci_run_match TEXT, ci_run_id INTEGER, ci_run_number INTEGER, ci_run_html_url TEXT, ci_run_head_sha TEXT, ci_run_commit_headline TEXT, ci_run_started_at TEXT, head_branch_exists INTEGER, head_branch_deletable INTEGER, opened_by_bot INTEGER NOT NULL DEFAULT 0, bot_login TEXT, bot_avatar_url TEXT, opened_at TEXT, has_person_reply INTEGER NOT NULL DEFAULT 0);
+, ci_pr_number INTEGER, ci_pr_checked_for TEXT, ci_run_match TEXT, ci_run_id INTEGER, ci_run_number INTEGER, ci_run_html_url TEXT, ci_run_head_sha TEXT, ci_run_commit_headline TEXT, ci_run_started_at TEXT, head_branch_exists INTEGER, head_branch_deletable INTEGER, opened_by_bot INTEGER NOT NULL DEFAULT 0, bot_login TEXT, bot_avatar_url TEXT, opened_at TEXT, has_person_reply INTEGER NOT NULL DEFAULT 0, activity_at TEXT, head_oid TEXT, revive_pending INTEGER NOT NULL DEFAULT 0);
+
+CREATE TABLE update_event (
+    thread_id TEXT NOT NULL REFERENCES thread (id) ON DELETE CASCADE,
+    event_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (thread_id, event_id)
+);

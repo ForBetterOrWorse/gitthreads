@@ -1,6 +1,7 @@
 import { Heading, Stack } from '@primer/react';
 import { useCallback, useState } from 'react';
 import { useIsBefore } from '../../hooks/use-is-before';
+import { useBackShortcut } from '../../hooks/use-back-shortcut';
 import type { SignInError } from '../../ipc/bindings/SignInError';
 import { isSignInError } from '../../ipc/commands';
 import { useSessionStore } from '../../store/session-store';
@@ -25,6 +26,8 @@ export function SignInScreen() {
   // A new key remounts the panel, which cancels a flow in progress and returns to the start.
   const [panelKey, setPanelKey] = useState(0);
   const handleWaitingChange = useCallback((value: boolean) => setWaiting(value), []);
+  const onBack = method === 'token' ? () => setMethod('device') : waiting ? () => setPanelKey((key) => key + 1) : undefined;
+  useBackShortcut(onBack);
 
   const rateLimitHolds = useIsBefore(problem?.kind === 'rateLimited' ? Date.parse(problem.resumeAt) : null);
   // After a rate limit's reset time the banner is stale and the buttons work again.
@@ -54,7 +57,7 @@ export function SignInScreen() {
 
   if (method === 'device') {
     return (
-      <WelcomeScreen tokenInvalid={tokenInvalid} problem={shownProblem} showAppSkeleton={!waiting} onBack={waiting ? () => setPanelKey((key) => key + 1) : undefined}>
+      <WelcomeScreen tokenInvalid={tokenInvalid} problem={shownProblem} showAppSkeleton={!waiting} onBack={onBack}>
         <DevicePanel key={panelKey} onUseToken={() => setMethod('token')} onWaitingChange={handleWaitingChange} onProblem={setProblem} unavailableReason={unavailableReason} />
       </WelcomeScreen>
     );
@@ -63,7 +66,7 @@ export function SignInScreen() {
   return (
     <Stack as="main" gap="none" className={styles.screen}>
       <Stack padding="normal" gap="normal">
-        <SignInHeader onBack={() => setMethod('device')} />
+        <SignInHeader onBack={onBack} />
         <SignInProblemBanner problem={shownProblem} />
       </Stack>
       <Stack direction="horizontal" justify="center" paddingInline="normal" paddingBlock="spacious" gap="none">

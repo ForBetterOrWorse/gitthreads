@@ -113,6 +113,38 @@ describe('SignInScreen', () => {
     expect(screen.queryByLabelText('Personal access token')).not.toBeInTheDocument();
   });
 
+  it('should leave the token field alone and return to GitHub sign-in with the Back shortcut', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({});
+    render(<SignInScreen />);
+    await user.click(screen.getByRole('button', { name: 'Use a personal access token' }));
+    await user.type(screen.getByLabelText('Personal access token'), 'ghp_mock');
+
+    await user.keyboard('{Alt>}{ArrowLeft}{/Alt}');
+    expect(screen.getByLabelText('Personal access token')).toHaveValue('ghp_mock');
+    await user.click(screen.getByRole('heading', { name: 'Set up a personal access token' }));
+    await user.keyboard('{Alt>}{ArrowLeft}{/Alt}');
+
+    expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeInTheDocument();
+  });
+
+  it('should cancel a device sign-in with the Back shortcut', async () => {
+    const user = userEvent.setup();
+    const cancel = vi.fn();
+    installTauriMocks({
+      start_device_sign_in: () => ({ userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: '2026-11-17T12:15:00Z' }),
+      cancel_device_sign_in: cancel,
+    });
+    render(<SignInScreen />);
+    await user.click(screen.getByRole('button', { name: 'Sign in with GitHub' }));
+    await screen.findByTestId('device-code');
+
+    await user.keyboard('{Alt>}{ArrowLeft}{/Alt}');
+
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeInTheDocument();
+  });
+
   it('should cancel a flow in progress when the user chooses Back on the code page', async () => {
     const user = userEvent.setup();
     const cancel = vi.fn();

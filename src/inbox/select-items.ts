@@ -3,7 +3,7 @@ import type { Thread } from '../ipc/bindings/Thread';
 import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
 import type { ListFilters, NavKey, ReadFilter, StatusFilter, TypeFilter } from '../store/view-store';
 import { ATTENTION_ORDER } from './build-nav-tree';
-import { homeOf } from './home-of';
+import { homeOf, isThreadUnread } from './home-of';
 
 /**
  * One entry in a list. An attention item (`attention` set) is one thread's uncleared events of one category;
@@ -129,7 +129,7 @@ export function teamsInList(threads: Thread[], nav: NavKey): string[] {
 function matchesThreadNav(thread: Thread, nav: Exclude<NavKey, { kind: 'attention' }>): boolean {
   switch (nav.kind) {
     case 'inbox':
-      return !thread.isDone && homeOf(thread) !== 'attention';
+      return !thread.isDone;
     case 'bookmarked':
       return thread.bookmarked;
     case 'repo':
@@ -172,19 +172,24 @@ function attentionItems(threads: Thread[], category: AttentionCategory | undefin
   return items;
 }
 
-function threadItems(threads: Thread[], matches: (thread: Thread) => boolean, filters: ListFilters, terms: string[]): ListItem[] {
-  return threads.filter((thread) => matches(thread) && matchesReadState(thread.unread, filters.readStates) && matchesFilters(thread, filters) && matchesQuery(thread, terms)).map((thread) => ({ key: thread.id, thread, attention: null }));
+/** Whether an item draws as unread: an attention item by its own events, a thread item by the whole thread. */
+export function isItemUnread(item: ListItem): boolean {
+  return item.attention ? item.attention.unread : isThreadUnread(item.thread);
 }
 
-/** An attention item is as new as its latest event, a thread item as its thread's last update. */
+function threadItems(threads: Thread[], matches: (thread: Thread) => boolean, filters: ListFilters, terms: string[]): ListItem[] {
+  return threads.filter((thread) => matches(thread) && matchesReadState(isThreadUnread(thread), filters.readStates) && matchesFilters(thread, filters) && matchesQuery(thread, terms)).map((thread) => ({ key: thread.id, thread, attention: null }));
+}
+
+/** An attention item is as new as its latest event, a thread item as its thread's last real update (`activityAt`, which housekeeping does not move). */
 export function itemTime(item: ListItem): string {
-  return item.attention?.latestEventAt ?? item.thread.updatedAt;
+  return item.attention?.latestEventAt ?? item.thread.activityAt;
 }
 
 /**
- * Attention views give one item per uncleared attention item, and the other views one item per thread whose home is that list.
- * Inbox gives both: every Need attention item plus the thread items of Your PRs, Your issues, and every repository, so a thread
- * with a mention shows twice. Every list is newest first. Searching all repositories gives every non-Done thread once.
+ * Attention views give one item per uncleared attention item, and the other views one item per thread. Inbox gives every non-Done
+ * thread once, and Bookmarked every bookmarked thread; the rest give the threads whose home is that list. Every list is newest first.
+ * Searching all repositories gives every non-Done thread once.
  * The filters apply to every view. An attention item filters by its thread's type and status, and by its own read state and teams.
  */
 export function selectItems(threads: Thread[], options: SelectOptions): ListItem[] {
@@ -197,18 +202,15 @@ export function selectItems(threads: Thread[], options: SelectOptions): ListItem
     items = attentionItems(threads, nav.category, filters, terms);
   } else {
     items = threadItems(threads, (thread) => matchesThreadNav(thread, nav), filters, terms);
-    if (nav.kind === 'inbox') {
-      items.push(...attentionItems(threads, undefined, filters, terms));
-    }
   }
   return items.sort((a, b) => byNewest(itemTime(a), itemTime(b)));
 }
 
 export type ListNoun = 'item' | 'thread';
 
-/** UI copy calls an entry an item in Inbox and the Need attention views, and a thread in every other view, including a search of all repositories. */
+/** UI copy calls an entry an item in the Need attention views, and a thread in every other view, including Inbox and a search of all repositories. */
 export function listNoun(nav: NavKey, scope: 'view' | 'all', query: string): ListNoun {
-  return (nav.kind === 'inbox' || nav.kind === 'attention') && !(scope === 'all' && query.trim() !== '') ? 'item' : 'thread';
+  return nav.kind === 'attention' && !(scope === 'all' && query.trim() !== '') ? 'item' : 'thread';
 }
 
 export function showsRepoName(nav: NavKey, scope: 'view' | 'all', query: string): boolean {
