@@ -103,9 +103,10 @@ impl HeadBranchFields {
         HeadBranchFacts {
             head_ref_oid: self.head_ref_oid.as_deref(),
             head_ref: self.head_ref.as_ref(),
-            can_push: self.head_repository.as_ref().is_some_and(|repository| {
-                can_push(repository.viewer_permission.as_deref())
-            }),
+            can_push: self
+                .head_repository
+                .as_ref()
+                .is_some_and(|repository| can_push(repository.viewer_permission.as_deref())),
             default_branch: self
                 .head_repository
                 .as_ref()

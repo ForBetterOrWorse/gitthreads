@@ -412,7 +412,8 @@ pub(crate) mod test_support {
     pub fn set_head_branch(pull_request: &mut serde_json::Value, head_ref: serde_json::Value) {
         pull_request["headRefOid"] = serde_json::json!("abc");
         pull_request["headRef"] = head_ref;
-        pull_request["headRepository"] = serde_json::json!({"viewerPermission": "WRITE", "defaultBranchRef": {"name": "main"}});
+        pull_request["headRepository"] =
+            serde_json::json!({"viewerPermission": "WRITE", "defaultBranchRef": {"name": "main"}});
     }
 
     pub fn mock_config(uri: &str) -> Config {
