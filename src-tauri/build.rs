@@ -39,6 +39,8 @@ const APP_COMMANDS: &[&str] = &[
     "open_on_github",
     "get_alert_rules",
     "set_alert_rules",
+    "get_read_project_changes",
+    "set_read_project_changes",
     "get_auto_done_rules",
     "set_auto_done_rule",
     "get_auto_done_bots",

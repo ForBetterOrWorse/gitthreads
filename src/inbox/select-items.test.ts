@@ -4,7 +4,7 @@ import type { Thread } from '../ipc/bindings/Thread';
 import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
 import { NO_FILTERS, type NavKey, type ReadFilter, type StatusFilter } from '../store/view-store';
 import { buildNavTree } from './build-nav-tree';
-import { itemKey, listNoun, parseItemKey, resolveItem, selectItems, showsRepoName, teamsInList } from './select-items';
+import { isItemUnread, itemKey, listNoun, parseItemKey, resolveItem, selectItems, showsRepoName, teamsInList } from './select-items';
 
 let nextId = 0;
 function makeThread(overrides: Partial<Thread> = {}): Thread {
@@ -29,6 +29,8 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     closeReason: null,
     unread: true,
     updatedAt: '2026-01-01T00:00:00Z',
+    activityAt: '2026-01-01T00:00:00Z',
+    updates: [],
     bookmarked: false,
     unsubscribed: false,
     isDone: false,
@@ -48,34 +50,44 @@ function select(threads: Thread[], options: Partial<Parameters<typeof selectItem
 
 describe('selectItems', () => {
   describe('Inbox', () => {
-    it('should list a thread with a mention twice and an approval request once, leaving out Done threads', () => {
-      const mentioned = makeThread({ attention: [item('mention')] });
+    it('should list every non-Done thread once as a thread item, including one with attention items', () => {
+      const mentioned = makeThread({ attention: [item('mention'), item('assign')] });
       const approval = makeThread({ attention: [item('approval-requested')] });
       const authored = makeThread({ isAuthor: true, subjectType: 'PullRequest', subjectState: 'merged' });
       const done = makeThread({ isDone: true, attention: [item('mention')] });
 
-      expect(select([mentioned, approval, authored, done]).sort()).toEqual([mentioned.id, `${mentioned.id}:mention`, `${approval.id}:approval-requested`, authored.id].sort());
+      expect(select([mentioned, approval, authored, done]).sort()).toEqual([mentioned.id, approval.id, authored.id].sort());
     });
 
-    it('should order attention items by latest event and thread items by update, newest first', () => {
-      const thread = makeThread({ updatedAt: '2026-01-02T00:00:00Z', attention: [item('mention', { latestEventAt: '2026-01-03T00:00:00Z' })] });
-      const older = makeThread({ updatedAt: '2026-01-01T00:00:00Z' });
+    it('should order threads by update, newest first', () => {
+      const newer = makeThread({ activityAt: '2026-01-02T00:00:00Z', attention: [item('mention', { latestEventAt: '2026-01-02T00:00:00Z' })] });
+      const older = makeThread({ activityAt: '2026-01-01T00:00:00Z' });
 
-      expect(select([older, thread])).toEqual([`${thread.id}:mention`, thread.id, older.id]);
+      expect(select([older, newer])).toEqual([newer.id, older.id]);
     });
 
-    it('should keep only unread attention items and unread threads with the Unread filter', () => {
+    it('should keep the same unread entry when only the mention of an unread thread is read', () => {
+      const before = makeThread({ attention: [item('mention')] });
+      const after = { ...before, attention: [item('mention', { unread: false })] };
+
+      for (const thread of [before, after]) {
+        const items = selectItems([thread], { nav: { kind: 'inbox' }, filters: NO_FILTERS, query: '', scope: 'view' });
+        expect(items.map((entry) => [entry.key, isItemUnread(entry)])).toEqual([[thread.id, true]]);
+      }
+    });
+
+    it('should keep a read thread with an unread attention item under the Unread filter', () => {
       const readThreadUnreadItem = makeThread({ unread: false, attention: [item('mention')] });
-      const read = makeThread({ unread: false });
+      const read = makeThread({ unread: false, attention: [item('mention', { unread: false })] });
 
-      expect(select([readThreadUnreadItem, read], { filters: { ...NO_FILTERS, readStates: ['unread'] } })).toEqual([`${readThreadUnreadItem.id}:mention`]);
+      expect(select([readThreadUnreadItem, read], { filters: { ...NO_FILTERS, readStates: ['unread'] } })).toEqual([readThreadUnreadItem.id]);
     });
 
     it('should have as many unread rows as the Inbox count', () => {
       const threads = [
         makeThread({ attention: [item('mention'), item('assign', { unread: false })] }),
         makeThread({ unread: false, attention: [item('approval-requested')] }),
-        makeThread({ attention: [item('security-alert', { unread: false })] }),
+        makeThread({ unread: false, attention: [item('security-alert', { unread: false })] }),
         makeThread({ isAuthor: true, subjectType: 'PullRequest' }),
         makeThread({ isAuthor: true, subjectType: 'Issue', unread: false }),
         makeThread({ orgLogin: 'me', repoFullName: 'me/dots' }),
@@ -111,8 +123,8 @@ describe('selectItems', () => {
     });
 
     it('should sort by the newest event, not by the thread update time', () => {
-      const old = makeThread({ updatedAt: '2026-05-01T00:00:00Z', attention: [item('mention', { latestEventAt: '2026-01-01T00:00:00Z' })] });
-      const fresh = makeThread({ updatedAt: '2026-02-01T00:00:00Z', attention: [item('mention', { latestEventAt: '2026-03-01T00:00:00Z' })] });
+      const old = makeThread({ activityAt: '2026-05-01T00:00:00Z', attention: [item('mention', { latestEventAt: '2026-01-01T00:00:00Z' })] });
+      const fresh = makeThread({ activityAt: '2026-02-01T00:00:00Z', attention: [item('mention', { latestEventAt: '2026-03-01T00:00:00Z' })] });
 
       expect(select([old, fresh], { nav: { kind: 'attention' } })).toEqual([`${fresh.id}:mention`, `${old.id}:mention`]);
     });
@@ -160,7 +172,7 @@ describe('selectItems', () => {
   describe('repo views', () => {
     it('should list every non-Done thread whose home is the repo', () => {
       const inRepo = makeThread();
-      const withEvent = makeThread({ attention: [item('mention')], updatedAt: '2026-01-02T00:00:00Z' });
+      const withEvent = makeThread({ attention: [item('mention')], activityAt: '2026-01-02T00:00:00Z' });
       const otherRepo = makeThread({ repoFullName: 'acme/api', repoName: 'api' });
       const done = makeThread({ isDone: true });
 
@@ -276,11 +288,11 @@ describe('selectItems', () => {
       expect(select([botMention, humanMention], { nav: { kind: 'attention' }, filters: { ...NO_FILTERS, authors: ['people'] } })).toEqual([`${humanMention.id}:mention`]);
     });
 
-    it('should filter Inbox attention items by their thread', () => {
+    it('should filter Inbox items by their thread', () => {
       const mentionedPr = makeThread({ subjectType: 'PullRequest', subjectState: 'open', attention: [item('mention')] });
       const mentionedIssue = makeThread({ subjectType: 'Issue', subjectState: 'open', attention: [item('mention')] });
 
-      expect(select([mentionedPr, mentionedIssue], { filters: { types: ['pull-request'], statuses: [], authors: [], readStates: [], teams: [] } }).sort()).toEqual([mentionedPr.id, `${mentionedPr.id}:mention`].sort());
+      expect(select([mentionedPr, mentionedIssue], { filters: { types: ['pull-request'], statuses: [], authors: [], readStates: [], teams: [] } })).toEqual([mentionedPr.id]);
       expect(select([mentionedPr, mentionedIssue], { nav: { kind: 'attention' }, filters: { types: ['issue'], statuses: [], authors: [], readStates: [], teams: [] } })).toEqual([`${mentionedIssue.id}:mention`]);
     });
 
@@ -347,10 +359,10 @@ describe('selectItems', () => {
     expect(select([makeThread()], { nav: { kind: 'attention' }, scope: 'all', query: ' ' })).toEqual([]);
   });
 
-  it('should sort threads by updatedAt descending without mutating the input', () => {
-    const old = makeThread({ updatedAt: '2026-01-01T00:00:00Z' });
-    const newest = makeThread({ updatedAt: '2026-03-01T00:00:00Z' });
-    const mid = makeThread({ updatedAt: '2026-02-01T00:00:00Z' });
+  it('should sort threads by activityAt descending, not updatedAt, without mutating the input', () => {
+    const old = makeThread({ activityAt: '2026-01-01T00:00:00Z', updatedAt: '2026-04-01T00:00:00Z' });
+    const newest = makeThread({ activityAt: '2026-03-01T00:00:00Z', updatedAt: '2026-03-01T00:00:00Z' });
+    const mid = makeThread({ activityAt: '2026-02-01T00:00:00Z', updatedAt: '2026-02-01T00:00:00Z' });
     const input = [old, newest, mid];
 
     expect(select(input, { nav: { kind: 'repo', repo: 'acme/web' } })).toEqual([newest.id, mid.id, old.id]);
@@ -405,7 +417,7 @@ describe('listNoun', () => {
     ['Bookmarked', { kind: 'bookmarked' }, 'view', '', 'thread'],
     ['Your PRs', { kind: 'authored', subject: 'pr' }, 'view', '', 'thread'],
     ['a repo', { kind: 'repo', repo: 'acme/web' }, 'view', '', 'thread'],
-    ['Inbox', { kind: 'inbox' }, 'view', '', 'item'],
+    ['Inbox', { kind: 'inbox' }, 'view', '', 'thread'],
     ['a search of all repositories from Inbox', { kind: 'inbox' }, 'all', 'fix', 'thread'],
   ];
 

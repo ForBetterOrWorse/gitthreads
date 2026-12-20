@@ -8,12 +8,12 @@ use secrecy::SecretString;
 use super::credentials::{Credential, CredentialError, CredentialStore};
 use super::token::{TokenInfo, trimmed, validate_token};
 use crate::config::Config;
-use crate::db::{self, account, action_queue};
+use crate::db::{self, account, action_queue, permissions};
 use crate::diagnostics::event::{DbOpenFailure, EraseStep};
 use crate::diagnostics::{self, DiagEvent};
 use crate::dto::{
-    Account, LaunchState, Session, SessionStatus, SignInError, SignOutError, StorageCause,
-    TokenCheck,
+    Account, LaunchState, ProjectScopeStatus, Session, SessionStatus, SignInError, SignOutError,
+    StorageCause, TokenCheck,
 };
 use crate::error::AppError;
 use crate::github::GitHubClient;
@@ -118,6 +118,16 @@ fn save_account_row(conn: &mut Connection, info: &TokenInfo) -> rusqlite::Result
     let tx = conn.transaction()?;
     account::upsert(&tx, &info.account)?;
     account::set_token_expires_at(&tx, info.token_expires_at.as_deref())?;
+    let project_scope = if info
+        .granted_scopes
+        .iter()
+        .any(|scope| scope == "read:project")
+    {
+        ProjectScopeStatus::Granted
+    } else {
+        ProjectScopeStatus::Missing
+    };
+    permissions::set_scope_status(&tx, project_scope)?;
     tx.commit()
 }
 

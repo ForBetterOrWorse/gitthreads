@@ -4,6 +4,7 @@ import type { OwnerType } from "./OwnerType";
 import type { SubjectState } from "./SubjectState";
 import type { SubjectType } from "./SubjectType";
 import type { ThreadAttention } from "./ThreadAttention";
+import type { UpdateKind } from "./UpdateKind";
 
 export type Thread = { id: string, repoFullName: string, orgLogin: string, 
 /**
@@ -33,7 +34,16 @@ isDraft: boolean,
 /**
  * Set only for a closed issue.
  */
-closeReason: CloseReason | null, unread: boolean, updatedAt: string, bookmarked: boolean, 
+closeReason: CloseReason | null, unread: boolean, updatedAt: string, 
+/**
+ * GitHub's `updated_at` of the last notification that carried a real update. Lists sort by it.
+ */
+activityAt: string, 
+/**
+ * The kinds of the real updates since the user last read the thread, newest first. Empty when the
+ * thread is read.
+ */
+updates: Array<UpdateKind>, bookmarked: boolean, 
 /**
  * GitHub's `ignored` for the thread, stored from the last subscription response.
  */

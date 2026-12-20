@@ -32,6 +32,8 @@
   flex: 1;
   min-inline-size: 0;
   overflow-y: auto;
+  /* Contains absolutely positioned descendants, such as hidden screen reader text, so they cannot stretch the page. */
+  position: relative;
   padding: var(--stack-padding-spacious);
   /*
    * The pane's title row is a medium control with normal padding above and below. Starting below
@@ -62,6 +64,8 @@
   flex: 1;
   min-block-size: 0;
   overflow-y: auto;
+  /* Contains absolutely positioned descendants, such as hidden screen reader text, so they cannot stretch the page. */
+  position: relative;
   padding-block-end: var(--stack-padding-normal);
   padding-inline: var(--stack-padding-normal);
 }

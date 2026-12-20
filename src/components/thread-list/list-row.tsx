@@ -2,6 +2,9 @@ import { Checkbox, RelativeTime } from '@primer/react';
 import type { ChangeEvent, CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import styles from './list-row.module.css';
 
+/** What sits under the title. It decides the row's vertical rhythm (see `list-row.module.css`). */
+export type RowLayout = 'title' | 'meta' | 'labeledMeta' | 'updateLine';
+
 type ListRowProps = {
   id: string;
   /** Zero-based position, exposed as `aria-rowindex`. */
@@ -15,12 +18,15 @@ type ListRowProps = {
   unread: boolean;
   /** ISO time shown in the time cell. */
   time: string;
+  /** What changed since the user last read it, shown under the time. The accessible name in `label` lists it in full. */
+  update?: string | null;
   open: boolean;
   /** The one row (and its controls) in the tab order. */
   tabbable: boolean;
   selected: boolean;
   /** The subject or kind icon. */
   icon: ReactNode;
+  layout: RowLayout;
   /** The title line and metadata, inside the content cell's text block. */
   children: ReactNode;
   actions: ReactNode;
@@ -49,6 +55,8 @@ export function ListRow({
   title,
   unread,
   time,
+  update = null,
+  layout,
   open,
   tabbable,
   selected,
@@ -101,7 +109,17 @@ export function ListRow({
       };
 
   return (
-    <div {...interactive} data-unread={unread} data-selected={selected} data-sliding={sliding} data-entering={entering} data-exiting={exiting} className={className === undefined ? styles.row : `${styles.row} ${className}`} style={position}>
+    <div
+      {...interactive}
+      data-unread={unread}
+      data-layout={layout}
+      data-selected={selected}
+      data-sliding={sliding}
+      data-entering={entering}
+      data-exiting={exiting}
+      className={className === undefined ? styles.row : `${styles.row} ${className}`}
+      style={position}
+    >
       <div role="gridcell" className={styles.cell}>
         <Checkbox aria-label={`Select ${title}`} checked={selected} onChange={handleSelectChange} tabIndex={-1} />
       </div>
@@ -111,9 +129,12 @@ export function ListRow({
         <div className={styles.text}>{children}</div>
       </div>
       <div role="gridcell" className={`${styles.cell} ${styles.trailing}`}>
-        <span className={styles.time}>
-          <RelativeTime date={new Date(time)} />
-        </span>
+        <div className={styles.stamp}>
+          <span className={styles.time}>
+            <RelativeTime date={new Date(time)} />
+          </span>
+          {update ? <span className={styles.update}>{update}</span> : null}
+        </div>
         <div className={styles.actions}>{actions}</div>
       </div>
     </div>

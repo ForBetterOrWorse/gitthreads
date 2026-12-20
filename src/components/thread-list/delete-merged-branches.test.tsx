@@ -35,6 +35,8 @@ function pr(id: string, overrides: Partial<Thread> = {}): Thread {
     closeReason: null,
     unread: false,
     updatedAt: '2026-06-01T12:00:00Z',
+    activityAt: '2026-06-01T12:00:00Z',
+    updates: [],
     bookmarked: false,
     unsubscribed: false,
     isDone: false,
@@ -305,25 +307,25 @@ describe('Delete merged branches', () => {
       setThreads([pr('a')]);
       renderList();
       await userEvent.click(screen.getByRole('button', { name: BUTTON_NAME }));
-      act(() => useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } }));
+      act(() => useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } }));
       const banner = within(screen.getByRole('alertdialog')).getByRole('region');
       expect(banner).toHaveTextContent("Can't delete branches while you're offline. Check your connection.");
       expect(redButton()).toHaveAttribute('aria-disabled', 'true');
       expect(redButton()).toHaveAttribute('aria-describedby', banner.id);
-      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null } }));
+      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null, firstSyncLeft: null } }));
       expect(redButton()).toHaveAttribute('aria-disabled', 'false');
     });
 
     it('should not open the confirmation from the toolbar button while offline', async () => {
       installTauriMocks({});
-      useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+      useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } });
       setThreads([pr('a')]);
       renderList();
       const button = screen.getByRole('button', { name: BUTTON_NAME });
       expect(button).toHaveAttribute('aria-disabled', 'true');
       await userEvent.click(button);
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null } }));
+      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null, firstSyncLeft: null } }));
       expect(screen.getByRole('button', { name: BUTTON_NAME })).toHaveAttribute('aria-disabled', 'false');
     });
 
@@ -344,10 +346,10 @@ describe('Delete merged branches', () => {
     it('should keep the button unavailable after an offline stop until the sync passes again', () => {
       installTauriMocks({});
       const stoppedAt = Date.now();
-      useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: new Date(stoppedAt - 5000).toISOString() } });
+      useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: new Date(stoppedAt - 5000).toISOString(), firstSyncLeft: null } });
       showRun({ ...stoppedAfterOne, stopped: { kind: 'offline' }, stoppedAt });
       expect(redButton()).toHaveAttribute('aria-disabled', 'true');
-      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: new Date(stoppedAt + 5000).toISOString() } }));
+      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: new Date(stoppedAt + 5000).toISOString(), firstSyncLeft: null } }));
       expect(redButton()).toHaveAttribute('aria-disabled', 'false');
     });
 

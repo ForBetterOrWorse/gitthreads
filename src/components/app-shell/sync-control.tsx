@@ -29,7 +29,7 @@ export function SyncControl({ refreshRef }: SyncControlProps) {
   const offline = useSyncStore((store) => store.syncStatus?.state === 'offline');
 
   // The changelog feed needs no sign-in, so an inbox sync or a GitHub rate limit doesn't block it.
-  const description = inNews ? (offline ? reason : null) : syncing ? 'Checking for updates' : reason;
+  const description = inNews ? (offline ? reason : null) : syncing ? 'Checking for new notifications' : reason;
 
   function handleRefresh() {
     if (description !== null) {

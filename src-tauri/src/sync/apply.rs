@@ -709,13 +709,17 @@ mod tests {
         assert_eq!(count(&conn, "queued"), 1);
     }
 
+    fn release(id: &str, updated_at: &str) -> Notification {
+        notification(id, "subscribed", "Release", "", updated_at)
+    }
+
     #[test]
     fn should_report_a_returning_done_bookmarked_thread_as_new_and_not_done() {
         let (_dir, mut conn) = temp_db();
         apply(
             &mut conn,
             &ctx(&[]),
-            &[pr("1", "author", "2026-11-16T06:00:00Z")],
+            &[release("1", "2026-11-16T06:00:00Z")],
             None,
         );
         threads::set_bookmarked(&conn, &strings(&["1"]), true).unwrap();
@@ -725,11 +729,74 @@ mod tests {
         let outcome = apply(
             &mut conn,
             &ctx(&[]),
-            &[pr("1", "comment", "2026-11-16T09:00:00Z")],
+            &[release("1", "2026-11-16T09:00:00Z")],
             None,
         );
         assert_eq!(outcome.new_ids, strings(&["1"]));
         assert!(!column::<bool>(&conn, "1", "is_done"));
+    }
+
+    #[test]
+    fn should_keep_a_returning_done_pull_request_done_until_its_check() {
+        let (_dir, mut conn) = temp_db();
+        apply(
+            &mut conn,
+            &ctx(&[]),
+            &[pr("1", "author", "2026-11-16T06:00:00Z")],
+            None,
+        );
+        threads::set_unsubscribed(&conn, &strings(&["1"]), true).unwrap();
+        threads::mark_done_local(&conn, &strings(&["1"])).unwrap();
+
+        let outcome = apply(
+            &mut conn,
+            &ctx(&[]),
+            &[pr("1", "comment", "2026-11-16T09:00:00Z")],
+            None,
+        );
+        assert!(outcome.new_ids.is_empty());
+        assert_eq!(outcome.changed_ids, strings(&["1"]));
+        assert!(column::<bool>(&conn, "1", "is_done"));
+        assert!(column::<bool>(&conn, "1", "revive_pending"));
+        assert!(column::<bool>(&conn, "1", "unsubscribed"));
+        assert_eq!(
+            column::<String>(&conn, "1", "updated_at"),
+            "2026-11-16T09:00:00Z"
+        );
+    }
+
+    #[test]
+    fn should_set_activity_at_of_a_commit_release_or_done_row_and_leave_a_live_check_to_fill_it() {
+        let (_dir, mut conn) = temp_db();
+        apply(
+            &mut conn,
+            &ctx(&[]),
+            &[
+                release("release", "2026-11-16T06:00:00Z"),
+                pr("live", "author", "2026-11-16T06:00:00Z"),
+            ],
+            None,
+        );
+        let tx = conn.transaction().unwrap();
+        apply_done_page(&tx, &[pr("done", "author", "2026-11-16T06:00:00Z")]).unwrap();
+        tx.commit().unwrap();
+        apply(
+            &mut conn,
+            &ctx(&[]),
+            &[
+                release("release", "2026-11-16T08:00:00Z"),
+                pr("live", "author", "2026-11-16T08:00:00Z"),
+            ],
+            None,
+        );
+
+        let activity_at = |id| column::<Option<String>>(&conn, id, "activity_at");
+        assert_eq!(
+            activity_at("release").as_deref(),
+            Some("2026-11-16T08:00:00Z")
+        );
+        assert_eq!(activity_at("done").as_deref(), Some("2026-11-16T06:00:00Z"));
+        assert_eq!(activity_at("live"), None);
     }
 
     /// `(event_id, category, created_at)` of a thread's events, oldest first.

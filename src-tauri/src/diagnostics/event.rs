@@ -56,6 +56,15 @@ words! {
 }
 
 words! { Api { Rest => "rest", Graphql => "graphql" } }
+words! {
+    /// The `type` of a GitHub GraphQL error. Types the app doesn't act on are `Other`, so GitHub's
+    /// text never reaches the log.
+    GqlErrorType {
+        InsufficientScopes => "insufficient_scopes",
+        Other => "other",
+        Untyped => "untyped",
+    }
+}
 words! { DbOpenFailure {
     Busy => "busy",
     Corrupt => "corrupt",
@@ -79,6 +88,15 @@ words! { RateLimitResource {
     Other => "other",
 } }
 words! { CheckKind { Activity => "activity", Branch => "branch", CiRun => "ci_run" } }
+words! {
+    /// Why an activity check run ended with threads still queued: GraphQL points left fell low,
+    /// the run spent its share of points, or the next poll came due.
+    CheckStop {
+        BudgetLow => "budget_low",
+        RunBudget => "run_budget",
+        Deadline => "deadline",
+    }
+}
 words! { QueuedAction {
     MarkRead => "mark_read",
     MarkDone => "mark_done",
@@ -267,6 +285,8 @@ pub enum DiagEvent {
         op: &'static str,
         kind: FailureKind,
         status: Option<u16>,
+        gql_type: Option<GqlErrorType>,
+        line: Option<u32>,
     },
     RateLimitHold {
         resource: RateLimitResource,
@@ -284,6 +304,40 @@ pub enum DiagEvent {
         consecutive: u32,
     },
     SyncRecovered {
+        after: u32,
+    },
+    /// The launch's full walk finished. `away_secs` is the time since the last successful sync,
+    /// absent on an account's first launch.
+    SyncLaunched {
+        pages: u32,
+        new_threads: u32,
+        away_secs: Option<u64>,
+    },
+    /// The check version changed, so every live thread goes back in the activity-check queue.
+    SyncRecheckAll {
+        threads: u32,
+    },
+    /// The first sync after sign-in ended: every thread had its first activity check.
+    SyncFirstDone,
+    /// The first activity check run in a row that ended with threads still queued.
+    ChecksBacklog {
+        left: u32,
+        /// How many of `left` are live threads still held out of the inbox for their first check.
+        held: u32,
+        stop: CheckStop,
+    },
+    /// An activity check run's outcomes that the inbox does not show: threads that stayed quiet on
+    /// housekeeping, Done threads that came back or stayed Done, and checks counted as a real
+    /// update because the check could not tell. Written only when one of the counts is not zero.
+    ChecksRun {
+        quiet: u32,
+        revived: u32,
+        stayed_done: u32,
+        window_cut: u32,
+        unreadable: u32,
+    },
+    /// A run emptied the queue after `after` runs in a row that left threads.
+    ChecksCaughtUp {
         after: u32,
     },
     CheckFailed {
@@ -345,6 +399,12 @@ impl DiagEvent {
             | Self::SessionSignedOut
             | Self::RateLimitCleared
             | Self::SyncRecovered { .. }
+            | Self::SyncLaunched { .. }
+            | Self::SyncRecheckAll { .. }
+            | Self::SyncFirstDone
+            | Self::ChecksBacklog { .. }
+            | Self::ChecksRun { .. }
+            | Self::ChecksCaughtUp { .. }
             | Self::NewsCheckFailed { .. }
             | Self::StatusCheckFailed { .. }
             | Self::MemoryHigh { .. } => Level::Info,
@@ -403,10 +463,18 @@ impl fmt::Display for DiagEvent {
                 op,
                 kind,
                 status,
+                gql_type,
+                line,
             } => {
                 write!(f, "request.failed api={api} op={op} kind={kind}")?;
                 if let Some(status) = status {
                     write!(f, " status={status}")?;
+                }
+                if let Some(gql_type) = gql_type {
+                    write!(f, " gql_type={gql_type}")?;
+                }
+                if let Some(line) = line {
+                    write!(f, " line={line}")?;
                 }
                 Ok(())
             }
@@ -438,6 +506,33 @@ impl fmt::Display for DiagEvent {
                 "sync.failed stage={stage} kind={kind} consecutive={consecutive}"
             ),
             Self::SyncRecovered { after } => write!(f, "sync.recovered after={after}"),
+            Self::SyncLaunched {
+                pages,
+                new_threads,
+                away_secs,
+            } => {
+                write!(f, "sync.launched pages={pages} new_threads={new_threads}")?;
+                if let Some(away) = away_secs {
+                    write!(f, " away_secs={away}")?;
+                }
+                Ok(())
+            }
+            Self::SyncRecheckAll { threads } => write!(f, "sync.recheck_all threads={threads}"),
+            Self::SyncFirstDone => f.write_str("sync.first_done"),
+            Self::ChecksBacklog { left, held, stop } => {
+                write!(f, "checks.backlog left={left} held={held} stop={stop}")
+            }
+            Self::ChecksRun {
+                quiet,
+                revived,
+                stayed_done,
+                window_cut,
+                unreadable,
+            } => write!(
+                f,
+                "checks.run quiet={quiet} revived={revived} stayed_done={stayed_done} window_cut={window_cut} unreadable={unreadable}"
+            ),
+            Self::ChecksCaughtUp { after } => write!(f, "checks.caught_up after={after}"),
             Self::CheckFailed { check, kind } => {
                 write!(f, "check.failed check={check} kind={kind}")
             }

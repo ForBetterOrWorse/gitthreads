@@ -7,7 +7,7 @@ use super::format::{
     BackupThread, ImportSummary,
 };
 use crate::db::threads::is_newer;
-use crate::db::{account, alert_rules, auto_done_bots, auto_done_rules};
+use crate::db::{account, alert_rules, auto_done_bots, auto_done_rules, permissions};
 use crate::dto::{OwnerType, validate_bot_login};
 
 const GITHUB_PREFIX: &str = "https://github.com/";
@@ -71,6 +71,13 @@ fn check_account(account: &BackupAccount, rules: &UrlRules) -> Result<(), Backup
             && bot.rules.iter().all(|rule| rule.is_bot_rule())
     });
     if !bots_ok {
+        return Err(BackupError::Damaged);
+    }
+    let alert_rules_ok = account
+        .alert_rules
+        .iter()
+        .all(|rule| alert_rules::is_valid_key(rule.scope, &rule.key));
+    if !alert_rules_ok {
         return Err(BackupError::Damaged);
     }
     account
@@ -146,6 +153,9 @@ fn merge_account(
     account: &BackupAccount,
     now: DateTime<Utc>,
 ) -> rusqlite::Result<()> {
+    if let Some(setting) = account.read_project_changes {
+        permissions::import(tx, setting.enabled, setting.turned_off_by_app)?;
+    }
     for rule in &account.alert_rules {
         alert_rules::set(tx, rule.scope, &rule.key, rule.enabled)?;
     }
@@ -267,7 +277,7 @@ mod tests {
     use crate::backup::export::build;
     use crate::backup::format::ColorMode;
     use crate::db::test_support::temp_db;
-    use crate::dto::{Account, AutoDoneRule};
+    use crate::dto::{Account, AutoDoneRule, ProjectScopeStatus};
 
     const RULES: UrlRules = UrlRules {
         allow_data_svg_avatars: false,
@@ -778,6 +788,42 @@ mod tests {
     }
 
     #[test]
+    fn should_round_trip_the_read_project_changes_setting() {
+        let (_a, source) = populated();
+        permissions::set_scope_status(&source, ProjectScopeStatus::Granted).unwrap();
+        permissions::set_enabled(&source, true).unwrap();
+        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+        permissions::set_scope_status(&target, ProjectScopeStatus::Granted).unwrap();
+
+        merge_into(&mut target, &backup).unwrap();
+
+        assert!(permissions::read(&target).unwrap().enabled);
+    }
+
+    #[test]
+    fn should_keep_the_read_project_changes_setting_when_a_version_3_backup_has_none() {
+        let (_a, source) = populated();
+        let mut value = value_of(&source);
+        value["version"] = json!(3);
+        value["accounts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("readProjectChanges")
+            .unwrap();
+        let backup = validate_value(&value).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+        permissions::set_scope_status(&target, ProjectScopeStatus::Granted).unwrap();
+        permissions::set_enabled(&target, true).unwrap();
+
+        merge_into(&mut target, &backup).unwrap();
+
+        assert!(permissions::read(&target).unwrap().enabled);
+    }
+
+    #[test]
     fn should_refuse_another_accounts_backup_and_write_nothing() {
         let (_a, source) = populated();
         let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
@@ -923,6 +969,46 @@ mod tests {
         let backup = validate_value(&value).unwrap();
 
         assert_eq!(backup.preferences.sidebar_rows, None);
+    }
+
+    #[test]
+    fn should_report_damaged_for_an_alert_rule_key_without_a_row() {
+        let (_a, conn) = populated();
+        let keys = [
+            ("category", "team-review-requested"),
+            ("category", "nope"),
+            ("group", "archived"),
+            ("repo", "web"),
+        ];
+        for (scope, key) in keys {
+            let mut value = value_of(&conn);
+            value["accounts"][0]["alertRules"] =
+                json!([{ "scope": scope, "key": key, "enabled": true }]);
+            assert_eq!(
+                validate_value(&value),
+                Err(BackupError::Damaged),
+                "{scope}:{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_export_a_backup_that_imports_again_with_a_stored_team_review_rule() {
+        let (_a, conn) = populated();
+        alert_rules::set(
+            &conn,
+            crate::dto::AlertScope::Category,
+            "team-review-requested",
+            false,
+        )
+        .unwrap();
+        let backup = validate_value(&value_of(&conn)).unwrap();
+        assert!(
+            backup.accounts[0]
+                .alert_rules
+                .iter()
+                .all(|rule| rule.key != "team-review-requested")
+        );
     }
 
     #[test]

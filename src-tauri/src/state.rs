@@ -235,6 +235,6 @@ impl AppState {
     }
 
     pub fn reset_sync_status(&self) {
-        *lock(&self.sync_status) = SyncStatus::idle(None);
+        *lock(&self.sync_status) = SyncStatus::idle(None, None);
     }
 }

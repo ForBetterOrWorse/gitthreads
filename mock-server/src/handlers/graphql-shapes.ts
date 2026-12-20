@@ -407,7 +407,7 @@ const issueEvents: readonly MockStateEvent['event'][] = ['closed', 'reopened'];
 const pullRequestEvents: readonly MockStateEvent['event'][] = ['merged', 'closed', 'reopened'];
 
 /** The timeline item types the `IssueConversation` and `PullRequestConversation` queries ask for. */
-function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly MockStateEvent['event'][], pullRequest: boolean): ConversationItem[] {
+function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly MockStateEvent['event'][], pullRequest: boolean, includeProjectEvents: boolean): ConversationItem[] {
   return timeline.filter((item) => {
     switch (item.type) {
       case 'comment':
@@ -437,7 +437,7 @@ function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly 
       case 'added-to-project':
       case 'removed-from-project':
       case 'project-status-changed':
-        return true;
+        return includeProjectEvents;
       case 'parent-issue-added':
       case 'parent-issue-removed':
       case 'sub-issue-added':
@@ -475,8 +475,9 @@ function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly 
       case 'transferred':
       case 'pinned':
       case 'unpinned':
-      case 'converted-from-draft':
         return !pullRequest;
+      case 'converted-from-draft':
+        return !pullRequest && includeProjectEvents;
       case 'commit':
       case 'force-pushed':
       case 'ready-for-review':
@@ -495,7 +496,22 @@ function filterTimeline(timeline: readonly MockTimelineItem[], events: readonly 
   });
 }
 
-export function issueShape(issue: MockIssueConversation, after: string | null | undefined) {
+function projectEventCount(timeline: readonly MockTimelineItem[], pullRequest: boolean): number {
+  return timeline.filter((item) => {
+    switch (item.type) {
+      case 'added-to-project':
+      case 'removed-from-project':
+      case 'project-status-changed':
+        return true;
+      case 'converted-from-draft':
+        return !pullRequest;
+      default:
+        return false;
+    }
+  }).length;
+}
+
+export function issueShape(issue: MockIssueConversation, after: string | null | undefined, includeProjectEvents = false, includeProjectEventCount = false) {
   return {
     id: nodeId(issue),
     title: issue.title,
@@ -506,7 +522,8 @@ export function issueShape(issue: MockIssueConversation, after: string | null | 
     bodyHTML: issue.bodyHtml,
     createdAt: issue.createdAt,
     author: author(issue.author),
-    timelineItems: paginate(filterTimeline(issue.timeline, issueEvents, false), after, (item) => timelineNode(item, { id: nodeId(issue), typename: 'Issue' })),
+    timelineItems: paginate(filterTimeline(issue.timeline, issueEvents, false, includeProjectEvents), after, (item) => timelineNode(item, { id: nodeId(issue), typename: 'Issue' })),
+    ...(includeProjectEventCount ? { projectEvents: { totalCount: projectEventCount(issue.timeline, false) } } : {}),
   };
 }
 
@@ -532,7 +549,7 @@ function headBranchShape(pullRequest: MockPullRequestConversation) {
   };
 }
 
-export function pullRequestShape(pullRequest: MockPullRequestConversation, after: string | null | undefined) {
+export function pullRequestShape(pullRequest: MockPullRequestConversation, after: string | null | undefined, includeProjectEvents = false, includeProjectEventCount = false) {
   return {
     id: nodeId(pullRequest),
     title: pullRequest.title,
@@ -551,7 +568,8 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
       nameWithOwner: pullRequest.headRepository.nameWithOwner,
       defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name },
     },
-    timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true), after, (item) => timelineNode(item, { id: nodeId(pullRequest), typename: 'PullRequest' }), PARENT_PAGE_SIZE),
+    timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true, includeProjectEvents), after, (item) => timelineNode(item, { id: nodeId(pullRequest), typename: 'PullRequest' }), PARENT_PAGE_SIZE),
+    ...(includeProjectEventCount ? { projectEvents: { totalCount: projectEventCount(pullRequest.timeline, true) } } : {}),
   };
 }
 
@@ -672,6 +690,7 @@ function activityNode(item: Exclude<MockTimelineItem, MockConversationOnlyItem>,
       return {
         __typename: 'PullRequestReview',
         ...bodyAndTime(item),
+        state: item.dismissed === true ? 'DISMISSED' : item.state,
         url: `${pageUrl}#pullrequestreview-${numericId(item.id, position)}`,
         comments: {
           nodes: item.comments.map((comment, index) => ({ ...bodyAndTime(comment), url: `${pageUrl}#discussion_r${numericId(comment.id, nestedPosition(position, index))}` })).slice(-ACTIVITY_NESTED_ITEMS),
@@ -682,7 +701,7 @@ function activityNode(item: Exclude<MockTimelineItem, MockConversationOnlyItem>,
     case 'assigned':
       return { __typename: 'AssignedEvent', id: item.id, createdAt: item.createdAt, assignee: { __typename: 'User', login: item.assignee } };
     case 'event':
-      throw new Error('ActivityBatch never asks for state events');
+      return { __typename: eventTypenames[item.event], id: item.id, createdAt: item.createdAt };
   }
 }
 
@@ -695,7 +714,8 @@ function isActivityItem(item: Exclude<MockTimelineItem, MockConversationOnlyItem
     case 'review-requested':
       return pullRequest;
     case 'event':
-      return false;
+      // An issue's timeline has no merge event.
+      return pullRequest || item.event !== 'merged';
   }
 }
 
@@ -722,6 +742,15 @@ function activityNodes(conversation: MockIssueConversation | MockPullRequestConv
     .map(({ item, position }) => activityNode(item, position, pageUrl));
 }
 
+/** The newest commit as `IssueActivityFields` reads it: the last commit in the timeline, or the pull request's opening when the fixture has none. */
+function headCommitShape(pullRequest: MockPullRequestConversation) {
+  const commit = pullRequest.timeline.filter((item) => item.type === 'commit').at(-1);
+  const commitAuthor = commit === undefined ? pullRequest.author : commit.author;
+  return {
+    nodes: [{ commit: { committedDate: commit?.createdAt ?? pullRequest.createdAt, author: { user: commitAuthor === null ? null : { login: commitAuthor.login } } } }],
+  };
+}
+
 /** `issueOrPullRequest` for an `ActivityBatch` alias. `viewerDidAuthor` compares the author with the signed-in login. */
 export function issueActivityShape(conversation: MockIssueConversation | MockPullRequestConversation, login: string, ref: ActivityRef) {
   return {
@@ -729,7 +758,7 @@ export function issueActivityShape(conversation: MockIssueConversation | MockPul
     viewerDidAuthor: conversation.author.login === login,
     author: author(conversation.author),
     state: conversation.state,
-    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, ...headBranchShape(conversation) }),
+    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, ...headBranchShape(conversation), commits: headCommitShape(conversation) }),
     body: conversation.body,
     createdAt: conversation.createdAt,
     timelineItems: lastPage(activityNodes(conversation, ref), ACTIVITY_TIMELINE_ITEMS),

@@ -4,9 +4,10 @@ How to build, run, and check GitThreads. Conventions for code and docs are in `A
 
 ## Supported systems
 
+GitThreads runs on macOS 26 or newer (Apple Silicon), Windows 11, and Linux with glibc 2.39 or newer (Ubuntu 24.04, Debian 13, or a system of the same age). The rule: support a system only while its vendor ships security fixes for it, and not when it is within about a year of losing them.
 GitThreads is developed on macOS, so macOS is the system every script and check here is known to work on.
 
-- **macOS 14 or newer:** fully supported.
+- **macOS:** fully supported.
 - **Linux and Windows:** CI builds the Rust core and runs its tests on both (see "CI"), but only user reports check the app there, so treat the steps below as untested. `docs/platform-notes.md`, "Windows and Linux", lists how the app differs there: tray icon, badge, alerts, and webview data.
 
 On Windows, the app creates its files without Unix permission modes. The data folder under `%APPDATA%` inherits the user profile's access list, which already keeps other standard users out.
@@ -32,7 +33,7 @@ System packages:
 
   For other distributions, see the Linux section of Tauri's [prerequisites](https://tauri.app/start/prerequisites/).
 
-- **Windows:** Microsoft C++ Build Tools with the "Desktop development with C++" workload, and WebView2, which Windows 10 (version 1803 and later) and Windows 11 already include. See the Windows section of Tauri's [prerequisites](https://tauri.app/start/prerequisites/).
+- **Windows:** Microsoft C++ Build Tools with the "Desktop development with C++" workload, and WebView2, which Windows 11 already includes. See the Windows section of Tauri's [prerequisites](https://tauri.app/start/prerequisites/).
 
 Install dependencies with `pnpm install`.
 
@@ -83,13 +84,13 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 
 `.github/workflows/ci.yml` runs on every pull request. The Release workflow also calls it on the release commit, and a pass there lets it build the release (see `docs/releasing.md`):
 
-| Job              | Runs on                                                        | What it checks                                                                                                                                                                                                 |
-| ---------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lint-workflows` | Ubuntu                                                         | `actionlint` and `zizmor` on the workflow files                                                                                                                                                                |
-| `test-webview`   | Ubuntu                                                         | `pnpm check:tauri-versions`, `pnpm lint`, `pnpm format:check` (Prettier and `cargo fmt`), `pnpm typecheck`, `pnpm test`                                                                                        |
-| `rust-systems`   | Ubuntu                                                         | Picks the systems `test-rust` runs on (see below)                                                                                                                                                              |
-| `test-rust`      | macOS, Windows, and Ubuntu 22.04, each on its own, when needed | `pnpm build:web`, then `pnpm lint:rust` and `pnpm test:rust`. On Ubuntu it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding you did not regenerate and commit fails the run |
-| `ci-passed`      | Ubuntu                                                         | Passes when no job above failed or was cancelled. The ruleset requires this one check, because the `test-rust` legs vary by pull request                                                                       |
+| Job              | Runs on                                                           | What it checks                                                                                                                                                                                                 |
+| ---------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lint-workflows` | Ubuntu                                                            | `actionlint` and `zizmor` on the workflow files                                                                                                                                                                |
+| `test-webview`   | Ubuntu                                                            | `pnpm check:tauri-versions`, `pnpm lint`, `pnpm format:check` (Prettier and `cargo fmt`), `pnpm typecheck`, `pnpm test`                                                                                        |
+| `rust-systems`   | Ubuntu                                                            | Picks the systems `test-rust` runs on (see below)                                                                                                                                                              |
+| `test-rust`      | macOS 26, Windows, and Ubuntu 24.04, each on its own, when needed | `pnpm build:web`, then `pnpm lint:rust` and `pnpm test:rust`. On Ubuntu it also runs `pnpm gen:types` and fails when `src/ipc/bindings/` changes, so a binding you did not regenerate and commit fails the run |
+| `ci-passed`      | Ubuntu                                                            | Passes when no job above failed or was cancelled. The ruleset requires this one check, because the `test-rust` legs vary by pull request                                                                       |
 
 - **`test-rust` runs only where it can catch something.** Each change gets the Rust checks once before it ships, so CI spends no runners checking the same code twice:
   - A pull request that changes `src-tauri/`, `src/ipc/bindings/`, or `ci.yml` runs every leg.
@@ -97,8 +98,10 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
   - The release PR reruns after every merge, so it rechecks everything merged since the last release, on Windows and Ubuntu. It skips macOS, because GitHub's macOS runners are often unavailable, and a job that waits too long for one is cancelled.
   - The release commit runs every leg before the release builds.
 - **`test-rust` waits for `lint-workflows` and `test-webview`.** The multi-OS matrix is the costly part, so it does not start when a cheap check has already failed. A new push cancels the run in progress.
+- **Only `main` saves the Rust build cache.** That means the release commit's run, and every pull request reads its cache. A copy per pull request is about 1 GB per system, and a few of them fill the repository's 10 GB cache allowance, so GitHub evicts `main`'s copy. The cache holds only dependencies, and Cargo rebuilds any whose version changed. A pull request that bumps a crate therefore recompiles that crate on each push.
+- **CI builds keep only line tables for debug info** (`CARGO_PROFILE_DEV_DEBUG`). Panics still name the file and line, and the cache is much smaller than with full debug info.
 - **`pnpm build:web` comes first** because `tauri::generate_context!` embeds `dist/` at compile time, and a fresh checkout has none.
-- **Ubuntu 22.04** is the oldest Linux base the app supports. Building there keeps the Linux binary's glibc requirement low.
+- **CI runs on each system's minimum.** A Linux binary needs at least the glibc of the system it was built on, so building on Ubuntu 24.04 sets the glibc 2.39 minimum. `macos-26` is named, not `macos-latest`, so CI stays on the minimum when GitHub moves `macos-latest` to a newer version. GitHub offers no Windows 11 runner. Its Windows Server runners run the same WebView2.
 - **Each OS compiles different code:** `objc2` on macOS, and a different credential store on each OS through `keyring`. A Rust change that passes locally on macOS can still fail on the other two.
 - **No Rust test opens the system credential store.** Runners have no unlocked Keychain or running Secret Service, so tests use `FileStore` in a temporary folder.
 
@@ -201,13 +204,7 @@ GITTHREADS_UPDATE_UI_RULES_FIXTURE=1 cargo test --manifest-path src-tauri/Cargo.
 
 ### Diagnostic log
 
-The log is `gitthreads.log` in the app's log folder, and `gitthreads-mock.log` in mock mode. Settings, About, View diagnostic log shows the same text. The older rotated file sits beside it as `<name>_<date>_<time>.log`.
-
-| System  | Log folder                                             |
-| ------- | ------------------------------------------------------ |
-| macOS   | `~/Library/Logs/com.forbetterorworse.gitthreads/`      |
-| Linux   | `~/.local/share/com.forbetterorworse.gitthreads/logs/` |
-| Windows | `%LOCALAPPDATA%\com.forbetterorworse.gitthreads\logs\` |
+The log is `gitthreads-mock.log` in mock mode, in the app's log folder (`docs/diagnostic-log.md`, "Where it is and how it leaves"). Settings, About, View diagnostic log shows the same text.
 
 To check that a crash line is written, add a temporary `panic!()` where a command runs, and do not commit it. Run `CARGO_PROFILE_DEV_PANIC=abort pnpm debug:mock-app` on macOS. A release build aborts on a panic, and the abort setting gives the debug build the same behavior, so the line must be flushed before the process ends. The log then ends with `crash at=src/...`, and the next launch writes `app.previous_session`.
 
@@ -402,16 +399,20 @@ The cases, by title:
 
 `POST /__mock/tick {"kind": "<kind>", "account": "<account>"}` changes one account's inbox so its next poll sees new activity. Leave `account` out to tick `mainuser` and `otheruser`, each with its own change. A `409` stops the run, so accounts earlier in the order keep their change. Every tick sets `unread: true`, gives the thread an `updated_at` later than every other thread, and changes the `ETag`. As on GitHub, `DELETE` marks a thread done and read and keeps it in `all=true` listings, `is_done=true` lists only done threads, and `is_done=false` is ignored. A thread marked done leaves the done listing when a tick updates it.
 
-| Kind                      | Effect                                                                                                                       |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `new`                     | Opens an issue in a watched repository (reason `subscribed`), with its post as the only entry                                |
-| `new-pr`                  | Opens a pull request in a watched repository (reason `subscribed`), with its description as the only entry                   |
-| `mention`                 | Adds a comment mentioning the account's login to the oldest `mention` thread, or adds a thread                               |
-| `team-mention`            | Adds a comment mentioning a team (`@mock-org/frontend` and others) to the oldest `team_mention` thread, or adds a thread     |
-| `comment-without-mention` | Adds a comment with no mention to a mention thread (`409` when none exists)                                                  |
-| `comment`                 | Adds a comment with no mention to the newest issue, pull request, or discussion, the top one after a `new` or `new-pr` tick  |
-| `approval`                | Adds a workflow run thread with reason `approval_requested`                                                                  |
-| `close-issue`             | Closes the newest open issue another person opened, skipping mention threads, with a `closed` event (`409` when none exists) |
+| Kind                      | Effect                                                                                                                                  |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `new`                     | Opens an issue in a watched repository (reason `subscribed`), with its post as the only entry                                           |
+| `new-pr`                  | Opens a pull request in a watched repository (reason `subscribed`), with its description as the only entry                              |
+| `mention`                 | Adds a comment mentioning the account's login to the oldest `mention` thread, or adds a thread                                          |
+| `team-mention`            | Adds a comment mentioning a team (`@mock-org/frontend` and others) to the oldest `team_mention` thread, or adds a thread                |
+| `comment-without-mention` | Adds a comment with no mention to a mention thread (`409` when none exists)                                                             |
+| `comment`                 | Adds a comment with no mention to the newest issue, pull request, or discussion, the top one after a `new` or `new-pr` tick             |
+| `approval`                | Adds a workflow run thread with reason `approval_requested`                                                                             |
+| `close-issue`             | Closes the newest open issue another person opened, skipping mention threads, with a `closed` event (`409` when none exists)            |
+| `label`                   | Adds a label to the newest issue or pull request. Housekeeping: a read thread stays read and keeps its place                            |
+| `push`                    | Pushes a commit by someone else to the newest pull request, so its head commit changes. The row shows "Pushed" (`409` when none exists) |
+| `own-push`                | Pushes a commit by the ticked account to the newest pull request. The row stays quiet                                                   |
+| `team-review-request`     | Asks a team for a review of the newest pull request. Housekeeping: the badge and alerts stay unchanged (`409` when none exists)         |
 
 `mention` mentions the ticked account's own login (such as `@mainuser`). The response is `{ "kind": "...", "threads": { "<account>": "<threadId>" } }`, with one entry per ticked account.
 
@@ -435,7 +436,7 @@ The API listener serves `POST /login/device/code` and `POST /login/oauth/access_
 
 Set the outcome of codes issued from then on with `pnpm mock:tick device-flow <outcome> [account]` or `POST /__mock/device-flow {"outcome": "<outcome>", "account": "<account>"}`. An outcome that signs an account in (`approve`, `pending-then-approve`, `slow-down`) needs the account (`mainuser`, `otheruser`, or `emptyuser`), and the command fails with `400` without one. The other outcomes take no account. A reset restores the default.
 
-To sign in as an account in the app: click "Sign in with GitHub", and while the code screen waits, run `pnpm mock:tick device-flow approve otheruser` (or `mainuser`). The waiting code follows the new outcome, and the app signs in as that account.
+To sign in as an account in the app: click "Sign in with GitHub", and while the code screen waits, run `pnpm mock:tick device-flow approve otheruser` (or `mainuser`). The waiting code follows the new outcome, and the app signs in as that account. The issued token's scope is the union of the scopes requested for that account so far, so asking for `read:project` once keeps it on every later sign-in, as on GitHub. A conversation query with the project part fails with `INSUFFICIENT_SCOPES` for a token without `read:project`.
 
 | Outcome                | Polling result                                                                                                                                                   |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -463,16 +464,18 @@ An approved poll returns a new pair `gho_<n>_<account>` / `ghr_<n>_<account>` fo
 
 Send any of these as `Authorization: Bearer <token>`. Every token names its account in its last `_` segment (`mainuser`, `otheruser`, or `emptyuser`), and every request answers for that account: `/user`, notifications, threads, teams, and GraphQL. A token with a known prefix (`ghp_`, `github_pat_`, `gho_`) but no account segment (`ghp_nobody`, `ghp_mainuser_x`) gets `401`, like a token with any other prefix and like `ghp_invalid`. Tokens issued by the device flow follow the same rule (`gho_3_otheruser`).
 
-| Token                        | Behavior                                                               |
-| ---------------------------- | ---------------------------------------------------------------------- |
-| `ghp_<account>`              | All scopes (`notifications, read:org, repo`) and an expiry 60 days out |
-| `ghp_no_expiry_<account>`    | All scopes and no expiry header                                        |
-| `ghp_missing_repo_<account>` | Scopes without `repo`, expiry 60 days out                              |
-| `ghp_extra_scopes_<account>` | All scopes plus `user` and `workflow`, expiry 60 days out              |
-| `ghp_expiring_<account>`     | All scopes and an expiry 3 days out                                    |
-| `github_pat_<account>`       | Fine-grained shape: no `x-oauth-scopes` header, expiry 60 days out     |
-| `gho_<account>`              | OAuth-shaped token the mock never issued: all scopes, never expires    |
-| `ghp_invalid`                | `401` on every endpoint (it names no account)                          |
+| Token                        | Behavior                                                                                        |
+| ---------------------------- | ----------------------------------------------------------------------------------------------- |
+| `ghp_<account>`              | All scopes (`notifications, read:org, repo`) and an expiry 60 days out                          |
+| `ghp_no_expiry_<account>`    | All scopes and no expiry header                                                                 |
+| `ghp_missing_repo_<account>` | Scopes without `repo`, expiry 60 days out                                                       |
+| `ghp_extra_scopes_<account>` | All scopes plus `user` and `workflow`, expiry 60 days out                                       |
+| `ghp_read_project_<account>` | All scopes plus `read:project`, expiry 60 days out                                              |
+| `ghp_project_<account>`      | All scopes plus `project` (which the app does not accept as `read:project`), expiry 60 days out |
+| `ghp_expiring_<account>`     | All scopes and an expiry 3 days out                                                             |
+| `github_pat_<account>`       | Fine-grained shape: no `x-oauth-scopes` header, expiry 60 days out                              |
+| `gho_<account>`              | OAuth-shaped token the mock never issued: all scopes, never expires                             |
+| `ghp_invalid`                | `401` on every endpoint (it names no account)                                                   |
 
 Other `ghp_*` and `github_pat_*` values that end in an account behave like `ghp_<account>` and `github_pat_<account>`, and other `gho_*` values like `gho_<account>`. So the full set is, for example, `ghp_mainuser`, `ghp_otheruser`, `ghp_no_expiry_mainuser`, and `ghp_no_expiry_otheruser`.
 

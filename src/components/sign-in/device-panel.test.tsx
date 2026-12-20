@@ -148,7 +148,7 @@ describe('DevicePanel', () => {
 
   it.each<[string, DeviceSignInFailure, string]>([
     ['denied', { kind: 'denied' }, 'Sign-in failed. Try again.'],
-    ['expired', { kind: 'expired' }, 'The code expired. Try again.'],
+    ['expired', { kind: 'expired' }, "You didn't approve in time. Try again."],
     ['other', { kind: 'other' }, 'Something went wrong while signing in with GitHub. Try again later.'],
     ['scope mismatch', { kind: 'scopeMismatch' }, "Can't sign in because GitHub gave GitThreads different permissions than it asked for. On GitHub, go to Settings > Applications > Authorized OAuth Apps, revoke GitThreads, then sign in again."],
     ['full disk', { kind: 'storage', cause: 'diskFull' }, "Couldn't save the session because your disk is full."],

@@ -80,7 +80,9 @@ fn map_error(failure: RequestError, url: &str, auth: &Auth, account_id: i64) -> 
                 _ => denied(message),
             }
         }
-        RequestError::GraphQl(messages) if !messages.is_empty() => denied(messages.join("; ")),
+        RequestError::GraphQl { messages, .. } if !messages.is_empty() => {
+            denied(messages.join("; "))
+        }
         other => request_failed(fetch::map_error(other), url),
     }
 }
@@ -569,12 +571,12 @@ mod tests {
             ),
             (
                 "graphql keeps GitHub's messages",
-                RequestError::GraphQl(vec!["One".to_owned(), "Two".to_owned()]),
+                RequestError::untyped_graphql(&["One", "Two"]),
                 denied("One; Two"),
             ),
             (
                 "graphql without messages is a server error",
-                RequestError::GraphQl(vec![]),
+                RequestError::untyped_graphql(&[]),
                 request(ConversationError::ServerError),
             ),
             (
@@ -656,6 +658,7 @@ mod tests {
                 repo_name_with_owner: "o/r".to_owned(),
             }),
             ci_run: None,
+            project_events: None,
             fetched_for_updated_at: UPDATED.to_owned(),
         };
         let guard = lock_db(db);

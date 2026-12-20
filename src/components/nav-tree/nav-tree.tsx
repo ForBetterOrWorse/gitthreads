@@ -7,7 +7,7 @@ import { OWNER_GROUP_KEYS, sidebarShown, type SidebarShown } from '../../inbox/s
 import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
-import { useSyncStore } from '../../store/sync-store';
+import { selectLoadingInbox, useSyncStore } from '../../store/sync-store';
 import { useViewStore, type NavKey } from '../../store/view-store';
 import { ATTENTION_ICONS, OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
 import styles from './nav-tree.module.css';
@@ -147,7 +147,7 @@ export function NavTree() {
   const pending = useInboxStore((state) => state.pending);
   const current = useViewStore((state) => state.nav);
   const accountLogin = useSessionStore((state) => state.session?.account?.login);
-  const firstSync = useSyncStore((state) => state.syncStatus?.state === 'syncing' && state.syncStatus.lastUpdatedAt === null);
+  const firstSync = useSyncStore(selectLoadingInbox);
 
   const priorityHeadingId = useId();
   const visible = useMemo(() => applyPending(threads, pending), [threads, pending]);

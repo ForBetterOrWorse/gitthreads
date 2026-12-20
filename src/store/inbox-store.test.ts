@@ -12,7 +12,7 @@ import { usePreferencesStore } from './preferences-store';
 import { useViewStore } from './view-store';
 import { useWindowFocusStore } from './window-focus-store';
 
-const sync = { state: 'idle', lastUpdatedAt: null } as const;
+const sync = { state: 'idle', lastUpdatedAt: null, firstSyncLeft: null } as const;
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -49,6 +49,8 @@ function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
     closeReason: null,
     unread: true,
     updatedAt: '2026-01-01T00:00:00Z',
+    activityAt: '2026-01-01T00:00:00Z',
+    updates: [],
     bookmarked: false,
     unsubscribed: false,
     isDone: false,
@@ -136,7 +138,7 @@ describe('inbox store', () => {
     }
 
     it('should keep threads and count new and changed list items in incoming', async () => {
-      const incoming = [makeThread('a', { updatedAt: '2026-02-01T00:00:00Z' }), makeThread('b'), makeThread('c'), makeThread('d'), withAttention('e', 'e1'), withAttention('f', 'e2')];
+      const incoming = [makeThread('a', { activityAt: '2026-02-01T00:00:00Z' }), makeThread('b'), makeThread('c'), makeThread('d'), withAttention('e', 'e1'), withAttention('f', 'e2')];
       await start(() => incoming);
 
       await emitSync();
@@ -150,19 +152,19 @@ describe('inbox store', () => {
     });
 
     it('should keep one hold id while later syncs replace the held changes, and start another after they are shown', async () => {
-      let next = [makeThread('a', { updatedAt: '2026-02-01T00:00:00Z' }), makeThread('b')];
+      let next = [makeThread('a', { activityAt: '2026-02-01T00:00:00Z' }), makeThread('b')];
       await start(() => next);
       const before = useInboxStore.getState().holdId;
 
       await emitSync();
       await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(next));
-      next = [makeThread('a', { updatedAt: '2026-02-02T00:00:00Z' }), makeThread('b')];
+      next = [makeThread('a', { activityAt: '2026-02-02T00:00:00Z' }), makeThread('b')];
       await emitSync();
       await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(next));
       expect(useInboxStore.getState().holdId).toBe(before + 1);
 
       useInboxStore.getState().showHeld();
-      next = [makeThread('a', { updatedAt: '2026-02-03T00:00:00Z' }), makeThread('b')];
+      next = [makeThread('a', { activityAt: '2026-02-03T00:00:00Z' }), makeThread('b')];
       await emitSync();
       await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(next));
       expect(useInboxStore.getState().holdId).toBe(before + 2);
@@ -182,9 +184,10 @@ describe('inbox store', () => {
     });
 
     it.each([
-      ['a thread the user already read on GitHub', [makeThread('a', { unread: false, updatedAt: '2026-02-01T00:00:00Z' }), makeThread('b')]],
+      ['a thread the user already read on GitHub', [makeThread('a', { unread: false, activityAt: '2026-02-01T00:00:00Z' }), makeThread('b')]],
       ['a new thread that arrives read', [...shown, makeThread('c', { unread: false })]],
-      ['a thread whose update time did not move forward', [makeThread('a', { updatedAt: '2025-12-01T00:00:00Z' }), makeThread('b')]],
+      ['a thread only housekeeping touched, such as a label change', [makeThread('a', { updatedAt: '2026-02-01T00:00:00Z' }), makeThread('b')]],
+      ['a thread whose update time did not move forward', [makeThread('a', { activityAt: '2025-12-01T00:00:00Z' }), makeThread('b')]],
     ])('should hold but not count %s', async (_case, incoming) => {
       const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
       await start(() => incoming);
@@ -366,6 +369,24 @@ describe('inbox store', () => {
       await useInboxStore.getState().applyAction(kind, ['a']);
 
       expect(useInboxStore.getState().threads[0]).toEqual(makeThread('a', owned));
+    });
+
+    it('should drop the update kinds at once when the thread is marked read', () => {
+      installTauriMocks({ mark_read: () => new Promise(() => undefined) });
+      useInboxStore.setState({ threads: [makeThread('a', { updates: ['commented'] })] });
+
+      void useInboxStore.getState().applyAction('read', ['a']);
+
+      expect(useInboxStore.getState().visibleThreads()[0].updates).toEqual([]);
+    });
+
+    it('should show the update kinds a returned row has after Mark as unread', async () => {
+      installTauriMocks({ mark_unread: () => ({ threads: [makeThread('a', { updates: ['approved'] })], removedThreadIds: [] }) });
+      useInboxStore.setState({ threads: [makeThread('a', { unread: false })] });
+
+      await useInboxStore.getState().applyAction('unread', ['a']);
+
+      expect(useInboxStore.getState().threads[0].updates).toEqual(['approved']);
     });
 
     it('should neither add nor reveal attention items the screen does not show', async () => {

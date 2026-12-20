@@ -22,9 +22,9 @@ describe('runTriageAction', () => {
   describe('while GitHub is unavailable', () => {
     const IN_AN_HOUR = new Date(Date.now() + 3_600_000).toISOString();
     const states = {
-      offline: () => useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } }),
-      'rate limited': () => useSyncStore.setState({ syncStatus: { state: 'rateLimited', lastUpdatedAt: null, resumeAt: IN_AN_HOUR } }),
-      online: () => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null } }),
+      offline: () => useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } }),
+      'rate limited': () => useSyncStore.setState({ syncStatus: { state: 'rateLimited', lastUpdatedAt: null, firstSyncLeft: null, resumeAt: IN_AN_HOUR } }),
+      online: () => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null, firstSyncLeft: null } }),
     };
     const gated = new Set<TriageKind>(['done', 'read', 'subscribe', 'unsubscribe']);
     const kinds: TriageKind[] = ['done', 'read', 'unread', 'bookmark', 'unbookmark', 'subscribe', 'unsubscribe'];
@@ -88,7 +88,7 @@ describe('runTriageAction', () => {
     beforeEach(() => {
       useInboxStore.setState({
         threads: [shownA, makeThread({ id: 'b' })],
-        incoming: [makeThread({ id: 'a', unread: true, updatedAt: '2026-06-03T00:00:00Z', attention: [item('mention')] }), makeThread({ id: 'b' })],
+        incoming: [makeThread({ id: 'a', unread: true, activityAt: '2026-06-03T00:00:00Z', attention: [item('mention')] }), makeThread({ id: 'b' })],
       });
     });
 
@@ -151,12 +151,12 @@ describe('runTriageAction', () => {
       useViewStore.getState().failure?.action?.onAction();
 
       expect(useInboxStore.getState().incoming).toBeNull();
-      expect(useInboxStore.getState().threads[0].updatedAt).toBe('2026-06-03T00:00:00Z');
+      expect(useInboxStore.getState().threads[0].activityAt).toBe('2026-06-03T00:00:00Z');
       expect(useViewStore.getState().nav).toEqual({ kind: 'inbox' });
     });
 
     it('should let Done go through on a thread whose held update is already read', () => {
-      useInboxStore.setState({ incoming: [makeThread({ id: 'a', unread: false, updatedAt: '2026-06-03T00:00:00Z', attention: [] }), makeThread({ id: 'b' })] });
+      useInboxStore.setState({ incoming: [makeThread({ id: 'a', unread: false, activityAt: '2026-06-03T00:00:00Z', attention: [] }), makeThread({ id: 'b' })] });
       const mocks = commands();
       installTauriMocks(mocks);
 

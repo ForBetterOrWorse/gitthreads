@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Thread } from '../../ipc/bindings/Thread';
@@ -13,7 +13,7 @@ import { setAnnouncer } from '../live-region/announce';
 import { AppShell } from './app-shell';
 
 const session: Session = { status: 'signedIn', account: null, authMethod: 'pat', tokenExpiresAt: '2099-01-01T00:00:00Z', mockMode: true };
-const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' };
+const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z', firstSyncLeft: null };
 
 // jsdom has no layout, so the list's virtualizer reads its viewport size from `clientHeight`.
 const originalHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
@@ -80,6 +80,8 @@ describe('AppShell', () => {
       closeReason: null,
       unread: true,
       updatedAt: '2026-06-01T12:00:00Z',
+      activityAt: '2026-06-01T12:00:00Z',
+      updates: [],
       bookmarked: false,
       unsubscribed: false,
       isDone: false,
@@ -94,7 +96,7 @@ describe('AppShell', () => {
     expect(await within(nav).findByRole('treeitem', { name: 'acme, 1 unread' })).toBeInTheDocument();
   });
 
-  it('should open a thread in the conversation pane and keep focus on its list row', async () => {
+  it('should open a thread in the conversation pane and move focus to its body', async () => {
     const user = userEvent.setup();
     const thread = {
       id: 'a',
@@ -116,6 +118,8 @@ describe('AppShell', () => {
       closeReason: null,
       unread: false,
       updatedAt: '2026-06-01T12:00:00Z',
+      activityAt: '2026-06-01T12:00:00Z',
+      updates: [],
       bookmarked: true,
       unsubscribed: false,
       isDone: false,
@@ -137,6 +141,7 @@ describe('AppShell', () => {
         items: [],
         branch: null,
         ciRun: null,
+        projectEvents: { kind: 'hidden', count: 0 },
         fetchedForUpdatedAt: thread.updatedAt,
       }),
     });
@@ -150,7 +155,7 @@ describe('AppShell', () => {
     const pane = screen.getByRole('region', { name: 'Conversation' });
 
     expect(await within(pane).findByRole('heading', { name: 'Crash on start #7' })).toBeInTheDocument();
-    expect(row).toHaveFocus();
+    await waitFor(() => expect(within(pane).getByRole('region', { name: 'Crash on start #7' })).toHaveFocus());
   });
 
   it('should move focus to the refresh button when the no-expiration banner is dismissed', async () => {

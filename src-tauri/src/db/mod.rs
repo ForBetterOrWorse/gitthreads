@@ -6,7 +6,9 @@ pub mod auto_done_bots;
 pub mod auto_done_rules;
 pub mod conversations;
 pub mod news;
+pub mod permissions;
 pub mod threads;
+pub mod update_events;
 
 use std::path::Path;
 use std::time::Duration;
@@ -15,7 +17,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::diagnostics::{self, DiagEvent};
 
-pub const SCHEMA_VERSION: i32 = 13;
+pub const SCHEMA_VERSION: i32 = 14;
 
 const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0001_initial.sql"),
@@ -31,6 +33,7 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0011_auto_done_bots.sql"),
     include_str!("migrations/0012_news.sql"),
     include_str!("migrations/0013_attention_event_teams.sql"),
+    include_str!("migrations/0014_project_permissions.sql"),
 ];
 
 /// Why opening the app's database failed.
@@ -152,6 +155,15 @@ pub(crate) mod test_support {
         let dir = tempfile::tempdir().unwrap();
         let conn = super::open(&dir.path().join("test.sqlite3")).unwrap();
         (dir, conn)
+    }
+
+    /// Fills `activity_at` of every row waiting for its first activity check, as that check would.
+    pub fn fill_activity(conn: &Connection) {
+        conn.execute(
+            "UPDATE thread SET activity_at = updated_at WHERE activity_at IS NULL",
+            [],
+        )
+        .unwrap();
     }
 
     /// A file saved by a newer GitThreads, in the default rollback journal mode so any write on open

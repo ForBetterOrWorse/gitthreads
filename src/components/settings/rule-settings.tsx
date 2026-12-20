@@ -53,7 +53,7 @@ function ownerGroup(key: OwnerGroupKey, owners: OwnerNode[], wording: RuleWordin
 }
 
 /** Each page lists its rules in the order the inbox sidebar shows them. */
-function buildRuleTree(groups: ReturnType<typeof buildNavTree>['groups'], wording: RuleWording): Record<AlertPage, RuleNode[]> {
+function buildRuleTree(groups: ReturnType<typeof buildNavTree>['groups'], wording: RuleWording, categories: readonly AttentionCategory[]): Record<AlertPage, RuleNode[]> {
   return {
     priority: [
       { scope: 'group', key: 'bookmarked', name: 'Bookmarked', icon: PRIORITY_ICONS.bookmarked, children: [] },
@@ -63,7 +63,14 @@ function buildRuleTree(groups: ReturnType<typeof buildNavTree>['groups'], wordin
         name: 'Need attention',
         icon: PRIORITY_ICONS['need-attention'],
         caption: wording.attentionCaption,
-        children: ATTENTION_ORDER.map((category) => ({ scope: 'category', key: category, name: ATTENTION_LABELS[category], icon: ATTENTION_ICONS[category], caption: wording.categoryCaptions?.[category], children: [] })),
+        children: ATTENTION_ORDER.filter((category) => categories.includes(category)).map((category) => ({
+          scope: 'category',
+          key: category,
+          name: ATTENTION_LABELS[category],
+          icon: ATTENTION_ICONS[category],
+          caption: wording.categoryCaptions?.[category],
+          children: [],
+        })),
       },
       { scope: 'group', key: 'your-prs', name: 'Your PRs', icon: PRIORITY_ICONS['your-prs'], children: [] },
       { scope: 'group', key: 'your-issues', name: 'Your issues', icon: PRIORITY_ICONS['your-issues'], children: [] },
@@ -180,13 +187,15 @@ type RuleSettingsProps = {
   hasFailed?: HasFailed;
   onChange: (writes: RuleWrite[]) => void | Promise<void>;
   wording: RuleWording;
+  /** The Need attention categories that get a row, in any order. Every category when absent. */
+  categories?: readonly AttentionCategory[];
 };
 
-export function RuleSettings({ page, isOn, hasFailed, onChange, wording }: RuleSettingsProps) {
+export function RuleSettings({ page, isOn, hasFailed, onChange, wording, categories = ATTENTION_ORDER }: RuleSettingsProps) {
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
   const accountLogin = useSessionStore((state) => state.session?.account?.login);
-  const tree = useMemo(() => buildRuleTree(buildNavTree(applyPending(threads, pending), accountLogin).groups, wording)[page], [threads, pending, accountLogin, page, wording]);
+  const tree = useMemo(() => buildRuleTree(buildNavTree(applyPending(threads, pending), accountLogin).groups, wording, categories)[page], [threads, pending, accountLogin, page, wording, categories]);
 
   return (
     <div>

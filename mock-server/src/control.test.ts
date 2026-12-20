@@ -273,6 +273,49 @@ describe('POST /__mock/tick', () => {
     expect(response.status).toBe(409);
   });
 
+  it('should add only a label to the newest issue or pull request, with no comment', async () => {
+    const instance = await start();
+    const response = await post(instance.url, '/__mock/tick', { kind: 'label', account: 'mainuser' });
+    const { conversation, notification } = findThread(instance, await threadIdOf(response));
+
+    expect(response.status).toBe(200);
+    expect(notification.unread).toBe(true);
+    expect('timeline' in conversation && conversation.timeline.at(-1)).toMatchObject({ type: 'labeled' });
+  });
+
+  it.each([
+    ['push', false],
+    ['own-push', true],
+  ] as const)('should move a pull request head to a new commit with the %s tick', async (kind, byUser) => {
+    const instance = await start();
+    const { user } = instance.state.accounts.mainuser.inbox;
+
+    const response = await post(instance.url, '/__mock/tick', { kind, account: 'mainuser' });
+    const { conversation } = findThread(instance, await threadIdOf(response));
+    const last = conversation.kind === 'pullRequest' ? conversation.timeline.at(-1) : undefined;
+
+    expect(conversation.kind).toBe('pullRequest');
+    expect(last).toMatchObject({ type: 'commit' });
+    expect(last?.type === 'commit' && last.author?.login === user.login).toBe(byUser);
+    expect(conversation.kind === 'pullRequest' && conversation.headRef?.target.oid).toBe(conversation.kind === 'pullRequest' ? conversation.headRefOid : undefined);
+  });
+
+  it('should request a review from a team, not the user, with a team-review-request tick', async () => {
+    const instance = await start();
+    const response = await post(instance.url, '/__mock/tick', { kind: 'team-review-request', account: 'mainuser' });
+    const { conversation } = findThread(instance, await threadIdOf(response));
+
+    expect(conversation.kind === 'pullRequest' && conversation.timeline.at(-1)).toMatchObject({ type: 'review-requested', reviewer: { kind: 'team' } });
+  });
+
+  it.each(['label', 'push', 'own-push', 'team-review-request'])('should answer 409 for a %s tick when nothing qualifies', async (kind) => {
+    const instance = await start();
+
+    const response = await post(instance.url, '/__mock/tick', { kind, account: 'emptyuser' });
+
+    expect(response.status).toBe(409);
+  });
+
   it.each([{ kind: 'bogus' }, { kind: 'new', account: 'nobody' }, {}, null])('should answer 400 for the body %j', async (body) => {
     const { url } = await start();
 

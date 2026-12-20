@@ -13,10 +13,9 @@
   background-color: var(--row-tint);
   background-image: var(--row-overlay);
   cursor: pointer;
-  --row-block-size: calc(var(--base-size-48) + var(--base-size-8));
+  --row-block-size: var(--base-size-64);
   --action-count: 4;
   --row-title-line: calc(var(--text-body-size-medium) * var(--text-body-lineHeight-medium));
-  --row-meta-line: 0px;
   --row-tint: transparent;
   --row-overlay: none;
 }
@@ -26,12 +25,28 @@
   --action-count: 3;
 }
 
-.row:has(.meta) {
-  --row-meta-line: calc(var(--text-body-size-small) * var(--text-body-lineHeight-medium));
+/*
+ * Each layout sets the height of the line under the title (`--row-meta-line`) and the gap above it
+ * (`--row-meta-gap`). The time, the update label, and the layout's own rules read them.
+ *   title: the title alone, centered.
+ *   meta: a title and a metadata line.
+ *   labeledMeta: a metadata line that holds a pill, which is taller than text.
+ *   updateLine: a title alone, with an empty line below for the update label.
+ */
+.row[data-layout='title'] {
+  --row-meta-line: 0px;
+  --row-meta-gap: 0px;
 }
 
-.row:has(.labeledMeta) {
-  --row-meta-line: calc(var(--base-size-4) + var(--base-size-20));
+.row[data-layout='meta'],
+.row[data-layout='updateLine'] {
+  --row-meta-line: calc(var(--text-body-size-small) * var(--text-body-lineHeight-medium));
+  --row-meta-gap: 0px;
+}
+
+.row[data-layout='labeledMeta'] {
+  --row-meta-gap: var(--base-size-4);
+  --row-meta-line: calc(var(--row-meta-gap) + var(--base-size-20));
 }
 
 .row::before {
@@ -48,7 +63,11 @@
   --row-tint: var(--bgColor-muted);
 }
 
-.row:hover {
+.row:hover,
+.row:focus-visible,
+.row:active,
+.row[data-selected='true'],
+.row[aria-current='true'] {
   --row-tint: var(--bgColor-muted);
   --row-overlay: linear-gradient(var(--bgColor-accent-muted), var(--bgColor-accent-muted));
 }
@@ -61,16 +80,6 @@
 .row:focus-visible {
   outline: var(--focus-outline-width) solid var(--focus-outlineColor);
   outline-offset: var(--focus-outline-offset);
-}
-
-.row[data-selected='true'] {
-  --row-tint: var(--bgColor-accent-muted);
-  --row-overlay: none;
-}
-
-.row[aria-current='true'] {
-  --row-tint: var(--control-transparent-bgColor-selected);
-  --row-overlay: none;
 }
 
 .row[data-sliding='true'] {
@@ -174,7 +183,8 @@
   font-weight: var(--base-text-weight-semibold);
 }
 
-.row:hover .title {
+.row:hover .title,
+.row:focus-visible .title {
   color: var(--fgColor-default);
 }
 
@@ -187,8 +197,33 @@
   line-height: var(--text-body-lineHeight-medium);
 }
 
+/*
+ * The updateLine layout (a repository view row with an update) reserves the line below the title for the label. It keeps the checkbox, dot, and icon on the title line,
+ * not centered on the two-line block.
+ */
+.row[data-layout='updateLine'] .text {
+  min-block-size: calc(var(--row-title-line) + var(--row-meta-line));
+}
+
+.row[data-layout='updateLine'] .content {
+  align-items: flex-start;
+}
+
+.row[data-layout='updateLine'] .dot {
+  margin-block-start: calc(var(--row-title-line) / 2 - var(--base-size-4));
+}
+
+.row[data-layout='updateLine'] .icon {
+  margin-block-start: calc(var(--row-title-line) / 2 - var(--base-size-8));
+}
+
+.row[data-layout='updateLine'] > .cell:first-child {
+  align-self: flex-start;
+  margin-block-start: calc(var(--row-block-size) / 2 - var(--row-meta-line) / 2 - var(--base-size-8));
+}
+
 /* Room for the category pill: the pill is taller than the text line and needs space below the title. */
-.labeledMeta {
+.row[data-layout='labeledMeta'] .meta {
   margin-block-start: var(--base-size-4);
   min-block-size: var(--base-size-20);
 }
@@ -200,7 +235,7 @@
 }
 
 /*
- * The time and the row actions share the trailing cell. At rest the cell is as wide as the time,
+ * The time, the update label, and the row actions share the trailing cell. At rest the cell is as wide as the time and label,
  * so the title uses the space up to it. On hover or focus, and while the action menu is open (its
  * overlay renders outside the row), it widens to fit the row's actions (`--action-count`, four unless a row kind sets fewer)
  * and the title ends in an ellipsis earlier, so the actions never cover it. Both stay on their
@@ -222,7 +257,7 @@
   min-inline-size: calc(var(--action-count) * var(--control-small-size) + (var(--action-count) - 1) * var(--base-size-4));
 }
 
-.time,
+.stamp,
 .actions {
   will-change: opacity;
 }
@@ -234,14 +269,31 @@
   inset-inline-end: 0;
 }
 
-/* Match the centered text block's title line, with or without a metadata line. */
-.time {
+/*
+ * The time lines up with the centered text block's title line, with or without a metadata line. The
+ * update label sits under it, centered on the metadata line (the category pill's line when there is one).
+ * The time and the label fade as one element.
+ */
+.stamp {
+  display: grid;
+  justify-items: end;
   margin-block-start: calc((var(--row-block-size) - var(--row-title-line) - var(--row-meta-line)) / 2);
   color: var(--fgColor-muted);
   font-size: var(--text-body-size-small);
-  line-height: var(--row-title-line);
   white-space: nowrap;
   transition: opacity var(--motion-duration-short) var(--motion-easing-enter);
+}
+
+.time {
+  line-height: var(--row-title-line);
+}
+
+.update {
+  display: flex;
+  align-items: center;
+  margin-block-start: var(--row-meta-gap);
+  min-block-size: max(calc(var(--text-body-size-small) * var(--text-body-lineHeight-medium)), calc(var(--row-meta-line) - var(--row-meta-gap)));
+  line-height: var(--text-body-lineHeight-medium);
 }
 
 .actions {
@@ -262,9 +314,9 @@
   transition-delay: 0s;
 }
 
-.row:hover .time,
-.row:focus-within .time,
-.row:has([aria-expanded='true']) .time {
+.row:hover .stamp,
+.row:focus-within .stamp,
+.row:has([aria-expanded='true']) .stamp {
   opacity: 0;
 }
 

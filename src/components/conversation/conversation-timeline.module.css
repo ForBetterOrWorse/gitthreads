@@ -719,3 +719,14 @@
     animation-duration: 100ms;
   }
 }
+
+.projectLink {
+  color: var(--fgColor-default);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.projectIcon {
+  margin-inline-end: var(--base-size-4);
+  color: var(--fgColor-muted);
+  vertical-align: text-bottom;
+}

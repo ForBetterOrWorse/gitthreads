@@ -11,7 +11,7 @@ import { resetRetryBudgets } from './retry-budget';
 import { useGithubFetch } from './use-github-fetch';
 
 const NOW = '2026-11-23T15:00:00Z';
-const idle: SyncStatus = { state: 'idle', lastUpdatedAt: null };
+const idle: SyncStatus = { state: 'idle', lastUpdatedAt: null, firstSyncLeft: null };
 const fetchName = 'conversation';
 const rateLimited = (resumeAt: string): ConversationError => ({ kind: 'rateLimited', resumeAt });
 
@@ -70,7 +70,7 @@ describe('useGithubFetch', () => {
   });
 
   it('should show no error for an unreadable sign-in, and fetch again when the next sync is good', async () => {
-    useSyncStore.setState({ syncStatus: { state: 'signInUnreadable', lastUpdatedAt: null } });
+    useSyncStore.setState({ syncStatus: { state: 'signInUnreadable', lastUpdatedAt: null, firstSyncLeft: null } });
     const fetcher = vi.fn<() => Promise<string>>().mockRejectedValueOnce({ kind: 'signInUnreadable' }).mockResolvedValue('loaded');
     const { result } = renderHook(() => useGithubFetch('t1', fetcher, { fetchName }));
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
@@ -78,7 +78,7 @@ describe('useGithubFetch', () => {
     expect(result.current.error).toBeNull();
     expect(result.current.retriesUsedUp).toBe(false);
 
-    act(() => useSyncStore.getState().setSyncStatus({ state: 'syncing', lastUpdatedAt: null }));
+    act(() => useSyncStore.getState().setSyncStatus({ state: 'syncing', lastUpdatedAt: null, firstSyncLeft: null }));
     expect(fetcher).toHaveBeenCalledTimes(1);
     act(() => useSyncStore.getState().setSyncStatus(idle));
 
@@ -87,21 +87,21 @@ describe('useGithubFetch', () => {
   });
 
   it('should not spend the retry budget on an unreadable sign-in', async () => {
-    useSyncStore.setState({ syncStatus: { state: 'signInUnreadable', lastUpdatedAt: null } });
+    useSyncStore.setState({ syncStatus: { state: 'signInUnreadable', lastUpdatedAt: null, firstSyncLeft: null } });
     const fetcher = vi.fn<() => Promise<string>>().mockRejectedValue({ kind: 'signInUnreadable' });
     const { result } = renderHook(() => useGithubFetch('t1', fetcher, { fetchName }));
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
     for (let round = 0; round < 4; round += 1) {
       act(() => useSyncStore.getState().setSyncStatus(idle));
       await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(round + 2));
-      act(() => useSyncStore.getState().setSyncStatus({ state: 'signInUnreadable', lastUpdatedAt: null }));
+      act(() => useSyncStore.getState().setSyncStatus({ state: 'signInUnreadable', lastUpdatedAt: null, firstSyncLeft: null }));
     }
 
     expect(result.current.retriesUsedUp).toBe(false);
   });
 
   it('should fetch once when the app comes back online after an offline failure', async () => {
-    useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+    useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } });
     const fetcher = vi.fn<() => Promise<string>>().mockRejectedValueOnce({ kind: 'offline' }).mockResolvedValue('loaded');
     const { result } = renderHook(() => useGithubFetch('t1', fetcher, { fetchName }));
     await waitFor(() => expect(result.current.error).toEqual({ kind: 'offline' }));

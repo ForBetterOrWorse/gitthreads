@@ -77,6 +77,8 @@
 
 ## Installation
 
+GitThreads needs macOS 26 or later on Apple Silicon, Windows 11, or Linux on Ubuntu 24.04, Debian 13, or a newer system.
+
 Download GitThreads from the latest [release](https://github.com/ForBetterOrWorse/gitthreads/releases/latest#installation) and follow the installation instructions for your system.
 
 ## Signing in
@@ -91,7 +93,7 @@ GitThreads supports two sign-in methods:
 - GitThreads talks only to GitHub. It has no server of its own and sends no analytics.
 - GitThreads stores your notifications, bookmarks, and read state on your computer.
 - GitThreads keeps your GitHub credential in your operating system's secure storage and sends it only to GitHub.
-- GitThreads keeps a small diagnostic log on your computer to help fix bugs. It records app events and errors, never your notifications, repositories, or account. It leaves your computer only if you copy it into a bug report.
+- GitThreads keeps a small diagnostic log on your computer to help fix bugs. It records app events and errors, never your notifications, repositories, or account. It leaves your computer only if you copy it into a bug report. See [what GitThreads records](docs/diagnostic-log.md).
 
 GitThreads acts as you on GitHub, and uses its permissions for:
 

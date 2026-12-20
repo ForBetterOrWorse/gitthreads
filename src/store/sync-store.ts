@@ -61,6 +61,15 @@ export function selectFailingRetryAt(store: Pick<SyncStoreState, 'syncStatus' | 
  * a read waiting to retry (until GitHub answers it), or the inbox sync paused by the limit. `null` while nothing waits on a rate
  * limit, or while the offline banner takes its place. Every surface that names a rate limit time reads it from here.
  */
+/**
+ * Whether the first sync since sign-in is loading the inbox and nothing is stopping it. Between checks the state is idle and the load
+ * continues. Offline, a rate limit, and a failing sync state their own reason instead.
+ */
+export function selectLoadingInbox(store: Pick<SyncStoreState, 'syncStatus'>): boolean {
+  const status = store.syncStatus;
+  return status !== null && status.firstSyncLeft !== null && (status.state === 'syncing' || status.state === 'idle');
+}
+
 export function selectShownRateLimit(store: Pick<SyncStoreState, 'syncStatus' | 'rateLimitResumeAt' | 'rateLimitWaiters'>, now: number): string | null {
   const { syncStatus, rateLimitResumeAt, rateLimitWaiters } = store;
   if (syncStatus?.state === 'offline') {

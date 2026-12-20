@@ -143,7 +143,7 @@ describe('SignOutDialog', () => {
 
     it('should keep Try again unavailable while offline and usable once back online', async () => {
       const user = userEvent.setup();
-      useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+      useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } });
       const send = vi
         .fn()
         .mockReturnValueOnce(unsent('offline'))
@@ -157,7 +157,7 @@ describe('SignOutDialog', () => {
       await user.click(tryAgain());
       expect(send).toHaveBeenCalledTimes(1);
 
-      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null } }));
+      act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null, firstSyncLeft: null } }));
       expect(tryAgain()).toHaveAttribute('aria-disabled', 'false');
       await user.click(tryAgain());
       await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
