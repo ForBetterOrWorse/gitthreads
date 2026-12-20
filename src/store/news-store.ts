@@ -24,7 +24,7 @@ type NewsState = {
   announcedNew: Set<string>;
   /** The guids of the held posts that are unread and absent from `posts`, newest first. */
   newPostGuids: () => string[];
-  /** Shows the held posts and marks every stored post as seen. Leaves navigation and focus to the caller. */
+  /** Shows the held posts and marks every stored post as seen. Does nothing while no post is held. Leaves navigation and focus to the caller. */
   showHeld: () => void;
   hasUnseen: boolean;
   lastCheck: NewsCheck | null;
@@ -39,6 +39,12 @@ type NewsState = {
   markDone: (guids: string[]) => Promise<void>;
 };
 
+/** Shows the held posts, if any, and marks every stored post as seen. */
+function showAllAsSeen() {
+  useNewsStore.setState((state) => ({ posts: state.incoming ?? state.posts, incoming: null, announcedNew: new Set(), hasUnseen: false }));
+  void markNewsSeen();
+}
+
 export const useNewsStore = create<NewsState>()((set, get) => ({
   posts: [],
   incoming: null,
@@ -52,8 +58,9 @@ export const useNewsStore = create<NewsState>()((set, get) => ({
     return incoming.filter((post) => !post.read && !shown.has(post.guid)).map((post) => post.guid);
   },
   showHeld: () => {
-    set((state) => ({ posts: state.incoming ?? state.posts, incoming: null, announcedNew: new Set(), hasUnseen: false }));
-    void markNewsSeen();
+    if (get().incoming !== null) {
+      showAllAsSeen();
+    }
   },
   hasUnseen: false,
   lastCheck: null,
@@ -94,7 +101,7 @@ export const useNewsStore = create<NewsState>()((set, get) => ({
     }),
   open: () => {
     useViewStore.setState({ screen: 'news' });
-    get().showHeld();
+    showAllAsSeen();
   },
   setRead: async (guids, read) => {
     const targets = new Set(guids);
