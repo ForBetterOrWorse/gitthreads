@@ -11,6 +11,10 @@ export type PullRequestChecks = {
  */
 state: CheckRollupState | null, 
 /**
+ * Whether GitHub reports that the pull request has merge conflicts.
+ */
+mergeConflicts: boolean, 
+/**
  * The first 100 checks.
  */
 checks: Array<Check>, 
