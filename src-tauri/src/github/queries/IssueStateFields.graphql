@@ -36,6 +36,7 @@ fragment IssueStateFields on IssueOrPullRequest {
       }
     }
     headRepository {
+      viewerPermission
       defaultBranchRef {
         name
       }

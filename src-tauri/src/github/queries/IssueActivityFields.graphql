@@ -41,6 +41,7 @@ fragment IssueActivityFields on IssueOrPullRequest {
       }
     }
     headRepository {
+      viewerPermission
       defaultBranchRef {
         name
       }

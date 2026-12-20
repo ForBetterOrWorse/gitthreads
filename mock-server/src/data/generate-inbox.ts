@@ -530,7 +530,7 @@ export interface MockPullRequestConversation {
   headRefName: string;
   headRefOid: string;
   headRef: MockHeadRef | null;
-  headRepository: { nameWithOwner: string; defaultBranchRef: { name: string } };
+  headRepository: { nameWithOwner: string; viewerPermission: string; defaultBranchRef: { name: string } };
   timeline: MockTimelineItem[];
   checks?: MockPullRequestChecks | null;
   mergeConflicts?: boolean;
@@ -1553,7 +1553,7 @@ function buildPullRequest(ctx: Context, plan: ThreadPlan, repo: Repository, upda
       headRefName,
       headRefOid,
       headRef,
-      headRepository: { nameWithOwner: repo.full_name, defaultBranchRef: { name: 'main' } },
+      headRepository: { nameWithOwner: repo.full_name, viewerPermission: 'WRITE', defaultBranchRef: { name: 'main' } },
       timeline: timeline.items,
     },
   };
@@ -3039,7 +3039,7 @@ function errorCasePullRequest(errorCase: ErrorCase, { repo, self, other, created
       refUpdateRule: protection === 'branchProtection' ? { allowsDeletions: false } : null,
       rules: protection === 'ruleset' ? ['NON_FAST_FORWARD', 'DELETION'] : [],
     },
-    headRepository: { nameWithOwner: repo.full_name, defaultBranchRef: { name: 'main' } },
+    headRepository: { nameWithOwner: repo.full_name, viewerPermission: 'WRITE', defaultBranchRef: { name: 'main' } },
     timeline: unreadableReference ? [referenceComment('first', other, createdAt), referenceComment('second', other, createdAt)] : [],
     checks: {
       state: 'SUCCESS',
@@ -3248,7 +3248,7 @@ function buildBotPullRequest(ctx: Context, plan: BotPullRequestPlan, index: numb
       headRefName,
       headRefOid,
       headRef: merged ? null : { id: nextId(ctx, 'REF'), name: headRefName, target: { oid: headRefOid }, refUpdateRule: null, rules: [] },
-      headRepository: { nameWithOwner: repo.full_name, defaultBranchRef: { name: 'main' } },
+      headRepository: { nameWithOwner: repo.full_name, viewerPermission: 'WRITE', defaultBranchRef: { name: 'main' } },
       timeline: items,
       checks: {
         state: 'SUCCESS',

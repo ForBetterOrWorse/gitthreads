@@ -156,7 +156,7 @@ Probed on a public repository. Each query cost `1` point (`rateLimit { cost }`).
 - `IssueConversation`: `bodyHTML` present and non-empty. On an issue with no comments or state events, `timelineItems.nodes` is `[]` and `pageInfo.endCursor` is `null`.
 - `PullRequestConversation` on a merged PR: `bodyHTML` present. Timeline `__typename` values seen: `IssueComment`, `PullRequestReview`, `MergedEvent`, `ClosedEvent`. A review with no inline comments has `comments.nodes: []`.
 - **`headRef` is `null` when the head branch is already deleted**, while `headRefName` and `headRefOid` stay set. Delete-branch logic treats `headRef: null` as "branch gone".
-- `headRepository { nameWithOwner defaultBranchRef { name } }` was present.
+- `headRepository { nameWithOwner viewerPermission defaultBranchRef { name } }` was present. For a pull request from a fork, `headRepository` is the fork, and a viewer with no role in the fork gets `READ` (a public fork) or `null`. Only `WRITE`, `MAINTAIN`, and `ADMIN` can delete a branch. Not yet checked against a live fork pull request.
 - Timeline item shapes, from GitHub's public schema, `schema.docs.graphql`:
   - `PullRequestCommit.commit { abbreviatedOid messageHeadline url committedDate statusCheckRollup { state } author { name user { login avatarUrl } } }`. `statusCheckRollup` is `null` for a commit with no checks, and the app shows no mark for it. `author.user` is `null` when the commit email matches no account. GitHub exposes no push time for a commit (`pushedDate` is deprecated), so `committedDate` is the only time, and a commit made before an approval but pushed after it sorts by GitHub's timeline order, not by that date.
   - `HeadRefForcePushedEvent { ref { name } beforeCommit { abbreviatedOid } afterCommit { abbreviatedOid } }`. Each of the three may be `null`.
@@ -341,7 +341,7 @@ These details are in the schema, and the app leaves them out:
 
 ### Pull request head (`PullRequestHead`)
 
-Delete branch reads the pull request's merge state and head branch with `PullRequestHead`: `url`, `merged`, `headRefOid`, `headRef { id name target { oid } }`, and `headRepository { defaultBranchRef { name } }`. It selects no timeline, so it has no connection to page and stays far from the 10-second limit that `PullRequestConversation` can reach. It costs 1 point.
+Delete branch reads the pull request's merge state and head branch with `PullRequestHead`: `url`, `merged`, `headRefOid`, `headRef { id name target { oid } }`, and `headRepository { viewerPermission defaultBranchRef { name } }`. It selects no timeline, so it has no connection to page and stays far from the 10-second limit that `PullRequestConversation` can reach. It costs 1 point.
 
 ### Pull request checks (`PullRequestChecks`)
 

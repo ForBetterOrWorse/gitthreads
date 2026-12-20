@@ -135,6 +135,7 @@ fn check(pull_request: &PullRequestHead) -> Result<&str, BranchRefusal> {
             Keep::NewCommits => BranchRefusal::NewCommits,
             Keep::DefaultBranch => BranchRefusal::DefaultBranch,
             Keep::Protected => BranchRefusal::Protected,
+            Keep::NoAccess => BranchRefusal::NoAccess,
         })
 }
 
@@ -679,7 +680,7 @@ mod tests {
             "author": {"login": "carol", "avatarUrl": "https://a/carol"},
             "headRefOid": "abc123",
             "headRef": {"id": "REF_fresh", "name": "feature", "target": {"oid": "abc123"}},
-            "headRepository": {"nameWithOwner": "o/r", "defaultBranchRef": {"name": "main"}},
+            "headRepository": {"nameWithOwner": "o/r", "viewerPermission": "WRITE", "defaultBranchRef": {"name": "main"}},
             "timelineItems": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": []},
         });
         for (key, value) in overrides.as_object().unwrap() {

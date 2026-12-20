@@ -24,6 +24,7 @@ query PullRequestHead($owner: String!, $name: String!, $number: Int!) {
         }
       }
       headRepository {
+        viewerPermission
         defaultBranchRef {
           name
         }

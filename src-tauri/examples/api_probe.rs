@@ -577,7 +577,7 @@ const PULL_REQUEST_QUERY: &str = "query PullRequestConversation($owner:String!,$
 repository(owner:$owner,name:$name){ pullRequest(number:$number){ \
 title number state isDraft merged url bodyHTML author{login avatarUrl} \
 headRefName headRefOid headRef{ id name target{ oid } } \
-headRepository{ nameWithOwner defaultBranchRef{ name } } \
+headRepository{ nameWithOwner viewerPermission defaultBranchRef{ name } } \
 timelineItems(first:100,after:$after,itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,MERGED_EVENT,CLOSED_EVENT,REOPENED_EVENT]){ \
 pageInfo{hasNextPage endCursor} \
 nodes{ __typename \

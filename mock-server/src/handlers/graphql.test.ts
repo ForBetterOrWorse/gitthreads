@@ -422,7 +422,7 @@ describe('PullRequestHead', () => {
       merged: conversation.merged,
       headRefOid: conversation.headRefOid,
       headRef: { id: conversation.headRef?.id, name: conversation.headRef?.name, target: { oid: conversation.headRef?.target.oid }, refUpdateRule: null, rules: { nodes: [] } },
-      headRepository: { defaultBranchRef: { name: conversation.headRepository.defaultBranchRef.name } },
+      headRepository: { viewerPermission: 'WRITE', defaultBranchRef: { name: conversation.headRepository.defaultBranchRef.name } },
     });
   });
 });
@@ -1527,7 +1527,7 @@ describe('StateBatch', () => {
       isDraft: expect.any(Boolean),
       headRefOid: pullRequest.conversation.headRefOid,
       headRef: expect.anything(),
-      headRepository: { defaultBranchRef: { name: pullRequest.conversation.headRepository.defaultBranchRef.name } },
+      headRepository: { viewerPermission: 'WRITE', defaultBranchRef: { name: pullRequest.conversation.headRepository.defaultBranchRef.name } },
     });
   });
 });
@@ -1549,7 +1549,7 @@ describe('BranchBatch', () => {
       __typename: 'PullRequest',
       headRefOid: first.conversation.headRefOid,
       headRef: { id: headRef?.id, name: headRef?.name, target: { oid: headRef?.target.oid }, refUpdateRule: null, rules: { nodes: [] } },
-      headRepository: { defaultBranchRef: { name: first.conversation.headRepository.defaultBranchRef.name } },
+      headRepository: { viewerPermission: 'WRITE', defaultBranchRef: { name: first.conversation.headRepository.defaultBranchRef.name } },
     });
     expect(body.data?.t1.issueOrPullRequest).toMatchObject({ __typename: 'PullRequest', headRef: null });
   });

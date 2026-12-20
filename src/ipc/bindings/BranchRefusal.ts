@@ -3,4 +3,4 @@
 /**
  * Why a branch stays. Every sentence for it lives in the webview's copy catalog.
  */
-export type BranchRefusal = { "kind": "notAPullRequest" } | { "kind": "notMerged" } | { "kind": "branchGone" } | { "kind": "newCommits" } | { "kind": "defaultBranch" } | { "kind": "protected" } | { "kind": "noPullRequest" } | { "kind": "orgBlocked", org: string | null, } | { "kind": "githubDenied", message: string, };
+export type BranchRefusal = { "kind": "notAPullRequest" } | { "kind": "notMerged" } | { "kind": "branchGone" } | { "kind": "newCommits" } | { "kind": "defaultBranch" } | { "kind": "protected" } | { "kind": "noAccess" } | { "kind": "noPullRequest" } | { "kind": "orgBlocked", org: string | null, } | { "kind": "githubDenied", message: string, };

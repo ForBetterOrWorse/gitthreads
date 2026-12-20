@@ -15,14 +15,14 @@ use crate::dto::{
     LinkedSubjectKind, LockReason, Minimized, ProjectEvents,
 };
 use crate::github::graphql::close_reason;
-use crate::github::head_branch::{HeadBranchFacts, HeadRef};
+use crate::github::head_branch::{HeadBranchFacts, HeadRef, can_push};
 
 const GITHUB_PREFIX: &str = "https://github.com/";
 /// The review comment count the query fetches. A review with more shows "More on GitHub".
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 12;
+pub const CONVERSATION_FORMAT: i64 = 13;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -392,6 +392,7 @@ pub struct RawProjectEventCount {
 #[serde(rename_all = "camelCase")]
 pub struct RawHeadRepository {
     pub name_with_owner: String,
+    pub viewer_permission: Option<String>,
     pub default_branch_ref: Option<RawBranchName>,
 }
 
@@ -1268,6 +1269,7 @@ fn branch(pull_request: &RawPullRequest) -> Option<ConversationBranch> {
     let head_ref = HeadBranchFacts {
         head_ref_oid: pull_request.head_ref_oid.as_deref(),
         head_ref: pull_request.head_ref.as_ref(),
+        can_push: can_push(repository.viewer_permission.as_deref()),
         default_branch: repository
             .default_branch_ref
             .as_ref()
@@ -1548,7 +1550,7 @@ mod tests {
             "createdAt": "2026-11-14T09:00:00Z", "author": author_json("carol"),
             "headRefName": "fix-it", "headRefOid": "abc123",
             "headRef": {"id": "REF_1", "name": "fix-it", "target": {"oid": "abc123"}},
-            "headRepository": {"nameWithOwner": "o/r", "defaultBranchRef": {"name": "main"}},
+            "headRepository": {"nameWithOwner": "o/r", "viewerPermission": "WRITE", "defaultBranchRef": {"name": "main"}},
             "projectEvents": {"totalCount": 0},
             "timelineItems": timeline(nodes),
         });
@@ -1749,6 +1751,13 @@ mod tests {
             ),
             ("not merged", json!({"state": "OPEN", "merged": false})),
             ("no head repository", json!({"headRepository": null})),
+            (
+                "branch in a fork the viewer can only read",
+                json!({"headRepository": {
+                    "nameWithOwner": "contributor/r", "viewerPermission": "READ",
+                    "defaultBranchRef": {"name": "main"},
+                }}),
+            ),
             (
                 "branch protection forbids deletion",
                 json!({"headRef": {
