@@ -242,6 +242,8 @@ export function describeBranchRefusal(reason: BranchRefusal): string {
       return "It's the repository's default branch.";
     case 'protected':
       return 'A branch protection rule or ruleset forbids deleting it.';
+    case 'noAccess':
+      return "You don't have write access to the repository the branch is in.";
     case 'noPullRequest':
       return "The pull request wasn't found.";
     case 'orgBlocked':

@@ -26,7 +26,7 @@ use crate::state::{ClosableDb, lock_db};
 /// writes (classification, anchors, fragments, state fields): at the next launch the active
 /// account's live threads are checked again and their CI links are looked up again. Stored
 /// conversations stay, because no check writes into one.
-pub const CHECK_VERSION: u32 = 8;
+pub const CHECK_VERSION: u32 = 9;
 /// Threads one round of a run takes from the queue.
 pub const ROUND_LIMIT: usize = 100;
 pub const MIN_BUDGET: i64 = 200;

@@ -544,7 +544,7 @@ function headBranchShape(pullRequest: MockPullRequestConversation) {
   return {
     headRefOid: pullRequest.headRefOid,
     headRef: headRefShape(pullRequest),
-    headRepository: { defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name } },
+    headRepository: { viewerPermission: pullRequest.headRepository.viewerPermission, defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name } },
   };
 }
 
@@ -565,6 +565,7 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
     headRef: headRefShape(pullRequest),
     headRepository: {
       nameWithOwner: pullRequest.headRepository.nameWithOwner,
+      viewerPermission: pullRequest.headRepository.viewerPermission,
       defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name },
     },
     timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true, includeProjectEvents), after, (item) => timelineNode(item, { id: nodeId(pullRequest), typename: 'PullRequest' }), PARENT_PAGE_SIZE),
@@ -579,7 +580,7 @@ export function pullRequestHeadShape(pullRequest: MockPullRequestConversation) {
     merged: pullRequest.merged,
     headRefOid: pullRequest.headRefOid,
     headRef: headRefShape(pullRequest),
-    headRepository: { defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name } },
+    headRepository: { viewerPermission: pullRequest.headRepository.viewerPermission, defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name } },
   };
 }
 

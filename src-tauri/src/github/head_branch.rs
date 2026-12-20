@@ -7,6 +7,13 @@ use serde::Deserialize;
 /// The `RepositoryRuleType` of a ruleset rule that blocks deleting a ref.
 const DELETION_RULE: &str = "DELETION";
 
+/// Whether a `RepositoryPermission` lets the viewer push to, and so delete branches in, a
+/// repository. A pull request from a fork has its branch in the fork, where a maintainer of the
+/// base repository usually has only read access.
+pub fn can_push(viewer_permission: Option<&str>) -> bool {
+    matches!(viewer_permission, Some("WRITE" | "MAINTAIN" | "ADMIN"))
+}
+
 /// A pull request's head branch. GitHub sends null once the branch is deleted.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +53,8 @@ pub struct Rule {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeadRepository {
+    /// The viewer's `RepositoryPermission`; null when the viewer has none.
+    pub viewer_permission: Option<String>,
     pub default_branch_ref: Option<BranchName>,
 }
 
@@ -94,6 +103,9 @@ impl HeadBranchFields {
         HeadBranchFacts {
             head_ref_oid: self.head_ref_oid.as_deref(),
             head_ref: self.head_ref.as_ref(),
+            can_push: self.head_repository.as_ref().is_some_and(|repository| {
+                can_push(repository.viewer_permission.as_deref())
+            }),
             default_branch: self
                 .head_repository
                 .as_ref()
@@ -113,6 +125,8 @@ pub enum Keep {
     DefaultBranch,
     /// A branch protection rule or a ruleset forbids deleting it.
     Protected,
+    /// The viewer can't push to the repository the branch is in.
+    NoAccess,
 }
 
 /// What GitHub said about a merged pull request's head branch.
@@ -121,6 +135,8 @@ pub struct HeadBranchFacts<'a> {
     /// `headRefOid`: the pull request's head commit.
     pub head_ref_oid: Option<&'a str>,
     pub head_ref: Option<&'a HeadRef>,
+    /// Whether the viewer can push to the head repository.
+    pub can_push: bool,
     /// The name of the head repository's default branch.
     pub default_branch: Option<&'a str>,
 }
@@ -138,6 +154,9 @@ impl<'a> HeadBranchFacts<'a> {
         }
         if head_ref.is_protected() {
             return Err(Keep::Protected);
+        }
+        if !self.can_push {
+            return Err(Keep::NoAccess);
         }
         Ok(head_ref)
     }
@@ -164,7 +183,7 @@ mod tests {
                 "refUpdateRule": null,
                 "rules": {"nodes": []},
             },
-            "headRepository": {"defaultBranchRef": {"name": "main"}},
+            "headRepository": {"viewerPermission": "WRITE", "defaultBranchRef": {"name": "main"}},
         });
         for (key, field) in overrides.as_object().unwrap() {
             value[key] = field.clone();
@@ -226,9 +245,19 @@ mod tests {
                 Err(Keep::DefaultBranch),
             ),
             (
-                "head branch in another repository",
-                json!({"headRepository": {"nameWithOwner": "fork/repo", "defaultBranchRef": {"name": "main"}}}),
+                "head branch in a fork the viewer can push to",
+                json!({"headRepository": {"nameWithOwner": "fork/repo", "viewerPermission": "ADMIN", "defaultBranchRef": {"name": "main"}}}),
                 Ok(()),
+            ),
+            (
+                "head branch in a fork the viewer can only read",
+                json!({"headRepository": {"nameWithOwner": "fork/repo", "viewerPermission": "READ", "defaultBranchRef": {"name": "main"}}}),
+                Err(Keep::NoAccess),
+            ),
+            (
+                "viewer can only triage",
+                json!({"headRepository": {"viewerPermission": "TRIAGE", "defaultBranchRef": {"name": "main"}}}),
+                Err(Keep::NoAccess),
             ),
         ];
         for (label, overrides, expected) in cases {

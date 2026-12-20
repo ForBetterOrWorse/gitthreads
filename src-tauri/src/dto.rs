@@ -1979,6 +1979,8 @@ pub enum BranchRefusal {
     DefaultBranch,
     /// A branch protection rule or ruleset forbids deleting it.
     Protected,
+    /// The viewer can't push to the repository the branch is in, such as a contributor's fork.
+    NoAccess,
     NoPullRequest,
     /// The organization limits OAuth apps and has not approved this one, and the user signed in
     /// through the app's own sign-in. `org` is the organization's login when GitHub named one.

@@ -1883,7 +1883,7 @@ mod tests {
                 "author": {"login": "carol", "avatarUrl": "https://a/carol"},
                 "headRefName": "fix", "headRefOid": "abc",
                 "headRef": {"id": "REF_1", "name": "fix", "target": {"oid": "abc"}},
-                "headRepository": {"nameWithOwner": "o/r", "defaultBranchRef": {"name": "main"}},
+                "headRepository": {"nameWithOwner": "o/r", "viewerPermission": "WRITE", "defaultBranchRef": {"name": "main"}},
                 "projectEvents": {"totalCount": 0},
                 "timelineItems": {
                     "pageInfo": {"hasNextPage": false, "endCursor": null},

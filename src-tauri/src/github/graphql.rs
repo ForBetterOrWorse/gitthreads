@@ -2302,7 +2302,7 @@ mod tests {
         ));
         assert_eq!(
             compact(ISSUE_BRANCH_FIELDS),
-            "fragmentIssueBranchFieldsonIssueOrPullRequest{__typename...onPullRequest{headRefOidheadRef{idnametarget{oid}refUpdateRule{allowsDeletions}rules(first:100){nodes{type}}}headRepository{defaultBranchRef{name}}}}"
+            "fragmentIssueBranchFieldsonIssueOrPullRequest{__typename...onPullRequest{headRefOidheadRef{idnametarget{oid}refUpdateRule{allowsDeletions}rules(first:100){nodes{type}}}headRepository{viewerPermissiondefaultBranchRef{name}}}}"
         );
         assert_eq!(variables, json!({"o0": "o", "n0": "r", "k0": 7}));
     }
