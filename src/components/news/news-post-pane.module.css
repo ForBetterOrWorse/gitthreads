@@ -80,6 +80,12 @@
   padding: var(--base-size-16);
 }
 
+/* The body clips anything outside its box, so the ring is drawn inset. */
+.body:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outlineColor);
+  outline-offset: var(--focus-outline-offset);
+}
+
 .body .markdown {
   font-size: var(--text-body-size-medium);
 }

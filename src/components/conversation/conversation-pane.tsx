@@ -1,6 +1,6 @@
 import { VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import { isNotificationEvent, isThreadUnread, isWholeThread } from '../../inbox/home-of';
 import { runTriageAction } from '../../inbox/run-triage-action';
@@ -60,6 +60,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const attention = item?.attention ?? null;
   const eventCategory = attention !== null && !isWholeThread(attention.category) && !attention.events.every(isNotificationEvent) ? attention.category : null;
   const { conversation, savedCopy, error, waitingForSignIn, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useConversation(threadId, thread?.updatedAt ?? null);
+  const titleId = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
   const missingRef = useRef<HTMLDivElement>(null);
   const hasNewUpdates = useInboxStore((state) => threadId !== null && state.hasNewUpdates(threadId));
@@ -248,8 +249,9 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   return (
     <div className={styles.pane}>
       <NewUpdatesBanner threadId={thread.id} shown={hasNewUpdates} />
-      <ConversationHeader thread={thread} attention={item?.attention} conversation={conversation} unavailableReason={unavailableReason} />
-      <div ref={bodyRef} tabIndex={-1} className={styles.body}>
+      <ConversationHeader thread={thread} attention={item?.attention} conversation={conversation} unavailableReason={unavailableReason} titleId={titleId} />
+      {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a scrollable region must be focusable (WCAG 2.1.1). */}
+      <div ref={bodyRef} role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body}>
         <MessageBanner className={styles.errorBox} message={paneError === null ? null : messageFor(paneError)} />
         {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} expansion={expansion} unavailableReason={unavailableReason} />}
         <DeleteBranchBanner threadId={thread.id} conversation={conversation} unavailableReason={unavailableReason} />
