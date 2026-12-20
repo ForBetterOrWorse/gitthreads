@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Thread } from '../../ipc/bindings/Thread';
@@ -96,7 +96,7 @@ describe('AppShell', () => {
     expect(await within(nav).findByRole('treeitem', { name: 'acme, 1 unread' })).toBeInTheDocument();
   });
 
-  it('should open a thread in the conversation pane and keep focus on its list row', async () => {
+  it('should open a thread in the conversation pane and move focus to its body', async () => {
     const user = userEvent.setup();
     const thread = {
       id: 'a',
@@ -155,7 +155,7 @@ describe('AppShell', () => {
     const pane = screen.getByRole('region', { name: 'Conversation' });
 
     expect(await within(pane).findByRole('heading', { name: 'Crash on start #7' })).toBeInTheDocument();
-    expect(row).toHaveFocus();
+    await waitFor(() => expect(within(pane).getByRole('region', { name: 'Crash on start #7' })).toHaveFocus());
   });
 
   it('should move focus to the refresh button when the no-expiration banner is dismissed', async () => {

@@ -1,6 +1,6 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { useInboxStore } from '../../store/inbox-store';
 import { usePreferencesStore } from '../../store/preferences-store';
@@ -9,6 +9,8 @@ import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { setAnnouncer } from '../live-region/announce';
 import { ThreadList } from './thread-list';
+import { ConversationPane } from '../conversation/conversation-pane';
+import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 
 function thread(overrides: Partial<Thread>): Thread {
   return {
@@ -164,7 +166,7 @@ describe('ThreadList', () => {
     expect(activeRow()).toHaveAccessibleName(/Thread 0 #1,/);
   });
 
-  it('should set openId on Enter without changing focus', async () => {
+  it('should open the row that ArrowDown moved to on Enter', async () => {
     const user = userEvent.setup();
     useInboxStore.setState({ threads: makeThreads(5) });
     render(<ThreadList />);
@@ -173,7 +175,6 @@ describe('ThreadList', () => {
     await user.keyboard('{ArrowDown}{Enter}');
 
     expect(useViewStore.getState().openId).toBe('id-1');
-    expect(activeRow()).toHaveAccessibleName(/Thread 1 #1,/);
   });
 
   it('should keep the open thread current after the pointer leaves and move current to the next opened thread', async () => {
@@ -921,6 +922,108 @@ describe('ThreadList', () => {
 
       expect(markDone).not.toHaveBeenCalled();
       expect(row('Thread 0')).toBeInTheDocument();
+    });
+  });
+
+  describe('opening a thread', () => {
+    /** Lets the animation frame that moves focus after an open run, inside `act` so the focus event's updates are flushed. */
+    function afterFrame() {
+      return act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    }
+
+    function ListWithPane() {
+      useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
+      return (
+        <>
+          <section id="thread-list" data-pane="list" tabIndex={-1} aria-label="Thread list">
+            <ThreadList />
+          </section>
+          <section id="conversation-pane" data-pane="content" tabIndex={-1} aria-label="Conversation">
+            <ConversationPane />
+          </section>
+        </>
+      );
+    }
+
+    beforeEach(() => {
+      usePreferencesStore.setState({ singleKeyShortcuts: true });
+      installTauriMocks({
+        get_cached_conversation: () => null,
+        fetch_conversation: () => new Promise(() => undefined),
+        mark_done: ({ ids }) => ({ threads: [], removedThreadIds: ids }),
+      });
+    });
+
+    afterEach(() => {
+      useInboxStore.setState(useInboxStore.getInitialState(), true);
+      useViewStore.setState(useViewStore.getInitialState(), true);
+    });
+
+    it("should focus the opened thread's body when Enter opens a row", async () => {
+      const user = userEvent.setup();
+      useInboxStore.setState({ threads: makeThreads(3) });
+      render(<ListWithPane />);
+
+      focusFirstRow();
+      await user.keyboard('{ArrowDown}{Enter}');
+
+      await afterFrame();
+      expect(screen.getByRole('region', { name: 'Thread 1 #1' })).toHaveFocus();
+    });
+
+    it("should focus the opened thread's body when a row is clicked", async () => {
+      const user = userEvent.setup();
+      useInboxStore.setState({ threads: makeThreads(3) });
+      render(<ListWithPane />);
+
+      await user.click(screen.getByRole('row', { name: /Thread 2 #1,/ }));
+
+      await afterFrame();
+      expect(screen.getByRole('region', { name: 'Thread 2 #1' })).toHaveFocus();
+    });
+
+    it("should focus the opened thread's body when Enter is pressed again on the open row", async () => {
+      const user = userEvent.setup();
+      useInboxStore.setState({ threads: makeThreads(3) });
+      render(<ListWithPane />);
+
+      focusFirstRow();
+      await user.keyboard('{Enter}');
+      await afterFrame();
+      expect(screen.getByRole('region', { name: 'Thread 0 #1' })).toHaveFocus();
+      act(() => screen.getAllByRole('row')[0].focus());
+      await user.keyboard('{Enter}');
+
+      await afterFrame();
+      expect(screen.getByRole('region', { name: 'Thread 0 #1' })).toHaveFocus();
+    });
+
+    it('should return to the opened row with Ctrl+2 after a click opened it, though the click did not focus the row', async () => {
+      const user = userEvent.setup();
+      useInboxStore.setState({ threads: makeThreads(3) });
+      render(<ListWithPane />);
+
+      // WebKit does not focus a row on click, so a plain click event stands in for it.
+      fireEvent.click(screen.getByRole('row', { name: /Thread 2 #1,/ }));
+      await afterFrame();
+      expect(screen.getByRole('region', { name: 'Thread 2 #1' })).toHaveFocus();
+      await user.keyboard('{Control>}2{/Control}');
+
+      expect(screen.getByRole('row', { name: /Thread 2 #1,/ })).toHaveFocus();
+    });
+
+    it('should move focus to the next row when e marks the open thread done from its body', async () => {
+      const user = userEvent.setup();
+      useInboxStore.setState({ threads: makeThreads(3) });
+      render(<ListWithPane />);
+
+      await user.click(screen.getByRole('row', { name: /Thread 1 #1,/ }));
+      await afterFrame();
+      expect(screen.getByRole('region', { name: 'Thread 1 #1' })).toHaveFocus();
+      await user.keyboard('e');
+      await afterFrame();
+
+      expect(screen.getByRole('row', { name: /Thread 2 #1,/ })).toHaveFocus();
     });
   });
 });

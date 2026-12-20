@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
@@ -7,6 +7,7 @@ import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { NewsNav } from './news-nav';
 import { NewsList } from './news-list';
+import { NewsPostPane } from './news-post-pane';
 
 // jsdom has no layout, so the list's virtualizer reads its viewport size from `clientHeight`.
 const originalHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
@@ -38,7 +39,28 @@ describe('NewsList', () => {
       set_news_read: (args) => {
         setRead(args);
       },
+      get_news_post_body: () => '<p>Body</p>',
     });
+  });
+
+  it("should focus the opened post's body when Enter opens a row", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <section data-pane="list" tabIndex={-1} aria-label="News posts">
+          <NewsList />
+        </section>
+        <section data-pane="content" tabIndex={-1} aria-label="News post">
+          <NewsPostPane />
+        </section>
+      </>
+    );
+
+    act(() => screen.getByRole('row', { name: /Copilot chat release/ }).focus());
+    await user.keyboard('{Enter}');
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+
+    expect(screen.getByRole('region', { name: 'Copilot chat release' })).toHaveFocus();
   });
 
   it('should mark an unread post as read when it is opened', async () => {

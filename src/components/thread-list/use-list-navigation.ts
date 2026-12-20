@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type KeyboardEvent } from 'react';
-import { focusWithRing } from '../../hooks/focus-pane';
+import { focusWithRing, type OpenInput } from '../../hooks/focus-pane';
 import { announce, selectionMessage } from '../live-region/announce';
 
 type ListVirtualizer = { scrollToIndex: (index: number, options?: { align: 'auto' }) => void };
@@ -10,13 +10,14 @@ type ListNavigationOptions = {
   virtualizer: ListVirtualizer;
   focusedId: string | null;
   setFocusedId: (id: string | null) => void;
-  setOpenId: (id: string) => void;
+  /** Opens the item. The list calls it with `'key'` for Enter. */
+  open: (id: string, input: OpenInput) => void;
   selection: ReadonlySet<string>;
   setSelection: (selection: Set<string>) => void;
 };
 
 /** Keyboard movement, opening, and selection for a list of rows that carry `data-item-key`. */
-export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, setOpenId, selection, setSelection }: ListNavigationOptions) {
+export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, open, selection, setSelection }: ListNavigationOptions) {
   const rowElements = useRef(new Map<string, HTMLElement>());
   const focusAfterRender = useRef(false);
   const anchorId = useRef<string | null>(null);
@@ -90,7 +91,7 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, s
         return;
       }
       event.preventDefault();
-      setOpenId(id);
+      open(id, 'key');
       return;
     }
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;

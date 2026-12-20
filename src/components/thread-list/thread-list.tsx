@@ -2,7 +2,7 @@ import { SkeletonText } from '@primer/react/experimental';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { openItemsOnGithub } from '../conversation/open-on-github';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
-import { focusWithRing } from '../../hooks/focus-pane';
+import { focusOpenedContent, focusWithRing, type OpenInput } from '../../hooks/focus-pane';
 import { HiddenHeading } from '../hidden-heading';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { runTriageAction } from '../../inbox/run-triage-action';
@@ -56,6 +56,13 @@ function emptyHeading(nav: NavKey, noun: ListNoun): string {
   return `No ${noun}s in ${viewName(nav)}`;
 }
 
+function open(id: string, input: OpenInput) {
+  const view = useViewStore.getState();
+  view.setOpenId(id);
+  view.setFocusedId(id);
+  focusOpenedContent(input);
+}
+
 export function ThreadList() {
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
@@ -102,7 +109,7 @@ export function ThreadList() {
     virtualizer,
     focusedId,
     setFocusedId: useViewStore.getState().setFocusedId,
-    setOpenId: useViewStore.getState().setOpenId,
+    open,
     selection,
     setSelection: useViewStore.getState().setSelection,
   });
@@ -244,7 +251,7 @@ export function ThreadList() {
               entering={entering.has(item.key)}
               unavailableReason={unavailableReason}
               onAction={handleRowAction}
-              onOpen={(id) => useViewStore.getState().setOpenId(id)}
+              onOpen={(id) => open(id, 'pointer')}
               onFocusRow={handleFocusRow}
             />
           );
