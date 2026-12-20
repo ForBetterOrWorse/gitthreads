@@ -121,6 +121,18 @@ pub fn put(
     Ok(())
 }
 
+/// Drops every stored issue and pull request conversation, so each is fetched again with the
+/// current query.
+pub fn delete_issues_and_pull_requests(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM conversation WHERE thread_id IN (
+            SELECT id FROM thread WHERE subject_type IN ('Issue', 'PullRequest')
+         )",
+        [],
+    )?;
+    Ok(())
+}
+
 pub fn delete_for_thread(conn: &Connection, thread_id: &str) -> rusqlite::Result<()> {
     conn.execute(
         "DELETE FROM conversation WHERE thread_id = ?1",

@@ -3,28 +3,25 @@ use rusqlite::Connection;
 use tauri::{AppHandle, Manager};
 
 use crate::actions::in_account;
-use crate::auth::refresh::fresh_access_token;
-use crate::db::alert_rules::{self, GROUP_KEYS};
+use crate::auth::refresh::{AuthError, fresh_access_token};
+use crate::auth::token::{check_scopes, inspect_token};
+use crate::db::alert_rules;
+use crate::db::permissions;
 use crate::db::{auto_done_bots, auto_done_rules};
 use crate::dto::{
-    AlertRule, AlertScope, AttentionCategory, AutoDoneBot, AutoDoneRule, AutoDoneSetting,
-    BotLookup, KnownBot, validate_bot_login,
+    AlertRule, AlertScope, AuthMethod, AutoDoneBot, AutoDoneRule, AutoDoneSetting, BotLookup,
+    DeviceCode, DeviceSignInFailure, KnownBot, ProjectScopeStatus, ReadProjectChangesSettings,
+    SessionStatus, SignInError, StorageCause, validate_bot_login,
 };
 use crate::error::AppError;
 use crate::github::bots;
 use crate::state::{AppState, ClosableDb};
+use tauri::Emitter;
 
-/// The scope's keys are fixed except for owners and repos, which are any login or `owner/name`.
+pub const READ_PROJECT_CHANGES_CHANGED_EVENT: &str = "read-project-changes-changed";
+
 fn validate(scope: AlertScope, key: &str) -> Result<(), AppError> {
-    let valid = match scope {
-        AlertScope::Group => GROUP_KEYS.contains(&key),
-        AlertScope::Category => key.parse::<AttentionCategory>().is_ok(),
-        AlertScope::Owner => !key.is_empty(),
-        AlertScope::Repo => key
-            .split_once('/')
-            .is_some_and(|(owner, name)| !owner.is_empty() && !name.is_empty()),
-    };
-    if valid {
+    if alert_rules::is_valid_key(scope, key) {
         Ok(())
     } else {
         Err(AppError::InvalidAlertRule)
@@ -81,6 +78,134 @@ pub async fn set_auto_done_rule(
     in_account(&app.state::<AppState>().db, |conn| {
         auto_done_rules::set(conn, rule, enabled, Utc::now())
     })
+}
+
+#[tauri::command]
+pub async fn get_read_project_changes(
+    app: AppHandle,
+) -> Result<ReadProjectChangesSettings, AppError> {
+    in_account(&app.state::<AppState>().db, permissions::read)
+}
+
+/// Turns off the feature locally, or enables it after checking the current credential. Browser
+/// sign-in starts a device flow and returns its code; completion updates the setting in Rust.
+#[tauri::command]
+pub async fn set_read_project_changes(
+    app: AppHandle,
+    enabled: bool,
+) -> Result<Option<DeviceCode>, SignInError> {
+    let state = app.state::<AppState>();
+    let before = in_account(&state.db, permissions::read).map_err(|_| SignInError::Storage {
+        cause: StorageCause::Other,
+    })?;
+    if !enabled {
+        in_account(&state.db, |conn| permissions::set_enabled(conn, false)).map_err(|_| {
+            SignInError::Storage {
+                cause: StorageCause::Other,
+            }
+        })?;
+        emit_if_settings_changed(&app, &state.db, before);
+        return Ok(None);
+    }
+
+    if before.enabled {
+        return Ok(None);
+    }
+
+    let session = state.session.read().await.clone();
+    if session.status != SessionStatus::SignedIn {
+        return Err(SignInError::Invalid);
+    }
+    match session.auth_method {
+        Some(AuthMethod::OAuth) => {
+            crate::commands::device_sign_in::start_project_permission_device_sign_in(app)
+                .await
+                .map(Some)
+                .map_err(device_failure_as_sign_in_error)
+        }
+        Some(AuthMethod::Pat) => {
+            let account = session.account.ok_or(SignInError::Invalid)?;
+            let token = fresh_access_token(&state.auth)
+                .await
+                .map_err(auth_failure_as_sign_in_error)?;
+            let info = inspect_token(&state.github, &state.config, &token).await?;
+            if info.account.id != account.id {
+                return Err(SignInError::OtherAccount {
+                    signed_in: account.login,
+                    attempted: info.account.login,
+                });
+            }
+            let has_project_scope = info
+                .granted_scopes
+                .iter()
+                .any(|scope| scope == "read:project");
+            let scope_status = if has_project_scope {
+                check_scopes(&info.granted_scopes)?;
+                ProjectScopeStatus::Granted
+            } else if info.granted_scopes.iter().any(|scope| scope == "project") {
+                ProjectScopeStatus::WriteAccess
+            } else {
+                check_scopes(&info.granted_scopes)?;
+                ProjectScopeStatus::Missing
+            };
+            in_account(&state.db, |conn| {
+                permissions::set_scope_status(conn, scope_status)?;
+                if scope_status == ProjectScopeStatus::Granted {
+                    permissions::set_enabled(conn, true)?;
+                }
+                Ok(())
+            })
+            .map_err(|_| SignInError::Storage {
+                cause: StorageCause::Other,
+            })?;
+            emit_if_settings_changed(&app, &state.db, before);
+            Ok(None)
+        }
+        None => Err(SignInError::Invalid),
+    }
+}
+
+pub(crate) fn emit_if_settings_changed(
+    app: &AppHandle,
+    db: &ClosableDb,
+    before: ReadProjectChangesSettings,
+) {
+    if in_account(db, permissions::read).is_ok_and(|after| after != before) {
+        let _ = app.emit(READ_PROJECT_CHANGES_CHANGED_EVENT, ());
+    }
+}
+
+fn auth_failure_as_sign_in_error(error: AuthError) -> SignInError {
+    match error {
+        AuthError::SignedOut | AuthError::Rejected => SignInError::Invalid,
+        AuthError::Network => SignInError::Offline,
+        AuthError::Storage(_) => SignInError::Storage {
+            cause: StorageCause::CredentialStore,
+        },
+    }
+}
+
+fn device_failure_as_sign_in_error(error: DeviceSignInFailure) -> SignInError {
+    match error {
+        DeviceSignInFailure::Offline => SignInError::Offline,
+        DeviceSignInFailure::RateLimited { resume_at } => SignInError::RateLimited { resume_at },
+        DeviceSignInFailure::ServerError => SignInError::ServerError,
+        DeviceSignInFailure::Storage { cause } => SignInError::Storage { cause },
+        DeviceSignInFailure::OtherAccount {
+            signed_in,
+            attempted,
+        } => SignInError::OtherAccount {
+            signed_in,
+            attempted,
+        },
+        // Only a finished flow can be denied, expire, or return other scopes, and those end
+        // through the device sign-in failed event, not this command.
+        DeviceSignInFailure::ScopeMismatch
+        | DeviceSignInFailure::Denied
+        | DeviceSignInFailure::Expired
+        | DeviceSignInFailure::Disabled
+        | DeviceSignInFailure::Other => SignInError::ServerError,
+    }
 }
 
 /// Each listed bot with its five switches in `AutoDoneRule::ALL` order, each On or Off.
@@ -176,7 +301,7 @@ mod tests {
     use super::*;
     use crate::db::account;
     use crate::db::test_support::temp_db;
-    use crate::dto::Account;
+    use crate::dto::{Account, AttentionCategory};
 
     fn signed_in_db() -> (tempfile::TempDir, ClosableDb) {
         let (dir, conn) = temp_db();
@@ -213,10 +338,13 @@ mod tests {
     #[test]
     fn should_accept_every_valid_rule_shape() {
         let (_dir, db) = signed_in_db();
-        for key in GROUP_KEYS {
+        for key in alert_rules::GROUP_KEYS {
             write_alert_rules(&db, &[rule(AlertScope::Group, key, false)]).unwrap();
         }
-        for category in AttentionCategory::ALL {
+        for category in AttentionCategory::ALL
+            .into_iter()
+            .filter(|category| category.is_alertable())
+        {
             write_alert_rules(&db, &[rule(AlertScope::Category, category.as_str(), false)])
                 .unwrap();
         }
@@ -232,6 +360,7 @@ mod tests {
             (AlertScope::Group, "merged-and-closed"),
             (AlertScope::Category, "mentions"),
             (AlertScope::Category, "authored-pr"),
+            (AlertScope::Category, "team-review-requested"),
             (AlertScope::Owner, ""),
             (AlertScope::Repo, "web"),
             (AlertScope::Repo, "acme/"),

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type KeyboardEvent } from 'react';
-import { focusWithRing } from '../../hooks/focus-pane';
+import { focusAfterLastInput, focusWithRing, type OpenInput } from '../../hooks/focus-pane';
 import { announce, selectionMessage } from '../live-region/announce';
 
 type ListVirtualizer = { scrollToIndex: (index: number, options?: { align: 'auto' }) => void };
@@ -10,15 +10,17 @@ type ListNavigationOptions = {
   virtualizer: ListVirtualizer;
   focusedId: string | null;
   setFocusedId: (id: string | null) => void;
-  setOpenId: (id: string) => void;
+  /** Opens the item. The list calls it with `'key'` for Enter. */
+  open: (id: string, input: OpenInput) => void;
   selection: ReadonlySet<string>;
   setSelection: (selection: Set<string>) => void;
 };
 
 /** Keyboard movement, opening, and selection for a list of rows that carry `data-item-key`. */
-export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, setOpenId, selection, setSelection }: ListNavigationOptions) {
+export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, open, selection, setSelection }: ListNavigationOptions) {
   const rowElements = useRef(new Map<string, HTMLElement>());
-  const focusAfterRender = useRef(false);
+  // Whether to focus the focused row after the next render, and whether a key moved it there or it follows the last input (a row left).
+  const focusAfterRender = useRef<false | 'key' | 'lastInput'>(false);
   const anchorId = useRef<string | null>(null);
   // The latest selection, so a toggle right after another one builds on it.
   const selectionRef = useRef(selection);
@@ -33,8 +35,9 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, s
 
   useEffect(() => {
     if (focusAfterRender.current && focusedId !== null) {
+      const focus = focusAfterRender.current === 'key' ? focusWithRing : focusAfterLastInput;
       focusAfterRender.current = false;
-      focusWithRing(rowElements.current.get(focusedId), { preventScroll: true });
+      focus(rowElements.current.get(focusedId), { preventScroll: true });
     }
   }, [focusedId]);
 
@@ -46,9 +49,9 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, s
     }
   }, []);
 
-  /** Focuses the focused row once the render that moved focus has run. */
+  /** Focuses the focused row once the render that moved focus has run, with a ring only if the user's last input was a key. */
   function focusRowAfterRender() {
-    focusAfterRender.current = true;
+    focusAfterRender.current = 'lastInput';
   }
 
   /** The row that takes the tab stop, if it is rendered. */
@@ -90,7 +93,7 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, s
         return;
       }
       event.preventDefault();
-      setOpenId(id);
+      open(id, 'key');
       return;
     }
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
@@ -99,7 +102,7 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, s
     }
     event.preventDefault();
     const next = Math.min(Math.max(current + step, 0), ids.length - 1);
-    focusAfterRender.current = true;
+    focusAfterRender.current = 'key';
     focusedIdRef.current = ids[next];
     setFocusedId(ids[next]);
     virtualizer.scrollToIndex(next, { align: 'auto' });

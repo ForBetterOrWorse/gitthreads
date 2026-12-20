@@ -4,7 +4,7 @@ import type { AccountName } from '../accounts';
 import { mockAvatarUrl } from '../data/avatar';
 import type { MockNotification, MockThread } from '../data/generate-inbox';
 import type { MockState } from '../mock-state';
-import { authenticate, tokenKind } from './accepted-token';
+import { authenticate, tokenKind, tokenScopes } from './accepted-token';
 
 const DAY_MS = 86_400_000;
 const SLOW_DELAY_MS = 3000;
@@ -16,7 +16,6 @@ const ACTIONS_MAX_PER_PAGE = 100;
 const ACTIONS_DEFAULT_PER_PAGE = 30;
 /** The bot accounts the mock inbox has, by login without the `[bot]` suffix. */
 const MOCK_BOTS = new Set(['dependabot', 'renovate', 'github-actions', 'codecov']);
-const ALL_SCOPES = 'notifications, read:org, repo';
 
 type AuthResult = { ok: true; token: string; account: AccountName } | { ok: false };
 
@@ -34,27 +33,15 @@ function formatExpiry(date: Date): string {
   return `${date.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
 }
 
-function tokenHeaders(token: string, now: Date): Record<string, string> {
+function tokenHeaders(state: MockState, token: string, now: Date): Record<string, string> {
   const kind = tokenKind(token);
-  if (kind === 'ghp_no_expiry') {
-    return { 'x-oauth-scopes': ALL_SCOPES };
+  const scopes = tokenScopes(state, token);
+  const headers: Record<string, string> = scopes === null ? {} : { 'x-oauth-scopes': scopes.join(', ') };
+  if (kind === 'ghp_no_expiry' || token.startsWith('gho_')) {
+    return headers;
   }
-  if (kind === 'ghp_missing_repo') {
-    return { 'x-oauth-scopes': 'notifications, read:org', 'github-authentication-token-expiration': formatExpiry(new Date(now.getTime() + 60 * DAY_MS)) };
-  }
-  if (kind === 'ghp_extra_scopes') {
-    return { 'x-oauth-scopes': `${ALL_SCOPES}, user, workflow`, 'github-authentication-token-expiration': formatExpiry(new Date(now.getTime() + 60 * DAY_MS)) };
-  }
-  if (kind === 'ghp_expiring') {
-    return { 'x-oauth-scopes': ALL_SCOPES, 'github-authentication-token-expiration': formatExpiry(new Date(now.getTime() + 3 * DAY_MS)) };
-  }
-  if (token.startsWith('gho_')) {
-    return { 'x-oauth-scopes': ALL_SCOPES };
-  }
-  if (token.startsWith('github_pat_')) {
-    return { 'github-authentication-token-expiration': formatExpiry(new Date(now.getTime() + 60 * DAY_MS)) };
-  }
-  return { 'x-oauth-scopes': ALL_SCOPES, 'github-authentication-token-expiration': formatExpiry(new Date(now.getTime() + 60 * DAY_MS)) };
+  const expiresInDays = kind === 'ghp_expiring' ? 3 : 60;
+  return { ...headers, 'github-authentication-token-expiration': formatExpiry(new Date(now.getTime() + expiresInDays * DAY_MS)) };
 }
 
 function rateLimitHeaders(resetFrom: Date, remaining = RATE_LIMIT - 1): Record<string, string> {
@@ -175,7 +162,7 @@ export function createRestHandlers(state: MockState): RequestHandler[] {
             type: 'User',
             name: user.login,
           },
-          { headers: { ...tokenHeaders(token, lastModified), ...rateLimitHeaders(lastModified) } }
+          { headers: { ...tokenHeaders(state, token, lastModified), ...rateLimitHeaders(lastModified) } }
         );
       })
     ),

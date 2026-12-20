@@ -2,14 +2,14 @@ import { SkeletonText } from '@primer/react/experimental';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { openItemsOnGithub } from '../conversation/open-on-github';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
-import { focusWithRing } from '../../hooks/focus-pane';
+import { focusAfterLastInput, focusOpenedContent, focusWithRing, type OpenInput } from '../../hooks/focus-pane';
 import { HiddenHeading } from '../hidden-heading';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { sectionStarts } from '../../inbox/date-sections';
 import { isTeamList, listNoun, selectItems, showsRepoName, teamsInList, type ListNoun } from '../../inbox/select-items';
 import { applyPending, useInboxStore, type TriageKind } from '../../store/inbox-store';
-import { useSyncStore } from '../../store/sync-store';
+import { selectLoadingInbox, useSyncStore } from '../../store/sync-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
 import styles from './thread-list.module.css';
 import { BulkActionBar, type BulkActionKind } from './bulk-action-bar';
@@ -56,6 +56,13 @@ function emptyHeading(nav: NavKey, noun: ListNoun): string {
   return `No ${noun}s in ${viewName(nav)}`;
 }
 
+function open(id: string, input: OpenInput) {
+  const view = useViewStore.getState();
+  view.setOpenId(id);
+  view.setFocusedId(id);
+  focusOpenedContent(input);
+}
+
 export function ThreadList() {
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
@@ -67,7 +74,7 @@ export function ThreadList() {
   const openId = useViewStore((state) => state.openId);
   const selection = useViewStore((state) => state.selection);
   const unavailableReason = useGithubUnavailableReason();
-  const firstSync = useSyncStore((state) => state.syncStatus?.state === 'syncing' && state.syncStatus.lastUpdatedAt === null);
+  const firstSync = useSyncStore(selectLoadingInbox);
 
   const visible = useMemo(() => applyPending(threads, pending), [threads, pending]);
   const items = useMemo(() => selectItems(visible, { nav, filters, query, scope }), [visible, nav, filters, query, scope]);
@@ -89,7 +96,7 @@ export function ThreadList() {
   const inYourPrs = nav.kind === 'authored' && nav.subject === 'pr';
   const mergedBranches = useDeleteMergedBranches(inYourPrs ? deletableYourPrs(items.map((item) => item.thread)) : [], inYourPrs);
   const showRepoName = showsRepoName(nav, scope, query);
-  const showCategory = nav.kind === 'inbox' || (nav.kind === 'attention' && nav.category === undefined);
+  const showCategory = nav.kind === 'attention' && nav.category === undefined;
   const showTeams = isTeamList(nav);
   const { exiting, entering, sliding } = useRowMotion(items, rowOffsets, JSON.stringify([nav, filters, query, scope]));
 
@@ -102,7 +109,7 @@ export function ThreadList() {
     virtualizer,
     focusedId,
     setFocusedId: useViewStore.getState().setFocusedId,
-    setOpenId: useViewStore.getState().setOpenId,
+    open,
     selection,
     setSelection: useViewStore.getState().setSelection,
   });
@@ -151,7 +158,7 @@ export function ThreadList() {
       return;
     }
     if (target === null) {
-      focusWithRing(document.getElementById('thread-list'));
+      focusAfterLastInput(document.getElementById('thread-list'));
     } else {
       focusRowAfterRender();
     }
@@ -244,7 +251,7 @@ export function ThreadList() {
               entering={entering.has(item.key)}
               unavailableReason={unavailableReason}
               onAction={handleRowAction}
-              onOpen={(id) => useViewStore.getState().setOpenId(id)}
+              onOpen={(id) => open(id, 'pointer')}
               onFocusRow={handleFocusRow}
             />
           );

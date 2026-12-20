@@ -1,6 +1,6 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { useInboxStore } from '../../store/inbox-store';
 import { usePreferencesStore } from '../../store/preferences-store';
@@ -9,6 +9,8 @@ import { NO_FILTERS, useViewStore, type NavKey } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { setAnnouncer } from '../live-region/announce';
 import { ThreadList } from './thread-list';
+import { ConversationPane } from '../conversation/conversation-pane';
+import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 
 function thread(overrides: Partial<Thread>): Thread {
   return {
@@ -31,6 +33,8 @@ function thread(overrides: Partial<Thread>): Thread {
     closeReason: null,
     unread: true,
     updatedAt: '2026-06-01T12:00:00Z',
+    activityAt: '2026-06-01T12:00:00Z',
+    updates: [],
     bookmarked: true,
     unsubscribed: false,
     isDone: false,
@@ -42,7 +46,7 @@ function thread(overrides: Partial<Thread>): Thread {
 
 /** Threads sorted newest first: "Thread 0" is the newest. */
 function makeThreads(count: number): Thread[] {
-  return Array.from({ length: count }, (_, index) => thread({ id: `id-${index}`, title: `Thread ${index}`, updatedAt: new Date(Date.UTC(2026, 5, 1) - index * 60_000).toISOString() }));
+  return Array.from({ length: count }, (_, index) => thread({ id: `id-${index}`, title: `Thread ${index}`, activityAt: new Date(Date.UTC(2026, 5, 1) - index * 60_000).toISOString() }));
 }
 
 const bookmarked: NavKey = { kind: 'bookmarked' };
@@ -80,7 +84,7 @@ describe('ThreadList', () => {
 
   it('should name each row with its title with its number, unread state, repository, and relative time', () => {
     const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000).toISOString();
-    useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Fix the flaky test', updatedAt: twoHoursAgo })] });
+    useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Fix the flaky test', activityAt: twoHoursAgo })] });
     render(<ThreadList />);
 
     expect(screen.getByRole('row', { name: 'Unread, Fix the flaky test #1, acme/frontend, 2 hours ago' })).toBeInTheDocument();
@@ -162,7 +166,7 @@ describe('ThreadList', () => {
     expect(activeRow()).toHaveAccessibleName(/Thread 0 #1,/);
   });
 
-  it('should set openId on Enter without changing focus', async () => {
+  it('should open the row that ArrowDown moved to on Enter', async () => {
     const user = userEvent.setup();
     useInboxStore.setState({ threads: makeThreads(5) });
     render(<ThreadList />);
@@ -171,7 +175,6 @@ describe('ThreadList', () => {
     await user.keyboard('{ArrowDown}{Enter}');
 
     expect(useViewStore.getState().openId).toBe('id-1');
-    expect(activeRow()).toHaveAccessibleName(/Thread 1 #1,/);
   });
 
   it('should keep the open thread current after the pointer leaves and move current to the next opened thread', async () => {
@@ -240,7 +243,7 @@ describe('ThreadList', () => {
     await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
     const before = activeRow();
 
-    act(() => useInboxStore.setState({ threads: [thread({ id: 'fresh', title: 'Brand new', updatedAt: '2026-07-01T00:00:00Z' }), ...threads] }));
+    act(() => useInboxStore.setState({ threads: [thread({ id: 'fresh', title: 'Brand new', activityAt: '2026-07-01T00:00:00Z' }), ...threads] }));
 
     expect(activeRow()).toBe(before);
     expect(useViewStore.getState().focusedId).toBe('id-3');
@@ -251,7 +254,7 @@ describe('ThreadList', () => {
     const user = userEvent.setup();
     const now = Date.now();
     useInboxStore.setState({
-      threads: [thread({ id: 'today', title: 'Today thread', updatedAt: new Date(now).toISOString() }), thread({ id: 'old', title: 'Old thread', updatedAt: new Date(now - 60 * 86_400_000).toISOString() })],
+      threads: [thread({ id: 'today', title: 'Today thread', activityAt: new Date(now).toISOString() }), thread({ id: 'old', title: 'Old thread', activityAt: new Date(now - 60 * 86_400_000).toISOString() })],
     });
     render(<ThreadList />);
 
@@ -264,7 +267,7 @@ describe('ThreadList', () => {
 
   it('should keep the first visible row in place when a thread arrives in a new date section above it', () => {
     // makeThreads dates are months old, so they share one "Older" section: its header (32px) sits above row 0,
-    // and row n starts at 32 + 56n. At 600px the first visible row is row 10 (592 to 648).
+    // and row n starts at 32 + 64n. At 600px the first visible row is row 8 (544 to 608).
     useInboxStore.setState({ threads: makeThreads(30) });
     render(<ThreadList />);
     const scroller = screen.getByTestId('thread-list-scroller');
@@ -277,14 +280,14 @@ describe('ThreadList', () => {
       scroller.dispatchEvent(new Event('scroll'));
     });
 
-    act(() => useInboxStore.setState({ threads: [thread({ id: 'fresh', title: 'Brand new', updatedAt: new Date().toISOString() }), ...makeThreads(30)] }));
+    act(() => useInboxStore.setState({ threads: [thread({ id: 'fresh', title: 'Brand new', activityAt: new Date().toISOString() }), ...makeThreads(30)] }));
 
-    // A "Today" header (32) and row (56) now sit above the "Older" header, so row 10 moved down 88px.
-    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 688 }));
+    // A "Today" header (32) and row (64) now sit above the "Older" header, so row 8 moved down 96px.
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 696 }));
   });
 
   it.each<[string, NavKey, string]>([
-    ['Inbox is empty', { kind: 'inbox' }, 'No items in Inbox'],
+    ['Inbox is empty', { kind: 'inbox' }, 'No threads in Inbox'],
     ['Need attention is empty', { kind: 'attention' }, 'Nothing needs your attention'],
     ['Bookmarked is empty', bookmarked, 'No bookmarked threads'],
     ['a repo is empty', { kind: 'repo', repo: 'acme/web' }, 'No threads in acme/web'],
@@ -299,7 +302,7 @@ describe('ThreadList', () => {
   });
 
   it.each<[string, NavKey, 'view' | 'all', string]>([
-    ['Inbox', { kind: 'inbox' }, 'view', 'Items in Inbox'],
+    ['Inbox', { kind: 'inbox' }, 'view', 'Threads in Inbox'],
     ['an attention category', { kind: 'attention', category: 'mention' }, 'view', 'Items in Mentioned you'],
     ['Your PRs', { kind: 'authored', subject: 'pr' }, 'view', 'Threads in Your PRs'],
     ['a repo', { kind: 'repo', repo: 'acme/web' }, 'view', 'Threads in acme/web'],
@@ -336,7 +339,7 @@ describe('ThreadList', () => {
   });
 
   it('should show skeleton rows during the first sync only while the inbox is empty', () => {
-    useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: null } });
+    useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: null, firstSyncLeft: 0 } });
     render(<ThreadList />);
 
     expect(screen.getByRole('status', { name: 'Loading threads' })).toBeInTheDocument();
@@ -351,7 +354,7 @@ describe('ThreadList', () => {
 
     it('should filter the rows on each keystroke', async () => {
       const user = userEvent.setup();
-      useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Fix login' }), thread({ id: 'b', title: 'Fix logout', updatedAt: '2026-05-01T12:00:00Z' }), thread({ id: 'c', title: 'Add docs', updatedAt: '2026-04-01T12:00:00Z' })] });
+      useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Fix login' }), thread({ id: 'b', title: 'Fix logout', activityAt: '2026-05-01T12:00:00Z' }), thread({ id: 'c', title: 'Add docs', activityAt: '2026-04-01T12:00:00Z' })] });
       render(<ThreadList />);
 
       await user.type(search(), 'fix');
@@ -364,7 +367,7 @@ describe('ThreadList', () => {
 
     it('should show repository names for All repositories', async () => {
       const user = userEvent.setup();
-      useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Fix login', bookmarked: true }), thread({ id: 'b', title: 'Fix logout', orgLogin: 'beta', repoFullName: 'beta/api', bookmarked: false, updatedAt: '2026-05-01T12:00:00Z' })] });
+      useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Fix login', bookmarked: true }), thread({ id: 'b', title: 'Fix logout', orgLogin: 'beta', repoFullName: 'beta/api', bookmarked: false, activityAt: '2026-05-01T12:00:00Z' })] });
       useViewStore.setState({ nav: { kind: 'repo', repo: 'acme/frontend' } });
       render(<ThreadList />);
 
@@ -380,7 +383,7 @@ describe('ThreadList', () => {
 
     it('should not move list focus when j is typed in the field', async () => {
       const user = userEvent.setup();
-      useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Jam one' }), thread({ id: 'b', title: 'Jam two', updatedAt: '2026-05-01T12:00:00Z' })] });
+      useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Jam one' }), thread({ id: 'b', title: 'Jam two', activityAt: '2026-05-01T12:00:00Z' })] });
       render(<ThreadList />);
       focusFirstRow();
       await user.click(search());
@@ -690,7 +693,7 @@ describe('ThreadList', () => {
 
       await user.type(screen.getByRole('textbox', { name: 'Search titles and numbers' }), 'login');
 
-      expect(screen.getByRole('heading', { name: 'No items match the filters' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'No threads match the filters' })).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Clear filters' }));
       expect(screen.getAllByRole('row')).toHaveLength(1);
     });
@@ -733,7 +736,7 @@ describe('ThreadList', () => {
         arrange: () => {
           useInboxStore.setState({ threads: [] });
           useViewStore.setState({ nav: { kind: 'attention' } });
-          useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: null } });
+          useSyncStore.setState({ syncStatus: { state: 'syncing', lastUpdatedAt: null, firstSyncLeft: 0 } });
         },
         check: () => {
           expect(screen.getByRole('status', { name: 'Loading items' })).toBeInTheDocument();
@@ -783,7 +786,7 @@ describe('ThreadList', () => {
   describe('triage actions', () => {
     const org: NavKey = { kind: 'repo', repo: 'acme/frontend' };
     const ok = { threads: [], removedThreadIds: [] };
-    const sync = { state: 'idle', lastUpdatedAt: null } as const;
+    const sync = { state: 'idle', lastUpdatedAt: null, firstSyncLeft: null } as const;
     // Threads that are not bookmarked, so Done removes them from the view.
     const plain = (count: number) => makeThreads(count).map((item) => ({ ...item, bookmarked: false }));
     const row = (title: string) => screen.getByRole('row', { name: new RegExp(`${title} #1,`) });
@@ -876,6 +879,31 @@ describe('ThreadList', () => {
       await settled();
     });
 
+    it.each([
+      { input: 'a click', ring: false, press: (user: ReturnType<typeof userEvent.setup>) => user.click(rowButton('Thread 0', 'Mark as done')) },
+      {
+        input: 'a key',
+        ring: true,
+        press: async (user: ReturnType<typeof userEvent.setup>) => {
+          act(() => rowButton('Thread 0', 'Mark as done').focus());
+          await user.keyboard('{Enter}');
+        },
+      },
+    ])('should show a focus ring on the next row only when $input marks a row as done', async ({ ring, press }) => {
+      const user = userEvent.setup();
+      installTauriMocks({ mark_done: () => ok, get_inbox: () => ({ threads: plain(3).slice(1), sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }) });
+      useInboxStore.setState({ threads: plain(3) });
+      render(<ThreadList />);
+      const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+
+      await press(user);
+
+      expect(activeRow()).toHaveAccessibleName(/Thread 1 #1,/);
+      expect(focus).toHaveBeenLastCalledWith(expect.objectContaining({ focusVisible: ring }));
+      focus.mockRestore();
+      await settled();
+    });
+
     it('should clear openId when the open thread is marked as done', async () => {
       const user = userEvent.setup();
       installTauriMocks({ mark_done: () => ok, get_inbox: () => ({ threads: plain(3).slice(1), sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }) });
@@ -906,7 +934,7 @@ describe('ThreadList', () => {
       const user = userEvent.setup();
       const markDone = vi.fn(() => ok);
       installTauriMocks({ mark_done: markDone });
-      useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null } });
+      useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } });
       useInboxStore.setState({ threads: plain(2) });
       useViewStore.setState({ selection: new Set(['id-0']) });
       render(<ThreadList />);
@@ -919,6 +947,108 @@ describe('ThreadList', () => {
 
       expect(markDone).not.toHaveBeenCalled();
       expect(row('Thread 0')).toBeInTheDocument();
+    });
+  });
+
+  describe('opening a thread', () => {
+    /** Lets the animation frame that moves focus after an open run, inside `act` so the focus event's updates are flushed. */
+    function afterFrame() {
+      return act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    }
+
+    function ListWithPane() {
+      useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
+      return (
+        <>
+          <section id="thread-list" data-pane="list" tabIndex={-1} aria-label="Thread list">
+            <ThreadList />
+          </section>
+          <section id="conversation-pane" data-pane="content" tabIndex={-1} aria-label="Conversation">
+            <ConversationPane />
+          </section>
+        </>
+      );
+    }
+
+    beforeEach(() => {
+      usePreferencesStore.setState({ singleKeyShortcuts: true });
+      installTauriMocks({
+        get_cached_conversation: () => null,
+        fetch_conversation: () => new Promise(() => undefined),
+        mark_done: ({ ids }) => ({ threads: [], removedThreadIds: ids }),
+      });
+    });
+
+    afterEach(() => {
+      useInboxStore.setState(useInboxStore.getInitialState(), true);
+      useViewStore.setState(useViewStore.getInitialState(), true);
+    });
+
+    it("should focus the opened thread's body when Enter opens a row", async () => {
+      const user = userEvent.setup();
+      useInboxStore.setState({ threads: makeThreads(3) });
+      render(<ListWithPane />);
+
+      focusFirstRow();
+      await user.keyboard('{ArrowDown}{Enter}');
+
+      await afterFrame();
+      expect(screen.getByRole('region', { name: 'Thread 1 #1' })).toHaveFocus();
+    });
+
+    it("should focus the opened thread's body when a row is clicked", async () => {
+      const user = userEvent.setup();
+      useInboxStore.setState({ threads: makeThreads(3) });
+      render(<ListWithPane />);
+
+      await user.click(screen.getByRole('row', { name: /Thread 2 #1,/ }));
+
+      await afterFrame();
+      expect(screen.getByRole('region', { name: 'Thread 2 #1' })).toHaveFocus();
+    });
+
+    it("should focus the opened thread's body when Enter is pressed again on the open row", async () => {
+      const user = userEvent.setup();
+      useInboxStore.setState({ threads: makeThreads(3) });
+      render(<ListWithPane />);
+
+      focusFirstRow();
+      await user.keyboard('{Enter}');
+      await afterFrame();
+      expect(screen.getByRole('region', { name: 'Thread 0 #1' })).toHaveFocus();
+      act(() => screen.getAllByRole('row')[0].focus());
+      await user.keyboard('{Enter}');
+
+      await afterFrame();
+      expect(screen.getByRole('region', { name: 'Thread 0 #1' })).toHaveFocus();
+    });
+
+    it('should return to the opened row with Ctrl+2 after a click opened it, though the click did not focus the row', async () => {
+      const user = userEvent.setup();
+      useInboxStore.setState({ threads: makeThreads(3) });
+      render(<ListWithPane />);
+
+      // WebKit does not focus a row on click, so a plain click event stands in for it.
+      fireEvent.click(screen.getByRole('row', { name: /Thread 2 #1,/ }));
+      await afterFrame();
+      expect(screen.getByRole('region', { name: 'Thread 2 #1' })).toHaveFocus();
+      await user.keyboard('{Control>}2{/Control}');
+
+      expect(screen.getByRole('row', { name: /Thread 2 #1,/ })).toHaveFocus();
+    });
+
+    it('should move focus to the next row when e marks the open thread done from its body', async () => {
+      const user = userEvent.setup();
+      useInboxStore.setState({ threads: makeThreads(3) });
+      render(<ListWithPane />);
+
+      await user.click(screen.getByRole('row', { name: /Thread 1 #1,/ }));
+      await afterFrame();
+      expect(screen.getByRole('region', { name: 'Thread 1 #1' })).toHaveFocus();
+      await user.keyboard('e');
+      await afterFrame();
+
+      expect(screen.getByRole('row', { name: /Thread 2 #1,/ })).toHaveFocus();
     });
   });
 });

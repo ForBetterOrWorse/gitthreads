@@ -1,17 +1,13 @@
-import { CheckIcon, CopyIcon } from '@primer/octicons-react';
 import { Button, Heading, Stack, Text } from '@primer/react';
-import { arch, platform, version as osVersion } from '@tauri-apps/plugin-os';
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { openLink } from '../../ipc/commands';
 import { LICENSE_URL, NEW_ISSUE_URL, RELEASES_URL } from '../../release-page';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import changelog from '../../../CHANGELOG.md?raw';
-import { announce } from '../live-region/announce';
+import { DiagnosticLogDialog } from '../dialogs/diagnostic-log-dialog';
 import { Link } from '../link';
 import styles from './about-settings.module.css';
 import { parseReleaseNotes } from './release-notes';
-
-const COPIED_RESET_MS = 2000;
 
 function formatDate(date: string): string {
   return new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
@@ -35,15 +31,8 @@ export function AboutHeading() {
 
 export function AboutSettings() {
   const currentVersion = useAppUpdateStore((state) => state.appUpdate?.currentVersion);
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) {
-      return undefined;
-    }
-    const timer = setTimeout(() => setCopied(false), COPIED_RESET_MS);
-    return () => clearTimeout(timer);
-  }, [copied]);
+  const [logOpen, setLogOpen] = useState(false);
+  const logButtonRef = useRef<HTMLButtonElement>(null);
 
   // The version arrives from Rust a moment after launch, so the page holds back until it knows which notes to show.
   if (!currentVersion) {
@@ -54,17 +43,6 @@ export function AboutSettings() {
 
   function handleOpen(address: string) {
     void openLink(address);
-  }
-
-  function handleCopy() {
-    const diagnostics = [`GitThreads ${currentVersion}`, `OS: ${platform()} ${osVersion()}`, `Architecture: ${arch()}`].join('\n');
-    navigator.clipboard
-      .writeText(diagnostics)
-      .then(() => {
-        announce('Diagnostics copied');
-        setCopied(true);
-      })
-      .catch(() => announce("Couldn't copy the diagnostics."));
   }
 
   return (
@@ -84,8 +62,8 @@ export function AboutSettings() {
           <Link underline as="button" type="button" onClick={() => handleOpen(NEW_ISSUE_URL)}>
             Report a bug
           </Link>
-          <Button size="small" leadingVisual={copied ? CheckIcon : CopyIcon} onClick={handleCopy}>
-            {copied ? 'Copied' : 'Copy diagnostics'}
+          <Button ref={logButtonRef} size="small" onClick={() => setLogOpen(true)}>
+            View diagnostic log
           </Button>
         </Stack>
       </Stack>
@@ -124,6 +102,7 @@ export function AboutSettings() {
           .
         </Text>
       </Stack>
+      {logOpen ? <DiagnosticLogDialog returnFocusRef={logButtonRef} onClose={() => setLogOpen(false)} /> : null}
     </Stack>
   );
 }

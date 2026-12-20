@@ -2,6 +2,7 @@ pub mod app_update;
 pub mod backup;
 pub mod conversation;
 pub mod device_sign_in;
+pub mod diagnostics;
 pub mod github_status;
 pub mod inbox;
 pub mod links;

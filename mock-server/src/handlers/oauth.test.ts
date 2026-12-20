@@ -214,6 +214,41 @@ describe('POST /login/oauth/access_token', () => {
   });
 });
 
+describe('scopes of issued tokens', () => {
+  const scopesOf = async (send: (path: string, init: RequestInit) => Promise<Response>, token: unknown) => (await send('/user', { headers: { authorization: `Bearer ${String(token)}` } })).headers.get('x-oauth-scopes');
+
+  it('should issue a token with the requested read:project scope and keep it for a later base-scope flow', async () => {
+    const { state, form, poll, issue, send } = setup();
+    state.deviceOutcome = 'approve';
+    state.deviceAccount = 'mainuser';
+    const withProject = await form('/login/device/code', { client_id: MOCK_CLIENT_ID, scope: 'notifications read:org read:project repo' });
+    const first = await poll(((await withProject.json()) as Record<string, unknown>).device_code);
+
+    expect(first.scope).toBe('notifications,read:org,read:project,repo');
+    expect(await scopesOf(send, first.access_token)).toBe('notifications, read:org, read:project, repo');
+
+    const later = await poll(await issue('approve'));
+
+    expect(later.scope).toBe('notifications,read:org,read:project,repo');
+    expect(await scopesOf(send, later.access_token)).toBe('notifications, read:org, read:project, repo');
+  });
+
+  it('should not give another account the scope, and should keep it on a refreshed token', async () => {
+    const { state, form, poll, issue, send, refresh, signIn } = setup();
+    state.deviceOutcome = 'approve';
+    state.deviceAccount = 'mainuser';
+    const code = ((await (await form('/login/device/code', { client_id: MOCK_CLIENT_ID, scope: 'read:project' })).json()) as Record<string, unknown>).device_code;
+    const first = await poll(code);
+
+    const refreshed = await refresh(first.refresh_token);
+    const other = await poll(await issue('approve', 'otheruser'));
+
+    expect(await scopesOf(send, refreshed.access_token)).toBe('notifications, read:org, read:project, repo');
+    expect(await scopesOf(send, other.access_token)).toBe('notifications, read:org, repo');
+    expect(await scopesOf(send, (await signIn('emptyuser')).access_token)).toBe('notifications, read:org, repo');
+  });
+});
+
 describe('POST /login/oauth/access_token with grant_type=refresh_token', () => {
   it('should issue a new pair that GET /user accepts', async () => {
     const { signIn, refresh, userStatus } = setup();

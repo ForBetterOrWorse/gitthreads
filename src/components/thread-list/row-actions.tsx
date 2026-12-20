@@ -2,6 +2,7 @@ import { BellIcon, BellSlashIcon, BookmarkFillIcon, BookmarkIcon, CheckIcon, Dot
 import { ActionList, ActionMenu, IconButton, Stack, type IconButtonProps } from '@primer/react';
 import { forwardRef } from 'react';
 import { reasonFor } from '../../inbox/github-availability';
+import { isThreadUnread } from '../../inbox/home-of';
 import { itemKey } from '../../inbox/select-items';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
@@ -42,7 +43,7 @@ export function actionsFor(thread: Thread, attention: ThreadAttention | null = n
   }
   return [
     { kind: 'done', label: 'Mark as done', icon: CheckIcon },
-    (attention ? attention.unread : thread.unread) ? { kind: 'read', label: 'Mark as read', icon: ReadIcon } : { kind: 'unread', label: 'Mark as unread', icon: DotFillIcon },
+    (attention ? attention.unread : isThreadUnread(thread)) ? { kind: 'read', label: 'Mark as read', icon: ReadIcon } : { kind: 'unread', label: 'Mark as unread', icon: DotFillIcon },
     bookmark,
     thread.unsubscribed ? { kind: 'subscribe', label: 'Subscribe', icon: BellIcon } : { kind: 'unsubscribe', label: 'Unsubscribe', icon: BellSlashIcon },
   ];

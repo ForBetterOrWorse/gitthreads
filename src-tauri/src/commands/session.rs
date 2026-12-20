@@ -1,12 +1,19 @@
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::actions::in_account;
 use crate::alerts;
+use crate::commands::settings;
+use crate::db::permissions;
 use secrecy::SecretString;
 
 use crate::auth::credentials::Credential;
 use crate::auth::session::{self, PreparedSignIn};
 use crate::auth::token::trimmed;
-use crate::dto::{LaunchState, Session, SessionStatus, SignInError, SignOutError, TokenCheck};
+use crate::diagnostics::event::SignInMethod;
+use crate::diagnostics::{self, DiagEvent};
+use crate::dto::{
+    AuthMethod, LaunchState, Session, SessionStatus, SignInError, SignOutError, TokenCheck,
+};
 use crate::state::AppState;
 use crate::storage::webview_store_id;
 use crate::window;
@@ -70,6 +77,9 @@ pub async fn commit_sign_in(
     state.stop_sync();
     // After the session lock: a refresh in flight must not overwrite the new credential.
     let credential_lock = state.auth.lock_credential().await;
+    // A new token for the same account can add or drop `read:project`, which changes the setting
+    // while the window stays on the same page.
+    let project_settings_before = in_account(&state.db, permissions::read).ok();
     // The sign-in screen runs in the sign-in screen's store, so no webview holds the account's
     // store when a marked folder's erase is finished here. WebKit may still be tearing down the
     // erased account's last page, which `remove_store` waits out.
@@ -98,9 +108,20 @@ pub async fn commit_sign_in(
         }
     };
     *current = session.clone();
+    diagnostics::record(DiagEvent::SessionSignedIn {
+        method: match session.auth_method {
+            Some(AuthMethod::OAuth) => SignInMethod::DeviceFlow,
+            _ => SignInMethod::Token,
+        },
+    });
     drop(credential_lock);
     drop(current);
     announce_session(app, &session).await;
+    let same_account = signed_in.as_ref().map(|account| account.id)
+        == session.account.as_ref().map(|account| account.id);
+    if same_account && let Some(before) = project_settings_before {
+        settings::emit_if_settings_changed(app, &state.db, before);
+    }
     state.start_sync_after_sign_in(app);
     Ok(session)
 }
@@ -168,13 +189,8 @@ pub async fn erase_account_data(app: AppHandle) -> Result<(), SignOutError> {
         let state = handle.state::<AppState>();
         let _session = state.session.write().await;
         let store_removed = window::remove_store(&handle, account_store);
-        match session::finish_erase(&paths, store_removed).await {
-            Ok(()) => eprintln!("gitthreads: finished erasing account {account_id}"),
-            Err(error) => eprintln!(
-                "gitthreads: could not finish erasing account {account_id}, the next launch \
-                 retries: {error}"
-            ),
-        }
+        // Each step records its own outcome; a failed step leaves the marker for the next launch.
+        let _ = session::finish_erase(&paths, store_removed).await;
     });
     erased.map_err(|failure| failure.error)
 }
@@ -187,6 +203,7 @@ async fn finish_sign_out(
     mut current: tokio::sync::RwLockWriteGuard<'_, Session>,
 ) {
     state.reset_sync_status();
+    diagnostics::record(DiagEvent::SessionSignedOut);
     *current = Session::signed_out(state.config.mock_mode);
     let signed_out = current.clone();
     drop(current);

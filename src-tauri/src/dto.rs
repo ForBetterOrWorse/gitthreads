@@ -70,6 +70,12 @@ impl AttentionCategory {
             AttentionCategory::ApprovalRequested | AttentionCategory::SecurityAlert
         )
     }
+
+    /// Whether an unread item of this category counts toward unread and can raise an alert. A team
+    /// review request is shown in its own list but never asks for the user's attention.
+    pub fn is_alertable(self) -> bool {
+        self != AttentionCategory::TeamReviewRequested
+    }
 }
 
 /// One stored attention event: the GitHub node id of its comment, review, or timeline event (`post` for the
@@ -122,6 +128,68 @@ impl FromStr for AttentionCategory {
         AttentionCategory::ALL
             .into_iter()
             .find(|category| category.as_str() == value)
+            .ok_or(ParseEnumError)
+    }
+}
+
+/// What kind of real update one event of a thread was. Housekeeping (labels, edits, cross-references,
+/// review requests for someone else) has no kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum UpdateKind {
+    Opened,
+    Commented,
+    Reviewed,
+    Approved,
+    ChangesRequested,
+    Pushed,
+    Merged,
+    Closed,
+    Reopened,
+    ReviewRequested,
+    Assigned,
+}
+
+impl UpdateKind {
+    pub const ALL: [UpdateKind; 11] = [
+        UpdateKind::Opened,
+        UpdateKind::Commented,
+        UpdateKind::Reviewed,
+        UpdateKind::Approved,
+        UpdateKind::ChangesRequested,
+        UpdateKind::Pushed,
+        UpdateKind::Merged,
+        UpdateKind::Closed,
+        UpdateKind::Reopened,
+        UpdateKind::ReviewRequested,
+        UpdateKind::Assigned,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UpdateKind::Opened => "opened",
+            UpdateKind::Commented => "commented",
+            UpdateKind::Reviewed => "reviewed",
+            UpdateKind::Approved => "approved",
+            UpdateKind::ChangesRequested => "changes-requested",
+            UpdateKind::Pushed => "pushed",
+            UpdateKind::Merged => "merged",
+            UpdateKind::Closed => "closed",
+            UpdateKind::Reopened => "reopened",
+            UpdateKind::ReviewRequested => "review-requested",
+            UpdateKind::Assigned => "assigned",
+        }
+    }
+}
+
+impl FromStr for UpdateKind {
+    type Err = ParseEnumError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        UpdateKind::ALL
+            .into_iter()
+            .find(|kind| kind.as_str() == value)
             .ok_or(ParseEnumError)
     }
 }
@@ -475,6 +543,11 @@ pub struct Thread {
     pub close_reason: Option<CloseReason>,
     pub unread: bool,
     pub updated_at: String,
+    /// GitHub's `updated_at` of the last notification that carried a real update. Lists sort by it.
+    pub activity_at: String,
+    /// The kinds of the real updates since the user last read the thread, newest first. Empty when the
+    /// thread is read.
+    pub updates: Vec<UpdateKind>,
     pub bookmarked: bool,
     /// GitHub's `ignored` for the thread, stored from the last subscription response.
     pub unsubscribed: bool,
@@ -587,14 +660,18 @@ pub enum SyncState {
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct SyncStatus {
     pub last_updated_at: Option<String>,
+    /// Present while the first sync since sign-in is still loading the inbox: how many threads still
+    /// wait for their first activity check before they show. `0` before the first listing arrives.
+    pub first_sync_left: Option<u32>,
     #[serde(flatten)]
     pub state: SyncState,
 }
 
 impl SyncStatus {
-    pub fn idle(last_updated_at: Option<String>) -> Self {
+    pub fn idle(last_updated_at: Option<String>, first_sync_left: Option<u32>) -> Self {
         Self {
             last_updated_at,
+            first_sync_left,
             state: SyncState::Idle,
         }
     }
@@ -668,7 +745,8 @@ impl InboxChanged {
 }
 
 /// What changed the stored threads outside any triage command. `FirstSync` is a sync of an account
-/// whose first sync since sign-in has not finished, and `Refresh` is the sync a Refresh press started;
+/// whose first sync since sign-in has not finished, which lasts until every thread had its first
+/// activity check, and `Refresh` is the sync a Refresh press started;
 /// the UI applies both at once instead of holding them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -1015,6 +1093,60 @@ pub struct ConversationBranch {
     pub name: String,
     pub ref_id: String,
     pub repo_name_with_owner: String,
+}
+
+/// Whether the current credential grants optional project access.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum ProjectScopeStatus {
+    Unknown,
+    Missing,
+    Granted,
+    WriteAccess,
+}
+
+impl ProjectScopeStatus {
+    pub fn as_db(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Missing => "missing",
+            Self::Granted => "granted",
+            Self::WriteAccess => "write_access",
+        }
+    }
+
+    pub fn from_db(value: &str) -> Self {
+        match value {
+            "missing" => Self::Missing,
+            "granted" => Self::Granted,
+            "write_access" => Self::WriteAccess,
+            "unknown" => Self::Unknown,
+            other => panic!("unknown project scope status in database: {other}"),
+        }
+    }
+}
+
+/// Settings shown in the Permissions section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct ReadProjectChangesSettings {
+    pub enabled: bool,
+    pub turned_off_by_app: bool,
+    pub scope_status: ProjectScopeStatus,
+}
+
+/// Whether project events were included in a conversation query, or hidden with their count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum ProjectEvents {
+    Included,
+    Hidden {
+        #[ts(type = "number")]
+        count: i64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1539,6 +1671,8 @@ pub struct Conversation {
     pub branch: Option<ConversationBranch>,
     /// Set only when `kind` is `ciRun`.
     pub ci_run: Option<CiRun>,
+    /// Present only on issue and pull request conversations.
+    pub project_events: Option<ProjectEvents>,
     pub fetched_for_updated_at: String,
 }
 

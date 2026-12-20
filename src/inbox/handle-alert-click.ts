@@ -1,9 +1,8 @@
-import { focusWithRing } from '../hooks/focus-pane';
+import { focusOpenedContent } from '../hooks/focus-pane';
 import type { AlertClicked } from '../ipc/bindings/AlertClicked';
 import { useInboxStore } from '../store/inbox-store';
 import { NO_FILTERS, useViewStore, type NavKey } from '../store/view-store';
 import { homeNav } from './home-of';
-import { findRow } from './load-held-items';
 import { itemKey, selectItems } from './select-items';
 
 /** Shows what a clicked desktop alert points at: its item in the list it belongs to, or Inbox for a summary or an item that is gone. */
@@ -33,5 +32,5 @@ export function handleAlertClick({ target }: AlertClicked) {
   view.setNav(nav);
   view.setOpenId(key);
   view.setFocusedId(key);
-  requestAnimationFrame(() => focusWithRing(findRow(key)));
+  focusOpenedContent('key');
 }

@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import type { SignInError } from '../../ipc/bindings/SignInError';
-import { isSignInError } from '../../ipc/commands';
+import { getReadProjectChanges, isSignInError } from '../../ipc/commands';
+import { onReadProjectChangesChanged } from '../../ipc/events';
 import { useSessionStore } from '../../store/session-store';
 import { clearNoExpiryDismissal } from '../../store/storage-keys';
 import { TokenPanel } from '../sign-in/token-panel';
@@ -15,6 +16,26 @@ export function ReplaceTokenForm() {
   const [error, setError] = useState<SignInError | null>(null);
   const [busy, setBusy] = useState(false);
   const unavailableReason = useGithubUnavailableReason();
+  const [keepProjectScope, setKeepProjectScope] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      getReadProjectChanges()
+        .then((settings) => {
+          if (active) {
+            setKeepProjectScope(settings.enabled);
+          }
+        })
+        .catch(() => null);
+    };
+    refresh();
+    const unlisten = onReadProjectChangesChanged(refresh).catch(() => null);
+    return () => {
+      active = false;
+      void unlisten.then((stop) => stop?.());
+    };
+  }, []);
 
   async function handleSubmit(token: string) {
     setBusy(true);
@@ -50,6 +71,7 @@ export function ReplaceTokenForm() {
       successText="Token replaced."
       mockTokens={mockMode && login ? [`ghp_${login}`, `ghp_2_${login}`] : undefined}
       unavailableReason={unavailableReason}
+      keepProjectScope={keepProjectScope}
     />
   );
 }

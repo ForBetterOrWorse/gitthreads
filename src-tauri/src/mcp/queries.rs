@@ -477,9 +477,9 @@ mod tests {
         conn.execute(
             "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
                 repo_html_url, subject_type, subject_title, subject_url, subject_number, reason,
-                unread_remote, local_unread, updated_at, bookmarked, is_done)
+                unread_remote, local_unread, updated_at, bookmarked, is_done, activity_at)
              VALUES (?1, ?2, ?3, ?4, 0, ?5, 'Issue', ?6, ?7, 12, 'mention',
-                ?8, ?9, ?10, ?11, ?12)",
+                ?8, ?9, ?10, ?11, ?12, ?10)",
             params![
                 row.id,
                 row.repo,
@@ -576,7 +576,7 @@ mod tests {
             summary.unread_count,
             threads::unread_item_count(&conn).unwrap()
         );
-        assert_eq!(summary.unread_count, 4);
+        assert_eq!(summary.unread_count, 3);
         assert_eq!(summary.account.login, "octo");
         assert!(summary.mock_mode);
         assert_eq!(
@@ -621,7 +621,7 @@ mod tests {
     fn should_serialize_the_summary_in_camel_case() {
         let (_dir, conn) = seeded();
         let value = serde_json::to_value(inbox_summary(&conn, false).unwrap()).unwrap();
-        assert_eq!(value["unreadCount"], 4);
+        assert_eq!(value["unreadCount"], 3);
         assert_eq!(value["bookmarkedCount"], 2);
         assert_eq!(value["mockMode"], false);
         assert_eq!(value["attention"]["mention"]["total"], 2);
@@ -799,6 +799,7 @@ mod tests {
             items,
             branch: None,
             ci_run: None,
+            project_events: None,
             fetched_for_updated_at: fetched_for.into(),
         };
         conversations::put(

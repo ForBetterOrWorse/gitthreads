@@ -1,0 +1,35 @@
+... on AddedToProjectV2Event {
+  id
+  createdAt
+  actor {
+    login
+  }
+  project {
+    title
+    url
+  }
+}
+... on RemovedFromProjectV2Event {
+  id
+  createdAt
+  actor {
+    login
+  }
+  project {
+    title
+    url
+  }
+}
+... on ProjectV2ItemStatusChangedEvent {
+  id
+  createdAt
+  actor {
+    login
+  }
+  project {
+    title
+    url
+  }
+  previousStatus
+  status
+}

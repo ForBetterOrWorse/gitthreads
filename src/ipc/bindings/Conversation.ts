@@ -5,6 +5,7 @@ import type { ConversationBranch } from "./ConversationBranch";
 import type { ConversationItem } from "./ConversationItem";
 import type { ConversationKind } from "./ConversationKind";
 import type { ConversationState } from "./ConversationState";
+import type { ProjectEvents } from "./ProjectEvents";
 
 export type Conversation = { threadId: string, kind: ConversationKind, title: string, number: number | null, state: ConversationState | null, 
 /**
@@ -14,4 +15,8 @@ closeReason: CloseReason | null, htmlUrl: string, items: Array<ConversationItem>
 /**
  * Set only when `kind` is `ciRun`.
  */
-ciRun: CiRun | null, fetchedForUpdatedAt: string, };
+ciRun: CiRun | null, 
+/**
+ * Present only on issue and pull request conversations.
+ */
+projectEvents: ProjectEvents | null, fetchedForUpdatedAt: string, };

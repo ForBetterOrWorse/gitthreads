@@ -28,6 +28,8 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     closeReason: null,
     unread: true,
     updatedAt: '2026-01-01T00:00:00Z',
+    activityAt: '2026-01-01T00:00:00Z',
+    updates: [],
     bookmarked: false,
     unsubscribed: false,
     isDone: false,
@@ -75,12 +77,10 @@ describe('buildNavTree', () => {
     expect(tree.bookmarkedUnread).toBe(2);
   });
 
-  it('should add up the sidebar badges to the unread item count', () => {
-    const tree = buildNavTree([makeThread({ attention: [item('mention')] }), makeThread({ unread: false, attention: [item('approval-requested', false)] }), makeThread()], 'me');
+  it('should count a thread once in Inbox, however many of its items are unread', () => {
+    const tree = buildNavTree([makeThread({ attention: [item('mention'), item('assign')] }), makeThread({ unread: false, attention: [item('approval-requested', false)] }), makeThread()], 'me');
 
-    const repoUnread = [...tree.groups.viewer, ...tree.groups.organizations, ...tree.groups.people].reduce((sum, owner) => sum + owner.repos.reduce((total, repo) => total + repo.unread, 0), 0);
-    expect(tree.attention.unread + tree.authored.prs + tree.authored.issues + repoUnread).toBe(3);
-    expect(tree.inboxUnread).toBe(3);
+    expect(tree.inboxUnread).toBe(2);
   });
 
   describe('owner groups', () => {

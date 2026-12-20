@@ -509,8 +509,17 @@ export function describeSettingsConnection(offline: boolean, rateLimitResumeAt: 
 /** What a failed sign-in request says when the cause is GitHub or the connection, not the token. */
 export type SignInProblem = { kind: 'offline' } | { kind: 'rateLimited'; resumeAt: string } | { kind: 'serverError' };
 
-/** `replaceToken` is Replace token in Settings. It words the server error for that action. */
-export type SignInPurpose = 'signIn' | 'replaceToken';
+/** `replaceToken` is Replace token in Settings, and `readProjectChanges` is turning on Read project changes. Each words the errors for that action. */
+export type SignInPurpose = 'signIn' | 'replaceToken' | 'readProjectChanges';
+
+/** Shown under the Read project changes switch when turning it on fails for a reason other than GitHub or the connection. */
+export const READ_PROJECT_CHANGES_FAILED = "Couldn't turn on Read project changes. Try again.";
+
+const SERVER_ERROR_TEXT: Record<SignInPurpose, string> = {
+  signIn: "Couldn't sign in. GitHub is having trouble. Try again in a few minutes.",
+  replaceToken: "Couldn't replace the token. GitHub is having trouble. Try again in a few minutes.",
+  readProjectChanges: "Couldn't turn on Read project changes. GitHub is having trouble. Try again in a few minutes.",
+};
 
 /** Narrows a sign-in failure to the three kinds that are about GitHub or the connection, not the token. */
 export function isSignInProblem<T extends SignInError | DeviceSignInFailure>(failure: T): failure is Extract<T, SignInProblem> {
@@ -523,13 +532,16 @@ export function describeSignInProblem(problem: SignInProblem, purpose: SignInPur
     case 'offline':
       return { title: "Can't reach GitHub", text: "Couldn't reach GitHub. Check your connection and try again.", variant: 'warning' };
     case 'rateLimited':
-      return { title: 'Rate limited', text: `Can't sign in while GitHub's rate limit is reached. You can sign in after ${formatTime(problem.resumeAt)}.`, variant: 'warning' };
-    case 'serverError':
       return {
-        title: 'GitHub is having trouble',
-        text: purpose === 'replaceToken' ? "Couldn't replace the token. GitHub is having trouble. Try again in a few minutes." : "Couldn't sign in. GitHub is having trouble. Try again in a few minutes.",
-        variant: 'critical',
+        title: 'Rate limited',
+        text:
+          purpose === 'readProjectChanges'
+            ? `Can't turn on Read project changes while GitHub's rate limit is reached. Try again after ${formatTime(problem.resumeAt)}.`
+            : `Can't sign in while GitHub's rate limit is reached. You can sign in after ${formatTime(problem.resumeAt)}.`,
+        variant: 'warning',
       };
+    case 'serverError':
+      return { title: 'GitHub is having trouble', text: SERVER_ERROR_TEXT[purpose], variant: 'critical' };
   }
 }
 

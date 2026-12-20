@@ -1,6 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { arch, platform, version } from '@tauri-apps/plugin-os';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
@@ -39,11 +38,10 @@ describe('AboutSettings', () => {
     expect(screen.queryByText('add a tray icon')).not.toBeInTheDocument();
   });
 
-  it('should copy the version, operating system, and architecture', async () => {
+  it('should show the diagnostic log in a dialog and copy that text', async () => {
     const user = userEvent.setup();
-    vi.mocked(platform).mockReturnValue('macos');
-    vi.mocked(version).mockReturnValue('15.2');
-    vi.mocked(arch).mockReturnValue('aarch64');
+    const log = 'GitThreads 0.2.0\nOS: macos 15.2\nArchitecture: aarch64\nMemory: app 36 MB, UI 128 MB\n\n2026-12-17T09:41:07Z INFO  app.started version=0.2.0';
+    installTauriMocks({ get_diagnostic_log: () => log });
     render(
       <>
         <LiveRegion />
@@ -51,9 +49,25 @@ describe('AboutSettings', () => {
       </>
     );
 
-    await user.click(screen.getByRole('button', { name: 'Copy diagnostics' }));
+    await user.click(screen.getByRole('button', { name: 'View diagnostic log' }));
+    const region = await screen.findByRole('region', { name: 'Diagnostic log text' });
+    expect(region).toHaveTextContent('Memory: app 36 MB, UI 128 MB');
+    await user.click(screen.getByRole('button', { name: 'Copy' }));
 
-    expect(await navigator.clipboard.readText()).toBe('GitThreads 0.2.0\nOS: macos 15.2\nArchitecture: aarch64');
+    expect(await navigator.clipboard.readText()).toBe(log);
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
+
+  it('should return focus to the button that opened the diagnostic log', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({ get_diagnostic_log: () => 'GitThreads 0.2.0' });
+    render(<AboutSettings />);
+
+    // WebKit doesn't focus a button on click, so the press must not move focus here either.
+    fireEvent.click(screen.getByRole('button', { name: 'View diagnostic log' }));
+    await screen.findByRole('dialog', { name: 'Diagnostic log' });
+    await user.keyboard('{Escape}');
+
+    expect(screen.getByRole('button', { name: 'View diagnostic log' })).toHaveFocus();
   });
 });

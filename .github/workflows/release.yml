@@ -34,17 +34,17 @@ jobs:
           permission-pull-requests: write
           permission-issues: write # release-please labels its release PR
       - id: rp
-        uses: googleapis/release-please-action@v5.0.0
+        uses: googleapis/release-please-action@v5.0.2
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           skip-github-pull-request: true
 
-  # The pull request checks, on every system, run on the release commit before the build.
-  # The ruleset checked the release PR before the merge, but not the merged commit, and the
-  # release PR skips macOS. Other pushes skip this: the release PR's own checks rerun when
-  # release-pr updates it, so a broken main can't be released.
+  # The pull request checks, on every system, run on the release commit alongside the build,
+  # and publish waits for both. The ruleset checked the release PR before the merge, but not
+  # the merged commit, and the release PR skips macOS. Other pushes skip this: the release PR's
+  # own checks rerun when release-pr updates it, so a broken main can't be released.
   ci:
     needs: release-please
     if: needs.release-please.outputs.created == 'true'
@@ -73,7 +73,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-issues: write # release-please labels its release PR
-      - uses: googleapis/release-please-action@v5.0.0
+      - uses: googleapis/release-please-action@v5.0.2
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
@@ -81,8 +81,10 @@ jobs:
           skip-github-release: true
 
   # Runs repository code (pnpm install, the build), so it gets a read-only token.
+  # It doesn't wait for ci: building writes nothing anywhere users can see, and publish
+  # releases nothing until ci has passed too.
   build:
-    needs: [release-please, ci]
+    needs: release-please
     if: needs.release-please.outputs.created == 'true'
     strategy:
       # publish needs every leg, so a failed leg already blocks the release.
@@ -90,7 +92,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-26
             artifact: release-macos
             bundles: app,dmg
             rust-target: aarch64-apple-darwin
@@ -98,7 +100,7 @@ jobs:
             artifact: release-windows
             bundles: nsis
             rust-target: ''
-          - os: ubuntu-22.04
+          - os: ubuntu-24.04
             artifact: release-linux
             bundles: appimage,deb
             rust-target: ''
@@ -162,17 +164,23 @@ jobs:
               bundle=src-tauri/target/aarch64-apple-darwin/release/bundle
               mv "$bundle/dmg/GitThreads_${version}_aarch64.dmg" release-files/
               mv "$bundle/macos/GitThreads.app.tar.gz" "$bundle/macos/GitThreads.app.tar.gz.sig" release-files/
+              platform=macos
               ;;
             Windows)
               bundle=src-tauri/target/release/bundle
               mv "$bundle/nsis/GitThreads_${version}_x64-setup.exe" "$bundle/nsis/GitThreads_${version}_x64-setup.exe.sig" release-files/
+              platform=windows
               ;;
             Linux)
               bundle=src-tauri/target/release/bundle
               mv "$bundle/appimage/GitThreads_${version}_amd64.AppImage" "$bundle/appimage/GitThreads_${version}_amd64.AppImage.sig" release-files/
               mv "$bundle/deb/GitThreads_${version}_amd64.deb" "$bundle/deb/GitThreads_${version}_amd64.deb.sig" release-files/
+              platform=linux
               ;;
           esac
+          # The maps stay out of the app. They go to the release, one archive per system, because a
+          # logged error names a minified file and the maintainer needs the maps of that build.
+          tar -czf "release-files/gitthreads-${version}-sourcemaps-${platform}.tar.gz" -C source-maps .
           ls -l release-files
       - uses: actions/upload-artifact@v7.0.2
         with:
@@ -184,7 +192,7 @@ jobs:
   # Holds a write token, so it runs no repository code: no checkout. It accepts only the exact
   # files it expects from the build legs and builds every URL in latest.json itself.
   publish:
-    needs: [release-please, build]
+    needs: [release-please, ci, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -210,7 +218,7 @@ jobs:
           version="${TAG#v}"
           cd release-files
 
-          # 9 files from the build legs: macOS 3, Windows 2, Linux 4.
+          # 12 files from the build legs: macOS 4, Windows 3, Linux 5.
           expected=(
             "GitThreads_${version}_aarch64.dmg"
             "GitThreads.app.tar.gz"
@@ -221,6 +229,9 @@ jobs:
             "GitThreads_${version}_amd64.AppImage.sig"
             "GitThreads_${version}_amd64.deb"
             "GitThreads_${version}_amd64.deb.sig"
+            "gitthreads-${version}-sourcemaps-macos.tar.gz"
+            "gitthreads-${version}-sourcemaps-windows.tar.gz"
+            "gitthreads-${version}-sourcemaps-linux.tar.gz"
           )
           actual="$(find . -mindepth 1 -printf '%P\n' | sort)"
           wanted="$(printf '%s\n' "${expected[@]}" | sort)"
@@ -274,7 +285,7 @@ jobs:
               }
             }' > latest.json
 
-          # 10 files: the 9 build files and latest.json. --clobber lets a re-run of this job finish.
+          # 13 files: the 12 build files and latest.json. --clobber lets a re-run of this job finish.
           gh release upload "$TAG" "${expected[@]}" latest.json --clobber
 
           # The install section goes last, after a divider, so the changelog comes first.
@@ -289,12 +300,12 @@ jobs:
 
           Download the file for your system.
 
-          | System                | File                                                  |
-          | --------------------- | ----------------------------------------------------- |
-          | macOS (Apple Silicon) | `GitThreads_@VERSION@_aarch64.dmg`                    |
-          | macOS (Intel)         | Not supported                                         |
-          | Windows (x64)         | `GitThreads_@VERSION@_x64-setup.exe`                  |
-          | Linux (x64)           | `GitThreads_@VERSION@_amd64.AppImage` or `_amd64.deb` |
+          | System                | Needs                                        | File                                                  |
+          | --------------------- | -------------------------------------------- | ----------------------------------------------------- |
+          | macOS (Apple Silicon) | macOS 26 or later                            | `GitThreads_@VERSION@_aarch64.dmg`                    |
+          | macOS (Intel)         | Not supported                                |                                                       |
+          | Windows (x64)         | Windows 11                                   | `GitThreads_@VERSION@_x64-setup.exe`                  |
+          | Linux (x64)           | Ubuntu 24.04, Debian 13, or a newer system   | `GitThreads_@VERSION@_amd64.AppImage` or `_amd64.deb` |
 
           ### macOS
 

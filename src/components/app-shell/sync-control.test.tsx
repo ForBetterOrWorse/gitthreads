@@ -11,7 +11,7 @@ import { installTauriMocks } from '../../test/tauri-mocks';
 import { makeThread } from '../conversation/conversation-fixtures';
 import { SyncControl } from './sync-control';
 
-const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z' };
+const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z', firstSyncLeft: null };
 
 function renderControl(syncStatus: SyncStatus | null) {
   useSyncStore.setState({ syncStatus });
@@ -40,7 +40,7 @@ describe('SyncControl', () => {
     expect(useInboxStore.getState().incoming).toBeNull();
   });
 
-  it('should make refresh unavailable with a Checking for updates tooltip and start no second check while a check runs', async () => {
+  it('should make refresh unavailable with a Checking for new notifications tooltip and start no second check while a check runs', async () => {
     const user = userEvent.setup();
     const refresh = vi.fn();
     installTauriMocks({ refresh_inbox: refresh });
@@ -53,7 +53,7 @@ describe('SyncControl', () => {
 
     expect(button).toHaveAttribute('aria-disabled', 'true');
     expect(button).not.toBeDisabled();
-    expect(button).toHaveAccessibleDescription('Checking for updates');
+    expect(button).toHaveAccessibleDescription('Checking for new notifications');
     expect(refresh).not.toHaveBeenCalled();
   });
 

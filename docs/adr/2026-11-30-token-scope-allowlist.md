@@ -3,6 +3,8 @@ date: 2026-11-30
 status: accepted
 amends:
   - 2026-11-17-sign-in-methods.md
+amended-by:
+  - 2026-12-19-optional-permissions.md
 ---
 
 # ADR: Token scope allowlist

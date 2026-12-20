@@ -11,3 +11,6 @@ src-tauri/gen/
 
 # Written by the Rust test should_match_the_ui_rules_fixture. A reformat would fail that test.
 src/test/ui-rules-fixture.json
+
+# GraphQL queries are formatted by hand. Some files are snippets that Rust splices into a query, which Prettier cannot parse alone.
+*.graphql

@@ -15,6 +15,8 @@ use super::fetch::{FetchError, StatusSource};
 use super::parse::{GithubStatus, ParseError, parse};
 use crate::actions::Clock;
 use crate::app_update::wait_until_next_check;
+use crate::diagnostics::event::FailureKind;
+use crate::diagnostics::{DiagEvent, record};
 use crate::dto::GithubStatusCheck;
 use crate::sync::poller::Sleeper;
 
@@ -58,6 +60,23 @@ enum CheckError {
     Parse(#[from] ParseError),
 }
 
+impl CheckError {
+    fn kind(&self) -> FailureKind {
+        match self {
+            CheckError::Fetch(FetchError::Status(status)) if status.is_server_error() => {
+                FailureKind::ServerError
+            }
+            CheckError::Fetch(FetchError::Status(status)) if status.is_client_error() => {
+                FailureKind::ClientError
+            }
+            CheckError::Fetch(FetchError::Status(_)) => FailureKind::Other,
+            CheckError::Fetch(FetchError::Network(_)) => FailureKind::Offline,
+            CheckError::Fetch(FetchError::TooLarge | FetchError::NotText)
+            | CheckError::Parse(_) => FailureKind::BadBody,
+        }
+    }
+}
+
 async fn check(source: &impl StatusSource) -> Result<GithubStatus, CheckError> {
     Ok(parse(&source.summary().await?)?)
 }
@@ -95,7 +114,7 @@ pub async fn run(
                 *last_check.lock().unwrap_or_else(PoisonError::into_inner) =
                     Some(GoodCheck { status, started });
             }
-            Err(error) => eprintln!("gitthreads: GitHub status check failed: {error}"),
+            Err(error) => record(DiagEvent::StatusCheckFailed { kind: error.kind() }),
         }
         emit();
         let next_at = started + CHECK_INTERVAL;

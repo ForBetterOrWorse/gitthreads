@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ruleId } from '../../inbox/rule-id';
 import type { AlertRule } from '../../ipc/bindings/AlertRule';
 import type { AlertScope } from '../../ipc/bindings/AlertScope';
+import type { AttentionCategory } from '../../ipc/bindings/AttentionCategory';
 import { getAlertRules, setAlertRules } from '../../ipc/commands';
 import type { AlertPage } from '../../store/view-store';
 import styles from './alert-settings.module.css';
@@ -31,6 +32,8 @@ export function AlertSettings({ page }: { page: AlertPage }) {
   const enabled = useMemo(() => new Map((rules ?? []).map((rule) => [ruleId(rule.scope, rule.key), rule.enabled])), [rules]);
   // Rust lists every group and category rule. A missing owner or repo rule means On.
   const isOn = useCallback((scope: AlertScope, key: string) => enabled.get(ruleId(scope, key)) ?? true, [enabled]);
+  // Only a category Rust lists a rule for can alert, so only those get a row.
+  const categories = useMemo(() => (rules ?? []).filter((rule) => rule.scope === 'category').map((rule) => rule.key as AttentionCategory), [rules]);
 
   useEffect(() => {
     let active = true;
@@ -66,5 +69,5 @@ export function AlertSettings({ page }: { page: AlertPage }) {
     return null;
   }
 
-  return <RuleSettings page={page} isOn={isOn} hasFailed={(scope, key) => failedIds.has(ruleId(scope, key))} onChange={change} wording={WORDING} />;
+  return <RuleSettings page={page} isOn={isOn} hasFailed={(scope, key) => failedIds.has(ruleId(scope, key))} onChange={change} wording={WORDING} categories={categories} />;
 }

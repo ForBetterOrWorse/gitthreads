@@ -23,6 +23,7 @@ export type EventTable = {
   'device-sign-in-failed': DeviceSignInFailed;
   'app-update-changed': AppUpdate;
   'window-visibility': WindowVisibility;
+  'read-project-changes-changed': null;
 };
 
 export type EventName = keyof EventTable;
@@ -77,4 +78,9 @@ export function onAppUpdateChanged(callback: (payload: AppUpdate) => void): Prom
 
 export function onWindowVisibility(callback: (payload: WindowVisibility) => void): Promise<UnlistenFn> {
   return subscribe('window-visibility', callback);
+}
+
+/** The Read project changes setting or its scope status changed. Read it again with `getReadProjectChanges`. */
+export function onReadProjectChangesChanged(callback: () => void): Promise<UnlistenFn> {
+  return subscribe('read-project-changes-changed', () => callback());
 }

@@ -1,6 +1,7 @@
 import { ArrowLeftIcon, CheckIcon } from '@primer/octicons-react';
 import { Banner, Heading, IconButton, Label, Stack } from '@primer/react';
 import { useEffect, useRef } from 'react';
+import { backShortcut } from '../../hooks/use-back-shortcut';
 import type { Incident } from '../../ipc/bindings/Incident';
 import type { ServiceState } from '../../ipc/bindings/ServiceState';
 import type { UpdateStage } from '../../ipc/bindings/UpdateStage';
@@ -99,7 +100,7 @@ export function GithubStatusPage({ onBack }: GithubStatusPageProps) {
     <div className={styles.page}>
       <header className={styles.header}>
         <Stack direction="horizontal" align="center" gap="condensed" wrap="wrap">
-          <IconButton icon={ArrowLeftIcon} aria-label={BACK_LABELS[returnScreen]} variant="invisible" onClick={onBack} />
+          <IconButton icon={ArrowLeftIcon} aria-label={BACK_LABELS[returnScreen]} description={BACK_LABELS[returnScreen]} variant="invisible" keybindingHint={backShortcut()} onClick={onBack} />
           <Heading as="h1" variant="medium" ref={headingRef} tabIndex={-1} className={styles.heading}>
             GitHub status
           </Heading>

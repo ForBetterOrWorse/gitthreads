@@ -23,6 +23,8 @@ export function makeThread(overrides: Partial<Thread> = {}): Thread {
     closeReason: null,
     unread: false,
     updatedAt: '2026-06-01T12:00:00Z',
+    activityAt: '2026-06-01T12:00:00Z',
+    updates: [],
     bookmarked: false,
     unsubscribed: false,
     isDone: false,
@@ -44,6 +46,7 @@ export function makeConversation(overrides: Partial<Conversation> = {}): Convers
     items: [],
     branch: null,
     ciRun: null,
+    projectEvents: { kind: 'hidden', count: 0 },
     fetchedForUpdatedAt: '2026-06-01T12:00:00Z',
     ...overrides,
   };
