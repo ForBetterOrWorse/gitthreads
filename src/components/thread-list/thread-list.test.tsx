@@ -879,6 +879,31 @@ describe('ThreadList', () => {
       await settled();
     });
 
+    it.each([
+      { input: 'a click', ring: false, press: (user: ReturnType<typeof userEvent.setup>) => user.click(rowButton('Thread 0', 'Mark as done')) },
+      {
+        input: 'a key',
+        ring: true,
+        press: async (user: ReturnType<typeof userEvent.setup>) => {
+          act(() => rowButton('Thread 0', 'Mark as done').focus());
+          await user.keyboard('{Enter}');
+        },
+      },
+    ])('should show a focus ring on the next row only when $input marks a row as done', async ({ ring, press }) => {
+      const user = userEvent.setup();
+      installTauriMocks({ mark_done: () => ok, get_inbox: () => ({ threads: plain(3).slice(1), sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }) });
+      useInboxStore.setState({ threads: plain(3) });
+      render(<ThreadList />);
+      const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+
+      await press(user);
+
+      expect(activeRow()).toHaveAccessibleName(/Thread 1 #1,/);
+      expect(focus).toHaveBeenLastCalledWith(expect.objectContaining({ focusVisible: ring }));
+      focus.mockRestore();
+      await settled();
+    });
+
     it('should clear openId when the open thread is marked as done', async () => {
       const user = userEvent.setup();
       installTauriMocks({ mark_done: () => ok, get_inbox: () => ({ threads: plain(3).slice(1), sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }) });

@@ -15,6 +15,18 @@ export function focusWithRing(element: HTMLElement | null | undefined, options?:
   element?.focus({ ...options, focusVisible: true });
 }
 
+let lastInput: OpenInput = 'key';
+document.addEventListener('keydown', () => (lastInput = 'key'), true);
+document.addEventListener('pointerdown', () => (lastInput = 'pointer'), true);
+
+/**
+ * Moves focus as a side effect of the user's last action, such as to the next row after a click or key removes one.
+ * The ring shows only when that action was a key press, because a mouse user did not ask to see where focus went.
+ */
+export function focusAfterLastInput(element: HTMLElement | null | undefined, options?: FocusOptions) {
+  element?.focus({ ...options, focusVisible: lastInput === 'key' });
+}
+
 /**
  * Focuses the tree item that Primer's `TreeView` treats as the way in: the current item, else the item holding the roving `tabindex="0"`.
  * Focusing any other item from outside the tree makes the tree move focus to the current item itself, without a focus ring.

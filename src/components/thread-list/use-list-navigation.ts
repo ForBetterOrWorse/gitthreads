@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type KeyboardEvent } from 'react';
-import { focusWithRing, type OpenInput } from '../../hooks/focus-pane';
+import { focusAfterLastInput, focusWithRing, type OpenInput } from '../../hooks/focus-pane';
 import { announce, selectionMessage } from '../live-region/announce';
 
 type ListVirtualizer = { scrollToIndex: (index: number, options?: { align: 'auto' }) => void };
@@ -19,7 +19,8 @@ type ListNavigationOptions = {
 /** Keyboard movement, opening, and selection for a list of rows that carry `data-item-key`. */
 export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, open, selection, setSelection }: ListNavigationOptions) {
   const rowElements = useRef(new Map<string, HTMLElement>());
-  const focusAfterRender = useRef(false);
+  // Whether to focus the focused row after the next render, and whether a key moved it there or it follows the last input (a row left).
+  const focusAfterRender = useRef<false | 'key' | 'lastInput'>(false);
   const anchorId = useRef<string | null>(null);
   // The latest selection, so a toggle right after another one builds on it.
   const selectionRef = useRef(selection);
@@ -34,8 +35,9 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, o
 
   useEffect(() => {
     if (focusAfterRender.current && focusedId !== null) {
+      const focus = focusAfterRender.current === 'key' ? focusWithRing : focusAfterLastInput;
       focusAfterRender.current = false;
-      focusWithRing(rowElements.current.get(focusedId), { preventScroll: true });
+      focus(rowElements.current.get(focusedId), { preventScroll: true });
     }
   }, [focusedId]);
 
@@ -47,9 +49,9 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, o
     }
   }, []);
 
-  /** Focuses the focused row once the render that moved focus has run. */
+  /** Focuses the focused row once the render that moved focus has run, with a ring only if the user's last input was a key. */
   function focusRowAfterRender() {
-    focusAfterRender.current = true;
+    focusAfterRender.current = 'lastInput';
   }
 
   /** The row that takes the tab stop, if it is rendered. */
@@ -100,7 +102,7 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, o
     }
     event.preventDefault();
     const next = Math.min(Math.max(current + step, 0), ids.length - 1);
-    focusAfterRender.current = true;
+    focusAfterRender.current = 'key';
     focusedIdRef.current = ids[next];
     setFocusedId(ids[next]);
     virtualizer.scrollToIndex(next, { align: 'auto' });

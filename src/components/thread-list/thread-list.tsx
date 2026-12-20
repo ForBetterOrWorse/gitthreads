@@ -2,7 +2,7 @@ import { SkeletonText } from '@primer/react/experimental';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { openItemsOnGithub } from '../conversation/open-on-github';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
-import { focusOpenedContent, focusWithRing, type OpenInput } from '../../hooks/focus-pane';
+import { focusAfterLastInput, focusOpenedContent, focusWithRing, type OpenInput } from '../../hooks/focus-pane';
 import { HiddenHeading } from '../hidden-heading';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { runTriageAction } from '../../inbox/run-triage-action';
@@ -158,7 +158,7 @@ export function ThreadList() {
       return;
     }
     if (target === null) {
-      focusWithRing(document.getElementById('thread-list'));
+      focusAfterLastInput(document.getElementById('thread-list'));
     } else {
       focusRowAfterRender();
     }
