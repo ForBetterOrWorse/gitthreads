@@ -64,7 +64,10 @@
 }
 
 .row:hover,
-.row:focus-visible {
+.row:focus-visible,
+.row:active,
+.row[data-selected='true'],
+.row[aria-current='true'] {
   --row-tint: var(--bgColor-muted);
   --row-overlay: linear-gradient(var(--bgColor-accent-muted), var(--bgColor-accent-muted));
 }
@@ -77,16 +80,6 @@
 .row:focus-visible {
   outline: var(--focus-outline-width) solid var(--focus-outlineColor);
   outline-offset: var(--focus-outline-offset);
-}
-
-.row[data-selected='true'] {
-  --row-tint: var(--bgColor-accent-muted);
-  --row-overlay: none;
-}
-
-.row[aria-current='true'] {
-  --row-tint: var(--control-transparent-bgColor-selected);
-  --row-overlay: none;
 }
 
 .row[data-sliding='true'] {

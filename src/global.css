@@ -3,6 +3,24 @@ body {
   background-color: var(--bgColor-default);
 }
 
+/* Tells the webview which theme the app shows, so scrollbars, built-in controls, and images that adapt to dark mode (such as bot score badges in comments) match it. Without it the webview draws them for a light page. */
+[data-color-mode='light'] {
+  color-scheme: light;
+}
+
+[data-color-mode='dark'] {
+  color-scheme: dark;
+}
+
+[data-color-mode='auto'] {
+  color-scheme: light dark;
+}
+
+/* The webview's dark scrollbar thumb is near white, which glares on dark backgrounds. A gray thumb stays visible in every theme without the glare. */
+:root {
+  scrollbar-color: var(--borderColor-emphasis) transparent;
+}
+
 /* github.com styles @mentions of the signed-in user with --color-user-mention-fg. Primer does not ship it (checked in @primer/primitives 11.10), so it is defined here from the closest Primer tokens: default text in light, attention text in dark. Delete this block once Primer adds the token. */
 :root {
   --color-user-mention-fg: var(--fgColor-default);
