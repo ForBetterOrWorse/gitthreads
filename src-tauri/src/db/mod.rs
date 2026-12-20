@@ -564,7 +564,8 @@ mod tests {
         assert!(matches!(
             result,
             Err(OpenError::Sqlite(rusqlite::Error::SqliteFailure(error, _)))
-                if error.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY
+                if error.extended_code
+                    == std::num::NonZero::new(rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY).unwrap()
         ));
         assert_eq!(user_version(&conn).unwrap(), 1);
         assert_eq!(count(&conn, "attention_event"), 2);
