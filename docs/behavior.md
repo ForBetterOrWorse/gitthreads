@@ -78,6 +78,14 @@ Filters narrow the open list, so the user can work through one kind of thread at
 
 Known gap: a bot is a GitHub App account, such as Dependabot or Renovate. A machine user, a normal account run by a script, is a person to GitHub, so its threads count as People.
 
+### Focus
+
+Opening a thread moves focus into its conversation, because opening is a request to read. The arrow keys move through the list without opening, so Enter and a click are the only ways to open from the list, and both mean "show me this". A click on a desktop alert opens its thread the same way.
+
+- **Each pane key lands on its pane's main content.** Cmd+1 (Ctrl+1 on Windows and Linux) lands on the current sidebar item, Cmd+2 on the current row, and Cmd+3 on the open conversation, so the arrow keys and Space scroll it. With nothing open, Cmd+3 lands on the empty pane.
+- **Opening makes the row current.** Cmd+2 returns to the opened row. Shift+Tab from the conversation also gets back, through the header's actions.
+- **The header has no stop of its own.** Its actions are one toolbar, one Tab stop before the conversation, and their main actions already have keys that act on the open thread.
+
 ### Sidebar settings
 
 Settings, Sidebar, lets the user choose which rows the sidebar shows. Its pages and rows copy the Desktop alerts pages, with the same switching between parents and children: a row shows only while it and every row above it are On, and turning off a group's last child turns the group off. Every row starts On except Requested your team's review. Inbox has no switch and always shows.
@@ -309,7 +317,7 @@ The groups add up: turning a repository off never mutes a Need attention alert. 
 
 The GitHub news screen shows GitHub's own announcements inside the app, so the user sees a change to GitHub without leaving the inbox. It is separate from notifications: a post is not a thread, and it never raises a desktop alert or counts toward the Inbox number.
 
-The user switches between it and the inbox from the account menu. While a post has arrived that the user has not yet seen in the list, the menu item carries a text label, not a dot, because the account menu button already uses a dot for a new version. The unread counts on the screen are separate. The screen has the same three panes as the inbox, with the post groups, the posts, and the open post. The pane keys move to the first, second, and third pane on every screen. A post's links open in the browser.
+The user switches between it and the inbox from the account menu. While a post has arrived that the user has not yet seen in the list, the menu item carries a text label, not a dot, because the account menu button already uses a dot for a new version. The unread counts on the screen are separate. The screen has the same three panes as the inbox, with the post groups, the posts, and the open post. The pane keys move to the first, second, and third pane on every screen. Opening a post moves focus into it, as opening a thread does (see "Focus"). A post's links open in the browser.
 
 Model:
 
