@@ -250,13 +250,15 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     <div className={styles.pane}>
       <NewUpdatesBanner threadId={thread.id} shown={hasNewUpdates} />
       <ConversationHeader thread={thread} attention={item?.attention} conversation={conversation} unavailableReason={unavailableReason} titleId={titleId} />
-      {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a scrollable region must be focusable (WCAG 2.1.1). */}
-      <div ref={bodyRef} role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body}>
-        <MessageBanner className={styles.errorBox} message={paneError === null ? null : messageFor(paneError)} />
-        {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} expansion={expansion} unavailableReason={unavailableReason} />}
-        <DeleteBranchBanner threadId={thread.id} conversation={conversation} unavailableReason={unavailableReason} />
-        {body}
-        {showsWholeThread && (conversation?.kind === 'issue' || conversation?.kind === 'pullRequest') && conversation.projectEvents?.kind === 'hidden' && conversation.projectEvents.count > 0 && <ProjectChangesFooter kind={conversation.kind} />}
+      <div className={styles.bodyFrame}>
+        {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a scrollable region must be focusable (WCAG 2.1.1). */}
+        <div ref={bodyRef} role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body}>
+          <MessageBanner className={styles.errorBox} message={paneError === null ? null : messageFor(paneError)} />
+          {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} expansion={expansion} unavailableReason={unavailableReason} />}
+          <DeleteBranchBanner threadId={thread.id} conversation={conversation} unavailableReason={unavailableReason} />
+          {body}
+          {showsWholeThread && (conversation?.kind === 'issue' || conversation?.kind === 'pullRequest') && conversation.projectEvents?.kind === 'hidden' && conversation.projectEvents.count > 0 && <ProjectChangesFooter kind={conversation.kind} />}
+        </div>
       </div>
     </div>
   );

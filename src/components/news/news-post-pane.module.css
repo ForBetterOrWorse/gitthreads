@@ -80,10 +80,30 @@
   padding: var(--base-size-16);
 }
 
-/* The body clips anything outside its box, so the ring is drawn inset. */
+/*
+ * The frame draws the body's focus ring. On the body itself, positioned content would paint over the ring,
+ * and a ring drawn inside the scroller would scroll away. The ring is inset because the pane clips anything outside it.
+ */
+.bodyFrame {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
 .body:focus-visible {
+  outline: none;
+}
+
+.bodyFrame:has(> .body:focus-visible)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
   outline: var(--focus-outline-width) solid var(--focus-outlineColor);
   outline-offset: var(--focus-outline-offset);
+  pointer-events: none;
 }
 
 .body .markdown {

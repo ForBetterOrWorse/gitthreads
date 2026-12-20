@@ -98,9 +98,11 @@ export function NewsPostPane() {
   return (
     <div className={styles.pane}>
       <PostHeader post={post} titleId={titleId} />
-      {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a scrollable region must be focusable (WCAG 2.1.1). */}
-      <div role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body}>
-        <PostBody key={post.guid} guid={post.guid} />
+      <div className={styles.bodyFrame}>
+        {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a scrollable region must be focusable (WCAG 2.1.1). */}
+        <div role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body}>
+          <PostBody key={post.guid} guid={post.guid} />
+        </div>
       </div>
     </div>
   );
