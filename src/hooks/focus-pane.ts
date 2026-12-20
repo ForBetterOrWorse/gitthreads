@@ -28,6 +28,17 @@ export function focusTreeEntry(container: HTMLElement | null, ring = true) {
   }
 }
 
+/** How an item was opened: by a key (Enter) or by pointing at it (a click). */
+export type OpenInput = 'key' | 'pointer';
+
+/**
+ * Moves focus to the opened item's content once the render that shows it has run, so the arrow keys and Space scroll it.
+ * A click shows no focus ring, because the user already pointed at what they opened.
+ */
+export function focusOpenedContent(input: OpenInput) {
+  requestAnimationFrame(() => focusPane('content', { ring: input === 'key' }));
+}
+
 /**
  * Moves focus to a pane, with a focus ring unless `ring` is `false`.
  * The content pane's focus goes to its scrolling body, so the arrow keys and Space scroll it. With nothing open there is no body, so the pane itself takes focus.

@@ -1,4 +1,8 @@
+import { act, render, screen } from '@testing-library/react';
+import { createElement } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { ConversationPane } from '../components/conversation/conversation-pane';
+import { installTauriMocks } from '../test/tauri-mocks';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Thread } from '../ipc/bindings/Thread';
 import { useInboxStore } from '../store/inbox-store';
@@ -125,5 +129,16 @@ describe('handleAlertClick', () => {
 
     expect(useViewStore.getState().nav).toEqual({ kind: 'inbox' });
     expect(useViewStore.getState().openId).toBeNull();
+  });
+
+  it("should focus the opened thread's body when a desktop alert is clicked", async () => {
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => new Promise(() => undefined) });
+    useInboxStore.setState({ threads: [thread('t1', { title: 'Fix the build', number: 7 })] });
+    render(createElement('section', { 'data-pane': 'content', tabIndex: -1 }, createElement(ConversationPane)));
+
+    act(() => handleAlertClick({ target: { kind: 'thread', threadId: 't1', category: null } }));
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+
+    expect(screen.getByRole('region', { name: 'Fix the build #7' })).toHaveFocus();
   });
 });

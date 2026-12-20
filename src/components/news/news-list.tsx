@@ -85,7 +85,7 @@ export function NewsList() {
     virtualizer,
     focusedId,
     setFocusedId: useViewStore.getState().setNewsFocusedId,
-    setOpenId: openPost,
+    open: openPost,
     selection,
     setSelection: useViewStore.getState().setNewsSelection,
   });
@@ -151,7 +151,7 @@ export function NewsList() {
               onToggleSelect={handleToggleSelect}
               registerRow={registerRow}
               onKeyDown={handleKeyDown}
-              onOpen={openPost}
+              onOpen={(guid) => openPost(guid, 'pointer')}
               onFocusRow={handleFocusRow}
               onDone={(target) => void useNewsStore.getState().markDone([target.guid])}
               onToggleRead={(target) => void useNewsStore.getState().setRead([target.guid], !target.read)}
