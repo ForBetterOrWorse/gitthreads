@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.5.1](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.5.0...v0.5.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* correct selected thread background color and ensure app theme is respected ([#80](https://github.com/ForBetterOrWorse/gitthreads/issues/80)) ([1c2a76c](https://github.com/ForBetterOrWorse/gitthreads/commit/1c2a76caf22b1d6768aa869f1fa8e63693bce18f))
+* hide the focus ring on the next row after a click removes one ([#82](https://github.com/ForBetterOrWorse/gitthreads/issues/82)) ([5cbaefd](https://github.com/ForBetterOrWorse/gitthreads/commit/5cbaefdff0cfc3365553ad74d518125cd55665cc))
+* keep the first sync going until every thread is checked ([#78](https://github.com/ForBetterOrWorse/gitthreads/issues/78)) ([4148f2e](https://github.com/ForBetterOrWorse/gitthreads/commit/4148f2e15255e70e9d180550ac653e37a4a690ac))
+* move focus to the content when a thread or post opens ([#81](https://github.com/ForBetterOrWorse/gitthreads/issues/81)) ([2ad09e6](https://github.com/ForBetterOrWorse/gitthreads/commit/2ad09e6dc8f372db77bab7f566c607359c649f5d))
+
 ## [0.5.0](https://github.com/ForBetterOrWorse/gitthreads/compare/v0.4.0...v0.5.0) (2026-12-19)
 
 
