@@ -5,6 +5,13 @@ import type { AppUpdateError } from '../ipc/bindings/AppUpdateError';
 import { getAppUpdate, restartToUpdate } from '../ipc/commands';
 import { onAppUpdateChanged } from '../ipc/events';
 
+/** Why Restart to update did not install. A package file that was gone is downloaded again first, so a download can fail too. */
+export type InstallFailure = Extract<AppUpdateError['kind'], 'installFailed' | 'offline' | 'downloadFailed'>;
+
+function isInstallFailure(kind: AppUpdateError['kind']): kind is InstallFailure {
+  return kind === 'installFailed' || kind === 'offline' || kind === 'downloadFailed';
+}
+
 type AppUpdateStoreState = {
   /** `null` until `get_app_update` answers. */
   appUpdate: AppUpdate | null;
@@ -12,6 +19,8 @@ type AppUpdateStoreState = {
   installing: boolean;
   /** Failed installs since the failure banner was last dismissed. Each one shows and announces the banner. */
   installFailures: number;
+  /** Why the latest install failed. Read only while `installFailures` is above 0. */
+  lastInstallFailure: InstallFailure;
   /** Reads the initial state. An `app-update-changed` event that arrived first wins. */
   load: () => Promise<void>;
   subscribe: () => Promise<UnlistenFn>;
@@ -24,6 +33,7 @@ export const useAppUpdateStore = create<AppUpdateStoreState>()((set, get) => ({
   appUpdate: null,
   installing: false,
   installFailures: 0,
+  lastInstallFailure: 'installFailed',
   load: async () => {
     const appUpdate = await getAppUpdate();
     set((state) => (state.appUpdate === null ? { appUpdate } : state));
@@ -38,8 +48,8 @@ export const useAppUpdateStore = create<AppUpdateStoreState>()((set, get) => ({
       await restartToUpdate();
     } catch (error) {
       // `notReady` means an earlier call is still installing, so nothing changes on screen.
-      const failed = (error as AppUpdateError).kind === 'installFailed';
-      set((state) => ({ installing: false, installFailures: failed ? state.installFailures + 1 : state.installFailures }));
+      const { kind } = error as AppUpdateError;
+      set((state) => (isInstallFailure(kind) ? { installing: false, installFailures: state.installFailures + 1, lastInstallFailure: kind } : { installing: false }));
     }
   },
   dismissInstallFailed: () => set({ installFailures: 0 }),

@@ -10,7 +10,7 @@ import { useAppUpdateStore } from '../../store/app-update-store';
 import { BannerSlot } from '../app-shell/banner-slot';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { Link } from '../link';
-import { FAILED_DESCRIPTION_MACOS, FAILED_DESCRIPTION_OTHER, FAILED_TITLE, PASSWORD_DESCRIPTION } from '../app-update/update-messages';
+import { FAILED_DESCRIPTION_MACOS, FAILED_DESCRIPTION_OTHER, FAILED_TITLE, OFFLINE_DOWNLOAD, PASSWORD_DESCRIPTION } from '../app-update/update-messages';
 import { WelcomeScreen } from '../sign-in/welcome-screen';
 import styles from './out-of-date-screen.module.css';
 
@@ -19,7 +19,7 @@ type Problem = { kind: 'offline' | 'noNewerVersion' | 'downloadFailed' | 'instal
 function problemText({ kind }: Problem): string {
   switch (kind) {
     case 'offline':
-      return "You're offline. Connect to the internet to download the new version.";
+      return OFFLINE_DOWNLOAD;
     case 'noNewerVersion':
       return 'No newer version is available yet. Go to the release page to check.';
     case 'downloadFailed':
