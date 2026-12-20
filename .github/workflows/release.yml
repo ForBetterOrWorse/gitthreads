@@ -138,10 +138,37 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.rust-target }}
       - run: pnpm install --frozen-lockfile
-      # createUpdaterArtifacts lives here, not in tauri.conf.json, so local builds need no signing key.
-      # It goes in a file because inline JSON loses its quotes through pnpm's .cmd shim on Windows.
-      - name: Write the updater build config
-        run: printf '%s\n' '{"bundle":{"createUpdaterArtifacts":true}}' > "$RUNNER_TEMP/updater.conf.json"
+      # Release-only settings live here, not in tauri.conf.json, so local builds need no signing keys.
+      # They go in a file because inline JSON loses its quotes through pnpm's .cmd shim on Windows.
+      - name: Write the release build config
+        run: printf '%s\n' '{"bundle":{"createUpdaterArtifacts":true}}' > "$RUNNER_TEMP/build.conf.json"
+      # Every macOS release is signed with the same self-signed certificate, so each update keeps the
+      # code identity of the last one and the Keychain keeps the user's Always Allow. codesign
+      # refuses an untrusted identity, so the step trusts the certificate on this throwaway runner.
+      - name: Set up macOS code signing
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          name="GitThreads Release"
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -f pkcs12 -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          security find-certificate -c "$name" -p "$keychain" > "$RUNNER_TEMP/signing.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/signing.pem"
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk -v name="\"$name\"" 'index($0, name) { print $2; exit }')"
+          [[ "$identity" =~ ^[0-9A-F]{40}$ ]] || { echo "No valid \"$name\" signing identity" >&2; exit 1; }
+          jq --arg identity "$identity" '.bundle.macOS.signingIdentity = $identity' "$RUNNER_TEMP/build.conf.json" > "$RUNNER_TEMP/build.conf.json.new"
+          mv "$RUNNER_TEMP/build.conf.json.new" "$RUNNER_TEMP/build.conf.json"
       - name: Build
         env:
           BUNDLES: ${{ matrix.bundles }}
@@ -149,9 +176,20 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          args=(--bundles "$BUNDLES" --config "$RUNNER_TEMP/updater.conf.json")
+          args=(--bundles "$BUNDLES" --config "$RUNNER_TEMP/build.conf.json")
           if [[ -n "$RUST_TARGET" ]]; then args+=(--target "$RUST_TARGET"); fi
           pnpm tauri build "${args[@]}"
+      # An ad-hoc signature pins the build's own hash (cdhash), so the next update would ask for
+      # Keychain access again. Only a requirement that names the certificate keeps Always Allow.
+      - name: Check the macOS signature
+        if: runner.os == 'macOS'
+        run: |
+          app=src-tauri/target/aarch64-apple-darwin/release/bundle/macos/GitThreads.app
+          codesign --verify --deep --strict "$app"
+          # codesign prints a requirement it generated itself as a comment: "# designated => ...".
+          requirement="$(codesign -d -r- "$app" 2>&1 | grep 'designated =>')"
+          echo "$requirement"
+          [[ "$requirement" == *'identifier "com.forbetterorworse.gitthreads"'* && "$requirement" =~ certificate\ (leaf|root)\ =\ H\" && "$requirement" != *cdhash* ]] || { echo "The app is not signed with the release certificate" >&2; exit 1; }
       # Exact names: a version in Cargo.toml that doesn't match the tag fails here.
       - name: Collect release files
         env:
@@ -318,7 +356,7 @@ jobs:
           2. macOS says it can't check GitThreads for malicious software. Click **Done**.
           3. Open System Settings, then Privacy & Security, and scroll down to Security. Click **Open Anyway** next to the GitThreads message, enter your login password, then click **Open**.
 
-          After each update, the first launch asks whether GitThreads may use its saved sign-in in your Keychain. Click **Always Allow**, or GitThreads may ask you to sign in again.
+          If macOS asks whether GitThreads may use its saved sign-in in your Keychain, click **Always Allow**, or GitThreads may ask you to sign in again. Later updates keep that permission.
 
           </details>
 
