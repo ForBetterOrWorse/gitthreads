@@ -84,6 +84,7 @@ Opening a thread moves focus into its conversation, because opening is a request
 
 - **Each pane key lands on its pane's main content.** Cmd+1 (Ctrl+1 on Windows and Linux) lands on the current sidebar item, Cmd+2 on the current row, and Cmd+3 on the open conversation, so the arrow keys and Space scroll it. With nothing open, Cmd+3 lands on the empty pane.
 - **Opening makes the row current.** Cmd+2 returns to the opened row. Shift+Tab from the conversation also gets back, through the header's actions.
+- **When the focused row leaves the list, focus moves to the next row.** It shows a focus ring only if a key removed the row. A mouse user didn't ask to see where focus went, so a click leaves the ring hidden, though the next key press still starts from that row.
 - **The header has no stop of its own.** Its actions are one toolbar, one Tab stop before the conversation, and their main actions already have keys that act on the open thread.
 
 ### Sidebar settings
