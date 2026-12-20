@@ -62,7 +62,7 @@ The release pull request bumps the app's version in `src-tauri/Cargo.toml` and `
 | `release-please` | Ubuntu                              | When the release pull request is merged, creates the tag `vX.Y.Z` and a draft release with the changelog as its notes. Leaves the release pull request to `release-pr`. Runs no repository code, because it can write to the repository                                                                                                                                                                                                  |
 | `ci`             | The runners of `ci.yml`             | Only when a release was created. Calls `ci.yml`, so the release commit passes the same checks as a pull request, on every system. Read-only token, no environment                                                                                                                                                                                                                                                                        |
 | `release-pr`     | Ubuntu                              | When no release was created. Opens or updates the release pull request. Runs no repository code, because it can write to the repository                                                                                                                                                                                                                                                                                                  |
-| `build`          | macOS 26, Windows, and Ubuntu 24.04 | Only when a release was created, alongside `ci`. Checks out the tag and builds the release files with the updater signing key. No caches                                                                                                                                                                                                                                                                                                 |
+| `build`          | macOS 26, Windows, and Ubuntu 24.04 | Only when a release was created, alongside `ci`. Checks out the tag and builds the release files with the updater signing key, and on macOS the signing certificate. No caches                                                                                                                                                                                                                                                           |
 | `publish`        | Ubuntu                              | Only after `ci` and every `build` leg pass. Checks that the build legs produced exactly the 12 expected files, writes `latest.json` from them, attaches all 13 files, puts an Installation section (the file to download per system and the install steps for macOS, Windows, and Linux, each in a collapsible block) in the notes, and publishes the release as Latest. Runs no repository code, because it can write to the repository |
 
 ## What GitHub needs
@@ -76,7 +76,7 @@ The workflow needs a GitHub App, two environments, and a ruleset. Without the Ap
 
   The App has no other permissions. Without **Workflows**, a leaked token can't change `.github/workflows/`.
 
-- **Two environments** hold the App's credentials and the updater signing key, under the names `release.yml` reads. The App's credentials are its Client ID (not its App ID) and a private key `.pem` generated in the App's settings. Both environments allow deployments from the `main` branch only, so a workflow run on any other branch can't read their secrets.
+- **Two environments** hold the App's credentials and the two signing keys (see "Keys"), under the names `release.yml` reads. The App's credentials are its Client ID (not its App ID) and a private key `.pem` generated in the App's settings. Both environments allow deployments from the `main` branch only, so a workflow run on any other branch can't read their secrets. A secret set at repository level has no such limit, so release secrets never go there.
 - **The ruleset on `main`** has these rules:
   - It requires a pull request.
   - It allows squash merges only.
@@ -147,7 +147,17 @@ A failed check or build leaves the release a draft, so users see nothing and the
 
 To choose a version instead of the computed one, such as `1.0.0`, add the line `Release-As: 1.0.0` to the commit message in the merge dialog of any pull request, as the message's last line. The next release pull request then uses that version.
 
-## Rotate the keys
+## Keys
+
+A release uses three private keys. Each proves something different to a different checker, so none can stand in for another:
+
+- **The App's key** lets the workflow act on the repository: open the release pull request and publish the release. GitHub checks it.
+- **The updater signing key** signs each update package. Installed copies on every system install only packages it signed.
+- **The macOS signing certificate** signs the app itself, so macOS sees each release as the same app and the Keychain keeps the user's **Always Allow** (`docs/platform-notes.md`, "Build and signing").
+
+The two signing keys each have a password secret alongside them.
+
+### Rotate them
 
 - **The App's key.** Rotate it once a year, or at once if it may have leaked: generate a new private key in the App's settings, set it as the secret `release.yml` reads with the command below, delete the downloaded `.pem`, then delete the old key in the App's settings. The App can generate a new key at any time, so the `.pem` needs no backup.
 
@@ -163,3 +173,10 @@ To choose a version instead of the computed one, such as `1.0.0`, add the line `
   ```
 
   Copies that skipped the bridge release must reinstall by hand.
+
+- **The macOS signing certificate.** Self-signed, named "GitThreads Release", valid for 10 years. Back up its `.p12` and password outside GitHub. Replace it only when it expires or may have leaked, because every macOS user then sees the Keychain prompt once more. Create the new one in Keychain Access with the same name and empty personal fields, since anyone with the app can read them, then set both secrets:
+
+  ```bash
+  base64 -i <path to the .p12> | gh secret set <certificate secret name> --env <environment>
+  gh secret set <password secret name> --env <environment>
+  ```
