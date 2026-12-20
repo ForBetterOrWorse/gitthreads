@@ -1,4 +1,4 @@
-import type { Icon } from '@primer/octicons-react';
+import { CopyIcon, type Icon } from '@primer/octicons-react';
 import { ActionList } from '@primer/react';
 import { OPENS_BROWSER_ICON } from '../external-button';
 import { ShortcutMenuItem } from '../shortcut-menu-item';
@@ -29,4 +29,9 @@ export function ActionMenuItem({ label, icon: LeadingIcon, shortcut, reason = nu
 /** Opens the item's page in the browser. It works offline and during a rate limit, so it has no unavailable state. */
 export function OpenOnGithubMenuItem({ onSelect }: { onSelect: () => void }) {
   return <ActionMenuItem label="Open on GitHub" icon={OPENS_BROWSER_ICON} shortcut="o" onSelect={onSelect} />;
+}
+
+/** Copies the link Open on GitHub opens. It needs no network, so it has no unavailable state. */
+export function CopyLinkMenuItem({ onSelect }: { onSelect: () => void }) {
+  return <ActionMenuItem label="Copy link" icon={CopyIcon} shortcut="Mod+Shift+C" onSelect={onSelect} />;
 }

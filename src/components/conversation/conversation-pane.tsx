@@ -22,7 +22,6 @@ import styles from './conversation-pane.module.css';
 import { ConversationTimeline, firstNewItemId } from './conversation-timeline';
 import { DeleteBranchBanner } from './delete-branch-banner';
 import { NewUpdatesBanner } from './new-updates-banner';
-import { openItemOnGithub } from './open-on-github';
 import { PrChecks } from './pr-checks';
 import { useAttentionExpansion } from './use-attention-expansion';
 import { useConversation } from './use-conversation';
@@ -197,7 +196,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
           },
         };
       case 'openOnGithub':
-        return { label: 'Open on GitHub', external: true, onClick: () => openItemOnGithub(itemKey(openThreadId, attention?.category)) };
+        return { label: 'Open on GitHub', link: { itemKey: itemKey(openThreadId, attention?.category) } };
       case 'useToken':
         if (onUseToken === undefined) {
           throw new Error('The catalog offers Use a token only when the pane can open the token panel.');
@@ -208,7 +207,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
 
   let body;
   if (conversation?.kind === 'none') {
-    body = <MissingContent headingLevel="h3" title="Details for this notification aren't available" action={{ label: 'Open on GitHub', external: true, onClick: () => openItemOnGithub(itemKey(thread.id, attention?.category)) }} />;
+    body = <MissingContent headingLevel="h3" title="Details for this notification aren't available" action={{ label: 'Open on GitHub', link: { itemKey: itemKey(thread.id, attention?.category) } }} />;
   } else if (conversation?.kind === 'ciRun') {
     if (conversation.ciRun === null) {
       throw new Error('A ciRun conversation has no ciRun.');

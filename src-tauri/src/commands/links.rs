@@ -1,4 +1,5 @@
 use tauri::{AppHandle, Manager};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::db::{account, attention_events, threads};
@@ -13,6 +14,21 @@ pub async fn open_link(app: AppHandle, url: String) -> Result<(), AppError> {
     app.opener()
         .open_url(url.as_str(), None::<&str>)
         .map_err(|_| AppError::OpenLink)
+}
+
+/// Copies the link that `open_link` would open. Rust writes the clipboard because WebKit lets the
+/// webview write it only during the user's press, and the link for a thread arrives after a round
+/// trip to Rust.
+#[tauri::command]
+pub async fn copy_link(app: AppHandle, url: String) -> Result<(), AppError> {
+    let url = validate_external_url(&url)?;
+    write_clipboard(&app, url.into())
+}
+
+fn write_clipboard(app: &AppHandle, text: String) -> Result<(), AppError> {
+    app.clipboard()
+        .write_text(text)
+        .map_err(|_| AppError::CopyLink)
 }
 
 /// The github.com page for a stored thread. A `Thread` target points at the first new comment when
@@ -58,6 +74,17 @@ pub async fn open_on_github(
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|_| AppError::OpenLink)
+}
+
+/// Copies the link that `open_on_github` would open for the same thread and target.
+#[tauri::command]
+pub async fn copy_github_link(
+    app: AppHandle,
+    thread_id: String,
+    target: LinkTarget,
+) -> Result<(), AppError> {
+    let url = url_for_thread(&app.state::<AppState>().db, &thread_id, &target)?;
+    write_clipboard(&app, url)
 }
 
 #[cfg(test)]

@@ -1,22 +1,19 @@
 import { Link } from '@primer/react';
 import type { ReactNode } from 'react';
-import { openLink } from '../../ipc/commands';
+import { pageLinkHandlers } from '../page-link';
 
-/** Opens a github.com address in the system browser. */
-export function openExternal(url: string): void {
-  void openLink(url);
-}
-
-/** A real link, so it reads as one, that opens in the system browser instead of navigating the webview. */
+/** A real link, so it reads as one, that opens in the system browser instead of navigating the webview, and copies its address on right-click. */
 export function ExternalLink({ url, className, children }: { url: string; className?: string; children: ReactNode }) {
+  const { onClick, onContextMenu } = pageLinkHandlers({ url });
   return (
     <Link
       href={url}
       className={className}
       onClick={(event) => {
         event.preventDefault();
-        openExternal(url);
+        onClick();
       }}
+      onContextMenu={onContextMenu}
     >
       {children}
     </Link>

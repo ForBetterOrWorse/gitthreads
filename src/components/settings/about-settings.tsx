@@ -1,11 +1,10 @@
 import { Button, Heading, Stack, Text } from '@primer/react';
 import { useRef, useState } from 'react';
-import { openLink } from '../../ipc/commands';
 import { LICENSE_URL, NEW_ISSUE_URL, RELEASES_URL } from '../../release-page';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import changelog from '../../../CHANGELOG.md?raw';
 import { DiagnosticLogDialog } from '../dialogs/diagnostic-log-dialog';
-import { Link } from '../link';
+import { ExternalLinkButton } from '../external-button';
 import styles from './about-settings.module.css';
 import { parseReleaseNotes } from './release-notes';
 
@@ -41,27 +40,17 @@ export function AboutSettings() {
 
   const notes = parseReleaseNotes(changelog, currentVersion);
 
-  function handleOpen(address: string) {
-    void openLink(address);
-  }
-
   return (
     <Stack gap="spacious" className={styles.page}>
       <Stack gap="spacious">
         <Stack gap="condensed">
           <Text size="medium">An unofficial desktop inbox for GitHub notifications.</Text>
           <Text size="medium">
-            Open source under the{' '}
-            <Link underline as="button" type="button" onClick={() => handleOpen(LICENSE_URL)}>
-              Mozilla Public License 2.0
-            </Link>
-            .
+            Open source under the <ExternalLinkButton link={{ url: LICENSE_URL }}>Mozilla Public License 2.0</ExternalLinkButton>.
           </Text>
         </Stack>
         <Stack direction="horizontal" align="center" gap="spacious" wrap="wrap">
-          <Link underline as="button" type="button" onClick={() => handleOpen(NEW_ISSUE_URL)}>
-            Report a bug
-          </Link>
+          <ExternalLinkButton link={{ url: NEW_ISSUE_URL }}>Report a bug</ExternalLinkButton>
           <Button ref={logButtonRef} size="small" onClick={() => setLogOpen(true)}>
             View diagnostic log
           </Button>
@@ -95,11 +84,7 @@ export function AboutSettings() {
           : null}
         <hr className={styles.divider} />
         <Text className={styles.muted}>
-          Looking for an earlier version?{' '}
-          <Link underline as="button" type="button" onClick={() => handleOpen(RELEASES_URL)}>
-            See all release notes on GitHub
-          </Link>
-          .
+          Looking for an earlier version? <ExternalLinkButton link={{ url: RELEASES_URL }}>See all release notes on GitHub</ExternalLinkButton>.
         </Text>
       </Stack>
       {logOpen ? <DiagnosticLogDialog returnFocusRef={logButtonRef} onClose={() => setLogOpen(false)} /> : null}

@@ -8,7 +8,7 @@ import type { Check } from '../../ipc/bindings/Check';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
 import { type FetchError, useGithubFetch } from '../../hooks/use-github-fetch';
-import { fetchPrChecks, openLink } from '../../ipc/commands';
+import { fetchPrChecks } from '../../ipc/commands';
 import { type ActionId, describeGithubError } from '../feedback/github-errors';
 import type { MessageAction } from '../feedback/message';
 import { MessageBanner } from '../feedback/message-banner';
@@ -222,7 +222,7 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
           },
         };
       case 'openOnGithub':
-        return { label: 'Open on GitHub', external: true, onClick: () => void openLink(checksUrl) };
+        return { label: 'Open on GitHub', link: { url: checksUrl } };
       case 'useToken':
         throw new Error('PR checks never offer Use a token.');
     }

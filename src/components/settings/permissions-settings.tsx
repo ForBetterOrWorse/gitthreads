@@ -3,12 +3,13 @@ import { InlineMessage } from '@primer/react/experimental';
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { DeviceCode } from '../../ipc/bindings/DeviceCode';
 import type { ReadProjectChangesSettings } from '../../ipc/bindings/ReadProjectChangesSettings';
-import { cancelDeviceSignIn, getReadProjectChanges, isSignInError, openLink, setReadProjectChanges } from '../../ipc/commands';
+import { cancelDeviceSignIn, getReadProjectChanges, isSignInError, setReadProjectChanges } from '../../ipc/commands';
 import { onDeviceSignInFailed, onReadProjectChangesChanged } from '../../ipc/events';
 import { useSessionStore } from '../../store/session-store';
 import { describeSignInProblem, isSignInProblem, READ_PROJECT_CHANGES_FAILED, SETTING_SAVE_FAILED } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
-import { Link } from '../link';
+import { ExternalLinkButton } from '../external-button';
+import type { PageLink } from '../page-link';
 import { DeviceCodeView } from '../sign-in/device-code-view';
 import { failureText } from '../sign-in/device-failure-text';
 import styles from './permissions-settings.module.css';
@@ -37,7 +38,7 @@ function plain(text: string): string {
   return text.replace(/[`[\]]/g, '');
 }
 
-function rich(text: string, onLink?: () => void): ReactNode {
+function rich(text: string, link?: PageLink): ReactNode {
   return text.split(/(`[^`]+`|\[[^\]]+\])/).map((part, index) => {
     if (part.startsWith('`')) {
       return (
@@ -47,17 +48,20 @@ function rich(text: string, onLink?: () => void): ReactNode {
       );
     }
     if (part.startsWith('[')) {
+      if (link === undefined) {
+        throw new Error(`A message with a link has no page to open: ${text}`);
+      }
       return (
-        <Link key={index} underline as="button" type="button" onClick={onLink}>
+        <ExternalLinkButton key={index} link={link}>
           {part.slice(1, -1)}
-        </Link>
+        </ExternalLinkButton>
       );
     }
     return <Fragment key={index}>{part}</Fragment>;
   });
 }
 
-type Message = { variant: 'warning' | 'critical'; text: string; onLink?: () => void };
+type Message = { variant: 'warning' | 'critical'; text: string; link?: PageLink };
 
 export function PermissionsIntro() {
   return (
@@ -173,18 +177,18 @@ export function PermissionsSettings() {
   }
 
   // Scopes are edited on the token settings page, so every "Go to GitHub" link for a token opens it.
-  const openTokenSettings = () => void openLink(TOKEN_SETTINGS_URL);
+  const tokenSettings: PageLink = { url: TOKEN_SETTINGS_URL };
 
   let message: Message | null = null;
   if (failure !== null) {
     message = { variant: 'critical', text: failure };
   } else if (settings !== null && !settings.enabled) {
     if (!browserSignIn && tried && settings.scopeStatus === 'missing') {
-      message = { variant: 'warning', text: SCOPE_MISSING, onLink: openTokenSettings };
+      message = { variant: 'warning', text: SCOPE_MISSING, link: tokenSettings };
     } else if (!browserSignIn && tried && settings.scopeStatus === 'writeAccess') {
-      message = { variant: 'warning', text: SCOPE_WRITE_ACCESS, onLink: openTokenSettings };
+      message = { variant: 'warning', text: SCOPE_WRITE_ACCESS, link: tokenSettings };
     } else if (settings.turnedOffByApp) {
-      message = browserSignIn ? { variant: 'warning', text: TURNED_OFF_BROWSER } : { variant: 'warning', text: TURNED_OFF_TOKEN, onLink: openTokenSettings };
+      message = browserSignIn ? { variant: 'warning', text: TURNED_OFF_BROWSER } : { variant: 'warning', text: TURNED_OFF_TOKEN, link: tokenSettings };
     }
   }
   useAnnounceOnShow(message === null ? null : plain(message.text));
@@ -208,12 +212,12 @@ export function PermissionsSettings() {
           </Text>
         ))}
         <Text as="p" size="small" className={styles.caption}>
-          {browserSignIn ? BROWSER_LINE : rich(TOKEN_LINE, openTokenSettings)}
+          {browserSignIn ? BROWSER_LINE : rich(TOKEN_LINE, tokenSettings)}
         </Text>
       </Stack>
       {message === null ? null : (
         <InlineMessage id={messageId} variant={message.variant}>
-          <span>{rich(message.text, message.onLink)}</span>
+          <span>{rich(message.text, message.link)}</span>
         </InlineMessage>
       )}
       {code === null ? null : (

@@ -1,8 +1,9 @@
 import { isWholeThread } from '../../inbox/home-of';
 import { parseItemKey } from '../../inbox/select-items';
 import type { LinkTarget } from '../../ipc/bindings/LinkTarget';
-import { openOnGithub } from '../../ipc/commands';
+import { copyGithubLink, openOnGithub } from '../../ipc/commands';
 import { useInboxStore } from '../../store/inbox-store';
+import { reportLinkCopy } from '../copy-notice/copy-notice';
 import { useViewStore } from '../../store/view-store';
 
 /** The anchor that places the page at the first new event: the open thread's captured divider anchor, else the thread's own `newSince` while it is unread, else `null`. */
@@ -30,6 +31,11 @@ function targetFor(key: string): LinkTarget {
 /** Opens the item's page in the browser. */
 export function openItemOnGithub(key: string): void {
   void openOnGithub(parseItemKey(key).threadId, targetFor(key));
+}
+
+/** Copies the link `openItemOnGithub` opens. */
+export function copyItemLink(key: string): void {
+  reportLinkCopy(copyGithubLink(parseItemKey(key).threadId, targetFor(key)));
 }
 
 /** Opens each item's page in the browser, once per item. */

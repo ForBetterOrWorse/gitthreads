@@ -1,26 +1,39 @@
 import type { MouseEvent, ReactNode, Ref } from 'react';
-import { openLink } from '../ipc/commands';
+import { copyPageLink, openPage } from './page-link';
 
 type LinkDelegationProps = {
   children: ReactNode;
   ref?: Ref<HTMLDivElement>;
 };
 
-/** Wraps rendered HTML so a click on any of its links opens the system browser. The webview never navigates. */
+function linkAddress(event: MouseEvent<HTMLDivElement>): string | null {
+  const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+  return link?.getAttribute('href') || null;
+}
+
+/** Wraps rendered HTML so a click on any of its links opens the system browser, and a right-click copies the link. The webview never navigates. */
 export function LinkDelegation({ children, ref }: LinkDelegationProps) {
   function handleClick(event: MouseEvent<HTMLDivElement>) {
-    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
-    const href = link?.getAttribute('href');
-    if (!href) {
+    const url = linkAddress(event);
+    if (url === null) {
       return;
     }
     event.preventDefault();
-    void openLink(href);
+    openPage({ url });
+  }
+
+  function handleContextMenu(event: MouseEvent<HTMLDivElement>) {
+    const url = linkAddress(event);
+    if (url === null) {
+      return;
+    }
+    event.preventDefault();
+    copyPageLink({ url });
   }
 
   return (
     // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- delegates clicks that bubble from real links
-    <div ref={ref} onClick={handleClick}>
+    <div ref={ref} onClick={handleClick} onContextMenu={handleContextMenu}>
       {children}
     </div>
   );

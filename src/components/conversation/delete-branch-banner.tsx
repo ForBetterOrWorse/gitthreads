@@ -6,7 +6,7 @@ import { useIsBefore } from '../../hooks/use-is-before';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { DeleteBranchError } from '../../ipc/bindings/DeleteBranchError';
 import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
-import { deleteBranch, isDeleteBranchError, openLink } from '../../ipc/commands';
+import { deleteBranch, isDeleteBranchError } from '../../ipc/commands';
 import { useInboxStore } from '../../store/inbox-store';
 import { useSyncStore } from '../../store/sync-store';
 import { ExternalButton } from '../external-button';
@@ -103,10 +103,6 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
     );
   }
 
-  function viewPullRequest(url: string) {
-    void openLink(url);
-  }
-
   const deleteButton = (
     <Button aria-label={`Delete branch ${name}`} aria-disabled={unavailable} loading={step === 'deleting'} onClick={remove}>
       Delete branch
@@ -147,7 +143,7 @@ export function DeleteBranchBanner({ threadId, conversation, unavailableReason }
         descriptionId={reasonId}
         actions={
           <>
-            <ExternalButton onClick={() => viewPullRequest(error.pullRequestUrl)}>Open on GitHub</ExternalButton>
+            <ExternalButton link={{ url: error.pullRequestUrl }}>Open on GitHub</ExternalButton>
             {/* Until a retry can work, the button stays in place but disabled, and the description beside it says when it will work. */}
             {canDeleteAgain && (unavailable ? <Tooltip text={unavailableReason}>{retryButton}</Tooltip> : retryButton)}
           </>

@@ -1,0 +1,19 @@
+/* Floats over the content where the key-sequence pill shows, without moving the layout. */
+.pill {
+  position: fixed;
+  inset-block-end: var(--base-size-24);
+  inset-inline: 0;
+  z-index: 100;
+  inline-size: fit-content;
+  margin-inline: auto;
+  padding-block: var(--base-size-8);
+  padding-inline: var(--base-size-16);
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-full);
+  background-color: var(--overlay-bgColor);
+  box-shadow: var(--shadow-floating-medium);
+  color: var(--fgColor-default);
+  font-size: var(--text-body-size-medium);
+  white-space: nowrap;
+  pointer-events: none;
+}

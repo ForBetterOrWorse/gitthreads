@@ -5,9 +5,10 @@ import { announce } from '../components/live-region/announce';
 import { unavailableReasonNow } from '../inbox/github-availability';
 import { loadHeldItems } from '../inbox/load-held-items';
 import { runTriageAction } from '../inbox/run-triage-action';
-import { openLink } from '../ipc/commands';
+import { copyLink, openLink } from '../ipc/commands';
 import { loadHeldPosts } from '../news/load-held-posts';
-import { openItemsOnGithub } from '../components/conversation/open-on-github';
+import { copyItemLink, openItemsOnGithub } from '../components/conversation/open-on-github';
+import { reportLinkCopy } from '../components/copy-notice/copy-notice';
 import { FILTER_BUTTON_ID } from '../components/thread-list/filter-menu';
 import { SEARCH_FIELD_SELECTOR } from '../components/thread-list/search-box';
 import { useNewsStore } from '../store/news-store';
@@ -42,17 +43,47 @@ function hasListShortcuts(): boolean {
 }
 
 /**
- * Cmd+1 to Cmd+3 on macOS, Ctrl elsewhere. A modifier cannot be typed as text, so the keys also work from the search field.
+ * Whether a chord with Cmd on macOS, or Ctrl elsewhere, is one of the app's. A modifier cannot be typed as text, so the chords also work from the search field.
  * Only dialogs and menus, which handle their own keys, keep them.
  */
-function paneForEvent(event: KeyboardEvent): Pane | null {
+function isAppChord(event: KeyboardEvent, shiftKey: boolean): boolean {
   const isMac = platform() === 'macos';
   const primary = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  if (!primary || event.altKey || event.shiftKey || event.isComposing || !hasListShortcuts()) {
-    return null;
+  if (!primary || event.altKey || event.shiftKey !== shiftKey || event.isComposing || !hasListShortcuts()) {
+    return false;
   }
   const target = event.target instanceof Element ? event.target : null;
-  return target?.closest(OWN_KEYS_SELECTOR) == null ? (PANE_KEYS[event.key] ?? null) : null;
+  return target?.closest(OWN_KEYS_SELECTOR) == null;
+}
+
+/** Cmd+1 to Cmd+3 on macOS, Ctrl elsewhere. */
+function paneForEvent(event: KeyboardEvent): Pane | null {
+  return isAppChord(event, false) ? (PANE_KEYS[event.key] ?? null) : null;
+}
+
+/** Cmd+Shift+C on macOS, Ctrl+Shift+C elsewhere: the key Arc and copy-URL browser extensions use to copy the page's link. */
+function isCopyLinkChord(event: KeyboardEvent): boolean {
+  return isAppChord(event, true) && event.key.toLowerCase() === 'c';
+}
+
+/** Copies the link Open on GitHub opens for the item the item keys act on. Returns false when there is none. */
+function copyTargetLink(event: KeyboardEvent): boolean {
+  const target = event.target instanceof Element ? event.target : null;
+  if (useViewStore.getState().screen === 'news') {
+    const id = targetId(newsCursor(), target?.closest(NEWS_POST_PANE_SELECTOR) != null);
+    const post = useNewsStore.getState().posts.find((entry) => entry.guid === id);
+    if (post === undefined) {
+      return false;
+    }
+    reportLinkCopy(copyLink(post.url));
+    return true;
+  }
+  const id = targetId(inboxCursor(), target?.closest(CONVERSATION_PANE_SELECTOR) != null);
+  if (id === null) {
+    return false;
+  }
+  copyItemLink(id);
+  return true;
 }
 
 /** Names a key the way the global key table does: Shift+S for the filter menu, whatever Caps Lock does to the letter, and the plain key otherwise. */
@@ -141,10 +172,10 @@ function handleNewsKey(event: KeyboardEvent, inContent: boolean) {
 }
 
 /**
- * Escape, the pane keys, the screen-navigation sequence, and the single-key triage, search, filter, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
+ * Escape, the pane keys, Copy link, the screen-navigation sequence, and the single-key triage, search, filter, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
  * Settings takes only the screen-navigation sequence, which leaves the page for the screen it picks.
  *
- * The pane keys, the screen-navigation sequence, and the single keys that work from anywhere (`/`, Shift+S, `?`) are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
+ * The pane keys, Copy link, the screen-navigation sequence, and the single keys that work from anywhere (`/`, Shift+S, `?`) are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
  * Escape and the keys that act on list items run in the bubble phase and skip keys a component already handled, so the tree keeps its letter type-ahead.
  */
 export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOptions) {
@@ -171,6 +202,11 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
       if (pane !== null) {
         clearScreenSequence();
         focusPane(pane);
+      } else if (isCopyLinkChord(event)) {
+        clearScreenSequence();
+        if (!copyTargetLink(event)) {
+          return;
+        }
       } else if (!isShortcutEvent(event)) {
         clearScreenSequence();
         return;

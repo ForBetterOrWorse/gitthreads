@@ -4,12 +4,12 @@ import { platform } from '@tauri-apps/plugin-os';
 import { useState } from 'react';
 import type { AppUpdateError } from '../../ipc/bindings/AppUpdateError';
 import type { ReadyUpdate } from '../../ipc/bindings/ReadyUpdate';
-import { downloadAppUpdate, openLink, restartToUpdate } from '../../ipc/commands';
+import { downloadAppUpdate, restartToUpdate } from '../../ipc/commands';
 import { LATEST_RELEASE_URL } from '../../release-page';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import { BannerSlot } from '../app-shell/banner-slot';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
-import { Link } from '../link';
+import { ExternalLinkButton } from '../external-button';
 import { FAILED_DESCRIPTION_MACOS, FAILED_DESCRIPTION_OTHER, FAILED_TITLE, OFFLINE_DOWNLOAD, PASSWORD_DESCRIPTION } from '../app-update/update-messages';
 import { WelcomeScreen } from '../sign-in/welcome-screen';
 import styles from './out-of-date-screen.module.css';
@@ -61,10 +61,6 @@ export function OutOfDateScreen() {
     }
   }
 
-  function handleOpen() {
-    void openLink(LATEST_RELEASE_URL);
-  }
-
   return (
     <WelcomeScreen tokenInvalid={false} showAppSkeleton>
       <Heading as="h1" variant="medium" className={styles.heading}>
@@ -85,9 +81,7 @@ export function OutOfDateScreen() {
         {!ready || problem?.kind === 'installFailed' ? (
           <>
             <span className={styles.hint}>or</span>
-            <Link underline as="button" type="button" onClick={handleOpen}>
-              Go to the release page
-            </Link>
+            <ExternalLinkButton link={{ url: LATEST_RELEASE_URL }}>Go to the release page</ExternalLinkButton>
           </>
         ) : null}
       </Stack>

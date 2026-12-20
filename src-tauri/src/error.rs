@@ -16,6 +16,8 @@ pub enum AppError {
     InvalidLink,
     #[error("could not open the link")]
     OpenLink,
+    #[error("could not copy the link")]
+    CopyLink,
     #[error("the thread has no GitHub page to open")]
     ThreadNotFound,
     #[error("only github.com pages can be opened for a thread")]

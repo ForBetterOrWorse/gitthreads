@@ -5,7 +5,7 @@ import { backShortcut } from '../../hooks/use-back-shortcut';
 import type { Incident } from '../../ipc/bindings/Incident';
 import type { ServiceState } from '../../ipc/bindings/ServiceState';
 import type { UpdateStage } from '../../ipc/bindings/UpdateStage';
-import { openLink, refreshGithubStatus } from '../../ipc/commands';
+import { refreshGithubStatus } from '../../ipc/commands';
 import { selectIsUnknown, useGithubStatusStore } from '../../store/github-status-store';
 import { useViewStore } from '../../store/view-store';
 import { BannerSlot } from '../app-shell/banner-slot';
@@ -105,7 +105,7 @@ export function GithubStatusPage({ onBack }: GithubStatusPageProps) {
             GitHub status
           </Heading>
           {check !== null && <span className={styles.checked}>{`Checked at ${formatTime(check.checkedAt)}`}</span>}
-          <ExternalButton className={styles.open} onClick={() => void openLink(STATUS_PAGE_URL)}>
+          <ExternalButton className={styles.open} link={{ url: STATUS_PAGE_URL }}>
             Open githubstatus.com
           </ExternalButton>
         </Stack>

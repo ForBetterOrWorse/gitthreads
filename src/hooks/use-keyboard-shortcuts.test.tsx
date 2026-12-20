@@ -572,6 +572,22 @@ describe('useKeyboardShortcuts', () => {
     });
   });
 
+  it('should copy the link o opens for the focused thread with Cmd+Shift+C on macOS', async () => {
+    vi.mocked(platform).mockReturnValue('macos');
+    const user = userEvent.setup();
+    const messages: string[] = [];
+    setAnnouncer((message) => messages.push(message));
+    const copyGithubLink = vi.fn();
+    installTauriMocks({ copy_github_link: copyGithubLink });
+    render(<Harness />);
+    focusRow('Beta');
+
+    await user.keyboard('{Meta>}{Shift>}C{/Shift}{/Meta}');
+
+    expect(copyGithubLink).toHaveBeenCalledWith({ threadId: 'b', target: { kind: 'thread', newSince: null } });
+    await vi.waitFor(() => expect(messages).toEqual(['Link copied']));
+  });
+
   describe("while a tree item has focus and Primer's tree type-ahead takes printable keys", () => {
     function renderWithTree() {
       render(

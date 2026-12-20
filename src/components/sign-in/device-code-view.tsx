@@ -2,7 +2,6 @@ import { CheckIcon, CopyIcon } from '@primer/octicons-react';
 import { Banner, Button, IconButton, Spinner, Stack } from '@primer/react';
 import { useEffect, useRef, useState } from 'react';
 import type { DeviceCode } from '../../ipc/bindings/DeviceCode';
-import { openLink } from '../../ipc/commands';
 import { ExternalButton } from '../external-button';
 import { announce } from '../live-region/announce';
 import styles from './device-code-view.module.css';
@@ -56,7 +55,7 @@ export function DeviceCodeView({ code, onCancel }: DeviceCodeViewProps) {
         </p>
         <IconButton variant="invisible" className={copied ? styles.copied : undefined} icon={copied ? CheckIcon : CopyIcon} aria-label={copied ? 'Copied' : 'Copy code'} onClick={handleCopy} />
       </div>
-      <ExternalButton ref={openRef} variant="primary" onClick={() => void openLink(code.verificationUri)}>
+      <ExternalButton ref={openRef} variant="primary" link={{ url: code.verificationUri }}>
         Open GitHub
       </ExternalButton>
       <Banner className={styles.banner} title="Check the address before you enter the code" variant="warning" hideTitle>
