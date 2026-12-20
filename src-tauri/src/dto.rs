@@ -954,6 +954,24 @@ pub struct News {
     pub last_check: Option<NewsCheck>,
 }
 
+/// The payload of `news-changed`, sent after every news check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct NewsChanged {
+    pub source: NewsChangeSource,
+}
+
+/// What started a news check. `Refresh` is the check a Refresh press started, which the UI
+/// applies at once instead of holding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum NewsChangeSource {
+    Schedule,
+    Refresh,
+}
+
 /// The last news check, as RFC 3339 strings. `next_at` is when the next one runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

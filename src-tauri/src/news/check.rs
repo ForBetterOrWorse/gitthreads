@@ -20,7 +20,7 @@ use crate::app_update::wait_until_next_check;
 use crate::db::news as store;
 use crate::diagnostics::event::{FailureKind, NewsSource};
 use crate::diagnostics::{DiagEvent, record};
-use crate::dto::NewsCheck;
+use crate::dto::{NewsChangeSource, NewsCheck};
 use crate::state::{ClosableDb, lock_db};
 use crate::sync::poller::Sleeper;
 
@@ -191,7 +191,8 @@ fn page_facts(
 }
 
 /// Checks at once, then four hours after the start of each check, or 30 minutes after a check
-/// where either feed failed. A wake-up from `refresh` ends the wait early. Ends when stopped.
+/// where either feed failed. A wake-up from `refresh` ends the wait early, and the check it starts
+/// emits `Refresh`. Ends when stopped.
 #[allow(clippy::too_many_arguments)]
 pub async fn run(
     feeds: Feeds<impl PageSource>,
@@ -201,8 +202,9 @@ pub async fn run(
     refresh: Arc<Notify>,
     clock: impl Clock,
     sleeper: impl Sleeper,
-    emit: impl Fn(),
+    emit: impl Fn(NewsChangeSource),
 ) {
+    let mut source = NewsChangeSource::Schedule;
     while !stopped.load(Ordering::SeqCst) {
         let started = clock.now();
         let result = check_feeds(&feeds, &db, &stopped, started).await;
@@ -221,11 +223,11 @@ pub async fn run(
             next_at: next_at.to_rfc3339_opts(SecondsFormat::Secs, true),
         });
         // Every check changes the last check record, which the screen shows when it has no posts.
-        emit();
-        tokio::select! {
-            () = wait_until_next_check(started, interval, &clock, &sleeper) => {}
-            () = refresh.notified() => {}
-        }
+        emit(source);
+        source = tokio::select! {
+            () = wait_until_next_check(started, interval, &clock, &sleeper) => NewsChangeSource::Schedule,
+            () = refresh.notified() => NewsChangeSource::Refresh,
+        };
     }
 }
 
@@ -242,7 +244,7 @@ impl NewsHandle {
         last_check: Arc<Mutex<Option<NewsCheck>>>,
         clock: impl Clock + 'static,
         sleeper: impl Sleeper + 'static,
-        emit: impl Fn() + Send + 'static,
+        emit: impl Fn(NewsChangeSource) + Send + 'static,
     ) -> Self {
         let stopped = Arc::new(AtomicBool::new(false));
         let refresh = Arc::new(Notify::new());
@@ -625,7 +627,7 @@ mod tests {
             Arc::new(Notify::new()),
             Arc::clone(&time),
             Arc::clone(&time),
-            move || {
+            move |_| {
                 counted.fetch_add(1, Ordering::SeqCst);
             },
         )
@@ -670,7 +672,7 @@ mod tests {
             Arc::new(Notify::new()),
             Arc::clone(&time),
             Arc::clone(&time),
-            || {},
+            |_| {},
         )
         .await;
         assert!(slot.lock().unwrap().is_none());
@@ -678,7 +680,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_check_again_at_once_when_woken_during_the_wait() {
+    async fn should_check_again_at_once_and_tag_it_refresh_when_woken_during_the_wait() {
         /// Never wakes, and counts the waits it was asked for.
         struct NeverSleeper(Arc<AtomicUsize>);
         impl Sleeper for NeverSleeper {
@@ -692,6 +694,8 @@ mod tests {
         let stopped = Arc::new(AtomicBool::new(false));
         let source = Arc::new(FakeSource::new(vec![page(&[("a", 1)]), page(&[("b", 1)])]));
         let refresh = Arc::new(Notify::new());
+        let emitted = Arc::new(Mutex::new(Vec::new()));
+        let sources = Arc::clone(&emitted);
         let task = tokio::spawn(run(
             Feeds {
                 changelog: Arc::clone(&source),
@@ -703,18 +707,22 @@ mod tests {
             Arc::clone(&refresh),
             FakeClock,
             NeverSleeper(Arc::clone(&waits)),
-            || {},
+            move |source| sources.lock().unwrap().push(source),
         ));
         while waits.load(Ordering::SeqCst) == 0 {
             tokio::task::yield_now().await;
         }
         refresh.notify_waiters();
-        while source.requested().len() < 2 {
+        while emitted.lock().unwrap().len() < 2 {
             tokio::task::yield_now().await;
         }
         stopped.store(true, Ordering::SeqCst);
         task.abort();
         assert_eq!(stored(&db), ["a", "b"]);
+        assert_eq!(
+            *emitted.lock().unwrap(),
+            [NewsChangeSource::Schedule, NewsChangeSource::Refresh]
+        );
     }
 
     async fn check_blog(
@@ -796,7 +804,7 @@ mod tests {
             Arc::new(Notify::new()),
             Arc::clone(&time),
             Arc::clone(&time),
-            || {},
+            |_| {},
         )
         .await;
         assert_eq!(stored(&db), ["b"]);

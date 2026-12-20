@@ -28,7 +28,7 @@ function navigationShortcuts(): Shortcut[] {
     { keys: [backShortcut()], action: 'Go back from Settings, GitHub status, or sign-in' },
     { keys: ['/'], action: 'Go to search' },
     { keys: ['Shift+S'], action: 'Open the filter menu' },
-    { keys: ['n'], action: 'Load new notifications' },
+    { keys: ['n'], action: 'Load new notifications or posts' },
     { keys: ['?'], action: 'Show keyboard shortcuts' },
   ];
 }

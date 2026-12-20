@@ -286,7 +286,7 @@ The user can add a bot by name, such as `dependabot`, and give it its own five s
 - A private bot owned by an organization can show as not found in the Add custom rule box. It can still be added.
 - When GitHub fails to apply an auto-done Done, the thread lists again, raises no alert, and after three failed sends the notice says "Auto-done couldn't mark threads as done."
 
-## New notifications
+## New notifications and posts
 
 While the window is focused, a sync never moves what the user is reading. The app holds every change a sync brings and shows a "new notifications" button with the count of unread list items that have new activity. Loading shows all held changes at once. Held changes the user already read, such as a thread read on github.com, wait without being counted. A thread counts as new when it becomes visible in a sync: a thread whose first check just ran, a new thread that needs no check, or a Done thread whose check found a real update.
 
@@ -294,9 +294,11 @@ The hold has rules that keep the screen honest:
 
 - Mark as read and Mark as done on a whole thread with held updates are blocked, because GitHub would apply them to activity the user hasn't seen. Actions on an event category item, and actions that don't mark anything seen, stay allowed.
 - Opening a thread with held updates doesn't mark it read until the user loads them.
-- Updates skip the hold when the user can't be disturbed by them: a sync while the window is unfocused, a Refresh click, an import, and the first sync after sign-in.
+- Updates skip the hold when the user can't be disturbed by them: a sync while the window is unfocused or another screen shows, a Refresh click, an import, and the first sync after sign-in.
 
 The dock badge and desktop alerts are never held.
+
+The GitHub news screen holds posts the same way, so the footer button always counts what the screen in view would gain. While the window is focused and the news screen shows posts, a scheduled news check holds its posts and the button counts unread posts the list lacks. The inbox count doesn't show there, and the news count doesn't show on the inbox. Loading shows the held posts in the All item of the newest new post's source, with the search and labels cleared, and marks them seen. Read and Done on a post apply to the held posts too, so loading them never undoes either. A check from Refresh, a check while the window is unfocused or another screen shows, and a check that fills an empty list show at once.
 
 ## Checking for new notifications
 
@@ -327,7 +329,7 @@ Model:
 - **A blog post's section is the first category in its feed entry.** That category is the display name of the section in the post's URL path. The blog's other categories are loose tags with case variants of one another, so they would make poor groups, and the app ignores them. A blog entry with no category is skipped.
 - **The left pane has one group per source.** Each group has a plain heading, like the inbox's Priority group, and doesn't collapse. The Changelog group has All updates and then one item per type. The Blog group has All posts and then one item per section. No item lists both sources together, and the screen opens on All updates. A post has one kind, so it sits under one item, and the counts add up. A group's All item counts its whole group.
 - **A row shows its source.** A changelog row shows the first label and how many more, such as "Copilot +2". A blog row shows its section and a book icon.
-- **A post is read or unread, and stays until the user marks it Done.** Opening a post marks it read. The user can mark one or many as read, unread, or done, from a row, the bulk bar, the post header, or a key. A done post leaves the list for good. "Seen" is a separate flag, set for every stored post when the screen opens, and it drives only the menu item's label.
+- **A post is read or unread, and stays until the user marks it Done.** Opening a post marks it read. The user can mark one or many as read, unread, or done, from a row, the bulk bar, the post header, or a key. A done post leaves the list for good. "Seen" is a separate flag, set for every stored post when the screen opens or its held posts load, and it drives only the menu item's label.
 - **Posts come from GitHub's public feeds**, not its API. A check fills the gap since the last one by reading older pages, so a computer that was off for days still gets the posts it missed. The first check of a source with no stored posts stores only its newest page.
 - **The app never deletes a post the user hasn't marked Done.** It deletes a done post once the post is older than 30 days, the furthest back a check reads.
 

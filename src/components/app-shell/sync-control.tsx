@@ -4,6 +4,7 @@ import type { Ref } from 'react';
 import { refreshNews, refreshInbox } from '../../ipc/commands';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { useInboxStore } from '../../store/inbox-store';
+import { useNewsStore } from '../../store/news-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import styles from './sync-control.module.css';
@@ -36,6 +37,7 @@ export function SyncControl({ refreshRef }: SyncControlProps) {
       return;
     }
     if (inNews) {
+      useNewsStore.getState().showHeld();
       void refreshNews().catch(() => undefined);
     } else {
       useInboxStore.getState().showHeld();

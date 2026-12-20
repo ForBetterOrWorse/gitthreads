@@ -320,7 +320,7 @@ function heldNewItems(threads: Thread[], incoming: Thread[] | null): HeldNewItem
 
 function newItemsMessage(count: number, singleKeyShortcuts: boolean): string {
   const subject = `${count} new ${count === 1 ? 'notification' : 'notifications'}`;
-  return singleKeyShortcuts ? `${subject}. Press N to load them.` : `${subject}. Go to Account and inbox updates to load them.`;
+  return singleKeyShortcuts ? `${subject}. Press N to load them.` : `${subject}. Go to Account and updates to load them.`;
 }
 
 type InboxState = {
@@ -484,8 +484,8 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
       if (incoming === null) {
         return;
       }
-      // Holding keeps rows still under a reader. Right after sign-in the user is not reading yet, and after Refresh they asked for the change.
-      if (!useWindowFocusStore.getState().focused || source !== 'sync') {
+      // Holding keeps rows still under a reader. On another screen nobody is reading them, right after sign-in the user is not reading yet, and after Refresh they asked for the change.
+      if (!useWindowFocusStore.getState().focused || useViewStore.getState().screen !== 'inbox' || source !== 'sync') {
         set({ threads: incoming, incoming: null, announcedNew: new Set() });
         return;
       }
