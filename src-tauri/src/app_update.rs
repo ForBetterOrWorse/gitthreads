@@ -31,9 +31,20 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
 /// The longest single sleep. The wait rereads the wall clock after each step, so a computer that
 /// slept through part of the interval does not delay the next check by that long.
 const WAIT_STEP: Duration = Duration::from_secs(15 * 60);
-const PACKAGE_DIR_NAME: &str = "updates";
+// A debug build shares the cache and data folders of an installed release build, because both use
+// the same bundle identifier. It keeps its own package folder and waiting record, so launching it
+// never deletes the release build's downloaded package or resets its wait.
+const PACKAGE_DIR_NAME: &str = if cfg!(debug_assertions) {
+    "updates-debug"
+} else {
+    "updates"
+};
 const PACKAGE_EXTENSION: &str = "update";
-const WAITING_FILE_NAME: &str = "update-waiting.json";
+const WAITING_FILE_NAME: &str = if cfg!(debug_assertions) {
+    "update-waiting-debug.json"
+} else {
+    "update-waiting.json"
+};
 
 /// A downloaded version waiting to install. `handle` is what installs it (the plugin's `Update`),
 /// and `package` is the file that holds its bytes.
@@ -422,6 +433,30 @@ pub async fn download_now<S: VersionSource>(
     }
 }
 
+/// The bytes of the ready package, for an install the user started. A package file that is gone
+/// or unreadable, such as one in a cache folder the system or a cleanup app emptied, is downloaded
+/// again, and the plugin verifies it again.
+pub async fn package_bytes<S: VersionSource>(
+    source: &S,
+    ready: &Ready<S::Handle>,
+) -> Result<Vec<u8>, AppUpdateError> {
+    if let Ok(bytes) = PackageStore::read(&ready.package) {
+        return Ok(bytes);
+    }
+    let found = Found {
+        version: ready.version.clone(),
+        handle: ready.handle.clone(),
+    };
+    source.download(&found).await.map_err(|error| {
+        record_failure(UpdateStep::Download, error.kind());
+        if error.offline {
+            AppUpdateError::Offline
+        } else {
+            AppUpdateError::DownloadFailed
+        }
+    })
+}
+
 async fn check_once<S: VersionSource>(
     state: &Mutex<UpdateState<S::Handle>>,
     source: &S,
@@ -545,6 +580,15 @@ impl AppUpdates {
         lock(&self.state).install_failed();
     }
 
+    /// The bytes of `ready`, downloaded again when its package file is gone.
+    pub async fn package_bytes(&self, ready: &Ready<Update>) -> Result<Vec<u8>, AppUpdateError> {
+        let checks = self
+            .checks
+            .as_ref()
+            .expect("a ready version comes from a check");
+        package_bytes(&checks.source, ready).await
+    }
+
     /// Downloads the newest version now. With checks off, there is none to find.
     pub async fn download(&self) -> Result<AppUpdate, AppUpdateError> {
         let Some(checks) = &self.checks else {
@@ -659,11 +703,10 @@ pub fn start(app: &AppHandle, endpoint: UpdateEndpoint) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Installs `package` with the plugin. The plugin verifies the bytes again first. On Windows a
-/// successful install exits the process after launching the installer, which reopens the app only
-/// when `reopen` is true.
-pub fn install_package(update: Update, package: &Path, reopen: bool) -> Result<(), FailureKind> {
-    let bytes = PackageStore::read(package).map_err(|_| FailureKind::Io)?;
+/// Installs the package `bytes` with the plugin. The plugin verifies them again first. On Windows
+/// a successful install exits the process after launching the installer, which reopens the app
+/// only when `reopen` is true.
+pub fn install_package(update: Update, bytes: Vec<u8>, reopen: bool) -> Result<(), FailureKind> {
     update
         .restart_after_install(reopen)
         .install(bytes)
@@ -671,7 +714,8 @@ pub fn install_package(update: Update, package: &Path, reopen: bool) -> Result<(
 }
 
 /// Installs the ready version when the app exits, unless that would ask for a password or a
-/// restart already installs it.
+/// restart already installs it. A package file that is gone is not downloaded again while the app
+/// quits; the next launch checks and downloads the version anew.
 pub fn install_on_exit(app: &AppHandle) {
     // Setup may have failed before the state was registered.
     let Some(updates) = app.try_state::<AppUpdates>() else {
@@ -680,7 +724,10 @@ pub fn install_on_exit(app: &AppHandle) {
     let Some(ready) = updates.take_for_quit() else {
         return;
     };
-    if let Err(kind) = install_package(ready.handle, &ready.package, false) {
+    let installed = PackageStore::read(&ready.package)
+        .map_err(|_| FailureKind::Io)
+        .and_then(|bytes| install_package(ready.handle, bytes, false));
+    if let Err(kind) = installed {
         record_failure(UpdateStep::Install, kind);
     }
 }
@@ -1427,5 +1474,62 @@ mod tests {
             saved_record(&run.dir).1,
             Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn should_install_from_the_saved_package_without_downloading_again() {
+        let run = run_loop(
+            FakeTime::new(),
+            vec![Ok(Some("1.1.0"))],
+            vec![Ok(b"package".to_vec())],
+        )
+        .await;
+        let ready = run.state.lock().unwrap().begin_install().unwrap();
+        let bytes = package_bytes(&run.source, &ready).await.unwrap();
+        assert_eq!(bytes, b"package");
+        assert_eq!(*run.source.downloaded.lock().unwrap(), vec![v("1.1.0")]);
+    }
+
+    #[tokio::test]
+    async fn should_download_the_ready_version_again_when_its_package_is_gone() {
+        let run = run_loop(
+            FakeTime::new(),
+            vec![Ok(Some("1.1.0"))],
+            vec![Ok(b"package".to_vec()), Ok(b"fresh".to_vec())],
+        )
+        .await;
+        let ready = run.state.lock().unwrap().begin_install().unwrap();
+        // Another program emptied the cache folder after the download.
+        PackageStore::new(run.dir.path().join("updates"))
+            .clear()
+            .unwrap();
+        let bytes = package_bytes(&run.source, &ready).await.unwrap();
+        assert_eq!(bytes, b"fresh");
+        assert_eq!(
+            *run.source.downloaded.lock().unwrap(),
+            vec![v("1.1.0"), v("1.1.0")]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_fail_an_install_by_why_the_new_download_failed() {
+        for (reason, expected) in [
+            ("offline", AppUpdateError::Offline),
+            ("server error", AppUpdateError::DownloadFailed),
+        ] {
+            let run = run_loop(
+                FakeTime::new(),
+                vec![Ok(Some("1.1.0"))],
+                vec![Ok(b"package".to_vec()), Err(reason)],
+            )
+            .await;
+            let ready = run.state.lock().unwrap().begin_install().unwrap();
+            PackageStore::remove(&ready.package).unwrap();
+            assert_eq!(
+                package_bytes(&run.source, &ready).await,
+                Err(expected),
+                "{reason}"
+            );
+        }
     }
 }

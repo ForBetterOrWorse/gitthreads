@@ -1017,7 +1017,7 @@ pub enum AppUpdateError {
     #[error("no new version is ready to install")]
     NotReady,
     /// The install did not finish: the user cancelled the administrator prompt, the disk is full,
-    /// the app runs from a read-only location, or the package file is gone.
+    /// or the app runs from a read-only location.
     #[error("the new version could not be installed")]
     InstallFailed,
     /// The computer could not reach the server, so the download did not start.

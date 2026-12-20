@@ -41,6 +41,23 @@ describe('InstallFailedBanner', () => {
     expect(screen.getByText(FAILURE)).toBeInTheDocument();
   });
 
+  it.each([
+    ['offline', "You're offline. Connect to the internet to download the new version."],
+    ['downloadFailed', "Couldn't download the new version."],
+  ])('should say the download failed, not the install, when a %s answer ends it', async (kind, message) => {
+    installTauriMocks({
+      restart_to_update: () => {
+        // eslint-disable-next-line @typescript-eslint/only-throw-error
+        throw { kind };
+      },
+    });
+    render(<InstallFailedBanner onDismissed={vi.fn()} />);
+
+    await act(() => useAppUpdateStore.getState().restartToUpdate());
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
   it('should hand focus back when dismissed', async () => {
     const user = userEvent.setup();
     const onDismissed = vi.fn();

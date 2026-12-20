@@ -24,6 +24,8 @@ describe('app update store', () => {
 
   it.each<[AppUpdateError['kind'], number]>([
     ['installFailed', 1],
+    ['offline', 1],
+    ['downloadFailed', 1],
     ['notReady', 0],
   ])('should count a %s answer as %i failed installs', async (kind, failures) => {
     installTauriMocks({
