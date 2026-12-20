@@ -19,7 +19,7 @@ function check(overrides: Partial<Check> = {}): Check {
 }
 
 function checks(overrides: Partial<PullRequestChecks> = {}): PullRequestChecks {
-  return { state: 'failure', checks: [], totalCount: overrides.checks?.length ?? 0, checksUrl: 'https://github.com/acme/frontend/pull/42/checks', ...overrides };
+  return { state: 'failure', mergeConflicts: false, checks: [], totalCount: overrides.checks?.length ?? 0, checksUrl: 'https://github.com/acme/frontend/pull/42/checks', ...overrides };
 }
 
 const mixed = checks({
@@ -82,6 +82,22 @@ describe('PrChecks', () => {
 
     expect(screen.getByRole('region', { name: 'PR checks' })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('region', { name: 'PR checks' })).not.toBeInTheDocument());
+  });
+
+  it('should show merge conflicts when the commit has no checks', async () => {
+    installTauriMocks({ fetch_pr_checks: () => checks({ state: null, mergeConflicts: true }) });
+    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+
+    expect(await screen.findByText('This branch has conflicts that must be resolved')).toBeVisible();
+  });
+
+  it('should keep the conflict visible when check details are collapsed', async () => {
+    installTauriMocks({ fetch_pr_checks: () => ({ ...mixed, mergeConflicts: true }) });
+    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'PR checks details' }));
+
+    expect(screen.getByText('This branch has conflicts that must be resolved')).toBeVisible();
   });
 
   it('should offer to try again after a load failure and show the checks when the retry works', async () => {

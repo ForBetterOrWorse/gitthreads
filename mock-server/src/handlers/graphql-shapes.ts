@@ -12,7 +12,6 @@ import {
   type MockIssueFieldChange,
   type MockLinked,
   type MockPullRequestConversation,
-  type MockPullRequestChecks,
   type MockReview,
   type MockReviewRequest,
   type MockStateEvent,
@@ -587,10 +586,12 @@ export function pullRequestHeadShape(pullRequest: MockPullRequestConversation) {
 /** The checks page size of the `PullRequestChecks` query. */
 const CHECKS_PAGE_SIZE = 100;
 
-/** What `PullRequestChecks` reads from a pull request: the status check rollup, or `null` when the head commit has no checks. */
-export function pullRequestChecksShape(checks: MockPullRequestChecks | null | undefined) {
+/** What `PullRequestChecks` reads from a pull request: its state, whether it conflicts, and the status check rollup, which is `null` when the head commit has no checks. */
+export function pullRequestChecksShape(pullRequest: MockPullRequestConversation) {
+  const { checks } = pullRequest;
+  const mergeState = { state: pullRequest.state, mergeable: pullRequest.mergeConflicts === true ? 'CONFLICTING' : 'MERGEABLE' };
   if (!checks) {
-    return { statusCheckRollup: null };
+    return { ...mergeState, statusCheckRollup: null };
   }
   const nodes = checks.contexts.slice(0, CHECKS_PAGE_SIZE).map((context) => {
     if (context.__typename === 'StatusContext') {
@@ -599,7 +600,7 @@ export function pullRequestChecksShape(checks: MockPullRequestChecks | null | un
     const { workflow, appName, ...run } = context;
     return { ...run, checkSuite: { workflowRun: workflow === null ? null : { event: workflow.event, workflow: { name: workflow.name } }, app: { name: appName } } };
   });
-  return { statusCheckRollup: { state: checks.state, contexts: { totalCount: checks.contexts.length, nodes } } };
+  return { ...mergeState, statusCheckRollup: { state: checks.state, contexts: { totalCount: checks.contexts.length, nodes } } };
 }
 
 function discussionCommentNode(comment: MockDiscussionComment) {

@@ -5,6 +5,8 @@ query PullRequestChecks($owner: String!, $name: String!, $number: Int!) {
   }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      state
+      mergeable
       statusCheckRollup {
         state
         contexts(first: 100) {

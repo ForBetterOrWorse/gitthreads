@@ -2,6 +2,7 @@
   overflow: hidden;
   border: var(--borderWidth-thin) solid var(--borderColor-default);
   border-radius: var(--borderRadius-medium);
+  background-color: var(--bgColor-default);
 }
 
 .ring {
@@ -81,4 +82,19 @@
   border-block-start: var(--borderWidth-thin) solid var(--borderColor-muted);
   color: var(--fgColor-muted);
   font: var(--text-body-shorthand-small);
+}
+
+.conflictSeparated {
+  border-block-start: var(--borderWidth-thin) solid var(--borderColor-default);
+}
+
+.conflictIcon {
+  display: inline-grid;
+  flex: none;
+  inline-size: 2rem;
+  block-size: 2rem;
+  place-items: center;
+  border-radius: var(--borderRadius-full);
+  background-color: var(--bgColor-neutral-emphasis);
+  color: var(--fgColor-onEmphasis);
 }

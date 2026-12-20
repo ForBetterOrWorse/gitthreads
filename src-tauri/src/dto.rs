@@ -1904,6 +1904,8 @@ pub struct Check {
 pub struct PullRequestChecks {
     /// The rollup state. `None` when the head commit has no checks.
     pub state: Option<CheckRollupState>,
+    /// Whether GitHub reports that the pull request has merge conflicts.
+    pub merge_conflicts: bool,
     /// The first 100 checks.
     pub checks: Vec<Check>,
     /// How many checks the pull request has, which exceeds `checks` past 100.

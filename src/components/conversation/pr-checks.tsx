@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, SkipIcon, StopIcon, XCircleFillIcon } from '@primer/octicons-react';
+import { AlertFillIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, DotFillIcon, SkipIcon, StopIcon, XCircleFillIcon } from '@primer/octicons-react';
 import type { Icon } from '@primer/octicons-react';
 import { Button, IconButton, Label, Stack, VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
@@ -118,26 +118,39 @@ function ChecksBox({ checks }: { checks: PullRequestChecks }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRevealOnExpand<HTMLDivElement>(expanded, boxRef);
   const hidden = checks.totalCount - checks.checks.length;
+  const hasChecks = checks.checks.length > 0;
   return (
     <div ref={boxRef} className={styles.box}>
-      <Stack direction="horizontal" align="center" gap="normal" padding="normal">
-        <StatusRing checks={checks.checks} />
-        <span className={styles.summary}>
-          <span className={styles.heading}>{summaryHeading(checks.state, checks.checks)}</span>
-          <span className={styles.counts}>{countsLine(checks.checks)}</span>
-        </span>
-        <IconButton icon={expanded ? ChevronDownIcon : ChevronRightIcon} variant="invisible" aria-label="PR checks details" aria-expanded={expanded} aria-controls={bodyId} onClick={() => setExpanded(!expanded)} />
-      </Stack>
-      <div id={bodyId} ref={bodyRef} hidden={!expanded} className={styles.body}>
-        {groupChecks(checks.checks).map((group) => (
-          <CheckGroupSection key={group.id} group={group} boxRef={boxRef} />
-        ))}
-        {hidden > 0 && (
-          <p className={styles.more}>
-            Showing {checks.checks.length} of {checks.totalCount} checks. <ExternalLink url={checks.checksUrl}>See all checks on GitHub</ExternalLink>
-          </p>
-        )}
-      </div>
+      {hasChecks && (
+        <>
+          <Stack direction="horizontal" align="center" gap="normal" padding="normal">
+            <StatusRing checks={checks.checks} />
+            <span className={styles.summary}>
+              <span className={styles.heading}>{summaryHeading(checks.state, checks.checks)}</span>
+              <span className={styles.counts}>{countsLine(checks.checks)}</span>
+            </span>
+            <IconButton icon={expanded ? ChevronDownIcon : ChevronRightIcon} variant="invisible" aria-label="PR checks details" aria-expanded={expanded} aria-controls={bodyId} onClick={() => setExpanded(!expanded)} />
+          </Stack>
+          <div id={bodyId} ref={bodyRef} hidden={!expanded} className={styles.body}>
+            {groupChecks(checks.checks).map((group) => (
+              <CheckGroupSection key={group.id} group={group} boxRef={boxRef} />
+            ))}
+            {hidden > 0 && (
+              <p className={styles.more}>
+                Showing {checks.checks.length} of {checks.totalCount} checks. <ExternalLink url={checks.checksUrl}>See all checks on GitHub</ExternalLink>
+              </p>
+            )}
+          </div>
+        </>
+      )}
+      {checks.mergeConflicts && (
+        <Stack direction="horizontal" align="center" gap="normal" padding="normal" className={hasChecks ? styles.conflictSeparated : undefined}>
+          <span className={styles.conflictIcon} aria-hidden="true">
+            <AlertFillIcon size={16} />
+          </span>
+          <span className={styles.heading}>This branch has conflicts that must be resolved</span>
+        </Stack>
+      )}
     </div>
   );
 }
@@ -215,8 +228,8 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
     }
   }
 
-  // A pull request whose head commit has no checks has nothing to show, as on GitHub.
-  if (pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0)) {
+  // A pull request whose head commit has no checks and no conflicts has nothing to show.
+  if (pullRequestError !== null || (entry === null && !loading && data !== null && data.checks.length === 0 && !data.mergeConflicts)) {
     return null;
   }
 

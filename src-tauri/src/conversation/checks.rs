@@ -31,6 +31,8 @@ struct ChecksRepository {
 
 #[derive(Debug, Deserialize)]
 struct RawChecksPullRequest {
+    state: String,
+    mergeable: String,
     #[serde(rename = "statusCheckRollup")]
     status_check_rollup: Option<RawRollup>,
 }
@@ -188,9 +190,12 @@ fn parse(data: ChecksData, checks_url: String) -> Result<PullRequestChecks, Conv
         .repository
         .and_then(|repository| repository.pull_request)
         .ok_or(ConversationError::NotFound)?;
+    // GitHub keeps computing mergeability after a pull request closes, but shows conflicts only while it is open.
+    let merge_conflicts = pull_request.state == "OPEN" && pull_request.mergeable == "CONFLICTING";
     let Some(rollup) = pull_request.status_check_rollup else {
         return Ok(PullRequestChecks {
             state: None,
+            merge_conflicts,
             checks: Vec::new(),
             total_count: 0,
             checks_url,
@@ -210,6 +215,7 @@ fn parse(data: ChecksData, checks_url: String) -> Result<PullRequestChecks, Conv
         .collect();
     Ok(PullRequestChecks {
         state: Some(rollup_state(&rollup.state)),
+        merge_conflicts,
         checks,
         total_count: rollup.contexts.total_count,
         checks_url,
@@ -278,10 +284,18 @@ mod tests {
     }
 
     fn rollup(state: &str, total: i64, nodes: Value) -> Value {
-        json!({"repository": {"pullRequest": {"statusCheckRollup": {
-            "state": state,
-            "contexts": {"totalCount": total, "nodes": nodes},
-        }}}})
+        json!({
+            "repository": {
+                "pullRequest": {
+                    "state": "OPEN",
+                    "mergeable": "MERGEABLE",
+                    "statusCheckRollup": {
+                        "state": state,
+                        "contexts": {"totalCount": total, "nodes": nodes},
+                    }
+                }
+            }
+        })
     }
 
     fn check_run(overrides: Value) -> Value {
@@ -424,6 +438,25 @@ mod tests {
     }
 
     #[test]
+    fn should_report_merge_conflicts_only_on_an_open_pull_request_that_conflicts() {
+        for (state, mergeable, expected) in [
+            ("OPEN", "CONFLICTING", true),
+            ("OPEN", "MERGEABLE", false),
+            ("OPEN", "UNKNOWN", false),
+            ("CLOSED", "CONFLICTING", false),
+            ("MERGED", "UNKNOWN", false),
+        ] {
+            let mut data = rollup("SUCCESS", 0, json!([]));
+            data["repository"]["pullRequest"]["state"] = json!(state);
+            data["repository"]["pullRequest"]["mergeable"] = json!(mergeable);
+
+            let checks = parsed(&data);
+
+            assert_eq!(checks.merge_conflicts, expected, "{state} {mergeable}");
+        }
+    }
+
+    #[test]
     fn should_keep_an_unknown_conclusion_status_and_rollup_state_as_unknown() {
         let data = rollup(
             "SOMETHING_NEW",
@@ -459,7 +492,11 @@ mod tests {
 
     #[test]
     fn should_return_no_state_for_a_pull_request_without_a_rollup() {
-        let data = json!({"repository": {"pullRequest": {"statusCheckRollup": null}}});
+        let data = json!({"repository": {"pullRequest": {
+            "state": "OPEN",
+            "mergeable": "MERGEABLE",
+            "statusCheckRollup": null
+        }}});
 
         let checks = parsed(&data);
 
