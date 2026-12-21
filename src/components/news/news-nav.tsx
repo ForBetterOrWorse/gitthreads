@@ -5,8 +5,8 @@ import type { Source } from '../../ipc/bindings/Source';
 import { newsTree, type SourceTree } from '../../news/select-posts';
 import { useNewsStore } from '../../store/news-store';
 import { useViewStore } from '../../store/view-store';
-import navStyles from '../nav-tree/nav-tree.module.css';
 import { newsKind } from './news-kind';
+import styles from './news-nav.module.css';
 
 type ScopeItemProps = {
   id: string;
@@ -53,8 +53,8 @@ function SourceGroup({ source, title, allLabel, allIcon, tree, first }: SourceGr
   const current = useViewStore((state) => (state.news.source === source ? state.news.kind : undefined));
   const select = (kind: string | null) => useViewStore.getState().setNewsScope(source, kind);
   return (
-    <div className={first ? undefined : navStyles.groupStart}>
-      <h3 id={headingId} className={navStyles.groupHeading}>
+    <div className={first ? undefined : styles.groupStart}>
+      <h3 id={headingId} className={styles.groupHeading}>
         {title}
       </h3>
       <TreeView aria-labelledby={headingId}>
