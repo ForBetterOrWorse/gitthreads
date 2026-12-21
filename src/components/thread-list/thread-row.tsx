@@ -170,6 +170,8 @@ export function ThreadRow({
   const updates = unread ? thread.updates : [];
   const updateKinds = updates.map((kind) => UPDATE_LABELS[kind]);
   const { authorLogin, authorAssociation } = thread;
+  // As GitHub's lists write it. The stored login is the bare name.
+  const authorName = authorLogin !== null && thread.openedByBot ? `${authorLogin}[bot]` : authorLogin;
   const status = authorLogin === null ? null : shownCheckStatus(thread);
   const check = status === null ? null : CHECK_VISUALS[status];
   // Without the repository line the author line is line 2, and its tag is pill-height.
@@ -181,7 +183,7 @@ export function ThreadRow({
     ...categories,
     team === null ? null : attention?.teams.join(', '),
     thread.repoFullName,
-    authorLogin === null ? null : `Opened by ${authorLogin}`,
+    authorName === null ? null : `Opened by ${authorName}`,
     authorLogin === null || authorAssociation === null ? null : AUTHOR_TAG_LABELS[authorAssociation],
     check?.label,
     formatRelative(time),
@@ -235,8 +237,8 @@ export function ThreadRow({
       {authorLogin === null ? null : (
         <div className={styles.author}>
           <span className={styles.identity}>
-            {thread.authorAvatarUrl === null ? null : <Avatar loading="lazy" src={thread.authorAvatarUrl} size={14} alt="" square={thread.openedByBot} />}
-            <span className={styles.login}>{authorLogin}</span>
+            {thread.authorAvatarUrl === null ? null : <Avatar loading="lazy" src={thread.authorAvatarUrl} size={14} alt="" />}
+            <span className={styles.login}>{authorName}</span>
           </span>
           <AuthorTag association={authorAssociation} />
           {check === null ? null : <check.icon className={styles.icon} data-tone={check.tone} />}

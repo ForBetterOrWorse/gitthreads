@@ -123,6 +123,7 @@ A row shows what kind of real update the thread got since the user last read it,
 A row for an issue, pull request, or discussion shows who opened it, so the user can tell a teammate's pull request from a newcomer's. For some pull requests it also shows whether the checks pass, fail, or still run, so the user can find the one that needs them without opening each.
 
 - **The author tag shows only an existing tie to the repository:** owner, member, collaborator, or contributor. A first-time contributor gets no tag, unlike on GitHub, because a missing tag already says the author has no such tie. The conversation shows the same tag on the opening post, comments, and reviews.
+- **A bot's name ends in `[bot]` on its row,** as in GitHub's lists, so a bot is told apart from a person. The conversation marks it with a "Bot" label instead.
 - **A row with no known author shows no author and no check status.** That is a deleted account, a subject GitHub gives no author for, such as a release or a CI run, or a thread not yet checked.
 - **Check status covers the pull requests the user can act on:** open ones, drafts included, that are not Done and that the user opened or can write to. Write access means access to the repository the pull request merges into, not to the fork it comes from.
 - **The result is GitHub's own for the head commit,** as in the PR checks section. A pull request with no checks shows no status.
