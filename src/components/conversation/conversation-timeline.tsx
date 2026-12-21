@@ -62,6 +62,7 @@ import type { LinkedCommit } from '../../ipc/bindings/LinkedCommit';
 import type { LinkedDiscussion } from '../../ipc/bindings/LinkedDiscussion';
 import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
+import { AuthorTag } from '../author-tag';
 import { LinkDelegation } from '../link-delegation';
 import { collapseToEvents, condenseLongThread, expandRuns, isEntry, type Segment } from './collapse-to-events';
 import { CommitCheckMark } from './commit-check-mark';
@@ -827,8 +828,8 @@ function ReviewDiff({ hunk }: { hunk: string }) {
   );
 }
 
-/** The login of a comment or review author, with GitHub's bot label after a GitHub App account. Event lines show the login alone, as on GitHub. */
-function AuthorName({ author }: { author: ConversationAuthor }) {
+/** The login of a comment or review author, with GitHub's bot label after a GitHub App account, then the author tag. Event lines show the login alone, as on GitHub. */
+function AuthorName({ author, showTag = true }: { author: ConversationAuthor; showTag?: boolean }) {
   return (
     <>
       <span className={styles.identity}>{author.login}</span>
@@ -836,6 +837,12 @@ function AuthorName({ author }: { author: ConversationAuthor }) {
         <>
           {' '}
           <Label variant="secondary">bot</Label>
+        </>
+      )}
+      {showTag && author.association !== null && (
+        <>
+          {' '}
+          <AuthorTag association={author.association} />
         </>
       )}
     </>
@@ -863,7 +870,8 @@ function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, revi
             <Stack direction="horizontal" wrap="wrap" align="center" gap="condensed" paddingBlock="condensed" paddingInline="normal" className={styles.boxHeader}>
               {/* The avatar beside the box takes over from 768px. This one is decorative: the login follows it. */}
               {headerAvatar && <Avatar loading="lazy" className={styles.headerAvatar} src={author.avatarUrl} size={24} alt="" />}
-              <AuthorName author={author} />
+              {/* The review's summary line above its card already shows the tag. */}
+              <AuthorName author={author} showTag={!reviewCommentHeader} />
               {reviewCommentHeader ? <span>left a comment</span> : <RelativeTime date={new Date(entry.createdAt)} />}
               {state && (
                 <Label variant={state.variant}>
