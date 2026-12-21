@@ -7,6 +7,7 @@ fragment IssueActivityFields on IssueOrPullRequest {
       login
       avatarUrl
     }
+    authorAssociation
     state
     stateReason
     body
@@ -22,6 +23,7 @@ fragment IssueActivityFields on IssueOrPullRequest {
       login
       avatarUrl
     }
+    authorAssociation
     state
     isDraft
     headRefOid
@@ -39,6 +41,9 @@ fragment IssueActivityFields on IssueOrPullRequest {
           type
         }
       }
+    }
+    baseRepository {
+      viewerPermission
     }
     headRepository {
       viewerPermission

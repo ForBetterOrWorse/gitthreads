@@ -39,6 +39,10 @@ function thread(id: string, title: string): Thread {
     isDone: false,
     newSince: null,
     branchDeletable: false,
+    authorLogin: null,
+    authorAvatarUrl: null,
+    authorAssociation: null,
+    checkStatus: null,
   };
 }
 

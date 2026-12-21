@@ -40,6 +40,10 @@ function thread(overrides: Partial<Thread>): Thread {
     isDone: false,
     newSince: null,
     branchDeletable: false,
+    authorLogin: null,
+    authorAvatarUrl: null,
+    authorAssociation: null,
+    checkStatus: null,
     ...overrides,
   };
 }

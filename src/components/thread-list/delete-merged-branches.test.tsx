@@ -42,6 +42,10 @@ function pr(id: string, overrides: Partial<Thread> = {}): Thread {
     isDone: false,
     newSince: null,
     branchDeletable: true,
+    authorLogin: null,
+    authorAvatarUrl: null,
+    authorAssociation: null,
+    checkStatus: null,
     ...overrides,
   };
 }

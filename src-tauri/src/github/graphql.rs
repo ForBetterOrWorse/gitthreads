@@ -6,13 +6,13 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::head_branch::HeadBranchFields;
+use super::head_branch::{HeadBranchFields, can_push};
 use super::limits::{Api, RequestError, classify, explicit_resume_at, fallback_resume_at};
 use super::{GitHubClient, body_message, decode_text, decode_value, read_response, record_failure};
 use crate::classify::attention::is_after;
 use crate::classify::{ActivityEvent, ActivityFacts, HeadCommit, ReviewState, StateChange};
 use crate::diagnostics::event::{Api as LoggedApi, GqlErrorType};
-use crate::dto::{CloseReason, SubjectState, normalize_bot_login};
+use crate::dto::{AuthorAssociation, CloseReason, SubjectState, normalize_bot_login};
 
 /// The page fragments of an issue's and a pull request's timeline, shared by the first read and the
 /// earlier pages.
@@ -420,6 +420,11 @@ fn alias_state(
             .map(|discussion| StateFacts {
                 is_author: discussion.viewer_did_author,
                 bot: bot_author(discussion.author.as_ref()),
+                author: thread_author(
+                    discussion.author.as_ref(),
+                    discussion.author_association.as_deref(),
+                ),
+                can_write_base: false,
                 state: None,
                 close_reason: None,
                 is_draft: false,
@@ -718,6 +723,10 @@ pub struct StateFacts {
     pub is_author: bool,
     /// The bot (a GitHub App account) that opened it.
     pub bot: Option<BotAuthor>,
+    /// The account that opened it, `None` for a deleted account.
+    pub author: Option<ThreadAuthor>,
+    /// Whether the user can write to a pull request's base repository.
+    pub can_write_base: bool,
     pub state: Option<SubjectState>,
     pub close_reason: Option<CloseReason>,
     /// True only while the state is open.
@@ -755,6 +764,11 @@ struct IssueState {
     viewer_did_author: bool,
     /// `null` for a deleted account.
     author: Option<Author>,
+    #[serde(rename = "authorAssociation")]
+    author_association: Option<String>,
+    /// Only a pull request has it.
+    #[serde(rename = "baseRepository")]
+    base_repository: Option<BaseRepository>,
     state: String,
     /// Only a pull request has it.
     #[serde(rename = "isDraft", default)]
@@ -773,6 +787,8 @@ impl IssueState {
         StateFacts {
             is_author: self.viewer_did_author,
             bot: bot_author(self.author.as_ref()),
+            author: thread_author(self.author.as_ref(), self.author_association.as_deref()),
+            can_write_base: can_write_base(self.base_repository.as_ref()),
             state,
             close_reason,
             is_draft,
@@ -793,6 +809,8 @@ struct DiscussionState {
     #[serde(rename = "viewerDidAuthor")]
     viewer_did_author: bool,
     author: Option<Author>,
+    #[serde(rename = "authorAssociation")]
+    author_association: Option<String>,
 }
 
 /// The account that opened a thread.
@@ -813,6 +831,21 @@ pub struct BotAuthor {
     pub avatar_url: String,
 }
 
+/// The account that opened a thread, as shown beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadAuthor {
+    pub login: String,
+    pub avatar_url: String,
+    pub association: Option<AuthorAssociation>,
+}
+
+/// A pull request's base repository.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BaseRepository {
+    viewer_permission: Option<String>,
+}
+
 /// The account that wrote a comment or review. Only its type is read.
 #[derive(Debug, Deserialize)]
 struct Commenter {
@@ -828,6 +861,18 @@ fn bot_author(author: Option<&Author>) -> Option<BotAuthor> {
             login: normalize_bot_login(&actor.login),
             avatar_url: actor.avatar_url.clone(),
         })
+}
+
+fn thread_author(author: Option<&Author>, association: Option<&str>) -> Option<ThreadAuthor> {
+    author.map(|actor| ThreadAuthor {
+        login: actor.login.clone(),
+        avatar_url: actor.avatar_url.clone(),
+        association: association.and_then(AuthorAssociation::from_api),
+    })
+}
+
+fn can_write_base(base: Option<&BaseRepository>) -> bool {
+    base.is_some_and(|repository| can_push(repository.viewer_permission.as_deref()))
 }
 
 /// Whether a bot wrote the comment or review. A deleted account counts as a person.
@@ -1057,6 +1102,11 @@ struct IssueOrPullRequest {
     #[serde(rename = "viewerDidAuthor")]
     viewer_did_author: bool,
     author: Option<Author>,
+    #[serde(rename = "authorAssociation")]
+    author_association: Option<String>,
+    /// Only a pull request has it.
+    #[serde(rename = "baseRepository")]
+    base_repository: Option<BaseRepository>,
     state: String,
     /// Only a pull request has it.
     #[serde(rename = "isDraft", default)]
@@ -1172,6 +1222,7 @@ fn newest_comment_body(events: &[ActivityEvent]) -> Option<String> {
 fn facts(
     is_author: bool,
     bot: Option<BotAuthor>,
+    author: Option<ThreadAuthor>,
     state: Option<SubjectState>,
     is_draft: bool,
     close_reason: Option<CloseReason>,
@@ -1183,6 +1234,8 @@ fn facts(
     ActivityFacts {
         is_author,
         bot,
+        author,
+        can_write_base: false,
         state,
         is_draft,
         close_reason,
@@ -1329,6 +1382,10 @@ impl IssueOrPullRequest {
             });
         let timeline = window(subject.timeline_items, |node| &node.created_at);
         let bot = bot_author(subject.author.as_ref());
+        let author = thread_author(
+            subject.author.as_ref(),
+            subject.author_association.as_deref(),
+        );
         let opening_post = ActivityEvent::Comment {
             id: OPENING_POST_ID.to_owned(),
             body: subject.body,
@@ -1343,9 +1400,11 @@ impl IssueOrPullRequest {
                 head_branch_deletable,
                 head_oid: subject.head.head_ref_oid,
                 head_commit,
+                can_write_base: can_write_base(subject.base_repository.as_ref()),
                 ..facts(
                     subject.viewer_did_author,
                     bot,
+                    author,
                     state,
                     is_draft,
                     close_reason,
@@ -1369,6 +1428,8 @@ struct DiscussionNode {
     #[serde(rename = "viewerDidAuthor")]
     viewer_did_author: bool,
     author: Option<Author>,
+    #[serde(rename = "authorAssociation")]
+    author_association: Option<String>,
     body: String,
     #[serde(rename = "createdAt")]
     created_at: String,
@@ -1391,6 +1452,10 @@ impl DiscussionNode {
         let discussion = self;
         let comments = window(discussion.comments, |comment| &comment.created_at);
         let bot = bot_author(discussion.author.as_ref());
+        let author = thread_author(
+            discussion.author.as_ref(),
+            discussion.author_association.as_deref(),
+        );
         let opening_post = ActivityEvent::Comment {
             id: OPENING_POST_ID.to_owned(),
             body: discussion.body,
@@ -1403,6 +1468,7 @@ impl DiscussionNode {
             facts: facts(
                 discussion.viewer_did_author,
                 bot,
+                author,
                 None,
                 false,
                 None,
@@ -2333,6 +2399,8 @@ mod tests {
         StateFacts {
             is_author,
             bot: None,
+            author: None,
+            can_write_base: false,
             state: Some(state),
             close_reason,
             is_draft,
@@ -2676,6 +2744,8 @@ mod tests {
             Ok(StateFacts {
                 is_author: true,
                 bot: None,
+                author: None,
+                can_write_base: false,
                 state: None,
                 close_reason: None,
                 is_draft: false,

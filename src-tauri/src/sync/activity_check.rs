@@ -26,7 +26,7 @@ use crate::state::{ClosableDb, lock_db};
 /// writes (classification, anchors, fragments, state fields): at the next launch the active
 /// account's live threads are checked again and their CI links are looked up again. Stored
 /// conversations stay, because no check writes into one.
-pub const CHECK_VERSION: u32 = 9;
+pub const CHECK_VERSION: u32 = 10;
 /// Threads one round of a run takes from the queue.
 pub const ROUND_LIMIT: usize = 100;
 pub const MIN_BUDGET: i64 = 200;
@@ -432,6 +432,8 @@ fn store_facts(
         state: CheckedState {
             is_author: facts.is_author,
             bot: facts.bot.clone(),
+            author: facts.author.clone(),
+            can_write_base: facts.can_write_base,
             subject_state: facts.state,
             is_draft: facts.is_draft,
             close_reason: facts.close_reason,
@@ -475,6 +477,8 @@ fn store_state(
     let state = CheckedState {
         is_author: facts.is_author,
         bot: facts.bot.clone(),
+        author: facts.author.clone(),
+        can_write_base: facts.can_write_base,
         subject_state: facts.state,
         is_draft: facts.is_draft,
         close_reason: facts.close_reason,
@@ -872,7 +876,7 @@ mod tests {
     use crate::db::action_queue::{self, Origin, Wanted};
     use crate::db::auto_done_rules;
     use crate::db::test_support::temp_db;
-    use crate::dto::{AutoDoneRule, CloseReason, SubjectState};
+    use crate::dto::{AuthorAssociation, AutoDoneRule, CloseReason, SubjectState};
     use crate::github::test_support::{
         AliasAnswer, BatchResponder, batch_numbers, head_ref_json, mock_client,
         protected_head_ref_json, set_head_branch,
@@ -1292,6 +1296,8 @@ mod tests {
             ActivityFacts {
                 is_author: true,
                 bot: None,
+                author: None,
+                can_write_base: false,
                 state: Some(SubjectState::Merged),
                 is_draft: false,
                 close_reason: None,
@@ -1899,6 +1905,115 @@ mod tests {
                 Some(deletable),
                 "state check: {name}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_store_the_author_and_the_users_access_to_the_base_repository() {
+        let pr_row = Row {
+            subject_type: "PullRequest",
+            ..Row::issue("1", "2026-11-16T06:00:00Z")
+        };
+        let author = json!({
+            "__typename": "User", "login": "Octocat",
+            "avatarUrl": "https://avatars.githubusercontent.com/u/583231",
+        });
+        let shown = (
+            Some("Octocat".to_owned()),
+            Some("https://avatars.githubusercontent.com/u/583231".to_owned()),
+            Some(AuthorAssociation::Member),
+        );
+        // (name, author, base permission, head permission, shown author, can write the base)
+        let cases = [
+            ("base only", author.clone(), "WRITE", "READ", shown, true),
+            (
+                "deleted author, head only",
+                Value::Null,
+                "READ",
+                "WRITE",
+                (None, None, None),
+                false,
+            ),
+        ];
+        // What an earlier check left, the opposite of each expected value.
+        let seed = |conn: &Connection, can_write_base: bool| {
+            conn.execute(
+                "UPDATE thread SET author_login = 'old', author_avatar_url = 'https://a/old',
+                    author_association = 'owner', can_write_base = ?1",
+                [!can_write_base],
+            )
+            .unwrap();
+        };
+        let assert_stored =
+            |db: &ClosableDb, id: &str, expected: &(_, _, _), can_write_base: bool, name: &str| {
+                let guard = lock_db(db);
+                let conn = guard.as_ref().unwrap();
+                let thread = threads::list_for_ui_ids(conn, &[id.to_owned()])
+                    .unwrap()
+                    .remove(0);
+                let stored = (
+                    thread.author_login,
+                    thread.author_avatar_url,
+                    thread.author_association,
+                );
+                assert_eq!(&stored, expected, "{name}");
+                let access: bool = conn
+                    .query_row(
+                        "SELECT can_write_base FROM thread WHERE id = ?1",
+                        [id],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(access, can_write_base, "{name}");
+            };
+        for (name, author, base, head, expected, can_write_base) in cases {
+            let with_author = |mut subject: Value| {
+                subject["author"] = author.clone();
+                subject["authorAssociation"] = json!("MEMBER");
+                set_head_branch(&mut subject, head_ref_json());
+                subject["baseRepository"] = json!({"viewerPermission": base});
+                subject["headRepository"]["viewerPermission"] = json!(head);
+                subject
+            };
+
+            let full = with_author(subject(
+                "PullRequest",
+                false,
+                "OPEN",
+                Value::Null,
+                json!([]),
+            ));
+            let (_run, db) = run_one_prepared(
+                &pr_row,
+                "ActivityBatch",
+                issue_response(full, 4000),
+                |conn| seed(conn, can_write_base),
+            )
+            .await;
+            assert_stored(&db, "1", &expected, can_write_base, name);
+
+            let server = MockServer::start().await;
+            let state = with_author(state_subject(
+                "PullRequest",
+                false,
+                "OPEN",
+                Value::Null,
+                false,
+            ));
+            state_mock(move |_| state_answer(state.clone()))
+                .mount(&server)
+                .await;
+            let (_dir, conn) = temp_db();
+            insert_read_issues(&conn, 1);
+            conn.execute(
+                "UPDATE thread SET subject_state = 'open', is_author = 1",
+                [],
+            )
+            .unwrap();
+            seed(&conn, can_write_base);
+            let db = shared_db(conn);
+            run_with(&server, &db).await;
+            assert_stored(&db, "t01", &expected, can_write_base, name);
         }
     }
 
@@ -3101,6 +3216,8 @@ mod tests {
         let facts = StateFacts {
             is_author: true,
             bot: None,
+            author: None,
+            can_write_base: false,
             state: Some(SubjectState::Merged),
             close_reason: None,
             is_draft: false,
@@ -3368,6 +3485,8 @@ mod tests {
         ActivityFacts {
             is_author: false,
             bot: None,
+            author: None,
+            can_write_base: false,
             state: Some(SubjectState::Open),
             is_draft: false,
             close_reason: None,
@@ -3629,6 +3748,8 @@ mod tests {
         let facts = StateFacts {
             is_author: false,
             bot: None,
+            author: None,
+            can_write_base: false,
             state: Some(SubjectState::Open),
             close_reason: None,
             is_draft: false,
@@ -3698,6 +3819,8 @@ mod tests {
                     state: CheckedState {
                         is_author: false,
                         bot: None,
+                        author: None,
+                        can_write_base: false,
                         subject_state: Some(SubjectState::Open),
                         is_draft: false,
                         close_reason: None,

@@ -87,6 +87,10 @@ describe('AppShell', () => {
       isDone: false,
       newSince: null,
       branchDeletable: false,
+      authorLogin: null,
+      authorAvatarUrl: null,
+      authorAssociation: null,
+      checkStatus: null,
     } satisfies Thread;
     installTauriMocks({ get_inbox: () => ({ threads: [thread], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }), check_now: () => undefined });
     render(<AppShell />);
@@ -125,6 +129,10 @@ describe('AppShell', () => {
       isDone: false,
       newSince: null,
       branchDeletable: false,
+      authorLogin: null,
+      authorAvatarUrl: null,
+      authorAssociation: null,
+      checkStatus: null,
     } satisfies Thread;
     installTauriMocks({
       get_inbox: () => ({ threads: [thread], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }),

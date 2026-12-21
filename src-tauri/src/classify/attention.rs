@@ -2,7 +2,7 @@ use chrono::DateTime;
 use regex::Regex;
 
 use crate::dto::{AttentionCategory, CloseReason, SubjectState, SubjectType, UpdateKind};
-use crate::github::graphql::BotAuthor;
+use crate::github::graphql::{BotAuthor, ThreadAuthor};
 use crate::links::event_fragment;
 
 pub fn is_checkable(subject_type: SubjectType) -> bool {
@@ -199,6 +199,10 @@ pub struct ActivityFacts {
     pub is_author: bool,
     /// The bot that opened it.
     pub bot: Option<BotAuthor>,
+    /// The account that opened it, `None` for a deleted account.
+    pub author: Option<ThreadAuthor>,
+    /// Whether the user can write to a pull request's base repository.
+    pub can_write_base: bool,
     /// `None` for a discussion.
     pub state: Option<SubjectState>,
     /// A draft pull request. False for everything else.
@@ -784,6 +788,8 @@ mod tests {
         ActivityFacts {
             is_author: false,
             bot: None,
+            author: None,
+            can_write_base: false,
             state: None,
             is_draft: false,
             close_reason: None,

@@ -462,6 +462,70 @@ impl CloseReason {
     }
 }
 
+/// How the author of an issue, pull request, or discussion relates to its repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AuthorAssociation {
+    Owner,
+    Member,
+    Collaborator,
+    Contributor,
+}
+
+impl AuthorAssociation {
+    /// GitHub's `CommentAuthorAssociation`. The values without a variant get no tag.
+    pub fn from_api(value: &str) -> Option<Self> {
+        match value {
+            "OWNER" => Some(AuthorAssociation::Owner),
+            "MEMBER" => Some(AuthorAssociation::Member),
+            "COLLABORATOR" => Some(AuthorAssociation::Collaborator),
+            "CONTRIBUTOR" => Some(AuthorAssociation::Contributor),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AuthorAssociation::Owner => "owner",
+            AuthorAssociation::Member => "member",
+            AuthorAssociation::Collaborator => "collaborator",
+            AuthorAssociation::Contributor => "contributor",
+        }
+    }
+
+    pub fn from_db(value: &str) -> Result<Self, ParseEnumError> {
+        match value {
+            "owner" => Ok(AuthorAssociation::Owner),
+            "member" => Ok(AuthorAssociation::Member),
+            "collaborator" => Ok(AuthorAssociation::Collaborator),
+            "contributor" => Ok(AuthorAssociation::Contributor),
+            _ => Err(ParseEnumError),
+        }
+    }
+}
+
+/// The combined result of the checks on a pull request's head commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum ThreadCheckStatus {
+    Passing,
+    Failing,
+    Running,
+}
+
+impl ThreadCheckStatus {
+    pub fn from_db(value: &str) -> Result<Self, ParseEnumError> {
+        match value {
+            "passing" => Ok(ThreadCheckStatus::Passing),
+            "failing" => Ok(ThreadCheckStatus::Failing),
+            "running" => Ok(ThreadCheckStatus::Running),
+            _ => Err(ParseEnumError),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub enum SubjectType {
@@ -556,6 +620,14 @@ pub struct Thread {
     pub new_since: Option<String>,
     /// A merged pull request whose head branch the app may offer to delete.
     pub branch_deletable: bool,
+    /// Who opened it. `None` for a deleted account, a subject without an author, and until an
+    /// activity check reads it.
+    pub author_login: Option<String>,
+    pub author_avatar_url: Option<String>,
+    /// `None` when the author has no tie to the repository that earns a tag.
+    pub author_association: Option<AuthorAssociation>,
+    /// `None` when the pull request has no known check result, and for everything else.
+    pub check_status: Option<ThreadCheckStatus>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -2146,6 +2218,23 @@ mod tests {
             assert_eq!(CloseReason::from_db(reason.as_str()), Ok(reason));
         }
         assert_eq!(OwnerType::from_db("organization"), Err(ParseEnumError));
+    }
+
+    #[test]
+    fn should_tag_only_an_author_with_a_tie_to_the_repository() {
+        let cases = [
+            ("OWNER", Some(AuthorAssociation::Owner)),
+            ("MEMBER", Some(AuthorAssociation::Member)),
+            ("COLLABORATOR", Some(AuthorAssociation::Collaborator)),
+            ("CONTRIBUTOR", Some(AuthorAssociation::Contributor)),
+            ("FIRST_TIME_CONTRIBUTOR", None),
+            ("FIRST_TIMER", None),
+            ("MANNEQUIN", None),
+            ("NONE", None),
+        ];
+        for (value, expected) in cases {
+            assert_eq!(AuthorAssociation::from_api(value), expected, "{value}");
+        }
     }
 
     #[test]

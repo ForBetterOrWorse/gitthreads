@@ -9,9 +9,10 @@ use crate::classify::attention::{is_checkable, needs_events};
 use crate::conversation::ci_run::{CiMatch, CiTitle, parse_title};
 use crate::db::{action_queue, attention_events, update_events};
 use crate::dto::{
-    AttentionCategory, CloseReason, OwnerType, ParseEnumError, SubjectState, SubjectType, Thread,
+    AttentionCategory, AuthorAssociation, CloseReason, OwnerType, ParseEnumError, SubjectState,
+    SubjectType, Thread, ThreadCheckStatus,
 };
-use crate::github::graphql::BotAuthor;
+use crate::github::graphql::{BotAuthor, ThreadAuthor};
 use crate::github::notification::Notification;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,6 +261,10 @@ pub struct CheckedState {
     pub is_author: bool,
     /// The bot that opened the thread.
     pub bot: Option<BotAuthor>,
+    /// The account that opened the thread, `None` for a deleted account.
+    pub author: Option<ThreadAuthor>,
+    /// Whether the user can write to a pull request's base repository.
+    pub can_write_base: bool,
     pub subject_state: Option<SubjectState>,
     pub is_draft: bool,
     pub close_reason: Option<CloseReason>,
@@ -309,7 +314,8 @@ fn shown_fields_differ(
 ) -> rusqlite::Result<(bool, bool)> {
     conn.query_row(
         "SELECT is_author IS NOT ?2 OR subject_state IS NOT ?3 OR close_reason IS NOT ?4 OR is_draft IS NOT ?5
-                OR opened_by_bot IS NOT ?6 OR activity_at IS NULL, revive_pending
+                OR opened_by_bot IS NOT ?6 OR author_login IS NOT ?7 OR author_avatar_url IS NOT ?8
+                OR author_association IS NOT ?9 OR activity_at IS NULL, revive_pending
          FROM thread WHERE id = ?1",
         params![
             id,
@@ -317,10 +323,22 @@ fn shown_fields_differ(
             state.subject_state.map(SubjectState::as_str),
             state.close_reason.map(CloseReason::as_str),
             state.is_draft,
-            state.bot.is_some()
+            state.bot.is_some(),
+            state.author.as_ref().map(|author| &author.login),
+            state.author.as_ref().map(|author| &author.avatar_url),
+            author_association(state)
         ],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
+}
+
+/// The stored form of the author's tag.
+fn author_association(state: &CheckedState) -> Option<&'static str> {
+    state
+        .author
+        .as_ref()
+        .and_then(|author| author.association)
+        .map(AuthorAssociation::as_str)
 }
 
 /// Writes a check's result and marks the thread checked for `checked_for`. A real update moves
@@ -344,6 +362,8 @@ pub fn store_activity(
             first_new_fragment = ?8, first_new_anchor = ?9, head_branch_exists = ?10,
             head_branch_deletable = ?11, opened_by_bot = ?12, bot_login = ?13, bot_avatar_url = ?14,
             opened_at = ?15, has_person_reply = has_person_reply OR ?16, head_oid = ?17,
+            author_login = ?19, author_avatar_url = ?20, author_association = ?21,
+            can_write_base = ?22,
             activity_at = CASE WHEN ?18 OR activity_at IS NULL THEN ?6 ELSE activity_at END,
             is_done = CASE WHEN ?18 AND revive_pending THEN 0 ELSE is_done END,
             unsubscribed = CASE WHEN ?18 AND revive_pending THEN 0 ELSE unsubscribed END,
@@ -368,6 +388,14 @@ pub fn store_activity(
             activity.has_person_reply,
             activity.state.head_oid,
             activity.real_update,
+            activity.state.author.as_ref().map(|author| &author.login),
+            activity
+                .state
+                .author
+                .as_ref()
+                .map(|author| &author.avatar_url),
+            author_association(&activity.state),
+            activity.state.can_write_base,
         ],
     )?;
     Ok(CheckWrite {
@@ -393,6 +421,8 @@ pub fn store_state(
             is_draft = ?5, checked_for = ?6, head_branch_exists = ?7,
             head_branch_deletable = ?8, opened_by_bot = ?9, bot_login = ?10,
             bot_avatar_url = ?11, head_oid = ?12, activity_at = COALESCE(activity_at, ?6),
+            author_login = ?13, author_avatar_url = ?14, author_association = ?15,
+            can_write_base = ?16,
             revive_pending = 0
          WHERE id = ?1",
         params![
@@ -408,6 +438,10 @@ pub fn store_state(
             state.bot.as_ref().map(|bot| &bot.login),
             state.bot.as_ref().map(|bot| &bot.avatar_url),
             state.head_oid,
+            state.author.as_ref().map(|author| &author.login),
+            state.author.as_ref().map(|author| &author.avatar_url),
+            author_association(state),
+            state.can_write_base,
         ],
     )?;
     Ok(CheckWrite {
@@ -634,7 +668,8 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
                 COALESCE(q.want_ignored, t.unsubscribed),
                 q.want_read IS NOT NULL, {hidden},
                 COALESCE(t.subject_state = 'merged' AND t.head_branch_deletable = 1, 0),
-                t.opened_by_bot, t.activity_at"
+                t.opened_by_bot, t.activity_at, t.author_login, t.author_avatar_url,
+                t.author_association, t.check_status"
     );
     // The ids go in as one JSON array, so a bulk action of any size uses one parameter.
     let ids_json = ids.map(attention_events::ids_json);
@@ -712,6 +747,10 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
             new_since: row.get(15)?,
             branch_deletable: row.get(23)?,
             opened_by_bot: row.get(24)?,
+            author_login: row.get(26)?,
+            author_avatar_url: row.get(27)?,
+            author_association: parse_optional(row, 28, AuthorAssociation::from_db)?,
+            check_status: parse_optional(row, 29, ThreadCheckStatus::from_db)?,
         })
     })?
     .collect()
@@ -1569,6 +1608,8 @@ mod tests {
         let state = CheckedState {
             is_author: false,
             bot: None,
+            author: None,
+            can_write_base: false,
             subject_state: Some(SubjectState::Open),
             is_draft: false,
             close_reason: None,
@@ -2045,6 +2086,8 @@ mod tests {
             state: CheckedState {
                 is_author: true,
                 bot: None,
+                author: None,
+                can_write_base: false,
                 subject_state: Some(SubjectState::Open),
                 is_draft: false,
                 close_reason: None,
@@ -2115,6 +2158,8 @@ mod tests {
         let state = CheckedState {
             is_author: false,
             bot: None,
+            author: None,
+            can_write_base: false,
             subject_state: Some(SubjectState::Open),
             is_draft: false,
             close_reason: None,
@@ -2169,6 +2214,8 @@ mod tests {
         let human = CheckedState {
             is_author: false,
             bot: None,
+            author: None,
+            can_write_base: false,
             subject_state: Some(SubjectState::Open),
             is_draft: false,
             close_reason: None,
@@ -2185,6 +2232,8 @@ mod tests {
                 login: "dependabot".to_owned(),
                 avatar_url: "https://avatars.githubusercontent.com/in/29110".to_owned(),
             }),
+            author: None,
+            can_write_base: false,
             ..human
         };
         assert!(
@@ -2207,6 +2256,20 @@ mod tests {
                 .unwrap()
                 .changed
         );
+
+        let authored = CheckedState {
+            author: Some(ThreadAuthor {
+                login: "octocat".to_owned(),
+                avatar_url: "https://avatars.githubusercontent.com/u/583231".to_owned(),
+                association: None,
+            }),
+            ..bot
+        };
+        assert!(
+            store_state(&conn, "1", &authored, "2026-11-16T09:00:00Z")
+                .unwrap()
+                .changed
+        );
     }
 
     #[test]
@@ -2220,6 +2283,8 @@ mod tests {
         let state = CheckedState {
             is_author: false,
             bot: None,
+            author: None,
+            can_write_base: false,
             subject_state: Some(SubjectState::Open),
             is_draft: false,
             close_reason: None,
