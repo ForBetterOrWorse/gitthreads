@@ -7,6 +7,7 @@ import { OWNER_GROUP_KEYS, sidebarShown, type SidebarShown } from '../../inbox/s
 import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
+import { isNavParentExpanded, useSidebarExpansionStore, type SidebarExpansion } from '../../store/sidebar-expansion-store';
 import { selectLoadingInbox, useSyncStore } from '../../store/sync-store';
 import { useViewStore, type NavKey } from '../../store/view-store';
 import { ATTENTION_ICONS, OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
@@ -53,11 +54,11 @@ function parentIdOf(nav: NavKey, shown: SidebarShown): string | undefined {
   return undefined;
 }
 
-/** Controlled expansion for a parent row, kept in `view-store.expandedNavParents`. */
+/** Controlled expansion for a parent row, saved across launches by the sidebar expansion store. */
 type Expansion = { expanded: boolean; onExpandedChange: (expanded: boolean) => void };
 
-function expansionOf(expandedNavParents: Set<string>, id: string): Expansion {
-  return { expanded: expandedNavParents.has(id), onExpandedChange: (expanded) => useViewStore.getState().setNavParentExpanded(id, expanded) };
+function expansionOf(expansion: SidebarExpansion, id: string): Expansion {
+  return { expanded: isNavParentExpanded(expansion, id), onExpandedChange: (expanded) => useSidebarExpansionStore.getState().setNavParentExpanded(id, expanded) };
 }
 
 type NavItemProps = {
@@ -123,7 +124,7 @@ function NavParent({ id, label, count = 0, icon, expansion, children }: NavParen
 
 function OwnerGroup({ title, square, owners, current, first }: { title: string; square: boolean; owners: OwnerNode[]; current: NavKey; first: boolean }) {
   const headingId = useId();
-  const expandedNavParents = useViewStore((state) => state.expandedNavParents);
+  const expansion = useSidebarExpansionStore((state) => state.expansion);
   return (
     <div className={first ? styles.groupStart : undefined}>
       <h3 id={headingId} className={styles.groupHeading}>
@@ -131,7 +132,7 @@ function OwnerGroup({ title, square, owners, current, first }: { title: string; 
       </h3>
       <TreeView aria-labelledby={headingId}>
         {owners.map((owner) => (
-          <NavParent key={owner.login} id={ownerParentId(owner.login)} label={owner.login} count={owner.unread} icon={<OwnerLogo avatarUrl={owner.avatarUrl} square={square} />} expansion={expansionOf(expandedNavParents, ownerParentId(owner.login))}>
+          <NavParent key={owner.login} id={ownerParentId(owner.login)} label={owner.login} count={owner.unread} icon={<OwnerLogo avatarUrl={owner.avatarUrl} square={square} />} expansion={expansionOf(expansion, ownerParentId(owner.login))}>
             {owner.repos.map((repo) => (
               <NavItem key={repo.fullName} navKey={{ kind: 'repo', repo: repo.fullName }} label={repo.name} count={repo.unread} countSuffix="unread" current={current} icon={<RepoIcon />} />
             ))}
@@ -158,14 +159,14 @@ export function NavTree() {
   const hasPriority = shown.bookmarked || shown.yourPrs || shown.yourIssues || shown.needAttention;
   const groups = OWNER_GROUPS.filter((group) => shown.groups[group.key].length > 0);
 
-  const expandedNavParents = useViewStore((state) => state.expandedNavParents);
+  const expansion = useSidebarExpansionStore((state) => state.expansion);
 
   // Each selection of a list, from the sidebar or a desktop alert click, expands the list's parent so its row shows.
   // `current` is a new object per selection and stays the same across syncs, so a manual collapse lasts until the next selection.
   const currentParentId = parentIdOf(current, shown);
   useEffect(() => {
     if (currentParentId !== undefined) {
-      useViewStore.getState().setNavParentExpanded(currentParentId, true);
+      useSidebarExpansionStore.getState().setNavParentExpanded(currentParentId, true);
     }
   }, [current, currentParentId]);
 
@@ -191,7 +192,7 @@ export function NavTree() {
                 countSuffix="unread"
                 current={current}
                 icon={PRIORITY_ICONS['need-attention']}
-                expansion={shown.categories.length > 0 ? expansionOf(expandedNavParents, ATTENTION_PARENT_ID) : undefined}
+                expansion={shown.categories.length > 0 ? expansionOf(expansion, ATTENTION_PARENT_ID) : undefined}
               >
                 {shown.categories.length > 0 ? (
                   <TreeView.SubTree>

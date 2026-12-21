@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { useSessionStore } from '../../store/session-store';
+import { useSidebarExpansionStore } from '../../store/sidebar-expansion-store';
 import { useInboxStore } from '../../store/inbox-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore, type NavKey } from '../../store/view-store';
@@ -60,7 +61,8 @@ describe('NavTree', () => {
     useInboxStore.setState({ threads, pending: new Map() });
     useSyncStore.setState({ syncStatus: null });
     useSessionStore.setState({ session: null });
-    useViewStore.setState({ nav: { kind: 'inbox' }, expandedNavParents: new Set() });
+    useViewStore.setState({ nav: { kind: 'inbox' } });
+    useSidebarExpansionStore.setState({ expansion: {} });
   });
 
   describe('Inbox', () => {
@@ -161,17 +163,17 @@ describe('NavTree', () => {
       expect(screen.getByRole('treeitem', { name: 'zine, 1 unread' })).toHaveAttribute('aria-current', 'true');
     });
 
-    it('should expand an owner that is in expandedNavParents and update the store when its row is toggled', async () => {
+    it('should expand an owner saved as expanded and save the change when its row is toggled', async () => {
       const user = userEvent.setup();
       useInboxStore.setState({ threads: [thread({ id: 'a1' })] });
-      useViewStore.setState({ expandedNavParents: new Set(['owner:acme']) });
+      useSidebarExpansionStore.setState({ expansion: { 'owner:acme': true } });
       render(<NavTree />);
       const owner = screen.getByRole('treeitem', { name: 'acme, 1 unread' });
       expect(owner).toHaveAttribute('aria-expanded', 'true');
 
       await user.click(owner);
 
-      expect(useViewStore.getState().expandedNavParents.has('owner:acme')).toBe(false);
+      expect(useSidebarExpansionStore.getState().expansion['owner:acme']).toBeUndefined();
       expect(owner).toHaveAttribute('aria-expanded', 'false');
     });
 
@@ -185,7 +187,7 @@ describe('NavTree', () => {
       const row = screen.getByRole('treeitem', { name: parent });
       expect(row).toHaveAttribute('aria-expanded', 'true');
 
-      act(() => useViewStore.getState().setNavParentExpanded(parentId, false));
+      act(() => useSidebarExpansionStore.getState().setNavParentExpanded(parentId, false));
       expect(row).toHaveAttribute('aria-expanded', 'false');
 
       act(() => useViewStore.getState().setNav({ ...nav }));

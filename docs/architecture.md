@@ -220,7 +220,7 @@ Each UI-facing type in `dto.rs`, plus the GitHub status types in `github_status/
 
 ## Main window
 
-The app has one native window, `main`, for its whole life, so switching accounts never moves it, changes its Space, or takes it out of full screen. Its content is a child webview (`Window::add_child`, Tauri's `unstable` feature) running in one webview data store, either the held account's or the sign-in screen's. `localStorage` (theme, shortcuts toggle, panel widths) and the HTTP cache (avatars) are per store, so each account keeps its own and the UI needs no account logic. On macOS the store is a WebKit data store. On Windows and Linux it is a data folder (see "Storage and accounts"). `docs/platform-notes.md`, "One window, child webviews", explains why the app uses one window and child webviews.
+The app has one native window, `main`, for its whole life, so switching accounts never moves it, changes its Space, or takes it out of full screen. Its content is a child webview (`Window::add_child`, Tauri's `unstable` feature) running in one webview data store, either the held account's or the sign-in screen's. `localStorage` (theme, shortcuts toggle, panel widths, expanded sidebar rows) and the HTTP cache (avatars) are per store, so each account keeps its own and the UI needs no account logic. On macOS the store is a WebKit data store. On Windows and Linux it is a data folder (see "Storage and accounts"). `docs/platform-notes.md`, "One window, child webviews", explains why the app uses one window and child webviews.
 
 - **Switching** (`window::switch_main_window`). A store is fixed when a webview is created, so each switch builds a new content webview (`content-0`, `content-1`, …) below the current one, where it loads unseen. It becomes visible when its UI calls `first_screen_rendered`, which `App` does once it has something to show (never a blank page or an empty list). Then the old webview is closed. Only the `incoming` webview's report counts.
 - **Ordering.** `commit_sign_in`, `sign_out`, and `erase_account_data` release their locks, await the switch, and only then emit `session-changed`. The old webview is gone by then, so it never renders the new session in the old store. The new page reads the session itself.
@@ -440,8 +440,9 @@ Zustand stores in `src/store/`. Components read them through hooks.
 - `window-focus-store`: whether the main window is focused, which decides whether a sync is shown or held.
 - `window-visibility-store`: whether nobody can see the main window: minimized or not visible (read with `isMinimized` and `isVisible` on resize, focus changes, and `window-visibility`), or the page reports `hidden`. A minimize raises a focus change on macOS and a resize on Windows and Linux, and the app's own hide and show raise no native event, hence `window-visibility`. `useConversation` holds an update's refetch while hidden (`docs/behavior.md`, "New notifications and posts").
 - `inbox-store`: the thread snapshots, held changes, and optimistic actions (below).
-- `view-store`: what the user is looking at: screen, sidebar list (`NavKey`), filters, search, selection, focused and open item, banners, expanded sidebar parents.
+- `view-store`: what the user is looking at: screen, sidebar list (`NavKey`), filters, search, selection, focused and open item, banners.
 - `preferences-store`: theme and the single-key shortcuts toggle, in `localStorage` (per webview store, so per account).
+- `sidebar-expansion-store`: which sidebar rows are expanded, in `localStorage`, so the sidebar reopens as the user left it. It is a convenience, not user data, so backups leave it out.
 
 ### Held changes
 

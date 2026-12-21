@@ -70,8 +70,6 @@ type ViewState = {
   selection: Set<string>;
   focusedId: string | null;
   openId: string | null;
-  /** Tree item ids of the expanded sidebar parents: `attention` (Need attention) and `owner:<login>`. */
-  expandedNavParents: Set<string>;
   news: NewsView;
   failure: Failure | null;
   newUpdatesRefusal: NewUpdatesRefusal | null;
@@ -103,7 +101,6 @@ type ViewState = {
   setSelection: (selection: Set<string>) => void;
   setFocusedId: (focusedId: string | null) => void;
   setOpenId: (openId: string | null) => void;
-  setNavParentExpanded: (id: string, expanded: boolean) => void;
   setFailure: (failure: Failure | null) => void;
   setNewUpdatesRefusal: (refusal: NewUpdatesRefusal | null) => void;
   setDividerSince: (dividerSince: { threadId: string; since: string | null } | null) => void;
@@ -123,7 +120,6 @@ export const useViewStore = create<ViewState>()((set) => ({
   selection: new Set(),
   focusedId: null,
   openId: null,
-  expandedNavParents: new Set(),
   news: INITIAL_NEWS_VIEW,
   failure: null,
   newUpdatesRefusal: null,
@@ -157,16 +153,6 @@ export const useViewStore = create<ViewState>()((set) => ({
   setFocusedId: (focusedId) => set({ focusedId }),
   // Leaving the thread ends its refusal, so the banner is blue again when the thread opens later.
   setOpenId: (openId) => set((state) => ({ openId, newUpdatesRefusal: state.openId === openId ? state.newUpdatesRefusal : null })),
-  setNavParentExpanded: (id, expanded) =>
-    set((state) => {
-      const expandedNavParents = new Set(state.expandedNavParents);
-      if (expanded) {
-        expandedNavParents.add(id);
-      } else {
-        expandedNavParents.delete(id);
-      }
-      return { expandedNavParents };
-    }),
   setFailure: (failure) => set({ failure }),
   setNewUpdatesRefusal: (newUpdatesRefusal) => set({ newUpdatesRefusal }),
   setDividerSince: (dividerSince) => set({ dividerSince }),
