@@ -72,7 +72,7 @@ import { Link } from '../link';
 import { type DiffLine, parseDiffHunk } from './diff-hunk';
 import styles from './conversation-timeline.module.css';
 
-const GHOST: ConversationAuthor = { login: 'ghost', avatarUrl: 'https://github.com/ghost.png', isBot: false };
+const GHOST: ConversationAuthor = { login: 'ghost', avatarUrl: 'https://github.com/ghost.png', isBot: false, association: null };
 
 const EVENT_ICONS: Record<EventKind['event'], ReactNode> = {
   merged: <GitMergeIcon />,

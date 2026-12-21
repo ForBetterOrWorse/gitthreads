@@ -11,6 +11,7 @@ query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $af
       bodyHTML
       createdAt
       closed
+      authorAssociation
       author {
         __typename
         login
@@ -27,6 +28,7 @@ query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $af
           isMinimized
           minimizedReason
           createdAt
+          authorAssociation
           author {
             __typename
             login
@@ -40,6 +42,7 @@ query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $af
               isMinimized
               minimizedReason
               createdAt
+              authorAssociation
               author {
                 __typename
                 login

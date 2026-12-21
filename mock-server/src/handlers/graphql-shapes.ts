@@ -664,7 +664,7 @@ export function commitShape(commit: MockCommitConversation) {
       nodes: commit.comments.slice(0, PAGE_SIZE).map((comment) => ({
         bodyHTML: comment.bodyHtml,
         ...minimizedFields(comment),
-        author: author(comment.author),
+        ...authored(comment.author, repoOfUrl(commit.htmlUrl)),
         createdAt: comment.createdAt,
       })),
     },

@@ -462,7 +462,7 @@ impl CloseReason {
     }
 }
 
-/// How the author of an issue, pull request, or discussion relates to its repository.
+/// How the author of an issue, pull request, discussion, comment, or review relates to its repository.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -1173,6 +1173,8 @@ pub struct ConversationAuthor {
     pub login: String,
     pub avatar_url: String,
     pub is_bot: bool,
+    /// The author's tag on this entry. `None` when there is no tag to show, or the entry's source reports no association.
+    pub association: Option<AuthorAssociation>,
 }
 
 /// A merged pull request whose head branch still exists.

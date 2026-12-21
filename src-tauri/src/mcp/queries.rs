@@ -768,6 +768,7 @@ mod tests {
                 login: "hubot".into(),
                 avatar_url: "https://a/2".into(),
                 is_bot: false,
+                association: None,
             }),
             created_at: "2026-11-17T01:00:00Z".into(),
             body_html: body_html.into(),

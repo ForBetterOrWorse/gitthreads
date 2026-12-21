@@ -19,7 +19,7 @@ function CollapsedTimeline({ conversation, events }: { conversation: Conversatio
   return <ConversationTimeline conversation={conversation} collapse={{ events, expanded, onExpand: expand }} />;
 }
 
-const author = { login: 'octocat', avatarUrl: 'https://avatars.githubusercontent.com/u/1', isBot: false };
+const author = { login: 'octocat', avatarUrl: 'https://avatars.githubusercontent.com/u/1', isBot: false, association: null };
 
 function entry(overrides: Partial<ConversationEntry> = {}): ConversationEntry {
   return {
@@ -180,7 +180,7 @@ describe('ConversationTimeline', () => {
   });
 
   it('should draw a commit that references this as a commit row with its author, not as an event sentence', () => {
-    const author = { login: 'ada', avatarUrl: 'https://avatars.githubusercontent.com/u/1', isBot: false };
+    const author = { login: 'ada', avatarUrl: 'https://avatars.githubusercontent.com/u/1', isBot: false, association: null };
     render(<ConversationTimeline conversation={makeConversation({ items: [event({ event: 'referenced', commit: linkedCommit, author, authorName: 'Ada' })] })} />);
 
     expect(screen.getByRole('img', { name: 'ada' })).toBeInTheDocument();
@@ -373,7 +373,7 @@ describe('ConversationTimeline', () => {
   });
 
   it('should show a review comment and its replies in one thread box, outside the review comment box', () => {
-    const reply = entry({ id: 'reply', author: { login: 'hubot', avatarUrl: 'https://avatars.githubusercontent.com/u/2', isBot: false }, bodyHtml: '<p>Fixed</p>' });
+    const reply = entry({ id: 'reply', author: { login: 'hubot', avatarUrl: 'https://avatars.githubusercontent.com/u/2', isBot: false, association: null }, bodyHtml: '<p>Fixed</p>' });
     const starter = entry({ id: 'rc1', bodyHtml: '<p>Rename this</p>', path: 'src/app.ts', diffHunk: '@@ -1 +1 @@\n-a\n+b', children: [reply] });
     render(<ConversationTimeline conversation={makeConversation({ items: [entry({ type: 'review', id: 'r1', bodyHtml: '<p>Review summary</p>', reviewState: 'COMMENTED', children: [starter] })] })} />);
 

@@ -8,8 +8,8 @@ use serde::Deserialize;
 use super::checks::rollup_state;
 use super::sanitize::sanitize_html;
 use crate::dto::{
-    AutoMergeMethod, BlockDuration, CloseReason, Closer, CommitTag, Conversation,
-    ConversationAuthor, ConversationBranch, ConversationCommit, ConversationEntry,
+    AuthorAssociation, AutoMergeMethod, BlockDuration, CloseReason, Closer, CommitTag,
+    Conversation, ConversationAuthor, ConversationBranch, ConversationCommit, ConversationEntry,
     ConversationEvent, ConversationItem, ConversationKind, ConversationState, DuplicateSide,
     EntryKind, EventKind, EventTag, LinkedCommit, LinkedDiscussion, LinkedProject, LinkedSubject,
     LinkedSubjectKind, LockReason, Minimized, ProjectEvents,
@@ -22,7 +22,7 @@ const GITHUB_PREFIX: &str = "https://github.com/";
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 13;
+pub const CONVERSATION_FORMAT: i64 = 14;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -97,6 +97,7 @@ pub struct RawReviewComment {
     pub reply_to: Option<RawReplyTo>,
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
+    pub author_association: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -195,6 +196,7 @@ pub struct RawNode {
     pub minimized_reason: Option<String>,
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
+    pub author_association: Option<String>,
     pub actor: Option<RawActor>,
     pub requested_reviewer: Option<RawSubject>,
     pub assignee: Option<RawSubject>,
@@ -378,6 +380,7 @@ pub struct RawIssue {
     pub body_html: Option<String>,
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
+    pub author_association: Option<String>,
     pub project_events: RawProjectEventCount,
     pub timeline_items: Timeline,
 }
@@ -422,6 +425,7 @@ pub struct RawPullRequest {
     pub body_html: Option<String>,
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
+    pub author_association: Option<String>,
     pub head_ref_oid: Option<String>,
     pub head_ref: Option<HeadRef>,
     pub head_repository: Option<RawHeadRepository>,
@@ -448,6 +452,7 @@ pub struct RawDiscussionNode {
     pub minimized_reason: Option<String>,
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
+    pub author_association: Option<String>,
     pub replies: Option<RawReplies>,
 }
 
@@ -463,6 +468,7 @@ pub struct RawDiscussion {
     #[serde(default)]
     pub closed: bool,
     pub author: Option<RawAuthor>,
+    pub author_association: Option<String>,
     pub comments: Connection<RawDiscussionNode>,
 }
 
@@ -502,7 +508,8 @@ pub struct RawRelease {
     pub created_at: Option<String>,
 }
 
-fn author(raw: Option<RawAuthor>) -> Option<ConversationAuthor> {
+/// `association` is the `authorAssociation` of the object `raw` wrote, `None` where GitHub has none.
+fn author(raw: Option<RawAuthor>, association: Option<String>) -> Option<ConversationAuthor> {
     raw.map(|raw| {
         let is_bot = raw.typename.as_deref() == Some("Bot") || raw.kind.as_deref() == Some("Bot");
         // GraphQL logins have no `[bot]` suffix and REST logins do; GitHub's UI shows the bare name.
@@ -516,6 +523,7 @@ fn author(raw: Option<RawAuthor>) -> Option<ConversationAuthor> {
                 .unwrap_or_else(|| format!("{GITHUB_PREFIX}{login}.png")),
             login,
             is_bot,
+            association: association.as_deref().and_then(AuthorAssociation::from_api),
         }
     })
 }
@@ -560,9 +568,10 @@ fn post(
     body: Option<String>,
     created_at: Option<String>,
     raw_author: Option<RawAuthor>,
+    association: Option<String>,
 ) -> ConversationItem {
     ConversationItem::Entry(ConversationEntry {
-        author: author(raw_author),
+        author: author(raw_author, association),
         created_at: created_at.unwrap_or_default(),
         ..entry(EntryKind::Post, id.to_owned(), body)
     })
@@ -869,7 +878,7 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
                 .author
                 .map_or((None, None), |actor| (actor.name, actor.user));
             EventKind::Referenced {
-                author: author(user),
+                author: author(user, None),
                 author_name,
                 commit: LinkedCommit {
                     repository: node
@@ -1031,7 +1040,7 @@ fn review_comments(review_id: &str, raw: RawReviewComments) -> (Vec<Conversation
             .and_then(|reply_to| reply_to.id)
             .and_then(|id| children.iter().position(|child| child.id == id));
         let item = ConversationEntry {
-            author: author(comment.author),
+            author: author(comment.author, comment.author_association),
             created_at: comment.created_at.unwrap_or_default(),
             minimized: minimized(comment.is_minimized, comment.minimized_reason),
             // A reply under its starter leaves out the file and diff the starter already shows.
@@ -1080,7 +1089,7 @@ fn commit_item(meta: &ThreadMeta, id: String, commit: RawTimelineCommit) -> Conv
     ConversationItem::Commit(ConversationCommit {
         tag: CommitTag::Commit,
         id,
-        author: author(user),
+        author: author(user, None),
         author_name,
         abbreviated_oid: commit.abbreviated_oid,
         headline: commit.message_headline,
@@ -1131,7 +1140,7 @@ fn timeline_item(
     match node.typename.as_str() {
         "PullRequestCommit" => Some(commit_item(meta, id, node.commit?)),
         "IssueComment" => Some(ConversationItem::Entry(ConversationEntry {
-            author: author(node.author),
+            author: author(node.author, node.author_association),
             created_at,
             minimized: minimized(node.is_minimized, node.minimized_reason),
             ..entry(EntryKind::Comment, id, node.body_html)
@@ -1142,7 +1151,7 @@ fn timeline_item(
                 .map(|comments| review_comments(&id, comments))
                 .unwrap_or_default();
             Some(ConversationItem::Entry(ConversationEntry {
-                author: author(node.author),
+                author: author(node.author, node.author_association),
                 created_at,
                 review_state: node.state,
                 minimized: minimized(node.is_minimized, node.minimized_reason),
@@ -1225,6 +1234,7 @@ pub fn normalize_issue_with_project_events(
         issue.body_html,
         issue.created_at,
         issue.author,
+        issue.author_association,
     )];
     let of = TimelineOf {
         subject: TimelineSubject::Issue,
@@ -1308,6 +1318,7 @@ pub fn normalize_pull_request_with_project_events(
         pull_request.body_html,
         pull_request.created_at,
         pull_request.author,
+        pull_request.author_association,
     )];
     let of = TimelineOf {
         subject: TimelineSubject::PullRequest,
@@ -1359,7 +1370,7 @@ fn comment_entries(
                 (comment_entries(&id, replies.nodes), truncated)
             });
             ConversationItem::Entry(ConversationEntry {
-                author: author(node.author),
+                author: author(node.author, node.author_association),
                 created_at: node.created_at.unwrap_or_default(),
                 minimized: minimized(node.is_minimized, node.minimized_reason),
                 truncated,
@@ -1381,6 +1392,7 @@ pub fn normalize_discussion(meta: &ThreadMeta, discussion: RawDiscussion) -> Con
         discussion.body_html,
         discussion.created_at,
         discussion.author,
+        discussion.author_association,
     )];
     items.extend(comment_entries("discussion", discussion.comments.nodes));
     Conversation {
@@ -1407,6 +1419,7 @@ pub fn normalize_commit(meta: &ThreadMeta, commit: RawCommit) -> Option<Conversa
         commit.message_body_html,
         commit.committed_date,
         commit.author.and_then(|author| author.user),
+        None,
     )];
     items.extend(comment_entries(
         "commit",
@@ -1448,7 +1461,13 @@ pub fn normalize_release(
         state: None,
         close_reason: None,
         html_url: html_url(meta, release.html_url),
-        items: vec![post("post", release.body_html, published, release.author)],
+        items: vec![post(
+            "post",
+            release.body_html,
+            published,
+            release.author,
+            None,
+        )],
         branch: None,
         ci_run: None,
         project_events: None,
@@ -1600,7 +1619,7 @@ mod tests {
         ];
         for (raw, login, is_bot) in cases {
             let raw: RawAuthor = serde_json::from_value(raw.clone()).unwrap();
-            let got = author(Some(raw)).unwrap();
+            let got = author(Some(raw), None).unwrap();
             assert_eq!((got.login.as_str(), got.is_bot), (login, is_bot));
         }
     }
@@ -1707,6 +1726,35 @@ mod tests {
             event_of(&conversation.items[2]).kind,
             EventKind::Merged { .. }
         ));
+    }
+
+    #[test]
+    fn should_tag_each_author_with_their_own_entrys_association() {
+        let authored = |id: &str, association: &str| {
+            json!({
+                "__typename": "IssueComment", "id": id, "author": author_json("alice"),
+                "authorAssociation": association,
+            })
+        };
+        let mut review = authored("PRR_1", "COLLABORATOR");
+        review["__typename"] = json!("PullRequestReview");
+        review["comments"] = json!({"totalCount": 1, "nodes": [authored("PRRC_1", "CONTRIBUTOR")]});
+        let conversation = normalize_pull_request(
+            &meta(),
+            pull_request(
+                json!({"authorAssociation": "OWNER"}),
+                vec![authored("IC_1", "MEMBER"), review],
+            ),
+        );
+        let tag = |item: &ConversationItem| entry_of(item).author.as_ref().unwrap().association;
+        let items = &conversation.items;
+        assert_eq!(tag(&items[0]), Some(AuthorAssociation::Owner));
+        assert_eq!(tag(&items[1]), Some(AuthorAssociation::Member));
+        assert_eq!(tag(&items[2]), Some(AuthorAssociation::Collaborator));
+        assert_eq!(
+            tag(&entry_of(&items[2]).children[0]),
+            Some(AuthorAssociation::Contributor)
+        );
     }
 
     #[test]
@@ -2556,6 +2604,7 @@ mod tests {
                         login: "ada".into(),
                         avatar_url: "https://avatars.githubusercontent.com/u/1".into(),
                         is_bot: false,
+                        association: None,
                     }),
                     author_name: Some("Ada".into()),
                 },
@@ -2574,6 +2623,7 @@ mod tests {
                         login: "ada".into(),
                         avatar_url: "https://avatars.githubusercontent.com/u/1".into(),
                         is_bot: false,
+                        association: None,
                     }),
                     author_name: Some("Ada".into()),
                 },
