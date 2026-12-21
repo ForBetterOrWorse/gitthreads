@@ -472,7 +472,7 @@ Pure functions, each with its own tests:
 
 `ThreadList` virtualizes its rows with TanStack Virtual, one virtual item per list item. A row that opens a date section is taller by `HEADER_HEIGHT`, and the `SectionHeader` draws in that space, so virtual indexes stay item indexes for keyboard movement, range selection, and `aria-rowindex`. `rowOffsets` holds each row's top in pixels. When the list changes, the scroll offset shifts by the pixel change of the focused row, or of the first visible row, and `useRowMotion` places a leaving row at its old offset. Headers are `aria-hidden`, because each row's accessible name already ends with its relative time.
 
-The sidebar is one Primer `TreeView`, with each section as a top-level row (`docs/adr/2026-12-21-one-sidebar-tree.md`).
+The inbox sidebar is one Primer `TreeView`, with each group as a top-level row (`docs/adr/2026-12-21-one-sidebar-tree.md`). The news screen's left pane is one tree the same way, with a group row per source. Both build their rows from `src/components/sidebar-tree/`: `SidebarItem` for a list row and `SidebarSection` for a group row that folds. Every row's expanded state lives in `sidebar-expansion-store`, keyed by tree item id, so the inbox's and the news screen's group ids (`section:organizations`, `section:changelog`) must not collide.
 
 ### Keyboard and focus
 

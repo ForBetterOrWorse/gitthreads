@@ -1,3 +1,4 @@
+import type { Source } from '../ipc/bindings/Source';
 import { create } from 'zustand';
 
 const STORAGE_KEY = 'gitthreads:sidebar-expansion';
@@ -7,8 +8,8 @@ export type SidebarExpansion = Record<string, boolean>;
 
 const SECTION_PREFIX = 'section:';
 
-/** The tree item id of a top-level sidebar section, such as Priority or Organizations. */
-export function sectionId(key: 'priority' | 'viewer' | 'organizations' | 'people'): string {
+/** The tree item id of a top-level sidebar section: Priority or an owner group in the inbox, a source on the news screen. */
+export function sectionId(key: 'priority' | 'viewer' | 'organizations' | 'people' | Source): string {
   return `${SECTION_PREFIX}${key}`;
 }
 
