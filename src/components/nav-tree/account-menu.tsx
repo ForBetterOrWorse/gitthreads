@@ -1,4 +1,4 @@
-import { ActionList, ActionMenu, Avatar, Stack, VisuallyHidden } from '@primer/react';
+import { ActionList, ActionMenu, Avatar, Stack, Tooltip, VisuallyHidden } from '@primer/react';
 import { GearIcon, InboxIcon, MegaphoneIcon, SignOutIcon, UploadIcon, XCircleIcon } from '@primer/octicons-react';
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect, useRef, useState } from 'react';
@@ -7,6 +7,7 @@ import { queuedActionCount, quitApp } from '../../ipc/commands';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import { useNewsStore } from '../../store/news-store';
 import { useSessionStore } from '../../store/session-store';
+import { useSidebarCollapseStore } from '../../store/sidebar-collapse-store';
 import { useViewStore } from '../../store/view-store';
 import { navigateToListScreen } from '../../hooks/navigate-to-list-screen';
 import { msUntilNextLevel, updateLevel, type UpdateLevel } from '../app-update/update-level';
@@ -73,6 +74,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
   const level = useUpdateLevel(ready?.waitingSince ?? null);
   const installing = useAppUpdateStore((state) => state.installing);
   const restartToUpdate = useAppUpdateStore((state) => state.restartToUpdate);
+  const collapsed = useSidebarCollapseStore((state) => state.collapsed);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [signOutOpen, setSignOutOpen] = useState(false);
@@ -103,24 +105,32 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
   return (
     <>
       <ActionMenu anchorRef={triggerRef} open={menuOpen} onOpenChange={setMenuOpen}>
-        <ActionMenu.Button
-          variant="invisible"
-          alignContent="start"
-          className={styles.button}
-          data-level={level ?? undefined}
-          leadingVisual={<Avatar src={account.avatarUrl} size={20} alt="" />}
-          notificationIndicator={level !== null ? 'leadingVisual' : undefined}
-        >
-          <Stack as="span" direction="horizontal" align="center" gap="condensed" className={styles.trigger}>
-            <span className={styles.login}>{account.login}</span>
-            {level !== null ? (
-              <>
-                {' '}
-                <VisuallyHidden>{LEVEL_LABELS[level]}</VisuallyHidden>
-              </>
-            ) : null}
-          </Stack>
-        </ActionMenu.Button>
+        {/* Always wrapped, with no text while expanded or open, so a toggle keeps the button mounted and focused. A label tooltip replaces the button's name, so with an update waiting it only describes, and the name keeps the update message. */}
+        <Tooltip text={collapsed && !menuOpen ? account.login : ''} type={level === null ? 'label' : 'description'} direction="e">
+          <ActionMenu.Button
+            variant="invisible"
+            alignContent={collapsed ? 'center' : 'start'}
+            className={collapsed ? `${styles.button} ${styles.compact}` : styles.button}
+            data-level={level ?? undefined}
+            // The avatar alone names the compact button.
+            leadingVisual={<Avatar src={account.avatarUrl} size={20} alt={!collapsed ? '' : level === null ? account.login : `${account.login} ${LEVEL_LABELS[level]}`} />}
+            notificationIndicator={level !== null ? 'leadingVisual' : undefined}
+            // Passing the prop at all replaces the menu button's caret.
+            {...(collapsed ? { trailingAction: null } : {})}
+          >
+            {collapsed ? null : (
+              <Stack as="span" direction="horizontal" align="center" gap="condensed" className={styles.trigger}>
+                <span className={styles.login}>{account.login}</span>
+                {level !== null ? (
+                  <>
+                    {' '}
+                    <VisuallyHidden>{LEVEL_LABELS[level]}</VisuallyHidden>
+                  </>
+                ) : null}
+              </Stack>
+            )}
+          </ActionMenu.Button>
+        </Tooltip>
         <ActionMenu.Overlay side="outside-top" align="start">
           <ActionList>
             {onShowShortcuts ? (

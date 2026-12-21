@@ -5,6 +5,7 @@ import { refreshNews, refreshInbox } from '../../ipc/commands';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { useInboxStore } from '../../store/inbox-store';
 import { useNewsStore } from '../../store/news-store';
+import { useSidebarCollapseStore } from '../../store/sidebar-collapse-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import styles from './sync-control.module.css';
@@ -25,6 +26,8 @@ export function SyncControl({ refreshRef }: SyncControlProps) {
   // Only the state, so a check that finishes with nothing new leaves the button as it is.
   const syncing = useSyncStore((store) => store.syncStatus?.state === 'syncing');
   const reason = useGithubUnavailableReason();
+  // Beside the button in the collapsed sidebar's column, where below would cover the next control.
+  const tooltipDirection = useSidebarCollapseStore((state) => (state.collapsed ? 'e' : undefined));
   const inNews = useViewStore((state) => state.screen === 'news');
 
   const offline = useSyncStore((store) => store.syncStatus?.state === 'offline');
@@ -51,6 +54,7 @@ export function SyncControl({ refreshRef }: SyncControlProps) {
       icon={syncing && !inNews ? UpdatingIcon : SyncIcon}
       aria-label="Refresh"
       description={description ?? undefined}
+      tooltipDirection={tooltipDirection}
       aria-disabled={description !== null}
       variant="invisible"
       size="small"

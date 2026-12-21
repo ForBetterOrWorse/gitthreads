@@ -256,6 +256,57 @@ describe('AppShell sidebar collapse', () => {
     expect(tree()).toBeInTheDocument();
   });
 
+  it('should order the collapsed footer as new notifications, Refresh, GitHub status, and account', async () => {
+    const user = userEvent.setup();
+    function CollapsibleShell() {
+      useKeyboardShortcuts({ onShowShortcuts: () => undefined });
+      return <AppShell navFooter={<button type="button">octocat</button>} />;
+    }
+    // Left over from earlier tests, it would satisfy the wait before this inbox load, which clears held items.
+    useSyncStore.setState({ syncStatus: null });
+    render(<CollapsibleShell />);
+    await vi.waitFor(() => expect(useSyncStore.getState().syncStatus).toEqual(idle));
+    const heldThread = {
+      id: 'held',
+      repoFullName: 'acme/web',
+      orgLogin: 'acme',
+      orgAvatarUrl: '',
+      repoName: 'web',
+      isPrivate: false,
+      subjectType: 'Issue',
+      title: 'Held',
+      number: 1,
+      reason: 'mention',
+      ownerType: 'organization',
+      attention: [],
+      isAuthor: false,
+      openedByBot: false,
+      subjectState: null,
+      isDraft: false,
+      closeReason: null,
+      unread: true,
+      updatedAt: '2026-06-01T12:00:00Z',
+      activityAt: '2026-06-01T12:00:00Z',
+      updates: [],
+      bookmarked: false,
+      unsubscribed: false,
+      isDone: false,
+      newSince: null,
+      branchDeletable: false,
+      authorLogin: null,
+      authorAvatarUrl: null,
+      authorAssociation: null,
+      checkStatus: null,
+    } satisfies Thread;
+    act(() => useInboxStore.setState({ incoming: [heldThread] }));
+
+    await user.keyboard('{Control>}{Shift>}S{/Shift}{/Control}');
+
+    const footer = screen.getByRole('region', { name: 'Account and updates' });
+    const names = ['Load 1 new notification', 'Refresh', 'GitHub status', 'octocat'];
+    expect(within(footer).getAllByRole('button')).toEqual(names.map((name) => within(footer).getByRole('button', { name })));
+  });
+
   it('should collapse and expand the sidebar with the General settings switch', async () => {
     const user = userEvent.setup();
     render(

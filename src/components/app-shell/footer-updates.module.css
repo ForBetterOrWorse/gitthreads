@@ -2,6 +2,11 @@
   color: var(--fgColor-accent);
 }
 
+/* The default padding would push the dot and "10+" to the edges of the collapsed sidebar. */
+.button.compact {
+  padding-inline: var(--base-size-4);
+}
+
 .dot {
   display: block;
   inline-size: var(--base-size-8);

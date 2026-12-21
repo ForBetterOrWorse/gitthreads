@@ -7,6 +7,7 @@ import { useViewStore } from '../../store/view-store';
 import { useAppUpdateStore } from '../../store/app-update-store';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
+import { useSidebarCollapseStore } from '../../store/sidebar-collapse-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { LiveRegion } from '../live-region/live-region';
 import { AccountMenu } from './account-menu';
@@ -42,6 +43,7 @@ describe('AccountMenu', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    useSidebarCollapseStore.setState({ collapsed: false });
   });
 
   it.each([
@@ -53,6 +55,14 @@ describe('AccountMenu', () => {
     renderMenu();
 
     expect(screen.getByRole('button', { name: `octocat ${label}` })).toBeInTheDocument();
+  });
+
+  it('should name the collapsed menu button by the login and the waiting update', () => {
+    useSidebarCollapseStore.setState({ collapsed: true });
+    useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: waitedFor(1) } } });
+    renderMenu();
+
+    expect(screen.getByRole('button', { name: 'octocat New GitThreads version ready' })).toBeInTheDocument();
   });
 
   it('should move the menu button to the next level when the wait crosses a threshold', () => {

@@ -41,11 +41,6 @@
   border-block-start: var(--borderWidth-thin) solid var(--borderColor-muted);
 }
 
-/* The footer's content is wider than the collapsed sidebar, and the panel would otherwise scroll sideways. */
-.stripFooter {
-  overflow: hidden;
-}
-
 .account {
   flex: 1;
   min-inline-size: 0;

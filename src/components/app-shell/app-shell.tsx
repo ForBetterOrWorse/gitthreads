@@ -157,16 +157,25 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
     }
   }
 
+  // Keyed, so the collapsed order moves the controls instead of remounting them, and a focused one keeps focus.
+  const account = navFooter ? (
+    <div key="account" className={collapsed ? undefined : styles.account}>
+      {navFooter}
+    </div>
+  ) : null;
+  const status = <GithubStatusButton key="status" />;
+  const refresh = <SyncControl key="refresh" refreshRef={refreshRef} />;
+  const buttons = (
+    <Stack key="buttons" direction={collapsed ? 'vertical' : 'horizontal'} align="center" gap="condensed" className={styles.buttons}>
+      {collapsed ? [refresh, status] : [status, refresh]}
+    </Stack>
+  );
   const footer = (
-    <section aria-label="Account and updates" className={collapsed ? `${styles.navFooter} ${styles.stripFooter}` : styles.navFooter}>
-      <Stack direction="vertical" gap="none">
+    <section aria-label="Account and updates" className={styles.navFooter}>
+      <Stack direction="vertical" align={collapsed ? 'center' : 'stretch'} gap={collapsed ? 'condensed' : 'none'} paddingBlock={collapsed ? 'condensed' : 'none'}>
         <FooterUpdates />
-        <Stack direction={collapsed ? 'vertical' : 'horizontal'} align={collapsed ? 'stretch' : 'center'} gap="cozy" padding="condensed">
-          {navFooter ? <div className={styles.account}>{navFooter}</div> : null}
-          <Stack direction={collapsed ? 'vertical' : 'horizontal'} align="center" gap="condensed" className={styles.buttons}>
-            <GithubStatusButton />
-            <SyncControl refreshRef={refreshRef} />
-          </Stack>
+        <Stack direction={collapsed ? 'vertical' : 'horizontal'} align="center" gap={collapsed ? 'condensed' : 'cozy'} padding={collapsed ? 'none' : 'condensed'}>
+          {collapsed ? [buttons, account] : [account, buttons]}
         </Stack>
       </Stack>
     </section>
