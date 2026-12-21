@@ -1,6 +1,7 @@
 import { Select, Stack, Text, ToggleSwitch } from '@primer/react';
 import { useId } from 'react';
 import { usePreferencesStore, type ColorModePreference } from '../../store/preferences-store';
+import { useSidebarCollapseStore } from '../../store/sidebar-collapse-store';
 
 const COLOR_MODE_OPTIONS: { value: ColorModePreference; label: string }[] = [
   { value: 'auto', label: 'System' },
@@ -13,6 +14,7 @@ export function GeneralSettings() {
   const themeId = useId();
   const colorMode = usePreferencesStore((state) => state.colorMode);
   const singleKeyShortcuts = usePreferencesStore((state) => state.singleKeyShortcuts);
+  const sidebarCollapsed = useSidebarCollapseStore((state) => state.collapsed);
 
   return (
     <Stack gap="spacious">
@@ -33,6 +35,12 @@ export function GeneralSettings() {
           Keyboard shortcuts
         </Text>
         <ToggleSwitch aria-labelledby="keyboard-shortcuts-label" size="small" checked={singleKeyShortcuts} onChange={(checked) => usePreferencesStore.getState().setSingleKeyShortcuts(checked)} />
+      </Stack>
+      <Stack direction="horizontal" align="center" justify="space-between" gap="spacious">
+        <Text id="collapse-sidebar-label" size="medium" weight="semibold">
+          Collapse sidebar
+        </Text>
+        <ToggleSwitch aria-labelledby="collapse-sidebar-label" size="small" checked={sidebarCollapsed} onChange={() => useSidebarCollapseStore.getState().toggle()} />
       </Stack>
     </Stack>
   );

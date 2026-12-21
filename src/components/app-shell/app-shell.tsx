@@ -1,11 +1,13 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Stack } from '@primer/react';
-import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
+import { Group, Panel, Separator, useDefaultLayout, usePanelRef, type Layout, type LayoutChangedMeta } from 'react-resizable-panels';
+import { focusAfterLastInput, focusPane } from '../../hooks/focus-pane';
 import { checkNow } from '../../ipc/commands';
 import { useGithubStatusStore } from '../../store/github-status-store';
 import { useNewsStore } from '../../store/news-store';
 import { useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
+import { rememberSidebarWidth, SIDEBAR_MIN_SIZE, useSidebarCollapseStore } from '../../store/sidebar-collapse-store';
 import { useQueueFailingStore } from '../../store/queue-failing-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useWindowFocusStore } from '../../store/window-focus-store';
@@ -58,6 +60,24 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
   const refreshRef = useRef<HTMLButtonElement>(null);
   const mainLayout = useDefaultLayout({ id: 'main-panels', storage });
   const contentLayout = useDefaultLayout({ id: 'content-panels', storage });
+  const collapsed = useSidebarCollapseStore((state) => state.collapsed);
+  const navPanelRef = usePanelRef();
+  const navRef = useRef<HTMLElement>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const restoreNavFocusRef = useRef(false);
+
+  // Runs after the new content has rendered, so there is something to move focus to.
+  useEffect(() => {
+    if (!restoreNavFocusRef.current) {
+      return;
+    }
+    restoreNavFocusRef.current = false;
+    if (collapsed) {
+      focusAfterLastInput(stripRef.current);
+    } else {
+      focusPane('navigation');
+    }
+  }, [collapsed]);
 
   useEffect(() => {
     const unlistenSync = useSyncStore.getState().subscribe();
@@ -116,13 +136,32 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
     return null;
   }
 
+  // Called on each step of a drag, so the sidebar's content switches as the panel snaps.
+  function handleMainLayoutChange() {
+    const panel = navPanelRef.current!;
+    // Read before the mirror changes, because re-rendering removes the focused element and drops focus to the page body.
+    if (panel.isCollapsed() !== useSidebarCollapseStore.getState().collapsed) {
+      restoreNavFocusRef.current = navRef.current?.contains(document.activeElement) === true;
+    }
+    useSidebarCollapseStore.getState().mirror(panel);
+  }
+
+  // Called once a drag is released or the window resized, so a drag that collapses the sidebar doesn't save the minimum width it passed through.
+  function handleMainLayoutChanged(layout: Layout, meta: LayoutChangedMeta) {
+    // The library would save the requested layout, whose percentages can date from a larger window. Restored in a smaller one, they could fall below the snap point and open the app with the sidebar collapsed.
+    mainLayout.onLayoutChanged(layout, { ...meta, requestedLayout: undefined });
+    if (!navPanelRef.current!.isCollapsed()) {
+      rememberSidebarWidth(layout.nav);
+    }
+  }
+
   const footer = (
-    <section aria-label="Account and updates" className={styles.navFooter}>
+    <section aria-label="Account and updates" className={collapsed ? `${styles.navFooter} ${styles.stripFooter}` : styles.navFooter}>
       <Stack direction="vertical" gap="none">
         <FooterUpdates />
-        <Stack direction="horizontal" align="center" gap="cozy" padding="condensed">
+        <Stack direction={collapsed ? 'vertical' : 'horizontal'} align={collapsed ? 'stretch' : 'center'} gap="cozy" padding="condensed">
           {navFooter ? <div className={styles.account}>{navFooter}</div> : null}
-          <Stack direction="horizontal" align="center" gap="condensed" className={styles.buttons}>
+          <Stack direction={collapsed ? 'vertical' : 'horizontal'} align="center" gap="condensed" className={styles.buttons}>
             <GithubStatusButton />
             <SyncControl refreshRef={refreshRef} />
           </Stack>
@@ -163,12 +202,13 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
     <div className={styles.shell}>
       <HiddenHeading level="h1">{inNews ? 'GitHub news' : 'GitHub inbox'}</HiddenHeading>
       <AppBanners session={session} onReplaceToken={onReplaceToken} onBannerDismissed={() => refreshRef.current?.focus()} />
-      <Group className={styles.group} orientation="horizontal" defaultLayout={mainLayout.defaultLayout} onLayoutChanged={mainLayout.onLayoutChanged}>
-        <Panel id="nav" defaultSize="20%" minSize="15rem" maxSize="40%">
+      <Group className={styles.group} orientation="horizontal" defaultLayout={mainLayout.defaultLayout} onLayoutChange={handleMainLayoutChange} onLayoutChanged={handleMainLayoutChanged}>
+        {/* The collapsed width fits one icon button and its padding. The sidebar keeps its pixel width when the window resizes, because one that scaled with the window could shrink past the snap point and collapse on its own. */}
+        <Panel id="nav" panelRef={navPanelRef} groupResizeBehavior="preserve-pixel-size" defaultSize="20%" minSize={SIDEBAR_MIN_SIZE} maxSize="40%" collapsible collapsedSize="3rem">
           <div className={styles.nav}>
-            <nav aria-label={inNews ? 'News navigation' : 'Inbox navigation'} data-pane="navigation" className={styles.navBody}>
+            <nav ref={navRef} aria-label={inNews ? 'News navigation' : 'Inbox navigation'} data-pane="navigation" className={collapsed ? `${styles.navBody} ${styles.stripBody}` : styles.navBody}>
               <HiddenHeading level="h2">{inNews ? 'News sources' : 'Navigation groups'}</HiddenHeading>
-              {inNews ? <NewsNav /> : <NavTree />}
+              {collapsed ? <div ref={stripRef} role="group" aria-label="Collapsed sidebar" tabIndex={-1} className={styles.strip} /> : inNews ? <NewsNav /> : <NavTree />}
             </nav>
             {footer}
           </div>

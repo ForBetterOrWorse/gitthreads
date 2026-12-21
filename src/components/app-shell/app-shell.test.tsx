@@ -4,12 +4,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { Session } from '../../ipc/bindings/Session';
 import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
+import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 import { useInboxStore } from '../../store/inbox-store';
+import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
+import { useSidebarCollapseStore } from '../../store/sidebar-collapse-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import { emitMockEvent, installTauriMocks } from '../../test/tauri-mocks';
 import { setAnnouncer } from '../live-region/announce';
+import { GeneralSettings } from '../settings/general-settings';
 import { AppShell } from './app-shell';
 
 const session: Session = { status: 'signedIn', account: null, authMethod: 'pat', tokenExpiresAt: '2099-01-01T00:00:00Z', mockMode: true };
@@ -210,5 +214,83 @@ describe('AppShell', () => {
     const footer = screen.getByRole('region', { name: 'Account and updates' });
     expect(footer).toContainElement(screen.getByRole('button', { name: 'Account' }));
     expect(footer).toContainElement(screen.getByRole('button', { name: 'Refresh' }));
+  });
+});
+
+describe('AppShell sidebar collapse', () => {
+  // The panels compute no layout while their width reads as zero, which jsdom always reports.
+  const originalWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!;
+  beforeAll(() => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => 1000 });
+  });
+  afterAll(() => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', originalWidth);
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+    useSessionStore.setState({ session });
+    useSidebarCollapseStore.setState({ collapsed: false, panel: null });
+    useViewStore.setState({ screen: 'inbox', openId: null });
+    usePreferencesStore.setState({ singleKeyShortcuts: true });
+    installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }), check_now: () => undefined });
+  });
+
+  function AppShellWithShortcuts() {
+    useKeyboardShortcuts({ onShowShortcuts: () => undefined });
+    return <AppShell />;
+  }
+
+  const tree = () => screen.queryByRole('tree', { name: 'Lists' });
+  const sidebarWidth = () => Number(screen.getAllByRole('separator')[0].getAttribute('aria-valuenow'));
+
+  it('should collapse and expand the sidebar with Mod+Shift+S', async () => {
+    const user = userEvent.setup();
+    render(<AppShellWithShortcuts />);
+    expect(tree()).toBeInTheDocument();
+
+    await user.keyboard('{Control>}{Shift>}S{/Shift}{/Control}');
+    expect(tree()).not.toBeInTheDocument();
+
+    await user.keyboard('{Control>}{Shift>}S{/Shift}{/Control}');
+    expect(tree()).toBeInTheDocument();
+  });
+
+  it('should collapse and expand the sidebar with the General settings switch', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <AppShell />
+        <GeneralSettings />
+      </>
+    );
+    const toggle = screen.getByRole('button', { name: 'Collapse sidebar' });
+    // A pointer click would land on a panel separator, because jsdom has no layout.
+    act(() => toggle.focus());
+
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(tree()).not.toBeInTheDocument();
+
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(tree()).toBeInTheDocument();
+  });
+
+  it('should expand to the last open width after a restart', async () => {
+    localStorage.setItem('react-resizable-panels:main-panels', JSON.stringify({ nav: 30, content: 70 }));
+    const { unmount } = render(<AppShell />);
+    expect(sidebarWidth()).toBe(30);
+    act(() => useSidebarCollapseStore.getState().toggle());
+    expect(tree()).not.toBeInTheDocument();
+    // The layout is saved when a change is committed, which has happened by now.
+    unmount();
+    useSidebarCollapseStore.setState({ collapsed: false, panel: null });
+
+    render(<AppShell />);
+    expect(tree()).not.toBeInTheDocument();
+    act(() => useSidebarCollapseStore.getState().toggle());
+
+    expect(sidebarWidth()).toBe(30);
   });
 });

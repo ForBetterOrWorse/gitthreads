@@ -33,8 +33,26 @@
   padding-inline: var(--base-size-16);
 }
 
+.stripBody {
+  padding-inline: var(--base-size-8);
+}
+
+.strip {
+  block-size: 100%;
+}
+
+.strip:focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outlineColor);
+  outline-offset: var(--focus-outline-offset);
+}
+
 .navFooter {
   border-block-start: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+/* The footer's content is wider than the collapsed sidebar, and the panel would otherwise scroll sideways. */
+.stripFooter {
+  overflow: hidden;
 }
 
 .account {
