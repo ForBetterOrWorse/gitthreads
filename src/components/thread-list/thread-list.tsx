@@ -208,7 +208,7 @@ export function ThreadList() {
     }
     if (items.length === 0) {
       const view = useViewStore.getState();
-      const narrowsByKind = filters.types.length > 0 || filters.statuses.length > 0 || filters.teams.length > 0;
+      const narrowsByKind = Object.entries(filters).some(([group, choices]) => group !== 'readStates' && choices.length > 0);
       if (narrowsByKind && selectItems(visible, { nav, filters: NO_FILTERS, query, scope }).length > 0) {
         // The read state stays, as when the user opens another list, so clearing a type keeps an Unread reader in Unread.
         return <EmptyList heading={`No ${noun}s match the filters`} action={{ label: 'Clear filters', onClick: () => view.setFilters({ ...NO_FILTERS, readStates: filters.readStates }) }} />;

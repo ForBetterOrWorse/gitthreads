@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
 import type { Source } from '../ipc/bindings/Source';
+import type { ThreadCheckStatus } from '../ipc/bindings/ThreadCheckStatus';
 
 export type NavKey = { kind: 'inbox' } | { kind: 'attention'; category?: AttentionCategory } | { kind: 'bookmarked' } | { kind: 'authored'; subject: 'pr' | 'issue' } | { kind: 'repo'; repo: string };
 
@@ -20,9 +21,9 @@ export type AuthorFilter = 'people' | 'bot';
  * An empty array leaves that part unfiltered. Choices within a part combine with OR, and the parts combine with AND.
  * `teams` holds team handles (`org/slug`) and narrows a team list to the items that name one of them.
  */
-export type ListFilters = { types: readonly TypeFilter[]; statuses: readonly StatusFilter[]; authors: readonly AuthorFilter[]; readStates: readonly ReadFilter[]; teams: readonly string[] };
+export type ListFilters = { types: readonly TypeFilter[]; statuses: readonly StatusFilter[]; checks: readonly ThreadCheckStatus[]; authors: readonly AuthorFilter[]; readStates: readonly ReadFilter[]; teams: readonly string[] };
 
-export const NO_FILTERS: ListFilters = { types: [], statuses: [], authors: [], readStates: [], teams: [] };
+export const NO_FILTERS: ListFilters = { types: [], statuses: [], checks: [], authors: [], readStates: [], teams: [] };
 
 /**
  * `blocked` is true when the app does not allow the action right now ("Can't …"), and absent when an attempt failed ("Couldn't …").

@@ -19,11 +19,11 @@ describe('view store', () => {
   });
 
   it('should clear the type and status filters but keep the read state filter when the nav changes', () => {
-    useViewStore.getState().setFilters({ types: ['pull-request'], statuses: ['merged'], authors: [], readStates: ['unread'], teams: [] });
+    useViewStore.getState().setFilters({ types: ['pull-request'], statuses: ['merged'], checks: [], authors: [], readStates: ['unread'], teams: [] });
 
     useViewStore.getState().setNav({ kind: 'authored', subject: 'issue' });
 
-    expect(useViewStore.getState().filters).toEqual({ types: [], statuses: [], authors: [], readStates: ['unread'], teams: [] });
+    expect(useViewStore.getState().filters).toEqual({ types: [], statuses: [], checks: [], authors: [], readStates: ['unread'], teams: [] });
   });
 
   it('should show Settings on the section last shown when none is given', () => {

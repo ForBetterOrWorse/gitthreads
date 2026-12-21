@@ -664,7 +664,7 @@ describe('ThreadList', () => {
 
     it('should offer to clear the filters when they hide every row', async () => {
       const user = userEvent.setup();
-      useViewStore.setState({ nav: { kind: 'authored', subject: 'issue' }, filters: { types: [], statuses: ['open'], authors: [], readStates: [], teams: [] } });
+      useViewStore.setState({ nav: { kind: 'authored', subject: 'issue' }, filters: { types: [], statuses: ['open'], checks: [], authors: [], readStates: [], teams: [] } });
       useInboxStore.setState({ threads: [authoredIssue('np', 'closed', 'not-planned')] });
       render(<ThreadList />);
 
@@ -676,19 +676,19 @@ describe('ThreadList', () => {
 
     it('should keep Unread on when Clear filters clears the type and status', async () => {
       const user = userEvent.setup();
-      useViewStore.setState({ nav: { kind: 'authored', subject: 'issue' }, filters: { types: [], statuses: ['completed'], authors: [], readStates: ['unread'], teams: [] } });
+      useViewStore.setState({ nav: { kind: 'authored', subject: 'issue' }, filters: { types: [], statuses: ['completed'], checks: [], authors: [], readStates: ['unread'], teams: [] } });
       useInboxStore.setState({ threads: [authoredIssue('open', 'open'), { ...authoredIssue('np', 'closed', 'not-planned'), unread: false }] });
       render(<ThreadList />);
 
       await user.click(screen.getByRole('button', { name: 'Clear filters' }));
 
-      expect(useViewStore.getState().filters).toEqual({ types: [], statuses: [], authors: [], readStates: ['unread'], teams: [] });
+      expect(useViewStore.getState().filters).toEqual({ types: [], statuses: [], checks: [], authors: [], readStates: ['unread'], teams: [] });
       expect(screen.getAllByRole('row').map((row) => row.getAttribute('aria-label'))).toEqual([expect.stringContaining('Issue open')]);
     });
 
     it('should offer to clear the filters when they, not the search, hide every match', async () => {
       const user = userEvent.setup();
-      useViewStore.setState({ nav: { kind: 'inbox' }, filters: { types: ['issue'], statuses: [], authors: [], readStates: [], teams: [] } });
+      useViewStore.setState({ nav: { kind: 'inbox' }, filters: { types: ['issue'], statuses: [], checks: [], authors: [], readStates: [], teams: [] } });
       useInboxStore.setState({ threads: [thread({ id: 'pr', title: 'Fix login', subjectType: 'PullRequest', bookmarked: false })] });
       render(<ThreadList />);
 
