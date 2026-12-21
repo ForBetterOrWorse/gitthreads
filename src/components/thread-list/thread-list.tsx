@@ -297,7 +297,6 @@ export function ThreadList() {
         trailing={<FilterMenu groups={filterGroups} selection={filters} onSelectionChange={(value) => useViewStore.getState().setFilters(value)} />}
       />
       <ThreadListToolbar
-        count={count}
         selectedCount={countInView(selection)}
         allSelected={allSelected}
         onToggleAll={handleToggleAll}

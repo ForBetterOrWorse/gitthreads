@@ -21,16 +21,6 @@
   visibility: visible;
 }
 
-.total {
-  flex: 1;
-  min-inline-size: 0;
-  overflow: hidden;
-  font-size: var(--text-body-size-medium);
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .count {
   flex: 1 0 auto;
   margin: 0;
