@@ -63,6 +63,25 @@ describe('NewsList', () => {
     expect(screen.getByRole('region', { name: 'Copilot chat release' })).toHaveFocus();
   });
 
+  it('should open the heading link when its icon is clicked', async () => {
+    const user = userEvent.setup();
+    const openLink = vi.fn();
+    installTauriMocks({
+      get_news_post_body: () => '<h2><a href="https://github.com/example#availability">Availability</a></h2>',
+      open_link: openLink,
+    });
+    useViewStore.getState().setNewsOpenId('a');
+    render(<NewsPostPane />);
+
+    const link = await screen.findByRole('link', { name: 'Availability' });
+    // eslint-disable-next-line testing-library/no-node-access -- the decorative icon is hidden from the accessibility tree.
+    const icon = link.querySelector('svg');
+    expect(icon).not.toBeNull();
+    await user.click(icon!);
+
+    expect(openLink).toHaveBeenCalledWith({ url: 'https://github.com/example#availability' });
+  });
+
   it('should mark an unread post as read when it is opened', async () => {
     const user = userEvent.setup();
     render(<NewsList />);
