@@ -443,6 +443,33 @@ describe('POST /__mock/oauth-expire', () => {
   });
 });
 
+describe('checks tick', () => {
+  it('should change a pull request check status and leave the notifications listing as it was', async () => {
+    const instance = await start();
+    const listing = () => fetch(`${instance.url}/notifications?all=true&per_page=50`, { headers: auth });
+    const before = await listing();
+    const listed = await before.json();
+    const tick = () => post(instance.url, '/__mock/tick', { kind: 'checks', account: 'mainuser' });
+
+    const threadId = await threadIdOf(await tick());
+    const stateOf = () => {
+      const { conversation } = findThread(instance, threadId);
+      return conversation.kind === 'pullRequest' ? (conversation.checks?.state ?? null) : undefined;
+    };
+    const states = [stateOf()];
+    for (let i = 0; i < 3; i += 1) {
+      await tick();
+      states.push(stateOf());
+    }
+    const after = await listing();
+
+    // Four ticks on one pull request visit every status once.
+    expect(new Set(states)).toEqual(new Set(['SUCCESS', 'FAILURE', 'PENDING', null]));
+    expect(after.headers.get('etag')).toBe(before.headers.get('etag'));
+    expect(await after.json()).toEqual(listed);
+  });
+});
+
 describe('POST /__mock/reset', () => {
   it('should restore the original inbox, bring back done threads, and clear the scenario', async () => {
     const { url } = await start();
