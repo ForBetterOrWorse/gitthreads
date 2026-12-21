@@ -92,7 +92,7 @@ describe('AppShell', () => {
     render(<AppShell />);
 
     const nav = screen.getByRole('navigation', { name: 'Inbox navigation' });
-    expect(within(nav).getByRole('tree', { name: 'Priority' })).toBeInTheDocument();
+    expect(within(nav).getByRole('tree', { name: 'Lists' })).toBeInTheDocument();
     expect(await within(nav).findByRole('treeitem', { name: 'acme, 1 unread' })).toBeInTheDocument();
   });
 

@@ -1,6 +1,8 @@
 ---
 date: 2026-11-28
-status: accepted
+status: superseded
+superseded-by:
+  - 2026-12-21-one-sidebar-tree.md
 ---
 
 # ADR: Sidebar tree navigation

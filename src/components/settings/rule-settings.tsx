@@ -55,8 +55,8 @@ function ownerGroup(key: OwnerGroupKey, owners: OwnerNode[], wording: RuleWordin
 /** Each page lists its rules in the order the inbox sidebar shows them. */
 function buildRuleTree(groups: ReturnType<typeof buildNavTree>['groups'], wording: RuleWording, categories: readonly AttentionCategory[]): Record<AlertPage, RuleNode[]> {
   return {
+    bookmarked: [{ scope: 'group', key: 'bookmarked', name: 'Bookmarked', icon: PRIORITY_ICONS.bookmarked, children: [] }],
     priority: [
-      { scope: 'group', key: 'bookmarked', name: 'Bookmarked', icon: PRIORITY_ICONS.bookmarked, children: [] },
       {
         scope: 'group',
         key: 'need-attention',
@@ -165,14 +165,14 @@ function RuleRow({ node, ancestors, parentLabelIds, isOn, hasFailed, onChange }:
   );
 }
 
-const EMPTY_GROUPS = {
+/** The owner group pages, which list owners and say so when there are none yet. */
+const EMPTY_GROUPS: Partial<Record<AlertPage, { heading: string; description: string }>> = {
   viewer: { heading: 'No repositories yet', description: 'Repositories you own show here when your inbox has notifications from them.' },
   organizations: { heading: 'No organizations yet', description: 'Organizations show here when your inbox has notifications from their repositories.' },
   people: { heading: 'No people yet', description: 'People show here when your inbox has notifications from their repositories.' },
 };
 
-function EmptyGroup({ page }: { page: keyof typeof EMPTY_GROUPS }) {
-  const { heading, description } = EMPTY_GROUPS[page];
+function EmptyGroup({ heading, description }: { heading: string; description: string }) {
   return (
     <Blankslate size="small">
       <Blankslate.Heading as="h3">{heading}</Blankslate.Heading>
@@ -197,6 +197,8 @@ export function RuleSettings({ page, isOn, hasFailed, onChange, wording, categor
   const accountLogin = useSessionStore((state) => state.session?.account?.login);
   const tree = useMemo(() => buildRuleTree(buildNavTree(applyPending(threads, pending), accountLogin).groups, wording, categories)[page], [threads, pending, accountLogin, page, wording, categories]);
 
+  const empty = EMPTY_GROUPS[page];
+
   return (
     <div>
       <ul className={styles.list}>
@@ -204,7 +206,7 @@ export function RuleSettings({ page, isOn, hasFailed, onChange, wording, categor
           <RuleRow key={ruleId(node.scope, node.key)} node={node} ancestors={[]} parentLabelIds={[]} isOn={isOn} hasFailed={hasFailed} onChange={(ancestors, changed, next) => void onChange(writesFor(isOn, ancestors, changed, next))} />
         ))}
       </ul>
-      {page !== 'priority' && tree[0].children.length === 0 ? <EmptyGroup page={page} /> : null}
+      {empty !== undefined && tree[0].children.length === 0 ? <EmptyGroup {...empty} /> : null}
     </div>
   );
 }

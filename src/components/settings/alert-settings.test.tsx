@@ -80,9 +80,10 @@ describe('AlertSettings', () => {
   });
 
   it.each([
+    { page: 'bookmarked' as const, names: ['Bookmarked'] },
     {
       page: 'priority' as const,
-      names: ['Bookmarked', 'Need attention', 'Mentioned you', 'Mentioned your team', 'Requested your review', 'Assigned', 'Approval requests', 'Security alerts', 'Your PRs', 'Your issues'],
+      names: ['Need attention', 'Mentioned you', 'Mentioned your team', 'Requested your review', 'Assigned', 'Approval requests', 'Security alerts', 'Your PRs', 'Your issues'],
     },
     { page: 'viewer' as const, names: ['All your repositories'] },
     { page: 'organizations' as const, names: ['All organizations', 'acme'] },
@@ -117,8 +118,11 @@ describe('AlertSettings', () => {
     expect(await screen.findByRole('button', { name: 'Need attention' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: 'Your PRs' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('button', { name: 'Your issues' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Bookmarked' })).toHaveAttribute('aria-pressed', 'false');
     unmount();
+
+    const view = render(<AlertSettings page="bookmarked" />);
+    expect(await screen.findByRole('button', { name: 'Bookmarked' })).toHaveAttribute('aria-pressed', 'false');
+    view.unmount();
 
     render(<AlertSettings page="organizations" />);
     expect(await screen.findByRole('button', { name: 'acme' })).toHaveAttribute('aria-pressed', 'false');
@@ -133,13 +137,13 @@ describe('AlertSettings', () => {
     const user = userEvent.setup();
     render(<AlertSettings page="priority" />);
 
-    const bookmarked = await screen.findByRole('button', { name: 'Bookmarked' });
-    await user.click(bookmarked);
-    await waitFor(() => expect(bookmarked).toHaveAttribute('aria-pressed', 'true'));
+    const yourPrs = await screen.findByRole('button', { name: 'Your PRs' });
+    await user.click(yourPrs);
+    await waitFor(() => expect(yourPrs).toHaveAttribute('aria-pressed', 'true'));
     await user.click(screen.getByRole('button', { name: 'Security alerts' }));
 
     expect(saved).toEqual([
-      { scope: 'group', key: 'bookmarked', enabled: true },
+      { scope: 'group', key: 'your-prs', enabled: true },
       { scope: 'category', key: 'security-alert', enabled: false },
     ]);
   });

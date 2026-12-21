@@ -37,18 +37,18 @@ Rust core, `src-tauri/src/`:
 
 UI, `src/`:
 
-| Path                        | Owns                                                                                                                                                                                    |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.tsx`, `app.tsx`       | Primer setup, theme provider, the launch and session gate, alert click handling                                                                                                         |
-| `ipc/`                      | Generated types (`bindings/`), typed `invoke` wrappers (`commands.ts`), typed `listen` wrappers (`events.ts`)                                                                           |
-| `store/`                    | Zustand stores (see "UI state")                                                                                                                                                         |
-| `inbox/`                    | Pure derivations (home list, nav tree, list items) and the shared action runners                                                                                                        |
-| `hooks/`                    | Keyboard shortcuts, focus helpers, `useGithubFetch` (the shared rules for reading from GitHub)                                                                                          |
-| `components/`               | Screens and components: sign-in, app shell, nav tree, thread list, conversation, settings, dialogs, live region, and `feedback/` (`MissingContent`, `MessageBanner`, the error catalog) |
-| `news/`, `components/news/` | Post filtering, search, and the left pane's tree (`select-posts.ts`), and the news screen: source and kind list, post list, post pane                                                   |
-| `components/github-status/` | The GitHub status page and `describeStatusState`, the icon, color, and name of each state, shared by the footer button, the page, and the banners                                       |
-| `release-page.ts`           | The project's GitHub addresses (latest release, all releases, new issue, license), the only place they live                                                                             |
-| `test/`                     | Test setup and the `mockIPC` helper                                                                                                                                                     |
+| Path                        | Owns                                                                                                                                                                                                                                                                         |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.tsx`, `app.tsx`       | Primer setup, theme provider, the launch and session gate, alert click handling                                                                                                                                                                                              |
+| `ipc/`                      | Generated types (`bindings/`), typed `invoke` wrappers (`commands.ts`), typed `listen` wrappers (`events.ts`)                                                                                                                                                                |
+| `store/`                    | Zustand stores (see "UI state")                                                                                                                                                                                                                                              |
+| `inbox/`                    | Pure derivations (home list, nav tree, list items) and the shared action runners                                                                                                                                                                                             |
+| `hooks/`                    | Keyboard shortcuts, focus helpers, `useGithubFetch` (the shared rules for reading from GitHub)                                                                                                                                                                               |
+| `components/`               | Screens and components: sign-in, app shell, nav tree, `sidebar-tree/` (the row and folding section shared by the inbox and news sidebars), thread list, conversation, settings, dialogs, live region, and `feedback/` (`MissingContent`, `MessageBanner`, the error catalog) |
+| `news/`, `components/news/` | Post filtering, search, and the left pane's tree (`select-posts.ts`), and the news screen: source and kind list, post list, post pane                                                                                                                                        |
+| `components/github-status/` | The GitHub status page and `describeStatusState`, the icon, color, and name of each state, shared by the footer button, the page, and the banners                                                                                                                            |
+| `release-page.ts`           | The project's GitHub addresses (latest release, all releases, new issue, license), the only place they live                                                                                                                                                                  |
+| `test/`                     | Test setup and the `mockIPC` helper                                                                                                                                                                                                                                          |
 
 The mock server, `mock-server/`, is a seeded generator, in-memory state, and MSW handlers for REST, GraphQL, and the OAuth device flow, served on `127.0.0.1:4010`. `docs/development.md` explains how to use it.
 
@@ -220,7 +220,7 @@ Each UI-facing type in `dto.rs`, plus the GitHub status types in `github_status/
 
 ## Main window
 
-The app has one native window, `main`, for its whole life, so switching accounts never moves it, changes its Space, or takes it out of full screen. Its content is a child webview (`Window::add_child`, Tauri's `unstable` feature) running in one webview data store, either the held account's or the sign-in screen's. `localStorage` (theme, shortcuts toggle, panel widths) and the HTTP cache (avatars) are per store, so each account keeps its own and the UI needs no account logic. On macOS the store is a WebKit data store. On Windows and Linux it is a data folder (see "Storage and accounts"). `docs/platform-notes.md`, "One window, child webviews", explains why the app uses one window and child webviews.
+The app has one native window, `main`, for its whole life, so switching accounts never moves it, changes its Space, or takes it out of full screen. Its content is a child webview (`Window::add_child`, Tauri's `unstable` feature) running in one webview data store, either the held account's or the sign-in screen's. `localStorage` (theme, shortcuts toggle, panel widths, expanded sidebar rows) and the HTTP cache (avatars) are per store, so each account keeps its own and the UI needs no account logic. On macOS the store is a WebKit data store. On Windows and Linux it is a data folder (see "Storage and accounts"). `docs/platform-notes.md`, "One window, child webviews", explains why the app uses one window and child webviews.
 
 - **Switching** (`window::switch_main_window`). A store is fixed when a webview is created, so each switch builds a new content webview (`content-0`, `content-1`, …) below the current one, where it loads unseen. It becomes visible when its UI calls `first_screen_rendered`, which `App` does once it has something to show (never a blank page or an empty list). Then the old webview is closed. Only the `incoming` webview's report counts.
 - **Ordering.** `commit_sign_in`, `sign_out`, and `erase_account_data` release their locks, await the switch, and only then emit `session-changed`. The old webview is gone by then, so it never renders the new session in the old store. The new page reads the session itself.
@@ -440,8 +440,9 @@ Zustand stores in `src/store/`. Components read them through hooks.
 - `window-focus-store`: whether the main window is focused, which decides whether a sync is shown or held.
 - `window-visibility-store`: whether nobody can see the main window: minimized or not visible (read with `isMinimized` and `isVisible` on resize, focus changes, and `window-visibility`), or the page reports `hidden`. A minimize raises a focus change on macOS and a resize on Windows and Linux, and the app's own hide and show raise no native event, hence `window-visibility`. `useConversation` holds an update's refetch while hidden (`docs/behavior.md`, "New notifications and posts").
 - `inbox-store`: the thread snapshots, held changes, and optimistic actions (below).
-- `view-store`: what the user is looking at: screen, sidebar list (`NavKey`), filters, search, selection, focused and open item, banners, expanded sidebar parents.
+- `view-store`: what the user is looking at: screen, sidebar list (`NavKey`), filters, search, selection, focused and open item, banners.
 - `preferences-store`: theme and the single-key shortcuts toggle, in `localStorage` (per webview store, so per account).
+- `sidebar-expansion-store`: which sidebar rows are expanded, in `localStorage`, so the sidebar reopens as the user left it. It is a convenience, not user data, so backups leave it out.
 
 ### Held changes
 
@@ -471,7 +472,7 @@ Pure functions, each with its own tests:
 
 `ThreadList` virtualizes its rows with TanStack Virtual, one virtual item per list item. A row that opens a date section is taller by `HEADER_HEIGHT`, and the `SectionHeader` draws in that space, so virtual indexes stay item indexes for keyboard movement, range selection, and `aria-rowindex`. `rowOffsets` holds each row's top in pixels. When the list changes, the scroll offset shifts by the pixel change of the focused row, or of the first visible row, and `useRowMotion` places a leaving row at its old offset. Headers are `aria-hidden`, because each row's accessible name already ends with its relative time.
 
-The sidebar is built on Primer's `TreeView` (`docs/adr/2026-11-28-sidebar-tree-navigation.md`).
+The inbox sidebar is one Primer `TreeView`, with each group as a top-level row (`docs/adr/2026-12-21-one-sidebar-tree.md`). The news screen's left pane is one tree the same way, with a group row per source. Both build their rows from `src/components/sidebar-tree/`: `SidebarItem` for a list row and `SidebarSection` for a group row that folds. Every row's expanded state lives in `sidebar-expansion-store`, keyed by tree item id, so the inbox's and the news screen's group ids (`section:organizations`, `section:changelog`) must not collide.
 
 ### Keyboard and focus
 
