@@ -108,6 +108,10 @@
   font-size: var(--text-body-size-small);
 }
 
+.headerTag {
+  margin-inline-start: auto;
+}
+
 .stateLabel {
   display: inline-flex;
   align-items: center;

@@ -828,24 +828,27 @@ function ReviewDiff({ hunk }: { hunk: string }) {
   );
 }
 
-/** The login of a comment or review author, with GitHub's bot label after a GitHub App account, then the author tag. Event lines show the login alone, as on GitHub. */
-function AuthorName({ author, showTag = true }: { author: ConversationAuthor; showTag?: boolean }) {
+/** The login of a comment or review author, with GitHub's bot label after a GitHub App account. Event lines show the login alone, as on GitHub. */
+function AuthorName({ author }: { author: ConversationAuthor }) {
   return (
     <>
       <span className={styles.identity}>{author.login}</span>
       {author.isBot && (
         <>
           {' '}
-          <Label variant="secondary">bot</Label>
-        </>
-      )}
-      {showTag && author.association !== null && (
-        <>
-          {' '}
-          <AuthorTag association={author.association} />
+          <Label variant="secondary">Bot</Label>
         </>
       )}
     </>
+  );
+}
+
+/** The author tag closes a comment's header, as on GitHub. */
+function HeaderTag({ author }: { author: ConversationAuthor }) {
+  return (
+    <span className={styles.headerTag}>
+      <AuthorTag association={author.association} />
+    </span>
   );
 }
 
@@ -870,8 +873,7 @@ function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, revi
             <Stack direction="horizontal" wrap="wrap" align="center" gap="condensed" paddingBlock="condensed" paddingInline="normal" className={styles.boxHeader}>
               {/* The avatar beside the box takes over from 768px. This one is decorative: the login follows it. */}
               {headerAvatar && <Avatar loading="lazy" className={styles.headerAvatar} src={author.avatarUrl} size={24} alt="" />}
-              {/* The review's summary line above its card already shows the tag. */}
-              <AuthorName author={author} showTag={!reviewCommentHeader} />
+              <AuthorName author={author} />
               {reviewCommentHeader ? <span>left a comment</span> : <RelativeTime date={new Date(entry.createdAt)} />}
               {state && (
                 <Label variant={state.variant}>
@@ -882,6 +884,7 @@ function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, revi
                 </Label>
               )}
               {previousState !== undefined && <span>{previousState}</span>}
+              <HeaderTag author={author} />
             </Stack>
           }
         >
@@ -993,6 +996,7 @@ function ThreadComment({ entry, focusId = null, isFirstNew = false }: { entry: C
             <div className={styles.threadHeader}>
               <Avatar loading="lazy" className={styles.threadHeaderAvatar} src={author.avatarUrl} size={24} alt="" />
               <AuthorName author={author} /> <RelativeTime date={new Date(entry.createdAt)} />
+              <HeaderTag author={author} />
             </div>
           }
         >
