@@ -116,6 +116,23 @@
   text-underline-offset: 0.05rem;
 }
 
+.body .markdown :is(h1, h2, h3, h4, h5, h6) > a:any-link {
+  color: var(--fgColor-default);
+  text-decoration: none;
+}
+
+.body .markdown :is(h1, h2, h3, h4, h5, h6) > a:any-link:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+
+.body .markdown .headingLinkIcon {
+  inline-size: var(--base-size-16);
+  block-size: var(--base-size-16);
+  margin-inline-start: var(--base-size-8);
+  color: var(--fgColor-muted);
+  visibility: visible;
+}
+
 .body video {
   max-inline-size: 100%;
   block-size: auto;

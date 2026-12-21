@@ -24,7 +24,7 @@ function renderItem(post: NewsPost, now: number): string {
   const media =
     post.media === 'image' ? `<p><img src="${IMAGE_URL}" alt="A screenshot of ${escapeXml(post.title)}"></p>` : post.media === 'video' ? `<p><video src="${VIDEO_URL}" poster="${POSTER_URL}" autoplay muted loop playsinline></video></p>` : '';
   const description = `<p>${escapeXml(post.summary)}</p>${footer}`;
-  const content = `<p>${escapeXml(post.summary)}</p>${media}<p>This change is rolling out to all users over the next few days.</p><p>Learn more in the <a href="https://docs.github.com/en/${post.slug}">GitHub Docs</a>.</p>${footer}`;
+  const content = `<p>${escapeXml(post.summary)}</p>${media}<h2><a href="${link}#availability">Availability</a></h2><p>This change is rolling out to all users over the next few days.</p><p>Learn more in the <a href="https://docs.github.com/en/${post.slug}">GitHub Docs</a>.</p>${footer}`;
   const labels = post.labels.map((product) => `<category domain="changelog-label"><![CDATA[${product}]]></category>`).join('');
   return [
     '<item>',

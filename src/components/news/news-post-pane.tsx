@@ -1,7 +1,8 @@
-import { CheckIcon, DotFillIcon, ReadIcon } from '@primer/octicons-react';
+import { CheckIcon, DotFillIcon, LinkIcon, ReadIcon } from '@primer/octicons-react';
 import { ActionBar, Heading, Label, Stack } from '@primer/react';
 import '@primer/css/dist/markdown.css';
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { getNewsPostBody } from '../../ipc/commands';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import { useNewsStore } from '../../store/news-store';
@@ -17,6 +18,11 @@ import styles from './news-post-pane.module.css';
 
 function PostBody({ guid }: { guid: string }) {
   const [html, setHtml] = useState<string | null>(null);
+  const [headingLinks, setHeadingLinks] = useState<HTMLAnchorElement[]>([]);
+
+  const attachBody = useCallback((element: HTMLDivElement | null) => {
+    setHeadingLinks(element ? Array.from(element.querySelectorAll('h1 > a[href], h2 > a[href], h3 > a[href], h4 > a[href], h5 > a[href], h6 > a[href]')) : []);
+  }, []);
 
   useEffect(() => {
     let current = true;
@@ -36,7 +42,8 @@ function PostBody({ guid }: { guid: string }) {
   // The HTML is sanitized in Rust (news/sanitize.rs) before it reaches the webview, as conversation bodies are.
   return (
     <LinkDelegation>
-      <div className={`markdown-body ${styles.markdown}`} dangerouslySetInnerHTML={{ __html: html }} />
+      <div ref={attachBody} className={`markdown-body ${styles.markdown}`} dangerouslySetInnerHTML={{ __html: html }} />
+      {headingLinks.map((link, index) => createPortal(<LinkIcon className={styles.headingLinkIcon} verticalAlign="middle" aria-hidden="true" />, link, String(index)))}
     </LinkDelegation>
   );
 }
