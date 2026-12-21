@@ -536,20 +536,17 @@ describe('ThreadList', () => {
       expect(messages).toEqual(['1 selected', '2 selected', '1 selected', 'Selection cleared']);
     });
 
-    it('should replace the thread count with the selected count and bulk bar while threads are selected', async () => {
+    it('should show the selected count and bulk bar while threads are selected', async () => {
       const user = userEvent.setup();
       useInboxStore.setState({ threads: makeThreads(3) });
       render(<ThreadList />);
       const bar = screen.getByRole('toolbar', { name: 'Bulk actions', hidden: true });
-      const total = screen.getByText('3 threads');
       expect(isInert(bar)).toBe(true);
-      expect(isInert(total)).toBe(false);
 
       await user.click(checkbox('Thread 0'));
       await user.click(checkbox('Thread 1'));
 
       expect(isInert(bar)).toBe(false);
-      expect(isInert(total)).toBe(true);
       expect(screen.getByText('2 selected')).toBeInTheDocument();
     });
 

@@ -5,7 +5,7 @@ import { announce } from '../live-region/announce';
 /** Long enough that typing a word announces once, after the last keystroke. */
 export const ANNOUNCE_DELAY_MS = 500;
 
-export function countLabel(count: number, noun: string): string {
+function countLabel(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
