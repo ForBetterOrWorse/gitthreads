@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Stack } from '@primer/react';
 import { Group, Panel, Separator, useDefaultLayout, usePanelRef, type Layout, type LayoutChangedMeta } from 'react-resizable-panels';
-import { focusAfterLastInput, focusPane } from '../../hooks/focus-pane';
+import { focusAfterLastInput, focusPane, navEntry } from '../../hooks/focus-pane';
 import { checkNow } from '../../ipc/commands';
 import { useGithubStatusStore } from '../../store/github-status-store';
 import { useNewsStore } from '../../store/news-store';
@@ -16,8 +16,10 @@ import { useWindowVisibilityStore } from '../../store/window-visibility-store';
 import { NewsList } from '../news/news-list';
 import { NewsNav } from '../news/news-nav';
 import { NewsPostPane } from '../news/news-post-pane';
+import { NewsStrip } from '../news/news-strip';
 import { ConversationPane } from '../conversation/conversation-pane';
 import { HiddenHeading } from '../hidden-heading';
+import { NavStrip } from '../nav-strip/nav-strip';
 import { NavTree } from '../nav-tree/nav-tree';
 import { DeleteMergedBranchesDialog } from '../thread-list/delete-merged-branches';
 import { ThreadList } from '../thread-list/thread-list';
@@ -63,7 +65,6 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
   const collapsed = useSidebarCollapseStore((state) => state.collapsed);
   const navPanelRef = usePanelRef();
   const navRef = useRef<HTMLElement>(null);
-  const stripRef = useRef<HTMLDivElement>(null);
   const restoreNavFocusRef = useRef(false);
 
   // Runs after the new content has rendered, so there is something to move focus to.
@@ -73,9 +74,10 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
     }
     restoreNavFocusRef.current = false;
     if (collapsed) {
-      focusAfterLastInput(stripRef.current);
+      focusAfterLastInput(navEntry(navRef.current));
     } else {
-      focusPane('navigation');
+      // The tree expands the rows above the current one after it mounts, so the current row can be missing until the next frame.
+      requestAnimationFrame(() => focusPane('navigation'));
     }
   }, [collapsed]);
 
@@ -208,7 +210,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
           <div className={styles.nav}>
             <nav ref={navRef} aria-label={inNews ? 'News navigation' : 'Inbox navigation'} data-pane="navigation" className={collapsed ? `${styles.navBody} ${styles.stripBody}` : styles.navBody}>
               <HiddenHeading level="h2">{inNews ? 'News sources' : 'Navigation groups'}</HiddenHeading>
-              {collapsed ? <div ref={stripRef} role="group" aria-label="Collapsed sidebar" tabIndex={-1} className={styles.strip} /> : inNews ? <NewsNav /> : <NavTree />}
+              {collapsed ? inNews ? <NewsStrip /> : <NavStrip /> : inNews ? <NewsNav /> : <NavTree />}
             </nav>
             {footer}
           </div>

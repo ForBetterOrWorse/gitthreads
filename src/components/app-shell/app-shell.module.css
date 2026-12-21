@@ -37,15 +37,6 @@
   padding-inline: var(--base-size-8);
 }
 
-.strip {
-  block-size: 100%;
-}
-
-.strip:focus-visible {
-  outline: var(--focus-outline-width) solid var(--focus-outlineColor);
-  outline-offset: var(--focus-outline-offset);
-}
-
 .navFooter {
   border-block-start: var(--borderWidth-thin) solid var(--borderColor-muted);
 }

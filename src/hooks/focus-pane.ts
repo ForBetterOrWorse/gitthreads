@@ -28,16 +28,16 @@ export function focusAfterLastInput(element: HTMLElement | null | undefined, opt
 }
 
 /**
- * Focuses the tree item that Primer's `TreeView` treats as the way in: the current item, else the item holding the roving `tabindex="0"`.
- * Focusing any other item from outside the tree makes the tree move focus to the current item itself, without a focus ring.
+ * The way into the navigation pane: in the expanded sidebar's tree or the collapsed sidebar's toolbar, the current item, else the item holding the roving `tabindex="0"`.
+ * Focusing any other tree item from outside the tree makes Primer's `TreeView` move focus to the current item itself, without a focus ring.
  */
-export function focusTreeEntry(container: HTMLElement | null, ring = true) {
-  const entry = container?.querySelector<HTMLElement>('[role="treeitem"][aria-current="true"]') ?? container?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]');
-  if (ring) {
-    focusWithRing(entry);
-  } else {
-    entry?.focus();
-  }
+export function navEntry(container: HTMLElement | null): HTMLElement | null | undefined {
+  return (
+    container?.querySelector<HTMLElement>('[role="treeitem"][aria-current="true"]') ??
+    container?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]') ??
+    container?.querySelector<HTMLElement>('[role="toolbar"] [aria-current="page"]') ??
+    container?.querySelector<HTMLElement>('[role="toolbar"] [tabindex="0"]')
+  );
 }
 
 /** How an item was opened: by a key (Enter) or by pointing at it (a click). */
@@ -58,7 +58,7 @@ export function focusOpenedContent(input: OpenInput) {
 export function focusPane(pane: Pane, { ring = true }: { ring?: boolean } = {}) {
   const focus = (element: HTMLElement | null | undefined) => (ring ? focusWithRing(element) : element?.focus());
   if (pane === 'navigation') {
-    focusTreeEntry(paneElement('navigation'), ring);
+    focus(navEntry(paneElement('navigation')));
   } else if (pane === 'list') {
     focus(document.querySelector<HTMLElement>(CURRENT_ROW_SELECTOR) ?? paneElement('list'));
   } else {

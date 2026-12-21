@@ -1,43 +1,20 @@
 import { InboxIcon, RepoIcon } from '@primer/octicons-react';
 import { TreeView } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
-import { useMemo, type ReactNode } from 'react';
-import { ATTENTION_LABELS, buildNavTree, type OwnerNode } from '../../inbox/build-nav-tree';
-import { OWNER_GROUP_KEYS, sidebarShown, type OwnerGroupKey, type SidebarShown } from '../../inbox/sidebar-rows';
-import { applyPending, useInboxStore } from '../../store/inbox-store';
-import { usePreferencesStore } from '../../store/preferences-store';
-import { useSessionStore } from '../../store/session-store';
+import type { ReactNode } from 'react';
+import { ATTENTION_LABELS, type OwnerNode } from '../../inbox/build-nav-tree';
+import { OWNER_GROUP_KEYS, type OwnerGroupKey, type SidebarShown } from '../../inbox/sidebar-rows';
 import { PRIORITY_SECTION_ID, sectionId, useSidebarExpansionStore, type SidebarExpansion } from '../../store/sidebar-expansion-store';
 import { selectLoadingInbox, useSyncStore } from '../../store/sync-store';
 import { useViewStore, type NavKey } from '../../store/view-store';
 import { ATTENTION_ICONS, OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
+import { navId, OWNER_GROUPS, useSidebarLists } from '../nav-strip/sidebar-lists';
 import { expansionOf, useExpandAncestors, type Expansion } from '../sidebar-tree/expansion';
 import { SidebarItem } from '../sidebar-tree/sidebar-item';
 import { SidebarSection } from '../sidebar-tree/sidebar-section';
 import styles from './nav-tree.module.css';
 
 const SKELETON_LINES = 5;
-
-const OWNER_GROUPS: readonly { key: OwnerGroupKey; title: string; square: boolean }[] = [
-  { key: 'viewer', title: 'Your repositories', square: false },
-  { key: 'organizations', title: 'Organizations', square: true },
-  { key: 'people', title: 'People', square: false },
-];
-
-function navId(key: NavKey): string {
-  switch (key.kind) {
-    case 'inbox':
-      return 'inbox';
-    case 'attention':
-      return key.category ? `attention:${key.category}` : 'attention';
-    case 'bookmarked':
-      return 'bookmarked';
-    case 'authored':
-      return `authored:${key.subject}`;
-    case 'repo':
-      return `repo:${key.repo}`;
-  }
-}
 
 const ATTENTION_PARENT_ID = navId({ kind: 'attention' });
 
@@ -104,17 +81,10 @@ function OwnerSection({ groupKey, title, square, owners, current, expansion }: {
 }
 
 export function NavTree() {
-  const threads = useInboxStore((state) => state.threads);
-  const pending = useInboxStore((state) => state.pending);
   const current = useViewStore((state) => state.nav);
-  const accountLogin = useSessionStore((state) => state.session?.account?.login);
   const firstSync = useSyncStore(selectLoadingInbox);
   const expansion = useSidebarExpansionStore((state) => state.expansion);
-
-  const visible = useMemo(() => applyPending(threads, pending), [threads, pending]);
-  const sidebarRows = usePreferencesStore((state) => state.sidebarRows);
-  const tree = useMemo(() => buildNavTree(visible, accountLogin), [visible, accountLogin]);
-  const shown = useMemo(() => sidebarShown(tree, sidebarRows), [tree, sidebarRows]);
+  const { threads, tree, shown } = useSidebarLists();
   const showSkeleton = firstSync && threads.length === 0;
   const hasPriority = shown.yourPrs || shown.yourIssues || shown.needAttention;
   const groups = OWNER_GROUPS.filter((group) => shown.groups[group.key].length > 0);

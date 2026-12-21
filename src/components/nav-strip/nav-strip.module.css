@@ -1,0 +1,21 @@
+.button[aria-current='page'] {
+  position: relative;
+  background-color: var(--control-transparent-bgColor-selected);
+}
+
+/* The bar Primer draws on a current navigation item, so the state does not rest on color alone. The dot uses `::before`. */
+.button[aria-current='page']::after {
+  content: '';
+  position: absolute;
+  inset-block: var(--base-size-4);
+  inset-inline-start: calc(-1 * var(--base-size-8));
+  inline-size: var(--base-size-4);
+  border-radius: var(--borderRadius-medium);
+  background-color: var(--borderColor-accent-emphasis);
+}
+
+/* Forced colors drop the background and the bar's color, but draw a transparent outline. The focus ring keeps its own. */
+.button[aria-current='page']:not(:focus-visible) {
+  outline: var(--borderWidth-thick) solid transparent;
+  outline-offset: calc(-1 * var(--borderWidth-thick));
+}
