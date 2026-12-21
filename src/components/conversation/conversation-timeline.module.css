@@ -235,6 +235,11 @@
   font-size: var(--text-body-size-medium);
 }
 
+.markdown :global(ul.contains-task-list) {
+  list-style: none;
+  padding-inline-start: 0;
+}
+
 /* An open minimized comment sits under its row with no header bar: the avatar and name head the comment and the body starts at the box's left edge. */
 .box [data-minimized-open] .boxHeader {
   min-block-size: 0;
