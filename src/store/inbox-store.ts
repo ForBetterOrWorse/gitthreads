@@ -183,6 +183,24 @@ function applyOutcome(threads: Thread[], outcome: ActionOutcome, source: TriageK
   return next;
 }
 
+/**
+ * Copies each held thread's check status onto the same thread on screen, so a row under a reader doesn't claim a stale result. Every
+ * other field and the order stay as shown.
+ */
+function takeCheckStatuses(shown: Thread[], incoming: Thread[]): Thread[] {
+  const incomingById = new Map(incoming.map((thread) => [thread.id, thread]));
+  let changed = false;
+  const next = shown.map((thread) => {
+    const held = incomingById.get(thread.id);
+    if (held === undefined || held.checkStatus === thread.checkStatus) {
+      return thread;
+    }
+    changed = true;
+    return { ...thread, checkStatus: held.checkStatus };
+  });
+  return changed ? next : shown;
+}
+
 /** The events an item-scoped command was given. */
 type SentEvents = { threadId: string; category: AttentionCategory; eventIds: string[] };
 
@@ -489,7 +507,7 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
         set({ threads: incoming, incoming: null, announcedNew: new Set() });
         return;
       }
-      set((state) => ({ incoming, holdId: state.incoming === null ? state.holdId + 1 : state.holdId }));
+      set((state) => ({ threads: takeCheckStatuses(state.threads, incoming), incoming, holdId: state.incoming === null ? state.holdId + 1 : state.holdId }));
       const found = [...heldNewItems(get().threads, incoming).versions.values()];
       if (found.some((version) => !get().announcedNew.has(version))) {
         set({ announcedNew: new Set(found) });

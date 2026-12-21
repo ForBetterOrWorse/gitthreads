@@ -51,6 +51,13 @@ describe('ThreadRow', () => {
     expect(screen.queryByText('Commented')).not.toBeInTheDocument();
   });
 
+  it('should name the author, the author tag, and the check status to a screen reader', () => {
+    const thread = makeThread({ id: 't1', repoFullName: 'acme/web', authorLogin: 'octocat', authorAvatarUrl: 'https://example.com/octocat.png', authorAssociation: 'member', checkStatus: 'failing' });
+    setupRow({ key: 't1', thread, attention: null });
+
+    expect(screen.getByRole('row')).toHaveAccessibleName(/acme\/web, Opened by octocat, Member, Checks failing, /);
+  });
+
   it('should leave out the category label in a category view', () => {
     const thread = makeThread({ id: 't1' });
     setupRow({ key: 't1:review-requested', thread, attention });

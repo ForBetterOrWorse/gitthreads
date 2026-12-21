@@ -21,7 +21,7 @@ import { ThreadListToolbar } from './thread-list-toolbar';
 import { DeleteMergedBranchesButton } from './delete-merged-branches';
 import { deletableYourPrs, useDeleteMergedBranches } from './use-delete-merged-branches';
 import { EmptyList } from './empty-list';
-import { ROW_HEIGHT } from './list-metrics';
+import { rowHeight } from './list-metrics';
 import { ThreadRow } from './thread-row';
 import { useAnnounceResults } from './use-announce-results';
 import { useListNavigation } from './use-list-navigation';
@@ -79,6 +79,8 @@ export function ThreadList() {
   const visible = useMemo(() => applyPending(threads, pending), [threads, pending]);
   const items = useMemo(() => selectItems(visible, { nav, filters, query, scope }), [visible, nav, filters, query, scope]);
   const ids = useMemo(() => items.map((item) => item.key), [items]);
+  const showRepoName = showsRepoName(nav, scope, query);
+  const heights = useMemo(() => items.map((item) => rowHeight(item.thread, showRepoName)), [items, showRepoName]);
   const today = useStartOfToday();
   const headers = useMemo(() => sectionStarts(items, new Date(today)), [items, today]);
   // Each row's top in pixels. A row that opens a section sits below its header.
@@ -88,21 +90,21 @@ export function ThreadList() {
     items.forEach((item, index) => {
       top += headers[index] === null ? 0 : HEADER_HEIGHT;
       offsets.set(item.key, top);
-      top += ROW_HEIGHT;
+      top += heights[index];
     });
     return offsets;
-  }, [items, headers]);
+  }, [items, headers, heights]);
   const noun = listNoun(nav, scope, query);
   const inYourPrs = nav.kind === 'authored' && nav.subject === 'pr';
   const mergedBranches = useDeleteMergedBranches(inYourPrs ? deletableYourPrs(items.map((item) => item.thread)) : [], inYourPrs);
-  const showRepoName = showsRepoName(nav, scope, query);
   const showCategory = nav.kind === 'attention' && nav.category === undefined;
   const showTeams = isTeamList(nav);
   const { exiting, entering, sliding } = useRowMotion(items, rowOffsets, JSON.stringify([nav, filters, query, scope]));
 
   const previousIds = useRef<string[]>([]);
   const previousOffsets = useRef(new Map<string, number>());
-  const { virtualizer, scrollerRef } = useSectionedVirtualizer({ ids, focusedId, headers, resetKey: JSON.stringify([nav, filters]) });
+  const previousHeights = useRef<number[]>([]);
+  const { virtualizer, scrollerRef } = useSectionedVirtualizer({ ids, focusedId, headers, heights, resetKey: JSON.stringify([nav, filters]) });
 
   const { handleKeyDown, handleFocusRow, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, tabbableRow, focusRowAfterRender } = useListNavigation({
     ids,
@@ -119,14 +121,16 @@ export function ThreadList() {
   useLayoutEffect(() => {
     const previous = previousIds.current;
     const before = previousOffsets.current;
+    const beforeHeights = previousHeights.current;
     previousIds.current = ids;
     previousOffsets.current = rowOffsets;
+    previousHeights.current = heights;
     moveFocusOffRemovedRow(previous);
     const offset = virtualizer.scrollOffset ?? 0;
     if (offset <= 0 || previous.length === 0) {
       return;
     }
-    const anchor = focusedId !== null && previous.includes(focusedId) ? focusedId : previous.find((id) => (before.get(id) ?? 0) + ROW_HEIGHT > offset);
+    const anchor = focusedId !== null && previous.includes(focusedId) ? focusedId : previous.find((id, index) => (before.get(id) ?? 0) + beforeHeights[index] > offset);
     const from = anchor === undefined ? undefined : before.get(anchor);
     const to = anchor === undefined ? undefined : rowOffsets.get(anchor);
     if (from !== undefined && to !== undefined && to !== from) {
@@ -258,7 +262,7 @@ export function ThreadList() {
         }}
       >
         {exiting
-          .filter((row) => row.offset + ROW_HEIGHT > windowStart && row.offset < windowEnd)
+          .filter((row) => row.offset + rowHeight(row.item.thread, showRepoName) > windowStart && row.offset < windowEnd)
           .map((row) => (
             <ThreadRow
               key={`exiting-${row.item.key}`}

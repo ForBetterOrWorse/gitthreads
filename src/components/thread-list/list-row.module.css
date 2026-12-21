@@ -16,6 +16,7 @@
   --row-block-size: var(--base-size-64);
   --action-count: 4;
   --row-title-line: calc(var(--text-body-size-medium) * var(--text-body-lineHeight-medium));
+  --row-author-line: 0px;
   --row-tint: transparent;
   --row-overlay: none;
 }
@@ -32,6 +33,8 @@
  *   meta: a title and a metadata line.
  *   labeledMeta: a metadata line that holds a pill, which is taller than text.
  *   updateLine: a title alone, with an empty line below for the update label.
+ * A tall row adds an author line under the metadata line, with the gap above it counted in `--row-author-line`.
+ * Without a metadata line, the author line is the second line of a labeledMeta row.
  */
 .row[data-layout='title'] {
   --row-meta-line: 0px;
@@ -47,6 +50,11 @@
 .row[data-layout='labeledMeta'] {
   --row-meta-gap: var(--base-size-4);
   --row-meta-line: calc(var(--row-meta-gap) + var(--base-size-20));
+}
+
+.row[data-tall='true'] {
+  --row-block-size: calc(var(--base-size-64) + var(--base-size-24));
+  --row-author-line: calc(var(--base-size-4) + var(--base-size-20));
 }
 
 .row::before {
@@ -136,6 +144,10 @@
   color: var(--fgColor-danger);
 }
 
+.icon[data-tone='attention'] {
+  color: var(--fgColor-attention);
+}
+
 .icon[data-tone='open'] {
   color: var(--fgColor-open);
 }
@@ -188,7 +200,8 @@
   color: var(--fgColor-default);
 }
 
-.meta {
+.meta,
+.author {
   display: flex;
   align-items: center;
   gap: var(--base-size-8);
@@ -228,7 +241,24 @@
   min-block-size: var(--base-size-20);
 }
 
-.repo {
+/* The author tag is a pill, so the line is pill-height wherever it sits. */
+.author {
+  margin-block-start: var(--base-size-4);
+  min-block-size: var(--base-size-20);
+}
+
+/* Only the login gives way to a narrow list. */
+.author > * {
+  flex: none;
+}
+
+.author > .login {
+  flex-shrink: 1;
+  min-inline-size: 0;
+}
+
+.repo,
+.login {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -271,13 +301,13 @@
 
 /*
  * The time lines up with the centered text block's title line, with or without a metadata line. The
- * update label sits under it, centered on the metadata line (the category pill's line when there is one).
+ * update label sits under it, centered on the second line (a pill's line when it holds one).
  * The time and the label fade as one element.
  */
 .stamp {
   display: grid;
   justify-items: end;
-  margin-block-start: calc((var(--row-block-size) - var(--row-title-line) - var(--row-meta-line)) / 2);
+  margin-block-start: calc((var(--row-block-size) - var(--row-title-line) - var(--row-meta-line) - var(--row-author-line)) / 2);
   color: var(--fgColor-muted);
   font-size: var(--text-body-size-small);
   white-space: nowrap;

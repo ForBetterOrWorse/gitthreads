@@ -27,6 +27,8 @@ type ListRowProps = {
   /** The subject or kind icon. */
   icon: ReactNode;
   layout: RowLayout;
+  /** A third line under the layout's two, which makes the row taller. */
+  tall?: boolean;
   /** The title line and metadata, inside the content cell's text block. */
   children: ReactNode;
   actions: ReactNode;
@@ -57,6 +59,7 @@ export function ListRow({
   time,
   update = null,
   layout,
+  tall = false,
   open,
   tabbable,
   selected,
@@ -113,6 +116,7 @@ export function ListRow({
       {...interactive}
       data-unread={unread}
       data-layout={layout}
+      data-tall={tall}
       data-selected={selected}
       data-sliding={sliding}
       data-entering={entering}

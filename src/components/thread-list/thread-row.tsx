@@ -1,7 +1,9 @@
 import {
   AlertIcon,
   BellIcon,
+  CheckIcon,
   CommentDiscussionIcon,
+  DotFillIcon,
   GitCommitIcon,
   GitMergeIcon,
   GitPullRequestClosedIcon,
@@ -13,17 +15,21 @@ import {
   SkipIcon,
   TagIcon,
   WorkflowIcon,
+  XIcon,
   type Icon,
 } from '@primer/octicons-react';
-import { Label } from '@primer/react';
+import { Avatar, Label } from '@primer/react';
 import type { KeyboardEvent } from 'react';
 import { ATTENTION_LABELS, ATTENTION_ORDER } from '../../inbox/build-nav-tree';
+import { shownCheckStatus } from '../../inbox/check-status';
 import { isItemUnread, type ListItem } from '../../inbox/select-items';
 import type { SubjectType } from '../../ipc/bindings/SubjectType';
 import type { Thread } from '../../ipc/bindings/Thread';
+import type { ThreadCheckStatus } from '../../ipc/bindings/ThreadCheckStatus';
 import type { TriageKind } from '../../store/inbox-store';
+import { AUTHOR_TAG_LABELS, AuthorTag } from '../author-tag';
 import { ListRow, type RowLayout } from './list-row';
-import { formatRelative } from './list-metrics';
+import { formatRelative, ROW_HEIGHT, rowHeight } from './list-metrics';
 import { RowActions } from './row-actions';
 import { UPDATE_LABELS, updateSummary } from './update-labels';
 import styles from './list-row.module.css';
@@ -40,6 +46,12 @@ const SUBJECT_ICONS: Record<SubjectType, Icon> = {
   RepositoryDependabotAlertsThread: AlertIcon,
   RepositoryInvitation: MailIcon,
   Other: BellIcon,
+};
+
+const CHECK_VISUALS: Record<ThreadCheckStatus, { icon: Icon; tone: 'success' | 'danger' | 'attention'; label: string }> = {
+  passing: { icon: CheckIcon, tone: 'success', label: 'Checks passing' },
+  failing: { icon: XIcon, tone: 'danger', label: 'Checks failing' },
+  running: { icon: DotFillIcon, tone: 'attention', label: 'Checks running' },
 };
 
 type SubjectVisual = { icon: Icon; tone: 'muted' | 'open' | 'done' | 'closed'; state: string | null };
@@ -157,7 +169,11 @@ export function ThreadRow({
   // An attention item has its own read state, so a read item shows no updates even while the thread has some.
   const updates = unread ? thread.updates : [];
   const updateKinds = updates.map((kind) => UPDATE_LABELS[kind]);
-  const layout: RowLayout = showRepoName ? (badges.length === 0 ? 'meta' : 'labeledMeta') : updates.length === 0 ? 'title' : 'updateLine';
+  const { authorLogin, authorAssociation } = thread;
+  const status = authorLogin === null ? null : shownCheckStatus(thread);
+  const check = status === null ? null : CHECK_VISUALS[status];
+  // Without the repository line the author line is line 2, and its tag is pill-height.
+  const layout: RowLayout = showRepoName ? (badges.length === 0 ? 'meta' : 'labeledMeta') : authorLogin !== null ? 'labeledMeta' : updates.length === 0 ? 'title' : 'updateLine';
   const label = [
     unread ? 'Unread' : null,
     state,
@@ -165,6 +181,9 @@ export function ThreadRow({
     ...categories,
     team === null ? null : attention?.teams.join(', '),
     thread.repoFullName,
+    authorLogin === null ? null : `Opened by ${authorLogin}`,
+    authorLogin === null || authorAssociation === null ? null : AUTHOR_TAG_LABELS[authorAssociation],
+    check?.label,
     formatRelative(time),
     ...updateKinds,
   ]
@@ -182,6 +201,7 @@ export function ThreadRow({
       time={time}
       update={updateSummary(updates)}
       layout={layout}
+      tall={rowHeight(thread, showRepoName) > ROW_HEIGHT}
       open={open}
       tabbable={tabbable}
       selected={selected}
@@ -212,6 +232,14 @@ export function ThreadRow({
           ))}
         </div>
       ) : null}
+      {authorLogin === null ? null : (
+        <div className={styles.author}>
+          {thread.authorAvatarUrl === null ? null : <Avatar loading="lazy" src={thread.authorAvatarUrl} size={16} alt="" square={thread.openedByBot} />}
+          <span className={styles.login}>{authorLogin}</span>
+          <AuthorTag association={authorAssociation} />
+          {check === null ? null : <check.icon className={styles.icon} data-tone={check.tone} />}
+        </div>
+      )}
     </ListRow>
   );
 }
