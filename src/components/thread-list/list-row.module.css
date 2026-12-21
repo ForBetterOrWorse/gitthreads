@@ -109,8 +109,21 @@
   min-inline-size: 0;
 }
 
+/* The dot, checkbox, and icon sit on the title line, however many lines follow it. */
+.leading {
+  gap: var(--base-size-8);
+  align-self: flex-start;
+  margin-block-start: calc((var(--row-block-size) - var(--row-meta-line) - var(--row-author-line)) / 2 - var(--base-size-8));
+}
+
+/* Primer's checkbox has a top margin for sitting beside a text label, which would drop it and the dot below the title line. */
+.leading > input {
+  margin-block-start: 0;
+}
+
 .content {
   flex: 1;
+  align-items: flex-start;
   gap: var(--base-size-8);
 }
 
@@ -130,6 +143,10 @@
   inline-size: var(--base-size-16);
   block-size: var(--base-size-16);
   color: var(--fgColor-muted);
+}
+
+.content > .icon {
+  margin-block-start: calc(var(--row-title-line) / 2 - var(--base-size-8));
 }
 
 .icon[data-tone='success'] {
@@ -210,29 +227,9 @@
   line-height: var(--text-body-lineHeight-medium);
 }
 
-/*
- * The updateLine layout (a repository view row with an update) reserves the line below the title for the label. It keeps the checkbox, dot, and icon on the title line,
- * not centered on the two-line block.
- */
+/* The updateLine layout (a repository view row with an update) reserves the line below the title for the label. */
 .row[data-layout='updateLine'] .text {
   min-block-size: calc(var(--row-title-line) + var(--row-meta-line));
-}
-
-.row[data-layout='updateLine'] .content {
-  align-items: flex-start;
-}
-
-.row[data-layout='updateLine'] .dot {
-  margin-block-start: calc(var(--row-title-line) / 2 - var(--base-size-4));
-}
-
-.row[data-layout='updateLine'] .icon {
-  margin-block-start: calc(var(--row-title-line) / 2 - var(--base-size-8));
-}
-
-.row[data-layout='updateLine'] > .cell:first-child {
-  align-self: flex-start;
-  margin-block-start: calc(var(--row-block-size) / 2 - var(--row-meta-line) / 2 - var(--base-size-8));
 }
 
 /* Room for the category pill: the pill is taller than the text line and needs space below the title. */
@@ -252,9 +249,17 @@
   flex: none;
 }
 
-.author > .login {
+/* The avatar sits closer to its login than the line's other parts do to each other. */
+.author > .identity {
+  display: flex;
   flex-shrink: 1;
+  align-items: center;
+  gap: var(--base-size-4);
   min-inline-size: 0;
+}
+
+.identity > img {
+  flex: none;
 }
 
 .repo,

@@ -124,11 +124,11 @@ export function ListRow({
       className={className === undefined ? styles.row : `${styles.row} ${className}`}
       style={position}
     >
-      <div role="gridcell" className={styles.cell}>
+      <div role="gridcell" className={`${styles.cell} ${styles.leading}`}>
+        <span className={styles.dot} data-testid={unread ? 'unread-dot' : undefined} aria-hidden="true" />
         <Checkbox aria-label={`Select ${title}`} checked={selected} onChange={handleSelectChange} tabIndex={-1} />
       </div>
       <div role="gridcell" className={`${styles.cell} ${styles.content}`}>
-        <span className={styles.dot} data-testid={unread ? 'unread-dot' : undefined} aria-hidden="true" />
         {icon}
         <div className={styles.text}>{children}</div>
       </div>

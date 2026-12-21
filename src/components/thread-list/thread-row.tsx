@@ -234,8 +234,10 @@ export function ThreadRow({
       ) : null}
       {authorLogin === null ? null : (
         <div className={styles.author}>
-          {thread.authorAvatarUrl === null ? null : <Avatar loading="lazy" src={thread.authorAvatarUrl} size={16} alt="" square={thread.openedByBot} />}
-          <span className={styles.login}>{authorLogin}</span>
+          <span className={styles.identity}>
+            {thread.authorAvatarUrl === null ? null : <Avatar loading="lazy" src={thread.authorAvatarUrl} size={14} alt="" square={thread.openedByBot} />}
+            <span className={styles.login}>{authorLogin}</span>
+          </span>
           <AuthorTag association={authorAssociation} />
           {check === null ? null : <check.icon className={styles.icon} data-tone={check.tone} />}
         </div>
