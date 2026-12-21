@@ -2,17 +2,3 @@
   inline-size: 100%;
   padding-block: var(--base-size-8);
 }
-
-/* A divider above each section row: Priority and the owner groups. A border, so it is not announced. */
-.section {
-  margin-block-start: var(--base-size-8);
-  padding-block-start: var(--base-size-8);
-  border-block-start: 1px solid var(--borderColor-muted);
-}
-
-/* Like GitHub's sidebar section labels: small, muted, semibold. */
-.sectionTitle {
-  font-size: var(--text-body-size-small);
-  font-weight: var(--base-text-weight-semibold);
-  color: var(--fgColor-muted);
-}

@@ -1,0 +1,20 @@
+/* A divider above each section row. A border, so it is not announced. */
+.section {
+  margin-block-start: var(--base-size-8);
+  padding-block-start: var(--base-size-8);
+  border-block-start: 1px solid var(--borderColor-muted);
+}
+
+/* A section that opens the sidebar has nothing above it to divide from. */
+.section:first-child {
+  margin-block-start: 0;
+  padding-block-start: 0;
+  border-block-start: none;
+}
+
+/* Like GitHub's sidebar section labels: small, muted, semibold. */
+.title {
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-muted);
+}

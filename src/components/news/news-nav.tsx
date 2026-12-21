@@ -1,41 +1,13 @@
 import { BookIcon, GlobeIcon } from '@primer/octicons-react';
-import { CounterLabel, TreeView } from '@primer/react';
+import { TreeView } from '@primer/react';
 import { useId, useMemo, type ReactNode } from 'react';
 import type { Source } from '../../ipc/bindings/Source';
 import { newsTree, type SourceTree } from '../../news/select-posts';
 import { useNewsStore } from '../../store/news-store';
 import { useViewStore } from '../../store/view-store';
+import { SidebarItem } from '../sidebar-tree/sidebar-item';
 import { newsKind } from './news-kind';
 import styles from './news-nav.module.css';
-
-type ScopeItemProps = {
-  id: string;
-  label: string;
-  unread: number;
-  current: boolean;
-  icon: ReactNode;
-  onSelect: () => void;
-};
-
-function ScopeItem({ id, label, unread, current, icon, onSelect }: ScopeItemProps) {
-  return (
-    <TreeView.Item
-      id={id}
-      // The counter is visual only; the item's name carries the count.
-      aria-label={unread > 0 ? `${label}, ${unread} unread` : undefined}
-      current={current}
-      onSelect={onSelect}
-    >
-      <TreeView.LeadingVisual>{icon}</TreeView.LeadingVisual>
-      {label}
-      {unread > 0 ? (
-        <TreeView.TrailingVisual>
-          <CounterLabel>{unread}</CounterLabel>
-        </TreeView.TrailingVisual>
-      ) : null}
-    </TreeView.Item>
-  );
-}
 
 type SourceGroupProps = {
   source: Source;
@@ -58,10 +30,10 @@ function SourceGroup({ source, title, allLabel, allIcon, tree, first }: SourceGr
         {title}
       </h3>
       <TreeView aria-labelledby={headingId}>
-        <ScopeItem id={`${source}:all`} label={allLabel} unread={tree.total} current={current === null} icon={allIcon} onSelect={() => select(null)} />
+        <SidebarItem id={`${source}:all`} label={allLabel} count={tree.total} current={current === null} icon={allIcon} onSelect={() => select(null)} />
         {tree.kinds.map(({ kind, unread }) => {
           const { label, icon: KindIcon } = newsKind(source, kind);
-          return <ScopeItem key={kind} id={`${source}:${kind}`} label={label} unread={unread} current={current === kind} icon={<KindIcon />} onSelect={() => select(kind)} />;
+          return <SidebarItem key={kind} id={`${source}:${kind}`} label={label} count={unread} current={current === kind} icon={<KindIcon />} onSelect={() => select(kind)} />;
         })}
       </TreeView>
     </div>
