@@ -110,6 +110,12 @@
   font-size: var(--text-body-size-medium);
 }
 
+.body .markdown a:any-link {
+  color: var(--fgColor-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.05rem;
+}
+
 .body video {
   max-inline-size: 100%;
   block-size: auto;
