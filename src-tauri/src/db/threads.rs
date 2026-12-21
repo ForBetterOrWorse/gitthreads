@@ -221,6 +221,13 @@ pub(crate) const THREAD_UNREAD_SQL: &str = "(t.local_unread = 1 OR (t.unread_rem
 /// has no `activity_at`, and waits until the check tells whether it holds a real update.
 const THREAD_CHECKED_SQL: &str = "t.activity_at IS NOT NULL";
 
+/// The threads that have a check status, over `thread t`: open pull requests that are not Done and
+/// are the user's or in a repository they can write to. The status of any other thread is stale, so
+/// it is neither asked for nor listed.
+pub(crate) const CHECK_STATUS_CANDIDATE_SQL: &str = "(t.subject_type = 'PullRequest' \
+    AND t.subject_state = 'open' AND t.is_done = 0 \
+    AND (t.is_author = 1 OR t.can_write_base = 1) AND t.subject_number IS NOT NULL)";
+
 /// The "New since you last read" anchor: the read time saved before the app marked the thread read,
 /// else GitHub's last read time. `None` when the thread was never read. `Err(QueryReturnedNoRows)`
 /// when the thread is gone.
@@ -627,6 +634,25 @@ pub fn requeue_full_checks(conn: &Connection) -> rusqlite::Result<usize> {
     Ok(ids.len())
 }
 
+/// Stores a pull request's combined check status and reports whether it changed. The status is not
+/// an update to the thread, so nothing else is written.
+pub fn set_check_status(
+    conn: &Connection,
+    id: &str,
+    status: Option<ThreadCheckStatus>,
+) -> rusqlite::Result<bool> {
+    let value = status.map(|status| match status {
+        ThreadCheckStatus::Passing => "passing",
+        ThreadCheckStatus::Failing => "failing",
+        ThreadCheckStatus::Running => "running",
+    });
+    let changed = conn.execute(
+        "UPDATE thread SET check_status = ?2 WHERE id = ?1 AND check_status IS NOT ?2",
+        params![id, value],
+    )?;
+    Ok(changed > 0)
+}
+
 pub fn set_subject_number(conn: &Connection, id: &str, number: i64) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE thread SET subject_number = ?2 WHERE id = ?1",
@@ -669,7 +695,8 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
                 q.want_read IS NOT NULL, {hidden},
                 COALESCE(t.subject_state = 'merged' AND t.head_branch_deletable = 1, 0),
                 t.opened_by_bot, t.activity_at, t.author_login, t.author_avatar_url,
-                t.author_association, t.check_status"
+                t.author_association,
+                CASE WHEN {CHECK_STATUS_CANDIDATE_SQL} AND NOT {hidden} THEN t.check_status END"
     );
     // The ids go in as one JSON array, so a bulk action of any size uses one parameter.
     let ids_json = ids.map(attention_events::ids_json);

@@ -12,7 +12,9 @@ use super::{GitHubClient, body_message, decode_text, decode_value, read_response
 use crate::classify::attention::is_after;
 use crate::classify::{ActivityEvent, ActivityFacts, HeadCommit, ReviewState, StateChange};
 use crate::diagnostics::event::{Api as LoggedApi, GqlErrorType};
-use crate::dto::{AuthorAssociation, CloseReason, SubjectState, normalize_bot_login};
+use crate::dto::{
+    AuthorAssociation, CloseReason, SubjectState, ThreadCheckStatus, normalize_bot_login,
+};
 
 /// The page fragments of an issue's and a pull request's timeline, shared by the first read and the
 /// earlier pages.
@@ -45,6 +47,8 @@ const MAX_EARLIER_PAGES: usize = 4;
 const ISSUE_STATE_FIELDS: &str = include_str!("queries/IssueStateFields.graphql");
 const DISCUSSION_STATE_FIELDS: &str = include_str!("queries/DiscussionStateFields.graphql");
 const ISSUE_BRANCH_FIELDS: &str = include_str!("queries/IssueBranchFields.graphql");
+const PULL_REQUEST_CHECK_STATUS_FIELDS: &str =
+    include_str!("queries/PullRequestCheckStatusFields.graphql");
 const FIND_DISCUSSION: &str = include_str!("queries/FindDiscussion.graphql");
 const ISSUE_CONVERSATION: &str = include_str!("queries/IssueConversation.graphql");
 const PULL_REQUEST_CONVERSATION: &str = include_str!("queries/PullRequestConversation.graphql");
@@ -248,6 +252,9 @@ impl ActivityKind {
             (Shape::State, Self::IssueOrPullRequest) => "...IssueStateFields".to_owned(),
             (Shape::State, Self::Discussion) => "...DiscussionStateFields".to_owned(),
             (Shape::Branch, Self::IssueOrPullRequest) => "...IssueBranchFields".to_owned(),
+            (Shape::CheckStatus, Self::IssueOrPullRequest) => {
+                "...PullRequestCheckStatusFields".to_owned()
+            }
             (Shape::Earlier, Self::IssueOrPullRequest) => format!(
                 "__typename \
                  ... on Issue {{ timelineItems(last: {EARLIER_PAGE_ITEMS}, before: $c{index}, itemTypes: [{ISSUE_TIMELINE_TYPES}]) {{ ...IssueTimelinePage }} }} \
@@ -257,6 +264,9 @@ impl ActivityKind {
                 "comments(last: {EARLIER_PAGE_ITEMS}, before: $c{index}) {{ ...DiscussionCommentPage }}"
             ),
             (Shape::Branch, Self::Discussion) => unreachable!("a branch batch holds no discussion"),
+            (Shape::CheckStatus, Self::Discussion) => {
+                unreachable!("a check status batch holds no discussion")
+            }
         }
     }
 
@@ -267,20 +277,25 @@ impl ActivityKind {
             (Shape::State, Self::IssueOrPullRequest) => ISSUE_STATE_FIELDS,
             (Shape::State, Self::Discussion) => DISCUSSION_STATE_FIELDS,
             (Shape::Branch, Self::IssueOrPullRequest) => ISSUE_BRANCH_FIELDS,
+            (Shape::CheckStatus, Self::IssueOrPullRequest) => PULL_REQUEST_CHECK_STATUS_FIELDS,
             (Shape::Earlier, Self::IssueOrPullRequest) => ISSUE_TIMELINE_PAGES,
             (Shape::Earlier, Self::Discussion) => DISCUSSION_COMMENT_PAGE,
             (Shape::Branch, Self::Discussion) => unreachable!("a branch batch holds no discussion"),
+            (Shape::CheckStatus, Self::Discussion) => {
+                unreachable!("a check status batch holds no discussion")
+            }
         }
     }
 }
 
 /// What a batch reads from each thread: the timeline too, authorship and state only, the head
-/// branch only, or the page of timeline items before a cursor.
+/// branch only, the head commit's check status only, or the page of timeline items before a cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Activity,
     State,
     Branch,
+    CheckStatus,
     Earlier,
 }
 
@@ -325,6 +340,11 @@ fn state_batch_query(items: &[ActivityItem<'_>]) -> (String, Value) {
 /// The `BranchBatch` query and its variables. Every item is an issue or pull request.
 fn branch_batch_query(items: &[ActivityItem<'_>]) -> (String, Value) {
     batch_query("BranchBatch", Shape::Branch, items, &[])
+}
+
+/// The `CheckStatusBatch` query and its variables. Every item is a pull request.
+fn check_status_batch_query(items: &[ActivityItem<'_>]) -> (String, Value) {
+    batch_query("CheckStatusBatch", Shape::CheckStatus, items, &[])
 }
 
 /// A batch query and its variables: one aliased `repository` field per item, then the fragments the
@@ -462,6 +482,33 @@ fn alias_branch(
         exists: node.head.head_ref.is_some(),
         deletable: node.head.facts().deletable(),
     })
+}
+
+/// The combined check status of one alias's value of a `CheckStatusBatch` answer. `None` when the
+/// head commit has no checks.
+fn alias_check_status(
+    op: &'static str,
+    kind: ActivityKind,
+    value: Value,
+) -> Result<Option<ThreadCheckStatus>, RequestError> {
+    assert_eq!(
+        kind,
+        ActivityKind::IssueOrPullRequest,
+        "a check status batch holds no discussion"
+    );
+    let node = read_alias(op, value, |repository: CheckStatusRepository| {
+        repository.issue_or_pull_request
+    })?;
+    Ok(node
+        .commits
+        .into_iter()
+        .flat_map(|commits| commits.nodes)
+        .find_map(|node| node.commit.status_check_rollup)
+        .map(|rollup| match rollup.state {
+            RollupState::Success => ThreadCheckStatus::Passing,
+            RollupState::Failure | RollupState::Error => ThreadCheckStatus::Failing,
+            RollupState::Pending | RollupState::Expected => ThreadCheckStatus::Running,
+        }))
 }
 
 /// Splits a batch response into one result per item, converting each alias's value with `convert`.
@@ -715,6 +762,20 @@ impl GitHubClient {
             .await?;
         split_batch("BranchBatch", items, response, alias_branch)
     }
+
+    /// Reads the combined check status of every pull request's head commit, in one query. Errors
+    /// split as in `activity_batch`.
+    pub async fn check_status_batch(
+        &self,
+        token: &SecretString,
+        items: &[ActivityItem<'_>],
+    ) -> Result<Vec<Result<Option<ThreadCheckStatus>, RequestError>>, RequestError> {
+        let (query, variables) = check_status_batch_query(items);
+        let response = self
+            .send_graphql("CheckStatusBatch", &query, variables, token)
+            .await?;
+        split_batch("CheckStatusBatch", items, response, alias_check_status)
+    }
 }
 
 /// The authorship and state of one thread, without its timeline.
@@ -750,6 +811,49 @@ struct BranchNode {
     /// Only a pull request has any of it.
     #[serde(flatten)]
     head: HeadBranchFields,
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckStatusRepository {
+    #[serde(rename = "issueOrPullRequest")]
+    issue_or_pull_request: Option<CheckStatusNode>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckStatusNode {
+    /// Only a pull request has it.
+    commits: Option<CheckStatusCommits>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckStatusCommits {
+    nodes: Vec<CheckStatusCommitNode>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckStatusCommitNode {
+    commit: CheckStatusCommit,
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckStatusCommit {
+    #[serde(rename = "statusCheckRollup")]
+    status_check_rollup: Option<CheckStatusRollup>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckStatusRollup {
+    state: RollupState,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum RollupState {
+    Success,
+    Failure,
+    Error,
+    Pending,
+    Expected,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2371,6 +2475,52 @@ mod tests {
             "fragmentIssueBranchFieldsonIssueOrPullRequest{__typename...onPullRequest{headRefOidheadRef{idnametarget{oid}refUpdateRule{allowsDeletions}rules(first:100){nodes{type}}}headRepository{viewerPermissiondefaultBranchRef{name}}}}"
         );
         assert_eq!(variables, json!({"o0": "o", "n0": "r", "k0": 7}));
+    }
+
+    #[tokio::test]
+    async fn should_map_every_rollup_state_of_a_check_status_batch() {
+        use ThreadCheckStatus::{Failing, Passing, Running};
+        let cases = [
+            (Some("SUCCESS"), Some(Passing)),
+            (Some("FAILURE"), Some(Failing)),
+            (Some("ERROR"), Some(Failing)),
+            (Some("PENDING"), Some(Running)),
+            (Some("EXPECTED"), Some(Running)),
+            (None, None),
+        ];
+        let items: Vec<ActivityItem<'_>> = (0..)
+            .zip(cases)
+            .map(|(number, _)| item("o", number, ActivityKind::IssueOrPullRequest))
+            .collect();
+        let mut data = serde_json::Map::new();
+        for (index, (state, _)) in cases.iter().enumerate() {
+            let rollup = state.map(|state| json!({"state": state}));
+            data.insert(
+                format!("t{index}"),
+                json!({"issueOrPullRequest": {
+                    "__typename": "PullRequest",
+                    "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]},
+                }}),
+            );
+        }
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                json!({"operationName": "CheckStatusBatch"}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": data})))
+            .mount(&server)
+            .await;
+
+        let outcomes = mock_client(&server.uri())
+            .check_status_batch(&SecretString::from("ghp_mock"), &items)
+            .await
+            .unwrap();
+
+        for ((state, expected), outcome) in cases.into_iter().zip(outcomes) {
+            assert_eq!(outcome, Ok(expected), "{state:?}");
+        }
     }
 
     async fn state_with(

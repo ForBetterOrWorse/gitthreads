@@ -1,0 +1,14 @@
+fragment PullRequestCheckStatusFields on IssueOrPullRequest {
+  __typename
+  ... on PullRequest {
+    commits(last: 1) {
+      nodes {
+        commit {
+          statusCheckRollup {
+            state
+          }
+        }
+      }
+    }
+  }
+}

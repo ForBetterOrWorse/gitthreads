@@ -87,7 +87,12 @@ words! { RateLimitResource {
     Search => "search",
     Other => "other",
 } }
-words! { CheckKind { Activity => "activity", Branch => "branch", CiRun => "ci_run" } }
+words! { CheckKind {
+    Activity => "activity",
+    Branch => "branch",
+    CheckStatus => "check_status",
+    CiRun => "ci_run",
+} }
 words! {
     /// Why an activity check run ended with threads still queued: GraphQL points left fell low,
     /// the run spent its share of points, or the next poll came due.
