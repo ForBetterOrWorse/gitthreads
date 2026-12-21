@@ -26,6 +26,7 @@ const ABOUT: Section = { id: 'about', label: 'About' };
 
 /** One page per part of the inbox sidebar, so each page stays short. */
 const ALERT_SECTIONS: Section[] = [
+  { id: 'alerts-bookmarked', label: 'Bookmarked', rulePage: { kind: 'alerts', page: 'bookmarked' } },
   { id: 'alerts-priority', label: 'Priority', rulePage: { kind: 'alerts', page: 'priority' } },
   { id: 'alerts-viewer', label: 'Your repositories', rulePage: { kind: 'alerts', page: 'viewer' } },
   { id: 'alerts-organizations', label: 'Organizations', rulePage: { kind: 'alerts', page: 'organizations' } },
@@ -39,6 +40,7 @@ const AUTO_DONE_SECTIONS: Section[] = [
 ];
 
 const SIDEBAR_SECTIONS: Section[] = [
+  { id: 'sidebar-bookmarked', label: 'Bookmarked', rulePage: { kind: 'sidebar', page: 'bookmarked' } },
   { id: 'sidebar-priority', label: 'Priority', rulePage: { kind: 'sidebar', page: 'priority' } },
   { id: 'sidebar-viewer', label: 'Your repositories', rulePage: { kind: 'sidebar', page: 'viewer' } },
   { id: 'sidebar-organizations', label: 'Organizations', rulePage: { kind: 'sidebar', page: 'organizations' } },

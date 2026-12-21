@@ -36,8 +36,8 @@ export type Failure = { message: string; blocked?: true; action?: { label: strin
  */
 export type NewUpdatesRefusal = { threadId: string; holdId: number; message: string };
 
-/** The Desktop alerts pages, one per part of the inbox sidebar. */
-export type AlertPage = 'priority' | 'viewer' | 'organizations' | 'people';
+/** The Desktop alerts and Sidebar settings pages, one per part of the inbox sidebar. Inbox has none, because it always shows and has no alert of its own. */
+export type AlertPage = 'bookmarked' | 'priority' | 'viewer' | 'organizations' | 'people';
 
 export type AutoDonePage = 'you' | 'people' | 'bots';
 

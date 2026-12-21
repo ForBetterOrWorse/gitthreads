@@ -48,6 +48,7 @@ function ancestorIdsOf(nav: NavKey, shown: SidebarShown): string[] {
     case 'inbox':
       return [];
     case 'bookmarked':
+      return [];
     case 'authored':
       return [PRIORITY_SECTION_ID];
     case 'attention':
@@ -169,7 +170,7 @@ export function NavTree() {
   const tree = useMemo(() => buildNavTree(visible, accountLogin), [visible, accountLogin]);
   const shown = useMemo(() => sidebarShown(tree, sidebarRows), [tree, sidebarRows]);
   const showSkeleton = firstSync && threads.length === 0;
-  const hasPriority = shown.bookmarked || shown.yourPrs || shown.yourIssues || shown.needAttention;
+  const hasPriority = shown.yourPrs || shown.yourIssues || shown.needAttention;
   const groups = OWNER_GROUPS.filter((group) => shown.groups[group.key].length > 0);
 
   // Each selection of a list, from the sidebar or a desktop alert click, expands the rows above it so its row shows.
@@ -186,9 +187,9 @@ export function NavTree() {
     <>
       <TreeView aria-label="Lists">
         <NavItem navKey={{ kind: 'inbox' }} label="Inbox" count={tree.inboxUnread} countSuffix="unread" current={current} icon={<InboxIcon />} />
+        {shown.bookmarked ? <NavItem navKey={{ kind: 'bookmarked' }} label="Bookmarked" count={tree.bookmarkedUnread} countSuffix="unread" current={current} icon={PRIORITY_ICONS['bookmarked']} /> : null}
         {hasPriority ? (
           <NavSection id={PRIORITY_SECTION_ID} title="Priority" expansion={expansion}>
-            {shown.bookmarked ? <NavItem navKey={{ kind: 'bookmarked' }} label="Bookmarked" count={tree.bookmarkedUnread} countSuffix="unread" current={current} icon={PRIORITY_ICONS['bookmarked']} /> : null}
             {shown.yourPrs ? <NavItem navKey={{ kind: 'authored', subject: 'pr' }} label="Your PRs" count={tree.authored.prs} countSuffix="unread" current={current} icon={PRIORITY_ICONS['your-prs']} /> : null}
             {shown.yourIssues ? <NavItem navKey={{ kind: 'authored', subject: 'issue' }} label="Your issues" count={tree.authored.issues} countSuffix="unread" current={current} icon={PRIORITY_ICONS['your-issues']} /> : null}
             {shown.needAttention ? (

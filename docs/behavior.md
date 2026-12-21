@@ -50,7 +50,7 @@ Mentioned your team and Requested your team's review are one list each, not one 
 
 ## Lists and counts
 
-The sidebar is Inbox, then the Priority lists (Bookmarked, Your PRs, Your issues, Need attention), then repositories grouped by owner into Your repositories, Organizations, and People. It is one tree, so it reads and moves like a desktop app's sidebar: the arrow keys move through every section, and Tab leaves it (`docs/adr/2026-12-21-one-sidebar-tree.md`). Each section folds. It remembers which rows are expanded, so it reopens as the user left it. Selecting a list, from the sidebar or a desktop alert, expands the rows above it so it shows.
+The sidebar is Inbox and Bookmarked, then the Priority lists (Your PRs, Your issues, Need attention), then repositories grouped by owner into Your repositories, Organizations, and People. Bookmarked sits beside Inbox, as Saved does on GitHub, because it is a collection the user keeps, not work waiting on them. It is one tree, so it reads and moves like a desktop app's sidebar: the arrow keys move through every section, and Tab leaves it (`docs/adr/2026-12-21-one-sidebar-tree.md`). Each section folds. It remembers which rows are expanded, so it reopens as the user left it. Selecting a list, from the sidebar or a desktop alert, expands the rows above it so it shows.
 
 Each thread has one home list, so the user can tell where it went:
 
@@ -89,7 +89,7 @@ Opening a thread moves focus into its conversation, because opening is a request
 
 ### Sidebar settings
 
-Settings, Sidebar, lets the user choose which rows the sidebar shows. Its pages and rows copy the Desktop alerts pages, with the same switching between parents and children: a row shows only while it and every row above it are On, and turning off a group's last child turns the group off. Every row starts On except Requested your team's review. Inbox has no switch and always shows.
+Settings, Sidebar, lets the user choose which rows the sidebar shows. Its pages and rows copy the Desktop alerts pages, with the same switching between parents and children: a row shows only while it and every row above it are On, and turning off a group's last child turns the group off. Every row starts On except Requested your team's review. Inbox has no switch and always shows, because it is where the app opens and where it lands when the open list's row is turned off or a clicked alert's thread is gone. Bookmarked has a page of its own in Sidebar and in Desktop alerts, since it belongs to no section.
 
 - **The switches change only the sidebar.** Inbox, Need attention, the counts, the dock badge, and desktop alerts treat a row that is Off as if it were On. Leaving threads out of the app is a different feature, and it would belong in the Rust core, because the counts and alerts come from there.
 - **Turning off the open view's row opens Inbox,** so the open list always has a row in the sidebar.

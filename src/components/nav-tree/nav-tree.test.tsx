@@ -106,6 +106,9 @@ describe('NavTree', () => {
       act(() => screen.getByRole('treeitem', { name: /^Inbox/ }).focus());
 
       await user.keyboard('{ArrowDown}');
+      expect(screen.getByRole('treeitem', { name: /^Bookmarked/ })).toHaveFocus();
+
+      await user.keyboard('{ArrowDown}');
       expect(screen.getByRole('treeitem', { name: 'Priority' })).toHaveFocus();
 
       await user.keyboard('{End}');
