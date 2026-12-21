@@ -64,6 +64,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
   const contentLayout = useDefaultLayout({ id: 'content-panels', storage });
   const collapsed = useSidebarCollapseStore((state) => state.collapsed);
   const navPanelRef = usePanelRef();
+  const contentPanelRef = usePanelRef();
   const navRef = useRef<HTMLElement>(null);
   const restoreNavFocusRef = useRef(false);
 
@@ -152,8 +153,11 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
   function handleMainLayoutChanged(layout: Layout, meta: LayoutChangedMeta) {
     // The library would save the requested layout, whose percentages can date from a larger window. Restored in a smaller one, they could fall below the snap point and open the app with the sidebar collapsed.
     mainLayout.onLayoutChanged(layout, { ...meta, requestedLayout: undefined });
-    if (!navPanelRef.current!.isCollapsed()) {
-      rememberSidebarWidth(layout.nav);
+    const panel = navPanelRef.current!;
+    if (!panel.isCollapsed()) {
+      // The panels still measure their old sizes here, but those add up to the same total.
+      const total = panel.getSize().inPixels + contentPanelRef.current!.getSize().inPixels;
+      rememberSidebarWidth((layout.nav / 100) * total);
     }
   }
 
@@ -225,7 +229,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
           </div>
         </Panel>
         <Separator className={styles.separator} />
-        <Panel id="content" minSize="46.25rem">
+        <Panel id="content" panelRef={contentPanelRef} minSize="46.25rem">
           <main className={styles.main}>{threadsAndConversation}</main>
         </Panel>
       </Group>

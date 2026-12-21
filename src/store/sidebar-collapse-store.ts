@@ -1,11 +1,11 @@
 import type { PanelImperativeHandle } from 'react-resizable-panels';
 import { create } from 'zustand';
 
-const OPEN_WIDTH_KEY = 'gitthreads:sidebar-width';
+const OPEN_WIDTH_KEY = 'gitthreads:sidebar-open-width';
 
 export const SIDEBAR_MIN_SIZE = '15rem';
 
-/** The open width as a percentage of the window's panels, the unit the saved layout uses. */
+/** The open width in pixels, so the sidebar expands to the same width in a window of another size. */
 function readOpenWidth(): number | null {
   try {
     const width = Number(localStorage.getItem(OPEN_WIDTH_KEY));
@@ -15,7 +15,7 @@ function readOpenWidth(): number | null {
   }
 }
 
-/** Kept because the panel library forgets the width of a collapsed panel across a restart. */
+/** Takes pixels. Kept because the panel library forgets the width of a collapsed panel across a restart. */
 export function rememberSidebarWidth(width: number): void {
   try {
     localStorage.setItem(OPEN_WIDTH_KEY, String(width));
@@ -50,12 +50,6 @@ export const useSidebarCollapseStore = create<SidebarCollapseState>()((set, get)
       return;
     }
     const width = readOpenWidth();
-    if (width !== null) {
-      panel.resize(`${width}%`);
-    }
-    // With no saved width, or one from a much wider window that falls under the minimum here, the library leaves the panel collapsed.
-    if (panel.isCollapsed()) {
-      panel.resize(SIDEBAR_MIN_SIZE);
-    }
+    panel.resize(width ?? SIDEBAR_MIN_SIZE);
   },
 }));
