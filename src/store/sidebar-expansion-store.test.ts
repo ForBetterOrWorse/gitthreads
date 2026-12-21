@@ -26,6 +26,17 @@ describe('useSidebarExpansionStore', () => {
     expect(second.isNavParentExpanded(expansion, 'attention')).toBe(false);
   });
 
+  it('should start sections expanded and owners collapsed, and remember a collapsed section', async () => {
+    const first = await loadModule();
+    expect(first.isNavParentExpanded({}, 'section:people')).toBe(true);
+    expect(first.isNavParentExpanded({}, 'owner:acme')).toBe(false);
+
+    first.useSidebarExpansionStore.getState().setNavParentExpanded('section:people', false);
+
+    const second = await loadModule();
+    expect(second.isNavParentExpanded(second.useSidebarExpansionStore.getState().expansion, 'section:people')).toBe(false);
+  });
+
   it.each(['{not json', '[true]', 'null', JSON.stringify({ 'owner:acme': 'yes' })])('should start from the defaults for stored %s', async (stored) => {
     localStorage.setItem(KEY, stored);
     const { useSidebarExpansionStore, isNavParentExpanded } = await loadModule();

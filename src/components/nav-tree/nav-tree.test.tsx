@@ -66,13 +66,11 @@ describe('NavTree', () => {
   });
 
   describe('Inbox', () => {
-    it('should start on Inbox, alone in its own tree, counting every unread thread', () => {
+    it('should start on Inbox, counting every unread thread', () => {
       useViewStore.setState({ nav: useViewStore.getInitialState().nav });
       render(<NavTree />);
 
-      const inbox = screen.getByRole('tree', { name: 'Inbox' });
-      expect(within(inbox).getAllByRole('treeitem')).toHaveLength(1);
-      expect(within(inbox).getByRole('treeitem', { name: 'Inbox, 4 unread' })).toHaveAttribute('aria-current', 'true');
+      expect(screen.getByRole('treeitem', { name: 'Inbox, 4 unread' })).toHaveAttribute('aria-current', 'true');
     });
 
     it('should select Inbox when it is clicked', async () => {
@@ -102,40 +100,37 @@ describe('NavTree', () => {
       useInboxStore.setState({ threads: mixed });
     });
 
-    it('should render each group heading as plain text that is not a tree item', () => {
+    it('should move from Inbox through every section with the arrow keys alone', async () => {
+      const user = userEvent.setup();
       render(<NavTree />);
+      act(() => screen.getByRole('treeitem', { name: /^Inbox/ }).focus());
 
-      for (const title of ['Your repositories', 'Organizations', 'People']) {
-        const heading = screen.getByRole('heading', { name: title });
-        expect(heading).not.toHaveAttribute('tabindex');
-        expect(screen.queryByRole('treeitem', { name: title })).not.toBeInTheDocument();
-      }
+      await user.keyboard('{ArrowDown}');
+      expect(screen.getByRole('treeitem', { name: 'Priority' })).toHaveFocus();
+
+      await user.keyboard('{End}');
+      expect(screen.getByRole('treeitem', { name: 'friend, 1 unread' })).toHaveFocus();
     });
 
-    it('should name each owner tree by its heading and list the owners A to Z', () => {
+    it('should list the owners of each section A to Z', () => {
       render(<NavTree />);
 
-      expect(
-        within(screen.getByRole('tree', { name: 'Your repositories' }))
+      const owners = (section: string) =>
+        within(screen.getByRole('treeitem', { name: section }))
           .getAllByRole('treeitem')
-          .map((item) => item.getAttribute('aria-label'))
-      ).toEqual(['mockuser, 1 unread']);
-      expect(
-        within(screen.getByRole('tree', { name: 'Organizations' }))
-          .getAllByRole('treeitem')
-          .map((item) => item.getAttribute('aria-label'))
-      ).toEqual(['Acme, 1 unread', 'zeta, 1 unread']);
-      expect(within(screen.getByRole('tree', { name: 'People' })).getAllByRole('treeitem')).toHaveLength(1);
+          .map((item) => item.getAttribute('aria-label'));
+      expect(owners('Your repositories')).toEqual(['mockuser, 1 unread']);
+      expect(owners('Organizations')).toEqual(['Acme, 1 unread', 'zeta, 1 unread']);
+      expect(owners('People')).toEqual(['friend, 1 unread']);
     });
 
-    it('should hide a group with no owners', () => {
+    it('should hide a section with no owners', () => {
       useInboxStore.setState({ threads: [thread({ id: 'o1' })] });
       render(<NavTree />);
 
-      expect(screen.getByRole('heading', { name: 'Organizations' })).toBeInTheDocument();
-      expect(screen.queryByRole('heading', { name: 'Your repositories' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('heading', { name: 'People' })).not.toBeInTheDocument();
-      expect(screen.getAllByRole('tree')).toHaveLength(3);
+      expect(screen.getByRole('treeitem', { name: 'Organizations' })).toBeInTheDocument();
+      expect(screen.queryByRole('treeitem', { name: 'Your repositories' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('treeitem', { name: 'People' })).not.toBeInTheDocument();
     });
 
     it('should expand an owner without changing the nav when it is clicked', async () => {
@@ -180,6 +175,7 @@ describe('NavTree', () => {
     it.each([
       { list: 'a Need attention category', parentId: 'attention', parent: /^Need attention/, nav: { kind: 'attention', category: 'mention' } as NavKey },
       { list: 'a repo', parentId: 'owner:acme', parent: /^acme/, nav: { kind: 'repo', repo: 'acme/frontend' } as NavKey },
+      { list: "a repo's section", parentId: 'section:organizations', parent: 'Organizations', nav: { kind: 'repo', repo: 'acme/frontend' } as NavKey },
     ])('should expand the parent of $list each time it is selected, after a manual collapse too', ({ parentId, parent, nav }) => {
       useInboxStore.setState({ threads });
       useViewStore.getState().setNav(nav);
@@ -204,7 +200,7 @@ describe('NavTree', () => {
 
       await user.click(screen.getByRole('treeitem', { name: 'acme, 2 unread' }));
 
-      const items = within(screen.getByRole('tree', { name: 'Organizations' })).getAllByRole('treeitem');
+      const items = within(screen.getByRole('treeitem', { name: 'Organizations' })).getAllByRole('treeitem');
       expect(items.map((item) => item.getAttribute('aria-label'))).toEqual(['acme, 2 unread', 'api, 1 unread', 'web, 1 unread']);
     });
 

@@ -1,13 +1,13 @@
 import { InboxIcon, RepoIcon } from '@primer/octicons-react';
 import { CounterLabel, TreeView } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
-import { useEffect, useId, useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, type ReactNode } from 'react';
 import { ATTENTION_LABELS, buildNavTree, type OwnerNode } from '../../inbox/build-nav-tree';
-import { OWNER_GROUP_KEYS, sidebarShown, type SidebarShown } from '../../inbox/sidebar-rows';
+import { OWNER_GROUP_KEYS, sidebarShown, type OwnerGroupKey, type SidebarShown } from '../../inbox/sidebar-rows';
 import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
-import { isNavParentExpanded, useSidebarExpansionStore, type SidebarExpansion } from '../../store/sidebar-expansion-store';
+import { isNavParentExpanded, PRIORITY_SECTION_ID, sectionId, useSidebarExpansionStore, type SidebarExpansion } from '../../store/sidebar-expansion-store';
 import { selectLoadingInbox, useSyncStore } from '../../store/sync-store';
 import { useViewStore, type NavKey } from '../../store/view-store';
 import { ATTENTION_ICONS, OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
@@ -15,11 +15,11 @@ import styles from './nav-tree.module.css';
 
 const SKELETON_LINES = 5;
 
-const OWNER_GROUPS = [
+const OWNER_GROUPS: readonly { key: OwnerGroupKey; title: string; square: boolean }[] = [
   { key: 'viewer', title: 'Your repositories', square: false },
   { key: 'organizations', title: 'Organizations', square: true },
   { key: 'people', title: 'People', square: false },
-] as const;
+];
 
 function navId(key: NavKey): string {
   switch (key.kind) {
@@ -42,16 +42,25 @@ function ownerParentId(login: string): string {
   return `owner:${login}`;
 }
 
-/** The sidebar parent to expand so the row of `nav` is visible, if it has one. */
-function parentIdOf(nav: NavKey, shown: SidebarShown): string | undefined {
-  if (nav.kind === 'attention' && nav.category !== undefined) {
-    return ATTENTION_PARENT_ID;
+/** The sidebar rows to expand so the row of `nav` is visible, outermost first. */
+function ancestorIdsOf(nav: NavKey, shown: SidebarShown): string[] {
+  switch (nav.kind) {
+    case 'inbox':
+      return [];
+    case 'bookmarked':
+    case 'authored':
+      return [PRIORITY_SECTION_ID];
+    case 'attention':
+      return nav.category === undefined ? [PRIORITY_SECTION_ID] : [PRIORITY_SECTION_ID, ATTENTION_PARENT_ID];
+    case 'repo':
+      for (const groupKey of OWNER_GROUP_KEYS) {
+        const owner = shown.groups[groupKey].find((candidate) => candidate.repos.some((repo) => repo.fullName === nav.repo));
+        if (owner !== undefined) {
+          return [sectionId(groupKey), ownerParentId(owner.login)];
+        }
+      }
+      return [];
   }
-  if (nav.kind === 'repo') {
-    const owner = OWNER_GROUP_KEYS.flatMap((key) => shown.groups[key]).find((candidate) => candidate.repos.some((repo) => repo.fullName === nav.repo));
-    return owner === undefined ? undefined : ownerParentId(owner.login);
-  }
-  return undefined;
 }
 
 /** Controlled expansion for a parent row, saved across launches by the sidebar expansion store. */
@@ -122,24 +131,28 @@ function NavParent({ id, label, count = 0, icon, expansion, children }: NavParen
   );
 }
 
-function OwnerGroup({ title, square, owners, current, first }: { title: string; square: boolean; owners: OwnerNode[]; current: NavKey; first: boolean }) {
-  const headingId = useId();
-  const expansion = useSidebarExpansionStore((state) => state.expansion);
+/** A top-level row that names a part of the sidebar and folds it, like a section of a desktop app's sidebar. */
+function NavSection({ id, title, expansion, children }: { id: string; title: string; expansion: SidebarExpansion; children: ReactNode }) {
+  const { expanded, onExpandedChange } = expansionOf(expansion, id);
   return (
-    <div className={first ? styles.groupStart : undefined}>
-      <h3 id={headingId} className={styles.groupHeading}>
-        {title}
-      </h3>
-      <TreeView aria-labelledby={headingId}>
-        {owners.map((owner) => (
-          <NavParent key={owner.login} id={ownerParentId(owner.login)} label={owner.login} count={owner.unread} icon={<OwnerLogo avatarUrl={owner.avatarUrl} square={square} />} expansion={expansionOf(expansion, ownerParentId(owner.login))}>
-            {owner.repos.map((repo) => (
-              <NavItem key={repo.fullName} navKey={{ kind: 'repo', repo: repo.fullName }} label={repo.name} count={repo.unread} countSuffix="unread" current={current} icon={<RepoIcon />} />
-            ))}
-          </NavParent>
-        ))}
-      </TreeView>
-    </div>
+    <TreeView.Item id={id} className={styles.section} expanded={expanded} onExpandedChange={onExpandedChange}>
+      <span className={styles.sectionTitle}>{title}</span>
+      <TreeView.SubTree>{children}</TreeView.SubTree>
+    </TreeView.Item>
+  );
+}
+
+function OwnerSection({ groupKey, title, square, owners, current, expansion }: { groupKey: OwnerGroupKey; title: string; square: boolean; owners: OwnerNode[]; current: NavKey; expansion: SidebarExpansion }) {
+  return (
+    <NavSection id={sectionId(groupKey)} title={title} expansion={expansion}>
+      {owners.map((owner) => (
+        <NavParent key={owner.login} id={ownerParentId(owner.login)} label={owner.login} count={owner.unread} icon={<OwnerLogo avatarUrl={owner.avatarUrl} square={square} />} expansion={expansionOf(expansion, ownerParentId(owner.login))}>
+          {owner.repos.map((repo) => (
+            <NavItem key={repo.fullName} navKey={{ kind: 'repo', repo: repo.fullName }} label={repo.name} count={repo.unread} countSuffix="unread" current={current} icon={<RepoIcon />} />
+          ))}
+        </NavParent>
+      ))}
+    </NavSection>
   );
 }
 
@@ -149,8 +162,8 @@ export function NavTree() {
   const current = useViewStore((state) => state.nav);
   const accountLogin = useSessionStore((state) => state.session?.account?.login);
   const firstSync = useSyncStore(selectLoadingInbox);
+  const expansion = useSidebarExpansionStore((state) => state.expansion);
 
-  const priorityHeadingId = useId();
   const visible = useMemo(() => applyPending(threads, pending), [threads, pending]);
   const sidebarRows = usePreferencesStore((state) => state.sidebarRows);
   const tree = useMemo(() => buildNavTree(visible, accountLogin), [visible, accountLogin]);
@@ -159,28 +172,22 @@ export function NavTree() {
   const hasPriority = shown.bookmarked || shown.yourPrs || shown.yourIssues || shown.needAttention;
   const groups = OWNER_GROUPS.filter((group) => shown.groups[group.key].length > 0);
 
-  const expansion = useSidebarExpansionStore((state) => state.expansion);
-
-  // Each selection of a list, from the sidebar or a desktop alert click, expands the list's parent so its row shows.
+  // Each selection of a list, from the sidebar or a desktop alert click, expands the rows above it so its row shows.
   // `current` is a new object per selection and stays the same across syncs, so a manual collapse lasts until the next selection.
-  const currentParentId = parentIdOf(current, shown);
+  // The ids are joined into one string so a sync that rebuilds `shown` without moving the row doesn't run the effect again.
+  const ancestorIds = ancestorIdsOf(current, shown).join(' ');
   useEffect(() => {
-    if (currentParentId !== undefined) {
-      useSidebarExpansionStore.getState().setNavParentExpanded(currentParentId, true);
+    for (const id of ancestorIds.split(' ').filter(Boolean)) {
+      useSidebarExpansionStore.getState().setNavParentExpanded(id, true);
     }
-  }, [current, currentParentId]);
+  }, [current, ancestorIds]);
 
   return (
     <>
-      <TreeView aria-label="Inbox">
+      <TreeView aria-label="Lists">
         <NavItem navKey={{ kind: 'inbox' }} label="Inbox" count={tree.inboxUnread} countSuffix="unread" current={current} icon={<InboxIcon />} />
-      </TreeView>
-      {hasPriority ? (
-        <div className={styles.groupStart}>
-          <h3 id={priorityHeadingId} className={styles.groupHeading}>
-            Priority
-          </h3>
-          <TreeView aria-labelledby={priorityHeadingId}>
+        {hasPriority ? (
+          <NavSection id={PRIORITY_SECTION_ID} title="Priority" expansion={expansion}>
             {shown.bookmarked ? <NavItem navKey={{ kind: 'bookmarked' }} label="Bookmarked" count={tree.bookmarkedUnread} countSuffix="unread" current={current} icon={PRIORITY_ICONS['bookmarked']} /> : null}
             {shown.yourPrs ? <NavItem navKey={{ kind: 'authored', subject: 'pr' }} label="Your PRs" count={tree.authored.prs} countSuffix="unread" current={current} icon={PRIORITY_ICONS['your-prs']} /> : null}
             {shown.yourIssues ? <NavItem navKey={{ kind: 'authored', subject: 'issue' }} label="Your issues" count={tree.authored.issues} countSuffix="unread" current={current} icon={PRIORITY_ICONS['your-issues']} /> : null}
@@ -203,16 +210,17 @@ export function NavTree() {
                 ) : null}
               </NavItem>
             ) : null}
-          </TreeView>
-        </div>
-      ) : null}
+          </NavSection>
+        ) : null}
+        {groups.map((group) => (
+          <OwnerSection key={group.key} groupKey={group.key} title={group.title} square={group.square} owners={shown.groups[group.key]} current={current} expansion={expansion} />
+        ))}
+      </TreeView>
       {showSkeleton ? (
-        <div className={`${styles.skeleton} ${styles.groupStart}`} role="status" aria-busy="true" aria-label="Loading inbox">
+        <div className={styles.skeleton} role="status" aria-busy="true" aria-label="Loading inbox">
           <SkeletonText lines={SKELETON_LINES} />
         </div>
-      ) : (
-        groups.map((group, index) => <OwnerGroup key={group.key} title={group.title} square={group.square} owners={shown.groups[group.key]} current={current} first={index === 0} />)
-      )}
+      ) : null}
     </>
   );
 }

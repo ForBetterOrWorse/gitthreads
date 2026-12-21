@@ -50,7 +50,7 @@ Mentioned your team and Requested your team's review are one list each, not one 
 
 ## Lists and counts
 
-The sidebar is Inbox, then the Priority lists (Bookmarked, Your PRs, Your issues, Need attention), then repositories grouped by owner. It is a tree, so it reads and moves like a desktop app's sidebar (`docs/adr/2026-11-28-sidebar-tree-navigation.md`). It remembers which rows are expanded, so it reopens as the user left it. Selecting a list, from the sidebar or a desktop alert, expands the rows above it so it shows.
+The sidebar is Inbox, then the Priority lists (Bookmarked, Your PRs, Your issues, Need attention), then repositories grouped by owner into Your repositories, Organizations, and People. It is one tree, so it reads and moves like a desktop app's sidebar: the arrow keys move through every section, and Tab leaves it (`docs/adr/2026-12-21-one-sidebar-tree.md`). Each section folds. It remembers which rows are expanded, so it reopens as the user left it. Selecting a list, from the sidebar or a desktop alert, expands the rows above it so it shows.
 
 Each thread has one home list, so the user can tell where it went:
 
