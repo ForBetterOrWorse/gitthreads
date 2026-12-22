@@ -11,6 +11,8 @@ import { useInboxStore } from '../store/inbox-store';
 import { useViewStore } from '../store/view-store';
 import { installTauriMocks } from '../test/tauri-mocks';
 import { usePreferencesStore } from '../store/preferences-store';
+import { FilterMenu, inboxFilterGroups } from '../components/thread-list/filter-menu';
+import { showFocusRingAfterKeys } from './focus-pane';
 import { useKeyboardShortcuts } from './use-keyboard-shortcuts';
 
 function Panes() {
@@ -182,5 +184,34 @@ describe('pane shortcuts', () => {
     await user.keyboard('{Control>}1{/Control}{Control>}2{/Control}{Control>}3{/Control}');
 
     expect(document.body).toHaveFocus();
+  });
+});
+
+describe('showFocusRingAfterKeys', () => {
+  const nativeFocus = HTMLElement.prototype.focus;
+
+  afterEach(() => {
+    HTMLElement.prototype.focus = nativeFocus;
+  });
+
+  // jsdom does not draw or match a focus ring, so this checks what the browser is asked for.
+  it('should ask for the ring when Escape returns focus from a menu opened by mouse, but not for the click', async () => {
+    const focus = vi.fn(nativeFocus);
+    HTMLElement.prototype.focus = focus;
+    showFocusRingAfterKeys();
+    const user = userEvent.setup();
+    render(<FilterMenu groups={inboxFilterGroups(null)} selection={{}} onSelectionChange={vi.fn()} />);
+    const trigger = screen.getByRole('button', { name: 'Filter' });
+
+    await user.click(trigger);
+    await screen.findByRole('menu');
+
+    expect(focus).toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalledWith(expect.objectContaining({ focusVisible: true }));
+
+    await user.keyboard('{Escape}');
+
+    expect(trigger).toHaveFocus();
+    expect(focus).toHaveBeenLastCalledWith(expect.objectContaining({ focusVisible: true }));
   });
 });
