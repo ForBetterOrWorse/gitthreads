@@ -54,9 +54,9 @@ describe('RowActions', () => {
   });
 
   it.each([
-    { name: 'an unread thread', thread: makeThread(), labels: ['Mark as done', 'Mark as read', 'Bookmark', 'More actions'] },
-    { name: 'a read, bookmarked thread', thread: makeThread({ unread: false, bookmarked: true }), labels: ['Mark as done', 'Mark as unread', 'Remove bookmark', 'More actions'] },
-    { name: 'a Done, bookmarked thread', thread: makeThread({ isDone: true, bookmarked: true }), labels: ['Remove bookmark', 'Open on GitHub'] },
+    { name: 'an unread thread', thread: makeThread(), labels: ['Mark as done', 'Mark as read', 'Open on GitHub', 'More actions'] },
+    { name: 'a read, bookmarked thread', thread: makeThread({ unread: false, bookmarked: true }), labels: ['Mark as done', 'Mark as unread', 'Open on GitHub', 'More actions'] },
+    { name: 'a Done, bookmarked thread', thread: makeThread({ isDone: true, bookmarked: true }), labels: ['Open on GitHub', 'Remove bookmark'] },
   ])('should offer $labels for $name', ({ thread, labels }) => {
     renderActions(thread);
 
@@ -80,20 +80,30 @@ describe('RowActions', () => {
     expect(onAction).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { thread: makeThread(), label: 'Bookmark', kind: 'bookmark' },
-    { thread: makeThread({ bookmarked: true }), label: 'Remove bookmark', kind: 'unbookmark' },
-    { thread: makeThread({ unread: false }), label: 'Mark as unread', kind: 'unread' },
-  ])('should keep $label available while GitHub is unavailable', async ({ thread, label, kind }) => {
+  it('should keep Mark as unread available while GitHub is unavailable', async () => {
     const user = userEvent.setup();
     const onAction = vi.fn();
-    renderActions(thread, { unavailableReason: 'Unavailable offline', onAction });
-    const button = screen.getByRole('button', { name: label });
+    renderActions(makeThread({ unread: false }), { unavailableReason: 'Unavailable offline', onAction });
+    const button = screen.getByRole('button', { name: 'Mark as unread' });
 
     await user.click(button);
 
     expect(button).not.toHaveAttribute('aria-disabled', 'true');
-    expect(onAction).toHaveBeenCalledExactlyOnceWith(kind, 't1');
+    expect(onAction).toHaveBeenCalledExactlyOnceWith('unread', 't1');
+  });
+
+  it.each([
+    { name: 'available', unavailableReason: null },
+    { name: 'unavailable', unavailableReason: 'Unavailable offline' },
+  ])('should open the row thread on GitHub while GitHub is $name', async ({ unavailableReason }) => {
+    const user = userEvent.setup();
+    const openOnGithub = vi.fn();
+    installTauriMocks({ open_on_github: openOnGithub });
+    renderActions(makeThread({ unread: false }), { unavailableReason });
+
+    await user.click(screen.getByRole('button', { name: 'Open on GitHub' }));
+
+    expect(openOnGithub).toHaveBeenCalledExactlyOnceWith({ threadId: 't1', target: { kind: 'thread', newSince: null } });
   });
 
   describe('More actions menu', () => {
@@ -124,19 +134,18 @@ describe('RowActions', () => {
       expect(onAction).not.toHaveBeenCalled();
     });
 
-    it.each([
-      { name: 'available', unavailableReason: null },
-      { name: 'unavailable', unavailableReason: 'Unavailable offline' },
-    ])('should open the row thread on GitHub while GitHub is $name', async ({ unavailableReason }) => {
+    it.each<[string, TriageKind, Partial<Thread>]>([
+      ['Bookmark', 'bookmark', {}],
+      ['Remove bookmark', 'unbookmark', { bookmarked: true }],
+    ])('should run %s while GitHub is unavailable', async (label, kind, overrides) => {
       const user = userEvent.setup();
-      const openOnGithub = vi.fn();
-      installTauriMocks({ open_on_github: openOnGithub });
-      renderActions(makeThread({ unread: false }), { unavailableReason });
+      const onAction = vi.fn();
+      renderActions(makeThread(overrides), { unavailableReason: 'Unavailable offline', onAction });
 
       await user.click(screen.getByRole('button', { name: 'More actions' }));
-      await user.click(screen.getByRole('menuitem', { name: /Open on GitHub/ }));
+      await user.click(screen.getByRole('menuitem', { name: label }));
 
-      expect(openOnGithub).toHaveBeenCalledExactlyOnceWith({ threadId: 't1', target: { kind: 'thread', newSince: null } });
+      expect(onAction).toHaveBeenCalledExactlyOnceWith(kind, 't1');
     });
   });
 
