@@ -310,7 +310,7 @@ describe('AppShell sidebar collapse', () => {
     await user.keyboard('{Control>}{Shift>}S{/Shift}{/Control}');
 
     const footer = screen.getByRole('region', { name: 'Account and updates' });
-    const names = ['Load 1 new notification', 'Refresh', 'GitHub status', 'octocat'];
+    const names = [/^Load 1 new notification\s*\(n\)$/i, 'Refresh', 'GitHub status', 'octocat'];
     expect(within(footer).getAllByRole('button')).toEqual(names.map((name) => within(footer).getByRole('button', { name })));
 
     // The new notifications button comes and goes on its own, so it must not add a second Tab stop, nor take the only one with it.

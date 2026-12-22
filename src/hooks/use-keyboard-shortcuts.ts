@@ -92,9 +92,26 @@ function copyTargetLink(event: KeyboardEvent): boolean {
   return true;
 }
 
-/** Names a key the way the global key table does: Shift+S for the filter menu, whatever Caps Lock does to the letter, and the plain key otherwise. */
+/** Names a key the way the global key table does, whatever Caps Lock does to a letter: Shift+S for the filter menu, and the plain key otherwise. */
 function globalKeyName(event: KeyboardEvent): string {
-  return event.shiftKey && event.key.toLowerCase() === 's' ? 'Shift+S' : event.key;
+  const key = event.key.toLowerCase();
+  return event.shiftKey && key === 's' ? 'Shift+S' : key;
+}
+
+/** Loads what the sidebar footer's button offers on the screen in view. Returns false when nothing new is held. */
+function loadHeld(): boolean {
+  if (useViewStore.getState().screen === 'news') {
+    if (useNewsStore.getState().newPostGuids().length === 0) {
+      return false;
+    }
+    loadHeldPosts();
+    return true;
+  }
+  if (useInboxStore.getState().newItemCount() === 0) {
+    return false;
+  }
+  loadHeldItems();
+  return true;
 }
 
 /** Focuses or clicks the element the selector finds. Returns false when it is absent, such as while no list is shown. */
@@ -129,7 +146,7 @@ function triageKind(key: string, shiftKey: boolean): TriageKind {
   }
 }
 
-/** The news's single keys. Bookmark, mute, and new-items keys have no counterpart here, so they are absent. Each returns whether it acted. */
+/** The news's single keys. Bookmark and mute keys have no counterpart here, so they are absent. Each returns whether it acted. */
 const NEWS_KEYS: Record<string, (ids: string[], shiftKey: boolean, cursor: ListCursor, inContent: boolean) => boolean> = {
   e: (ids) => {
     void useNewsStore.getState().markDone(ids);
@@ -164,13 +181,6 @@ function handleNewsKey(event: KeyboardEvent, inContent: boolean) {
     }
     return;
   }
-  if (key === 'n') {
-    if (useNewsStore.getState().newPostGuids().length > 0) {
-      loadHeldPosts();
-      event.preventDefault();
-    }
-    return;
-  }
   const ids = targetIds(cursor, inContent);
   if (ids.length > 0 && NEWS_KEYS[key]?.(ids, event.shiftKey, cursor, inContent)) {
     event.preventDefault();
@@ -181,8 +191,8 @@ function handleNewsKey(event: KeyboardEvent, inContent: boolean) {
  * Escape, the pane keys, Copy link, Collapse sidebar, the screen-navigation sequence, and the single-key triage, search, filter, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
  * Settings takes only the screen-navigation sequence, which leaves the page for the screen it picks.
  *
- * The pane keys, Copy link, Collapse sidebar, the screen-navigation sequence, and the single keys that work from anywhere (`/`, Shift+S, `?`) are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
- * Escape and the keys that act on list items run in the bubble phase and skip keys a component already handled, so the tree keeps its letter type-ahead.
+ * The pane keys, Copy link, Collapse sidebar, the screen-navigation sequence, and the single keys that work from anywhere (`/`, Shift+S, `n`, `?`) are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
+ * Escape and the keys that act on list items run in the bubble phase and skip keys a component already handled, so the tree keeps its letter type-ahead. It also gets `n` while nothing new is held.
  */
 export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOptions) {
   useEffect(() => {
@@ -193,6 +203,7 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
     const globalKeys: Record<string, () => boolean> = {
       '/': () => clickOrFocus(SEARCH_FIELD_SELECTOR, 'focus'),
       'Shift+S': () => clickOrFocus(`#${FILTER_BUTTON_ID}`, 'click'),
+      n: loadHeld,
       '?': () => {
         onShowShortcuts(document.activeElement instanceof HTMLElement ? document.activeElement : null);
         return true;
@@ -283,13 +294,6 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
           runTriageAction(kind, keys);
         }
         event.preventDefault();
-        return;
-      }
-      if (key === 'n') {
-        if (useInboxStore.getState().newItemCount() > 0) {
-          loadHeldItems();
-          event.preventDefault();
-        }
         return;
       }
       const id = targetId(cursor, inConversation);

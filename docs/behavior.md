@@ -326,6 +326,8 @@ The hold has rules that keep the screen honest:
 
 The dock badge and desktop alerts are never held.
 
+With keyboard shortcuts on, N loads what the footer button offers, from any pane. The button shows the key after its text, as Primer does for a button with a label, and in its tooltip while the sidebar is collapsed. A single key fits because loading is frequent and harmless. The period key, which loads new posts on some social sites, opens the web editor on GitHub.
+
 The GitHub news screen holds posts the same way, so the footer button always counts what the screen in view would gain. While the window is focused and the news screen shows posts, a scheduled news check holds its posts and the button counts unread posts the list lacks. The inbox count doesn't show there, and the news count doesn't show on the inbox. Loading shows the held posts in All posts, with the search, sources, and labels cleared, and marks them seen. Read and Done on a post apply to the held posts too, so loading them never undoes either. A check from Refresh, a check while the window is unfocused or another screen shows, and a check that fills an empty list show at once.
 
 ## Checking for new notifications

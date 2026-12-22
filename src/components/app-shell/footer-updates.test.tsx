@@ -1,10 +1,12 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { useInboxStore } from '../../store/inbox-store';
 import { useNewsStore } from '../../store/news-store';
+import { usePreferencesStore } from '../../store/preferences-store';
+import { useSidebarCollapseStore } from '../../store/sidebar-collapse-store';
 import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { NewsList } from '../news/news-list';
@@ -64,6 +66,7 @@ function hold(count: number) {
 
 describe('FooterUpdates', () => {
   beforeEach(() => {
+    useSidebarCollapseStore.setState({ collapsed: false });
     useInboxStore.setState({ threads: [thread('old', 'Old')], incoming: null, pending: new Map() });
     useViewStore.setState({ screen: 'inbox', nav: { kind: 'repo', repo: 'acme/web' }, query: 'old', focusedId: null, openId: null, selection: new Set() });
   });
@@ -85,6 +88,26 @@ describe('FooterUpdates', () => {
 
     const button = screen.getByRole('button', { name: `Load ${text}` });
     expect(button).toHaveTextContent(text);
+  });
+
+  it('should offer the N key in the tooltip only while the sidebar is collapsed and shortcuts are on', () => {
+    hold(11);
+    usePreferencesStore.setState({ singleKeyShortcuts: true });
+    useSidebarCollapseStore.setState({ collapsed: true });
+    render(<FooterUpdates />);
+
+    const button = screen.getByRole('button', { name: /^Load 10\+ new notifications\s*\(n\)$/i });
+
+    act(() => usePreferencesStore.setState({ singleKeyShortcuts: false }));
+    expect(button).toHaveAccessibleName('Load 10+ new notifications');
+
+    act(() => {
+      usePreferencesStore.setState({ singleKeyShortcuts: true });
+      useSidebarCollapseStore.setState({ collapsed: false });
+    });
+    // A hint left on the tooltip would open an empty one beside the key the button already shows.
+    expect(button).toHaveAccessibleDescription('');
+    expect(button).toHaveAttribute('aria-keyshortcuts', 'n');
   });
 
   it('should show the Inbox with the search cleared and focus the first new row', async () => {
