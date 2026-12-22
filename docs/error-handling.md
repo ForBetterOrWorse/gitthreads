@@ -21,7 +21,7 @@ Two questions decide how a failure is handled.
 
 ## Rules
 
-These hold across the app (`docs/adr/2026-12-05-thread-error-states.md`, `docs/adr/2026-12-05-server-error-retries.md`, `docs/adr/2026-12-05-retry-limits.md`, `docs/adr/2026-12-05-error-banner-scope.md`, `docs/adr/2026-12-07-sync-timing-and-retries.md`, `docs/adr/2026-12-13-one-message-per-pane.md`, `docs/adr/2026-12-17-github-status-page.md`):
+These hold across the app (`docs/adr/2026-12-05-retry-limits.md`, `docs/adr/2026-12-07-sync-timing-and-retries.md`, `docs/adr/2026-12-17-github-status-page.md`):
 
 - **Every failure is recorded.** Whether or not the UI shows it, each failure goes into the diagnostic log as a typed event with its failure kind, and never with the error's text (`docs/architecture.md`, "Diagnostic log"). A new failure path adds its event.
 - **Work the app starts fails quietly and tries again later.** A failed check, CI link, update check, or news check shows nothing. The next tick or check runs it again. A failed GitHub status check keeps the last good result on screen, and the footer icon turns unknown only after 15 minutes without a good check. A failed sync waits longer after each failure. A sync that fails for a reason other than offline, a rate limit, or an unreadable sign-in shows the failing banner after two failed syncs in a row, or at once when no sync has ever worked, with the time of the next try. It keeps retrying on its own backoff, and the banner goes after the next good sync. A failed check after a good listing still counts as a good tick, so one bad thread doesn't hold up the rest.

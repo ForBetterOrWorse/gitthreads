@@ -51,7 +51,7 @@ Mentioned your team and Requested your team's review are one list each, not one 
 
 ## Lists and counts
 
-The sidebar is Inbox and Bookmarked, then the Priority lists (Your PRs, Your issues, Need attention), then repositories grouped by owner into Your repositories, Organizations, and People. Bookmarked sits beside Inbox, as Saved does on GitHub, because it is a collection the user keeps, not work waiting on them. It is one tree, so it reads and moves like a desktop app's sidebar: the arrow keys move through every section, and Tab leaves it (`docs/adr/2026-12-21-one-sidebar-tree.md`). Each section folds. It remembers which rows are expanded, so it reopens as the user left it. Selecting a list, from the sidebar or a desktop alert, expands the rows above it so it shows.
+The sidebar is Inbox and Bookmarked, then the Priority lists (Your PRs, Your issues, Need attention), then repositories grouped by owner into Your repositories, Organizations, and People. Bookmarked sits beside Inbox, as Saved does on GitHub, because it is a collection the user keeps, not work waiting on them. It is one tree, so it reads and moves like a desktop app's sidebar: the arrow keys move through every section, and Tab leaves it. Each section folds. It remembers which rows are expanded, so it reopens as the user left it. Selecting a list, from the sidebar or a desktop alert, expands the rows above it so it shows.
 
 Each thread has one home list, so the user can tell where it went:
 
@@ -63,7 +63,7 @@ Need attention and Bookmarked also list threads that live elsewhere. Inbox lists
 
 Counts work like an email app's: a badge counts unread list items, where a list item is an attention item in Need attention and a thread everywhere else. A thread has one read state that every list shows, as an email is read or unread in every folder it is filed in: it is unread while the thread or one of its attention items is. Reading only a mention in Need attention leaves the thread unread in Inbox when it has other unread activity. Inbox counts each unread thread once, and its count is the dock badge's number. Bookmarked adds nothing to it, because each bookmarked thread already counts in its home list.
 
-Search filters the open list by title and by pull request or issue number. It does not search conversation text (`docs/adr/2026-11-30-conversation-content-search.md`, `docs/adr/2026-12-04-search-by-number.md`).
+Search filters the open list by title and by pull request or issue number. A number matches only when it is complete, because a short prefix would match hundreds of threads in a busy repository. Repository names don't match, because a short word such as "ui" would bring up every thread of a repository with it in its name. Search does not cover conversation text (`docs/adr/2026-11-30-conversation-content-search.md`).
 
 Filters narrow the open list, so the user can work through one kind of thread at a time, such as open pull requests waiting on them. The Filter menu narrows by type (pull request, issue, or other), by status (open, draft, merged, completed, or closed), by check status (failing, running, or passing), by author (people or bots), and by read state, and it hides the rows that don't match, where GitHub's similar menu only selects them. Read and Unread sit in the menu rather than beside the search field, so the field gets the width:
 
@@ -142,7 +142,7 @@ The model rests on four decisions:
 - **An item of an event category has its own read state**, separate from its thread's, because the thread is also an entry in its home list. Approval requests and Security alerts are whole-thread items: the item is the thread, so it shares the thread's read state and Done.
 - **Mark as done on an item clears only that item.** It never marks the thread Done, because the thread can hold other items the user still owes, such as a review request next to a mention.
 
-The item panel shows only the item's events, with the rest of the conversation collapsed, so the user can deal with what pulled them in. Expanding the whole thread counts as reading it. Marking the whole thread Done is offered only once every event shows, so the user never marks Done activity they haven't seen (`docs/adr/2026-12-04-expand-item-in-place.md`).
+The item panel shows only the item's events, with the rest of the conversation collapsed, so the user can deal with what pulled them in. Expanding the whole thread counts as reading it. Marking the whole thread Done is offered only once every event shows, so the user never marks Done activity they haven't seen.
 
 ### Known gaps
 
@@ -162,6 +162,8 @@ The conversation pane mirrors GitHub's timeline: comments, reviews and their dif
 A thread of more than 30 items shows its first 15 and last 15 and hides the items between them behind Load more, as GitHub does. Nothing after the "New since you last read" divider hides.
 
 A row the user's token cannot read, such as a cross-reference from a repository the user has no access to, is hidden, as on GitHub, and the rest of the conversation loads. Known gap: the saved conversation keeps that row hidden until the thread next updates, even after the user gains access (`docs/adr/2026-12-07-hide-unreadable-rows.md`).
+
+Known gap: when the user loses access to an issue or discussion, its saved conversation shows no error until the thread updates, because opening a current copy sends no request. A pull request shows it on open, through its checks request.
 
 ### Read project changes
 
@@ -186,9 +188,9 @@ The model is current state, not history:
 - The app fetches the checks on every open of the conversation and stores none of them.
 - The overall result is GitHub's own rollup for the commit. It is not computed from the groups, because GitHub can count a check, such as a cancelled required one, differently than a count of the rows would.
 
-The section rests on four decisions (`docs/adr/2026-12-05-pr-checks.md`):
+The section rests on four decisions (`docs/adr/2026-12-05-pr-checks.md` covers where the data comes from and why it isn't stored):
 
-- **It sits at the bottom of the conversation, after the timeline.** The "New since you last read" divider marks everything below it as new. With the section last, a divider at a new comment covers the section too, so one divider serves both.
+- **It sits at the bottom of the conversation, after the timeline.** The "New since you last read" divider marks everything below it as new. With the section last, a divider at a new comment covers the section too, so one divider serves both. GitHub is testing a layout with checks at the top (observed 2026-12-05). If it ships to everyone, reconsider this placement and how the divider marks the section.
 - **A second divider marks checks that changed.** When the pull request is unread, no timeline item is new, and a check started or finished after the anchor, a "PR checks changed since you last read" divider sits right above the section. When a timeline item is new, the normal divider sits at that item and the section gets none. The pane never shows two dividers, and a divider always means "everything below is new". The wording says "changed" and not "failed", because the checks may have passed since.
 - **"Changed" comes from the check times.** The app compares each check's start and finish times with the anchor. The times describe exactly what the section shows, which a notification cannot do.
 - **Checks have their own query, fetched on every open.** A check finishes without moving the thread's `updated_at`, so a result stored with the conversation would go stale unnoticed. A separate query also keeps the rollup off every page of the conversation query.
@@ -358,7 +360,7 @@ Model:
 - **A source** is one of GitHub's two public feeds: the changelog, which holds product changes, and the blog, which holds articles and announcements. Every post belongs to one source.
 - **A post** is one entry of a feed, with a kind, a date, and a body. A changelog post's kind is its type (Release, Improvement, Announcement, or Retired), and it also has labels, the product areas it touches, such as Actions or Copilot. A blog post's kind is its **section**, such as AI & ML or Security, and it has no labels.
 - **A blog post's section is the first category in its feed entry.** That category is the display name of the section in the post's URL path. The blog's other categories are loose tags with case variants of one another, so they would make poor groups, and the app ignores them. A blog entry with no category is skipped.
-- **The left pane has All posts, then one group per source.** All posts lists every post, newest first, as Inbox lists every thread, and the screen opens on it. The pane is one tree, like the inbox sidebar: the arrow keys move from one group into the next, and Tab leaves it (`docs/adr/2026-12-21-one-sidebar-tree.md`). Each group is a row that folds, and the pane remembers which groups are folded. Selecting a list expands its group so it shows. The Changelog group has one item per type, and the Blog group one per section. A group only folds, like the inbox's groups, and shows only while it has an item. A post has one kind, so it sits under one item. A changelog post without a type is only in All posts.
+- **The left pane has All posts, then one group per source.** All posts lists every post, newest first, as Inbox lists every thread, and the screen opens on it. The pane is one tree, like the inbox sidebar: the arrow keys move from one group into the next, and Tab leaves it. Each group is a row that folds, and the pane remembers which groups are folded. Selecting a list expands its group so it shows. The Changelog group has one item per type, and the Blog group one per section. A group only folds, like the inbox's groups, and shows only while it has an item. A post has one kind, so it sits under one item. A changelog post without a type is only in All posts.
 - **A row shows its source.** A changelog row shows the first label and how many more, such as "Copilot +2". A blog row shows its section and a book icon. In All posts, which mixes the sources, each row also has a Changelog or Blog tag.
 - **A post is read or unread, and stays until the user marks it Done.** Opening a post marks it read. The user can mark one or many as read, unread, or done, from a row, the bulk bar, the post header, or a key. A done post leaves the list for good. "Seen" is a separate flag, set for every stored post when the screen opens or its held posts load, and it drives only the menu item's label.
 - **Posts come from GitHub's public feeds**, not its API. A check fills the gap since the last one by reading older pages, so a computer that was off for days still gets the posts it missed. The first check of a source with no stored posts stores only its newest page.
@@ -437,7 +439,7 @@ Known gaps:
 One account is signed in at a time, and each account's data lives in its own folder on the user's computer (`docs/adr/2026-11-29-per-account-storage.md`, `docs/adr/2026-11-30-single-account-database.md`). Sign-in methods are in `docs/adr/2026-11-17-sign-in-methods.md`.
 
 - **Sign out** keeps the account's local data, so signing back in restores the inbox, bookmarks, and settings. When changes are still waiting to reach GitHub, it first tries to send them, and lets the user sign out anyway after a timeout.
-- **Erase account data** deletes the signed-in account's data from the user's computer and signs out, after a confirmation. Other accounts are untouched (`docs/adr/2026-11-26-local-data-retention.md`).
+- **Erase account data** deletes the signed-in account's data from the user's computer and signs out, after a confirmation. Other accounts are untouched (`docs/adr/2026-11-26-local-data-retention.md`). It sits in Settings, Data beside the backup controls, not next to Sign out, because signing out is frequent and reversible and erasing is neither.
 - Signing in as a different account while one is signed in is refused. The user signs out first.
 - When the operating system refuses to delete the saved sign-in, nothing changes and the user stays signed in.
 
@@ -453,7 +455,7 @@ The longer a ready version waits, the more the dot and the Restart item ask for 
 
 The clock starts when the app first has any newer version ready. A newer release replaces the ready version but does not restart the clock. A relaunch does not restart it either: the app clears its downloaded packages at every launch, and a user whose install needs a password quits without installing, so a clock kept only in memory would return them to green at every launch. The app saves when waiting started, and the saved time is dropped when the running version differs from the one that was running when it was saved, which is after the user updates. Losing the saved time only restarts the clock at green.
 
-When a newer GitThreads saved the local data, the app opens on an out-of-date screen that offers the update directly (`docs/adr/2026-11-23-out-of-date-launch.md`, `docs/adr/2026-12-02-update-from-out-of-date-screen.md`).
+When a newer GitThreads saved the local data, the app opens on an out-of-date screen that offers the update directly (`docs/adr/2026-11-23-out-of-date-launch.md`).
 
 ## Data
 

@@ -1,6 +1,13 @@
 # Architecture decision records
 
-An ADR keeps the reason for a decision that a future reader would otherwise undo or repeat: one that is costly to reverse, or one forced by a constraint outside the app.
+An ADR keeps the reason for a decision that shapes later work. A decision gets one only when it passes one of these tests:
+
+- **It is costly to reverse.** Examples: the storage layout, the sync strategy, the token boundary, a new dependency.
+- **A constraint outside the app forces it.** Examples: a call GitHub's API doesn't have, a rate limit, an operating system limit.
+
+Having weighed alternatives is not a test, because every design choice has some. How a feature looks, reads, and responds, including how it shows an error, goes in the reference doc that covers it, with the reason: `docs/behavior.md`, `docs/error-handling.md`, `docs/architecture.md`, or `.claude/rules/ui.md`.
+
+When one change makes both kinds of decision, the ADR holds only the ones that pass, and the reference doc holds the rest. A later change to the rest is then an edit to that doc, not a new ADR.
 
 ## Writing one
 
@@ -10,4 +17,7 @@ An ADR keeps the reason for a decision that a future reader would otherwise undo
 
 ## Changing a decision
 
-An accepted ADR is not rewritten. To change a decision, add an ADR that supersedes or amends the old one and link the two both ways in their frontmatter. In the old ADR, change nothing else but typos and broken links.
+A decision that passes a test is not rewritten. To change one, add an ADR that supersedes or amends the old one, and link the two both ways in their frontmatter. Otherwise, edit an accepted ADR only to:
+
+- Fix typos and broken links.
+- Remove content that passes neither test. Move any reason still worth keeping to the reference doc first. When nothing is left, delete the ADR and fix the links to it.

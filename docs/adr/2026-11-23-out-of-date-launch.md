@@ -1,8 +1,6 @@
 ---
 date: 2026-11-23
 status: accepted
-amended-by:
-  - 2026-12-02-update-from-out-of-date-screen.md
 ---
 
 # ADR: Out-of-date launch
@@ -24,7 +22,7 @@ Constraints from the code at the time:
 
 1. **Check before writing.** `db::open` reads `user_version` before any write (switching the journal mode is a write) and returns `OpenError::SchemaTooNew`, mapped to `AppError::DataNewerThanApp`.
 2. **Build the state with the database closed.** `build_state` calls `auth::session::open_launch_database`, which returns `LaunchDatabase::OutOfDate` for that error. `build_state` still builds and manages `AppState`, with `launch: LaunchState::OutOfDate`, `db: None`, the session signed out without reading the credential store, and an idle sync status. Setup starts no poller and clears the dock badge.
-3. **A separate launch state.** A new `get_launch_state` command returns `'ready' | 'outOfDate'`. `App` calls it before reading the session, because a failed session read falls back to the sign-in screen. When the state is out of date, it renders only `OutOfDateScreen`, whose button opens `LATEST_RELEASE_URL` through `open_link`, with the copy-link fallback.
+3. **A separate launch state.** A new `get_launch_state` command returns `'ready' | 'outOfDate'`. `App` calls it before reading the session, because a failed session read falls back to the sign-in screen. When the state is out of date, it renders only `OutOfDateScreen`, which gives the user a way to the latest version.
 
 ## Alternatives considered
 

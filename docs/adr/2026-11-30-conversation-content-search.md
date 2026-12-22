@@ -1,8 +1,6 @@
 ---
 date: 2026-11-30
 status: accepted
-amended-by:
-  - 2026-12-04-search-by-number.md
 ---
 
 # ADR: Conversation content search
@@ -38,7 +36,7 @@ So content search needs new API calls either way.
 
 ## Decision
 
-Search stays title-only for now. If content search is built, it uses option A, because only a local index gives complete results. The open question is whether the background download is worth its share of the GraphQL budget.
+Search does not cover conversation text for now. It matches only what the thread list already holds, such as the title. If content search is built, it uses option A, because only a local index gives complete results. The open question is whether the background download is worth its share of the GraphQL budget.
 
 ## Revisit when
 
@@ -47,7 +45,7 @@ Search stays title-only for now. If content search is built, it uses option A, b
 
 ## Consequences
 
-- Search matches thread titles only. The field's label, "Search thread titles", says so, and the `/` shortcut finds the field by that label (`SEARCH_FIELD_SELECTOR` in `src/hooks/use-keyboard-shortcuts.ts`).
+- A word that appears only in a thread's body or comments finds nothing.
 - No new API calls, storage, or index.
 
 ## Sources
