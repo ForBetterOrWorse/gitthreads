@@ -26,6 +26,7 @@ Rust core, `src-tauri/src/`:
 | `actions.rs`           | Action queue worker and local triage writes                                                              |
 | `alerts.rs`            | Desktop alert triggers, posting, clicks, the dock badge                                                  |
 | `links.rs`             | GitHub page URLs for threads and event fragments                                                         |
+| `clipboard.rs`         | The system clipboard, held open while the app runs                                                       |
 | `news/`                | GitHub's changelog and blog feeds: client, parsing, sanitizing, check loop                               |
 | `github_status/`       | GitHub's status page: client, parsing, check loop                                                        |
 | `diagnostics/`         | The diagnostic log (see "Diagnostic log")                                                                |
