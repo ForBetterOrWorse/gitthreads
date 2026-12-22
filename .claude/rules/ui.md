@@ -18,7 +18,7 @@ paths:
 
 ## Errors
 
-A failed GitHub request shows in one of three ways, picked by what the user can still see. The retry schedule is in `docs/adr/2026-12-05-retry-limits.md`.
+A failed GitHub request shows in one of three ways, picked by what the user can still see. The retry schedule is in `docs/fetch-strategy.md`.
 
 - **The pane's main content is missing: `MissingContent`.** Show a blankslate in its place, so the user sees what is missing and why, not an alarm over an empty pane.
 - **One section is missing while the rest shows: a section banner (`MessageBanner`).** A bordered, non-flush banner takes the section's place. Its box marks what the error covers without making a secondary section, such as PR checks, look like the pane's subject. A centered blankslate there competes with the content that loaded, and a borderless inline message does not show which part failed.

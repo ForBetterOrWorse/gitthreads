@@ -139,7 +139,7 @@ Mock mode keeps its sign-ins in files in the data folder, so it needs no credent
 
 | File                                                     | What it holds                                                                                                                                          |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `accounts/<id>/gitthreads.sqlite3` (plus `-shm`, `-wal`) | The inbox of the real GitHub account with user id `<id>`. Each account that has signed in on this computer has its own folder                          |
+| `accounts/<id>/gitthreads.sqlite3` (plus `-shm`, `-wal`) | The inbox of the real GitHub account with user id `<id>`. Each account that has signed in has its own folder                                           |
 | `accounts-mock/<id>/gitthreads.sqlite3` (and side files) | The same per account in mock mode, a debug build with `GITTHREADS_MOCK=1`. `pnpm dev:mock` sets it                                                     |
 | `active-account`                                         | The user id of the signed-in real account. Missing while signed out                                                                                    |
 | `active-account-mock`                                    | The user id of the signed-in account in mock mode                                                                                                      |
@@ -279,7 +279,7 @@ Invalid values fall back to the default.
 
 ### News feeds
 
-The mock server answers `GET /changelog/feed/?paged=n` and `GET /blog/feed/?paged=n` with GitHub's changelog and blog feed formats, each from its own fixture. Each pages 10 at a time and answers 404 past the end. Post dates are relative to the request, from today back to 40 days, so the app's 30-day paging cutoff shows. Image and video URLs in the fixture point at the live `https://blog.github.com`, so media needs a network connection.
+The mock server answers `GET /changelog/feed/?paged=n` and `GET /blog/feed/?paged=n` with GitHub's changelog and blog feed formats, each from its own fixture. Each pages 10 at a time and answers 404 past the end. Post dates are relative to the request, from today back to 40 days, so the app's paging cutoff shows. Image and video URLs in the fixture point at the live `https://blog.github.com`, so media needs a network connection.
 
 In mock mode the app reads both feeds, with no override needed. `GITTHREADS_CHANGELOG_URL` and `GITTHREADS_BLOG_URL` point one at another feed, such as a captured copy of the live one. The variables work only in a debug build with `GITTHREADS_MOCK=1`, and only for a loopback URL. Any other value falls back to the mock server's feed, and a release build never reads them. The news requests carry no token and are not part of the mock scenarios, so `rate-limited` and `server-error` leave it alone. `pnpm mock:tick offline` closes the listener, so the checks fail and the screen's empty state shows when the next check runs.
 
@@ -287,16 +287,11 @@ In mock mode the app reads both feeds, with no override needed. `GITTHREADS_CHAN
 
 The mock server answers `GET /github-status/summary.json` in the format of githubstatus.com's `summary.json`, with GitHub's component ids and names (observed 2026-12-17), so the services that affect the app match. Incident times are relative to the request, so incidents look current. Set the state with `pnpm mock:tick github-status <state>` or `POST /__mock/github-status {"state": "<state>"}`. A restart or `pnpm mock:tick reset` sets it back to `normal`.
 
-| State               | Summary                                                                                                     | What the app shows                                                        |
-| ------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `normal`            | Every service operational, no incident                                                                      | Green footer icon                                                         |
-| `degraded-actions`  | Actions degraded, with a minor incident naming it                                                           | Yellow footer icon, no banner                                             |
-| `incident-unlisted` | Every service operational, with a minor incident that names no service                                      | Yellow footer icon, no banner                                             |
-| `partial-pulls`     | Pull Requests in partial outage, with a major incident naming it                                            | Outage banner naming Pull Requests                                        |
-| `two-incidents`     | Pull Requests in partial outage, with a major incident naming it and a minor incident that names no service | Outage banner naming Pull Requests, two open incidents on the status page |
-| `major-api`         | API Requests in major outage                                                                                | Outage banner naming API Requests                                         |
-| `maintenance`       | Codespaces under maintenance                                                                                | Maintenance footer icon                                                   |
-| `down`              | `503` with no body, like an outage of the status site                                                       | Unknown icon after 15 minutes                                             |
+`githubStatusStates` in `mock-server/src/mock-state.ts` lists the states. Three show what a name alone does not say:
+
+- `incident-unlisted`: every service works, but an open incident names no service, so there is an incident and no outage banner.
+- `two-incidents`: one incident names a service the app needs, and the other names none.
+- `down`: the status page itself fails with a `503`.
 
 A new state shows at the next scheduled check, which waits while the window is hidden. Opening the status page checks at once, unless the last check was less than a minute ago. The summary is not part of the mock scenarios, so combine a scenario with a state to see a failing sync explained: `pnpm mock:tick scenario server-error` plus `pnpm mock:tick github-status incident-unlisted` shows the failing banner naming an incident, and with `partial-pulls` one outage banner gives the next try. `pnpm mock:tick offline` closes the listener, so status checks fail too.
 
@@ -324,7 +319,7 @@ Each step is `pnpm check:new-version <step>`, and it prints what to look for. Ru
 1. `prepare`: builds the signed next patch version (`0.1.1` when `src-tauri/Cargo.toml` says `0.1.0`) and copies its package and `.sig` file to `$TMPDIR/gitthreads-update`.
 2. `serve` in one terminal: starts the mock server with that package.
 3. `app` in another: rebuilds the debug app at the current version (`0.1.0`) and starts it pointed at the mock server. Sign in with `ghp_mainuser` if the sign-in screen shows.
-4. Within a few seconds the account menu button shows a green dot. The menu has a green **Restart to update GitThreads** item at the bottom. Settings has no update banner. VoiceOver reads "New GitThreads version ready" on the menu button.
+4. Within a few seconds the account menu button shows a green dot. The menu has a green **Restart to update GitThreads** item at the bottom.
    To see yellow or orange, quit the app and open `update-waiting-debug.json` in the app data folder (see "Local data"). Move `since` back 8 days for yellow ("GitThreads update recommended") or 15 days for orange ("GitThreads update strongly recommended"), keep `fromVersion` equal to the running version, and run `app` again. Another debug copy shares this file, so launching a debug copy of another version deletes it. An installed release copy keeps its own `update-waiting.json`.
 5. Open the account menu and click **Restart to update GitThreads**. The menu item shows its spinner while the update installs, then the app closes and a new window opens. macOS relaunches the app through `open`, which drops the mock variables, so the new copy opens the real accounts' data: expect the sign-in screen, or the real inbox and a Keychain prompt if a real account is signed in (Deny is fine). If a real account is signed in, it shows no dot. If no window opens after the restart, the relaunch failed.
 6. Quit the new copy, then run `version`. It prints `0.1.1`.
@@ -376,24 +371,11 @@ Set one with `pnpm mock:tick scenario <name>` or `POST /__mock/scenario {"name":
 - **A pull request that changes.** "Delete branch: new commits after merge" and "Delete branch: became the default branch" load unchanged at first. Later answers show a new commit on the branch, or the branch as the repository's default, so the app's check right before deleting refuses. Wait two seconds after the pull request loads before pressing Delete branch: answers in the first two seconds still show it unchanged, because a dev build sends its first request twice. The mock never deletes these branches. If the delete request reaches it, it refuses with its own message.
 - **Org restriction.** The "org hasn't approved" cases answer with GitHub's OAuth App restriction message for `mock-org`. The app shows that case only with an OAuth sign-in, and reads it as access denied with a token. The "Delete branch: org hasn't approved" case follows the same rule: an OAuth sign-in gets a refusal naming `mock-org`, and a token gets GitHub's message. To see it, choose "Sign in with GitHub" and approve with `pnpm mock:tick device-flow approve mainuser`.
 
-The cases, by title:
+The titles start with the request that fails, such as "Conversation:", "Refresh:", "PR checks:", or "Delete branch:". `mock-server/src/data/generate-inbox.ts` holds the full list. Three cases need more than opening the thread:
 
-- **Conversation** (the conversation request fails every time): "Conversation: server error", "Conversation: rate limit", "Conversation: access denied", "Conversation: not found", and "Conversation: org hasn't approved" are issues. "Conversation: pull request not found", "Conversation: discussion not found", "Conversation: commit not found", and "Conversation: release not found" cover the other item types. The CI run case is titled "Conversation: CI run not found workflow run failed for error-case-ci branch", because the app asks for a CI run's details only when the title is in GitHub's format.
-- **Refresh** (issues that load once, then fail after the next sync): "Refresh: server error", "Refresh: rate limit", "Refresh: access denied", "Refresh: not found", and "Refresh: org hasn't approved".
-- **PR checks** (open pull requests whose conversation loads and whose checks query fails): "PR checks: server error", "PR checks: rate limit", "PR checks: access denied", "PR checks: not found", and "PR checks: org hasn't approved".
-- **Unreadable row**: "Conversation: cross-reference from a private repository" is a pull request that fails nothing. Its conversation answer sets one timeline node to `null` and adds a `FORBIDDEN` error scoped to that node, as GitHub does for a cross-reference the token cannot read. It loads with its two comments and no cross-reference row.
-- **Delete branch** (merged pull requests): "Delete branch: server error", "Delete branch: rate limit", "Delete branch: access denied", "Delete branch: org hasn't approved", "Delete branch: other HTTP error", "Delete branch: branch protection" with "Delete branch: branch protection 2" to "6", and "Delete branch: branch already deleted" fail the `deleteRef` mutation. "Delete branch: new commits after merge" and "Delete branch: became the default branch" change before the delete. "Delete branch: merged pull request 1" to "8" fail nothing: the `deleteRef` mutation removes their branch, so a Delete merged branches run has pull requests to work through and shows its progress. A mock reset (`pnpm mock:tick reset`) brings the branches back on the mock server, but the app keeps them as deleted, because its branch check asks only about branches it last saw. To run them again, reset the mock database too ("Reset the mock database" above) and sign in again. For a run that stops partway, include one failing case among them, such as "Delete branch: server error".
-
-| Case                | Response                                                                                                                                         |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| server error        | `500`                                                                                                                                            |
-| rate limit          | `200` with a `RATE_LIMITED` error and no reset header, so the app waits its 60 s default                                                         |
-| access denied       | `200` with a `FORBIDDEN` error                                                                                                                   |
-| not found           | `200` with a `NOT_FOUND` error. The release and the CI run cases use REST, so they get a `404` for the release or for the branch's workflow runs |
-| org hasn't approved | `200` with a `FORBIDDEN` error that carries GitHub's OAuth App restriction message                                                               |
-| other HTTP error    | `422` with a JSON message, which the app treats as an HTTP error that waiting doesn't fix                                                        |
-| branch protection   | `200` with an untyped error and a branch protection message (the mock's own wording)                                                             |
-| branch deleted      | `200` with a `NOT_FOUND` error for the `deleteRef` mutation                                                                                      |
+- **CI run.** Its title is "Conversation: CI run not found workflow run failed for error-case-ci branch", because the app asks for a CI run's details only when the title is in GitHub's format.
+- **Unreadable row.** "Conversation: cross-reference from a private repository" fails nothing. It sets one timeline node to `null` with a `FORBIDDEN` error, so the thread loads without that row.
+- **A bulk run.** The "Delete branch: merged pull request" cases fail nothing, so a Delete merged branches run has work to do. For a run that stops partway, include a failing case such as "Delete branch: server error". `pnpm mock:tick reset` brings the branches back on the mock server, but the app keeps them as deleted, because its branch check asks only about branches it last saw. To run them again, also follow "Reset the mock database" and sign in again.
 
 ### Ticks
 
@@ -421,15 +403,7 @@ The cases, by title:
 
 Control routes ignore scenarios and need no token. Scenarios, offline, `oauth-lifetime`, and `oauth-expire` describe the whole server, so they apply to every account.
 
-| Route                         | Body                                     | Effect                                                                                                                                                             |
-| ----------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `POST /__mock/scenario`       | `{ "name": "..." }`                      | Sets the scenario. `400` for an unknown name.                                                                                                                      |
-| `POST /__mock/tick`           | `{ "kind": "...", "account": "..." }`    | Applies a tick to the named account, or to `mainuser` and `otheruser` without one. `400` for an unknown kind or account.                                           |
-| `POST /__mock/device-flow`    | `{ "outcome": "...", "account": "..." }` | Sets the device sign-in outcome and the account it signs in (below). `400` for an unknown outcome, or an account that is missing or unknown where one is required. |
-| `POST /__mock/oauth-lifetime` | `{ "seconds": n }`                       | Sets the lifetime of OAuth access tokens issued from now on                                                                                                        |
-| `POST /__mock/oauth-expire`   | none                                     | Expires every issued OAuth access token (`401` until refreshed)                                                                                                    |
-| `POST /__mock/github-status`  | `{ "state": "..." }`                     | Sets the GitHub status the summary shows (see "GitHub status"). `400` for an unknown state.                                                                        |
-| `POST /__mock/reset`          | none                                     | Regenerates every inbox, clears done threads, the scenario, and the device outcome, and sets the GitHub status back to `normal`                                    |
+`pnpm mock:tick` calls these routes. `mock-server/src/control.ts` defines them. A reset regenerates every inbox and clears done threads, the scenario, the device outcome, and the GitHub status.
 
 ### Device sign-in (OAuth)
 
@@ -482,10 +456,6 @@ Other `ghp_*` and `github_pat_*` values that end in an account behave like `ghp_
 
 To test Replace token, sign in with one token and replace it with another for the same account. Replace token refuses the saved token, so `ghp_mainuser` cannot replace itself. In mock mode the form names two tokens for the signed-in account under the field, such as `ghp_mainuser` and `ghp_2_mainuser`, to switch between. To see the refusal for another account, use `ghp_otheruser`.
 
-### Conditional requests
-
-`GET /notifications` returns a strong `ETag` (a quoted hash of the account's inbox version and the request path and query). A request whose `If-None-Match` matches gets `304` with an empty body. `If-Modified-Since` is ignored and always gets `200`, as on GitHub. Any mutation (a tick other than `checks`, `PATCH`, `DELETE`, `DeleteRef`) changes the `ETag` of the account it touched and leaves the other accounts' `ETag`s alone. A scenario change or a reset changes them all.
-
 ### Agent access in mock mode
 
 Mock mode for development reads the signed-in mock account's database: the `active-account-mock` pointer names the account, and the server opens `accounts-mock/<id>/gitthreads.sqlite3` in the app data directory. Sign in to the mock app first. It needs a debug binary (`pnpm dev:mock` or `cargo build --manifest-path src-tauri/Cargo.toml` builds `src-tauri/target/debug/GitThreads`) and `GITTHREADS_MOCK=1`; release builds ignore the variable:
@@ -494,14 +464,7 @@ Mock mode for development reads the signed-in mock account's database: the `acti
 claude mcp add --env GITTHREADS_MOCK=1 --transport stdio gitthreads-mock -- "$PWD/src-tauri/target/debug/GitThreads" --mcp
 ```
 
-Run that from the repository root so `$PWD` expands to the absolute path. The tool errors are:
-
-- Not signed in: no active account, or no account data.
-- Data older than the server: GitThreads was updated, so restart GitThreads.
-- Data newer than the server: restart the MCP server in the MCP client.
-- Thread not found.
-
-Tools and result shapes: `docs/architecture.md`, "Agent access".
+Run that from the repository root so `$PWD` expands to the absolute path. The tools and their result shapes are in `src-tauri/src/mcp/tools.rs`.
 
 ## Measuring
 

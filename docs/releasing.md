@@ -32,7 +32,7 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 - It starts only after every check and every build leg passes.
 - It checks that exactly 12 files arrived and writes `latest.json`.
 - It attaches 13 files and flips the draft to published and Latest.
-- Installed apps see it within four hours.
+- Installed apps see it at their next update check (`docs/fetch-strategy.md`).
 
 **Summary:** Merging feature PRs never builds anything. The release PR merge is the only trigger for a build, and publishing waits for the CI checks on that commit. A failed check or build leaves a draft that users can't see (see "If a release fails").
 
@@ -94,7 +94,7 @@ When the Release workflow finishes, the release on GitHub is marked Latest and h
 - Source maps: `gitthreads-<version>-sourcemaps-macos.tar.gz`, `-windows.tar.gz`, and `-linux.tar.gz`. See "Source maps".
 - `latest.json`, with the entries `darwin-aarch64`, `windows-x86_64`, `linux-x86_64`, and `linux-x86_64-deb`.
 
-Installed copies find the new version within four hours (see "New versions" in `docs/development.md` for how to test the updater locally).
+Installed copies find the new version at their next update check (see "New versions" in `docs/development.md` for how to test the updater locally).
 
 ## Check the conversation queries' scopes
 
