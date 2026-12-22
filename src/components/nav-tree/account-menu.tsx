@@ -14,6 +14,7 @@ import { msUntilNextLevel, updateLevel, type UpdateLevel } from '../app-update/u
 import { PASSWORD_DESCRIPTION } from '../app-update/update-messages';
 import { SignOutDialog } from '../dialogs/sign-out-dialog';
 import { announce } from '../live-region/announce';
+import { openOnRightArrow } from '../nav-strip/nav-strip-menu-button';
 import { ShortcutMenuItem } from '../shortcut-menu-item';
 import { UpdateDot } from '../update-dot/update-dot';
 import styles from './account-menu.module.css';
@@ -112,6 +113,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
             alignContent={collapsed ? 'center' : 'start'}
             className={collapsed ? `${styles.button} ${styles.compact}` : styles.button}
             data-level={level ?? undefined}
+            onKeyDown={collapsed ? openOnRightArrow : undefined}
             // The avatar alone names the compact button.
             leadingVisual={<Avatar src={account.avatarUrl} size={20} alt={!collapsed ? '' : level === null ? account.login : `${account.login} ${LEVEL_LABELS[level]}`} />}
             notificationIndicator={level !== null ? 'leadingVisual' : undefined}

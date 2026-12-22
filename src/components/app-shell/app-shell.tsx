@@ -20,6 +20,7 @@ import { NewsStrip } from '../news/news-strip';
 import { ConversationPane } from '../conversation/conversation-pane';
 import { HiddenHeading } from '../hidden-heading';
 import { NavStrip } from '../nav-strip/nav-strip';
+import { NavToolbar } from '../nav-strip/nav-toolbar';
 import { NavTree } from '../nav-tree/nav-tree';
 import { DeleteMergedBranchesDialog } from '../thread-list/delete-merged-branches';
 import { ThreadList } from '../thread-list/thread-list';
@@ -189,12 +190,12 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
   );
   const footer = (
     <section aria-label="Account and updates" className={styles.navFooter}>
-      <Stack direction="vertical" align={collapsed ? 'center' : 'stretch'} gap={collapsed ? 'condensed' : 'none'} paddingBlock={collapsed ? 'condensed' : 'none'}>
+      <NavToolbar label="Sidebar actions" orientation={collapsed ? 'vertical' : 'horizontal'} align={collapsed ? 'center' : 'stretch'} gap={collapsed ? 'condensed' : 'none'} paddingBlock={collapsed ? 'condensed' : 'none'}>
         <FooterUpdates />
         <Stack direction={collapsed ? 'vertical' : 'horizontal'} align="center" gap={collapsed ? 'condensed' : 'cozy'} padding={collapsed ? 'none' : 'condensed'}>
           {collapsed ? [buttons, account] : [account, buttons]}
         </Stack>
-      </Stack>
+      </NavToolbar>
     </section>
   );
 

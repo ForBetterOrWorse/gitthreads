@@ -65,6 +65,17 @@ describe('AccountMenu', () => {
     expect(screen.getByRole('button', { name: 'octocat New GitThreads version ready' })).toBeInTheDocument();
   });
 
+  it('should open the collapsed menu on Right', async () => {
+    const user = userEvent.setup();
+    useSidebarCollapseStore.setState({ collapsed: true });
+    renderMenu();
+    act(() => screen.getByRole('button', { name: 'octocat' }).focus());
+
+    await user.keyboard('{ArrowRight}');
+
+    expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeInTheDocument();
+  });
+
   it('should move the menu button to the next level when the wait crosses a threshold', () => {
     vi.useFakeTimers();
     useAppUpdateStore.setState({ appUpdate: { currentVersion: '0.1.0', ready: { version: '0.1.1', installsOnQuit: true, waitingSince: waitedFor(6.9) } } });

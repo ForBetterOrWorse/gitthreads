@@ -88,6 +88,7 @@ Opening a thread moves focus into its conversation, because opening is a request
 - **Opening makes the row current.** Cmd+2 returns to the opened row. Shift+Tab from the conversation also gets back, through the header's actions.
 - **When the focused row leaves the list, focus moves to the next row.** It shows a focus ring only if a key removed the row. A mouse user didn't ask to see where focus went, so a click leaves the ring hidden, though the next key press still starts from that row.
 - **The header has no stop of its own.** Its actions are one toolbar, one Tab stop before the conversation, and their main actions already have keys that act on the open thread.
+- **The sidebar's footer is one toolbar too.** Its buttons share one Tab stop, expanded or collapsed, so Tab doesn't stop at each one on the way to the thread list. The arrow keys follow the layout: Left and Right in the expanded row, Up and Down in the collapsed column, where Right opens the account menu as it opens the strip's other menus. It is separate from the lists because it holds actions, not places to go.
 
 ### Collapsed sidebar
 

@@ -3,9 +3,12 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import { NavStripButton, type NavStripButtonProps } from './nav-strip-button';
 import { unreadName } from './unread-name';
 
-// Primer opens a menu on Right only for submenus, and picks what to focus from the last Enter, Space, Up, Down, or click on the button.
-// So Right is passed on as Enter, which opens the menu the way Primer expects, with focus on the first item.
-function openOnRightArrow(event: KeyboardEvent<HTMLButtonElement>) {
+/**
+ * Opens a menu on Right, for a menu button in a vertical `NavToolbar`.
+ * Primer opens a menu on Right only for submenus, and picks what to focus from the last Enter, Space, Up, Down, or click on the button.
+ * So Right is passed on as Enter, which opens the menu the way Primer expects, with focus on the first item.
+ */
+export function openOnRightArrow(event: KeyboardEvent<HTMLButtonElement>) {
   if (event.key !== 'ArrowRight' || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.currentTarget.getAttribute('aria-expanded') === 'true') {
     return;
   }

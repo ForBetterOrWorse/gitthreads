@@ -312,6 +312,44 @@ describe('AppShell sidebar collapse', () => {
     const footer = screen.getByRole('region', { name: 'Account and updates' });
     const names = ['Load 1 new notification', 'Refresh', 'GitHub status', 'octocat'];
     expect(within(footer).getAllByRole('button')).toEqual(names.map((name) => within(footer).getByRole('button', { name })));
+
+    // The new notifications button comes and goes on its own, so it must not add a second Tab stop, nor take the only one with it.
+    // The end of the snap animation renders the whole footer, which would hide a missed update.
+    await vi.waitFor(() => expect(useSidebarCollapseStore.getState().snapPhase).toBeNull());
+    const tabStops = () => within(footer).getAllByRole('button').filter((button) => button.tabIndex === 0);
+    const loadButton = () => within(footer).queryByRole('button', { name: names[0] });
+    act(() => loadButton()!.focus());
+    act(() => useInboxStore.setState({ incoming: null }));
+    expect(loadButton()).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(tabStops()).toHaveLength(1));
+    act(() => within(footer).getByRole('button', { name: 'Refresh' }).focus());
+    act(() => useInboxStore.setState({ incoming: [heldThread] }));
+    expect(loadButton()).toBeInTheDocument();
+    await vi.waitFor(() => expect(tabStops()).toEqual([within(footer).getByRole('button', { name: 'Refresh' })]));
+  });
+
+  it.each([
+    { state: 'expanded', collapsed: false, next: '{ArrowRight}', order: ['octocat', 'GitHub status', 'Refresh'] },
+    { state: 'collapsed', collapsed: true, next: '{ArrowDown}', order: ['Refresh', 'GitHub status', 'octocat'] },
+  ])('should move through the $state footer with the arrow keys and leave it with Tab', async ({ collapsed, next, order }) => {
+    const user = userEvent.setup();
+    render(<AppShell navFooter={<button type="button">octocat</button>} />);
+    if (collapsed) {
+      act(() => useSidebarCollapseStore.getState().toggle());
+    }
+    const footer = screen.getByRole('toolbar', { name: 'Sidebar actions' });
+    act(() => within(footer).getByRole('button', { name: order[0] }).focus());
+
+    for (const name of order.slice(1)) {
+      await user.keyboard(next);
+      expect(within(footer).getByRole('button', { name })).toHaveFocus();
+    }
+    await user.keyboard('{Home}');
+    expect(within(footer).getByRole('button', { name: order[0] })).toHaveFocus();
+    await user.tab();
+    for (const button of within(footer).getAllByRole('button')) {
+      expect(button).not.toHaveFocus();
+    }
   });
 
   it('should collapse and expand the sidebar with the arrow keys on its divider', async () => {
