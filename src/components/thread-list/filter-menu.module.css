@@ -18,6 +18,18 @@
   color: var(--fgColor-closed);
 }
 
+.icon[data-tone='success'] {
+  color: var(--fgColor-success);
+}
+
+.icon[data-tone='danger'] {
+  color: var(--fgColor-danger);
+}
+
+.icon[data-tone='attention'] {
+  color: var(--fgColor-attention);
+}
+
 .icon[data-tone='muted'] {
   color: var(--fgColor-muted);
 }

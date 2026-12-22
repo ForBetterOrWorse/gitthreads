@@ -1,5 +1,17 @@
 import { http, HttpResponse, type RequestHandler } from 'msw';
-import { ERROR_CASES_REPO, type MockAuthor, type MockComment, type MockInbox, type MockIssueConversation, type MockNotification, type MockPullRequestConversation, type MockThread } from './data/generate-inbox';
+import {
+  ERROR_CASES_REPO,
+  setCheckStatus,
+  showsCheckStatus,
+  type MockAuthor,
+  type MockCheckStatus,
+  type MockComment,
+  type MockInbox,
+  type MockIssueConversation,
+  type MockNotification,
+  type MockPullRequestConversation,
+  type MockThread,
+} from './data/generate-inbox';
 import { mockAvatarUrl } from './data/avatar';
 import { paragraphHtml } from './data/markdown';
 import { issuePost, pullRequestPost } from './data/posts';
@@ -8,7 +20,7 @@ import { expireAccessTokens } from './handlers/oauth';
 import { type AccountName, accountNames, defaultTickAccounts, isAccountName } from './accounts';
 import { type AccountData, accountDeviceOutcomes, deviceOutcomes, githubStatusStates, isDeviceOutcome, isGithubStatusState, isScenario, type MockState, nextUpdateTime } from './mock-state';
 
-export const tickKinds = ['new', 'new-pr', 'mention', 'team-mention', 'comment-without-mention', 'comment', 'approval', 'close-issue', 'label', 'push', 'own-push', 'team-review-request'] as const;
+export const tickKinds = ['new', 'new-pr', 'mention', 'team-mention', 'comment-without-mention', 'comment', 'approval', 'close-issue', 'label', 'push', 'own-push', 'team-review-request', 'checks'] as const;
 
 export type TickKind = (typeof tickKinds)[number];
 
@@ -335,8 +347,43 @@ function teamReviewRequestTick(data: AccountData, updatedAt: string): MockThread
   return target;
 }
 
+/** The status each `checks` tick moves a pull request to, from the one it has. */
+const NEXT_CHECK_STATUS: Record<MockCheckStatus, MockCheckStatus> = { passing: 'failing', failing: 'running', running: 'none', none: 'passing' };
+
+function checkStatusOf({ checks }: MockPullRequestConversation): MockCheckStatus {
+  if (!checks) {
+    return 'none';
+  }
+  if (checks.state === 'SUCCESS') {
+    return 'passing';
+  }
+  return checks.state === 'FAILURE' || checks.state === 'ERROR' ? 'failing' : 'running';
+}
+
+/**
+ * Moves the checks of the newest pull request whose row shows a status to the next one. As on GitHub, the notification and the
+ * listing stay as they are, so the app learns of it only by asking for the status.
+ */
+function checksTick(data: AccountData): MockThread {
+  const { login } = data.inbox.user;
+  const target = data.inbox.threads
+    .filter(
+      (thread): thread is PullRequestThread => thread.conversation.kind === 'pullRequest' && thread.notification.repository.full_name !== ERROR_CASES_REPO && showsCheckStatus(thread.conversation, thread.notification.repository.full_name, login)
+    )
+    .sort(oldestFirst)
+    .at(-1);
+  if (!target) {
+    throw new TickError('The inbox has no pull request that shows a check status', 409);
+  }
+  setCheckStatus(target.conversation, NEXT_CHECK_STATUS[checkStatusOf(target.conversation)]);
+  return target;
+}
+
 export function applyTick(state: MockState, account: AccountName, kind: TickKind): { threadId: string } {
   const data = state.accounts[account];
+  if (kind === 'checks') {
+    return { threadId: checksTick(data).notification.id };
+  }
   const updatedAt = nextUpdateTime(data);
   let thread: MockThread;
   switch (kind) {

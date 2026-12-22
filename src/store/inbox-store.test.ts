@@ -56,6 +56,10 @@ function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
     isDone: false,
     newSince: null,
     branchDeletable: false,
+    authorLogin: null,
+    authorAvatarUrl: null,
+    authorAssociation: null,
+    checkStatus: null,
     ...overrides,
   };
 }
@@ -149,6 +153,16 @@ describe('inbox store', () => {
       expect(parseItemKey(useInboxStore.getState().newItemKeys()[0]).threadId).toBe('a');
       expect(useInboxStore.getState().hasNewUpdates('c')).toBe(true);
       expect(useInboxStore.getState().hasNewUpdates('b')).toBe(false);
+    });
+
+    it('should show a new check status at once while it holds the other changes', async () => {
+      const incoming = [makeThread('a', { checkStatus: 'failing', title: 'renamed', activityAt: '2026-02-01T00:00:00Z' }), makeThread('b')];
+      await start(() => incoming);
+
+      await emitSync();
+
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(incoming));
+      expect(useInboxStore.getState().threads).toEqual([makeThread('a', { checkStatus: 'failing' }), makeThread('b')]);
     });
 
     it('should keep one hold id while later syncs replace the held changes, and start another after they are shown', async () => {

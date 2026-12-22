@@ -12,7 +12,7 @@ use rusqlite::Connection;
 use secrecy::SecretString;
 use tauri::async_runtime::{JoinHandle, RwLock};
 use tauri::{AppHandle, Emitter};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::Instant;
 
 use super::activity_check::{
@@ -20,6 +20,7 @@ use super::activity_check::{
 };
 use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish_reconcile};
 use super::branch_check::{self, run_branch_check};
+use super::check_status::{self, run_check_status};
 use super::ci_links::run_links;
 use crate::actions::{RecentlyDone, SyncTick};
 use crate::alerts::{self, AlertItem, AlertRules};
@@ -149,6 +150,8 @@ pub struct SyncShared {
     /// Woken when the sync starts failing, so the GitHub status check runs now and the failing
     /// banner can name an open incident without waiting for the next scheduled check.
     pub status_check_wake: Arc<Notify>,
+    /// Whether anyone can see the main window. Check statuses are only read for a window in view.
+    pub window_visible: watch::Receiver<bool>,
 }
 
 /// What the app asks of the loop. Commands queued together act as one request (see `run`).
@@ -675,9 +678,9 @@ impl Syncer {
     /// compares calls this first: listing pages and done pages (`apply`, `apply_done`, and the
     /// reconcile that follows its own `apply`), the activity checks (`check_activity`), and the
     /// branch checks (`check_branches`). Other writes of a tick (poll state, token expiry, team
-    /// handles, requeued checks, CI links) leave every column an alert reads as it is. It also takes
-    /// the ids that show, unless held, which the next flush compares against and drops whether or
-    /// not the tick succeeded, so a thread is announced as new once.
+    /// handles, requeued checks, check statuses, CI links) leave every column an alert reads as it
+    /// is. It also takes the ids that show, unless held, which the next flush compares against and
+    /// drops whether or not the tick succeeded, so a thread is announced as new once.
     fn capture_baseline(&mut self) -> Result<(), Failure> {
         if self.shown_before.is_none() {
             self.shown_before = Some(self.with_db(|conn| {
@@ -800,6 +803,8 @@ impl Syncer {
         self.tolerate_other(checked, "activity checks")?;
         let branches = self.check_branches(token).await;
         self.tolerate_other(branches, "branch checks")?;
+        let statuses = self.check_statuses(token).await;
+        self.tolerate_other(statuses, "check statuses")?;
         let linked = self.link_ci_threads(token).await;
         self.tolerate_other(linked, "CI links")
     }
@@ -898,6 +903,35 @@ impl Syncer {
         if run.sent {
             self.last_branch_check = Some(Instant::now());
         }
+        if run.changed {
+            self.changes.mark_changed();
+        }
+        match run.error {
+            None => Ok(()),
+            Some(CheckError::Request(error)) => Err(error.into()),
+            Some(CheckError::Store(_)) => Err(Failure::Other),
+            Some(CheckError::Stopped) => Err(Failure::Stopped),
+        }
+    }
+
+    /// Reads the check status of the candidate pull requests while the window is in view. A status
+    /// is not an update to its thread and no alert reads it, so this takes no baseline.
+    async fn check_statuses(&mut self, token: &SecretString) -> Result<(), Failure> {
+        if !*self.shared.window_visible.borrow() {
+            return Ok(());
+        }
+        let candidates = self.with_db(|conn| check_status::candidates(conn))?;
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let run = run_check_status(
+            &self.shared.github,
+            token,
+            &self.shared.db,
+            &self.stopped,
+            &candidates,
+        )
+        .await;
         if run.changed {
             self.changes.mark_changed();
         }
@@ -1273,7 +1307,8 @@ impl Syncer {
         if !changes.is_empty() {
             let new_ids = self.newly_shown_ids(shown_before);
             // A baseline is held until its alerts are raised. It is taken before the writes that
-            // matter to alerts, so it is present for every flush except one holding only CI links.
+            // matter to alerts, so it is present for every flush except one holding only CI links or
+            // check statuses.
             if let Some(baseline) = self.baseline.as_mut() {
                 baseline.changed = true;
             }
@@ -1524,7 +1559,9 @@ mod tests {
     use crate::db;
     use crate::db::auto_done_rules;
     use crate::db::test_support::fill_activity;
-    use crate::dto::{Account, AlertScope, AttentionCategory, AuthMethod, AutoDoneRule};
+    use crate::dto::{
+        Account, AlertScope, AttentionCategory, AuthMethod, AutoDoneRule, ThreadCheckStatus,
+    };
     use crate::github::test_support::mock_config;
     use crate::github::test_support::{
         AliasAnswer, BatchResponder, batch_numbers, head_ref_json, mock_client, set_head_branch,
@@ -1821,6 +1858,7 @@ mod tests {
                 action_wake: Arc::new(Notify::new()),
                 action_tick: SyncTick::default(),
                 status_check_wake: Arc::new(Notify::new()),
+                window_visible: watch::Sender::new(true).subscribe(),
             };
             Self {
                 _tmp: tmp,
@@ -4618,6 +4656,106 @@ mod tests {
         tick(&mut syncer).await;
 
         assert_eq!(harness.recorder.alert_batches().len(), 1);
+    }
+
+    /// Seeds `t1` to `t3` as open pull requests of the user's that list and need no activity check,
+    /// each with the stored check status `running`, and mounts an inbox that lists them unchanged.
+    async fn arrange_open_pull_requests(server: &MockServer, harness: &Harness) {
+        mount_single_page_inbox(server, &[], "\"e1\"").await;
+        let pull_requests = (1..=3)
+            .map(|number| {
+                let id = format!("t{number}");
+                let mut value = mention_notification(&id, BRANCH_UPDATED_AT, "author", number);
+                value["subject"]["type"] = json!("PullRequest");
+                value
+            })
+            .collect();
+        harness.seed_values(pull_requests);
+        fill_activity(lock_db(&harness.shared.db).as_ref().unwrap());
+        harness.execute(
+            "UPDATE thread SET is_author = 1, subject_state = 'open', checked_for = updated_at,
+                subject_number = CAST(substr(id, 2) AS INTEGER), check_status = 'running'",
+        );
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            last_success_at: Some("2026-11-16T05:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+        harness.mark_first_sync_done();
+    }
+
+    /// Answers pull request 1 as failing, 2 as having no checks, and 3 as unreadable.
+    async fn mount_check_status_answer(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                json!({"operationName": "CheckStatusBatch"}),
+            ))
+            .respond_with(BatchResponder {
+                answer: |number| {
+                    if number == 3 {
+                        return AliasAnswer::Error("FORBIDDEN");
+                    }
+                    let rollup = (number == 1).then(|| json!({"state": "FAILURE"}));
+                    AliasAnswer::Value(json!({"issueOrPullRequest": {
+                        "__typename": "PullRequest",
+                        "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]},
+                    }}))
+                },
+                remaining: 4000,
+            })
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn should_store_a_changed_check_status_without_making_the_thread_look_updated() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        arrange_open_pull_requests(&server, &harness).await;
+        mount_check_status_answer(&server).await;
+        let listed = || {
+            let db = lock_db(&harness.shared.db);
+            threads::list_for_ui(db.as_ref().unwrap()).unwrap()
+        };
+        let mut expected = listed();
+        for thread in &mut expected {
+            thread.check_status = match thread.id.as_str() {
+                "t1" => Some(ThreadCheckStatus::Failing),
+                "t2" => None,
+                _ => Some(ThreadCheckStatus::Running),
+            };
+        }
+        let unread = threads::unread_item_count(lock_db(&harness.shared.db).as_ref().unwrap());
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+        tick(&mut syncer).await;
+
+        assert_eq!(listed(), expected);
+        // The second tick reads the same statuses, so only the first reloads the list.
+        assert_eq!(harness.recorder.inbox_changes(), [Vec::<String>::new()]);
+        assert_eq!(harness.recorder.badges(), [unread.unwrap()]);
+        assert!(harness.recorder.alert_batches().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_ask_for_no_check_status_while_the_window_is_hidden() {
+        let server = start_server().await;
+        let mut harness = Harness::new(&server.uri());
+        harness.shared.window_visible = watch::Sender::new(false).subscribe();
+        arrange_open_pull_requests(&server, &harness).await;
+        mount_check_status_answer(&server).await;
+
+        tick(&mut harness.syncer()).await;
+
+        let asked = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .any(|request| request.url.path() == "/graphql");
+        assert!(!asked);
     }
 
     struct NeverEnds;

@@ -1,4 +1,5 @@
-import { ERROR_CASE_CI_BRANCH, ERROR_CASES_REPO, generateInbox, subjectTypes, type GenerateInboxOptions, type MockPullRequestConversation, type MockInbox, type MockThread } from './generate-inbox';
+import { ERROR_CASE_CI_BRANCH, ERROR_CASES_REPO, generateInbox, subjectTypes, type GenerateInboxOptions, type MockPullRequestConversation, type MockInbox, type MockThread, showsCheckStatus } from './generate-inbox';
+import { authorAssociationOf } from './repo-roles';
 
 const classifyReasons = ['assign', 'review_requested', 'author', 'mention', 'team_mention', 'approval_requested', 'security_alert'];
 
@@ -14,6 +15,31 @@ function inboxFor(options: Partial<GenerateInboxOptions> = {}) {
 describe('generateInbox', () => {
   it('should return deep-equal output for the same seed', () => {
     expect(inboxFor({ seed: 42, threadCount: 60 })).toEqual(inboxFor({ seed: 42, threadCount: 60 }));
+  });
+
+  it('should give the main user every author tag and check status a row can show', () => {
+    const tags = new Set<string>();
+    const statuses = new Set<string>();
+    let openWithoutStatus = 0;
+    for (const { notification, conversation } of inboxFor({ seed: 1, threadCount: 200, errorCases: true }).threads) {
+      const repo = notification.repository.full_name;
+      if (repo === ERROR_CASES_REPO || (conversation.kind !== 'issue' && conversation.kind !== 'pullRequest' && conversation.kind !== 'discussion')) {
+        continue;
+      }
+      tags.add(authorAssociationOf(repo, conversation.author));
+      if (conversation.kind !== 'pullRequest' || conversation.state !== 'OPEN') {
+        continue;
+      }
+      if (showsCheckStatus(conversation, repo, 'mainuser')) {
+        statuses.add(conversation.checks?.state ?? 'no checks');
+      } else {
+        openWithoutStatus += 1;
+      }
+    }
+
+    expect([...tags]).toEqual(expect.arrayContaining(['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR']));
+    expect([...statuses]).toEqual(expect.arrayContaining(['SUCCESS', 'FAILURE', 'PENDING', 'no checks']));
+    expect(openWithoutStatus).toBeGreaterThan(0);
   });
 
   it('should give some unread threads a read time older than their newest activity', () => {

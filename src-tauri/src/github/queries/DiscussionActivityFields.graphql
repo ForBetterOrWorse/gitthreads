@@ -5,6 +5,7 @@ fragment DiscussionActivityFields on Discussion {
     login
     avatarUrl
   }
+  authorAssociation
   body
   createdAt
   comments(last: 10) {

@@ -1,5 +1,15 @@
+import type { Thread } from '../../ipc/bindings/Thread';
+
 /** Pixel height of one row. Matches the `block-size` in `list-row.module.css` (64px token). */
 export const ROW_HEIGHT = 64;
+
+/** A row with a third line. Matches the `data-tall` `block-size` in `list-row.module.css` (64px and 24px tokens). */
+const TALL_ROW_HEIGHT = 88;
+
+/** Pixel height of a thread row. The author line is a third line only below the repository line. */
+export function rowHeight(thread: Thread, showRepoName: boolean): number {
+  return showRepoName && thread.authorLogin !== null ? TALL_ROW_HEIGHT : ROW_HEIGHT;
+}
 
 const UNITS: { unit: Intl.RelativeTimeFormatUnit; seconds: number }[] = [
   { unit: 'year', seconds: 31_536_000 },

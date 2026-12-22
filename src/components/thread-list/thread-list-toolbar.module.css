@@ -4,6 +4,11 @@
   border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted);
 }
 
+/* Lines up with the rows' checkboxes, which follow the unread dot and its gap. */
+.toolbar > input {
+  margin-inline-start: var(--base-size-16);
+}
+
 /* The filter and the bulk bar swap instantly. A fade read as a flicker in this small strip. */
 .swap {
   display: grid;

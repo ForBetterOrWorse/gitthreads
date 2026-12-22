@@ -12,12 +12,14 @@ type SectionedVirtualizerOptions = {
   focusedId: string | null;
   /** One entry per item: the date section the item opens, or null. */
   headers: readonly (DateSection | null)[];
+  /** One row height per item, for a list whose rows differ. Without it every row is `ROW_HEIGHT`. */
+  heights?: readonly number[];
   /** Changes when the user switches view or filters. Each change scrolls to the top. */
   resetKey: string;
 };
 
 /** The virtualizer for a list of rows grouped under date headers. Attach `scrollerRef` to the scrolling element. */
-export function useSectionedVirtualizer({ ids, focusedId, headers, resetKey }: SectionedVirtualizerOptions): {
+export function useSectionedVirtualizer({ ids, focusedId, headers, heights, resetKey }: SectionedVirtualizerOptions): {
   virtualizer: Virtualizer<HTMLDivElement, Element>;
   scrollerRef: RefObject<HTMLDivElement | null>;
 } {
@@ -41,17 +43,17 @@ export function useSectionedVirtualizer({ ids, focusedId, headers, resetKey }: S
     count: ids.length,
     getScrollElement: () => scrollerRef.current,
     // A virtual item is a row plus the header above it, if any, so indexes stay item indexes.
-    estimateSize: (index) => ROW_HEIGHT + (headers[index] === null ? 0 : HEADER_HEIGHT),
+    estimateSize: (index) => (heights?.[index] ?? ROW_HEIGHT) + (headers[index] === null ? 0 : HEADER_HEIGHT),
     getItemKey: (index) => ids[index],
     overscan: OVERSCAN,
     rangeExtractor,
   });
 
-  // The virtualizer caches item sizes by count and key, so a header that appears or moves while both stay
-  // the same (a sync that changes the newest item, or midnight) needs a new measurement.
+  // The virtualizer caches item sizes by count and key, so a header that appears or moves, or a row that changes
+  // height, while both stay the same (a sync that changes the newest item, or midnight) needs a new measurement.
   useLayoutEffect(() => {
     virtualizer.measure();
-  }, [virtualizer, headers]);
+  }, [virtualizer, headers, heights]);
 
   // A different view starts at the top. The virtualizer instance is stable across renders.
   useEffect(() => {

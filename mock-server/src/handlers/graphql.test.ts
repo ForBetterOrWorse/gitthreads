@@ -1518,17 +1518,43 @@ describe('StateBatch', () => {
     expect(issueNode).toMatchObject({ __typename: 'Issue', viewerDidAuthor: expect.any(Boolean), state: issue.conversation.state });
     expect(issueNode).toHaveProperty('stateReason');
     expect(issueNode).not.toHaveProperty('timelineItems');
-    expect(body.data?.t1.discussion).toEqual({ viewerDidAuthor: expect.any(Boolean), author: { __typename: 'User', login: discussion.conversation.author.login, avatarUrl: discussion.conversation.author.avatarUrl } });
+    expect(body.data?.t1.discussion).toEqual({
+      viewerDidAuthor: expect.any(Boolean),
+      author: { __typename: 'User', login: discussion.conversation.author.login, avatarUrl: discussion.conversation.author.avatarUrl },
+      authorAssociation: expect.any(String),
+    });
     expect(body.data?.t2.issueOrPullRequest).toEqual({
       __typename: 'PullRequest',
       viewerDidAuthor: expect.any(Boolean),
       author: { __typename: pullRequest.conversation.author.isBot ? 'Bot' : 'User', login: pullRequest.conversation.author.login, avatarUrl: pullRequest.conversation.author.avatarUrl },
+      authorAssociation: expect.any(String),
+      baseRepository: { viewerPermission: expect.any(String) },
       state: pullRequest.conversation.state,
       isDraft: expect.any(Boolean),
       headRefOid: pullRequest.conversation.headRefOid,
       headRef: expect.anything(),
       headRepository: { viewerPermission: 'WRITE', defaultBranchRef: { name: pullRequest.conversation.headRepository.defaultBranchRef.name } },
     });
+  });
+});
+
+describe('CheckStatusBatch', () => {
+  it('should report the same check state for each pull request as PullRequestChecks', async () => {
+    const state = createState();
+    const targets = state.accounts.mainuser.inbox.threads.flatMap(({ notification, conversation }) =>
+      conversation.kind === 'pullRequest' && conversation.state === 'OPEN' && !notification.subject.title.startsWith('PR checks:')
+        ? [{ ...split(notification.repository.full_name), number: conversation.number, field: 'issueOrPullRequest' as const }]
+        : []
+    );
+
+    const { body } = await runBatch(state, targets, 'CheckStatusBatch');
+
+    expect(body.errors).toBeUndefined();
+    for (const [index, { owner, name, number }] of targets.entries()) {
+      const checks = await run(state, 'PullRequestChecks', { owner, name, number });
+      const rollup = checks.body.data?.repository.pullRequest.statusCheckRollup;
+      expect(body.data?.[`t${index}`].issueOrPullRequest.commits.nodes[0].commit.statusCheckRollup).toEqual(rollup === null ? null : { state: rollup.state });
+    }
   });
 });
 

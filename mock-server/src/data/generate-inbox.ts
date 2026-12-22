@@ -3,6 +3,7 @@ import { mockAvatarUrl } from './avatar';
 import { escapeHtml, paragraph, paragraphHtml, type RenderedBody } from './markdown';
 import { discussionPost, issuePost, pullRequestPost, quoteExchange } from './posts';
 import { createRandom, type Random, type WeightedEntry } from './random';
+import { viewerPermissionOf } from './repo-roles';
 
 type ThreadSchema = components['schemas']['thread'];
 type Repository = components['schemas']['minimal-repository'];
@@ -2621,6 +2622,42 @@ function addLabelBursts(r: Random, threads: MockThread[]) {
   }
 }
 
+/** What a pull request's row says about its checks. */
+export type MockCheckStatus = 'passing' | 'failing' | 'running' | 'none';
+
+/** Replaces the head commit's checks with one CI run in that status, or removes them. */
+export function setCheckStatus(pullRequest: MockPullRequestConversation, status: MockCheckStatus): void {
+  if (status === 'none') {
+    pullRequest.checks = null;
+    return;
+  }
+  const running = status === 'running';
+  const conclusion = status === 'failing' ? 'FAILURE' : 'SUCCESS';
+  const state = running ? 'PENDING' : conclusion;
+  pullRequest.checks = {
+    state,
+    contexts: [
+      {
+        __typename: 'CheckRun',
+        name: 'test',
+        status: running ? 'IN_PROGRESS' : 'COMPLETED',
+        conclusion: running ? null : conclusion,
+        startedAt: pullRequest.createdAt,
+        completedAt: running ? null : pullRequest.createdAt,
+        detailsUrl: null,
+        isRequired: false,
+        workflow: { name: 'CI', event: 'pull_request' },
+        appName: 'GitHub Actions',
+      },
+    ],
+  };
+}
+
+/** Whether a pull request's row shows a check status: an open one the signed-in user opened or can push to the base of. */
+export function showsCheckStatus(pullRequest: MockPullRequestConversation, repo: string, login: string): boolean {
+  return pullRequest.state === 'OPEN' && (pullRequest.author.login === login || viewerPermissionOf(repo, login) !== 'READ');
+}
+
 /** Offsets the seed of the stream `addPullRequestChecks` draws from. */
 const PULL_REQUEST_CHECKS_SEED_OFFSET = 190_457_311;
 
@@ -2630,7 +2667,8 @@ const WORKFLOW_RUN_ID_BASE = 32_000_000_000;
  * Gives the pull requests their head commit's checks, as GitHub's checks list shows them. One open pull request, in the
  * repository of the seeded CI notification when it has one, fails with a mix of every state: a failing and a cancelled
  * required check, successful and skipped ones, a running one, a third-party app, and a commit status. One pull request has no
- * checks at all. One unread open pull request is read after its last timeline item, so its checks are the only thing new. The rest pass. It draws from its own random stream, so every other part of the inbox stays the same for a seed.
+ * checks at all. One unread open pull request is read after its last timeline item, so its checks are the only thing new. Of the
+ * open pull requests whose row shows a status, one is still running and one has no checks. The rest pass. It draws from its own random stream, so every other part of the inbox stays the same for a seed.
  */
 function addPullRequestChecks(r: Random, ctx: Context, threads: MockThread[]) {
   const pullRequests = threads.flatMap((thread) => (thread.conversation.kind === 'pullRequest' ? [{ thread, conversation: thread.conversation }] : []));
@@ -2698,6 +2736,14 @@ function addPullRequestChecks(r: Random, ctx: Context, threads: MockThread[]) {
     const lastMs = Date.parse(checkedOnly.conversation.timeline.at(-1)?.createdAt ?? checkedOnly.conversation.createdAt);
     notification.last_read_at = toIso(lastMs + MINUTE_MS / 2);
     notification.updated_at = toIso(Math.max(Date.parse(notification.updated_at), lastMs + 2 * MINUTE_MS));
+  }
+  // Set after the loop, so no pull request's draws move.
+  const [running, noChecks] = open.filter((pullRequest) => pullRequest !== failing && pullRequest !== checkedOnly && showsCheckStatus(pullRequest.conversation, pullRequest.thread.notification.repository.full_name, ctx.login));
+  if (running) {
+    setCheckStatus(running.conversation, 'running');
+  }
+  if (noChecks) {
+    setCheckStatus(noChecks.conversation, 'none');
   }
 }
 

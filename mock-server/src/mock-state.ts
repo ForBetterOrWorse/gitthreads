@@ -69,7 +69,7 @@ export interface FirstAnswer {
 /** One account's data. Its version changes only when that account's inbox does. */
 export interface AccountData {
   inbox: MockInbox;
-  /** Bumped by every mutation; REST handlers derive the ETag from it. */
+  /** Bumped by every mutation a notifications listing can show; REST handlers derive the ETag from it. */
   version: number;
   lastModified: Date;
   /** The error cases answered once, by thread id. Kept apart from the inbox, which stays as generated; `reset()` clears it. */

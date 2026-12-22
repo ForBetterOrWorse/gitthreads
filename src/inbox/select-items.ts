@@ -3,6 +3,7 @@ import type { Thread } from '../ipc/bindings/Thread';
 import type { ThreadAttention } from '../ipc/bindings/ThreadAttention';
 import type { ListFilters, NavKey, ReadFilter, StatusFilter, TypeFilter } from '../store/view-store';
 import { ATTENTION_ORDER } from './build-nav-tree';
+import { shownCheckStatus } from './check-status';
 import { homeOf, isThreadUnread } from './home-of';
 
 /**
@@ -79,12 +80,18 @@ function statusOf(thread: Thread): StatusFilter | null {
   }
 }
 
-function matchesFilters(thread: Thread, { types, statuses, authors }: ListFilters): boolean {
+function matchesFilters(thread: Thread, { types, statuses, checks, authors }: ListFilters): boolean {
   if (types.length > 0 && !types.includes(typeOf(thread))) {
     return false;
   }
   if (authors.length > 0 && !authors.includes(thread.openedByBot ? 'bot' : 'people')) {
     return false;
+  }
+  if (checks.length > 0) {
+    const checkStatus = shownCheckStatus(thread);
+    if (checkStatus === null || !checks.includes(checkStatus)) {
+      return false;
+    }
   }
   if (statuses.length === 0) {
     return true;

@@ -8,7 +8,7 @@ Two questions decide how a failure is handled.
 
 **Who started the work?**
 
-- **The app**, on its own: the inbox sync, the activity and branch checks, CI links, the update check, the news check, the GitHub status check, the team fetch, and the Done requests auto-done sends.
+- **The app**, on its own: the inbox sync, the activity, branch, and check status checks, CI links, the update check, the news check, the GitHub status check, the team fetch, and the Done requests auto-done sends.
 - **The user**, by pressing something: a triage action, Delete branch, Delete merged branches, sign-in, sign-out, a settings change, a backup.
 - **A read the user is waiting on**: the conversation and the PR checks section, which load because the user opened a thread.
 
@@ -110,6 +110,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 | ------------------------------------------ | ---------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Inbox sync                                 | App        | Its own backoff. Rate limit: at reset. Unreadable sign-in: Try again | App banner for offline, a rate limit, a failing sync, or an unreadable sign-in                                                                                                                                |
 | Activity, state, and branch checks         | App        | Next tick, or the next branch check                                  | Nothing. A thread that keeps failing is marked checked with no items                                                                                                                                          |
+| Check status                               | App        | Next good poll                                                       | Nothing. The row keeps the last status it had                                                                                                                                                                 |
 | CI links, team fetch, update check, alerts | App        | Next tick or check                                                   | Nothing                                                                                                                                                                                                       |
 | News check                                 | App        | Next check, sooner after a failure                                   | Nothing, unless no post is stored: the screen's empty state is a warning that says when the next check runs, with no button                                                                                   |
 | GitHub status check                        | App        | Next check                                                           | The last good result stays. After 15 min without a good check, or with none yet, the footer icon shows an unknown state, and the status page warns that its data may be out of date or says it couldn't check |

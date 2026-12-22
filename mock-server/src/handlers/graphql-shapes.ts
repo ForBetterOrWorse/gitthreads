@@ -17,6 +17,7 @@ import {
   type MockStateEvent,
   type MockTimelineItem,
 } from '../data/generate-inbox';
+import { authorAssociationOf, repoOfUrl, viewerPermissionOf } from '../data/repo-roles';
 
 type ConversationItem = MockTimelineItem;
 
@@ -71,6 +72,11 @@ function author(value: MockAuthor): { __typename: 'Bot' | 'User'; login: string;
   return { __typename: value.isBot ? 'Bot' : 'User', login: value.login, avatarUrl: value.avatarUrl };
 }
 
+/** `author` with the `authorAssociation` GitHub reports beside it on posts, comments, and reviews. */
+function authored(value: MockAuthor, repo: string) {
+  return { author: author(value), authorAssociation: authorAssociationOf(repo, value) };
+}
+
 /** The `author { __typename }` the activity check selects on a comment or review. */
 function commenterKind(value: MockAuthor): { __typename: 'Bot' | 'User' } {
   return { __typename: value.isBot ? 'Bot' : 'User' };
@@ -87,18 +93,18 @@ function minimizedFields(comment: MockComment) {
   return { isMinimized: comment.minimized !== undefined, minimizedReason: comment.minimized?.reason ?? null };
 }
 
-function commentNode(comment: MockComment) {
+function commentNode(comment: MockComment, repo: string) {
   return {
     __typename: 'IssueComment',
     id: comment.id,
     bodyHTML: comment.bodyHtml,
     ...minimizedFields(comment),
     createdAt: comment.createdAt,
-    author: author(comment.author),
+    ...authored(comment.author, repo),
   };
 }
 
-function reviewNode(review: MockReview) {
+function reviewNode(review: MockReview, repo: string) {
   return {
     __typename: 'PullRequestReview',
     id: review.id,
@@ -106,14 +112,14 @@ function reviewNode(review: MockReview) {
     bodyHTML: review.bodyHtml,
     ...minimizedFields(review),
     createdAt: review.createdAt,
-    author: author(review.author),
+    ...authored(review.author, repo),
     onBehalfOf: { nodes: (review.onBehalfOf ?? []).map((combinedSlug) => ({ id: `T_${combinedSlug}`, combinedSlug })) },
     comments: {
       nodes: review.comments.slice(0, NESTED_PAGE_SIZE).map((comment) => ({
         id: comment.id,
         bodyHTML: comment.bodyHtml,
         ...minimizedFields(comment),
-        author: author(comment.author),
+        ...authored(comment.author, repo),
         path: comment.path,
         diffHunk: comment.diffHunk,
         replyTo: comment.replyTo === undefined ? null : { id: comment.replyTo },
@@ -200,6 +206,7 @@ function fieldValue(item: MockIssueFieldChange, from: 'value' | 'previousValue',
 interface OwnConversation {
   id: string;
   typename: 'Issue' | 'PullRequest';
+  repo: string;
 }
 
 const AUTO_MERGE_TYPENAMES = { 'auto-merge-enabled': 'AutoMergeEnabledEvent', 'auto-squash-enabled': 'AutoSquashEnabledEvent', 'auto-rebase-enabled': 'AutoRebaseEnabledEvent' } as const;
@@ -390,9 +397,9 @@ function timelineNode(item: ConversationItem, own: OwnConversation) {
   }
   switch (item.type) {
     case 'comment':
-      return commentNode(item);
+      return commentNode(item, own.repo);
     case 'review':
-      return reviewNode(item);
+      return reviewNode(item, own.repo);
     case 'event':
       return eventNode(item);
     case 'review-requested':
@@ -520,8 +527,8 @@ export function issueShape(issue: MockIssueConversation, after: string | null | 
     url: issue.htmlUrl,
     bodyHTML: issue.bodyHtml,
     createdAt: issue.createdAt,
-    author: author(issue.author),
-    timelineItems: paginate(filterTimeline(issue.timeline, issueEvents, false, includeProjectEvents), after, (item) => timelineNode(item, { id: nodeId(issue), typename: 'Issue' })),
+    ...authored(issue.author, repoOfUrl(issue.htmlUrl)),
+    timelineItems: paginate(filterTimeline(issue.timeline, issueEvents, false, includeProjectEvents), after, (item) => timelineNode(item, { id: nodeId(issue), typename: 'Issue', repo: repoOfUrl(issue.htmlUrl) })),
     ...(includeProjectEventCount ? { projectEvents: { totalCount: projectEventCount(issue.timeline, false) } } : {}),
   };
 }
@@ -559,7 +566,7 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
     url: pullRequest.htmlUrl,
     bodyHTML: pullRequest.bodyHtml,
     createdAt: pullRequest.createdAt,
-    author: author(pullRequest.author),
+    ...authored(pullRequest.author, repoOfUrl(pullRequest.htmlUrl)),
     headRefName: pullRequest.headRefName,
     headRefOid: pullRequest.headRefOid,
     headRef: headRefShape(pullRequest),
@@ -568,7 +575,12 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
       viewerPermission: pullRequest.headRepository.viewerPermission,
       defaultBranchRef: { name: pullRequest.headRepository.defaultBranchRef.name },
     },
-    timelineItems: paginate(filterTimeline(pullRequest.timeline, pullRequestEvents, true, includeProjectEvents), after, (item) => timelineNode(item, { id: nodeId(pullRequest), typename: 'PullRequest' }), PARENT_PAGE_SIZE),
+    timelineItems: paginate(
+      filterTimeline(pullRequest.timeline, pullRequestEvents, true, includeProjectEvents),
+      after,
+      (item) => timelineNode(item, { id: nodeId(pullRequest), typename: 'PullRequest', repo: repoOfUrl(pullRequest.htmlUrl) }),
+      PARENT_PAGE_SIZE
+    ),
     ...(includeProjectEventCount ? { projectEvents: { totalCount: projectEventCount(pullRequest.timeline, true) } } : {}),
   };
 }
@@ -604,20 +616,20 @@ export function pullRequestChecksShape(pullRequest: MockPullRequestConversation)
   return { ...mergeState, statusCheckRollup: { state: checks.state, contexts: { totalCount: checks.contexts.length, nodes } } };
 }
 
-function discussionCommentNode(comment: MockDiscussionComment) {
+function discussionCommentNode(comment: MockDiscussionComment, repo: string) {
   return {
     id: comment.id,
     bodyHTML: comment.bodyHtml,
     ...minimizedFields(comment),
     createdAt: comment.createdAt,
-    author: author(comment.author),
+    ...authored(comment.author, repo),
     replies: {
       nodes: comment.replies.slice(0, NESTED_PAGE_SIZE).map((reply) => ({
         id: reply.id,
         bodyHTML: reply.bodyHtml,
         ...minimizedFields(reply),
         createdAt: reply.createdAt,
-        author: author(reply.author),
+        ...authored(reply.author, repo),
       })),
     },
   };
@@ -631,8 +643,8 @@ export function discussionShape(discussion: MockDiscussionConversation, after: s
     bodyHTML: discussion.bodyHtml,
     createdAt: discussion.createdAt,
     closed: discussion.closed,
-    author: author(discussion.author),
-    comments: paginate(discussion.comments, after, discussionCommentNode, PARENT_PAGE_SIZE),
+    ...authored(discussion.author, repoOfUrl(discussion.htmlUrl)),
+    comments: paginate(discussion.comments, after, (comment) => discussionCommentNode(comment, repoOfUrl(discussion.htmlUrl)), PARENT_PAGE_SIZE),
   };
 }
 
@@ -652,7 +664,7 @@ export function commitShape(commit: MockCommitConversation) {
       nodes: commit.comments.slice(0, PAGE_SIZE).map((comment) => ({
         bodyHTML: comment.bodyHtml,
         ...minimizedFields(comment),
-        author: author(comment.author),
+        ...authored(comment.author, repoOfUrl(commit.htmlUrl)),
         createdAt: comment.createdAt,
       })),
     },
@@ -680,22 +692,23 @@ function baseUrl(ref: ActivityRef, segment: string): string {
   return `https://github.com/${ref.owner}/${ref.name}/${segment}/${ref.number}`;
 }
 
-function bodyAndTime(item: { id: string; body: string; createdAt: string; author: MockAuthor }) {
-  return { id: item.id, body: item.body, createdAt: item.createdAt, author: commenterKind(item.author) };
+function bodyAndTime(item: { id: string; body: string; createdAt: string; author: MockAuthor }, repo: string) {
+  return { id: item.id, body: item.body, createdAt: item.createdAt, author: commenterKind(item.author), authorAssociation: authorAssociationOf(repo, item.author) };
 }
 
 function activityNode(item: Exclude<MockTimelineItem, MockConversationOnlyItem>, position: number, pageUrl: string) {
+  const repo = repoOfUrl(pageUrl);
   switch (item.type) {
     case 'comment':
-      return { __typename: 'IssueComment', ...bodyAndTime(item), url: `${pageUrl}#issuecomment-${numericId(item.id, position)}` };
+      return { __typename: 'IssueComment', ...bodyAndTime(item, repo), url: `${pageUrl}#issuecomment-${numericId(item.id, position)}` };
     case 'review':
       return {
         __typename: 'PullRequestReview',
-        ...bodyAndTime(item),
+        ...bodyAndTime(item, repo),
         state: item.dismissed === true ? 'DISMISSED' : item.state,
         url: `${pageUrl}#pullrequestreview-${numericId(item.id, position)}`,
         comments: {
-          nodes: item.comments.map((comment, index) => ({ ...bodyAndTime(comment), url: `${pageUrl}#discussion_r${numericId(comment.id, nestedPosition(position, index))}` })).slice(-ACTIVITY_NESTED_ITEMS),
+          nodes: item.comments.map((comment, index) => ({ ...bodyAndTime(comment, repo), url: `${pageUrl}#discussion_r${numericId(comment.id, nestedPosition(position, index))}` })).slice(-ACTIVITY_NESTED_ITEMS),
         },
       };
     case 'review-requested':
@@ -753,14 +766,21 @@ function headCommitShape(pullRequest: MockPullRequestConversation) {
   };
 }
 
+/** `baseRepository` of a pull request: what the signed-in user can do in the repository it merges into. */
+function baseRepositoryShape(pullRequest: MockPullRequestConversation, login: string) {
+  return { viewerPermission: viewerPermissionOf(repoOfUrl(pullRequest.htmlUrl), login) };
+}
+
 /** `issueOrPullRequest` for an `ActivityBatch` alias. `viewerDidAuthor` compares the author with the signed-in login. */
 export function issueActivityShape(conversation: MockIssueConversation | MockPullRequestConversation, login: string, ref: ActivityRef) {
   return {
     __typename: conversation.kind === 'pullRequest' ? 'PullRequest' : 'Issue',
     viewerDidAuthor: conversation.author.login === login,
-    author: author(conversation.author),
+    ...authored(conversation.author, repoOfUrl(conversation.htmlUrl)),
     state: conversation.state,
-    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, ...headBranchShape(conversation), commits: headCommitShape(conversation) }),
+    ...(conversation.kind === 'issue'
+      ? { stateReason: conversation.stateReason }
+      : { isDraft: conversation.isDraft, ...headBranchShape(conversation), baseRepository: baseRepositoryShape(conversation, login), commits: headCommitShape(conversation) }),
     body: conversation.body,
     createdAt: conversation.createdAt,
     timelineItems: lastPage(activityNodes(conversation, ref), ACTIVITY_TIMELINE_ITEMS),
@@ -779,11 +799,12 @@ export function issueEarlierShape(conversation: MockIssueConversation | MockPull
 function discussionNodes(discussion: MockDiscussionConversation, ref: ActivityRef) {
   const pageUrl = baseUrl(ref, 'discussions');
   const commentUrl = (id: string, position: number) => `${pageUrl}#discussioncomment-${numericId(id, position)}`;
+  const repo = repoOfUrl(pageUrl);
   return discussion.comments.map((comment, position) => ({
-    ...bodyAndTime(comment),
+    ...bodyAndTime(comment, repo),
     url: commentUrl(comment.id, position),
     replies: {
-      nodes: comment.replies.map((reply, index) => ({ ...bodyAndTime(reply), url: commentUrl(reply.id, nestedPosition(position, index)) })).slice(-ACTIVITY_NESTED_ITEMS),
+      nodes: comment.replies.map((reply, index) => ({ ...bodyAndTime(reply, repo), url: commentUrl(reply.id, nestedPosition(position, index)) })).slice(-ACTIVITY_NESTED_ITEMS),
     },
   }));
 }
@@ -792,7 +813,7 @@ function discussionNodes(discussion: MockDiscussionConversation, ref: ActivityRe
 export function discussionActivityShape(discussion: MockDiscussionConversation, login: string, ref: ActivityRef) {
   return {
     viewerDidAuthor: discussion.author.login === login,
-    author: author(discussion.author),
+    ...authored(discussion.author, repoOfUrl(discussion.htmlUrl)),
     body: discussion.body,
     createdAt: discussion.createdAt,
     comments: lastPage(discussionNodes(discussion, ref), ACTIVITY_NESTED_ITEMS),
@@ -809,9 +830,9 @@ export function issueStateShape(conversation: MockIssueConversation | MockPullRe
   return {
     __typename: conversation.kind === 'pullRequest' ? 'PullRequest' : 'Issue',
     viewerDidAuthor: conversation.author.login === login,
-    author: author(conversation.author),
+    ...authored(conversation.author, repoOfUrl(conversation.htmlUrl)),
     state: conversation.state,
-    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, ...headBranchShape(conversation) }),
+    ...(conversation.kind === 'issue' ? { stateReason: conversation.stateReason } : { isDraft: conversation.isDraft, ...headBranchShape(conversation), baseRepository: baseRepositoryShape(conversation, login) }),
   };
 }
 
@@ -823,7 +844,13 @@ export function issueBranchShape(conversation: MockIssueConversation | MockPullR
   };
 }
 
+/** `issueOrPullRequest` for a `CheckStatusBatch` alias: the fields of `PullRequestCheckStatusFields`. Its state is the one `PullRequestChecks` reports. */
+export function checkStatusShape(pullRequest: MockPullRequestConversation) {
+  const { checks } = pullRequest;
+  return { __typename: 'PullRequest', commits: { nodes: [{ commit: { statusCheckRollup: checks ? { state: checks.state } : null } }] } };
+}
+
 /** `discussion` for a `StateBatch` alias. */
 export function discussionStateShape(discussion: MockDiscussionConversation, login: string) {
-  return { viewerDidAuthor: discussion.author.login === login, author: author(discussion.author) };
+  return { viewerDidAuthor: discussion.author.login === login, ...authored(discussion.author, repoOfUrl(discussion.htmlUrl)) };
 }

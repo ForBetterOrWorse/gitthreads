@@ -190,6 +190,8 @@ mod tests {
                 state: threads::CheckedState {
                     is_author: true,
                     bot: None,
+                    author: None,
+                    can_write_base: false,
                     subject_state: None,
                     is_draft: false,
                     close_reason: None,

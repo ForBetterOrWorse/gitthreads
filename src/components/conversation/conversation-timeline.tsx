@@ -62,6 +62,7 @@ import type { LinkedCommit } from '../../ipc/bindings/LinkedCommit';
 import type { LinkedDiscussion } from '../../ipc/bindings/LinkedDiscussion';
 import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
+import { AuthorTag } from '../author-tag';
 import { LinkDelegation } from '../link-delegation';
 import { collapseToEvents, condenseLongThread, expandRuns, isEntry, type Segment } from './collapse-to-events';
 import { CommitCheckMark } from './commit-check-mark';
@@ -72,7 +73,7 @@ import { Link } from '../link';
 import { type DiffLine, parseDiffHunk } from './diff-hunk';
 import styles from './conversation-timeline.module.css';
 
-const GHOST: ConversationAuthor = { login: 'ghost', avatarUrl: 'https://github.com/ghost.png', isBot: false };
+const GHOST: ConversationAuthor = { login: 'ghost', avatarUrl: 'https://github.com/ghost.png', isBot: false, association: null };
 
 const EVENT_ICONS: Record<EventKind['event'], ReactNode> = {
   merged: <GitMergeIcon />,
@@ -835,10 +836,19 @@ function AuthorName({ author }: { author: ConversationAuthor }) {
       {author.isBot && (
         <>
           {' '}
-          <Label variant="secondary">bot</Label>
+          <Label variant="secondary">Bot</Label>
         </>
       )}
     </>
+  );
+}
+
+/** The author tag closes a comment's header, as on GitHub. */
+function HeaderTag({ author }: { author: ConversationAuthor }) {
+  return (
+    <span className={styles.headerTag}>
+      <AuthorTag association={author.association} />
+    </span>
   );
 }
 
@@ -874,6 +884,7 @@ function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, revi
                 </Label>
               )}
               {previousState !== undefined && <span>{previousState}</span>}
+              <HeaderTag author={author} />
             </Stack>
           }
         >
@@ -985,6 +996,7 @@ function ThreadComment({ entry, focusId = null, isFirstNew = false }: { entry: C
             <div className={styles.threadHeader}>
               <Avatar loading="lazy" className={styles.threadHeaderAvatar} src={author.avatarUrl} size={24} alt="" />
               <AuthorName author={author} /> <RelativeTime date={new Date(entry.createdAt)} />
+              <HeaderTag author={author} />
             </div>
           }
         >

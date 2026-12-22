@@ -1,5 +1,6 @@
 import {
   CheckCircleIcon,
+  CheckIcon,
   DotFillIcon,
   DotIcon,
   FilterIcon,
@@ -13,6 +14,7 @@ import {
   PersonIcon,
   SquirrelIcon,
   XCircleIcon,
+  XIcon,
   type Icon,
 } from '@primer/octicons-react';
 import { ActionList, ActionMenu } from '@primer/react';
@@ -24,7 +26,7 @@ import styles from './filter-menu.module.css';
 /** The trigger's id. The Shift+S shortcut clicks it to open the menu. */
 export const FILTER_BUTTON_ID = 'filter-menu-button';
 
-export type IconTone = 'muted' | 'open' | 'done' | 'closed' | 'accent';
+export type IconTone = 'muted' | 'open' | 'done' | 'closed' | 'accent' | 'success' | 'danger' | 'attention';
 
 export type FilterOption = { value: string; label: string; icon: Icon; tone: IconTone };
 
@@ -33,7 +35,7 @@ export type FilterGroup = { id: string; heading: string; options: FilterOption[]
 /** The groups with fixed choices. Team choices come from the list. */
 type InboxGroupId = Exclude<keyof ListFilters, 'teams'>;
 
-/** Status icons and colors match the state icons on thread rows, so a status reads the same in both places. */
+/** Status and check icons and colors match those on thread rows, so each reads the same in both places. */
 const INBOX_OPTIONS: Record<InboxGroupId, FilterOption[]> = {
   types: [
     { value: 'pull-request', label: 'Pull requests', icon: GitPullRequestIcon, tone: 'muted' },
@@ -47,6 +49,11 @@ const INBOX_OPTIONS: Record<InboxGroupId, FilterOption[]> = {
     { value: 'completed', label: 'Completed', icon: IssueClosedIcon, tone: 'done' },
     { value: 'closed', label: 'Closed', icon: XCircleIcon, tone: 'closed' },
   ],
+  checks: [
+    { value: 'failing', label: 'Failing', icon: XIcon, tone: 'danger' },
+    { value: 'running', label: 'Running', icon: DotFillIcon, tone: 'attention' },
+    { value: 'passing', label: 'Passing', icon: CheckIcon, tone: 'success' },
+  ],
   authors: [
     { value: 'people', label: 'People', icon: PersonIcon, tone: 'muted' },
     { value: 'bot', label: 'Bots', icon: HubotIcon, tone: 'muted' },
@@ -57,7 +64,7 @@ const INBOX_OPTIONS: Record<InboxGroupId, FilterOption[]> = {
   ],
 };
 
-const INBOX_HEADINGS: Record<InboxGroupId, string> = { types: 'Type', statuses: 'Status', authors: 'Author', readStates: 'Read' };
+const INBOX_HEADINGS: Record<InboxGroupId, string> = { types: 'Type', statuses: 'Status', checks: 'Checks', authors: 'Author', readStates: 'Read' };
 
 /** Your PRs and Your issues hold one type, so they hide the Type group and offer only the statuses that type can have. */
 const AUTHORED_STATUSES: Record<'pr' | 'issue', readonly string[]> = {
@@ -79,7 +86,9 @@ export function inboxFilterGroups(authoredSubject: 'pr' | 'issue' | null, teams:
       if (id === 'statuses') {
         return { id, heading: INBOX_HEADINGS[id], options: options.filter((option) => AUTHORED_STATUSES[authoredSubject].includes(option.value)) };
       }
-      return { id, heading: INBOX_HEADINGS[id], options: id === 'readStates' ? options : [] };
+      // Only pull requests have checks.
+      const shown = id === 'readStates' || (id === 'checks' && authoredSubject === 'pr');
+      return { id, heading: INBOX_HEADINGS[id], options: shown ? options : [] };
     })
     .filter((group) => group.options.length > 0);
   if (teams.length < 2 && chosenTeams.length === 0) {
