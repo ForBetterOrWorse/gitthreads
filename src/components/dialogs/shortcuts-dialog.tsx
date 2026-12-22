@@ -23,6 +23,7 @@ function navigationShortcuts(): Shortcut[] {
     { keys: ['Mod+1'], action: 'Go to first pane' },
     { keys: ['Mod+2'], action: 'Go to second pane' },
     { keys: ['Mod+3'], action: 'Go to third pane' },
+    { keys: ['Mod+Shift+S'], action: 'Collapse or expand the sidebar' },
     { keys: ['g n'], action: 'Go to Inbox' },
     { keys: ['g b'], action: 'Go to GitHub news' },
     { keys: [backShortcut()], action: 'Go back from Settings, GitHub status, or sign-in' },

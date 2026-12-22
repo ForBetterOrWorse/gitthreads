@@ -10,16 +10,70 @@
   min-block-size: 0;
 }
 
+/* Only while the sidebar snaps, so dragging and resizing the window stay immediate. */
+.snap > [data-panel] {
+  transition: flex-grow var(--motion-duration-short) var(--motion-easing-enter);
+}
+
+/* Short enough to close in on a moving pointer. */
+.settle > [data-panel] {
+  transition: flex-grow var(--motion-duration-micro) var(--motion-easing-enter);
+}
+
 .main {
   display: flex;
   block-size: 100%;
+}
+
+.navClip {
+  block-size: 100%;
+  overflow: hidden;
+  background-color: var(--bgColor-default);
 }
 
 .nav {
   display: flex;
   flex-direction: column;
   block-size: 100%;
-  background-color: var(--bgColor-default);
+}
+
+/*
+ * The content never gets narrower than its state's smallest width, so while the sidebar snaps, the moving border uncovers or covers it instead of squeezing it.
+ */
+.navOpen {
+  min-inline-size: 13.5rem;
+}
+
+.navCollapsed {
+  inline-size: 3rem;
+}
+
+/* Each state has its own animation name, so a second snap during the first starts the fade again. */
+.snap .navOpen {
+  animation: fade-open var(--motion-duration-short) var(--motion-easing-enter);
+}
+
+.snap .navCollapsed {
+  animation: fade-collapsed var(--motion-duration-short) var(--motion-easing-enter);
+}
+
+@keyframes fade-open {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-collapsed {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snap > [data-panel],
+  .settle > [data-panel] {
+    transition: none;
+  }
 }
 
 .navBody {
@@ -31,6 +85,10 @@
   /* The top matches the search bar's padding, so the Inbox row and its divider line up with the search field and its divider. */
   padding-block: var(--base-size-8) var(--base-size-4);
   padding-inline: var(--base-size-16);
+}
+
+.stripBody {
+  padding-inline: var(--base-size-8);
 }
 
 .navFooter {

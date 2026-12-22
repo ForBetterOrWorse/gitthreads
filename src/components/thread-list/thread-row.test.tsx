@@ -58,6 +58,14 @@ describe('ThreadRow', () => {
     expect(screen.getByRole('row')).toHaveAccessibleName(/acme\/web, Opened by octocat, Member, Checks failing, /);
   });
 
+  it('should mark a bot author with the [bot] suffix, on screen and to a screen reader', () => {
+    const thread = makeThread({ id: 't1', authorLogin: 'renovate', openedByBot: true });
+    setupRow({ key: 't1', thread, attention: null });
+
+    expect(screen.getByText('renovate[bot]')).toBeInTheDocument();
+    expect(screen.getByRole('row')).toHaveAccessibleName(/Opened by renovate\[bot\], /);
+  });
+
   it('should leave out the category label in a category view', () => {
     const thread = makeThread({ id: 't1' });
     setupRow({ key: 't1:review-requested', thread, attention });

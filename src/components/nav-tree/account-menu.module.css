@@ -64,6 +64,13 @@
   --update-bg: var(--bgColor-severe-emphasis);
 }
 
+/* A square around the avatar. Primer's text button padding and minimum width would not fit the collapsed sidebar. */
+.button.compact {
+  inline-size: var(--control-medium-size);
+  min-inline-size: 0;
+  padding-inline: 0;
+}
+
 .trigger {
   min-inline-size: 0;
 }

@@ -15,6 +15,7 @@ import { useNewsStore } from '../store/news-store';
 import { useInboxStore, type TriageKind } from '../store/inbox-store';
 import { useKeySequenceStore } from '../store/key-sequence-store';
 import { usePreferencesStore } from '../store/preferences-store';
+import { useSidebarCollapseStore } from '../store/sidebar-collapse-store';
 import { useSyncStore } from '../store/sync-store';
 import { useViewStore } from '../store/view-store';
 import { focusPane, type Pane } from './focus-pane';
@@ -64,6 +65,11 @@ function paneForEvent(event: KeyboardEvent): Pane | null {
 /** Cmd+Shift+C on macOS, Ctrl+Shift+C elsewhere: the key Arc and copy-URL browser extensions use to copy the page's link. */
 function isCopyLinkChord(event: KeyboardEvent): boolean {
   return isAppChord(event, true) && event.key.toLowerCase() === 'c';
+}
+
+/** Cmd+Shift+S on macOS, Ctrl+Shift+S elsewhere. */
+function isCollapseSidebarChord(event: KeyboardEvent): boolean {
+  return isAppChord(event, true) && event.key.toLowerCase() === 's';
 }
 
 /** Copies the link Open on GitHub opens for the item the item keys act on. Returns false when there is none. */
@@ -172,10 +178,10 @@ function handleNewsKey(event: KeyboardEvent, inContent: boolean) {
 }
 
 /**
- * Escape, the pane keys, Copy link, the screen-navigation sequence, and the single-key triage, search, filter, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
+ * Escape, the pane keys, Copy link, Collapse sidebar, the screen-navigation sequence, and the single-key triage, search, filter, and help shortcuts. Everything but Escape runs only while the keyboard shortcuts preference is on. The arrow keys and `Enter` belong to the thread list.
  * Settings takes only the screen-navigation sequence, which leaves the page for the screen it picks.
  *
- * The pane keys, Copy link, the screen-navigation sequence, and the single keys that work from anywhere (`/`, Shift+S, `?`) are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
+ * The pane keys, Copy link, Collapse sidebar, the screen-navigation sequence, and the single keys that work from anywhere (`/`, Shift+S, `?`) are handled in the capture phase and stopped there, before any component sees them. Primer's `TreeView` type-ahead would otherwise take them from a focused tree item: it stops every printable key.
  * Escape and the keys that act on list items run in the bubble phase and skip keys a component already handled, so the tree keeps its letter type-ahead.
  */
 export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOptions) {
@@ -202,6 +208,12 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
       if (pane !== null) {
         clearScreenSequence();
         focusPane(pane);
+      } else if (isCollapseSidebarChord(event)) {
+        clearScreenSequence();
+        const { collapsed, toggle } = useSidebarCollapseStore.getState();
+        toggle();
+        // Focus often stays in another pane, where a screen reader would otherwise say nothing.
+        announce(collapsed ? 'Sidebar expanded' : 'Sidebar collapsed');
       } else if (isCopyLinkChord(event)) {
         clearScreenSequence();
         if (!copyTargetLink(event)) {

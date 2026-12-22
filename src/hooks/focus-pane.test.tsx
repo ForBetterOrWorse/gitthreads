@@ -1,9 +1,12 @@
+import { InboxIcon } from '@primer/octicons-react';
 import { TreeView } from '@primer/react';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConversationPane } from '../components/conversation/conversation-pane';
 import { makeThread } from '../components/conversation/conversation-fixtures';
+import { NavStripButton } from '../components/nav-strip/nav-strip-button';
+import { NavToolbar } from '../components/nav-strip/nav-toolbar';
 import { useInboxStore } from '../store/inbox-store';
 import { useViewStore } from '../store/view-store';
 import { installTauriMocks } from '../test/tauri-mocks';
@@ -61,6 +64,18 @@ function SplitNav({ currentInSecond }: { currentInSecond: boolean }) {
   );
 }
 
+function CollapsedNav() {
+  useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
+  return (
+    <nav aria-label="Inbox navigation" data-pane="navigation">
+      <NavToolbar label="Lists">
+        <NavStripButton label="First" count={0} icon={InboxIcon} current={false} />
+        <NavStripButton label="Current" count={0} icon={InboxIcon} current />
+      </NavToolbar>
+    </nav>
+  );
+}
+
 describe('pane shortcuts', () => {
   beforeEach(() => {
     usePreferencesStore.setState({ singleKeyShortcuts: true });
@@ -92,6 +107,16 @@ describe('pane shortcuts', () => {
     await user.keyboard('{Control>}1{/Control}');
 
     expect(screen.getByRole('treeitem', { name: 'C' })).toHaveFocus();
+  });
+
+  it("should focus the collapsed sidebar's current button with Ctrl+1", async () => {
+    const user = userEvent.setup();
+    render(<CollapsedNav />);
+    act(() => screen.getByRole('button', { name: 'First' }).focus());
+
+    await user.keyboard('{Control>}1{/Control}');
+
+    expect(screen.getByRole('button', { name: 'Current' })).toHaveFocus();
   });
 
   it('should focus the first tree entry with Ctrl+1 when no item is current', async () => {

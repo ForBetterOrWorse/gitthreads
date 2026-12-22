@@ -4,8 +4,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { Session } from '../../ipc/bindings/Session';
 import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
+import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 import { useInboxStore } from '../../store/inbox-store';
+import { usePreferencesStore } from '../../store/preferences-store';
 import { useSessionStore } from '../../store/session-store';
+import { useSidebarCollapseStore } from '../../store/sidebar-collapse-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import { emitMockEvent, installTauriMocks } from '../../test/tauri-mocks';
@@ -210,5 +213,177 @@ describe('AppShell', () => {
     const footer = screen.getByRole('region', { name: 'Account and updates' });
     expect(footer).toContainElement(screen.getByRole('button', { name: 'Account' }));
     expect(footer).toContainElement(screen.getByRole('button', { name: 'Refresh' }));
+  });
+});
+
+describe('AppShell sidebar collapse', () => {
+  // The panels compute no layout while their width reads as zero, which jsdom always reports.
+  const originalWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!;
+  beforeAll(() => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => 1000 });
+  });
+  afterAll(() => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', originalWidth);
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+    useSessionStore.setState({ session });
+    useSidebarCollapseStore.setState({ collapsed: false, panel: null });
+    useViewStore.setState({ screen: 'inbox', openId: null });
+    usePreferencesStore.setState({ singleKeyShortcuts: true });
+    installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }), check_now: () => undefined });
+  });
+
+  afterEach(() => {
+    setAnnouncer(null);
+  });
+
+  function AppShellWithShortcuts() {
+    useKeyboardShortcuts({ onShowShortcuts: () => undefined });
+    return <AppShell />;
+  }
+
+  const tree = () => screen.queryByRole('tree', { name: 'Lists' });
+  const sidebarWidth = () => Number(screen.getAllByRole('separator')[0].getAttribute('aria-valuenow'));
+
+  it('should collapse and expand the sidebar with Mod+Shift+S and announce each', async () => {
+    const user = userEvent.setup();
+    const announcer = vi.fn();
+    setAnnouncer(announcer);
+    render(<AppShellWithShortcuts />);
+    expect(tree()).toBeInTheDocument();
+
+    await user.keyboard('{Control>}{Shift>}S{/Shift}{/Control}');
+    expect(tree()).not.toBeInTheDocument();
+    expect(announcer).toHaveBeenLastCalledWith('Sidebar collapsed');
+
+    await user.keyboard('{Control>}{Shift>}S{/Shift}{/Control}');
+    expect(tree()).toBeInTheDocument();
+    expect(announcer).toHaveBeenLastCalledWith('Sidebar expanded');
+  });
+
+  it('should order the collapsed footer as new notifications, Refresh, GitHub status, and account', async () => {
+    const user = userEvent.setup();
+    function CollapsibleShell() {
+      useKeyboardShortcuts({ onShowShortcuts: () => undefined });
+      return <AppShell navFooter={<button type="button">octocat</button>} />;
+    }
+    // Left over from earlier tests, it would satisfy the wait before this inbox load, which clears held items.
+    useSyncStore.setState({ syncStatus: null });
+    render(<CollapsibleShell />);
+    await vi.waitFor(() => expect(useSyncStore.getState().syncStatus).toEqual(idle));
+    const heldThread = {
+      id: 'held',
+      repoFullName: 'acme/web',
+      orgLogin: 'acme',
+      orgAvatarUrl: '',
+      repoName: 'web',
+      isPrivate: false,
+      subjectType: 'Issue',
+      title: 'Held',
+      number: 1,
+      reason: 'mention',
+      ownerType: 'organization',
+      attention: [],
+      isAuthor: false,
+      openedByBot: false,
+      subjectState: null,
+      isDraft: false,
+      closeReason: null,
+      unread: true,
+      updatedAt: '2026-06-01T12:00:00Z',
+      activityAt: '2026-06-01T12:00:00Z',
+      updates: [],
+      bookmarked: false,
+      unsubscribed: false,
+      isDone: false,
+      newSince: null,
+      branchDeletable: false,
+      authorLogin: null,
+      authorAvatarUrl: null,
+      authorAssociation: null,
+      checkStatus: null,
+    } satisfies Thread;
+    act(() => useInboxStore.setState({ incoming: [heldThread] }));
+
+    await user.keyboard('{Control>}{Shift>}S{/Shift}{/Control}');
+
+    const footer = screen.getByRole('region', { name: 'Account and updates' });
+    const names = ['Load 1 new notification', 'Refresh', 'GitHub status', 'octocat'];
+    expect(within(footer).getAllByRole('button')).toEqual(names.map((name) => within(footer).getByRole('button', { name })));
+
+    // The new notifications button comes and goes on its own, so it must not add a second Tab stop, nor take the only one with it.
+    // The end of the snap animation renders the whole footer, which would hide a missed update.
+    await vi.waitFor(() => expect(useSidebarCollapseStore.getState().snapPhase).toBeNull());
+    const tabStops = () =>
+      within(footer)
+        .getAllByRole('button')
+        .filter((button) => button.tabIndex === 0);
+    const loadButton = () => within(footer).queryByRole('button', { name: names[0] });
+    act(() => loadButton()!.focus());
+    act(() => useInboxStore.setState({ incoming: null }));
+    expect(loadButton()).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(tabStops()).toHaveLength(1));
+    act(() => within(footer).getByRole('button', { name: 'Refresh' }).focus());
+    act(() => useInboxStore.setState({ incoming: [heldThread] }));
+    expect(loadButton()).toBeInTheDocument();
+    await vi.waitFor(() => expect(tabStops()).toEqual([within(footer).getByRole('button', { name: 'Refresh' })]));
+  });
+
+  it.each([
+    { state: 'expanded', collapsed: false, next: '{ArrowRight}', order: ['octocat', 'GitHub status', 'Refresh'] },
+    { state: 'collapsed', collapsed: true, next: '{ArrowDown}', order: ['Refresh', 'GitHub status', 'octocat'] },
+  ])('should move through the $state footer with the arrow keys and leave it with Tab', async ({ collapsed, next, order }) => {
+    const user = userEvent.setup();
+    render(<AppShell navFooter={<button type="button">octocat</button>} />);
+    if (collapsed) {
+      act(() => useSidebarCollapseStore.getState().toggle());
+    }
+    const footer = screen.getByRole('toolbar', { name: 'Sidebar actions' });
+    act(() => within(footer).getByRole('button', { name: order[0] }).focus());
+
+    for (const name of order.slice(1)) {
+      await user.keyboard(next);
+      expect(within(footer).getByRole('button', { name })).toHaveFocus();
+    }
+    await user.keyboard('{Home}');
+    expect(within(footer).getByRole('button', { name: order[0] })).toHaveFocus();
+    await user.tab();
+    for (const button of within(footer).getAllByRole('button')) {
+      expect(button).not.toHaveFocus();
+    }
+  });
+
+  it('should collapse and expand the sidebar with the arrow keys on its divider', async () => {
+    const user = userEvent.setup();
+    // Starts at its narrowest open width, where the next step left collapses it: 216px of the 2,000px that two panels report.
+    localStorage.setItem('react-resizable-panels:main-panels', JSON.stringify({ nav: 10.8, content: 89.2 }));
+    render(<AppShell />);
+    expect(tree()).toBeInTheDocument();
+    act(() => screen.getAllByRole('separator')[0].focus());
+
+    await user.keyboard('{ArrowLeft}');
+    expect(tree()).not.toBeInTheDocument();
+
+    await user.keyboard('{ArrowRight}');
+    expect(tree()).toBeInTheDocument();
+  });
+
+  it('should expand to the last open width after a restart', async () => {
+    localStorage.setItem('react-resizable-panels:main-panels', JSON.stringify({ nav: 30, content: 70 }));
+    const { unmount } = render(<AppShell />);
+    expect(sidebarWidth()).toBe(30);
+    act(() => useSidebarCollapseStore.getState().toggle());
+    expect(tree()).not.toBeInTheDocument();
+    // The layout is saved when a change is committed, which has happened by now.
+    unmount();
+    useSidebarCollapseStore.setState({ collapsed: false, panel: null });
+
+    render(<AppShell />);
+    expect(tree()).not.toBeInTheDocument();
+    act(() => useSidebarCollapseStore.getState().toggle());
+
+    expect(sidebarWidth()).toBe(30);
   });
 });

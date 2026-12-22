@@ -84,14 +84,26 @@ Known gap: a bot is a GitHub App account, such as Dependabot or Renovate. A mach
 
 Opening a thread moves focus into its conversation, because opening is a request to read. The arrow keys move through the list without opening, so Enter and a click are the only ways to open from the list, and both mean "show me this". A click on a desktop alert opens its thread the same way.
 
-- **Each pane key lands on its pane's main content.** Cmd+1 (Ctrl+1 on Windows and Linux) lands on the current sidebar item, Cmd+2 on the current row, and Cmd+3 on the open conversation, so the arrow keys and Space scroll it. With nothing open, Cmd+3 lands on the empty pane.
+- **Each pane key lands on its pane's main content.** Cmd+1 (Ctrl+1 on Windows and Linux) lands on the current sidebar item, or its button while the sidebar is collapsed, Cmd+2 on the current row, and Cmd+3 on the open conversation, so the arrow keys and Space scroll it. With nothing open, Cmd+3 lands on the empty pane.
 - **Opening makes the row current.** Cmd+2 returns to the opened row. Shift+Tab from the conversation also gets back, through the header's actions.
 - **When the focused row leaves the list, focus moves to the next row.** It shows a focus ring only if a key removed the row. A mouse user didn't ask to see where focus went, so a click leaves the ring hidden, though the next key press still starts from that row.
 - **The header has no stop of its own.** Its actions are one toolbar, one Tab stop before the conversation, and their main actions already have keys that act on the open thread.
+- **The sidebar's footer is one toolbar too.** Its buttons share one Tab stop, expanded or collapsed, so Tab doesn't stop at each one on the way to the thread list. The arrow keys follow the layout: Left and Right in the expanded row, Up and Down in the collapsed column, where Right opens the account menu as it opens the strip's other menus. It is separate from the lists because it holds actions, not places to go.
+
+### Collapsed sidebar
+
+The sidebar collapses to a narrow strip of icons, for a user who wants the width for the list and the conversation. The strip has the same lists as the sidebar, on the inbox and the news screen, and a dot marks each one with unread items.
+
+- **Repositories sit in a menu per owner group.** Repositories have no icons of their own to tell them apart, and a user can have dozens. For the same reason, Need attention opens its whole list, and its categories are only in the expanded sidebar. On the news screen, each source is a menu.
+- **Choosing a list leaves the sidebar collapsed.** The strip is a way to work, not a shortcut to the full sidebar.
+- **The strip has the tree's keys.** It is a vertical toolbar with one Tab stop. Up and Down move between buttons, and Right opens a menu, as it expands a row in the tree. Collapsing the sidebar doesn't change how the user moves through it. Primer opens a menu on Up and Down, and the strip turns that off, because those keys move between buttons.
+- **No button or setting collapses the sidebar.** The user drags its border, focuses the border and presses the arrow keys, or presses Cmd+Shift+S (Ctrl+Shift+S on Windows and Linux). A button would take a place in the footer for something most users set once, and the keyboard already does everything a drag does.- **Cmd+Shift+S over the usual sidebar keys.** Cmd+B is bold in GitHub's Markdown editor, Cmd+. is Cancel on macOS, and Cmd+0 resets zoom by convention. Finder's Option+Cmd+S would be Ctrl+Alt+S on Windows, which types a letter on some keyboard layouts.
+- **It reopens as the user left it.** The shortcut expands it to its last width. Dragging opens it at its narrowest and then follows the pointer.
+- **The sidebar keeps its width when the window resizes.** One that scaled with the window could shrink past the point where a drag collapses it, and collapse on its own when the user moves from a large monitor to a laptop.
 
 ### Sidebar settings
 
-Settings, Sidebar, lets the user choose which rows the sidebar shows. Its pages and rows copy the Desktop alerts pages, with the same switching between parents and children: a row shows only while it and every row above it are On, and turning off a group's last child turns the group off. Every row starts On except Requested your team's review. Inbox has no switch and always shows, because it is where the app opens and where it lands when the open list's row is turned off or a clicked alert's thread is gone. Bookmarked has a page of its own in Sidebar and in Desktop alerts, since it belongs to no section.
+Settings, Sidebar, lets the user choose which rows the sidebar shows, expanded or collapsed. Its pages and rows copy the Desktop alerts pages, with the same switching between parents and children: a row shows only while it and every row above it are On, and turning off a group's last child turns the group off. Every row starts On except Requested your team's review. Inbox has no switch and always shows, because it is where the app opens and where it lands when the open list's row is turned off or a clicked alert's thread is gone. Bookmarked has a page of its own in Sidebar and in Desktop alerts, since it belongs to no section.
 
 - **The switches change only the sidebar.** Inbox, Need attention, the counts, the dock badge, and desktop alerts treat a row that is Off as if it were On. Leaving threads out of the app is a different feature, and it would belong in the Rust core, because the counts and alerts come from there.
 - **Turning off the open view's row opens Inbox,** so the open list always has a row in the sidebar.
@@ -111,6 +123,7 @@ A row shows what kind of real update the thread got since the user last read it,
 A row for an issue, pull request, or discussion shows who opened it, so the user can tell a teammate's pull request from a newcomer's. For some pull requests it also shows whether the checks pass, fail, or still run, so the user can find the one that needs them without opening each.
 
 - **The author tag shows only an existing tie to the repository:** owner, member, collaborator, or contributor. A first-time contributor gets no tag, unlike on GitHub, because a missing tag already says the author has no such tie. The conversation shows the same tag on the opening post, comments, and reviews.
+- **A bot's name ends in `[bot]` on its row,** as in GitHub's lists, so a bot is told apart from a person. The conversation marks it with a "Bot" label instead.
 - **A row with no known author shows no author and no check status.** That is a deleted account, a subject GitHub gives no author for, such as a release or a CI run, or a thread not yet checked.
 - **Check status covers the pull requests the user can act on:** open ones, drafts included, that are not Done and that the user opened or can write to. Write access means access to the repository the pull request merges into, not to the fork it comes from.
 - **The result is GitHub's own for the head commit,** as in the PR checks section. A pull request with no checks shows no status.
