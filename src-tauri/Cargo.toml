@@ -55,7 +55,8 @@ tauri-plugin-dialog = "2"
 tauri-plugin-os = "2"
 tauri-plugin-log = "2"
 log = "0.4"
-tauri-plugin-clipboard-manager = "2"
+# `wayland-data-control` is the native Wayland clipboard. Without it, Linux has only the X11 one.
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

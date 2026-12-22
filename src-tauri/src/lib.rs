@@ -4,6 +4,7 @@ pub mod app_update;
 pub mod auth;
 pub mod backup;
 pub mod classify;
+pub mod clipboard;
 pub mod commands;
 pub mod config;
 pub mod conversation;
@@ -188,7 +189,6 @@ pub fn run() {
         .manage(window::MainWindowState::default())
         .manage(conversation::fetch::ConversationFetches::default())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
@@ -201,6 +201,7 @@ pub fn run() {
                 mock: config.mock_mode,
             });
             diagnostics::install_panic_hook();
+            app.manage(clipboard::Clipboard::open());
             // The marker goes down before anything else can fail, so a crash later in launch is
             // reported by the next run.
             let data_dir = app.path().app_data_dir()?;
@@ -317,6 +318,9 @@ pub fn run() {
                 diagnostics::record(diagnostics::DiagEvent::AppExit);
                 if let Some(marker) = app.try_state::<diagnostics::session::SessionMarker>() {
                     marker.end();
+                }
+                if let Some(clipboard) = app.try_state::<clipboard::Clipboard>() {
+                    clipboard.close();
                 }
                 // Last, because on Windows installing an update ends the process.
                 app_update::install_on_exit(app);

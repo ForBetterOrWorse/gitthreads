@@ -1,7 +1,7 @@
 use tauri::{AppHandle, Manager};
-use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::clipboard::Clipboard;
 use crate::db::{account, attention_events, threads};
 use crate::dto::LinkTarget;
 use crate::error::AppError;
@@ -22,13 +22,7 @@ pub async fn open_link(app: AppHandle, url: String) -> Result<(), AppError> {
 #[tauri::command]
 pub async fn copy_link(app: AppHandle, url: String) -> Result<(), AppError> {
     let url = validate_external_url(&url)?;
-    write_clipboard(&app, url.into())
-}
-
-fn write_clipboard(app: &AppHandle, text: String) -> Result<(), AppError> {
-    app.clipboard()
-        .write_text(text)
-        .map_err(|_| AppError::CopyLink)
+    app.state::<Clipboard>().write_text(url.into())
 }
 
 /// The github.com page for a stored thread. A `Thread` target points at the first new comment when
@@ -84,7 +78,7 @@ pub async fn copy_github_link(
     target: LinkTarget,
 ) -> Result<(), AppError> {
     let url = url_for_thread(&app.state::<AppState>().db, &thread_id, &target)?;
-    write_clipboard(&app, url)
+    app.state::<Clipboard>().write_text(url)
 }
 
 #[cfg(test)]
