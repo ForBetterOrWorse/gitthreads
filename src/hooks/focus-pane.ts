@@ -28,6 +28,17 @@ export function focusAfterLastInput(element: HTMLElement | null | undefined, opt
 }
 
 /**
+ * Makes every script call to `focus()` draw the ring after a key press, including calls inside Primer, such as when a menu opens, moves, or closes.
+ * WebKit otherwise draws none once the user has clicked, and Primer has no option to ask for it. After a click, the browser decides, because it always draws the ring on text fields.
+ */
+export function showFocusRingAfterKeys() {
+  const nativeFocus = HTMLElement.prototype.focus;
+  HTMLElement.prototype.focus = function focus(options) {
+    nativeFocus.call(this, lastInput === 'key' ? { focusVisible: true, ...options } : options);
+  };
+}
+
+/**
  * The way into the navigation pane: in the expanded sidebar's tree or the collapsed sidebar's toolbar, the current item, else the item holding the roving `tabindex="0"`.
  * Focusing any other tree item from outside the tree makes Primer's `TreeView` move focus to the current item itself, without a focus ring.
  */

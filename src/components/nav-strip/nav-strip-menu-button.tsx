@@ -32,7 +32,7 @@ export function NavStripMenuButton({ children, ...button }: Pick<NavStripButtonP
 
 export function NavStripMenuItem({ label, count, selected, onSelect }: { label: string; count: number; selected: boolean; onSelect: () => void }) {
   return (
-    // Primer would name the item by its text and counter, "web 3", so it gets the same name as a sidebar row instead.
+    // Primer would name the item by its text and counter, "web (3)", so it gets the same name as a sidebar row instead.
     <ActionList.Item selected={selected} onSelect={onSelect} aria-labelledby={undefined} aria-label={unreadName(label, count)}>
       {label}
       {count > 0 ? (

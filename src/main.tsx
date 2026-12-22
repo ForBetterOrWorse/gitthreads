@@ -18,9 +18,12 @@ import '@primer/primitives/dist/css/functional/motion/motion.css';
 import './global.css';
 import { App } from './app';
 import { reportError } from './diagnostics/report-error';
+import { showFocusRingAfterKeys } from './hooks/focus-pane';
 
 window.addEventListener('error', (event) => reportError('uncaught', event.error));
 window.addEventListener('unhandledrejection', (event) => reportError('rejection', event.reason));
+
+showFocusRingAfterKeys();
 
 // These replace React's defaults, which log the error to the console, so they log it too. The
 // uncaught default also raises a window `error` event; this one does not, so a render error is
