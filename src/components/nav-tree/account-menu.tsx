@@ -131,7 +131,8 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
             )}
           </ActionMenu.Button>
         </Tooltip>
-        <ActionMenu.Overlay side="outside-top" align="start">
+        {/* Beside the collapsed sidebar, like its other menus. The bottoms line up because the button sits in the window's bottom corner. */}
+        <ActionMenu.Overlay side={collapsed ? 'outside-right' : 'outside-top'} align={collapsed ? 'end' : 'start'}>
           <ActionList>
             {onShowShortcuts ? (
               <ShortcutMenuItem onSelect={() => onShowShortcuts(triggerRef.current)} shortcut="?" hintClassName={styles.trailing}>

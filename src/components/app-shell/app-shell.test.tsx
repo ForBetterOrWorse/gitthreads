@@ -235,6 +235,10 @@ describe('AppShell sidebar collapse', () => {
     installTauriMocks({ get_inbox: () => ({ threads: [], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }), check_now: () => undefined });
   });
 
+  afterEach(() => {
+    setAnnouncer(null);
+  });
+
   function AppShellWithShortcuts() {
     useKeyboardShortcuts({ onShowShortcuts: () => undefined });
     return <AppShell />;
@@ -243,16 +247,20 @@ describe('AppShell sidebar collapse', () => {
   const tree = () => screen.queryByRole('tree', { name: 'Lists' });
   const sidebarWidth = () => Number(screen.getAllByRole('separator')[0].getAttribute('aria-valuenow'));
 
-  it('should collapse and expand the sidebar with Mod+Shift+S', async () => {
+  it('should collapse and expand the sidebar with Mod+Shift+S and announce each', async () => {
     const user = userEvent.setup();
+    const announcer = vi.fn();
+    setAnnouncer(announcer);
     render(<AppShellWithShortcuts />);
     expect(tree()).toBeInTheDocument();
 
     await user.keyboard('{Control>}{Shift>}S{/Shift}{/Control}');
     expect(tree()).not.toBeInTheDocument();
+    expect(announcer).toHaveBeenLastCalledWith('Sidebar collapsed');
 
     await user.keyboard('{Control>}{Shift>}S{/Shift}{/Control}');
     expect(tree()).toBeInTheDocument();
+    expect(announcer).toHaveBeenLastCalledWith('Sidebar expanded');
   });
 
   it('should order the collapsed footer as new notifications, Refresh, GitHub status, and account', async () => {

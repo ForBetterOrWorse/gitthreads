@@ -210,7 +210,10 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
         focusPane(pane);
       } else if (isCollapseSidebarChord(event)) {
         clearScreenSequence();
-        useSidebarCollapseStore.getState().toggle();
+        const { collapsed, toggle } = useSidebarCollapseStore.getState();
+        toggle();
+        // Focus often stays in another pane, where a screen reader would otherwise say nothing.
+        announce(collapsed ? 'Sidebar expanded' : 'Sidebar collapsed');
       } else if (isCopyLinkChord(event)) {
         clearScreenSequence();
         if (!copyTargetLink(event)) {
