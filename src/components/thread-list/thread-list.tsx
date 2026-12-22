@@ -1,5 +1,5 @@
 import { SkeletonText } from '@primer/react/experimental';
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import { openItemsOnGithub } from '../conversation/open-on-github';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import { focusOpenedContent, type OpenInput } from '../../hooks/focus-pane';
@@ -16,7 +16,6 @@ import { BulkActionBar, type BulkActionKind } from './bulk-action-bar';
 import { FilterMenu, inboxFilterGroups } from './filter-menu';
 import { SearchBox } from './search-box';
 import { SectionedGrid } from './sectioned-grid';
-import { HEADER_HEIGHT } from './section-header';
 import { ThreadListToolbar } from './thread-list-toolbar';
 import { DeleteMergedBranchesButton } from './delete-merged-branches';
 import { deletableYourPrs, useDeleteMergedBranches } from './use-delete-merged-branches';
@@ -83,29 +82,14 @@ export function ThreadList() {
   const heights = useMemo(() => items.map((item) => rowHeight(item.thread, showRepoName)), [items, showRepoName]);
   const today = useStartOfToday();
   const headers = useMemo(() => sectionStarts(items, new Date(today)), [items, today]);
-  // Each row's top in pixels. A row that opens a section sits below its header.
-  const rowOffsets = useMemo(() => {
-    const offsets = new Map<string, number>();
-    let top = 0;
-    items.forEach((item, index) => {
-      top += headers[index] === null ? 0 : HEADER_HEIGHT;
-      offsets.set(item.key, top);
-      top += heights[index];
-    });
-    return offsets;
-  }, [items, headers, heights]);
   const noun = listNoun(nav, scope, query);
   const inYourPrs = nav.kind === 'authored' && nav.subject === 'pr';
   const mergedBranches = useDeleteMergedBranches(inYourPrs ? deletableYourPrs(items.map((item) => item.thread)) : [], inYourPrs);
   const showCategory = nav.kind === 'attention' && nav.category === undefined;
   const showTeams = isTeamList(nav);
   const viewKey = JSON.stringify([nav, filters, query, scope]);
-  const { exiting, entering, sliding } = useRowMotion(items, rowOffsets, viewKey);
-
-  const previousIds = useRef<string[]>([]);
-  const previousOffsets = useRef(new Map<string, number>());
-  const previousHeights = useRef<number[]>([]);
-  const { virtualizer, scrollerRef } = useSectionedVirtualizer({ ids, focusedId, headers, heights, resetKey: JSON.stringify([nav, filters]) });
+  const { virtualizer, scrollerRef, rowOffsets } = useSectionedVirtualizer({ ids, focusedId, headers, heights, resetKey: JSON.stringify([nav, filters]) });
+  const { exiting, entering, sliding } = useRowMotion(items, ids, rowOffsets, viewKey);
 
   const { handleKeyDown, handleFocusRow, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, focusList } = useListNavigation({
     paneId: 'thread-list',
@@ -118,29 +102,6 @@ export function ThreadList() {
     selection,
     setSelection: useViewStore.getState().setSelection,
   });
-
-  // Rows and headers above the viewport change the list's height. Shift the scroll offset by the same amount
-  // so the focused row (or, without focus, the first visible row) stays where it was. At the top, new rows show.
-  useLayoutEffect(() => {
-    const previous = previousIds.current;
-    const before = previousOffsets.current;
-    const beforeHeights = previousHeights.current;
-    previousIds.current = ids;
-    previousOffsets.current = rowOffsets;
-    previousHeights.current = heights;
-    const offset = virtualizer.scrollOffset ?? 0;
-    if (offset <= 0 || previous.length === 0) {
-      return;
-    }
-    const anchor = focusedId !== null && previous.includes(focusedId) ? focusedId : previous.find((id, index) => (before.get(id) ?? 0) + beforeHeights[index] > offset);
-    const from = anchor === undefined ? undefined : before.get(anchor);
-    const to = anchor === undefined ? undefined : rowOffsets.get(anchor);
-    if (from !== undefined && to !== undefined && to !== from) {
-      virtualizer.scrollToOffset(offset + to - from);
-    }
-    // Runs only when the layout changes, not when focus moves.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rowOffsets]);
 
   function handleBulkAction(kind: BulkActionKind) {
     const { selection: selected } = useViewStore.getState();
@@ -197,8 +158,6 @@ export function ThreadList() {
       }
       return <EmptyList heading={emptyHeading(nav, noun)} />;
     }
-    const windowStart = virtualizer.scrollOffset ?? 0;
-    const windowEnd = windowStart + (virtualizer.scrollRect?.height ?? 0);
     return (
       <SectionedGrid
         virtualizer={virtualizer}
@@ -230,32 +189,29 @@ export function ThreadList() {
             />
           );
         }}
-      >
-        {exiting
-          .filter((row) => row.offset + rowHeight(row.item.thread, showRepoName) > windowStart && row.offset < windowEnd)
-          .map((row) => (
-            <ThreadRow
-              key={`exiting-${row.item.key}`}
-              item={row.item}
-              index={0}
-              offset={row.offset}
-              showRepoName={showRepoName}
-              showCategory={showCategory}
-              showTeams={showTeams}
-              open={false}
-              tabbable={false}
-              selected={false}
-              exiting
-              unavailableReason={unavailableReason}
-              onToggleSelect={handleToggleSelect}
-              registerRow={registerRow}
-              onKeyDown={handleKeyDown}
-              onOpen={() => undefined}
-              onFocusRow={() => undefined}
-              onAction={handleRowAction}
-            />
-          ))}
-      </SectionedGrid>
+        exiting={exiting}
+        renderExitingRow={(item, offset) => (
+          <ThreadRow
+            item={item}
+            index={0}
+            offset={offset}
+            showRepoName={showRepoName}
+            showCategory={showCategory}
+            showTeams={showTeams}
+            open={false}
+            tabbable={false}
+            selected={false}
+            exiting
+            unavailableReason={unavailableReason}
+            onToggleSelect={handleToggleSelect}
+            registerRow={registerRow}
+            onKeyDown={handleKeyDown}
+            onOpen={() => undefined}
+            onFocusRow={() => undefined}
+            onAction={handleRowAction}
+          />
+        )}
+      />
     );
   }
 

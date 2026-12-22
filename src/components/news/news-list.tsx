@@ -20,6 +20,7 @@ import listStyles from '../thread-list/thread-list.module.css';
 import { ThreadListToolbar } from '../thread-list/thread-list-toolbar';
 import { useAnnounceResults } from '../thread-list/use-announce-results';
 import { useListNavigation } from '../thread-list/use-list-navigation';
+import { useRowMotion } from '../thread-list/use-row-motion';
 import { useSectionedVirtualizer } from '../thread-list/use-sectioned-virtualizer';
 import { useStartOfToday } from '../thread-list/use-start-of-today';
 import styles from './news-list.module.css';
@@ -82,12 +83,14 @@ export function NewsList() {
   useAnnounceResults(items.length, 'post', { nav: scope, query, scope: 'view', filters });
   const groups = useMemo(() => filterGroups(posts, scope), [posts, scope]);
 
-  const { virtualizer, scrollerRef } = useSectionedVirtualizer({ ids, focusedId, headers, resetKey: JSON.stringify([scope, filters]) });
+  const viewKey = JSON.stringify([scope, query, filters]);
+  const { virtualizer, scrollerRef, rowOffsets } = useSectionedVirtualizer({ ids, focusedId, headers, resetKey: JSON.stringify([scope, filters]) });
+  const { exiting, entering, sliding } = useRowMotion(items, ids, rowOffsets, viewKey);
 
   const { handleKeyDown, handleFocusRow, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, focusList } = useListNavigation({
     paneId: 'news-list',
     ids,
-    viewKey: JSON.stringify([scope, query, filters]),
+    viewKey,
     virtualizer,
     focusedId,
     setFocusedId: useViewStore.getState().setNewsFocusedId,
@@ -101,6 +104,14 @@ export function NewsList() {
     const guids = ids.filter((id) => selected.has(id));
     const store = useNewsStore.getState();
     void (action === 'done' ? store.markDone(guids) : store.setRead(guids, action === 'read'));
+  }
+
+  function handleDone(post: NewsPost) {
+    void useNewsStore.getState().markDone([post.guid]);
+  }
+
+  function handleToggleRead(post: NewsPost) {
+    void useNewsStore.getState().setRead([post.guid], !post.read);
   }
 
   function renderEmpty() {
@@ -140,6 +151,7 @@ export function NewsList() {
         virtualizer={virtualizer}
         headers={headers}
         label="Posts"
+        sliding={sliding}
         renderRow={(index, offset) => {
           const post = items[index];
           return (
@@ -156,11 +168,33 @@ export function NewsList() {
               onKeyDown={handleKeyDown}
               onOpen={(guid) => openPost(guid, 'pointer')}
               onFocusRow={handleFocusRow}
-              onDone={(target) => void useNewsStore.getState().markDone([target.guid])}
-              onToggleRead={(target) => void useNewsStore.getState().setRead([target.guid], !target.read)}
+              onDone={handleDone}
+              onToggleRead={handleToggleRead}
+              sliding={sliding}
+              entering={entering.has(post.guid)}
             />
           );
         }}
+        exiting={exiting}
+        renderExitingRow={(post, offset) => (
+          <NewsRow
+            post={post}
+            showSource={scope === null}
+            index={0}
+            offset={offset}
+            open={false}
+            tabbable={false}
+            selected={false}
+            exiting
+            onToggleSelect={handleToggleSelect}
+            registerRow={registerRow}
+            onKeyDown={handleKeyDown}
+            onOpen={() => undefined}
+            onFocusRow={() => undefined}
+            onDone={handleDone}
+            onToggleRead={handleToggleRead}
+          />
+        )}
       />
     );
   }
