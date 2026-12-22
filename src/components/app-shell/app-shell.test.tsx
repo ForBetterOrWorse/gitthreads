@@ -316,7 +316,10 @@ describe('AppShell sidebar collapse', () => {
     // The new notifications button comes and goes on its own, so it must not add a second Tab stop, nor take the only one with it.
     // The end of the snap animation renders the whole footer, which would hide a missed update.
     await vi.waitFor(() => expect(useSidebarCollapseStore.getState().snapPhase).toBeNull());
-    const tabStops = () => within(footer).getAllByRole('button').filter((button) => button.tabIndex === 0);
+    const tabStops = () =>
+      within(footer)
+        .getAllByRole('button')
+        .filter((button) => button.tabIndex === 0);
     const loadButton = () => within(footer).queryByRole('button', { name: names[0] });
     act(() => loadButton()!.focus());
     act(() => useInboxStore.setState({ incoming: null }));
