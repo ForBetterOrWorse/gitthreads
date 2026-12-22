@@ -96,7 +96,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 | ------------------------------------------ | ---------- | ------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Inbox sync                                 | App        | The app. For an unreadable sign-in, the user            | App banner                                                                        |
 | Activity, state, and branch checks         | App        | The app. A thread that keeps failing is marked checked  | Nothing                                                                           |
-| Check status                               | App        | The app                                                 | Nothing. The row keeps its last status                                            |
+| Check status                               | App        | The app                                                 | Nothing. The row keeps its last status and draft icon                             |
 | CI links, team fetch, update check, alerts | App        | The app                                                 | Nothing                                                                           |
 | News check                                 | App        | The app                                                 | Nothing, unless no post is stored: the empty screen says when the next check runs |
 | GitHub status check                        | App        | The app                                                 | The last good result, then an unknown state once that result is too old           |

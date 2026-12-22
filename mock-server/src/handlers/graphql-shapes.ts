@@ -846,8 +846,8 @@ export function issueBranchShape(conversation: MockIssueConversation | MockPullR
 
 /** `issueOrPullRequest` for a `CheckStatusBatch` alias: the fields of `PullRequestCheckStatusFields`. Its state is the one `PullRequestChecks` reports. */
 export function checkStatusShape(pullRequest: MockPullRequestConversation) {
-  const { checks } = pullRequest;
-  return { __typename: 'PullRequest', commits: { nodes: [{ commit: { statusCheckRollup: checks ? { state: checks.state } : null } }] } };
+  const { checks, isDraft } = pullRequest;
+  return { __typename: 'PullRequest', isDraft, commits: { nodes: [{ commit: { statusCheckRollup: checks ? { state: checks.state } : null } }] } };
 }
 
 /** `discussion` for a `StateBatch` alias. */

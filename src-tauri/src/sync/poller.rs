@@ -907,8 +907,8 @@ impl Syncer {
         }
     }
 
-    /// Reads the check status of the candidate pull requests while the window is in view. A status
-    /// is not an update to its thread and no alert reads it, so this takes no baseline.
+    /// Reads the draft flag and check status of the candidate pull requests while the window is in
+    /// view. Neither is an update to its thread and no alert reads them, so this takes no baseline.
     async fn check_statuses(&mut self, token: &SecretString) -> Result<(), Failure> {
         if !*self.shared.window_visible.borrow() {
             return Ok(());
@@ -4663,7 +4663,7 @@ mod tests {
         harness.mark_first_sync_done();
     }
 
-    /// Answers pull request 1 as failing, 2 as having no checks, and 3 as unreadable.
+    /// Answers pull request 1 as failing, 2 as a draft with no checks, and 3 as unreadable.
     async fn mount_check_status_answer(server: &MockServer) {
         Mock::given(method("POST"))
             .and(path("/graphql"))
@@ -4678,6 +4678,7 @@ mod tests {
                     let rollup = (number == 1).then(|| json!({"state": "FAILURE"}));
                     AliasAnswer::Value(json!({"issueOrPullRequest": {
                         "__typename": "PullRequest",
+                        "isDraft": number == 2,
                         "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]},
                     }}))
                 },
@@ -4704,6 +4705,7 @@ mod tests {
                 "t2" => None,
                 _ => Some(ThreadCheckStatus::Running),
             };
+            thread.is_draft = thread.id == "t2";
         }
         let unread = threads::unread_item_count(lock_db(&harness.shared.db).as_ref().unwrap());
         let mut syncer = harness.syncer();
@@ -4715,6 +4717,33 @@ mod tests {
         // The second tick reads the same statuses, so only the first reloads the list.
         assert_eq!(harness.recorder.inbox_changes(), [Vec::<String>::new()]);
         assert_eq!(harness.recorder.badges(), [unread.unwrap()]);
+        assert!(harness.recorder.alert_batches().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_store_a_changed_draft_flag_in_a_repository_the_user_can_only_read() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        arrange_open_pull_requests(&server, &harness).await;
+        harness.execute(
+            "UPDATE thread SET is_author = 0, check_status = NULL, is_draft = (id = 't1')",
+        );
+        mount_check_status_answer(&server).await;
+        let listed = || {
+            let db = lock_db(&harness.shared.db);
+            threads::list_for_ui(db.as_ref().unwrap()).unwrap()
+        };
+        let mut expected = listed();
+        for thread in &mut expected {
+            thread.is_draft = thread.id == "t2";
+        }
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+        tick(&mut syncer).await;
+
+        assert_eq!(listed(), expected);
+        assert_eq!(harness.recorder.inbox_changes(), [Vec::<String>::new()]);
         assert!(harness.recorder.alert_batches().is_empty());
     }
 

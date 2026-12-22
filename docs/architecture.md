@@ -186,7 +186,10 @@ The branch check exists because GitHub sends no notification when a branch is de
 
 ### Check status
 
-A finished check doesn't move a pull request's `updated_at`, so the activity check never sees it, and a separate request runs on every good poll (`docs/adr/2026-12-21-check-status-every-poll.md`). `CHECK_STATUS_CANDIDATE_SQL` picks the pull requests to ask about, and the list applies the same rule when it reads rows, so a stored status never shows on a pull request the app has stopped asking about.
+The activity check reads a pull request only when its thread's `updated_at` moves. A finished check doesn't move it, and the app can't count on a draft change to. So a separate request reads both on every good poll (`docs/adr/2026-12-21-check-status-every-poll.md`, `docs/adr/2026-12-23-draft-flag-every-poll.md`).
+
+- **Two rules.** `LISTED_OPEN_PULL_REQUEST_SQL` picks the pull requests to ask about, because every one of them shows a draft or open icon. `HAS_CHECK_STATUS_SQL` picks the narrower set that has a check status. Both the write and the list apply it, so other pull requests' checks never reload the list or show on a row.
+- **The conversation header takes draft or open from the thread,** because a saved conversation keeps the state it was fetched with until the thread updates.
 
 ### Classification
 
@@ -294,7 +297,7 @@ Zustand stores in `src/store/` hold the UI's state, and components read them thr
 
 ### Held changes
 
-The list must not move while the user reads it, so `inbox-store` keeps two snapshots: what the screen shows and the newest data. A held sync copies only check statuses onto the shown snapshot. Why the app holds changes, and what it blocks, is in `docs/behavior.md`, "New notifications and posts".
+The list must not move while the user reads it, so `inbox-store` keeps two snapshots: what the screen shows and the newest data. A held sync copies only check statuses and draft flags onto the shown snapshot. Why the app holds changes, and what it blocks, is in `docs/behavior.md`, "New notifications and posts".
 
 ### Optimistic actions
 

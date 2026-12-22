@@ -195,7 +195,7 @@ function takeLiveStatuses(shown: Thread[], incoming: Thread[]): Thread[] {
     if (held === undefined) {
       return thread;
     }
-    const isDraft = thread.subjectType === 'PullRequest' && thread.subjectState === 'open' && held.subjectState === 'open' ? held.isDraft : thread.isDraft;
+    const isDraft = thread.subjectState === 'open' && held.subjectState === 'open' ? held.isDraft : thread.isDraft;
     if (held.checkStatus === thread.checkStatus && isDraft === thread.isDraft) {
       return thread;
     }
