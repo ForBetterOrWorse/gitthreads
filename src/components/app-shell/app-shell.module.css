@@ -127,12 +127,22 @@
 .region {
   block-size: 100%;
   overflow: hidden;
+  position: relative;
 }
 
-/* The region clips anything outside its box, so the ring is drawn inset. */
+/* The region clips the native outline and its descendants can paint over it, so draw the ring on an inset frame above the pane. */
 .region:focus-visible {
+  outline: none;
+}
+
+.region:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
   outline: var(--focus-outline-width) solid var(--focus-outlineColor);
   outline-offset: var(--focus-outline-offset);
+  pointer-events: none;
 }
 
 .separator {
