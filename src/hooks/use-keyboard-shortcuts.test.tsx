@@ -153,6 +153,23 @@ describe('useKeyboardShortcuts', () => {
       expect(useInboxStore.getState().newItemCount()).toBe(1);
     });
 
+    it('should clear a Source filter that would hide the held post, and keep the read filter', async () => {
+      const user = userEvent.setup();
+      installTauriMocks({ mark_news_seen: () => undefined });
+      useViewStore.setState({ screen: 'news' });
+      useViewStore.getState().setNewsFilters({ sources: ['blog'], readStates: ['unread'], labels: ['Copilot'] });
+      useNewsStore.setState({
+        posts: [],
+        incoming: [{ guid: 'fresh', source: 'changelog', title: 'Fresh post', url: 'https://github.blog/changelog/fresh', publishedAt: '2026-06-02T12:00:00Z', kind: null, labels: [], read: false }],
+        loaded: true,
+      });
+      render(<Harness />);
+
+      await user.keyboard('n');
+
+      expect(useViewStore.getState().news.filters).toEqual({ sources: [], readStates: ['unread'], labels: [] });
+    });
+
     it('should do nothing when nothing is held', async () => {
       const user = userEvent.setup();
       render(<Harness />);

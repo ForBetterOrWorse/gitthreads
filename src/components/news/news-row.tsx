@@ -31,9 +31,15 @@ type NewsRowProps = {
   onFocusRow: (guid: string) => void;
   onDone: (post: NewsPost) => void;
   onToggleRead: (post: NewsPost) => void;
+  /** Rows slide to a new offset instead of jumping while the list changes. */
+  sliding?: boolean;
+  /** The row just joined the list and fades in. */
+  entering?: boolean;
+  /** A decorative copy of a row that just left the list, kept briefly so it can fade out. */
+  exiting?: boolean;
 };
 
-export function NewsRow({ post, showSource, index, offset, open, tabbable, selected, onToggleSelect, registerRow, onOpen, onKeyDown, onFocusRow, onDone, onToggleRead }: NewsRowProps) {
+export function NewsRow({ post, showSource, index, offset, open, tabbable, selected, onToggleSelect, registerRow, onOpen, onKeyDown, onFocusRow, onDone, onToggleRead, sliding = false, entering = false, exiting = false }: NewsRowProps) {
   const unread = !post.read;
   const labels = post.labels.join(', ');
   // GitHub's page shows the first label and how many more. The row's name and the post header list them all.
@@ -84,6 +90,9 @@ export function NewsRow({ post, showSource, index, offset, open, tabbable, selec
       onOpen={onOpen}
       onKeyDown={onKeyDown}
       onFocusRow={onFocusRow}
+      sliding={sliding}
+      entering={entering}
+      exiting={exiting}
     >
       <div className={styles.titleLine}>
         <div title={post.title} className={styles.title}>

@@ -20,7 +20,7 @@ export function loadHeldPosts() {
   const view = useViewStore.getState();
   view.setNewsScope(null);
   view.setNewsQuery('');
-  view.setNewsFilters({ ...view.news.filters, labels: [] });
+  view.setNewsFilters({ sources: [], readStates: view.news.filters.readStates, labels: [] });
   // Makes the list render the row even when it is scrolled out of view.
   view.setNewsFocusedId(firstGuid);
   requestAnimationFrame(() => focusWithRing(findRow(firstGuid)));

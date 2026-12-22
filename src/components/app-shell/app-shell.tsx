@@ -233,7 +233,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
       <AppBanners session={session} onReplaceToken={onReplaceToken} onBannerDismissed={() => refreshRef.current?.focus()} />
       <Group className={snapPhase === null ? styles.group : `${styles.group} ${styles[snapPhase]}`} orientation="horizontal" defaultLayout={mainLayout.defaultLayout} onLayoutChange={handleMainLayoutChange} onLayoutChanged={handleMainLayoutChanged}>
         {/* The collapsed width fits one icon button and its padding. The sidebar keeps its pixel width when the window resizes, because one that scaled with the window could shrink past the snap point and collapse on its own. */}
-        <Panel id="nav" panelRef={navPanelRef} groupResizeBehavior="preserve-pixel-size" defaultSize="20%" minSize={SIDEBAR_MIN_SIZE} maxSize="40%" collapsible collapsedSize="3rem">
+        <Panel id="nav" panelRef={navPanelRef} groupResizeBehavior="preserve-pixel-size" defaultSize="20%" minSize={SIDEBAR_MIN_SIZE} maxSize="40%" collapsible collapsedSize="3.5rem">
           <div className={styles.navClip}>
             <div className={collapsed ? `${styles.nav} ${styles.navCollapsed}` : `${styles.nav} ${styles.navOpen}`}>
               <nav ref={navRef} aria-label={inNews ? 'News navigation' : 'Inbox navigation'} data-pane="navigation" className={collapsed ? `${styles.navBody} ${styles.stripBody}` : styles.navBody}>
