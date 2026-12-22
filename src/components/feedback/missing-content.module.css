@@ -12,7 +12,7 @@
   color: var(--fgColor-muted);
 }
 
-/* Primer's Blankslate ignores its size prop here and renders every heading at 1rem. */
+/* Primer's Blankslate draws a small heading at 1rem, and one of any size when the space is narrower than 34rem. */
 .root .heading {
   font: var(--text-title-shorthand-medium);
 }

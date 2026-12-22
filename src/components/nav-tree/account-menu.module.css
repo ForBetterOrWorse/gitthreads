@@ -1,21 +1,20 @@
 /*
- * Primer draws the indicator as a ::before on the leading visual's wrapper, with no transition. The wrapper has no
- * stable attribute to select, so the rule matches its class by name.
+ * Primer draws the indicator as a ::before on the leading visual's wrapper, with no transition.
  */
-.button[data-notification-indicator='leadingVisual'] :global([class*='LeadingVisual'])::before {
+.button[data-notification-indicator='leadingVisual'] [data-component='leadingVisual']::before {
   opacity: 1;
   transition: opacity var(--motion-duration-micro) var(--motion-easing-linear);
   background-color: var(--update-bg);
 }
 
 @starting-style {
-  .button[data-notification-indicator='leadingVisual'] :global([class*='LeadingVisual'])::before {
+  .button[data-notification-indicator='leadingVisual'] [data-component='leadingVisual']::before {
     opacity: 0;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .button[data-notification-indicator='leadingVisual'] :global([class*='LeadingVisual'])::before {
+  .button[data-notification-indicator='leadingVisual'] [data-component='leadingVisual']::before {
     transition: none;
   }
 }

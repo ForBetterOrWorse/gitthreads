@@ -1,0 +1,147 @@
+# Primer workarounds
+
+Where the app's code exists because of how Primer (`@primer/react`) behaves, for developers who report issues upstream or upgrade Primer. Ordinary styling choices are left out. Behavior that comes from the system or the webview is in `docs/platform-notes.md`.
+
+## How to use this doc
+
+- **After a Primer upgrade,** go through each entry's recheck step, then update its version and date.
+- **To recheck with a test,** remove the workaround and run the named test. Each one fails on 38.49.0 without the workaround, so if it passes, Primer has changed and the workaround can go.
+- **For a missing option,** check the release notes and props for a new option first. The test still fails until the app uses it.
+- **When adding a workaround,** add an entry in the same change.
+
+Each entry has a kind:
+
+- **Bug:** Primer does something it likely doesn't intend.
+- **Missing option:** the default is reasonable, but nothing turns it off or changes it.
+- **Intentional design:** Primer works as meant, and the app needs something else.
+
+"None found" means a search of the `primer/react` issues and pull requests on 2026-12-22 turned up no report. Nothing here has been reported from this project.
+
+## Keyboard and focus
+
+### Menus and dialogs can't ask for a focus ring
+
+- **Primer:** calls plain `focus()` when a menu opens, moves, or closes, with no way to pass `focusVisible`. WebKit is the main cause: after a mouse click it draws no ring for a script's `focus()`, even from a key press (`docs/platform-notes.md`, "Keyboard").
+- **Without the workaround:** click a menu button, then press Esc or an arrow key. Focus lands in the right place, but no ring shows where.
+- **Workaround:** `showFocusRingAfterKeys` in `src/hooks/focus-pane.ts`, installed in `src/main.tsx`, asks for the ring on every `focus()` call after a key press.
+- **Kind:** missing option.
+- **Confirmed:** 38.49.0, 2026-12-22, in a WKWebView on macOS 26.6.2, on a test page with the real menu components. 38.50.0 calls `focus()` the same way.
+- **Upstream:** none found.
+- **Recheck:** in the real app or a WKWebView, remove the workaround, then click a menu button and press Esc. Playwright's WebKit does not show the problem. The `showFocusRingAfterKeys` test in `src/hooks/focus-pane.test.tsx` checks only that the ring is asked for.
+- **If fixed:** first switch the app's own plain `focus()` calls that follow a key press to `focusWithRing`, such as the one in `src/components/thread-list/use-list-navigation.ts`. The workaround covers those too. Then remove it and its test. A WebKit fix makes both steps unnecessary.
+
+### Right doesn't open a menu
+
+- **Primer:** `ActionMenu` opens on Right only for a submenu.
+- **Without the workaround:** in the collapsed sidebar, Right does nothing on a button with a menu. In the expanded sidebar, Right expands a row.
+- **Workaround:** `openOnRightArrow` in `src/components/nav-strip/nav-strip-menu-button.tsx` passes Right on as Enter. `src/components/nav-tree/account-menu.tsx` uses it too.
+- **Kind:** intentional design.
+- **Confirmed:** 38.49.0 and 38.50.0, 2026-12-22.
+- **Upstream:** none found.
+- **Recheck:** "should open the collapsed menu on Right" in `src/components/nav-tree/account-menu.test.tsx`.
+- **If changed:** remove `openOnRightArrow` and its two uses.
+
+### Up and Down open a menu from its button
+
+- **Primer:** a closed menu's button opens it on Up and Down, and remembers the key to pick which item gets focus the next time.
+- **Without the workaround:** in the collapsed sidebar, a vertical toolbar, Up and Down open a menu instead of moving to the next button.
+- **Workaround:** `NavToolbar` in `src/components/nav-strip/nav-toolbar.tsx` handles the arrow keys in the capture phase and stops them before the button sees them.
+- **Kind:** intentional design. It suits a button that stands alone.
+- **Confirmed:** 38.49.0 and 38.50.0, 2026-12-22.
+- **Upstream:** none found.
+- **Recheck:** change `onKeyDownCapture` to `onKeyDown`, then run "should move past a menu button with the arrows, open it with Right, and leave with Tab" in `src/components/nav-strip/nav-strip.test.tsx`.
+- **If changed:** keep the handler, which moves focus in the toolbar, but use `onKeyDown` and drop `stopPropagation`.
+
+### The menu anchor overrides `tabIndex`
+
+- **Primer:** `ActionMenu.Anchor` sets `tabIndex={0}` on its button, even when the button has its own value.
+- **Without the workaround:** Tab stops at the More actions button of every row, instead of treating the thread list as one stop.
+- **Workaround:** `MoreActionsButton` in `src/components/thread-list/row-actions.tsx` sets `tabIndex={-1}` after Primer's props.
+- **Kind:** bug. The default is deliberate, but dropping the button's own value is not needed for it.
+- **Confirmed:** 38.49.0 and 38.50.0, 2026-12-22.
+- **Upstream:** no report of the dropped value found. Open issue [#5477](https://github.com/primer/react/issues/5477) says the default is there so the anchor can take focus. [#2159](https://github.com/primer/react/pull/2159) put the `tabIndex` back in 2022 after its removal broke another product, and says the removal would be tried again.
+- **Recheck:** in the menu's anchor, replace `MoreActionsButton` with a plain `IconButton` that has `tabIndex={-1}`, then run "should make the list one tab stop, so Tab from the focused row leaves the list" in `src/components/thread-list/thread-list.test.tsx`.
+- **If fixed:** keep the plain `IconButton` and remove `MoreActionsButton`.
+
+### Tree type-ahead takes every printable key
+
+- **Primer:** while a `TreeView` item has focus, type-ahead stops every printable key pressed without Ctrl, Alt, or Cmd, even one that matches no item, such as `/`.
+- **Without the workaround:** with focus in the sidebar, `/`, `?`, Shift+S, and the `g` sequences do nothing.
+- **Workaround:** `src/hooks/use-keyboard-shortcuts.ts` handles those keys in the capture phase, before the tree sees them. Keys that act on list items, such as `e`, are left to the tree on purpose.
+- **Kind:** bug for keys that match no item, and a missing option for the rest.
+- **Confirmed:** 38.49.0 and 38.50.0, 2026-12-22.
+- **Upstream:** none found.
+- **Recheck:** remove `{ capture: true }` from both listener calls, then run the tests for `/`, Shift+S, and `?` under "while a tree item has focus and Primer's tree type-ahead takes printable keys" in `src/hooks/use-keyboard-shortcuts.test.tsx`.
+- **If fixed:** handle these keys in the bubble phase. Letters that match an item, such as `g`, still need the capture phase unless Primer adds a way to turn type-ahead off.
+
+### Focus entering a tree goes to its current item
+
+- **Primer:** when focus enters a `TreeView` from outside, the tree moves it to the current item with a plain `focus()`, whichever item was asked for.
+- **Without the workaround:** the ring the app asked for is lost when focus enters through another item after a mouse click.
+- **Workaround:** `navEntry` in `src/hooks/focus-pane.ts` picks the current item first, so the tree has nothing to redirect.
+- **Kind:** intentional design.
+- **Confirmed:** 38.49.0 and 38.50.0, 2026-12-22.
+- **Upstream:** none found.
+- **Recheck:** focus a tree item that isn't current from a button outside the tree, and see which item ends up with focus.
+- **If changed:** only the comment on `navEntry` goes. The app wants the current item either way.
+
+## Screen reader names
+
+### A menu item's counter joins its name
+
+- **Primer:** `ActionList.Item` sets `aria-labelledby` to its text plus its trailing visual. An `aria-label` on the item is ignored, because `aria-labelledby` wins.
+- **Without the workaround:** a screen reader says "web (3)" for a repository in a collapsed sidebar menu, and "web, 3 unread" for the same repository in the expanded sidebar.
+- **Workaround:** `NavStripMenuItem` in `src/components/nav-strip/nav-strip-menu-button.tsx` clears `aria-labelledby` and sets `aria-label`.
+- **Kind:** missing option.
+- **Confirmed:** 38.49.0 and 38.50.0, 2026-12-22.
+- **Upstream:** none found.
+- **Recheck:** remove only `aria-labelledby={undefined}`, then run "should name a button and a menu item with its unread count" in `src/components/nav-strip/nav-strip.test.tsx`.
+- **If fixed:** remove `aria-labelledby={undefined}` and keep `aria-label`.
+
+### A label tooltip replaces the button's name
+
+- **Primer:** a `Tooltip` with `type="label"` points the button's `aria-labelledby` at the tooltip, so the button's own content no longer names it.
+- **Without the workaround:** while the sidebar is collapsed, a screen reader hears only the login on the account button, not that an update is waiting.
+- **Workaround:** `src/components/nav-tree/account-menu.tsx` uses `type="description"` while an update waits.
+- **Kind:** intentional design.
+- **Confirmed:** 38.49.0 and 38.50.0, 2026-12-22.
+- **Upstream:** none found.
+- **Recheck:** set `type="label"`, then run "should name the collapsed menu button by the login and the waiting update" in `src/components/nav-tree/account-menu.test.tsx`.
+- **If changed:** use `type="label"` always.
+
+## Text fields
+
+### Autocomplete finishes the typed text
+
+- **Primer:** `Autocomplete` fills the field with the highlighted item when its `text` starts with what the user typed. No prop turns this off.
+- **Without the workaround:** in Settings, typing "dep" as a bot name turns the field into "dependabot", so a shorter name is hard to enter.
+- **Workaround:** `src/components/settings/add-bot-field.tsx` starts each item's `text` with a zero-width space so it never matches, and shows the real name through `children`.
+- **Kind:** missing option.
+- **Confirmed:** 38.49.0 and 38.50.0, 2026-12-22.
+- **Upstream:** none found.
+- **Recheck:** set `text` to the plain login, then run "should leave typed text as typed instead of completing it into a suggested bot" in `src/components/settings/auto-done-settings.test.tsx`.
+- **If fixed:** turn completion off with the new option and pass the plain login as `text`.
+
+## Layout and appearance
+
+Confirmed by reading the source of 38.49.0 and 38.50.0 on 2026-12-22. Upstream: none found, except where a link is given. To recheck, remove the override and look at the place named in the second column.
+
+| Primer's behavior                                                                                                                        | What the user would see                                                                              | Workaround, and what to remove                                                                                                                                                                                                                | Kind               |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| An unavailable `ActionList.Item` puts its reason after the trailing visual, which then gets the margin meant for parts that aren't last. | In a row's More actions menu while offline, the unavailable item's key hint sits left of the others. | The margin rule in `src/components/thread-list/action-menu-items.module.css`.                                                                                                                                                                 | Bug                |
+| `Button` never gets narrower than its content.                                                                                           | A long login pushes the account button's caret out of a narrow sidebar.                              | The `.account` rules for `button`, `buttonContent`, and `text` in `src/components/app-shell/app-shell.module.css`.                                                                                                                            | Missing option     |
+| `Autocomplete` keeps space for a check mark on every row, even in a list where nothing is ever selected.                                 | A gap at the start of each bot suggestion in Settings.                                               | The `ActionList.Selection` rule in `src/components/settings/add-bot-field.module.css`.                                                                                                                                                        | Missing option     |
+| `NavList.SubNav` indents a sub-item by 8px, whether or not its parent has an icon.                                                       | In the Settings sidebar, a sub-page's label starts left of its parent's label.                       | The `NavList.SubNav` rule in `src/components/settings/settings-page.module.css`.                                                                                                                                                              | Missing option     |
+| `TreeView` hides screen reader text with `position: absolute` and leaves containing it to the page.                                      | Focusing a row far down the sidebar scrolls the whole window and leaves a gap at the bottom.         | `position: relative` on `.navBody` in `src/components/app-shell/app-shell.module.css`.                                                                                                                                                        | Intentional design |
+| `Timeline` draws its line past the last badge, and `clipSidebar` trims only the item's padding.                                          | The line runs on beside a long last item in a conversation.                                          | The `.timeline` `::before` rules in `src/components/conversation/conversation-timeline.module.css`. `showTrailingConnector` ([#9122](https://github.com/primer/react/pull/9122)), merged but not in 38.50.0, may replace the last-item rules. | Missing option     |
+| `Timeline` badges have `z-index: 1`, and `Timeline` doesn't contain it.                                                                  | Badges can draw above a layer that has no higher `z-index`.                                          | `isolation: isolate` on `.timeline`, in the same file.                                                                                                                                                                                        | Intentional design |
+| `Blankslate` headings are 1rem at `size="small"`, and at every size when the space is narrower than 34rem.                               | A small heading over missing content.                                                                | `.root .heading` in `src/components/feedback/missing-content.module.css`. Open [#8757](https://github.com/primer/react/pull/8757) removes `size="small"`, which the app uses in three places.                                                 | Intentional design |
+| `Blankslate.PrimaryAction` is always green.                                                                                              | Try again would look like the view's main action.                                                    | A plain `Button` in `src/components/feedback/missing-content.tsx` and `src/components/thread-list/empty-list.tsx`. 38.50.0 adds `Blankslate.DefaultAction`, which may replace it.                                                             | Missing option     |
+| `Banner` has no neutral variant.                                                                                                         | A second yellow or red box under a banner that already gives the reason.                             | `MutedBox` in `src/components/feedback/message-banner.tsx` (`docs/adr/2026-12-05-error-banner-scope.md`).                                                                                                                                     | Missing option     |
+| `Banner` has no live role.                                                                                                               | Screen readers don't announce a banner that appears.                                                 | `useAnnounceOnShow` (`docs/architecture.md`, "Screen reader announcements"). Keep it for messages that aren't banners.                                                                                                                        | Intentional design |
+| `Link` underlines at rest only with `inline`, and only inside an element with `data-a11y-link-underlines="true"`.                        | Links inside a sentence have no underline until hovered.                                             | The `underline` prop in `src/components/link.tsx`.                                                                                                                                                                                            | Intentional design |
+| `@primer/primitives` 11.10.1 has no color for a mention of the signed-in user, which github.com has.                                     | Mentions of the user don't match github.com.                                                         | `--color-user-mention-fg` in `src/global.css`.                                                                                                                                                                                                | Missing option     |
+
+## Tests only
+
+`src/test/setup.ts` stubs `scrollIntoView` for `TreeView` and the Popover API for `Tooltip`. jsdom lacks both, so the stubs depend on jsdom, not on a Primer fix.
