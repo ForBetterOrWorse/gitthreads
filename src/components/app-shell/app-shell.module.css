@@ -45,7 +45,7 @@
 }
 
 .navCollapsed {
-  inline-size: 3rem;
+  inline-size: 3.5rem;
 }
 
 /* Each state has its own animation name, so a second snap during the first starts the fade again. */
@@ -88,7 +88,7 @@
 }
 
 .stripBody {
-  padding-inline: var(--base-size-8);
+  padding-inline: var(--base-size-12);
 }
 
 .navFooter {
