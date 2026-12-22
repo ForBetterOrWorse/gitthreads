@@ -138,7 +138,7 @@ impl GitHubClient {
 mod tests {
     use super::*;
     use crate::github::test_support::mock_client;
-    use chrono::Utc;
+    use jiff::Timestamp;
     use serde_json::json;
     use wiremock::matchers::{body_json, header, header_exists, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -266,19 +266,19 @@ mod tests {
             .respond_with(ResponseTemplate::new(403).insert_header("retry-after", "30"))
             .mount(&server)
             .await;
-        let before = Utc::now();
+        let before = Timestamp::now();
         let error = client_get(&server).await.unwrap_err();
         let RequestError::RateLimited { resume_at } = error else {
             panic!("expected RateLimited, got {error:?}");
         };
-        let wait = (resume_at - before).num_seconds();
+        let wait = (resume_at - before).as_secs();
         assert!((29..=31).contains(&wait), "wait was {wait}");
     }
 
     #[tokio::test]
     async fn should_map_403_with_remaining_zero_to_rate_limited_at_reset() {
         let server = MockServer::start().await;
-        let reset = Utc::now().timestamp() + 600;
+        let reset = Timestamp::now().as_second() + 600;
         Mock::given(method("GET"))
             .respond_with(
                 ResponseTemplate::new(403)
@@ -291,7 +291,7 @@ mod tests {
         let RequestError::RateLimited { resume_at } = error else {
             panic!("expected RateLimited, got {error:?}");
         };
-        assert_eq!(resume_at.timestamp(), reset);
+        assert_eq!(resume_at.as_second(), reset);
     }
 
     #[tokio::test]

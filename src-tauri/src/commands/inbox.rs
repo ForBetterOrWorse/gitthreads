@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use tauri::{AppHandle, Manager};
 
 use crate::actions::{self, NetworkAction};
@@ -20,7 +20,7 @@ pub fn read_inbox(
     db: &ClosableDb,
     sync: SyncStatus,
     rate_limit_hold: Option<RateLimitHold>,
-    next_sync_at: Option<DateTime<Utc>>,
+    next_sync_at: Option<Timestamp>,
 ) -> Result<Inbox, AppError> {
     let db = lock_db(db);
     let (threads, queue_failing) = match db.as_ref() {
@@ -70,7 +70,7 @@ async fn run_network(
     ids: Vec<String>,
 ) -> Result<ActionOutcome, AppError> {
     let state = app.state::<AppState>();
-    let outcome = actions::enqueue(&state.db, ids, action.wanted(), Utc::now())?;
+    let outcome = actions::enqueue(&state.db, ids, action.wanted(), Timestamp::now())?;
     state.notify_action_queue();
     alerts::refresh_badge(&app);
     Ok(outcome)

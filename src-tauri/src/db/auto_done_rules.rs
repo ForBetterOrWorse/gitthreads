@@ -1,7 +1,8 @@
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use rusqlite::{Connection, params};
 
 use crate::dto::AutoDoneRule;
+use crate::timestamp::rfc3339_secs;
 
 /// One On rule and when it was turned on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,16 +32,13 @@ pub fn set(
     conn: &Connection,
     rule: AutoDoneRule,
     enabled: bool,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> rusqlite::Result<()> {
     if enabled {
         conn.execute(
             "INSERT INTO auto_done_rule (rule, enabled_at) VALUES (?1, ?2)
              ON CONFLICT (rule) DO NOTHING",
-            params![
-                rule.as_str(),
-                now.to_rfc3339_opts(SecondsFormat::Secs, true)
-            ],
+            params![rule.as_str(), rfc3339_secs(now)],
         )?;
     } else {
         conn.execute(
@@ -53,13 +51,14 @@ pub fn set(
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
 
     use super::*;
     use crate::db::test_support::temp_db;
 
-    fn at(day: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 1, day, 0, 0, 0).unwrap()
+    fn at(day: u32) -> Timestamp {
+        format!("2026-01-{day:02}T00:00:00Z")
+            .parse::<Timestamp>()
+            .unwrap()
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Deserializer};
 
 use crate::dto::{CiConclusion, CiJob, CiRunOutcome};
@@ -14,9 +14,9 @@ use crate::links::require_github;
 /// How long before the notification a run may have finished. GitHub delivers a notification some
 /// seconds after the run ends; the window is kept narrow so a second failed run of the same
 /// workflow a few minutes later does not match the first thread.
-const WINDOW_BEFORE: Duration = Duration::minutes(2);
+const WINDOW_BEFORE: SignedDuration = SignedDuration::from_mins(2);
 /// How long after the notification a run may have finished, to absorb clock differences.
-const WINDOW_AFTER: Duration = Duration::minutes(1);
+const WINDOW_AFTER: SignedDuration = SignedDuration::from_mins(1);
 
 const TITLE_BRANCH_SUFFIX: &str = " branch";
 const TITLE_BRANCH_SEPARATOR: &str = " for ";
@@ -232,7 +232,7 @@ pub fn parse_title(title: &str) -> Option<CiTitle> {
 pub fn match_runs<'a>(
     title: &CiTitle,
     viewer_login: &str,
-    notified_at: DateTime<Utc>,
+    notified_at: Timestamp,
     runs: &'a [RawRun],
 ) -> RunMatch<'a> {
     let earliest = notified_at - WINDOW_BEFORE;
@@ -246,8 +246,10 @@ pub fn match_runs<'a>(
                 .triggering_actor
                 .as_ref()
                 .is_some_and(|actor| actor.login == viewer_login)
-            && DateTime::parse_from_rfc3339(&run.updated_at)
-                .is_ok_and(|at| (earliest..=latest).contains(&at.with_timezone(&Utc)))
+            && run
+                .updated_at
+                .parse::<Timestamp>()
+                .is_ok_and(|at| (earliest..=latest).contains(&at))
     });
     match (fitting.next(), fitting.next()) {
         (None, _) => RunMatch::None,
@@ -281,7 +283,7 @@ pub enum CiMatch {
 pub fn resolve_match(
     title: &CiTitle,
     viewer_login: &str,
-    notified_at: DateTime<Utc>,
+    notified_at: Timestamp,
     runs: &[RawRun],
 ) -> Result<CiMatch, AppError> {
     Ok(match match_runs(title, viewer_login, notified_at, runs) {
@@ -396,10 +398,8 @@ mod tests {
     const CAPTURED_TITLE: &str =
         "Notification test workflow run failed for test/ci-notification branch";
 
-    fn at(value: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(value)
-            .unwrap()
-            .with_timezone(&Utc)
+    fn at(value: &str) -> Timestamp {
+        value.parse::<Timestamp>().unwrap()
     }
 
     fn title() -> CiTitle {

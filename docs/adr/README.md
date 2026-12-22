@@ -2,8 +2,10 @@
 
 An ADR keeps the reason for a decision that shapes later work. A decision gets one only when it passes one of these tests:
 
-- **It is costly to reverse.** Examples: the storage layout, the sync strategy, the token boundary, a new dependency.
+- **It is costly to reverse.** Examples: the storage layout, the sync strategy, the token boundary.
 - **A constraint outside the app forces it.** Examples: a call GitHub's API doesn't have, a rate limit, an operating system limit.
+
+Name that cost or constraint, or skip the ADR.
 
 Having weighed alternatives is not a test, because every design choice has some. How a feature looks, reads, and responds, including how it shows an error, goes in the reference doc that covers it, with the reason: `docs/behavior.md`, `docs/error-handling.md`, `docs/architecture.md`, or `.claude/rules/ui.md`.
 

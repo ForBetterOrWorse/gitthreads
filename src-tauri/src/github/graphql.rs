@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use secrecy::SecretString;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -105,7 +105,7 @@ const BUDGET_WINDOW_MINUTES: i64 = 60;
 /// The last `rateLimit.remaining` a GraphQL response reported.
 #[derive(Debug, Default)]
 pub struct GraphqlBudget {
-    observed: Mutex<Option<(i64, DateTime<Utc>)>>,
+    observed: Mutex<Option<(i64, Timestamp)>>,
 }
 
 impl GraphqlBudget {
@@ -113,7 +113,8 @@ impl GraphqlBudget {
         *self
             .observed
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((remaining, Utc::now()));
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((remaining, Timestamp::now()));
     }
 
     pub fn remaining(&self) -> Option<i64> {
@@ -122,7 +123,9 @@ impl GraphqlBudget {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         observed
-            .filter(|(_, at)| Utc::now() - *at < Duration::minutes(BUDGET_WINDOW_MINUTES))
+            .filter(|(_, at)| {
+                Timestamp::now() - *at < SignedDuration::from_mins(BUDGET_WINDOW_MINUTES)
+            })
             .map(|(remaining, _)| remaining)
     }
 }
@@ -1288,8 +1291,8 @@ pub(crate) fn close_reason(state_reason: Option<&str>) -> Option<CloseReason> {
 
 fn is_later(candidate: &str, baseline: &str) -> bool {
     match (
-        DateTime::parse_from_rfc3339(candidate),
-        DateTime::parse_from_rfc3339(baseline),
+        candidate.parse::<Timestamp>(),
+        baseline.parse::<Timestamp>(),
     ) {
         (Ok(candidate), Ok(baseline)) => candidate >= baseline,
         _ => candidate >= baseline,
@@ -1604,11 +1607,8 @@ fn search_query(owner: &str, name: &str, title: &str) -> String {
 }
 
 fn distance_secs(a: &str, b: &str) -> i64 {
-    match (
-        DateTime::parse_from_rfc3339(a),
-        DateTime::parse_from_rfc3339(b),
-    ) {
-        (Ok(a), Ok(b)) => (a - b).num_seconds().abs(),
+    match (a.parse::<Timestamp>(), b.parse::<Timestamp>()) {
+        (Ok(a), Ok(b)) => (a - b).as_secs().abs(),
         _ => i64::MAX,
     }
 }

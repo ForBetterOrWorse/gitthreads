@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use rusqlite::{Connection, params};
 use secrecy::SecretString;
 use serde::Deserialize;
@@ -207,7 +207,7 @@ fn queue_after_delete(conn: &mut Connection, thread_id: &str) -> rusqlite::Resul
             thread_id,
             &switches,
             auto_done::Trigger::UserAction,
-            Utc::now(),
+            Timestamp::now(),
         )?;
     tx.commit()?;
     Ok(queued)
@@ -540,9 +540,7 @@ mod tests {
 
     #[test]
     fn should_map_each_request_error_to_its_kind() {
-        let resume_at = chrono::DateTime::parse_from_rfc3339("2026-11-16T06:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        let resume_at = "2026-11-16T06:00:00Z".parse::<Timestamp>().unwrap();
         let request = |error| DeleteBranchFailure::Request { error };
         let denied = |message: &str| {
             refused_with(BranchRefusal::GithubDenied {
@@ -779,9 +777,7 @@ mod tests {
                         conn,
                         AutoDoneRule::YourPrMerged,
                         true,
-                        chrono::DateTime::parse_from_rfc3339("2026-11-10T00:00:00Z")
-                            .unwrap()
-                            .with_timezone(&Utc),
+                        "2026-11-10T00:00:00Z".parse::<Timestamp>().unwrap(),
                     )
                     .unwrap();
                 }
@@ -835,9 +831,7 @@ mod tests {
                 conn,
                 AutoDoneRule::YourPrMerged,
                 true,
-                chrono::DateTime::parse_from_rfc3339("2026-11-10T00:00:00Z")
-                    .unwrap()
-                    .with_timezone(&Utc),
+                "2026-11-10T00:00:00Z".parse::<Timestamp>().unwrap(),
             )
             .unwrap();
         }
@@ -1288,9 +1282,7 @@ mod tests {
                 conn,
                 AutoDoneRule::YourPrMerged,
                 true,
-                chrono::DateTime::parse_from_rfc3339("2026-11-10T00:00:00Z")
-                    .unwrap()
-                    .with_timezone(&Utc),
+                "2026-11-10T00:00:00Z".parse::<Timestamp>().unwrap(),
             )
             .unwrap();
         }

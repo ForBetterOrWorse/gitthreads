@@ -9,11 +9,13 @@ pub mod memory;
 pub mod session;
 pub mod validated;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use log::LevelFilter;
 use tauri::Runtime;
 use tauri::plugin::TauriPlugin;
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
+
+use crate::timestamp::rfc3339_secs;
 
 pub use event::DiagEvent;
 
@@ -79,7 +81,7 @@ pub fn plugin<R: Runtime>(mock_mode: bool) -> TauriPlugin<R> {
         .format(|out, message, record| {
             out.finish(format_args!(
                 "{} {:<5} {}",
-                Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
+                rfc3339_secs(Timestamp::now()),
                 record.level(),
                 message
             ));

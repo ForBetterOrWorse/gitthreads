@@ -1,11 +1,13 @@
 use std::str::FromStr;
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::error::AppError;
 use crate::github_status::GithubStatus;
 use crate::news::Source;
+use crate::timestamp::rfc3339_secs;
 
 /// A bot's login as the app stores and compares it: lowercase, without the `[bot]` suffix REST
 /// adds (`Dependabot[bot]` becomes `dependabot`).
@@ -769,9 +771,9 @@ pub struct RateLimitHold {
 }
 
 impl RateLimitHold {
-    pub fn new(resume_at: chrono::DateTime<chrono::Utc>) -> Self {
+    pub fn new(resume_at: Timestamp) -> Self {
         Self {
-            resume_at: resume_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            resume_at: rfc3339_secs(resume_at),
         }
     }
 }

@@ -9,7 +9,7 @@ pub mod teams;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
 use reqwest::redirect::Policy;
 use reqwest::{Client, RequestBuilder};
@@ -120,7 +120,7 @@ impl GitHubClient {
         api: limits::Api,
         error: RequestError,
         headers: &reqwest::header::HeaderMap,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> RequestError {
         match error {
             RequestError::RateLimited { resume_at } => RequestError::RateLimited {
@@ -134,12 +134,12 @@ impl GitHubClient {
     }
 
     /// Receives the latest rate-limit resume time across both APIs each time it changes.
-    pub fn subscribe_rate_limit_hold(&self) -> tokio::sync::watch::Receiver<Option<DateTime<Utc>>> {
+    pub fn subscribe_rate_limit_hold(&self) -> tokio::sync::watch::Receiver<Option<Timestamp>> {
         self.gate.subscribe()
     }
 
     /// The latest rate-limit resume time across both APIs, while it is still in the future.
-    pub fn rate_limit_hold(&self) -> Option<DateTime<Utc>> {
+    pub fn rate_limit_hold(&self) -> Option<Timestamp> {
         self.gate.hold_at(self.clock.now())
     }
 

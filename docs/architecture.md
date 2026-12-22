@@ -26,6 +26,7 @@ Rust core, `src-tauri/src/`:
 | `actions.rs`           | Action queue worker and local triage writes                                                              |
 | `alerts.rs`            | Desktop alert triggers, posting, clicks, the dock badge                                                  |
 | `links.rs`             | GitHub page URLs for threads and event fragments                                                         |
+| `timestamp.rs`         | The text formats for times in the database and the types the UI sees                                     |
 | `clipboard.rs`         | The system clipboard, held open while the app runs                                                       |
 | `news/`                | GitHub's changelog and blog feeds: client, parsing, sanitizing, check loop                               |
 | `github_status/`       | GitHub's status page: client, parsing, check loop                                                        |
@@ -343,5 +344,5 @@ Primer's `Banner` has no live role, so the polite live region (`src/components/l
 
 These `cargo audit` findings are accepted for now (checked 2026-12-22). Any other finding still needs a decision.
 
-- **RUSTSEC-2026-0543** (`chrono`, unmaintained, no vulnerability): a direct dependency. Revisit when a maintained release or a move to `jiff` or `time` is worth it.
+- **RUSTSEC-2026-0543** (`chrono`, unmaintained, no vulnerability): only in `Cargo.lock`, never compiled. `serde_with`, which `tauri-utils` uses, lists it as an optional dependency, and `cargo audit` reads the whole lockfile. The app uses `jiff`.
 - **RUSTSEC-2026-0370, 0371, and 0372** (`zvariant`, `zbus_names`, `zvariant_derive`, unmaintained): they enter only on Linux, through the credential store and Tauri's plugins.

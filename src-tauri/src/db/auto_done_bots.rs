@@ -1,7 +1,8 @@
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use rusqlite::{Connection, params};
 
 use crate::dto::AutoDoneRule;
+use crate::timestamp::rfc3339_secs;
 
 /// A bot with its own switches, and which of them are On.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,18 +50,18 @@ pub fn list(conn: &Connection) -> rusqlite::Result<Vec<AutoDoneBotRow>> {
 
 /// Lists a bot with every switch Off. Returns false, and changes nothing, when the bot is already
 /// listed. It opens no transaction, so a caller that already holds one can use it.
-pub fn insert(conn: &Connection, login: &str, now: DateTime<Utc>) -> rusqlite::Result<bool> {
+pub fn insert(conn: &Connection, login: &str, now: Timestamp) -> rusqlite::Result<bool> {
     let added = conn.execute(
         "INSERT INTO auto_done_bot (login, added_at) VALUES (?1, ?2)
          ON CONFLICT (login) DO NOTHING",
-        params![login, now.to_rfc3339_opts(SecondsFormat::Secs, true)],
+        params![login, rfc3339_secs(now)],
     )?;
     Ok(added > 0)
 }
 
 /// Lists a bot. Each Bots switch that is On starts On for the bot, with the same `enabled_at`.
 /// A bot already listed is left as it is.
-pub fn add(conn: &Connection, login: &str, now: DateTime<Utc>) -> rusqlite::Result<()> {
+pub fn add(conn: &Connection, login: &str, now: Timestamp) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
     if insert(&tx, login, now)? {
         tx.execute(
@@ -90,18 +91,14 @@ pub fn set(
     login: &str,
     rule: AutoDoneRule,
     enabled: bool,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> rusqlite::Result<()> {
     assert!(rule.is_bot_rule(), "{rule:?} is not a Bots switch");
     if enabled {
         conn.execute(
             "INSERT INTO auto_done_bot_rule (login, rule, enabled_at) VALUES (?1, ?2, ?3)
              ON CONFLICT (login, rule) DO NOTHING",
-            params![
-                login,
-                rule.as_str(),
-                now.to_rfc3339_opts(SecondsFormat::Secs, true)
-            ],
+            params![login, rule.as_str(), rfc3339_secs(now)],
         )?;
     } else {
         conn.execute(
@@ -114,14 +111,15 @@ pub fn set(
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
 
     use super::*;
     use crate::db::auto_done_rules;
     use crate::db::test_support::temp_db;
 
-    fn at(day: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 1, day, 0, 0, 0).unwrap()
+    fn at(day: u32) -> Timestamp {
+        format!("2026-01-{day:02}T00:00:00Z")
+            .parse::<Timestamp>()
+            .unwrap()
     }
 
     #[test]

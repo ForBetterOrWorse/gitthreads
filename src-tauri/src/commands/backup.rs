@@ -2,6 +2,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use jiff::{Timestamp, ZonedDateTime};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, FilePath};
@@ -41,7 +42,7 @@ pub enum ImportOutcome {
 fn default_file_name() -> String {
     format!(
         "gitthreads-backup-{}.{FILE_EXTENSION}",
-        chrono::Local::now().format("%Y-%m-%d")
+        ZonedDateTime::now().date()
     )
 }
 
@@ -198,7 +199,7 @@ fn merge_in_transaction(
     backup: &crate::backup::format::Backup,
 ) -> Result<ImportSummary, BackupError> {
     let tx = conn.transaction().map_err(|_| BackupError::Other)?;
-    let summary = import::merge(&tx, backup, chrono::Utc::now())?;
+    let summary = import::merge(&tx, backup, Timestamp::now())?;
     tx.commit().map_err(|_| BackupError::Other)?;
     Ok(summary)
 }

@@ -1,6 +1,6 @@
 use std::sync::atomic::AtomicBool;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use secrecy::SecretString;
 use tokio::time::Instant;
 
@@ -40,16 +40,9 @@ async fn find_pr(
         .rest_get("CiRuns", &runs_path, token, None)
         .await?
         .json()?;
-    let ci_match = DateTime::parse_from_rfc3339(&thread.updated_at)
-        .ok()
-        .and_then(|at| {
-            resolve_match(
-                &thread.title,
-                viewer_login,
-                at.with_timezone(&Utc),
-                &runs.workflow_runs,
-            )
-            .ok()
+    let ci_match =
+        thread.updated_at.parse::<Timestamp>().ok().and_then(|at| {
+            resolve_match(&thread.title, viewer_login, at, &runs.workflow_runs).ok()
         });
     let link = pr_for_branch(
         &thread.title,

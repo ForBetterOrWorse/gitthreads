@@ -1,4 +1,4 @@
-use chrono::{SecondsFormat, Utc};
+use jiff::Timestamp;
 use rusqlite::{Connection, Row, types::Type};
 
 use super::format::{
@@ -10,6 +10,7 @@ use crate::db::{account, alert_rules, auto_done_bots, auto_done_rules, permissio
 use crate::dto::{
     AlertScope, AttentionCategory, AutoDoneRule, CloseReason, SubjectState, SubjectType,
 };
+use crate::timestamp::rfc3339_secs;
 
 fn conversion_error(index: usize, message: &'static str) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(index, Type::Text, message.into())
@@ -25,7 +26,7 @@ pub fn build(conn: &Connection, preferences: BackupPreferences) -> rusqlite::Res
     Ok(Backup {
         format: BACKUP_FORMAT.to_owned(),
         version: BACKUP_VERSION,
-        exported_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+        exported_at: rfc3339_secs(Timestamp::now()),
         preferences,
         accounts,
     })

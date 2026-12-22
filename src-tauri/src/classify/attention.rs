@@ -1,4 +1,4 @@
-use chrono::DateTime;
+use jiff::Timestamp;
 use regex::Regex;
 
 use crate::dto::{AttentionCategory, CloseReason, SubjectState, SubjectType, UpdateKind};
@@ -248,10 +248,7 @@ impl ActivityFacts {
 }
 
 pub(crate) fn is_after(candidate: &str, anchor: &str) -> bool {
-    match (
-        DateTime::parse_from_rfc3339(candidate),
-        DateTime::parse_from_rfc3339(anchor),
-    ) {
+    match (candidate.parse::<Timestamp>(), anchor.parse::<Timestamp>()) {
         (Ok(candidate), Ok(anchor)) => candidate > anchor,
         _ => candidate > anchor,
     }

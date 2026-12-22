@@ -109,6 +109,8 @@ pub async fn run_check_status(
 
 #[cfg(test)]
 mod tests {
+    use jiff::Timestamp;
+
     use super::*;
     use crate::db::test_support::temp_db;
 
@@ -156,7 +158,7 @@ mod tests {
             "queued_done",
             crate::db::action_queue::Wanted::Done,
             crate::db::action_queue::Origin::User,
-            chrono::Utc::now(),
+            Timestamp::now(),
         )
         .unwrap();
 

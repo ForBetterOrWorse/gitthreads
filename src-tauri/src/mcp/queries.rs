@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use chrono::DateTime;
+use jiff::Timestamp;
 use regex::Regex;
 use rusqlite::{Connection, params};
 use serde::Serialize;
@@ -338,8 +338,8 @@ pub fn get_thread(conn: &Connection, thread_id: &str) -> Result<ThreadDetail, Mc
 
 fn is_newer(candidate: &str, baseline: &str) -> bool {
     match (
-        DateTime::parse_from_rfc3339(candidate),
-        DateTime::parse_from_rfc3339(baseline),
+        candidate.parse::<Timestamp>(),
+        baseline.parse::<Timestamp>(),
     ) {
         (Ok(candidate), Ok(baseline)) => candidate > baseline,
         _ => candidate > baseline,

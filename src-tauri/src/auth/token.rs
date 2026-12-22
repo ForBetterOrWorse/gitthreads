@@ -1,4 +1,4 @@
-use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use reqwest::header::HeaderMap;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
@@ -7,6 +7,7 @@ use crate::config::Config;
 use crate::dto::{Account, SignInError};
 use crate::github::GitHubClient;
 use crate::github::limits::RequestError;
+use crate::timestamp::rfc3339_secs;
 
 const CLASSIC_PREFIX: &str = "ghp_";
 const OAUTH_ACCESS_PREFIX: &str = "gho_";
@@ -113,7 +114,7 @@ fn sign_in_error(error: RequestError) -> SignInError {
         RequestError::Unauthorized => SignInError::Invalid,
         RequestError::Offline => SignInError::Offline,
         RequestError::RateLimited { resume_at } => SignInError::RateLimited {
-            resume_at: resume_at.to_rfc3339_opts(SecondsFormat::Secs, true),
+            resume_at: rfc3339_secs(resume_at),
         },
         RequestError::NotFound
         | RequestError::Forbidden(_)
@@ -168,15 +169,9 @@ pub(crate) fn check_scopes(granted: &[String]) -> Result<(), SignInError> {
 /// `2026-11-23 07:00:00 UTC` becomes `2026-11-23T07:00:00Z`. Absent or unreadable gives `None`.
 pub(crate) fn token_expires_at(headers: &HeaderMap) -> Option<String> {
     let raw = headers.get(EXPIRY_HEADER)?.to_str().ok()?.trim();
-    let parsed = match raw.strip_suffix(" UTC") {
-        Some(naive) => NaiveDateTime::parse_from_str(naive, "%Y-%m-%d %H:%M:%S")
-            .ok()?
-            .and_utc(),
-        None => DateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S %z")
-            .ok()?
-            .with_timezone(&Utc),
-    };
-    Some(parsed.to_rfc3339_opts(SecondsFormat::Secs, true))
+    let with_offset = raw.replace(" UTC", " +0000");
+    let expires_at = Timestamp::strptime("%Y-%m-%d %H:%M:%S %z", with_offset).ok()?;
+    Some(rfc3339_secs(expires_at))
 }
 
 #[cfg(test)]
@@ -289,6 +284,19 @@ mod tests {
             validate(&server, "github_pat_mock").await,
             Err(SignInError::NotClassic)
         );
+    }
+
+    #[test]
+    fn should_read_the_token_expiry_in_utc_or_with_an_offset() {
+        for (raw, expected) in [
+            ("2026-11-23 07:00:00 UTC", Some("2026-11-23T07:00:00Z")),
+            ("2026-11-23 07:00:00 -0800", Some("2026-11-23T15:00:00Z")),
+            ("2026-11-23 07:00:00", None),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(EXPIRY_HEADER, raw.parse().unwrap());
+            assert_eq!(token_expires_at(&headers).as_deref(), expected, "{raw}");
+        }
     }
 
     #[tokio::test]
@@ -428,8 +436,8 @@ mod tests {
             panic!("expected RateLimited");
         };
         // The gate may push the time later than GitHub's reset, never earlier.
-        let resume_at = DateTime::parse_from_rfc3339(&resume_at).unwrap();
-        assert!(resume_at.timestamp() >= 4_102_444_800);
+        let resume_at = resume_at.parse::<Timestamp>().unwrap();
+        assert!(resume_at.as_second() >= 4_102_444_800);
     }
 
     #[tokio::test]

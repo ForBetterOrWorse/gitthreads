@@ -73,7 +73,7 @@ pub async fn mark_news_seen(app: AppHandle) -> Result<(), AppError> {
 mod tests {
     use std::sync::Mutex;
 
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
 
     use super::*;
     use crate::db::test_support::temp_db;
@@ -85,7 +85,7 @@ mod tests {
             guid: "a".to_owned(),
             title: "A".to_owned(),
             url: "https://github.blog/changelog/a".to_owned(),
-            published_at: Utc.with_ymd_and_hms(2026, 12, 1, 10, 0, 0).unwrap(),
+            published_at: "2026-12-01T10:00:00Z".parse::<Timestamp>().unwrap(),
             kind: None,
             labels: vec![],
             body_html: "<p>Body</p>".to_owned(),

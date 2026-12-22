@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use chrono::DateTime;
+use jiff::Timestamp;
 use rusqlite::{Connection, Transaction};
 
 use crate::actions::RecentlyDone;
@@ -61,8 +61,8 @@ pub fn parse_subject_number(url: Option<&str>) -> Option<i64> {
 
 fn is_strictly_newer(candidate: &str, baseline: &str) -> bool {
     match (
-        DateTime::parse_from_rfc3339(candidate),
-        DateTime::parse_from_rfc3339(baseline),
+        candidate.parse::<Timestamp>(),
+        baseline.parse::<Timestamp>(),
     ) {
         (Ok(candidate), Ok(baseline)) => candidate > baseline,
         _ => candidate != baseline,
@@ -675,7 +675,7 @@ mod tests {
             "queued",
             action_queue::Wanted::Done,
             action_queue::Origin::User,
-            chrono::Utc::now(),
+            Timestamp::now(),
         )
         .unwrap();
         let recently_done = std::sync::Arc::new(RecentlyDone::default());
