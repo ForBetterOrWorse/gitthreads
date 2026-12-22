@@ -66,12 +66,12 @@ Each entry has a kind:
 ### Tree type-ahead takes every printable key
 
 - **Primer:** while a `TreeView` item has focus, type-ahead stops every printable key pressed without Ctrl, Alt, or Cmd, even one that matches no item, such as `/`.
-- **Without the workaround:** with focus in the sidebar, `/`, `?`, Shift+S, and the `g` sequences do nothing.
-- **Workaround:** `src/hooks/use-keyboard-shortcuts.ts` handles those keys in the capture phase, before the tree sees them. Keys that act on list items, such as `e`, are left to the tree on purpose.
+- **Without the workaround:** with focus in the sidebar, `/`, `?`, Shift+S, `n`, and the `g` sequences do nothing.
+- **Workaround:** `src/hooks/use-keyboard-shortcuts.ts` handles those keys in the capture phase, before the tree sees them. Keys that act on list items, such as `e`, are left to the tree on purpose, and so is `n` while there is nothing new to load.
 - **Kind:** bug for keys that match no item, and a missing option for the rest.
 - **Confirmed:** 38.49.0 and 38.50.0, 2026-12-22.
 - **Upstream:** none found.
-- **Recheck:** remove `{ capture: true }` from both listener calls, then run the tests for `/`, Shift+S, and `?` under "while a tree item has focus and Primer's tree type-ahead takes printable keys" in `src/hooks/use-keyboard-shortcuts.test.tsx`.
+- **Recheck:** remove `{ capture: true }` from both listener calls, then run the tests for `/`, Shift+S, N, and `?` under "while a tree item has focus and Primer's tree type-ahead takes printable keys" in `src/hooks/use-keyboard-shortcuts.test.tsx`.
 - **If fixed:** handle these keys in the bubble phase. Letters that match an item, such as `g`, still need the capture phase unless Primer adds a way to turn type-ahead off.
 
 ### Focus entering a tree goes to its current item

@@ -1,6 +1,7 @@
 import { InboxIcon, OrganizationIcon, PeopleIcon, RepoIcon } from '@primer/octicons-react';
 import { ActionList } from '@primer/react';
 import type { ElementType } from 'react';
+import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
 import { useViewStore, type NavKey } from '../../store/view-store';
 import { PRIORITY_ICONS } from '../nav-icons';
 import { NavStripButton } from './nav-strip-button';
@@ -18,15 +19,17 @@ const ICONS = {
   people: PeopleIcon,
 };
 
-/** The collapsed inbox sidebar: the sidebar's lists as icon buttons, with repositories in a menu per group. */
+/** The collapsed inbox sidebar: the sidebar's lists as icon buttons, with a menu for Need attention's categories and one per group of repositories. */
 export function NavStrip() {
   const current = useViewStore((state) => state.nav);
   const { tree, shown } = useSidebarLists();
 
   function listButton(navKey: NavKey, label: string, count: number, icon: ElementType) {
-    // Need attention's categories have no button of their own, so an open one marks Need attention.
-    const isCurrent = navKey.kind === 'attention' ? current.kind === 'attention' : navId(current) === navId(navKey);
-    return <NavStripButton label={label} count={count} icon={icon} current={isCurrent} onClick={() => useViewStore.getState().setNav(navKey)} />;
+    return <NavStripButton label={label} count={count} icon={icon} current={navId(current) === navId(navKey)} onClick={() => useViewStore.getState().setNav(navKey)} />;
+  }
+
+  function attentionItem(navKey: NavKey, label: string, count: number) {
+    return <NavStripMenuItem key={navId(navKey)} label={label} count={count} selected={navId(current) === navId(navKey)} onSelect={() => useViewStore.getState().setNav(navKey)} />;
   }
 
   return (
@@ -35,7 +38,15 @@ export function NavStrip() {
       {shown.bookmarked ? listButton({ kind: 'bookmarked' }, 'Bookmarked', tree.bookmarkedUnread, ICONS.bookmarked) : null}
       {shown.yourPrs ? listButton({ kind: 'authored', subject: 'pr' }, 'Your PRs', tree.authored.prs, ICONS.yourPrs) : null}
       {shown.yourIssues ? listButton({ kind: 'authored', subject: 'issue' }, 'Your issues', tree.authored.issues, ICONS.yourIssues) : null}
-      {shown.needAttention ? listButton({ kind: 'attention' }, 'Need attention', tree.attention.unread, ICONS.needAttention) : null}
+      {shown.needAttention ? (
+        <NavStripMenuButton label="Need attention" count={tree.attention.unread} icon={ICONS.needAttention} current={current.kind === 'attention'}>
+          <ActionList.Group>
+            <ActionList.GroupHeading>Need attention</ActionList.GroupHeading>
+            {attentionItem({ kind: 'attention' }, 'All items', tree.attention.unread)}
+            {shown.categories.map((category) => attentionItem({ kind: 'attention', category }, ATTENTION_LABELS[category], tree.attention.categories[category]))}
+          </ActionList.Group>
+        </NavStripMenuButton>
+      ) : null}
       {OWNER_GROUPS.map((group) => {
         // An owner whose repositories are all turned off would head an empty part of the menu.
         const owners = shown.groups[group.key].filter((owner) => owner.repos.length > 0);

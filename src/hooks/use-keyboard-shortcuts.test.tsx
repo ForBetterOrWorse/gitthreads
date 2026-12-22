@@ -135,6 +135,24 @@ describe('useKeyboardShortcuts', () => {
       expect(useViewStore.getState().nav).toEqual({ kind: 'repo', repo: 'acme/frontend' });
     });
 
+    it('should load the held posts, not the held notifications, on the news screen', async () => {
+      const user = userEvent.setup();
+      installTauriMocks({ mark_news_seen: () => undefined });
+      useViewStore.setState({ screen: 'news' });
+      useNewsStore.setState({
+        posts: [],
+        incoming: [{ guid: 'fresh', source: 'changelog', title: 'Fresh post', url: 'https://github.blog/changelog/fresh', publishedAt: '2026-06-02T12:00:00Z', kind: null, labels: [], read: false }],
+        loaded: true,
+      });
+      render(<Harness />);
+      holdNewThread();
+
+      await user.keyboard('n');
+
+      expect(useNewsStore.getState().newPostGuids()).toEqual([]);
+      expect(useInboxStore.getState().newItemCount()).toBe(1);
+    });
+
     it('should do nothing when nothing is held', async () => {
       const user = userEvent.setup();
       render(<Harness />);
@@ -646,6 +664,27 @@ describe('useKeyboardShortcuts', () => {
       await user.keyboard('?');
 
       expect(onShowShortcuts).toHaveBeenCalledTimes(1);
+    });
+
+    it('should load the held items with N', async () => {
+      const user = userEvent.setup();
+      renderWithTree();
+      act(() => useInboxStore.setState({ incoming: [...useInboxStore.getState().threads, thread({ id: 'c', title: 'Gamma', updatedAt: '2026-06-02T12:00:00Z' })] }));
+
+      await user.keyboard('n');
+
+      expect(useInboxStore.getState().newItemCount()).toBe(0);
+      await vi.waitFor(() => expect(screen.getByRole('row', { name: /Gamma/ })).toHaveFocus());
+    });
+
+    it('should leave N to the type-ahead when nothing is held', async () => {
+      const user = userEvent.setup();
+      renderWithTree();
+      act(() => screen.getByRole('treeitem', { name: 'Elsewhere' }).focus());
+
+      await user.keyboard('n');
+
+      expect(screen.getByRole('treeitem', { name: 'Need attention' })).toHaveFocus();
     });
 
     it('should leave a letter such as e to the type-ahead instead of running a triage action', async () => {

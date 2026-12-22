@@ -94,7 +94,8 @@ Opening a thread moves focus into its conversation, because opening is a request
 
 The sidebar collapses to a narrow strip of icons, for a user who wants the width for the list and the conversation. The strip has the same lists as the sidebar, on the inbox and the news screen, and a dot marks each one with unread items.
 
-- **Repositories sit in a menu per owner group.** Repositories have no icons of their own to tell them apart, and a user can have dozens. For the same reason, Need attention opens its whole list, and its categories are only in the expanded sidebar. On the news screen, All posts is a button and each source is a menu of its types or sections.
+- **Repositories sit in a menu per owner group.** Repositories have no icons of their own to tell them apart, and a user can have dozens. On the news screen, All posts is a button and each source is a menu of its types or sections.
+- **Need attention is a menu too.** All items opens the whole list, and each category follows, so every list in the expanded sidebar is also in the strip. The whole list takes a second click, in exchange for reaching a category without expanding the sidebar.
 - **Choosing a list leaves the sidebar collapsed.** The strip is a way to work, not a shortcut to the full sidebar.
 - **The strip has the tree's keys.** It is a vertical toolbar with one Tab stop. Up and Down move between buttons, and Right opens a menu, as it expands a row in the tree. Collapsing the sidebar doesn't change how the user moves through it. Primer opens a menu on Up and Down, and the strip turns that off, because those keys move between buttons.
 - **No button or setting collapses the sidebar.** The user drags its border, focuses the border and presses the arrow keys, or presses Cmd+Shift+S (Ctrl+Shift+S on Windows and Linux). A button would take a place in the footer for something most users set once, and the keyboard already does everything a drag does.- **Cmd+Shift+S over the usual sidebar keys.** Cmd+B is bold in GitHub's Markdown editor, Cmd+. is Cancel on macOS, and Cmd+0 resets zoom by convention. Finder's Option+Cmd+S would be Ctrl+Alt+S on Windows, which types a letter on some keyboard layouts.
@@ -325,6 +326,8 @@ The hold has rules that keep the screen honest:
 - Updates skip the hold when the user can't be disturbed by them: a sync while the window is unfocused or another screen shows, a Refresh click, an import, and the first sync after sign-in.
 
 The dock badge and desktop alerts are never held.
+
+With keyboard shortcuts on, N loads what the footer button offers, from any pane. The button shows the key after its text, as Primer does for a button with a label, and in its tooltip while the sidebar is collapsed. A single key fits because loading is frequent and harmless. The period key, which loads new posts on some social sites, opens the web editor on GitHub.
 
 The GitHub news screen holds posts the same way, so the footer button always counts what the screen in view would gain. While the window is focused and the news screen shows posts, a scheduled news check holds its posts and the button counts unread posts the list lacks. The inbox count doesn't show there, and the news count doesn't show on the inbox. Loading shows the held posts in All posts, with the search, sources, and labels cleared, and marks them seen. Read and Done on a post apply to the held posts too, so loading them never undoes either. A check from Refresh, a check while the window is unfocused or another screen shows, and a check that fills an empty list show at once.
 

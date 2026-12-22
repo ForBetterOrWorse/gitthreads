@@ -44,6 +44,21 @@ describe('NavStrip', () => {
     expect(button('Your PRs')).toBeInTheDocument();
   });
 
+  it('should open the whole Need attention list or one category from its menu', async () => {
+    const user = userEvent.setup();
+    renderStrip();
+
+    await user.click(button('Need attention'));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Mentioned you' }));
+    expect(useViewStore.getState().nav).toEqual({ kind: 'attention', category: 'mention' });
+    expect(button('Need attention')).toHaveAttribute('aria-current', 'page');
+
+    await user.click(button('Need attention'));
+    expect(await screen.findByRole('menuitemradio', { name: 'Mentioned you' })).toBeChecked();
+    await user.click(screen.getByRole('menuitemradio', { name: 'All items' }));
+    expect(useViewStore.getState().nav).toEqual({ kind: 'attention' });
+  });
+
   it('should name a button and a menu item with its unread count', async () => {
     const user = userEvent.setup();
     renderStrip();
