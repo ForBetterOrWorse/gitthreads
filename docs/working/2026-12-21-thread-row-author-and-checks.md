@@ -42,28 +42,28 @@ A second, separate piece of work makes the sidebar collapsible to a narrow strip
 
 ## Task overview
 
-| Task | Phase                     | Depends on    | Parallel with             | PR  | Status  |
-| ---- | ------------------------- | ------------- | ------------------------- | --- | ------- |
-| 1.1  | 1. Data in Rust           | none          | none (same files as 1.2)  | 1   | Not started |
-| 1.2  | 1. Data in Rust           | 1.1           | none                      | 1   | Not started |
-| 1.3  | 1. Data in Rust           | 1.1           | 1.2, 1.4 (different files) | 1  | Not started |
-| 1.4  | 1. Data in Rust           | 1.1           | 1.2, 1.3 (different files) | 1  | Not started |
-| 2.1  | 2. Row and filter         | 1.1, 1.3      | 2.2                       | 1   | Not started |
-| 2.2  | 2. Row and filter         | 1.1, 1.3      | 2.1, 2.3                  | 1   | Not started |
-| 2.3  | 2. Row and filter         | 1.4, 2.1      | 2.2                       | 1   | Not started |
-| 3.1  | 3. Docs                   | 2.1, 2.2, 2.3 | none                      | 1   | Not started |
-| 4.1  | 4. Collapsible sidebar    | none          | none (`app-shell.tsx`)    | 2   | Not started |
-| 4.2  | 4. Collapsible sidebar    | 4.1           | none (`app-shell.tsx` with 4.4) | 2 | Not started |
-| 4.3  | 4. Collapsible sidebar    | 4.2           | 4.4                       | 2   | Not started |
-| 4.4  | 4. Collapsible sidebar    | 4.1           | 4.3 (not with 4.2: both edit `app-shell.tsx`) | 2 | Not started |
-| 4.5  | 4. Collapsible sidebar    | 4.1–4.4       | none                      | 2   | Not started |
+| Task | Phase                  | Depends on    | Parallel with                                 | PR  | Status      |
+| ---- | ---------------------- | ------------- | --------------------------------------------- | --- | ----------- |
+| 1.1  | 1. Data in Rust        | none          | none (same files as 1.2)                      | 1   | Not started |
+| 1.2  | 1. Data in Rust        | 1.1           | none                                          | 1   | Not started |
+| 1.3  | 1. Data in Rust        | 1.1           | 1.2, 1.4 (different files)                    | 1   | Not started |
+| 1.4  | 1. Data in Rust        | 1.1           | 1.2, 1.3 (different files)                    | 1   | Not started |
+| 2.1  | 2. Row and filter      | 1.1, 1.3      | 2.2                                           | 1   | Not started |
+| 2.2  | 2. Row and filter      | 1.1, 1.3      | 2.1, 2.3                                      | 1   | Not started |
+| 2.3  | 2. Row and filter      | 1.4, 2.1      | 2.2                                           | 1   | Not started |
+| 3.1  | 3. Docs                | 2.1, 2.2, 2.3 | none                                          | 1   | Not started |
+| 4.1  | 4. Collapsible sidebar | none          | none (`app-shell.tsx`)                        | 2   | Not started |
+| 4.2  | 4. Collapsible sidebar | 4.1           | none (`app-shell.tsx` with 4.4)               | 2   | Not started |
+| 4.3  | 4. Collapsible sidebar | 4.2           | 4.4                                           | 2   | Not started |
+| 4.4  | 4. Collapsible sidebar | 4.1           | 4.3 (not with 4.2: both edit `app-shell.tsx`) | 2   | Not started |
+| 4.5  | 4. Collapsible sidebar | 4.1–4.4       | none                                          | 2   | Not started |
 
 ## Pull requests
 
-| PR  | Branch                      | Base   | Phases  |
-| --- | --------------------------- | ------ | ------- |
+| PR  | Branch                       | Base   | Phases  |
+| --- | ---------------------------- | ------ | ------- |
 | 1   | `feat/row-author-and-checks` | `main` | 1, 2, 3 |
-| 2   | `feat/collapsible-sidebar`  | `main` | 4       |
+| 2   | `feat/collapsible-sidebar`   | `main` | 4       |
 
 The two are independent; either can merge first.
 
@@ -85,14 +85,14 @@ The two are independent; either can merge first.
 
 ### New fields
 
-| Where                 | Name                | Values |
-| --------------------- | ------------------- | ------ |
-| `thread` column, `Thread` | `author_login` / `authorLogin` | GitHub login; `NULL` for a deleted account or a subject without an author |
-| `thread` column, `Thread` | `author_avatar_url` / `authorAvatarUrl` | URL or `NULL` |
+| Where                     | Name                                       | Values                                                                                                                                                                                                                                                        |
+| ------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `thread` column, `Thread` | `author_login` / `authorLogin`             | GitHub login; `NULL` for a deleted account or a subject without an author                                                                                                                                                                                     |
+| `thread` column, `Thread` | `author_avatar_url` / `authorAvatarUrl`    | URL or `NULL`                                                                                                                                                                                                                                                 |
 | `thread` column, `Thread` | `author_association` / `authorAssociation` | `owner`, `member`, `collaborator`, `contributor`, or `NULL` (first-time contributor, `NONE`, `MANNEQUIN`, or not checked). One Rust function maps GitHub's `CommentAuthorAssociation` to `Option<AuthorAssociation>` for both the thread and the conversation |
-| `ConversationAuthor` | `association` | Same `Option<AuthorAssociation>`, from the comment's, review's, or post's own `authorAssociation` |
-| `thread` column only  | `can_write_base`    | Whether the user has `WRITE`, `MAINTAIN`, or `ADMIN` on the pull request's base repository. Used only to pick candidates, so it stays out of `Thread` ("Send only what the UI reads", `AGENTS.md`) |
-| `thread` column, `Thread` | `check_status` / `checkStatus` | `passing`, `failing`, `running`, or `NULL` (no checks, not a candidate, or not fetched yet) |
+| `ConversationAuthor`      | `association`                              | Same `Option<AuthorAssociation>`, from the comment's, review's, or post's own `authorAssociation`                                                                                                                                                             |
+| `thread` column only      | `can_write_base`                           | Whether the user has `WRITE`, `MAINTAIN`, or `ADMIN` on the pull request's base repository. Used only to pick candidates, so it stays out of `Thread` ("Send only what the UI reads", `AGENTS.md`)                                                            |
+| `thread` column, `Thread` | `check_status` / `checkStatus`             | `passing`, `failing`, `running`, or `NULL` (no checks, not a candidate, or not fetched yet)                                                                                                                                                                   |
 
 ## Phase 1: data in Rust
 
@@ -111,7 +111,15 @@ The two are independent; either can merge first.
   fragment PullRequestCheckStatusFields on IssueOrPullRequest {
     __typename
     ... on PullRequest {
-      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup {
+              state
+            }
+          }
+        }
+      }
     }
   }
   ```
