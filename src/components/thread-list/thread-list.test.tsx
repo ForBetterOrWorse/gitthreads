@@ -223,7 +223,7 @@ describe('ThreadList', () => {
     useInboxStore.setState({ threads: makeThreads(1) });
     render(<ThreadList />);
     const row = screen.getByRole('row', { name: /Thread 0 #1,/ });
-    const stops = [row, within(row).getByRole('checkbox'), ...['Mark as done', 'Mark as read', 'Remove bookmark', 'More actions'].map((name) => within(row).getByRole('button', { name }))];
+    const stops = [row, within(row).getByRole('checkbox'), ...['Mark as done', 'Mark as read', 'Open on GitHub', 'More actions'].map((name) => within(row).getByRole('button', { name }))];
 
     focusFirstRow();
     for (const stop of stops.slice(1)) {
@@ -823,11 +823,11 @@ describe('ThreadList', () => {
 
     it('should neither open nor select the row when one of its actions is chosen', async () => {
       const user = userEvent.setup();
-      installTauriMocks({ set_bookmarked: () => ok, get_inbox: () => ({ threads: plain(2), sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }) });
+      installTauriMocks({ mark_read: () => ok, get_inbox: () => ({ threads: plain(2), sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }) });
       useInboxStore.setState({ threads: plain(2) });
       render(<ThreadList />);
 
-      await user.click(rowButton('Thread 0', 'Bookmark'));
+      await user.click(rowButton('Thread 0', 'Mark as read'));
 
       expect(useViewStore.getState().openId).toBeNull();
       expect(useViewStore.getState().selection.size).toBe(0);

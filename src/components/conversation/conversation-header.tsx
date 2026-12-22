@@ -7,7 +7,7 @@ import { itemKey } from '../../inbox/select-items';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { OpenOnGithubButton } from '../external-button';
 import { ShortcutIconButton } from '../shortcut-icon-button';
-import { actionsFor, SHORTCUT_KEYS } from '../thread-list/row-actions';
+import { actionsFor, SHORTCUT_KEYS, type RowAction } from '../thread-list/row-actions';
 import { CiRunTitle } from './ci-run-view';
 import styles from './conversation-header.module.css';
 
@@ -47,6 +47,28 @@ function stateStatus(conversation: Conversation): StateStatus | null {
 export function ConversationHeader({ thread, attention = null, conversation, unavailableReason, titleId }: ConversationHeaderProps) {
   const number = thread.number ?? conversation?.number ?? null;
   const status = conversation ? stateStatus(conversation) : null;
+  const key = itemKey(thread.id, attention?.category);
+  const { main, secondary } = actionsFor(thread, attention);
+
+  function renderAction({ kind, label, icon }: RowAction) {
+    const reason = reasonFor(kind, unavailableReason);
+    return (
+      <ShortcutIconButton
+        key={kind}
+        inActionBar
+        icon={icon}
+        aria-label={label}
+        description={reason ?? undefined}
+        shortcut={SHORTCUT_KEYS[kind]}
+        aria-disabled={reason !== null}
+        onClick={() => {
+          if (reason === null) {
+            runTriageAction(kind, [key]);
+          }
+        }}
+      />
+    );
+  }
 
   return (
     <Stack as="header" justify="center" gap="condensed" padding="normal" className={styles.header}>
@@ -68,26 +90,9 @@ export function ConversationHeader({ thread, attention = null, conversation, una
         </div>
         <Stack direction="horizontal" wrap="wrap" align="center" justify="end" gap="condensed" className={styles.actions}>
           <ActionBar aria-label="Thread actions" size="small" flush>
-            {actionsFor(thread, attention).map(({ kind, label, icon }) => {
-              const reason = reasonFor(kind, unavailableReason);
-              return (
-                <ShortcutIconButton
-                  key={kind}
-                  inActionBar
-                  icon={icon}
-                  aria-label={label}
-                  description={reason ?? undefined}
-                  shortcut={SHORTCUT_KEYS[kind]}
-                  aria-disabled={reason !== null}
-                  onClick={() => {
-                    if (reason === null) {
-                      runTriageAction(kind, [itemKey(thread.id, attention?.category)]);
-                    }
-                  }}
-                />
-              );
-            })}
-            <OpenOnGithubButton inActionBar link={{ itemKey: itemKey(thread.id, attention?.category) }} />
+            {main.map(renderAction)}
+            <OpenOnGithubButton inActionBar link={{ itemKey: key }} />
+            {secondary.map(renderAction)}
           </ActionBar>
         </Stack>
       </Stack>

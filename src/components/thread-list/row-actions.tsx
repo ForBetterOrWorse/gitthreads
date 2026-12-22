@@ -7,10 +7,10 @@ import { itemKey } from '../../inbox/select-items';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadAttention } from '../../ipc/bindings/ThreadAttention';
 import type { TriageKind } from '../../store/inbox-store';
-import { copyItemLink, openItemOnGithub } from '../conversation/open-on-github';
+import { copyItemLink } from '../conversation/open-on-github';
 import { OpenOnGithubButton } from '../external-button';
 import { ShortcutIconButton } from '../shortcut-icon-button';
-import { ActionMenuItem, CopyLinkMenuItem, OpenOnGithubMenuItem } from './action-menu-items';
+import { ActionMenuItem, CopyLinkMenuItem } from './action-menu-items';
 
 type RowActionsProps = {
   thread: Thread;
@@ -35,18 +35,16 @@ export const SHORTCUT_KEYS: Record<TriageKind, string> = {
   subscribe: 'Shift+M',
 };
 
-/** The triage actions an item offers. Done bookmarked threads offer only the bookmark toggle. An attention item toggles its own read state. */
-export function actionsFor(thread: Thread, attention: ThreadAttention | null = null): RowAction[] {
+/** The triage actions an item offers: `main` goes before Open on GitHub, and `secondary`, used less often, after it. Done bookmarked threads offer only the bookmark toggle. An attention item toggles its own read state. */
+export function actionsFor(thread: Thread, attention: ThreadAttention | null = null): { main: RowAction[]; secondary: RowAction[] } {
   const bookmark: RowAction = thread.bookmarked ? { kind: 'unbookmark', label: 'Remove bookmark', icon: BookmarkFillIcon } : { kind: 'bookmark', label: 'Bookmark', icon: BookmarkIcon };
   if (thread.isDone) {
-    return [bookmark];
+    return { main: [], secondary: [bookmark] };
   }
-  return [
-    { kind: 'done', label: 'Mark as done', icon: CheckIcon },
-    (attention ? attention.unread : isThreadUnread(thread)) ? { kind: 'read', label: 'Mark as read', icon: ReadIcon } : { kind: 'unread', label: 'Mark as unread', icon: DotFillIcon },
-    bookmark,
-    thread.unsubscribed ? { kind: 'subscribe', label: 'Subscribe', icon: BellIcon } : { kind: 'unsubscribe', label: 'Unsubscribe', icon: BellSlashIcon },
-  ];
+  return {
+    main: [{ kind: 'done', label: 'Mark as done', icon: CheckIcon }, (attention ? attention.unread : isThreadUnread(thread)) ? { kind: 'read', label: 'Mark as read', icon: ReadIcon } : { kind: 'unread', label: 'Mark as unread', icon: DotFillIcon }],
+    secondary: [thread.unsubscribed ? { kind: 'subscribe', label: 'Subscribe', icon: BellIcon } : { kind: 'unsubscribe', label: 'Unsubscribe', icon: BellSlashIcon }, bookmark],
+  };
 }
 
 /**
@@ -57,15 +55,13 @@ const MoreActionsButton = forwardRef<HTMLButtonElement, Omit<IconButtonProps, 'i
   return <IconButton {...props} ref={ref} icon={KebabHorizontalIcon} aria-label="More actions" variant="invisible" size="small" tabIndex={-1} />;
 });
 
-const IN_MENU: ReadonlySet<TriageKind> = new Set(['subscribe', 'unsubscribe']);
-
 /**
- * At most four buttons fit the row. Subscribe or Unsubscribe, Open on GitHub, and Copy link sit in a More actions menu after the other actions.
- * A done thread offers only its bookmark toggle, so Open on GitHub is a button beside it.
+ * At most four buttons fit the row, so the secondary actions and Copy link sit in a More actions menu.
+ * A done thread's only triage action is its bookmark toggle, which is a button because there is room for it.
  */
 export function RowActions({ thread, attention = null, unavailableReason, onAction }: RowActionsProps) {
   const key = itemKey(thread.id, attention?.category);
-  const actions = actionsFor(thread, attention);
+  const { main, secondary } = actionsFor(thread, attention);
 
   function run(kind: TriageKind, reason: string | null) {
     if (reason === null) {
@@ -73,29 +69,19 @@ export function RowActions({ thread, attention = null, unavailableReason, onActi
     }
   }
 
+  function renderButton({ kind, label, icon }: RowAction) {
+    const reason = reasonFor(kind, unavailableReason);
+    return (
+      <ShortcutIconButton key={kind} icon={icon} aria-label={label} description={reason ?? undefined} shortcut={SHORTCUT_KEYS[kind]} aria-disabled={reason !== null} variant="invisible" size="small" tabIndex={-1} onClick={() => run(kind, reason)} />
+    );
+  }
+
   return (
     <Stack direction="horizontal" align="center" gap="tight">
-      {actions
-        .filter(({ kind }) => !IN_MENU.has(kind))
-        .map(({ kind, label, icon }) => {
-          const reason = reasonFor(kind, unavailableReason);
-          return (
-            <ShortcutIconButton
-              key={kind}
-              icon={icon}
-              aria-label={label}
-              description={reason ?? undefined}
-              shortcut={SHORTCUT_KEYS[kind]}
-              aria-disabled={reason !== null}
-              variant="invisible"
-              size="small"
-              tabIndex={-1}
-              onClick={() => run(kind, reason)}
-            />
-          );
-        })}
+      {main.map(renderButton)}
+      <OpenOnGithubButton link={{ itemKey: key }} variant="invisible" size="small" tabIndex={-1} />
       {thread.isDone ? (
-        <OpenOnGithubButton link={{ itemKey: key }} variant="invisible" size="small" tabIndex={-1} />
+        secondary.map(renderButton)
       ) : (
         <ActionMenu>
           <ActionMenu.Anchor>
@@ -103,13 +89,10 @@ export function RowActions({ thread, attention = null, unavailableReason, onActi
           </ActionMenu.Anchor>
           <ActionMenu.Overlay align="end" width="small">
             <ActionList>
-              {actions
-                .filter(({ kind }) => IN_MENU.has(kind))
-                .map(({ kind, label, icon }) => {
-                  const reason = reasonFor(kind, unavailableReason);
-                  return <ActionMenuItem key={kind} label={label} icon={icon} shortcut={SHORTCUT_KEYS[kind]} reason={reason} onSelect={() => run(kind, reason)} />;
-                })}
-              <OpenOnGithubMenuItem onSelect={() => openItemOnGithub(key)} />
+              {secondary.map(({ kind, label, icon }) => {
+                const reason = reasonFor(kind, unavailableReason);
+                return <ActionMenuItem key={kind} label={label} icon={icon} shortcut={SHORTCUT_KEYS[kind]} reason={reason} onSelect={() => run(kind, reason)} />;
+              })}
               <CopyLinkMenuItem onSelect={() => copyItemLink(key)} />
             </ActionList>
           </ActionMenu.Overlay>
