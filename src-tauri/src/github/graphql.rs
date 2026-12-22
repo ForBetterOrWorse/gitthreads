@@ -292,7 +292,7 @@ impl ActivityKind {
 }
 
 /// What a batch reads from each thread: the timeline too, authorship and state only, the head
-/// branch only, the head commit's check status only, or the page of timeline items before a cursor.
+/// branch only, the draft flag and the head commit's check status only, or the page of timeline items before a cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Activity,
@@ -487,13 +487,12 @@ fn alias_branch(
     })
 }
 
-/// The combined check status of one alias's value of a `CheckStatusBatch` answer. `None` when the
-/// head commit has no checks.
+/// The draft flag and combined check status of one alias's value of a `CheckStatusBatch` answer.
 fn alias_check_status(
     op: &'static str,
     kind: ActivityKind,
     value: Value,
-) -> Result<Option<ThreadCheckStatus>, RequestError> {
+) -> Result<PullRequestStatus, RequestError> {
     assert_eq!(
         kind,
         ActivityKind::IssueOrPullRequest,
@@ -502,16 +501,20 @@ fn alias_check_status(
     let node = read_alias(op, value, |repository: CheckStatusRepository| {
         repository.issue_or_pull_request
     })?;
-    Ok(node
+    let checks = node
         .commits
+        .nodes
         .into_iter()
-        .flat_map(|commits| commits.nodes)
         .find_map(|node| node.commit.status_check_rollup)
         .map(|rollup| match rollup.state {
             RollupState::Success => ThreadCheckStatus::Passing,
             RollupState::Failure | RollupState::Error => ThreadCheckStatus::Failing,
             RollupState::Pending | RollupState::Expected => ThreadCheckStatus::Running,
-        }))
+        });
+    Ok(PullRequestStatus {
+        is_draft: node.is_draft,
+        checks,
+    })
 }
 
 /// Splits a batch response into one result per item, converting each alias's value with `convert`.
@@ -766,19 +769,27 @@ impl GitHubClient {
         split_batch("BranchBatch", items, response, alias_branch)
     }
 
-    /// Reads the combined check status of every pull request's head commit, in one query. Errors
-    /// split as in `activity_batch`.
+    /// Reads the draft flag of every pull request and the combined check status of its head commit,
+    /// in one query. Errors split as in `activity_batch`.
     pub async fn check_status_batch(
         &self,
         token: &SecretString,
         items: &[ActivityItem<'_>],
-    ) -> Result<Vec<Result<Option<ThreadCheckStatus>, RequestError>>, RequestError> {
+    ) -> Result<Vec<Result<PullRequestStatus, RequestError>>, RequestError> {
         let (query, variables) = check_status_batch_query(items);
         let response = self
             .send_graphql("CheckStatusBatch", &query, variables, token)
             .await?;
         split_batch("CheckStatusBatch", items, response, alias_check_status)
     }
+}
+
+/// What can change on an open pull request without a new notification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PullRequestStatus {
+    pub is_draft: bool,
+    /// `None` when the head commit has no checks.
+    pub checks: Option<ThreadCheckStatus>,
 }
 
 /// The authorship and state of one thread, without its timeline.
@@ -824,8 +835,9 @@ struct CheckStatusRepository {
 
 #[derive(Debug, Deserialize)]
 struct CheckStatusNode {
-    /// Only a pull request has it.
-    commits: Option<CheckStatusCommits>,
+    #[serde(rename = "isDraft")]
+    is_draft: bool,
+    commits: CheckStatusCommits,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2478,27 +2490,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_map_every_rollup_state_of_a_check_status_batch() {
+    async fn should_read_the_draft_flag_and_every_rollup_state_of_a_check_status_batch() {
         use ThreadCheckStatus::{Failing, Passing, Running};
         let cases = [
-            (Some("SUCCESS"), Some(Passing)),
-            (Some("FAILURE"), Some(Failing)),
-            (Some("ERROR"), Some(Failing)),
-            (Some("PENDING"), Some(Running)),
-            (Some("EXPECTED"), Some(Running)),
-            (None, None),
+            (Some("SUCCESS"), false, Some(Passing)),
+            (Some("FAILURE"), false, Some(Failing)),
+            (Some("ERROR"), false, Some(Failing)),
+            (Some("PENDING"), true, Some(Running)),
+            (Some("EXPECTED"), false, Some(Running)),
+            (None, true, None),
         ];
         let items: Vec<ActivityItem<'_>> = (0..)
             .zip(cases)
             .map(|(number, _)| item("o", number, ActivityKind::IssueOrPullRequest))
             .collect();
         let mut data = serde_json::Map::new();
-        for (index, (state, _)) in cases.iter().enumerate() {
+        for (index, (state, is_draft, _)) in cases.iter().enumerate() {
             let rollup = state.map(|state| json!({"state": state}));
             data.insert(
                 format!("t{index}"),
                 json!({"issueOrPullRequest": {
                     "__typename": "PullRequest",
+                    "isDraft": is_draft,
                     "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]},
                 }}),
             );
@@ -2518,7 +2531,8 @@ mod tests {
             .await
             .unwrap();
 
-        for ((state, expected), outcome) in cases.into_iter().zip(outcomes) {
+        for ((state, is_draft, checks), outcome) in cases.into_iter().zip(outcomes) {
+            let expected = PullRequestStatus { is_draft, checks };
             assert_eq!(outcome, Ok(expected), "{state:?}");
         }
     }

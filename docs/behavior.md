@@ -115,6 +115,7 @@ A row for an issue, pull request, or discussion shows who opened it, so the user
 - **Check status covers the pull requests the user can act on:** open ones, drafts included, that are not Done and that the user opened or can write to. Write access means access to the repository the pull request merges into, not to the fork it comes from.
 - **A check status is metadata, not an update.** A change never marks the thread unread, moves it, adds an update type, counts in the dock badge, or alerts.
 - **The app asks on every poll while the window shows,** because a check finishes without moving the thread's update time (`docs/adr/2026-12-21-check-status-every-poll.md`).
+- **The same request keeps the draft icon current** on every open pull request in the list, including those the user can only read. A draft change is metadata too, so it stays as quiet as a check status (`docs/adr/2026-12-23-draft-flag-every-poll.md`).
 
 ## Need attention
 
@@ -252,10 +253,10 @@ The user can add a bot by name and give it its own switches, which fully replace
 
 ## New notifications and posts
 
-While the window is focused, a sync never moves what the user is reading. The app holds every change a sync brings and shows a button with the count of unread list items that have new activity. Loading shows all held changes at once.
+While the window is focused, a sync doesn't move what the user is reading. The app holds the changes a sync brings and shows a button with the count of unread list items that have new activity. Loading shows all held changes at once.
 
 - **Mark as read and Mark as done on a whole thread with held updates are blocked,** because GitHub would apply them to activity the user hasn't seen. Opening such a thread doesn't mark it read until the user loads the updates.
-- **A check status is never held,** because the row would show a result that is no longer true.
+- **A check status and a draft change are never held,** because the row would show something that is no longer true. A row can enter or leave a list filtered by status or checks when one changes.
 - **Updates skip the hold when they can't disturb the user:** while the window is unfocused or another screen shows, after a Refresh click or an import, and during the first sync after sign-in.
 - **The dock badge and desktop alerts are never held.**
 - **N loads held changes from any pane.** A single key fits because loading is frequent and harmless. The period key, which loads new posts on some social sites, opens the web editor on GitHub.

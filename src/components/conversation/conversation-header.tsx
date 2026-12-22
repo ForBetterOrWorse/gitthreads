@@ -27,8 +27,18 @@ type StateStatus = 'issueOpened' | 'issueClosed' | 'issueClosedNotPlanned' | 'pu
 
 const STATE_TEXT = { open: 'Open', closed: 'Closed', merged: 'Merged', draft: 'Draft' } as const;
 
-function stateStatus(conversation: Conversation): StateStatus | null {
-  const { kind, state } = conversation;
+/**
+ * The state to show. A pull request can move between draft and ready without a new notification, so the saved conversation keeps
+ * the old one, while every poll updates the thread.
+ */
+function currentState(thread: Thread, { kind, state }: Conversation): Conversation['state'] {
+  if (kind === 'pullRequest' && thread.subjectState === 'open' && (state === 'open' || state === 'draft')) {
+    return thread.isDraft ? 'draft' : 'open';
+  }
+  return state;
+}
+
+function stateStatus({ kind, closeReason }: Conversation, state: Conversation['state']): StateStatus | null {
   if (state === null) {
     return null;
   }
@@ -39,14 +49,15 @@ function stateStatus(conversation: Conversation): StateStatus | null {
     if (state !== 'closed') {
       return 'issueOpened';
     }
-    return conversation.closeReason === 'completed' ? 'issueClosed' : 'issueClosedNotPlanned';
+    return closeReason === 'completed' ? 'issueClosed' : 'issueClosedNotPlanned';
   }
   return state === 'closed' || state === 'merged' ? 'closed' : 'open';
 }
 
 export function ConversationHeader({ thread, attention = null, conversation, unavailableReason, titleId }: ConversationHeaderProps) {
   const number = thread.number ?? conversation?.number ?? null;
-  const status = conversation ? stateStatus(conversation) : null;
+  const state = conversation ? currentState(thread, conversation) : null;
+  const status = conversation ? stateStatus(conversation, state) : null;
   const key = itemKey(thread.id, attention?.category);
   const { main, secondary } = actionsFor(thread, attention);
 
@@ -85,7 +96,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
       </Stack>
       <Stack direction="horizontal" wrap="wrap" align="center" gap="condensed">
         <div className={styles.meta}>
-          {status && conversation?.state ? <StateLabel status={status}>{STATE_TEXT[conversation.state]}</StateLabel> : null}
+          {status && state ? <StateLabel status={status}>{STATE_TEXT[state]}</StateLabel> : null}
           <span className={styles.repo}>{thread.repoFullName}</span>
         </div>
         <Stack direction="horizontal" wrap="wrap" align="center" justify="end" gap="condensed" className={styles.actions}>

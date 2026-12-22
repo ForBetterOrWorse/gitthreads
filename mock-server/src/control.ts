@@ -20,7 +20,7 @@ import { expireAccessTokens } from './handlers/oauth';
 import { type AccountName, accountNames, defaultTickAccounts, isAccountName } from './accounts';
 import { type AccountData, accountDeviceOutcomes, deviceOutcomes, githubStatusStates, isDeviceOutcome, isGithubStatusState, isScenario, type MockState, nextUpdateTime } from './mock-state';
 
-export const tickKinds = ['new', 'new-pr', 'mention', 'team-mention', 'comment-without-mention', 'comment', 'approval', 'close-issue', 'label', 'push', 'own-push', 'team-review-request', 'checks'] as const;
+export const tickKinds = ['new', 'new-pr', 'mention', 'team-mention', 'comment-without-mention', 'comment', 'approval', 'close-issue', 'label', 'push', 'own-push', 'team-review-request', 'checks', 'draft'] as const;
 
 export type TickKind = (typeof tickKinds)[number];
 
@@ -379,10 +379,29 @@ function checksTick(data: AccountData): MockThread {
   return target;
 }
 
+/**
+ * Moves the newest open pull request between draft and ready for review. Like `checksTick`, it leaves the notification and the
+ * listing as they are.
+ */
+function draftTick(data: AccountData): MockThread {
+  const target = data.inbox.threads
+    .filter((thread): thread is PullRequestThread => thread.conversation.kind === 'pullRequest' && thread.notification.repository.full_name !== ERROR_CASES_REPO && thread.conversation.state === 'OPEN')
+    .sort(oldestFirst)
+    .at(-1);
+  if (!target) {
+    throw new TickError('The inbox has no open pull request', 409);
+  }
+  target.conversation.isDraft = !target.conversation.isDraft;
+  return target;
+}
+
 export function applyTick(state: MockState, account: AccountName, kind: TickKind): { threadId: string } {
   const data = state.accounts[account];
   if (kind === 'checks') {
     return { threadId: checksTick(data).notification.id };
+  }
+  if (kind === 'draft') {
+    return { threadId: draftTick(data).notification.id };
   }
   const updatedAt = nextUpdateTime(data);
   let thread: MockThread;

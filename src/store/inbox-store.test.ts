@@ -165,6 +165,37 @@ describe('inbox store', () => {
       expect(useInboxStore.getState().threads).toEqual([makeThread('a', { checkStatus: 'failing' }), makeThread('b')]);
     });
 
+    it.each([
+      ['marked as draft', false, true],
+      ['marked ready for review', true, false],
+    ])('should show a pull request %s without announcing an update', async (_change, wasDraft, isDraft) => {
+      const announce = vi.spyOn(announcer, 'announce').mockImplementation(() => {});
+      const pullRequest = makeThread('a', { subjectType: 'PullRequest', subjectState: 'open', isDraft: wasDraft, unread: false });
+      const incoming = [{ ...pullRequest, isDraft, title: 'renamed', updatedAt: '2026-02-01T00:00:00Z' }, makeThread('b')];
+      await start(() => incoming);
+      useInboxStore.setState({ threads: [pullRequest, makeThread('b')] });
+
+      await emitSync();
+
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(incoming));
+      expect(useInboxStore.getState().threads).toEqual([{ ...pullRequest, isDraft }, makeThread('b')]);
+      expect(useInboxStore.getState().newItemCount()).toBe(0);
+      expect(announce).not.toHaveBeenCalled();
+    });
+
+    it('should hold a closed draft state until the close update is shown', async () => {
+      const pullRequest = makeThread('a', { subjectType: 'PullRequest', subjectState: 'open', isDraft: true });
+      const incoming = [{ ...pullRequest, subjectState: 'closed' as const, isDraft: false, activityAt: '2026-02-01T00:00:00Z' }, makeThread('b')];
+      await start(() => incoming);
+      useInboxStore.setState({ threads: [pullRequest, makeThread('b')] });
+
+      await emitSync();
+
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(incoming));
+      expect(useInboxStore.getState().threads[0]).toEqual(pullRequest);
+      expect(useInboxStore.getState().newItemCount()).toBe(1);
+    });
+
     it('should keep one hold id while later syncs replace the held changes, and start another after they are shown', async () => {
       let next = [makeThread('a', { activityAt: '2026-02-01T00:00:00Z' }), makeThread('b')];
       await start(() => next);

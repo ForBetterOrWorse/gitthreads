@@ -308,7 +308,7 @@ describe('POST /__mock/tick', () => {
     expect(conversation.kind === 'pullRequest' && conversation.timeline.at(-1)).toMatchObject({ type: 'review-requested', reviewer: { kind: 'team' } });
   });
 
-  it.each(['label', 'push', 'own-push', 'team-review-request'])('should answer 409 for a %s tick when nothing qualifies', async (kind) => {
+  it.each(['label', 'push', 'own-push', 'team-review-request', 'draft'])('should answer 409 for a %s tick when nothing qualifies', async (kind) => {
     const instance = await start();
 
     const response = await post(instance.url, '/__mock/tick', { kind, account: 'emptyuser' });
@@ -465,6 +465,27 @@ describe('checks tick', () => {
 
     // Four ticks on one pull request visit every status once.
     expect(new Set(states)).toEqual(new Set(['SUCCESS', 'FAILURE', 'PENDING', null]));
+    expect(after.headers.get('etag')).toBe(before.headers.get('etag'));
+    expect(await after.json()).toEqual(listed);
+  });
+});
+
+describe('draft tick', () => {
+  it('should turn an open pull request into a draft and back, and leave the notifications listing as it was', async () => {
+    const instance = await start();
+    const listing = () => fetch(`${instance.url}/notifications?all=true&per_page=50`, { headers: auth });
+    const before = await listing();
+    const listed = await before.json();
+    const tick = async () => {
+      const { conversation } = findThread(instance, await threadIdOf(await post(instance.url, '/__mock/tick', { kind: 'draft', account: 'mainuser' })));
+      return conversation.kind === 'pullRequest' && conversation.isDraft;
+    };
+
+    const first = await tick();
+    const second = await tick();
+    const after = await listing();
+
+    expect(second).toBe(!first);
     expect(after.headers.get('etag')).toBe(before.headers.get('etag'));
     expect(await after.json()).toEqual(listed);
   });

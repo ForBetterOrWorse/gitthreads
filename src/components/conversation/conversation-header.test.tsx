@@ -29,6 +29,15 @@ describe('ConversationHeader', () => {
     expect(within(screen.getByRole('banner')).getByText(label)).toBeInTheDocument();
   });
 
+  it.each([
+    { change: 'a pull request marked as draft', saved: 'open', isDraft: true, label: 'Draft' },
+    { change: 'a pull request marked ready for review', saved: 'draft', isDraft: false, label: 'Open' },
+  ] as const)('should label $change as $label while the saved conversation is older', ({ saved, isDraft, label }) => {
+    render(<ConversationHeader thread={makeThread({ subjectState: 'open', isDraft })} conversation={makeConversation({ state: saved })} unavailableReason={null} />);
+
+    expect(within(screen.getByRole('banner')).getByText(label)).toBeInTheDocument();
+  });
+
   it('should show the title with its number and the repository before the conversation loads', () => {
     render(<ConversationHeader thread={makeThread()} conversation={null} unavailableReason={null} />);
 

@@ -4,14 +4,13 @@ use rusqlite::{Connection, params};
 use secrecy::SecretString;
 
 use super::activity_check::{CheckError, MIN_BUDGET, STATE_CHUNK, record_run_failure, with_db};
-use crate::db::threads::{self, CHECK_STATUS_CANDIDATE_SQL};
+use crate::db::threads::{self, LISTED_OPEN_PULL_REQUEST_SQL};
 use crate::diagnostics::event::CheckKind;
-use crate::dto::ThreadCheckStatus;
 use crate::github::GitHubClient;
-use crate::github::graphql::{ActivityItem, ActivityKind};
+use crate::github::graphql::{ActivityItem, ActivityKind, PullRequestStatus};
 use crate::state::ClosableDb;
 
-/// A pull request whose checks the user acts on.
+/// An open pull request the list can show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub thread_id: String,
@@ -25,7 +24,7 @@ pub fn candidates(conn: &Connection) -> rusqlite::Result<Vec<Candidate>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, t.repo_owner, t.repo_name, t.subject_number
          FROM thread t
-         WHERE {CHECK_STATUS_CANDIDATE_SQL}
+         WHERE {LISTED_OPEN_PULL_REQUEST_SQL}
          ORDER BY t.updated_at DESC, t.id"
     ))?;
     stmt.query_map(params![], |row| {
@@ -41,15 +40,15 @@ pub fn candidates(conn: &Connection) -> rusqlite::Result<Vec<Candidate>> {
 
 #[derive(Debug, Default)]
 pub struct CheckStatusRun {
-    /// Whether any stored status changed.
+    /// Whether any stored draft flag or check status changed.
     pub changed: bool,
     pub error: Option<CheckError>,
 }
 
-/// Asks GitHub for the combined check status of each candidate, in requests of up to
+/// Asks GitHub for the draft flag and combined check status of each candidate, in requests of up to
 /// `STATE_CHUNK` pull requests, and stores the answers in one transaction per response. A pull
-/// request GitHub cannot read keeps its stored status. The run ends when the GraphQL budget is
-/// below `MIN_BUDGET` or a request fails.
+/// request GitHub cannot read keeps what is stored. The run ends when the GraphQL budget is below
+/// `MIN_BUDGET` or a request fails.
 pub async fn run_check_status(
     client: &GitHubClient,
     token: &SecretString,
@@ -81,7 +80,7 @@ pub async fn run_check_status(
                 break;
             }
         };
-        let answered: Vec<(&Candidate, Option<ThreadCheckStatus>)> = chunk
+        let answered: Vec<(&Candidate, PullRequestStatus)> = chunk
             .iter()
             .zip(outcomes)
             .filter_map(|(candidate, outcome)| Some((candidate, outcome.ok()?)))
@@ -90,7 +89,7 @@ pub async fn run_check_status(
             let tx = conn.transaction()?;
             let mut changed = false;
             for (candidate, status) in &answered {
-                changed |= threads::set_check_status(&tx, &candidate.thread_id, *status)?;
+                changed |= threads::set_pull_request_status(&tx, &candidate.thread_id, *status)?;
             }
             tx.commit()?;
             Ok(changed)
@@ -115,7 +114,7 @@ mod tests {
     use crate::db::test_support::temp_db;
 
     #[test]
-    fn should_ask_about_and_list_a_status_only_for_candidate_pull_requests() {
+    fn should_ask_about_every_listed_open_pull_request_and_list_checks_only_for_actionable_ones() {
         let (_dir, conn) = temp_db();
         // Each thread is an open pull request of the user's with a stored status, before its
         // change. The flags say whether a run asks about it and whether the list shows a status.
@@ -128,10 +127,16 @@ mod tests {
                 true,
             ),
             ("draft", "is_draft = 1", true, true),
-            ("neither", "is_author = 0", false, false),
+            ("neither", "is_author = 0", true, false),
             ("closed", "subject_state = 'closed'", false, false),
             ("merged", "subject_state = 'merged'", false, false),
-            ("done", "is_done = 1, bookmarked = 1", false, false),
+            ("done", "is_done = 1", false, false),
+            (
+                "bookmarked_done",
+                "is_done = 1, bookmarked = 1",
+                true,
+                false,
+            ),
             // Listed as Done while the queue has not sent the Done yet.
             ("queued_done", "bookmarked = 1", true, false),
         ];
@@ -171,8 +176,10 @@ mod tests {
 
         for (id, _, is_asked, is_shown) in cases {
             assert_eq!(asked.iter().any(|asked| asked == id), is_asked, "{id}");
-            let thread = listed.iter().find(|thread| thread.id == id).unwrap();
-            assert_eq!(thread.check_status.is_some(), is_shown, "{id}");
+            let shows_checks = listed
+                .iter()
+                .any(|thread| thread.id == id && thread.check_status.is_some());
+            assert_eq!(shows_checks, is_shown, "{id}");
         }
     }
 }
