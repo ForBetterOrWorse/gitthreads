@@ -2,7 +2,6 @@ import { CheckIcon, DotFillIcon, DotIcon, ReadIcon, TagIcon } from '@primer/octi
 import { ActionBar } from '@primer/react';
 import { useMemo } from 'react';
 import { labelsOf, selectPosts } from '../../news/select-posts';
-import { focusWithRing } from '../../hooks/focus-pane';
 import { sectionStartsOf } from '../../inbox/date-sections';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import { useNewsStore } from '../../store/news-store';
@@ -85,8 +84,10 @@ export function NewsList() {
 
   const { virtualizer, scrollerRef } = useSectionedVirtualizer({ ids, focusedId, headers, resetKey: JSON.stringify([scope, filters]) });
 
-  const { handleKeyDown, handleFocusRow, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, tabbableRow } = useListNavigation({
+  const { handleKeyDown, handleFocusRow, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, focusList } = useListNavigation({
+    paneId: 'news-list',
     ids,
+    viewKey: JSON.stringify([scope, query, filters]),
     virtualizer,
     focusedId,
     setFocusedId: useViewStore.getState().setNewsFocusedId,
@@ -100,10 +101,6 @@ export function NewsList() {
     const guids = ids.filter((id) => selected.has(id));
     const store = useNewsStore.getState();
     void (action === 'done' ? store.markDone(guids) : store.setRead(guids, action === 'read'));
-  }
-
-  function focusList() {
-    focusWithRing(tabbableRow() ?? document.getElementById('news-list'));
   }
 
   function renderEmpty() {

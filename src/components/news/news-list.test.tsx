@@ -1,8 +1,10 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
 import { useNewsStore } from '../../store/news-store';
+import { usePreferencesStore } from '../../store/preferences-store';
 import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { NewsNav } from './news-nav';
@@ -26,6 +28,25 @@ function post(overrides: Partial<NewsPost>): NewsPost {
 
 const POSTS = [post({ guid: 'a', title: 'Actions runner update', kind: 'Improvement', labels: ['Actions'] }), post({ guid: 'b', title: 'Copilot chat release', kind: 'Release', labels: ['Copilot'] })];
 
+function ListWithPane() {
+  useKeyboardShortcuts({ onShowShortcuts: vi.fn() });
+  return (
+    <>
+      <section id="news-list" data-pane="list" tabIndex={-1} aria-label="News posts">
+        <NewsList />
+      </section>
+      <section id="news-post-pane" data-pane="content" tabIndex={-1} aria-label="News post">
+        <NewsPostPane />
+      </section>
+    </>
+  );
+}
+
+/** Lets the animation frame that moves focus after an open run, inside `act` so the focus event's updates are flushed. */
+function afterFrame() {
+  return act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+}
+
 describe('NewsList', () => {
   const setRead = vi.fn();
 
@@ -34,7 +55,9 @@ describe('NewsList', () => {
     useNewsStore.setState({ posts: POSTS, lastCheck: null, loaded: true, hasUnseen: false });
     useViewStore.setState({ screen: 'news' });
     useViewStore.getState().setNewsScope(null);
+    useViewStore.getState().setNewsFilters({ sources: [], readStates: [], labels: [] });
     useViewStore.getState().setNewsOpenId(null);
+    useViewStore.getState().setNewsFocusedId(null);
     installTauriMocks({
       set_news_read: (args) => {
         setRead(args);
@@ -45,22 +68,32 @@ describe('NewsList', () => {
 
   it("should focus the opened post's body when Enter opens a row", async () => {
     const user = userEvent.setup();
-    render(
-      <>
-        <section data-pane="list" tabIndex={-1} aria-label="News posts">
-          <NewsList />
-        </section>
-        <section data-pane="content" tabIndex={-1} aria-label="News post">
-          <NewsPostPane />
-        </section>
-      </>
-    );
+    render(<ListWithPane />);
 
     act(() => screen.getByRole('row', { name: /Copilot chat release/ }).focus());
     await user.keyboard('{Enter}');
-    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    await afterFrame();
 
     expect(screen.getByRole('region', { name: 'Copilot chat release' })).toHaveFocus();
+  });
+
+  it('should move focus to the next row when e marks the open post done from its body', async () => {
+    const user = userEvent.setup();
+    installTauriMocks({ set_news_read: () => undefined, mark_news_done: () => undefined, get_news_post_body: () => '<p>Body</p>' });
+    usePreferencesStore.setState({ singleKeyShortcuts: true });
+    useNewsStore.setState({
+      posts: ['First', 'Second', 'Third'].map((title, index) => post({ guid: title, title, publishedAt: new Date(Date.UTC(2026, 5, 3 - index)).toISOString() })),
+    });
+    render(<ListWithPane />);
+
+    await user.click(screen.getByRole('row', { name: /Second/ }));
+    await afterFrame();
+    expect(screen.getByRole('region', { name: 'Second' })).toHaveFocus();
+    await user.keyboard('e');
+    await afterFrame();
+
+    expect(screen.queryByRole('row', { name: /Second/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /Third/ })).toHaveFocus();
   });
 
   it('should open the heading link when its icon is clicked', async () => {

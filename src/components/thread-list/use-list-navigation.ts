@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useRef, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { focusAfterLastInput, focusWithRing, type OpenInput } from '../../hooks/focus-pane';
 import { announce, selectionMessage } from '../live-region/announce';
 
 type ListVirtualizer = { scrollToIndex: (index: number, options?: { align: 'auto' }) => void };
 
 type ListNavigationOptions = {
-  /** The ids in list order. */
+  /** The element id of the list's pane, which takes focus when no row is left. */
+  paneId: string;
+  /** The ids in list order. Memoize it, because a new array counts as a list change. */
   ids: string[];
+  /** Identifies the list, search, and filters in view. A row that leaves because this changed does not move focus. */
+  viewKey: string;
   virtualizer: ListVirtualizer;
   focusedId: string | null;
   setFocusedId: (id: string | null) => void;
@@ -16,8 +20,8 @@ type ListNavigationOptions = {
   setSelection: (selection: Set<string>) => void;
 };
 
-/** Keyboard movement, opening, and selection for a list of rows that carry `data-item-key`. */
-export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, open, selection, setSelection }: ListNavigationOptions) {
+/** Keyboard movement, focus after a row leaves, opening, and selection for a list of rows that carry `data-item-key`. */
+export function useListNavigation({ paneId, ids, viewKey, virtualizer, focusedId, setFocusedId, open, selection, setSelection }: ListNavigationOptions) {
   const rowElements = useRef(new Map<string, HTMLElement>());
   // Whether to focus the focused row after the next render, and whether a key moved it there or it follows the last input (a row left).
   const focusAfterRender = useRef<false | 'key' | 'lastInput'>(false);
@@ -41,6 +45,38 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, o
     }
   }, [focusedId]);
 
+  const previousList = useRef({ ids, viewKey });
+  useLayoutEffect(() => {
+    const previous = previousList.current;
+    previousList.current = { ids, viewKey };
+    if (previous.viewKey === viewKey) {
+      moveFocusOffRemovedRow(previous.ids);
+    }
+    // Runs only when the list changes, not when focus moves.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ids, viewKey]);
+
+  // When the focused row leaves the list, focus goes to the row after it, or before it when it was last.
+  function moveFocusOffRemovedRow(previousIds: string[]) {
+    const position = focusedId === null ? -1 : previousIds.indexOf(focusedId);
+    if (position === -1 || focusedIndex >= 0) {
+      return;
+    }
+    const remaining = new Set(ids);
+    const isRemaining = (id: string) => remaining.has(id);
+    const target = previousIds.slice(position + 1).find(isRemaining) ?? previousIds.slice(0, position).reverse().find(isRemaining) ?? null;
+    setFocusedId(target);
+    const focusLost = document.activeElement === null || document.activeElement === document.body;
+    if (!focusLost) {
+      return;
+    }
+    if (target === null) {
+      focusAfterLastInput(document.getElementById(paneId));
+    } else {
+      focusAfterRender.current = 'lastInput';
+    }
+  }
+
   const registerRow = useCallback((id: string, element: HTMLElement | null) => {
     if (element) {
       rowElements.current.set(id, element);
@@ -49,14 +85,9 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, o
     }
   }, []);
 
-  /** Focuses the focused row once the render that moved focus has run, with a ring only if the user's last input was a key. */
-  function focusRowAfterRender() {
-    focusAfterRender.current = 'lastInput';
-  }
-
-  /** The row that takes the tab stop, if it is rendered. */
-  function tabbableRow(): HTMLElement | undefined {
-    return tabbableId === null ? undefined : rowElements.current.get(tabbableId);
+  /** Focuses the row that takes the tab stop, or the list's pane when no row is rendered. */
+  function focusList() {
+    focusWithRing((tabbableId === null ? undefined : rowElements.current.get(tabbableId)) ?? document.getElementById(paneId));
   }
 
   /**
@@ -152,5 +183,5 @@ export function useListNavigation({ ids, virtualizer, focusedId, setFocusedId, o
     commitSelection(allSelected ? new Set() : new Set(ids));
   }
 
-  return { handleKeyDown, handleFocusRow, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, tabbableRow, focusRowAfterRender };
+  return { handleKeyDown, handleFocusRow, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, focusList };
 }

@@ -2,7 +2,7 @@ import { SkeletonText } from '@primer/react/experimental';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { openItemsOnGithub } from '../conversation/open-on-github';
 import { ATTENTION_LABELS } from '../../inbox/build-nav-tree';
-import { focusAfterLastInput, focusOpenedContent, focusWithRing, type OpenInput } from '../../hooks/focus-pane';
+import { focusOpenedContent, type OpenInput } from '../../hooks/focus-pane';
 import { HiddenHeading } from '../hidden-heading';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import { runTriageAction } from '../../inbox/run-triage-action';
@@ -99,15 +99,18 @@ export function ThreadList() {
   const mergedBranches = useDeleteMergedBranches(inYourPrs ? deletableYourPrs(items.map((item) => item.thread)) : [], inYourPrs);
   const showCategory = nav.kind === 'attention' && nav.category === undefined;
   const showTeams = isTeamList(nav);
-  const { exiting, entering, sliding } = useRowMotion(items, rowOffsets, JSON.stringify([nav, filters, query, scope]));
+  const viewKey = JSON.stringify([nav, filters, query, scope]);
+  const { exiting, entering, sliding } = useRowMotion(items, rowOffsets, viewKey);
 
   const previousIds = useRef<string[]>([]);
   const previousOffsets = useRef(new Map<string, number>());
   const previousHeights = useRef<number[]>([]);
   const { virtualizer, scrollerRef } = useSectionedVirtualizer({ ids, focusedId, headers, heights, resetKey: JSON.stringify([nav, filters]) });
 
-  const { handleKeyDown, handleFocusRow, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, tabbableRow, focusRowAfterRender } = useListNavigation({
+  const { handleKeyDown, handleFocusRow, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, focusList } = useListNavigation({
+    paneId: 'thread-list',
     ids,
+    viewKey,
     virtualizer,
     focusedId,
     setFocusedId: useViewStore.getState().setFocusedId,
@@ -125,7 +128,6 @@ export function ThreadList() {
     previousIds.current = ids;
     previousOffsets.current = rowOffsets;
     previousHeights.current = heights;
-    moveFocusOffRemovedRow(previous);
     const offset = virtualizer.scrollOffset ?? 0;
     if (offset <= 0 || previous.length === 0) {
       return;
@@ -139,34 +141,6 @@ export function ThreadList() {
     // Runs only when the layout changes, not when focus moves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowOffsets]);
-
-  // When the focused row leaves the view, focus goes to the row after it, or before it when it was last.
-  function moveFocusOffRemovedRow(previous: string[]) {
-    const view = useViewStore.getState();
-    const removedId = view.focusedId;
-    if (removedId === null || ids.includes(removedId) || !exiting.some((row) => row.item.key === removedId)) {
-      return;
-    }
-    const position = previous.indexOf(removedId);
-    const remaining = new Set(ids);
-    const target =
-      previous.slice(position + 1).find((id) => remaining.has(id)) ??
-      previous
-        .slice(0, position)
-        .reverse()
-        .find((id) => remaining.has(id)) ??
-      null;
-    view.setFocusedId(target);
-    const focusLost = document.activeElement === null || document.activeElement === document.body;
-    if (!focusLost) {
-      return;
-    }
-    if (target === null) {
-      focusAfterLastInput(document.getElementById('thread-list'));
-    } else {
-      focusRowAfterRender();
-    }
-  }
 
   function handleBulkAction(kind: BulkActionKind) {
     const { selection: selected } = useViewStore.getState();
@@ -183,10 +157,6 @@ export function ThreadList() {
 
   function handleRowAction(kind: TriageKind, id: string) {
     runTriageAction(kind, [id]);
-  }
-
-  function focusList() {
-    focusWithRing(tabbableRow() ?? document.getElementById('thread-list'));
   }
 
   // A chosen team stays a choice after its last item is done, so the user can still turn it off.
