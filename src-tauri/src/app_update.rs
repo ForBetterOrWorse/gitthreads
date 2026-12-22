@@ -10,7 +10,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use tauri::utils::config::BundleType;
@@ -26,6 +26,7 @@ use crate::diagnostics::{self, DiagEvent};
 use crate::dto::{AppUpdate, AppUpdateError, ReadyUpdate};
 use crate::storage::create_private_dir;
 use crate::sync::poller::{Sleeper, TokioSleeper};
+use crate::timestamp::rfc3339_secs;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
 /// The longest single sleep. The wait rereads the wall clock after each step, so a computer that
@@ -60,12 +61,12 @@ pub struct UpdateState<H: Clone> {
     current: Version,
     ready: Option<Ready<H>>,
     /// When a new version first waited to be installed. It stays across newer versions.
-    waiting_since: Option<DateTime<Utc>>,
+    waiting_since: Option<Timestamp>,
     installing: bool,
 }
 
 impl<H: Clone> UpdateState<H> {
-    pub fn new(current: Version, waiting_since: Option<DateTime<Utc>>) -> Self {
+    pub fn new(current: Version, waiting_since: Option<Timestamp>) -> Self {
         Self {
             current,
             ready: None,
@@ -85,13 +86,13 @@ impl<H: Clone> UpdateState<H> {
         found > self.newest()
     }
 
-    pub fn waiting_since(&self) -> Option<DateTime<Utc>> {
+    pub fn waiting_since(&self) -> Option<Timestamp> {
         self.waiting_since
     }
 
     /// Replaces the ready version and returns the replaced package's path, for deletion. The first
     /// ready version starts the waiting clock at `now`.
-    pub fn set_ready(&mut self, ready: Ready<H>, now: DateTime<Utc>) -> Option<PathBuf> {
+    pub fn set_ready(&mut self, ready: Ready<H>, now: Timestamp) -> Option<PathBuf> {
         assert!(
             self.wants(&ready.version),
             "a ready version must be newer than the one it replaces"
@@ -131,10 +132,10 @@ impl<H: Clone> UpdateState<H> {
             ready: self.ready.as_ref().map(|ready| ReadyUpdate {
                 version: ready.version.to_string(),
                 installs_on_quit,
-                waiting_since: self
-                    .waiting_since
-                    .expect("a ready version has a waiting start")
-                    .to_rfc3339_opts(SecondsFormat::Secs, true),
+                waiting_since: rfc3339_secs(
+                    self.waiting_since
+                        .expect("a ready version has a waiting start"),
+                ),
             }),
         }
     }
@@ -219,7 +220,7 @@ impl PackageStore {
 #[serde(rename_all = "camelCase")]
 struct WaitingRecord {
     from_version: String,
-    since: DateTime<Utc>,
+    since: Timestamp,
 }
 
 /// The file that keeps when a new version first waited to be installed, so the wait survives a
@@ -236,7 +237,7 @@ impl WaitingStore {
 
     /// The saved start of the wait when it began under `current`. A record from another running
     /// version is deleted, because the user updated.
-    pub fn resume(&self, current: &Version) -> Option<DateTime<Utc>> {
+    pub fn resume(&self, current: &Version) -> Option<Timestamp> {
         let record = self.load()?;
         if record.from_version == current.to_string() {
             return Some(record.since);
@@ -253,7 +254,7 @@ impl WaitingStore {
         serde_json::from_slice(&bytes).ok()
     }
 
-    fn save(&self, current: &Version, since: DateTime<Utc>) -> io::Result<()> {
+    fn save(&self, current: &Version, since: Timestamp) -> io::Result<()> {
         let record = WaitingRecord {
             from_version: current.to_string(),
             since,
@@ -527,18 +528,14 @@ async fn check_once<S: VersionSource>(
 
 /// Waits until `interval` has passed since `started` by the wall clock.
 pub(crate) async fn wait_until_next_check(
-    started: DateTime<Utc>,
+    started: Timestamp,
     interval: Duration,
     clock: &impl Clock,
     sleeper: &impl Sleeper,
 ) {
     loop {
         // A clock set back counts as no time passed.
-        let elapsed = clock
-            .now()
-            .signed_duration_since(started)
-            .to_std()
-            .unwrap_or(Duration::ZERO);
+        let elapsed = Duration::try_from(clock.now() - started).unwrap_or(Duration::ZERO);
         if elapsed >= interval {
             return;
         }
@@ -737,8 +734,6 @@ mod tests {
     use std::collections::VecDeque;
     use std::future::{pending, ready};
 
-    use chrono::TimeZone;
-
     use super::*;
     use crate::sync::poller::SleepFuture;
 
@@ -754,8 +749,8 @@ mod tests {
         }
     }
 
-    fn start() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()
+    fn start() -> Timestamp {
+        "2026-12-02T08:00:00Z".parse::<Timestamp>().unwrap()
     }
 
     fn state(current: &str) -> UpdateState<&'static str> {
@@ -923,7 +918,7 @@ mod tests {
     }
 
     struct FakeTime {
-        now: Mutex<DateTime<Utc>>,
+        now: Mutex<Timestamp>,
         sleeps: Mutex<Vec<Duration>>,
         /// Extra wall-clock time that passes during the nth sleep, as when the computer sleeps.
         suspend_during: Option<(usize, Duration)>,
@@ -932,7 +927,7 @@ mod tests {
     impl FakeTime {
         fn new() -> Arc<Self> {
             Arc::new(Self {
-                now: Mutex::new(Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap()),
+                now: Mutex::new("2026-12-02T08:00:00Z".parse::<Timestamp>().unwrap()),
                 sleeps: Mutex::new(Vec::new()),
                 suspend_during: None,
             })
@@ -946,13 +941,13 @@ mod tests {
         }
 
         fn elapsed(&self) -> Duration {
-            let start = Utc.with_ymd_and_hms(2026, 12, 2, 8, 0, 0).unwrap();
-            (*self.now.lock().unwrap() - start).to_std().unwrap()
+            let start = "2026-12-02T08:00:00Z".parse::<Timestamp>().unwrap();
+            Duration::try_from(*self.now.lock().unwrap() - start).unwrap()
         }
     }
 
     impl Clock for Arc<FakeTime> {
-        fn now(&self) -> DateTime<Utc> {
+        fn now(&self) -> Timestamp {
             *self.now.lock().unwrap()
         }
     }
@@ -967,7 +962,7 @@ mod tests {
             {
                 advance += extra;
             }
-            *self.now.lock().unwrap() += chrono::Duration::from_std(advance).unwrap();
+            *self.now.lock().unwrap() += advance;
             Box::pin(ready(()))
         }
     }
@@ -1379,7 +1374,7 @@ mod tests {
         std::fs::write(dir.path().join(WAITING_FILE_NAME), contents).unwrap();
     }
 
-    fn saved_record(dir: &tempfile::TempDir) -> (String, DateTime<Utc>) {
+    fn saved_record(dir: &tempfile::TempDir) -> (String, Timestamp) {
         let record = waiting_store(dir).load().expect("a readable record");
         (record.from_version, record.since)
     }
@@ -1472,7 +1467,7 @@ mod tests {
         );
         assert_eq!(
             saved_record(&run.dir).1,
-            Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).unwrap()
+            "2026-12-01T09:00:00Z".parse::<Timestamp>().unwrap()
         );
     }
 

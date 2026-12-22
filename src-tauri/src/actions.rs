@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use reqwest::Method;
 use rusqlite::Connection;
 use secrecy::SecretString;
@@ -41,6 +41,7 @@ use crate::github::limits::RequestError;
 use crate::github::rest::RestResponse;
 use crate::state::{AppState, ClosableDb, lock_db};
 use crate::sync::poller::{INBOX_CHANGED_EVENT, Sleeper};
+use crate::timestamp::rfc3339_secs;
 
 pub const REQUEST_SPACING: Duration = Duration::from_secs(1);
 /// How long a thread stays in `RecentlyDone` after its `DELETE` succeeded. It outlasts the 20 s
@@ -195,7 +196,7 @@ pub fn enqueue(
     db: &ClosableDb,
     ids: Vec<String>,
     wanted: Wanted,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<ActionOutcome, AppError> {
     let ids = dedup(ids);
     in_account(db, |conn| {
@@ -247,14 +248,14 @@ fn local_write(
 
 /// The time the worker schedules by, injectable so tests move it with their `Sleeper`.
 pub trait Clock: Send + Sync {
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> Timestamp;
 }
 
 pub struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> Timestamp {
+        Timestamp::now()
     }
 }
 
@@ -262,7 +263,7 @@ impl Clock for SystemClock {
 /// when they are sent again.
 pub fn queue_failing(
     conn: &Connection,
-    next_sync_at: Option<DateTime<Utc>>,
+    next_sync_at: Option<Timestamp>,
 ) -> rusqlite::Result<QueueFailing> {
     let mut actions = HashSet::new();
     let mut auto_done = false;
@@ -286,16 +287,14 @@ pub fn queue_failing(
     Ok(QueueFailing {
         kinds,
         auto_done,
-        retry_at: next_sync_at
-            .filter(|_| failing)
-            .map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true)),
+        retry_at: next_sync_at.filter(|_| failing).map(rfc3339_secs),
     })
 }
 
 /// The poller's good syncs, as the action queue sees them. Each one releases the held entries and
 /// carries the time of the next sync. A wake from an enqueue carries none, so it releases nothing.
 #[derive(Clone)]
-pub struct SyncTick(Arc<watch::Sender<Option<DateTime<Utc>>>>);
+pub struct SyncTick(Arc<watch::Sender<Option<Timestamp>>>);
 
 impl Default for SyncTick {
     fn default() -> Self {
@@ -305,16 +304,16 @@ impl Default for SyncTick {
 
 impl SyncTick {
     /// Called after each good sync, before the poller wakes the worker.
-    pub fn good_sync(&self, next_sync_at: DateTime<Utc>) {
+    pub fn good_sync(&self, next_sync_at: Timestamp) {
         self.0.send_replace(Some(next_sync_at));
     }
 
     /// The next sync announced by the last good sync, or `None` before the first one.
-    pub fn next_sync_at(&self) -> Option<DateTime<Utc>> {
+    pub fn next_sync_at(&self) -> Option<Timestamp> {
         *self.0.borrow()
     }
 
-    fn subscribe(&self) -> watch::Receiver<Option<DateTime<Utc>>> {
+    fn subscribe(&self) -> watch::Receiver<Option<Timestamp>> {
         self.0.subscribe()
     }
 }
@@ -507,7 +506,7 @@ impl QueueHandle {
     }
 
     /// The next sync, when held entries are sent again, or `None` before the first good sync.
-    pub fn next_sync_at(&self) -> Option<DateTime<Utc>> {
+    pub fn next_sync_at(&self) -> Option<Timestamp> {
         self.tick.next_sync_at()
     }
 
@@ -607,8 +606,8 @@ fn response_ignored(response: &RestResponse) -> Option<bool> {
         .as_bool()
 }
 
-fn until(time: DateTime<Utc>, now: DateTime<Utc>) -> Duration {
-    (time - now).to_std().unwrap_or_default()
+fn until(time: Timestamp, now: Timestamp) -> Duration {
+    Duration::try_from(time - now).unwrap_or_default()
 }
 
 /// Rounded up, so the retry never lands before `retry-after` has passed.
@@ -638,7 +637,7 @@ enum Step {
     /// Only held entries are left.
     Held,
     Paused(Pause),
-    RateLimited(DateTime<Utc>),
+    RateLimited(Timestamp),
     Stopped,
 }
 
@@ -664,7 +663,7 @@ struct Token {
 
 enum Next {
     Due(QueueEntry),
-    Later(DateTime<Utc>),
+    Later(Timestamp),
     Held,
     Empty,
 }
@@ -673,13 +672,13 @@ struct Worker {
     shared: QueueShared,
     signed_in: bool,
     wake: Arc<Notify>,
-    tick: watch::Receiver<Option<DateTime<Utc>>>,
+    tick: watch::Receiver<Option<Timestamp>>,
     stopped: Arc<AtomicBool>,
     state: watch::Sender<WorkerState>,
     token: Option<Token>,
-    last_sent_at: Option<DateTime<Utc>>,
+    last_sent_at: Option<Timestamp>,
     /// The next sync, from the last good sync's tick.
-    next_sync_at: Option<DateTime<Utc>>,
+    next_sync_at: Option<Timestamp>,
     /// The failing state last reported, which starts as the state the database holds, as the
     /// webview's snapshot does.
     reported: QueueFailing,
@@ -689,7 +688,7 @@ impl Worker {
     fn new(
         shared: QueueShared,
         wake: Arc<Notify>,
-        tick: watch::Receiver<Option<DateTime<Utc>>>,
+        tick: watch::Receiver<Option<Timestamp>>,
         stopped: Arc<AtomicBool>,
         state: watch::Sender<WorkerState>,
     ) -> Self {
@@ -940,7 +939,7 @@ impl Worker {
             match action {
                 NetworkAction::MarkRead => {
                     if entry.want_read == Some(true) {
-                        let read_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+                        let read_at = rfc3339_secs(Timestamp::now());
                         threads::mark_read_local(conn, &ids, &read_at)?;
                     }
                 }
@@ -1047,13 +1046,14 @@ mod tests {
     use crate::github::test_support::mock_client;
     use crate::sync::apply::{SyncContext, apply_page};
     use crate::sync::poller::SleepFuture;
+    use jiff::SignedDuration;
 
     const ACCOUNT: i64 = 1;
 
     /// A clock that moves only when the worker sleeps. The grace wait does not move it and lasts until
     /// `release_grace`.
     struct FakeTime {
-        now: Mutex<DateTime<Utc>>,
+        now: Mutex<Timestamp>,
         slept: Mutex<Vec<Duration>>,
         grace_gate: Arc<tokio::sync::Notify>,
     }
@@ -1061,7 +1061,7 @@ mod tests {
     impl FakeTime {
         /// Starts at a whole millisecond, the precision of `due_at`.
         fn new() -> Self {
-            let now = DateTime::from_timestamp_millis(Utc::now().timestamp_millis()).unwrap();
+            let now = Timestamp::from_millisecond(Timestamp::now().as_millisecond()).unwrap();
             Self {
                 now: Mutex::new(now),
                 slept: Mutex::new(Vec::new()),
@@ -1071,7 +1071,7 @@ mod tests {
 
         fn advance(&self, by: Duration) {
             let mut now = self.now.lock().unwrap();
-            *now += chrono::Duration::from_std(by).unwrap();
+            *now += by;
         }
 
         fn durations(&self) -> Vec<Duration> {
@@ -1099,7 +1099,7 @@ mod tests {
     }
 
     impl Clock for FakeTime {
-        fn now(&self) -> DateTime<Utc> {
+        fn now(&self) -> Timestamp {
             *self.now.lock().unwrap()
         }
     }
@@ -1143,7 +1143,7 @@ mod tests {
     }
 
     /// Method, path, and fake time of each request.
-    type RequestLog = Arc<Mutex<Vec<(String, String, DateTime<Utc>)>>>;
+    type RequestLog = Arc<Mutex<Vec<(String, String, Timestamp)>>>;
 
     /// Answers with `response` and logs each request.
     struct Timed {
@@ -1266,8 +1266,8 @@ mod tests {
         }
 
         /// A good sync that announces the next one `after` from now.
-        fn good_sync(&self, after: Duration) -> DateTime<Utc> {
-            let next_sync_at = self.time.now() + chrono::Duration::from_std(after).unwrap();
+        fn good_sync(&self, after: Duration) -> Timestamp {
+            let next_sync_at = self.time.now() + after;
             self.tick.good_sync(next_sync_at);
             self.wake.notify_one();
             next_sync_at
@@ -1295,7 +1295,7 @@ mod tests {
                 .await;
         }
 
-        fn sent(&self) -> Vec<(String, String, DateTime<Utc>)> {
+        fn sent(&self) -> Vec<(String, String, Timestamp)> {
             self.log.lock().unwrap().clone()
         }
 
@@ -1480,7 +1480,7 @@ mod tests {
     async fn should_record_the_read_time_on_mark_read() {
         let h = Harness::new(&["t1"]).await;
         h.respond("PATCH", ResponseTemplate::new(205)).await;
-        let before = Utc::now().timestamp();
+        let before = Timestamp::now().as_second();
 
         h.run(NetworkAction::MarkRead, &["t1"]).await;
 
@@ -1495,8 +1495,8 @@ mod tests {
                 )
                 .unwrap()
         };
-        let read_at = DateTime::parse_from_rfc3339(&read_at).unwrap().timestamp();
-        assert!(read_at >= before && read_at <= Utc::now().timestamp());
+        let read_at = read_at.parse::<Timestamp>().unwrap().as_second();
+        assert!(read_at >= before && read_at <= Timestamp::now().as_second());
     }
 
     #[tokio::test]
@@ -1652,11 +1652,11 @@ mod tests {
         assert_eq!(h.request_count().await, 1);
     }
 
-    fn failing(kinds: &[TriageKind], auto_done: bool, retry_at: DateTime<Utc>) -> QueueFailing {
+    fn failing(kinds: &[TriageKind], auto_done: bool, retry_at: Timestamp) -> QueueFailing {
         QueueFailing {
             kinds: kinds.to_vec(),
             auto_done,
-            retry_at: Some(retry_at.to_rfc3339_opts(SecondsFormat::Secs, true)),
+            retry_at: Some(rfc3339_secs(retry_at)),
         }
     }
 
@@ -1809,9 +1809,9 @@ mod tests {
         assert_eq!(drain(&mut h.worker()).await, Step::Idle);
 
         let sent = h.sent();
-        let offsets: Vec<(&str, i64)> = sent
+        let offsets: Vec<(&str, i128)> = sent
             .iter()
-            .map(|(_, path, at)| (path.as_str(), (*at - start).num_milliseconds()))
+            .map(|(_, path, at)| (path.as_str(), (*at - start).as_millis()))
             .collect();
         assert_eq!(
             offsets,
@@ -1830,10 +1830,10 @@ mod tests {
 
         h.run(NetworkAction::MarkRead, &["t3", "t1", "t2"]).await;
 
-        let offsets: Vec<(String, i64)> = h
+        let offsets: Vec<(String, i128)> = h
             .sent()
             .into_iter()
-            .map(|(_, path, at)| (path, (at - start).num_milliseconds()))
+            .map(|(_, path, at)| (path, (at - start).as_millis()))
             .collect();
         assert_eq!(
             offsets,
@@ -1957,10 +1957,7 @@ mod tests {
     }
 
     fn expiring_oauth(access_left_secs: i64) -> Credential {
-        let at = |secs: i64| {
-            (Utc::now() + chrono::Duration::seconds(secs))
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-        };
+        let at = |secs: i64| rfc3339_secs(Timestamp::now() + SignedDuration::from_secs(secs));
         Credential::OAuth {
             access_token: "gho_old".into(),
             access_expires_at: Some(at(access_left_secs)),
@@ -2409,7 +2406,7 @@ mod tests {
             Err(AppError::SignedOut)
         ));
         assert!(matches!(
-            enqueue(&db, vec!["t1".to_owned()], Wanted::Read, Utc::now()),
+            enqueue(&db, vec!["t1".to_owned()], Wanted::Read, Timestamp::now()),
             Err(AppError::SignedOut)
         ));
     }

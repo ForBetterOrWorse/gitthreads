@@ -2,7 +2,7 @@ use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::Mutex;
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use reqwest::header::HeaderMap;
 use tokio::sync::watch;
 
@@ -16,7 +16,7 @@ pub enum RequestError {
     #[error("offline")]
     Offline,
     #[error("rate limited until {resume_at}")]
-    RateLimited { resume_at: DateTime<Utc> },
+    RateLimited { resume_at: Timestamp },
     #[error("unauthorized")]
     Unauthorized,
     #[error("not found")]
@@ -93,7 +93,7 @@ pub enum Api {
 /// limit, so a limit hit again right after the reset counts as a repeat.
 #[derive(Debug, Default, Clone, Copy)]
 struct Slot {
-    resume_at: Option<DateTime<Utc>>,
+    resume_at: Option<Timestamp>,
     repeats: u32,
 }
 
@@ -111,7 +111,7 @@ impl Slots {
         }
     }
 
-    fn latest(&self) -> Option<DateTime<Utc>> {
+    fn latest(&self) -> Option<Timestamp> {
         self.rest.resume_at.max(self.graphql.resume_at)
     }
 }
@@ -135,7 +135,7 @@ fn random_unit() -> f64 {
 #[derive(Debug)]
 pub struct RateLimitGate {
     slots: Mutex<Slots>,
-    hold: watch::Sender<Option<DateTime<Utc>>>,
+    hold: watch::Sender<Option<Timestamp>>,
     random: fn() -> f64,
 }
 
@@ -161,17 +161,17 @@ impl RateLimitGate {
     }
 
     /// Receives the latest resume time across both APIs each time it changes.
-    pub fn subscribe(&self) -> watch::Receiver<Option<DateTime<Utc>>> {
+    pub fn subscribe(&self) -> watch::Receiver<Option<Timestamp>> {
         self.hold.subscribe()
     }
 
     /// The latest resume time across both APIs while it is still in the future.
-    pub fn hold_at(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    pub fn hold_at(&self, now: Timestamp) -> Option<Timestamp> {
         (*self.hold.borrow()).filter(|resume_at| *resume_at > now)
     }
 
     /// The time `api` may be used again, or `None` when it may be used now.
-    pub fn blocked_until(&self, api: Api, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    pub fn blocked_until(&self, api: Api, now: Timestamp) -> Option<Timestamp> {
         self.lock()
             .slot(api)
             .resume_at
@@ -185,10 +185,10 @@ impl RateLimitGate {
     pub fn note_rate_limit(
         &self,
         api: Api,
-        resume_at: DateTime<Utc>,
+        resume_at: Timestamp,
         headers: &HeaderMap,
-        now: DateTime<Utc>,
-    ) -> DateTime<Utc> {
+        now: Timestamp,
+    ) -> Timestamp {
         let apis: &[Api] = if headers.contains_key("retry-after") {
             &[Api::Rest, Api::GraphQl]
         } else {
@@ -210,10 +210,10 @@ impl RateLimitGate {
         let floor = repeats.checked_sub(1).map_or(0, |index| {
             REPEAT_FLOOR_SECS[(index as usize).min(REPEAT_FLOOR_SECS.len() - 1)]
         });
-        let base = resume_at.max(now + Duration::seconds(floor));
-        let wait = (base - now).max(Duration::zero());
-        let jitter = Duration::milliseconds(
-            (wait.num_milliseconds() as f64 * MAX_JITTER * (self.random)()) as i64,
+        let base = resume_at.max(now + SignedDuration::from_secs(floor));
+        let wait = (base - now).max(SignedDuration::ZERO);
+        let jitter = SignedDuration::from_millis(
+            (wait.as_millis() as f64 * MAX_JITTER * (self.random)()) as i64,
         );
         let held = current.map_or(base + jitter, |current| current.max(base + jitter));
         for api in apis {
@@ -223,7 +223,7 @@ impl RateLimitGate {
         if current.is_none() {
             record(DiagEvent::RateLimitHold {
                 resource: rate_limit_resource(api, headers),
-                resume_in_secs: (held - now).num_seconds().max(0) as u64,
+                resume_in_secs: (held - now).as_secs().max(0) as u64,
             });
         }
         held
@@ -277,12 +277,12 @@ fn header_i64(headers: &HeaderMap, name: &str) -> Option<i64> {
 
 /// The time to resume from GitHub's explicit signals: `retry-after`, then
 /// `x-ratelimit-remaining: 0` with a future `x-ratelimit-reset`.
-pub fn explicit_resume_at(headers: &HeaderMap, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+pub fn explicit_resume_at(headers: &HeaderMap, now: Timestamp) -> Option<Timestamp> {
     if let Some(seconds) = header_i64(headers, "retry-after") {
-        return Some(now + Duration::seconds(seconds.max(0)));
+        return Some(now + SignedDuration::from_secs(seconds.max(0)));
     }
     if header_i64(headers, "x-ratelimit-remaining") == Some(0) {
-        let reset = DateTime::from_timestamp(header_i64(headers, "x-ratelimit-reset")?, 0)?;
+        let reset = Timestamp::from_second(header_i64(headers, "x-ratelimit-reset")?).ok()?;
         if reset > now {
             return Some(reset);
         }
@@ -290,8 +290,8 @@ pub fn explicit_resume_at(headers: &HeaderMap, now: DateTime<Utc>) -> Option<Dat
     None
 }
 
-pub fn fallback_resume_at(now: DateTime<Utc>) -> DateTime<Utc> {
-    now + Duration::seconds(FALLBACK_BACKOFF_SECONDS)
+pub fn fallback_resume_at(now: Timestamp) -> Timestamp {
+    now + SignedDuration::from_secs(FALLBACK_BACKOFF_SECONDS)
 }
 
 fn mentions_rate_limit(message: &str) -> bool {
@@ -303,7 +303,7 @@ fn mentions_rate_limit(message: &str) -> bool {
 pub fn classify(
     status: u16,
     headers: &HeaderMap,
-    now: DateTime<Utc>,
+    now: Timestamp,
     message: &str,
 ) -> Option<RequestError> {
     match status {
@@ -337,8 +337,8 @@ mod tests {
     use super::*;
     use reqwest::header::HeaderValue;
 
-    fn now() -> DateTime<Utc> {
-        DateTime::from_timestamp(1_800_000_000, 0).unwrap()
+    fn now() -> Timestamp {
+        Timestamp::from_second(1_800_000_000).unwrap()
     }
 
     #[test]
@@ -442,13 +442,18 @@ mod tests {
         RateLimitGate::with_random(no_jitter)
     }
 
-    fn after(seconds: i64) -> DateTime<Utc> {
-        now() + Duration::seconds(seconds)
+    fn after(seconds: i64) -> Timestamp {
+        now() + SignedDuration::from_secs(seconds)
     }
 
     /// GitHub's 60 s fallback, answered at `at`.
-    fn limit(gate: &RateLimitGate, api: Api, at: DateTime<Utc>) -> DateTime<Utc> {
-        gate.note_rate_limit(api, at + Duration::seconds(60), &HeaderMap::new(), at)
+    fn limit(gate: &RateLimitGate, api: Api, at: Timestamp) -> Timestamp {
+        gate.note_rate_limit(
+            api,
+            at + SignedDuration::from_secs(60),
+            &HeaderMap::new(),
+            at,
+        )
     }
 
     #[test]
@@ -481,7 +486,7 @@ mod tests {
         let mut waits = Vec::new();
         for _ in 0..5 {
             let resume_at = limit(&gate, Api::GraphQl, at);
-            waits.push((resume_at - at).num_seconds());
+            waits.push((resume_at - at).as_secs());
             at = resume_at;
         }
 
@@ -562,14 +567,14 @@ mod tests {
         assert_eq!(
             result,
             Some(RequestError::RateLimited {
-                resume_at: now() + Duration::seconds(30)
+                resume_at: now() + SignedDuration::from_secs(30)
             })
         );
     }
 
     #[test]
     fn should_resume_at_reset_when_remaining_is_zero() {
-        let reset = now().timestamp() + 600;
+        let reset = now().as_second() + 600;
         let result = classify(
             403,
             &headers(&[
@@ -582,7 +587,7 @@ mod tests {
         assert_eq!(
             result,
             Some(RequestError::RateLimited {
-                resume_at: DateTime::from_timestamp(reset, 0).unwrap()
+                resume_at: Timestamp::from_second(reset).unwrap()
             })
         );
     }
@@ -602,7 +607,7 @@ mod tests {
         assert_eq!(
             result,
             Some(RequestError::RateLimited {
-                resume_at: now() + Duration::seconds(10)
+                resume_at: now() + SignedDuration::from_secs(10)
             })
         );
     }
@@ -613,7 +618,7 @@ mod tests {
         assert_eq!(
             result,
             Some(RequestError::RateLimited {
-                resume_at: now() + Duration::seconds(60)
+                resume_at: now() + SignedDuration::from_secs(60)
             })
         );
     }
@@ -629,7 +634,7 @@ mod tests {
         assert_eq!(
             result,
             Some(RequestError::RateLimited {
-                resume_at: now() + Duration::seconds(60)
+                resume_at: now() + SignedDuration::from_secs(60)
             })
         );
     }
@@ -648,7 +653,7 @@ mod tests {
         assert_eq!(
             result,
             Some(RequestError::RateLimited {
-                resume_at: now() + Duration::seconds(60)
+                resume_at: now() + SignedDuration::from_secs(60)
             })
         );
     }

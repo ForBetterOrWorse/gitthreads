@@ -1,7 +1,7 @@
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use rusqlite::{Connection, params};
 use secrecy::SecretString;
 
@@ -152,7 +152,7 @@ fn store_answers(
                 &candidate.thread_id,
                 &switches,
                 auto_done::Trigger::Sync,
-                Utc::now(),
+                Timestamp::now(),
             )?;
         }
         tx.commit()?;
@@ -172,7 +172,7 @@ mod tests {
         protected_head_ref_json, set_head_branch,
     };
     use crate::state::lock_db;
-    use chrono::DateTime;
+    use jiff::Timestamp;
     use serde_json::{Value, json};
     use wiremock::matchers::{body_partial_json, method, path};
     use wiremock::{Mock, MockServer};
@@ -199,9 +199,7 @@ mod tests {
             conn,
             AutoDoneRule::YourPrMerged,
             true,
-            DateTime::parse_from_rfc3339(ENABLED_AT)
-                .unwrap()
-                .with_timezone(&Utc),
+            ENABLED_AT.parse::<Timestamp>().unwrap(),
         )
         .unwrap();
     }
@@ -318,7 +316,7 @@ mod tests {
             "queued",
             crate::db::action_queue::Wanted::Done,
             crate::db::action_queue::Origin::User,
-            Utc::now(),
+            Timestamp::now(),
         )
         .unwrap();
 

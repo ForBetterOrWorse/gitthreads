@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use tauri::async_runtime::JoinHandle;
 use tokio::sync::{Notify, watch};
 
@@ -19,6 +19,7 @@ use crate::diagnostics::event::FailureKind;
 use crate::diagnostics::{DiagEvent, record};
 use crate::dto::GithubStatusCheck;
 use crate::sync::poller::Sleeper;
+use crate::timestamp::rfc3339_secs;
 
 pub const GITHUB_STATUS_CHANGED_EVENT: &str = "github-status-changed";
 
@@ -33,20 +34,17 @@ const STALE_AFTER: Duration = Duration::from_secs(15 * 60);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoodCheck {
     pub status: GithubStatus,
-    pub started: DateTime<Utc>,
+    pub started: Timestamp,
 }
 
 impl GoodCheck {
     /// The check as the UI reads it at `now`.
-    pub fn reading(&self, now: DateTime<Utc>) -> GithubStatusCheck {
+    pub fn reading(&self, now: Timestamp) -> GithubStatusCheck {
         // A clock set back counts as no time passed.
-        let age = now
-            .signed_duration_since(self.started)
-            .to_std()
-            .unwrap_or(Duration::ZERO);
+        let age = Duration::try_from(now - self.started).unwrap_or(Duration::ZERO);
         GithubStatusCheck {
             status: self.status.clone(),
-            checked_at: self.started.to_rfc3339_opts(SecondsFormat::Secs, true),
+            checked_at: rfc3339_secs(self.started),
             stale: age >= STALE_AFTER,
         }
     }
@@ -139,11 +137,7 @@ pub async fn run(
             tokio::select! {
                 () = &mut next_check => break,
                 () = refresh.notified() => {
-                    let since_start = clock
-                        .now()
-                        .signed_duration_since(started)
-                        .to_std()
-                        .unwrap_or(Duration::ZERO);
+                    let since_start = Duration::try_from(clock.now() - started).unwrap_or(Duration::ZERO);
                     if since_start >= MIN_REFRESH_GAP {
                         break;
                     }
@@ -204,17 +198,17 @@ impl GithubStatusHandle {
 mod tests {
     use std::collections::VecDeque;
 
-    use chrono::TimeZone;
     use reqwest::StatusCode;
 
     use super::*;
     use crate::github_status::fetch::SummaryFuture;
     use crate::sync::poller::SleepFuture;
+    use jiff::SignedDuration;
 
     const NORMAL: &str = include_str!("fixtures/normal.json");
 
-    fn start_time() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 12, 15, 12, 0, 0).unwrap()
+    fn start_time() -> Timestamp {
+        "2026-12-15T12:00:00Z".parse::<Timestamp>().unwrap()
     }
 
     fn bad_gateway() -> Result<String, FetchError> {
@@ -256,7 +250,7 @@ mod tests {
     /// A clock the test sets, and a sleeper that advances it as if the time passed, or, when
     /// `hang` is set, waits for `release` and then advances it.
     struct FakeTime {
-        now: Mutex<DateTime<Utc>>,
+        now: Mutex<Timestamp>,
         sleeps: Mutex<Vec<Duration>>,
         /// Stops the loop after this many sleeps.
         stop_after: usize,
@@ -278,12 +272,12 @@ mod tests {
         }
 
         fn advance(&self, seconds: i64) {
-            *self.now.lock().unwrap() += chrono::Duration::seconds(seconds);
+            *self.now.lock().unwrap() += SignedDuration::from_secs(seconds);
         }
     }
 
     impl Clock for Arc<FakeTime> {
-        fn now(&self) -> DateTime<Utc> {
+        fn now(&self) -> Timestamp {
             *self.now.lock().unwrap()
         }
     }
@@ -296,10 +290,10 @@ mod tests {
                 let time = Arc::clone(self);
                 return Box::pin(async move {
                     time.release.notified().await;
-                    *time.now.lock().unwrap() += chrono::Duration::from_std(duration).unwrap();
+                    *time.now.lock().unwrap() += duration;
                 });
             }
-            *self.now.lock().unwrap() += chrono::Duration::from_std(duration).unwrap();
+            *self.now.lock().unwrap() += duration;
             if sleeps.len() >= self.stop_after {
                 self.stopped.store(true, Ordering::SeqCst);
             }
@@ -338,7 +332,7 @@ mod tests {
 
         assert_eq!(source.requests(), 2);
         assert_eq!(*time.sleeps.lock().unwrap(), [Duration::from_secs(300); 2]);
-        assert_eq!(last.started, start_time() + chrono::Duration::minutes(5));
+        assert_eq!(last.started, start_time() + SignedDuration::from_mins(5));
     }
 
     #[tokio::test]
@@ -408,7 +402,7 @@ mod tests {
         time.release.notify_waiters();
         settle().await;
         assert_eq!((source.requests(), *emits.lock().unwrap()), (2, 3));
-        assert_eq!(time.now(), start_time() + chrono::Duration::minutes(15));
+        assert_eq!(time.now(), start_time() + SignedDuration::from_mins(15));
         let reading = slot
             .lock()
             .unwrap()
@@ -427,7 +421,7 @@ mod tests {
             started: start_time(),
         };
         for (age_seconds, stale) in [(14 * 60 + 59, false), (15 * 60, true)] {
-            let reading = check.reading(start_time() + chrono::Duration::seconds(age_seconds));
+            let reading = check.reading(start_time() + SignedDuration::from_secs(age_seconds));
             assert_eq!(reading.stale, stale, "{age_seconds}s");
             assert_eq!(reading.checked_at, "2026-12-15T12:00:00Z");
         }

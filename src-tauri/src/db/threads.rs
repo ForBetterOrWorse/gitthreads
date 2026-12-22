@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use rusqlite::{
     Connection, OptionalExtension, Row, Transaction, params, params_from_iter, types::Type,
 };
@@ -14,6 +14,7 @@ use crate::dto::{
 };
 use crate::github::graphql::{BotAuthor, ThreadAuthor};
 use crate::github::notification::Notification;
+use crate::timestamp::rfc3339_secs;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UpsertOutcome {
@@ -28,15 +29,8 @@ struct Existing {
     subject_number: Option<i64>,
 }
 
-fn now_rfc3339() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
-}
-
 pub(crate) fn is_newer(incoming: &str, stored: &str) -> bool {
-    match (
-        DateTime::parse_from_rfc3339(incoming),
-        DateTime::parse_from_rfc3339(stored),
-    ) {
+    match (incoming.parse::<Timestamp>(), stored.parse::<Timestamp>()) {
         (Ok(incoming), Ok(stored)) => incoming > stored,
         _ => incoming != stored,
     }
@@ -863,7 +857,7 @@ pub fn mark_read_local(conn: &Connection, ids: &[String], read_at: &str) -> rusq
 }
 
 pub fn set_bookmarked(conn: &Connection, ids: &[String], bookmarked: bool) -> rusqlite::Result<()> {
-    let bookmarked_at = bookmarked.then(now_rfc3339);
+    let bookmarked_at = bookmarked.then(|| rfc3339_secs(Timestamp::now()));
     let tx = conn.unchecked_transaction()?;
     {
         let mut stmt =
@@ -1734,7 +1728,7 @@ mod tests {
             id,
             wanted,
             crate::db::action_queue::Origin::User,
-            Utc::now(),
+            Timestamp::now(),
         )
         .unwrap();
     }

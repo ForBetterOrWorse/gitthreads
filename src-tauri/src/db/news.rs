@@ -1,15 +1,12 @@
 use std::collections::HashSet;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use rusqlite::types::Type;
 use rusqlite::{Connection, Transaction, params};
 
 use crate::dto::NewsPost;
 use crate::news::{FeedPost, Source};
-
-fn stamp(time: DateTime<Utc>) -> String {
-    time.to_rfc3339_opts(SecondsFormat::Secs, true)
-}
+use crate::timestamp::rfc3339_secs;
 
 /// Stores the posts. A known post gets its content updated and keeps its `read`, `seen`, and
 /// `done` flags. Returns how many posts were new.
@@ -37,7 +34,7 @@ pub fn upsert_posts(tx: &Transaction, posts: &[FeedPost]) -> rusqlite::Result<us
             post.source.as_str(),
             post.title,
             post.url,
-            stamp(post.published_at),
+            rfc3339_secs(post.published_at),
             post.kind,
             serde_json::to_string(&post.labels).expect("a list of strings serializes"),
             post.body_html,
@@ -76,11 +73,11 @@ pub fn known_guids(
 pub fn delete_done_older_than(
     tx: &Transaction,
     source: Source,
-    cutoff: DateTime<Utc>,
+    cutoff: Timestamp,
 ) -> rusqlite::Result<usize> {
     tx.execute(
         "DELETE FROM news_post WHERE source = ?1 AND done = 1 AND published_at < ?2",
-        params![source.as_str(), stamp(cutoff)],
+        params![source.as_str(), rfc3339_secs(cutoff)],
     )
 }
 
@@ -164,7 +161,6 @@ pub fn has_unseen(conn: &Connection) -> rusqlite::Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
 
     use super::*;
     use crate::db::test_support::temp_db;
@@ -175,7 +171,9 @@ mod tests {
             guid: guid.to_owned(),
             title: title.to_owned(),
             url: format!("https://github.blog/changelog/{guid}"),
-            published_at: Utc.with_ymd_and_hms(2026, 12, day, 10, 0, 0).unwrap(),
+            published_at: format!("2026-12-{day:02}T10:00:00Z")
+                .parse::<Timestamp>()
+                .unwrap(),
             kind: Some("Improvement".to_owned()),
             labels: vec!["Actions".to_owned(), "Copilot".to_owned()],
             body_html: "<p>Body</p>".to_owned(),
@@ -250,7 +248,7 @@ mod tests {
             ],
         );
         mark_done(&conn, &["old-done".to_owned(), "edge-done".to_owned()]).unwrap();
-        let cutoff = Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap();
+        let cutoff = "2026-12-02T10:00:00Z".parse::<Timestamp>().unwrap();
         let tx = conn.transaction().unwrap();
         assert_eq!(
             delete_done_older_than(&tx, Source::Changelog, cutoff).unwrap(),
@@ -285,7 +283,7 @@ mod tests {
         let (_dir, mut conn) = temp_db();
         upsert(&mut conn, &[post("c", "C", 1), blog_post("b", 1)]);
         mark_done(&conn, &["c".to_owned(), "b".to_owned()]).unwrap();
-        let cutoff = Utc.with_ymd_and_hms(2026, 12, 20, 10, 0, 0).unwrap();
+        let cutoff = "2026-12-20T10:00:00Z".parse::<Timestamp>().unwrap();
         let tx = conn.transaction().unwrap();
         assert_eq!(
             delete_done_older_than(&tx, Source::Blog, cutoff).unwrap(),

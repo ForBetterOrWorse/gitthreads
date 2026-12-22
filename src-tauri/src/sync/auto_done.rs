@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -197,7 +197,7 @@ pub fn apply(
     thread_id: &str,
     switches: &AutoDoneSwitches,
     trigger: Trigger,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> rusqlite::Result<bool> {
     let facts = conn
         .query_row(
@@ -650,7 +650,7 @@ mod tests {
         use crate::db::test_support::temp_db;
 
         let (_dir, conn) = temp_db();
-        let now = DateTime::parse_from_rfc3339(AFTER).unwrap().to_utc();
+        let now = AFTER.parse::<Timestamp>().unwrap();
         let switches = on(OtherPrOpened);
         for (id, category, expected) in [
             ("none", None, true),

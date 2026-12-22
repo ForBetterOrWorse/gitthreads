@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::{SignedDuration, Timestamp};
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Response};
@@ -18,6 +18,7 @@ use super::token::check_scopes;
 use crate::config::Config;
 use crate::dto::{DeviceCode, DeviceSignInFailure, StorageCause};
 use crate::sync::poller::Sleeper;
+use crate::timestamp::rfc3339_secs;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const USER_AGENT: &str = "GitThreads";
@@ -34,7 +35,7 @@ const SLOW_DOWN_STEP: Duration = Duration::from_secs(5);
 /// A dropped connection or a `5xx` while waiting (a laptop waking from sleep, say) is retried.
 const MAX_CONSECUTIVE_TRANSIENT_ERRORS: u32 = 3;
 
-pub type Clock = dyn Fn() -> DateTime<Utc> + Send + Sync;
+pub type Clock = dyn Fn() -> Timestamp + Send + Sync;
 
 /// Why a device sign-in ended without a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,7 +114,7 @@ pub struct DeviceGrant {
     device_code: String,
     pub user_code: String,
     pub verification_uri: String,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     pub interval: Duration,
 }
 
@@ -128,7 +129,7 @@ impl DeviceGrant {
         DeviceCode {
             user_code: self.user_code.clone(),
             verification_uri: self.verification_uri.clone(),
-            expires_at: self.expires_at.to_rfc3339_opts(SecondsFormat::Secs, true),
+            expires_at: rfc3339_secs(self.expires_at),
         }
     }
 }
@@ -164,12 +165,9 @@ impl OAuthToken {
 
     /// Turns relative lifetimes into absolute RFC 3339 expiries at receipt. Without a refresh
     /// token there is nothing to refresh, so the refresh fields and both expiries are `None`.
-    pub fn into_credential(self, now: DateTime<Utc>) -> Credential {
+    pub fn into_credential(self, now: Timestamp) -> Credential {
         let expiry = |seconds: Option<i64>| {
-            seconds.map(|seconds| {
-                (now + chrono::Duration::seconds(seconds))
-                    .to_rfc3339_opts(SecondsFormat::Secs, true)
-            })
+            seconds.map(|seconds| rfc3339_secs(now + SignedDuration::from_secs(seconds)))
         };
         match self.refresh_token {
             Some(refresh_token) => Credential::OAuth {
@@ -337,7 +335,7 @@ impl DeviceFlow<'_> {
             device_code,
             user_code,
             verification_uri,
-            expires_at: (self.clock)() + chrono::Duration::seconds(expires_in),
+            expires_at: (self.clock)() + SignedDuration::from_secs(expires_in),
             interval: Duration::from_secs(body.interval.unwrap_or(DEFAULT_INTERVAL_SECS))
                 .max(MIN_INTERVAL),
         })
@@ -443,7 +441,6 @@ mod tests {
     use super::*;
     use crate::github::test_support::mock_config;
     use crate::sync::poller::SleepFuture;
-    use chrono::TimeZone;
     use serde_json::json;
     use wiremock::matchers::{body_string_contains, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -479,8 +476,8 @@ mod tests {
         }
     }
 
-    fn fixed_now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 17, 12, 0, 0).unwrap()
+    fn fixed_now() -> Timestamp {
+        "2026-11-17T12:00:00Z".parse::<Timestamp>().unwrap()
     }
 
     struct Harness {
@@ -517,7 +514,7 @@ mod tests {
             device_code: "dc_secret".to_owned(),
             user_code: "WDJB-MJHT".to_owned(),
             verification_uri: "https://github.com/login/device".to_owned(),
-            expires_at: fixed_now() + chrono::Duration::seconds(900),
+            expires_at: fixed_now() + SignedDuration::from_secs(900),
             interval: Duration::from_secs(interval),
         }
     }
@@ -627,7 +624,7 @@ mod tests {
         assert_eq!(grant.interval, Duration::from_secs(5));
         assert_eq!(
             grant.expires_at,
-            fixed_now() + chrono::Duration::seconds(900)
+            fixed_now() + SignedDuration::from_secs(900)
         );
     }
 

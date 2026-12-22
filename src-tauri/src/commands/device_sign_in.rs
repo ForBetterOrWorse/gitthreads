@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::session::commit_sign_in;
@@ -92,7 +92,7 @@ async fn run_flow(
             config: &config,
             sleeper: sleeper.as_ref(),
             cancel: &cancel,
-            clock: &Utc::now,
+            clock: &Timestamp::now,
         };
         if enable_read_project_changes {
             flow.await_project_credential(&grant).await
@@ -146,7 +146,7 @@ async fn start_flow(
             config: &config,
             sleeper: &sleeper,
             cancel: &cancel,
-            clock: &Utc::now,
+            clock: &Timestamp::now,
         };
         let grant = if enable_read_project_changes {
             flow.request_project_device_code().await?

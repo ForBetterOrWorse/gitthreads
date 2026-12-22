@@ -5,7 +5,7 @@ pub mod fetch;
 pub mod parse;
 pub mod sanitize;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -42,7 +42,7 @@ pub struct FeedPost {
     pub guid: String,
     pub title: String,
     pub url: String,
-    pub published_at: DateTime<Utc>,
+    pub published_at: Timestamp,
     /// The changelog post type, or the blog section's display name.
     pub kind: Option<String>,
     pub labels: Vec<String>,

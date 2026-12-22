@@ -1,8 +1,10 @@
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
+use crate::timestamp::rfc3339_millis;
+
 /// How long after its last change an entry becomes due.
-const DELAY: Duration = Duration::seconds(1);
+const DELAY: SignedDuration = SignedDuration::from_secs(1);
 
 /// The failed sends after which an entry is failing: the first send and two resends on good syncs.
 pub const FAILING_AFTER: u32 = 3;
@@ -49,10 +51,6 @@ pub enum Wanted {
     Ignored(bool),
 }
 
-fn format_time(time: DateTime<Utc>) -> String {
-    time.to_rfc3339_opts(SecondsFormat::Millis, true)
-}
-
 /// Records one wanted field and moves `due_at` to `now` plus one second. The first call for a thread
 /// takes the base from the thread row; later calls keep it and change only their own field. A held
 /// entry is released, since the new change is sent like any other. A user action makes the entry
@@ -65,7 +63,7 @@ pub fn set_wanted(
     thread_id: &str,
     wanted: Wanted,
     origin: Origin,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> rusqlite::Result<()> {
     let (read, done, ignored) = match wanted {
         Wanted::Read => (Some(true), None, None),
@@ -73,7 +71,7 @@ pub fn set_wanted(
         Wanted::Ignored(ignored) => (None, None, Some(ignored)),
     };
     let by_auto_done = origin == Origin::AutoDone;
-    let due_at = format_time(now + DELAY);
+    let due_at = rfc3339_millis(now + DELAY);
     let updated = conn.execute(
         "UPDATE action_queue SET
              want_read = COALESCE(?2, want_read),
@@ -133,13 +131,13 @@ fn entry_from_row(row: &Row) -> rusqlite::Result<QueueEntry> {
 }
 
 /// Entries whose `due_at` is `now` or earlier and that are not held, oldest due first.
-pub fn due_entries(conn: &Connection, now: DateTime<Utc>) -> rusqlite::Result<Vec<QueueEntry>> {
+pub fn due_entries(conn: &Connection, now: Timestamp) -> rusqlite::Result<Vec<QueueEntry>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {ENTRY_COLUMNS}
          FROM action_queue WHERE due_at <= ?1 AND held = 0
          ORDER BY due_at, thread_id"
     ))?;
-    stmt.query_map(params![format_time(now)], entry_from_row)?
+    stmt.query_map(params![rfc3339_millis(now)], entry_from_row)?
         .collect()
 }
 
@@ -217,25 +215,25 @@ pub fn queued_count(conn: &Connection) -> rusqlite::Result<u32> {
 }
 
 /// Makes every entry of the account due at `now`. A held entry stays held.
-pub fn make_all_due(conn: &Connection, now: DateTime<Utc>) -> rusqlite::Result<()> {
+pub fn make_all_due(conn: &Connection, now: Timestamp) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE action_queue SET due_at = ?1 WHERE due_at > ?1",
-        params![format_time(now)],
+        params![rfc3339_millis(now)],
     )?;
     Ok(())
 }
 
 /// The soonest `due_at` of the entries not held, or `None` when there is none.
-pub fn earliest_due_at(conn: &Connection) -> rusqlite::Result<Option<DateTime<Utc>>> {
+pub fn earliest_due_at(conn: &Connection) -> rusqlite::Result<Option<Timestamp>> {
     let due_at: Option<String> = conn.query_row(
         "SELECT MIN(due_at) FROM action_queue WHERE held = 0",
         [],
         |row| row.get(0),
     )?;
     Ok(due_at.map(|due_at| {
-        DateTime::parse_from_rfc3339(&due_at)
+        due_at
+            .parse::<Timestamp>()
             .expect("the queue writes due_at as RFC 3339")
-            .with_timezone(&Utc)
     }))
 }
 
@@ -287,8 +285,8 @@ pub(crate) mod tests {
     use super::*;
     use crate::db::test_support::temp_db;
 
-    pub fn t(seconds: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp(1_800_000_000 + seconds, 0).unwrap()
+    pub fn t(seconds: i64) -> Timestamp {
+        Timestamp::from_second(1_800_000_000 + seconds).unwrap()
     }
 
     /// A minimal thread row.

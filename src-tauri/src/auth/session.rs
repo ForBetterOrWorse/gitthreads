@@ -599,6 +599,8 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
 
+    use jiff::Timestamp;
+
     use super::*;
     use crate::auth::credentials::{CredentialError, FileStore};
     use crate::dto::{Account, AuthMethod};
@@ -1257,7 +1259,7 @@ mod tests {
                 "t1",
                 action_queue::Wanted::Done,
                 action_queue::Origin::User,
-                chrono::Utc::now(),
+                Timestamp::now(),
             )
             .unwrap();
         }
@@ -1287,7 +1289,7 @@ mod tests {
                 "t1",
                 action_queue::Wanted::Done,
                 action_queue::Origin::User,
-                chrono::Utc::now(),
+                Timestamp::now(),
             )
             .unwrap();
         }

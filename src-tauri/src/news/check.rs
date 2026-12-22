@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::{SignedDuration, Timestamp};
 use tauri::async_runtime::JoinHandle;
 use tokio::sync::Notify;
 
@@ -23,6 +23,7 @@ use crate::diagnostics::{DiagEvent, record};
 use crate::dto::{NewsChangeSource, NewsCheck};
 use crate::state::{ClosableDb, lock_db};
 use crate::sync::poller::Sleeper;
+use crate::timestamp::rfc3339_secs;
 
 pub const NEWS_CHANGED_EVENT: &str = "news-changed";
 
@@ -79,7 +80,7 @@ fn logged_source(source: Source) -> NewsSource {
 struct PageFacts {
     all_unknown: bool,
     empty: bool,
-    oldest: Option<DateTime<Utc>>,
+    oldest: Option<Timestamp>,
 }
 
 /// Checks both feeds, each on its own. A failing feed doesn't keep the other from being stored.
@@ -88,7 +89,7 @@ pub async fn check_feeds(
     feeds: &Feeds<impl PageSource>,
     db: &ClosableDb,
     stopped: &AtomicBool,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<CheckOutcome, CheckError> {
     let mut first_error = None;
     for (source, pages) in feeds.each() {
@@ -115,9 +116,9 @@ async fn check(
     source: &impl PageSource,
     db: &ClosableDb,
     stopped: &AtomicBool,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<CheckOutcome, CheckError> {
-    let cutoff = now - chrono::Duration::days(WINDOW_DAYS);
+    let cutoff = now - SignedDuration::from_hours(24 * WINDOW_DAYS);
     let mut posts = parse_feed(feed, &read_page(source, 1).await?)?;
     let Some((was_empty, mut facts)) = ({
         let guard = lock_db(db);
@@ -218,9 +219,9 @@ pub async fn run(
         }
         let next_at = started + interval;
         *last_check.lock().unwrap_or_else(PoisonError::into_inner) = Some(NewsCheck {
-            at: started.to_rfc3339_opts(SecondsFormat::Secs, true),
+            at: rfc3339_secs(started),
             ok: result.is_ok(),
-            next_at: next_at.to_rfc3339_opts(SecondsFormat::Secs, true),
+            next_at: rfc3339_secs(next_at),
         });
         // Every check changes the last check record, which the screen shows when it has no posts.
         emit(source);
@@ -283,7 +284,7 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::atomic::AtomicUsize;
 
-    use chrono::TimeZone;
+    use jiff::fmt::rfc2822;
     use reqwest::StatusCode;
 
     use super::*;
@@ -291,12 +292,14 @@ mod tests {
     use crate::news::fetch::PageFuture;
     use crate::sync::poller::SleepFuture;
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 12, 15, 12, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        "2026-12-15T12:00:00Z".parse::<Timestamp>().unwrap()
     }
 
     fn item(guid: &str, days_ago: i64) -> String {
-        let date = (now() - chrono::Duration::days(days_ago)).to_rfc2822();
+        let date = rfc2822::DateTimePrinter::new()
+            .timestamp_to_string(&(now() - SignedDuration::from_hours(24 * days_ago)))
+            .unwrap();
         format!(
             "<item><title>{guid}</title><link>https://github.blog/changelog/{guid}</link>\
              <guid isPermaLink=\"false\">{guid}</guid><pubDate>{date}</pubDate>\
@@ -371,7 +374,7 @@ mod tests {
                 guid: (*guid).to_owned(),
                 title: (*guid).to_owned(),
                 url: format!("https://github.blog/changelog/{guid}"),
-                published_at: now() - chrono::Duration::days(*days),
+                published_at: now() - SignedDuration::from_hours(24 * *days),
                 kind: None,
                 labels: Vec::new(),
                 body_html: String::new(),
@@ -488,7 +491,7 @@ mod tests {
             &["old-done".to_owned(), "stays".to_owned()],
         )
         .unwrap();
-        let in_two_days = now() + chrono::Duration::days(2);
+        let in_two_days = now() + SignedDuration::from_hours(24 * 2);
         let source = FakeSource::new(vec![page(&[("fresh", 1), ("ancient", 40), ("stays", 5)])]);
         let outcome = check(
             Source::Changelog,
@@ -565,7 +568,7 @@ mod tests {
     }
 
     struct FakeTime {
-        now: Mutex<DateTime<Utc>>,
+        now: Mutex<Timestamp>,
         sleeps: Mutex<Vec<Duration>>,
         /// Stops the loop after this many sleeps, and records the slot at the first one.
         stop_after: usize,
@@ -575,7 +578,7 @@ mod tests {
     }
 
     impl Clock for Arc<FakeTime> {
-        fn now(&self) -> DateTime<Utc> {
+        fn now(&self) -> Timestamp {
             *self.now.lock().unwrap()
         }
     }
@@ -587,7 +590,7 @@ mod tests {
                 *self.first_slot.lock().unwrap() = self.slot.lock().unwrap().clone();
             }
             sleeps.push(duration);
-            *self.now.lock().unwrap() += chrono::Duration::from_std(duration).unwrap();
+            *self.now.lock().unwrap() += duration;
             if sleeps.len() >= self.stop_after {
                 self.stopped.store(true, Ordering::SeqCst);
             }
@@ -728,7 +731,7 @@ mod tests {
     async fn check_blog(
         db: &ClosableDb,
         source: &FakeSource,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<CheckOutcome, CheckError> {
         check(Source::Blog, source, db, &AtomicBool::new(false), at).await
     }
@@ -771,7 +774,7 @@ mod tests {
             &["changelog-done".to_owned(), "blog-done".to_owned()],
         )
         .unwrap();
-        let in_two_days = now() + chrono::Duration::days(2);
+        let in_two_days = now() + SignedDuration::from_hours(24 * 2);
         let source = FakeSource::new(vec![page(&[])]);
         check_blog(&db, &source, in_two_days).await.unwrap();
         assert!(known(&db, Source::Changelog, "changelog-done"));
@@ -828,7 +831,7 @@ mod tests {
     struct FakeClock;
 
     impl Clock for FakeClock {
-        fn now(&self) -> DateTime<Utc> {
+        fn now(&self) -> Timestamp {
             now()
         }
     }

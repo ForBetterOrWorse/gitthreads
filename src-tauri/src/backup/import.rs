@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rusqlite::{ErrorCode, OptionalExtension, Transaction, params};
 use serde_json::{Value, error::Category};
 
@@ -129,7 +129,7 @@ fn map_db(error: rusqlite::Error) -> BackupError {
 pub fn merge(
     tx: &Transaction,
     backup: &Backup,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<ImportSummary, BackupError> {
     let signed_in = account::get(tx)
         .map_err(map_db)?
@@ -151,7 +151,7 @@ pub fn merge(
 fn merge_account(
     tx: &Transaction,
     account: &BackupAccount,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> rusqlite::Result<()> {
     if let Some(setting) = account.read_project_changes {
         permissions::import(tx, setting.enabled, setting.turned_off_by_app)?;
@@ -347,7 +347,7 @@ mod tests {
         (dir, conn)
     }
 
-    fn now() -> DateTime<Utc> {
+    fn now() -> Timestamp {
         "2026-02-03T04:05:06Z".parse().unwrap()
     }
 
@@ -594,7 +594,7 @@ mod tests {
         let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
-        let earlier: DateTime<Utc> = "2026-01-01T00:00:00Z".parse().unwrap();
+        let earlier: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
         auto_done_rules::set(&target, AutoDoneRule::YourPrMerged, true, earlier).unwrap();
 
         merge_into(&mut target, &backup).unwrap();
@@ -700,7 +700,7 @@ mod tests {
         let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
-        let earlier: DateTime<Utc> = "2026-01-01T00:00:00Z".parse().unwrap();
+        let earlier: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
         auto_done_bots::insert(&target, "dependabot", earlier).unwrap();
         auto_done_bots::set(
             &target,

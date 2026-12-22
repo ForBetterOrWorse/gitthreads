@@ -20,6 +20,7 @@ pub mod news;
 pub mod state;
 pub mod storage;
 pub mod sync;
+pub mod timestamp;
 mod tray;
 mod window;
 

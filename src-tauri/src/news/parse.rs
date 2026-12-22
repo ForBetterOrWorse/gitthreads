@@ -1,7 +1,8 @@
 //! Turns a GitHub RSS feed (changelog or blog) into posts. The feed is untrusted input: an item that fails any
 //! rule below is skipped, and the rest of the feed is kept.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
+use jiff::fmt::rfc2822;
 use rss::{Category, Channel, Item};
 use url::Url;
 
@@ -70,10 +71,10 @@ fn is_post_url(link: &str) -> bool {
     })
 }
 
-fn parse_date(value: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc2822(value.trim())
+fn parse_date(value: &str) -> Option<Timestamp> {
+    rfc2822::DateTimeParser::new()
+        .parse_timestamp(value.trim())
         .ok()
-        .map(|date| date.with_timezone(&Utc))
 }
 
 fn category_names<'a>(
@@ -130,7 +131,6 @@ fn strip_footer(html: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
     const FIXTURE: &str = include_str!("fixtures/feed.xml");
 
@@ -184,7 +184,7 @@ mod tests {
         );
         assert_eq!(
             first.published_at,
-            Utc.with_ymd_and_hms(2026, 12, 14, 20, 10, 38).unwrap()
+            "2026-12-14T20:10:38Z".parse::<Timestamp>().unwrap()
         );
         assert_eq!(first.kind.as_deref(), Some("Retired"));
         assert_eq!(first.labels, ["Supply Chain Security"]);

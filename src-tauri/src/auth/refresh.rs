@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use reqwest::Client;
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use secrecy::{ExposeSecret, SecretString};
@@ -83,7 +83,7 @@ impl Auth {
             refresh_lock: Mutex::new(()),
             session,
             notify,
-            clock: Arc::new(Utc::now),
+            clock: Arc::new(Timestamp::now),
         })
     }
 
@@ -99,7 +99,7 @@ impl Auth {
         self.refresh_lock.lock().await
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         (self.clock)()
     }
 
@@ -151,22 +151,20 @@ enum Outcome {
     Network,
 }
 
-fn parse_time(value: Option<&str>) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value?)
-        .ok()
-        .map(|time| time.with_timezone(&Utc))
+fn parse_time(value: Option<&str>) -> Option<Timestamp> {
+    value?.parse().ok()
 }
 
 /// An `OAuth` credential with a refresh token and less than `REFRESH_WINDOW_SECS` left. An unknown
 /// or unreadable expiry waits for a `401` instead.
-fn is_expiring(credential: &Credential, now: DateTime<Utc>) -> bool {
+fn is_expiring(credential: &Credential, now: Timestamp) -> bool {
     match credential {
         Credential::OAuth {
             access_expires_at,
             refresh_token: Some(_),
             ..
         } => parse_time(access_expires_at.as_deref()).is_some_and(|expires_at| {
-            expires_at - now < chrono::Duration::seconds(REFRESH_WINDOW_SECS)
+            expires_at - now < SignedDuration::from_secs(REFRESH_WINDOW_SECS)
         }),
         _ => false,
     }
@@ -399,6 +397,7 @@ pub mod test_support {
     use super::*;
     use crate::dto::{Account, AuthMethod};
     use crate::github::test_support::mock_config;
+    use crate::timestamp::rfc3339_secs;
 
     /// The account of `signed_in_session`. Test credentials are stored under it.
     pub const ACCOUNT_ID: i64 = 1;
@@ -430,10 +429,7 @@ pub mod test_support {
 
     /// `gho_old` / `ghr_old` with `access_left_secs` of access-token life left, by the real clock.
     pub fn oauth_expiring_in(access_left_secs: i64) -> Credential {
-        let at = |secs: i64| {
-            (Utc::now() + chrono::Duration::seconds(secs))
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-        };
+        let at = |secs: i64| rfc3339_secs(Timestamp::now() + SignedDuration::from_secs(secs));
         Credential::OAuth {
             access_token: "gho_old".into(),
             access_expires_at: Some(at(access_left_secs)),
@@ -465,7 +461,6 @@ mod tests {
     use std::sync::Mutex as StdMutex;
     use std::time::Duration;
 
-    use chrono::{SecondsFormat, TimeZone};
     use serde_json::json;
     use wiremock::matchers::{body_string_contains, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -474,6 +469,7 @@ mod tests {
     use super::*;
     use crate::auth::credentials::FileStore;
     use crate::github::test_support::mock_config;
+    use crate::timestamp::rfc3339_secs;
 
     /// `Credential` has no `PartialEq`; a test compares its parts.
     #[derive(Debug, PartialEq)]
@@ -524,12 +520,12 @@ mod tests {
         result.map(|token| token.map(|token| token.expose_secret().to_owned()))
     }
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 17, 12, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        "2026-11-17T12:00:00Z".parse::<Timestamp>().unwrap()
     }
 
     fn at(offset_secs: i64) -> String {
-        (now() + chrono::Duration::seconds(offset_secs)).to_rfc3339_opts(SecondsFormat::Secs, true)
+        rfc3339_secs(now() + SignedDuration::from_secs(offset_secs))
     }
 
     fn oauth(access_left_secs: i64) -> Credential {

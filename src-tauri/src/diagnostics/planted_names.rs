@@ -1,7 +1,7 @@
 //! Serves GitHub answers in which every string is a planted name, drives the real request code
 //! through them, and checks that no planted name reaches the diagnostic log.
 
-use chrono::Utc;
+use jiff::Timestamp;
 use secrecy::SecretString;
 use serde::Deserialize;
 use serde_json::json;
@@ -81,7 +81,7 @@ async fn drive() {
             .insert_header("x-ratelimit-remaining", "0")
             .insert_header(
                 "x-ratelimit-reset",
-                (Utc::now().timestamp() + 600).to_string().as_str(),
+                (Timestamp::now().as_second() + 600).to_string().as_str(),
             )
             .set_body_json(&message),
     )

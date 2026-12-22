@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::{SignedDuration, Timestamp};
 use reqwest::StatusCode;
 use reqwest::header::{ETAG, HeaderMap};
 use rusqlite::Connection;
@@ -41,6 +41,7 @@ use crate::github::rest::RestResponse;
 use crate::github::teams::fetch_team_handles;
 use crate::github::{GitHubClient, next_link};
 use crate::state::{ClosableDb, lock_db};
+use crate::timestamp::rfc3339_secs;
 
 pub const INBOX_CHANGED_EVENT: &str = "inbox-changed";
 pub const SYNC_STATUS_EVENT: &str = "sync-status";
@@ -251,18 +252,18 @@ impl Work {
 /// A full walk is due when none has started yet, when the last one started an hour ago or more,
 /// or when the clock moved back past it. Timing from the start keeps a walk that fails partway
 /// from repeating every poll.
-fn walk_due(walk_started_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
-    let window = chrono::Duration::seconds(WALK_INTERVAL_SECS);
+fn walk_due(walk_started_at: Option<Timestamp>, now: Timestamp) -> bool {
+    let window = SignedDuration::from_secs(WALK_INTERVAL_SECS);
     !matches!(
         walk_started_at.map(|at| now - at),
-        Some(elapsed) if elapsed >= chrono::Duration::zero() && elapsed < window
+        Some(elapsed) if elapsed >= SignedDuration::ZERO && elapsed < window
     )
 }
 
 /// The next unit: `work` (a poll after success, the failed unit on a retry), turned into a walk
 /// when one is due. Launch retries as itself until its walk has started. After that, a failed
 /// launch and a failed reconcile both wait for the next due time and poll until then.
-fn scheduled_work(work: Work, walk_started_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Work {
+fn scheduled_work(work: Work, walk_started_at: Option<Timestamp>, now: Timestamp) -> Work {
     match work {
         Work::Launch if walk_started_at.is_none() => Work::Launch,
         _ if walk_due(walk_started_at, now) => Work::Reconcile,
@@ -273,7 +274,7 @@ fn scheduled_work(work: Work, walk_started_at: Option<DateTime<Utc>>, now: DateT
 
 /// What a Refresh press turns the next unit of work into: a walk when one is due, otherwise a
 /// refresh check. Launch and a pending walk stay as they are.
-fn refresh_work(work: Work, walk_started_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Work {
+fn refresh_work(work: Work, walk_started_at: Option<Timestamp>, now: Timestamp) -> Work {
     match work {
         Work::Poll | Work::RefreshCheck if !walk_due(walk_started_at, now) => Work::RefreshCheck,
         Work::Poll | Work::RefreshCheck => Work::Reconcile,
@@ -284,7 +285,7 @@ fn refresh_work(work: Work, walk_started_at: Option<DateTime<Utc>>, now: DateTim
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Failure {
     Offline,
-    RateLimited(DateTime<Utc>),
+    RateLimited(Timestamp),
     Unauthorized,
     /// The saved sign-in could not be read. Every request reads it, so a retry on a timer would
     /// bring the system's access prompt back each time.
@@ -438,14 +439,6 @@ impl Changes {
     }
 }
 
-fn now_rfc3339() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
-}
-
-fn format_time(time: DateTime<Utc>) -> String {
-    time.to_rfc3339_opts(SecondsFormat::Secs, true)
-}
-
 fn later(current: Option<String>, candidate: Option<String>) -> Option<String> {
     match (current, candidate) {
         (Some(current), Some(candidate)) if attention::is_after(&candidate, &current) => {
@@ -469,8 +462,8 @@ fn poll_interval(headers: &HeaderMap) -> Option<i64> {
         .ok()
 }
 
-fn duration_until(time: DateTime<Utc>) -> Duration {
-    (time - Utc::now()).to_std().unwrap_or(Duration::ZERO)
+fn duration_until(time: Timestamp) -> Duration {
+    Duration::try_from(time - Timestamp::now()).unwrap_or(Duration::ZERO)
 }
 
 fn is_not_modified(response: &RestResponse) -> bool {
@@ -499,9 +492,9 @@ struct Syncer {
     stopped: Arc<AtomicBool>,
     status: SyncStatus,
     last_success_at: Option<String>,
-    walk_started_at: Option<DateTime<Utc>>,
+    walk_started_at: Option<Timestamp>,
     poll_interval_secs: i64,
-    resume_at: Option<DateTime<Utc>>,
+    resume_at: Option<Timestamp>,
     changes: Changes,
     baseline: Option<TickBaseline>,
     /// The ids of the threads that showed before the first write since the last flush. The flush
@@ -1012,8 +1005,8 @@ impl Syncer {
         let last_success = self.last_success_at.clone();
         let walk = self.reconcile(token).await?;
         let away_secs = last_success
-            .and_then(|at| DateTime::parse_from_rfc3339(&at).ok())
-            .and_then(|at| u64::try_from((Utc::now() - at.with_timezone(&Utc)).num_seconds()).ok());
+            .and_then(|at| at.parse::<Timestamp>().ok())
+            .and_then(|at| u64::try_from((Timestamp::now() - at).as_secs()).ok());
         record(DiagEvent::SyncLaunched {
             pages: u32::try_from(walk.pages).unwrap_or(u32::MAX),
             new_threads: u32::try_from(walk.new_threads).unwrap_or(u32::MAX),
@@ -1091,7 +1084,7 @@ impl Syncer {
     /// reached the last page. Any request error aborts before the rule runs.
     async fn reconcile(&mut self, token: &SecretString) -> Result<WalkSummary, Failure> {
         self.set_status(SyncState::Syncing);
-        self.walk_started_at = Some(Utc::now());
+        self.walk_started_at = Some(Timestamp::now());
         let mut ctx = self.context()?;
         let previous = self.with_db(|conn| poll_state::get(conn))?;
         let mut seen: HashSet<String> = HashSet::new();
@@ -1161,7 +1154,7 @@ impl Syncer {
             etag: stored_etag,
             poll_interval_secs: interval.unwrap_or(previous.poll_interval_secs),
             high_water_updated_at: high_water.or(previous.high_water_updated_at),
-            last_success_at: Some(now_rfc3339()),
+            last_success_at: Some(rfc3339_secs(Timestamp::now())),
             done_etag,
         };
         self.save_poll_state(&state)?;
@@ -1190,7 +1183,7 @@ impl Syncer {
             done_etag,
             poll_interval_secs: poll_interval(&first.headers)
                 .unwrap_or(previous.poll_interval_secs),
-            last_success_at: Some(now_rfc3339()),
+            last_success_at: Some(rfc3339_secs(Timestamp::now())),
             ..previous.clone()
         };
         if !is_not_modified(&first) {
@@ -1364,9 +1357,7 @@ impl Syncer {
                 self.announce_attention();
                 // The poll interval counts from the tick's start, so a long check run shortens the wait.
                 let wait = self.poll_wait().saturating_sub(self.tick_started.elapsed());
-                self.shared
-                    .action_tick
-                    .good_sync(Utc::now() + chrono::Duration::from_std(wait).unwrap_or_default());
+                self.shared.action_tick.good_sync(Timestamp::now() + wait);
                 self.shared.action_wake.notify_one();
                 Next::Continue(wait)
             }
@@ -1379,7 +1370,7 @@ impl Syncer {
                 self.flush_changes();
                 self.resume_at = Some(resume_at);
                 self.set_status(SyncState::RateLimited {
-                    resume_at: format_time(resume_at),
+                    resume_at: rfc3339_secs(resume_at),
                 });
                 Next::Retry(duration_until(resume_at))
             }
@@ -1402,11 +1393,10 @@ impl Syncer {
                 self.other_failures += 1;
                 let wait = OTHER_FAILURE_WAITS[step].max(self.poll_wait());
                 if self.other_failures >= 2 || self.last_success_at.is_none() {
-                    let retry_at =
-                        Utc::now() + chrono::Duration::from_std(wait).unwrap_or_default();
+                    let retry_at = Timestamp::now() + wait;
                     let was_failing = matches!(self.status.state, SyncState::Failing { .. });
                     self.set_status(SyncState::Failing {
-                        retry_at: format_time(retry_at),
+                        retry_at: rfc3339_secs(retry_at),
                     });
                     if !was_failing {
                         self.shared.status_check_wake.notify_waiters();
@@ -1502,7 +1492,7 @@ pub async fn run(
             match pending {
                 Pending::Stop => return,
                 Pending::Refresh => {
-                    work = refresh_work(work, syncer.walk_started_at, Utc::now());
+                    work = refresh_work(work, syncer.walk_started_at, Timestamp::now());
                     syncer.refresh_requested = true;
                     match syncer.rate_limit_remaining() {
                         Some(remaining) => wait = Wait::Until(remaining),
@@ -1527,10 +1517,7 @@ pub async fn run(
             return;
         }
         #[cfg(debug_assertions)]
-        crate::diagnostics::debug_line(format_args!(
-            "gitthreads: poll {}",
-            chrono::Utc::now().to_rfc3339()
-        ));
+        crate::diagnostics::debug_line(format_args!("gitthreads: poll {}", Timestamp::now()));
         let result = syncer.run_work(work).await;
         let settled = syncer.settle(result).await;
         syncer.refresh_requested = false;
@@ -1540,7 +1527,7 @@ pub async fn run(
             Next::WaitForCommand => (work, Wait::Command),
             Next::Stop => return,
         };
-        work = scheduled_work(next_work, syncer.walk_started_at, Utc::now());
+        work = scheduled_work(next_work, syncer.walk_started_at, Timestamp::now());
         wait = next_wait;
         if let Wait::Until(duration) = next_wait {
             due = Instant::now() + duration;
@@ -1770,12 +1757,12 @@ mod tests {
     /// The system time plus the waits the test has released, so the client sees a wait pass
     /// without the test sleeping.
     struct SkewedClock {
-        skew: Mutex<chrono::Duration>,
+        skew: Mutex<SignedDuration>,
     }
 
     impl Clock for SkewedClock {
-        fn now(&self) -> DateTime<Utc> {
-            Utc::now() + *self.skew.lock().unwrap()
+        fn now(&self) -> Timestamp {
+            Timestamp::now() + *self.skew.lock().unwrap()
         }
     }
 
@@ -1787,7 +1774,7 @@ mod tests {
             Box::pin(async move {
                 let _ = requests.send(duration);
                 release.lock().await.recv().await;
-                *clock.skew.lock().unwrap() += chrono::Duration::from_std(duration).unwrap();
+                *clock.skew.lock().unwrap() += SignedDuration::try_from(duration).unwrap();
             })
         }
     }
@@ -1825,7 +1812,7 @@ mod tests {
             let (requests, sleeps) = mpsc::unbounded_channel();
             let (release, release_rx) = mpsc::unbounded_channel();
             let clock = Arc::new(SkewedClock {
-                skew: Mutex::new(chrono::Duration::zero()),
+                skew: Mutex::new(SignedDuration::ZERO),
             });
             let session = Arc::new(RwLock::new(Session {
                 status: SessionStatus::SignedIn,
@@ -2293,20 +2280,18 @@ mod tests {
         mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
         let mut harness = Harness::new(&server.uri());
 
-        let before = Utc::now();
+        let before = Timestamp::now();
         let (commands, _task) = harness.spawn();
         let first_wait = harness.next_sleep().await;
-        let after = Utc::now();
+        let after = Timestamp::now();
 
         let status = harness.recorder.statuses().last().cloned().unwrap();
         let SyncState::RateLimited { resume_at } = status.state else {
             panic!("expected a rate limit, got {:?}", status.state);
         };
-        let resume_at = DateTime::parse_from_rfc3339(&resume_at)
-            .unwrap()
-            .with_timezone(&Utc);
-        let earliest = before + chrono::Duration::seconds(119);
-        let latest = after + chrono::Duration::seconds(120);
+        let resume_at = resume_at.parse::<Timestamp>().unwrap();
+        let earliest = before + SignedDuration::from_secs(119);
+        let latest = after + SignedDuration::from_secs(120);
         assert!(resume_at >= earliest && resume_at <= latest, "{resume_at}");
         assert!(first_wait > Duration::from_secs(118) && first_wait <= Duration::from_secs(120));
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
@@ -2486,10 +2471,8 @@ mod tests {
         assert_eq!(harness.poll_state().etag.as_deref(), Some("\"before\""));
     }
 
-    fn at(time: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(time)
-            .unwrap()
-            .with_timezone(&Utc)
+    fn at(time: &str) -> Timestamp {
+        time.parse::<Timestamp>().unwrap()
     }
 
     #[test]
@@ -2749,7 +2732,7 @@ mod tests {
         assert_eq!(waits, [60, 120, 60]);
     }
 
-    fn failing_retry_at(status: &SyncStatus) -> DateTime<Utc> {
+    fn failing_retry_at(status: &SyncStatus) -> Timestamp {
         match &status.state {
             SyncState::Failing { retry_at } => retry_at.parse().unwrap(),
             other => panic!("expected Failing, got {other:?}"),
@@ -2822,12 +2805,12 @@ mod tests {
         let mut syncer = harness.syncer();
 
         syncer.settle(Err(Failure::Other)).await;
-        let before = Utc::now();
+        let before = Timestamp::now();
         syncer.settle(Err(Failure::Other)).await;
 
         let wait = failing_retry_at(&syncer.status) - before;
         assert!(
-            wait >= chrono::Duration::seconds(119) && wait <= chrono::Duration::seconds(122),
+            wait >= SignedDuration::from_secs(119) && wait <= SignedDuration::from_secs(122),
             "the second failure waits 120 seconds, got {wait}"
         );
         let published = harness.recorder.statuses();
@@ -2847,7 +2830,7 @@ mod tests {
             .mount(&server)
             .await;
         let harness = Harness::new(&server.uri());
-        let before = Utc::now();
+        let before = Timestamp::now();
 
         let mut syncer = harness.syncer();
         let result = syncer.reconcile(&SecretString::from("ghp_mock")).await;
@@ -3170,7 +3153,7 @@ mod tests {
     }
 
     fn oauth_with_time_left() -> Credential {
-        let at = |secs: i64| format_time(Utc::now() + chrono::Duration::seconds(secs));
+        let at = |secs: i64| rfc3339_secs(Timestamp::now() + SignedDuration::from_secs(secs));
         Credential::OAuth {
             access_token: "gho_old".into(),
             access_expires_at: Some(at(28_000)),
@@ -4025,9 +4008,7 @@ mod tests {
                     conn,
                     AutoDoneRule::YourPrMerged,
                     true,
-                    DateTime::parse_from_rfc3339(BRANCH_ENABLED_AT)
-                        .unwrap()
-                        .with_timezone(&Utc),
+                    BRANCH_ENABLED_AT.parse::<Timestamp>().unwrap(),
                 )
                 .unwrap();
             }
@@ -4194,9 +4175,7 @@ mod tests {
                         conn,
                         AutoDoneRule::YourPrMerged,
                         true,
-                        DateTime::parse_from_rfc3339(ENABLED_AT)
-                            .unwrap()
-                            .with_timezone(&Utc),
+                        ENABLED_AT.parse::<Timestamp>().unwrap(),
                     )
                     .unwrap();
                 }
@@ -4788,7 +4767,7 @@ mod tests {
                 "1",
                 db::action_queue::Wanted::Done,
                 db::action_queue::Origin::User,
-                Utc::now(),
+                Timestamp::now(),
             )
             .unwrap();
         }
@@ -4944,10 +4923,10 @@ mod tests {
         syncer.settle(Err(Failure::Offline)).await;
         assert_eq!(harness.shared.action_tick.next_sync_at(), None);
 
-        let before = Utc::now();
+        let before = Timestamp::now();
         tick(&mut syncer).await;
         let next_sync_at = harness.shared.action_tick.next_sync_at().unwrap();
-        let wait = (next_sync_at - before).to_std().unwrap();
+        let wait = Duration::try_from(next_sync_at - before).unwrap();
         assert!(wait <= syncer.poll_wait() + Duration::from_secs(1));
         assert!(wait >= syncer.poll_wait() - Duration::from_secs(5));
     }

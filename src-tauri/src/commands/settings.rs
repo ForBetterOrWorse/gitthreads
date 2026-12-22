@@ -1,4 +1,4 @@
-use chrono::Utc;
+use jiff::Timestamp;
 use rusqlite::Connection;
 use tauri::{AppHandle, Manager};
 
@@ -76,7 +76,7 @@ pub async fn set_auto_done_rule(
     enabled: bool,
 ) -> Result<(), AppError> {
     in_account(&app.state::<AppState>().db, |conn| {
-        auto_done_rules::set(conn, rule, enabled, Utc::now())
+        auto_done_rules::set(conn, rule, enabled, Timestamp::now())
     })
 }
 
@@ -233,7 +233,7 @@ pub async fn get_auto_done_bots(app: AppHandle) -> Result<Vec<AutoDoneBot>, AppE
 pub async fn add_auto_done_bot(app: AppHandle, login: String) -> Result<(), AppError> {
     let login = validate_bot_login(&login)?;
     in_account(&app.state::<AppState>().db, |conn| {
-        auto_done_bots::add(conn, &login, Utc::now())
+        auto_done_bots::add(conn, &login, Timestamp::now())
     })
 }
 
@@ -257,7 +257,7 @@ pub async fn set_auto_done_bot_rule(
         return Err(AppError::NotBotRule);
     }
     in_account(&app.state::<AppState>().db, |conn| {
-        auto_done_bots::set(conn, &login, rule, enabled, Utc::now())
+        auto_done_bots::set(conn, &login, rule, enabled, Timestamp::now())
     })
 }
 

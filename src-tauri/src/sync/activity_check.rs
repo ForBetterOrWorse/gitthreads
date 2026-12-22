@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use chrono::Utc;
+use jiff::Timestamp;
 use rusqlite::{Connection, params};
 use secrecy::SecretString;
 use tokio::time::Instant;
@@ -784,7 +784,7 @@ impl Drain<'_> {
                                         &thread.id,
                                         &switches,
                                         auto_done::Trigger::Sync,
-                                        Utc::now(),
+                                        Timestamp::now(),
                                     )?;
                                 changed || queued
                             }
@@ -881,7 +881,7 @@ mod tests {
         AliasAnswer, BatchResponder, batch_numbers, head_ref_json, mock_client,
         protected_head_ref_json, set_head_branch,
     };
-    use chrono::{DateTime, Utc};
+    use jiff::{SignedDuration, Timestamp};
     use serde_json::{Value, json};
     use wiremock::matchers::{body_partial_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -1695,9 +1695,7 @@ mod tests {
     async fn should_queue_a_closed_or_merged_thread_as_done_only_when_every_condition_holds() {
         const ENABLED_AT: &str = "2026-11-10T00:00:00Z";
         const UPDATED_AT: &str = "2026-11-16T06:00:00Z";
-        let enabled_at = DateTime::parse_from_rfc3339(ENABLED_AT)
-            .unwrap()
-            .with_timezone(&Utc);
+        let enabled_at = ENABLED_AT.parse::<Timestamp>().unwrap();
         let closed_issue = |nodes: Value| {
             issue_response(subject("Issue", true, "CLOSED", Value::Null, nodes), 4000)
         };
@@ -1836,9 +1834,7 @@ mod tests {
                 ]
             }}}
         }}));
-        let enabled_at = DateTime::parse_from_rfc3339(OPENED_AT)
-            .unwrap()
-            .with_timezone(&Utc);
+        let enabled_at = OPENED_AT.parse::<Timestamp>().unwrap();
 
         let (run, db) = run_one_answering(
             &row,
@@ -2020,7 +2016,7 @@ mod tests {
     #[tokio::test]
     async fn should_not_queue_a_thread_that_is_already_queued_as_done() {
         let row = Row::issue("1", "2026-11-16T06:00:00Z");
-        let enabled_at = Utc::now() - chrono::Duration::days(365);
+        let enabled_at = Timestamp::now() - SignedDuration::from_hours(24 * 365);
         let (_run, db) = run_one_prepared(
             &row,
             "ActivityBatch",
@@ -2031,7 +2027,7 @@ mod tests {
             |conn| {
                 auto_done_rules::set(conn, AutoDoneRule::YourIssueClosed, true, enabled_at)
                     .unwrap();
-                let queued_at = Utc::now() - chrono::Duration::hours(1);
+                let queued_at = Timestamp::now() - SignedDuration::from_hours(1);
                 action_queue::set_wanted(conn, "1", Wanted::Done, Origin::User, queued_at).unwrap();
             },
         )
@@ -2043,7 +2039,7 @@ mod tests {
             .query_row("SELECT due_at FROM action_queue", [], |r| r.get(0))
             .unwrap();
         assert!(
-            DateTime::parse_from_rfc3339(&due_at).unwrap() < Utc::now(),
+            due_at.parse::<Timestamp>().unwrap() < Timestamp::now(),
             "the entry was queued again: {due_at}"
         );
     }

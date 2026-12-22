@@ -11,6 +11,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use jiff::Timestamp;
 use secrecy::SecretString;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -49,6 +50,7 @@ use crate::github::limits::RequestError;
 use crate::links::{runs_url, subject_id, thread_html_url};
 use crate::state::{ClosableDb, lock_db};
 use crate::sync::poller::Sleeper;
+use crate::timestamp::rfc3339_secs;
 
 /// A guard against a cursor loop. The queries read 30 or 100 items per page, so this is at least
 /// 6,000 timeline items.
@@ -185,7 +187,7 @@ pub fn map_error(error: RequestError) -> ConversationError {
         }
         RequestError::Forbidden(_) => ConversationError::Forbidden,
         RequestError::RateLimited { resume_at } => ConversationError::RateLimited {
-            resume_at: resume_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            resume_at: rfc3339_secs(resume_at),
         },
         RequestError::Unauthorized => ConversationError::SessionEnded,
         error @ (RequestError::Http { .. } | RequestError::GraphQl { .. })
@@ -807,9 +809,10 @@ async fn fetch_ci_run(
     title: &CiTitle,
     token: &SecretString,
 ) -> Result<Conversation, ConversationError> {
-    let notified_at = chrono::DateTime::parse_from_rfc3339(&thread.updated_at)
-        .map_err(|_| other(REASON_GENERIC))?
-        .with_timezone(&chrono::Utc);
+    let notified_at = thread
+        .updated_at
+        .parse::<Timestamp>()
+        .map_err(|_| other(REASON_GENERIC))?;
     let fallback_url = runs_url(&thread.repo_html_url, &title.branch, title.outcome)
         .map_err(|_| other(REASON_GENERIC))?;
     let ci_match = match &thread.ci_match {
@@ -2896,9 +2899,7 @@ mod tests {
 
     #[test]
     fn should_carry_github_resume_time_for_a_rate_limit() {
-        let resume_at = chrono::DateTime::parse_from_rfc3339("2026-11-23T15:45:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        let resume_at = "2026-11-23T15:45:00Z".parse::<Timestamp>().unwrap();
         assert_eq!(
             map_error(RequestError::RateLimited { resume_at }),
             ConversationError::RateLimited {
