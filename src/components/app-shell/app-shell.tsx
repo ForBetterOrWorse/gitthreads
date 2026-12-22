@@ -56,6 +56,9 @@ function layoutStorage(): Pick<Storage, 'getItem' | 'setItem'> {
 
 const storage = layoutStorage();
 
+/** How long each phase lasts. `snap` matches its transition length in `app-shell.module.css`, and `settle` leaves room for a few of its shorter ones. */
+const SNAP_PHASE_MS = { snap: 200, settle: 200 };
+
 export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
   const session = useSessionStore((state) => state.session);
   const inNews = useViewStore((state) => state.screen === 'news');
@@ -63,6 +66,7 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
   const mainLayout = useDefaultLayout({ id: 'main-panels', storage });
   const contentLayout = useDefaultLayout({ id: 'content-panels', storage });
   const collapsed = useSidebarCollapseStore((state) => state.collapsed);
+  const snapPhase = useSidebarCollapseStore((state) => state.snapPhase);
   const navPanelRef = usePanelRef();
   const contentPanelRef = usePanelRef();
   const navRef = useRef<HTMLElement>(null);
@@ -81,6 +85,15 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
       requestAnimationFrame(() => focusPane('navigation'));
     }
   }, [collapsed]);
+
+  // Timed instead of waiting for the transition to end, because a drag that continues past the snap would keep restarting it and lag behind the pointer. A second snap restarts the time.
+  useEffect(() => {
+    if (snapPhase === null) {
+      return undefined;
+    }
+    const timer = setTimeout(() => useSidebarCollapseStore.getState().advanceSnap(), SNAP_PHASE_MS[snapPhase]);
+    return () => clearTimeout(timer);
+  }, [snapPhase, collapsed]);
 
   useEffect(() => {
     const unlistenSync = useSyncStore.getState().subscribe();
@@ -217,15 +230,17 @@ export function AppShell({ navFooter, onReplaceToken }: AppShellProps) {
     <div className={styles.shell}>
       <HiddenHeading level="h1">{inNews ? 'GitHub news' : 'GitHub inbox'}</HiddenHeading>
       <AppBanners session={session} onReplaceToken={onReplaceToken} onBannerDismissed={() => refreshRef.current?.focus()} />
-      <Group className={styles.group} orientation="horizontal" defaultLayout={mainLayout.defaultLayout} onLayoutChange={handleMainLayoutChange} onLayoutChanged={handleMainLayoutChanged}>
+      <Group className={snapPhase === null ? styles.group : `${styles.group} ${styles[snapPhase]}`} orientation="horizontal" defaultLayout={mainLayout.defaultLayout} onLayoutChange={handleMainLayoutChange} onLayoutChanged={handleMainLayoutChanged}>
         {/* The collapsed width fits one icon button and its padding. The sidebar keeps its pixel width when the window resizes, because one that scaled with the window could shrink past the snap point and collapse on its own. */}
         <Panel id="nav" panelRef={navPanelRef} groupResizeBehavior="preserve-pixel-size" defaultSize="20%" minSize={SIDEBAR_MIN_SIZE} maxSize="40%" collapsible collapsedSize="3rem">
-          <div className={styles.nav}>
-            <nav ref={navRef} aria-label={inNews ? 'News navigation' : 'Inbox navigation'} data-pane="navigation" className={collapsed ? `${styles.navBody} ${styles.stripBody}` : styles.navBody}>
-              <HiddenHeading level="h2">{inNews ? 'News sources' : 'Navigation groups'}</HiddenHeading>
-              {collapsed ? inNews ? <NewsStrip /> : <NavStrip /> : inNews ? <NewsNav /> : <NavTree />}
-            </nav>
-            {footer}
+          <div className={styles.navClip}>
+            <div className={collapsed ? `${styles.nav} ${styles.navCollapsed}` : `${styles.nav} ${styles.navOpen}`}>
+              <nav ref={navRef} aria-label={inNews ? 'News navigation' : 'Inbox navigation'} data-pane="navigation" className={collapsed ? `${styles.navBody} ${styles.stripBody}` : styles.navBody}>
+                <HiddenHeading level="h2">{inNews ? 'News sources' : 'Navigation groups'}</HiddenHeading>
+                {collapsed ? inNews ? <NewsStrip /> : <NavStrip /> : inNews ? <NewsNav /> : <NavTree />}
+              </nav>
+              {footer}
+            </div>
           </div>
         </Panel>
         <Separator className={styles.separator} />

@@ -3,7 +3,8 @@ import { create } from 'zustand';
 
 const OPEN_WIDTH_KEY = 'gitthreads:sidebar-open-width';
 
-export const SIDEBAR_MIN_SIZE = '15rem';
+/** Matches the open width's floor in `app-shell.module.css`. */
+export const SIDEBAR_MIN_SIZE = '13.5rem';
 
 /** The open width in pixels, so the sidebar expands to the same width in a window of another size. */
 function readOpenWidth(): number | null {
@@ -24,11 +25,17 @@ export function rememberSidebarWidth(width: number): void {
   }
 }
 
+/** `snap` animates the width between collapsed and open. `settle` follows it, so a sidebar still being dragged catches up with the pointer instead of jumping to it. */
+type SnapPhase = 'snap' | 'settle';
+
 type SidebarCollapseState = {
   collapsed: boolean;
+  snapPhase: SnapPhase | null;
   panel: PanelImperativeHandle | null;
   /** Copies the panel's state here. The app shell calls it on every layout change. */
   mirror: (panel: PanelImperativeHandle) => void;
+  /** Moves from `snap` to `settle`, and from `settle` to none. */
+  advanceSnap: () => void;
   toggle: () => void;
 };
 
@@ -38,8 +45,15 @@ type SidebarCollapseState = {
  */
 export const useSidebarCollapseStore = create<SidebarCollapseState>()((set, get) => ({
   collapsed: false,
+  snapPhase: null,
   panel: null,
-  mirror: (panel) => set({ panel, collapsed: panel.isCollapsed() }),
+  mirror: (panel) =>
+    set((state) => {
+      const collapsed = panel.isCollapsed();
+      // A panel's first report restores the saved layout, which is not a snap.
+      return { panel, collapsed, snapPhase: state.panel === panel && state.collapsed !== collapsed ? 'snap' : state.snapPhase };
+    }),
+  advanceSnap: () => set((state) => ({ snapPhase: state.snapPhase === 'snap' ? 'settle' : null })),
   toggle: () => {
     const { panel } = get();
     if (panel === null) {
