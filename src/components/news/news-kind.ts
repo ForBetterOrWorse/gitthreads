@@ -1,5 +1,6 @@
 import { AlertIcon, BookIcon, FileDiffIcon, MegaphoneIcon, SparkleFillIcon, TagIcon, type Icon } from '@primer/octicons-react';
 import type { Source } from '../../ipc/bindings/Source';
+import type { NewsScope } from '../../store/view-store';
 
 type KindVisual = {
   label: string;
@@ -28,9 +29,6 @@ export function isKnownNewsKind(kind: string): boolean {
 }
 
 /** The name of a left-pane item. */
-export function newsScopeLabel(source: Source, kind: string | null): string {
-  if (kind === null) {
-    return source === 'changelog' ? 'All updates' : 'All posts';
-  }
-  return newsKind(source, kind).label;
+export function newsScopeLabel(scope: NewsScope | null): string {
+  return scope === null ? 'All posts' : newsKind(scope.source, scope.kind).label;
 }

@@ -9,9 +9,12 @@ import { formatRelative } from '../thread-list/list-metrics';
 import { ListRow, type RowLayout } from '../thread-list/list-row';
 import styles from '../thread-list/list-row.module.css';
 import { newsKind, isKnownNewsKind } from './news-kind';
+import { NEWS_SOURCES } from './news-sources';
 
 type NewsRowProps = {
   post: NewsPost;
+  /** Tags the row with its source, for a list that mixes them. */
+  showSource: boolean;
   /** Zero-based position, exposed as `aria-rowindex`. */
   index: number;
   /** Vertical position in pixels, applied through the `--row-offset` custom property. */
@@ -30,20 +33,21 @@ type NewsRowProps = {
   onToggleRead: (post: NewsPost) => void;
 };
 
-export function NewsRow({ post, index, offset, open, tabbable, selected, onToggleSelect, registerRow, onOpen, onKeyDown, onFocusRow, onDone, onToggleRead }: NewsRowProps) {
+export function NewsRow({ post, showSource, index, offset, open, tabbable, selected, onToggleSelect, registerRow, onOpen, onKeyDown, onFocusRow, onDone, onToggleRead }: NewsRowProps) {
   const unread = !post.read;
   const labels = post.labels.join(', ');
   // GitHub's page shows the first label and how many more. The row's name and the post header list them all.
   const [firstProduct, ...moreProducts] = post.labels;
   const shownProducts = moreProducts.length === 0 ? (firstProduct ?? '') : `${firstProduct} +${moreProducts.length}`;
-  const label = [unread ? 'Unread' : null, post.title, post.kind, labels, formatRelative(post.publishedAt)].filter(Boolean).join(', ');
+  const source = showSource ? NEWS_SOURCES.find((entry) => entry.source === post.source)?.title : undefined;
+  const label = [unread ? 'Unread' : null, post.title, post.kind, source, labels, formatRelative(post.publishedAt)].filter(Boolean).join(', ');
   const visual = post.kind === null ? null : newsKind(post.source, post.kind);
   const blog = post.source === 'blog';
   const showKind = !blog && post.kind !== null && !isKnownNewsKind(post.kind);
   // A blog post has no labels, so its section fills the line a changelog post gives to labels.
   const meta = blog ? (post.kind ?? '') : shownProducts;
 
-  const layout: RowLayout = showKind ? 'labeledMeta' : meta !== '' ? 'meta' : 'title';
+  const layout: RowLayout = showKind || source !== undefined ? 'labeledMeta' : meta !== '' ? 'meta' : 'title';
 
   return (
     <ListRow
@@ -86,8 +90,9 @@ export function NewsRow({ post, index, offset, open, tabbable, selected, onToggl
           {post.title}
         </div>
       </div>
-      {showKind || meta !== '' ? (
+      {layout !== 'title' ? (
         <div className={styles.meta}>
+          {source === undefined ? null : <Label variant="secondary">{source}</Label>}
           {showKind ? <Label variant="secondary">{post.kind}</Label> : null}
           <span title={blog ? meta : labels} className={styles.repo}>
             {meta}

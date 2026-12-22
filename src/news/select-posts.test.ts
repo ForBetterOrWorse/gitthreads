@@ -13,17 +13,17 @@ const POSTS = [
   post('d', { title: 'Untyped note', publishedAt: '2026-04-01T00:00:00Z', labels: ['Security'], read: true }),
 ];
 
-const NO_FILTERS = { readStates: [], labels: [] };
+const NO_FILTERS = { sources: [], readStates: [], labels: [] };
 
 describe('selectPosts', () => {
   it.each([
-    { name: 'no filters, newest first', view: { source: 'changelog', kind: null, query: '', filters: NO_FILTERS }, expected: ['b', 'd', 'a', 'c'] },
-    { name: 'a type', view: { source: 'changelog', kind: 'Improvement', query: '', filters: NO_FILTERS }, expected: ['b'] },
-    { name: 'title search ignores case and surrounding spaces', view: { source: 'changelog', kind: null, query: '  ACTIONS ', filters: NO_FILTERS }, expected: ['b', 'c'] },
-    { name: 'read states combine with OR', view: { source: 'changelog', kind: null, query: '', filters: { readStates: ['read', 'unread'], labels: [] } }, expected: ['b', 'd', 'a', 'c'] },
-    { name: 'unread only', view: { source: 'changelog', kind: null, query: '', filters: { readStates: ['unread'], labels: [] } }, expected: ['b', 'c'] },
-    { name: 'labels combine with OR and match any of a post’s labels', view: { source: 'changelog', kind: null, query: '', filters: { readStates: [], labels: ['Copilot', 'Security'] } }, expected: ['b', 'd', 'a'] },
-    { name: 'groups combine with AND', view: { source: 'changelog', kind: 'Improvement', query: 'update', filters: { readStates: ['unread'], labels: ['Actions'] } }, expected: ['b'] },
+    { name: 'no filters, newest first', view: { scope: null, query: '', filters: NO_FILTERS }, expected: ['b', 'd', 'a', 'c'] },
+    { name: 'a type', view: { scope: { source: 'changelog', kind: 'Improvement' }, query: '', filters: NO_FILTERS }, expected: ['b'] },
+    { name: 'title search ignores case and surrounding spaces', view: { scope: null, query: '  ACTIONS ', filters: NO_FILTERS }, expected: ['b', 'c'] },
+    { name: 'read states combine with OR', view: { scope: null, query: '', filters: { sources: [], readStates: ['read', 'unread'], labels: [] } }, expected: ['b', 'd', 'a', 'c'] },
+    { name: 'unread only', view: { scope: null, query: '', filters: { sources: [], readStates: ['unread'], labels: [] } }, expected: ['b', 'c'] },
+    { name: 'labels combine with OR and match any of a post’s labels', view: { scope: null, query: '', filters: { sources: [], readStates: [], labels: ['Copilot', 'Security'] } }, expected: ['b', 'd', 'a'] },
+    { name: 'groups combine with AND', view: { scope: { source: 'changelog', kind: 'Improvement' }, query: 'update', filters: { sources: [], readStates: ['unread'], labels: ['Actions'] } }, expected: ['b'] },
   ] as const)('should return the right posts for $name', ({ view, expected }) => {
     expect(selectPosts(POSTS, view).map((p) => p.guid)).toEqual(expected);
   });
@@ -37,16 +37,18 @@ describe('selectPosts across sources', () => {
   ];
 
   it.each([
-    { name: 'a source lists only its posts', source: 'blog', kind: null, expected: ['b2', 'b1'] },
-    { name: 'a blog section skips a changelog type of the same name', source: 'blog', kind: 'Security', expected: ['b1'] },
-    { name: 'a changelog type skips a blog section of the same name', source: 'changelog', kind: 'Security', expected: ['c1'] },
-  ] as const)('should show $name', ({ source, kind, expected }) => {
-    expect(selectPosts(MIXED, { source, kind, query: '', filters: NO_FILTERS }).map((p) => p.guid)).toEqual(expected);
+    { name: 'both sources in All posts, newest first', scope: null, sources: [], expected: ['b2', 'b1', 'c1'] },
+    { name: 'a blog section skips a changelog type of the same name', scope: { source: 'blog', kind: 'Security' }, sources: [], expected: ['b1'] },
+    { name: 'a changelog type skips a blog section of the same name', scope: { source: 'changelog', kind: 'Security' }, sources: [], expected: ['c1'] },
+    { name: 'only the chosen source', scope: null, sources: ['blog'], expected: ['b2', 'b1'] },
+    { name: 'both sources when both are chosen', scope: null, sources: ['blog', 'changelog'], expected: ['b2', 'b1', 'c1'] },
+  ] as const)('should show $name', ({ scope, sources, expected }) => {
+    expect(selectPosts(MIXED, { scope, query: '', filters: { ...NO_FILTERS, sources } }).map((p) => p.guid)).toEqual(expected);
   });
 });
 
 describe('newsTree', () => {
-  it('should group the types in GitHub tab order and the sections by name, counting only unread posts', () => {
+  it('should group the types in GitHub tab order and the sections by name, and count a post without a kind only in All posts', () => {
     const posts = [
       post('c1', { kind: 'Retired' }),
       post('c2', { kind: 'Release' }),
@@ -60,8 +62,9 @@ describe('newsTree', () => {
       post('b5', { source: 'blog' }),
     ];
     expect(newsTree(posts)).toEqual({
+      unread: 7,
       changelog: {
-        total: 3,
+        unread: 3,
         kinds: [
           { kind: 'Release', unread: 1 },
           { kind: 'Improvement', unread: 0 },
@@ -70,7 +73,7 @@ describe('newsTree', () => {
         ],
       },
       blog: {
-        total: 4,
+        unread: 3,
         kinds: [
           { kind: 'AI & ML', unread: 2 },
           { kind: 'Engineering', unread: 0 },
@@ -81,6 +84,6 @@ describe('newsTree', () => {
   });
 
   it('should keep both groups present without posts', () => {
-    expect(newsTree([])).toEqual({ changelog: { total: 0, kinds: [] }, blog: { total: 0, kinds: [] } });
+    expect(newsTree([])).toEqual({ unread: 0, changelog: { unread: 0, kinds: [] }, blog: { unread: 0, kinds: [] } });
   });
 });

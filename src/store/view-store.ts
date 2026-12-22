@@ -44,15 +44,16 @@ export type AutoDonePage = 'you' | 'people' | 'bots';
 
 export type SettingsSection = 'general' | 'data' | 'permissions' | 'about' | 'replace-token' | `auto-done-${AutoDonePage}` | `alerts-${AlertPage}` | `sidebar-${AlertPage}`;
 
-/** The GitHub news screen's own view. A post is identified by its guid. An empty `readStates` or `labels` leaves that part unfiltered. */
+/** One changelog type or blog section. */
+export type NewsScope = { source: Source; kind: string };
+
+/** The GitHub news screen's own view. A post is identified by its guid. An empty filter group leaves that part unfiltered. */
 export type NewsView = {
-  /** The source the left pane shows. */
-  source: Source;
-  /** A changelog type or blog section within `source`. `null` is all of that source's posts. */
-  kind: string | null;
+  /** The list the left pane shows. `null` is All posts. */
+  scope: NewsScope | null;
   query: string;
-  /** `labels` holds the post labels to show, such as Copilot. */
-  filters: { readStates: readonly ReadFilter[]; labels: readonly string[] };
+  /** `sources` applies to All posts only. `labels` holds the post labels to show, such as Copilot. */
+  filters: { sources: readonly Source[]; readStates: readonly ReadFilter[]; labels: readonly string[] };
   selection: Set<string>;
   focusedId: string | null;
   openId: string | null;
@@ -85,7 +86,7 @@ type ViewState = {
   /** `useNewsStore.open` shows the news screen, since opening it also marks its posts as seen. */
   closeNews: () => void;
   /** Clears the selection, whose posts may not be in the new type. The query and the filters stay, since a label such as Copilot spans every type, except the labels when the source changes. */
-  setNewsScope: (source: Source, kind: string | null) => void;
+  setNewsScope: (scope: NewsScope | null) => void;
   setNewsQuery: (query: string) => void;
   setNewsFilters: (filters: NewsView['filters']) => void;
   setNewsSelection: (selection: Set<string>) => void;
@@ -107,7 +108,7 @@ type ViewState = {
   setDividerSince: (dividerSince: { threadId: string; since: string | null } | null) => void;
 };
 
-const INITIAL_NEWS_VIEW: NewsView = { source: 'changelog', kind: null, query: '', filters: { readStates: [], labels: [] }, selection: new Set(), focusedId: null, openId: null };
+const INITIAL_NEWS_VIEW: NewsView = { scope: null, query: '', filters: { sources: [], readStates: [], labels: [] }, selection: new Set(), focusedId: null, openId: null };
 
 export const useViewStore = create<ViewState>()((set) => ({
   screen: 'inbox',
@@ -135,11 +136,12 @@ export const useViewStore = create<ViewState>()((set) => ({
   openStatus: () => set((state) => ({ screen: 'status', statusReturnScreen: state.screen === 'inbox' || state.screen === 'news' ? state.screen : state.statusReturnScreen })),
   closeStatus: () => set((state) => ({ screen: state.statusReturnScreen })),
   closeNews: () => set({ screen: 'inbox' }),
-  setNewsScope: (source, kind) =>
+  setNewsScope: (scope) =>
     set((state) => {
       const { filters } = state.news;
-      // The labels belong to one source, so switching source drops them and a stale choice can't hide every post.
-      return { news: { ...state.news, source, kind, filters: source === state.news.source ? filters : { ...filters, labels: [] }, selection: new Set() } };
+      // Blog posts have no labels, so a label choice would hide every post of a section.
+      const labels = scope?.source === 'blog' ? [] : filters.labels;
+      return { news: { ...state.news, scope, filters: { ...filters, sources: [], labels }, selection: new Set() } };
     }),
   setNewsQuery: (query) => set((state) => ({ news: { ...state.news, query } })),
   setNewsFilters: (filters) => set((state) => ({ news: { ...state.news, filters } })),

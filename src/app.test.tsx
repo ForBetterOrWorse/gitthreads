@@ -203,7 +203,7 @@ describe('App', () => {
     await user.click(screen.getByRole('menuitem', { name: /GitHub news/ }));
 
     expect(screen.getByRole('navigation', { name: 'News navigation' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('treeitem', { name: /All updates/ })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('treeitem', { name: /All posts/ })).toHaveFocus());
 
     await user.click(screen.getByRole('button', { name: 'octocat' }));
     await user.click(screen.getByRole('menuitem', { name: 'Inbox' }));
@@ -291,7 +291,7 @@ describe('App', () => {
     screen.getByRole('button', { name: 'octocat', hidden: true }).addEventListener('focus', triggerFocused);
     await user.keyboard('gb');
 
-    await waitFor(() => expect(screen.getByRole('treeitem', { name: /All updates/ })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('treeitem', { name: /All posts/ })).toHaveFocus());
     expect(triggerFocused).not.toHaveBeenCalled();
   });
 

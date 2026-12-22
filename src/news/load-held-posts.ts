@@ -7,19 +7,18 @@ function findRow(guid: string): HTMLElement | undefined {
 }
 
 /**
- * Shows the held posts in the All group of the newest new post's source, with the search and label filters cleared, and moves
- * focus to that post. The read filter stays, as it does for the inbox. Does nothing when no new post is held.
+ * Shows the held posts in All posts, with the search and the source and label filters cleared, and moves focus to the newest
+ * new post. The read filter stays, as it does for the inbox. Does nothing when no new post is held.
  */
 export function loadHeldPosts() {
   const news = useNewsStore.getState();
   const firstGuid = news.newPostGuids()[0];
-  const first = news.incoming?.find((post) => post.guid === firstGuid);
-  if (first === undefined) {
+  if (firstGuid === undefined) {
     return;
   }
   news.showHeld();
   const view = useViewStore.getState();
-  view.setNewsScope(first.source, null);
+  view.setNewsScope(null);
   view.setNewsQuery('');
   view.setNewsFilters({ ...view.news.filters, labels: [] });
   // Makes the list render the row even when it is scrolled out of view.
