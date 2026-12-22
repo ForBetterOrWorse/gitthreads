@@ -252,10 +252,11 @@ The user can add a bot by name and give it its own switches, which fully replace
 
 ## New notifications and posts
 
-While the window is focused, a sync never moves what the user is reading. The app holds every change a sync brings and shows a button with the count of unread list items that have new activity. Loading shows all held changes at once.
+While the window is focused, the app holds sync changes and shows a button with the count of unread list items that have new activity. Loading shows all held changes at once.
 
 - **Mark as read and Mark as done on a whole thread with held updates are blocked,** because GitHub would apply them to activity the user hasn't seen. Opening such a thread doesn't mark it read until the user loads the updates.
 - **A check status is never held,** because the row would show a result that is no longer true.
+- **Draft status updates at once** for open pull requests, without marking the thread unread. A status filter can hide or show the row when this changes.
 - **Updates skip the hold when they can't disturb the user:** while the window is unfocused or another screen shows, after a Refresh click or an import, and during the first sync after sign-in.
 - **The dock badge and desktop alerts are never held.**
 - **N loads held changes from any pane.** A single key fits because loading is frequent and harmless. The period key, which loads new posts on some social sites, opens the web editor on GitHub.
