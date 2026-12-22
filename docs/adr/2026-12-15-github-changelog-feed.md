@@ -1,8 +1,6 @@
 ---
 date: 2026-12-15
 status: accepted
-amended-by:
-  - 2026-12-16-github-blog-feed.md
 ---
 
 # ADR: GitHub changelog feed

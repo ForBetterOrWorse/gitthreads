@@ -33,7 +33,7 @@ describe('NewsList', () => {
     setRead.mockReset();
     useNewsStore.setState({ posts: POSTS, lastCheck: null, loaded: true, hasUnseen: false });
     useViewStore.setState({ screen: 'news' });
-    useViewStore.getState().setNewsScope('changelog', null);
+    useViewStore.getState().setNewsScope(null);
     useViewStore.getState().setNewsOpenId(null);
     installTauriMocks({
       set_news_read: (args) => {
@@ -117,6 +117,28 @@ describe('NewsList', () => {
     expect(within(other).getByRole('img', { name: 'Other type' })).toBeInTheDocument();
   });
 
+  it('should name the source on each row only while the list mixes sources', () => {
+    useNewsStore.setState({ posts: [POSTS[1], post({ guid: 'c', source: 'blog', title: 'Passkeys explained', kind: 'Security', labels: [] })] });
+    render(<NewsList />);
+
+    expect(screen.getByRole('row', { name: /Copilot chat release, Release, Changelog, Copilot/ })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /Passkeys explained, Security, Blog/ })).toBeInTheDocument();
+
+    act(() => useViewStore.getState().setNewsScope({ source: 'blog', kind: 'Security' }));
+
+    expect(screen.getByRole('row', { name: /Passkeys explained, Security/ })).not.toHaveAccessibleName(/Blog/);
+  });
+
+  it('should offer to clear a Source filter that hides every post', async () => {
+    const user = userEvent.setup();
+    useViewStore.getState().setNewsFilters({ sources: ['blog'], readStates: [], labels: [] });
+    render(<NewsList />);
+
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+
+    expect(screen.getAllByRole('row', { name: /Changelog/ })).toHaveLength(2);
+  });
+
   it('should list only the selected type, and its count drops once a post is read', async () => {
     const user = userEvent.setup();
     render(
@@ -135,6 +157,6 @@ describe('NewsList', () => {
     await user.click(within(grid).getByRole('row', { name: /Copilot chat release/ }));
 
     expect(screen.getByRole('treeitem', { name: 'New releases' })).toBeInTheDocument();
-    expect(screen.getByRole('treeitem', { name: 'All updates, 1 unread' })).toBeInTheDocument();
+    expect(screen.getByRole('treeitem', { name: 'All posts, 1 unread' })).toBeInTheDocument();
   });
 });

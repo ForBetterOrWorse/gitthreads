@@ -274,7 +274,7 @@ describe('useKeyboardShortcuts', () => {
         loaded: true,
       });
       useViewStore.setState({ screen: 'news' });
-      useViewStore.getState().setNewsScope('changelog', null);
+      useViewStore.getState().setNewsScope(null);
       useViewStore.getState().setNewsSelection(new Set());
       useViewStore.getState().setNewsOpenId(null);
     });
@@ -310,7 +310,7 @@ describe('useKeyboardShortcuts', () => {
 
       await user.keyboard('{Meta>}1{/Meta}');
 
-      expect(screen.getByRole('treeitem', { name: /All updates/ })).toHaveFocus();
+      expect(screen.getByRole('treeitem', { name: /All posts/ })).toHaveFocus();
     });
   });
 

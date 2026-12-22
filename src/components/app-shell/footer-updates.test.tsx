@@ -115,7 +115,7 @@ describe('FooterUpdates', () => {
     beforeEach(() => {
       installTauriMocks({ mark_news_seen: () => undefined });
       useViewStore.setState({ screen: 'news' });
-      useViewStore.getState().setNewsScope('changelog', 'Release');
+      useViewStore.getState().setNewsScope({ source: 'changelog', kind: 'Release' });
       useViewStore.getState().setNewsQuery('old');
       useNewsStore.setState({ posts: [post('old', 'Old post')], incoming: null, loaded: true });
     });
@@ -135,7 +135,7 @@ describe('FooterUpdates', () => {
       expect(screen.queryByRole('button')).not.toBeInTheDocument();
     });
 
-    it("should show the new post's source with the search cleared and focus it", async () => {
+    it('should show All posts with the search cleared and focus the new post', async () => {
       const user = userEvent.setup();
       useNewsStore.setState({ incoming: [post('fresh', 'Fresh post', 'blog'), post('old', 'Old post')] });
       render(
@@ -149,7 +149,7 @@ describe('FooterUpdates', () => {
 
       await user.click(screen.getByRole('button', { name: 'Load 1 new post' }));
 
-      expect(useViewStore.getState().news).toMatchObject({ source: 'blog', kind: null, query: '' });
+      expect(useViewStore.getState().news).toMatchObject({ scope: null, query: '' });
       await vi.waitFor(() => expect(screen.getByRole('row', { name: /Fresh post/ })).toHaveFocus());
       expect(screen.queryByRole('button', { name: /Load/ })).not.toBeInTheDocument();
     });

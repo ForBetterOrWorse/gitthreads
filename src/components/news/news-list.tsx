@@ -5,10 +5,9 @@ import { labelsOf, selectPosts } from '../../news/select-posts';
 import { focusWithRing } from '../../hooks/focus-pane';
 import { sectionStartsOf } from '../../inbox/date-sections';
 import type { NewsPost } from '../../ipc/bindings/NewsPost';
-import type { Source } from '../../ipc/bindings/Source';
 import { useNewsStore } from '../../store/news-store';
 import { useSyncStore } from '../../store/sync-store';
-import { useViewStore } from '../../store/view-store';
+import { useViewStore, type NewsScope } from '../../store/view-store';
 import { describeNewsLoadFailure } from '../feedback/github-errors';
 import { MissingContent } from '../feedback/missing-content';
 import { HiddenHeading } from '../hidden-heading';
@@ -27,6 +26,7 @@ import { useStartOfToday } from '../thread-list/use-start-of-today';
 import styles from './news-list.module.css';
 import { newsScopeLabel } from './news-kind';
 import { NewsRow } from './news-row';
+import { NEWS_SOURCES } from './news-sources';
 import { openPost } from './open-post';
 
 const READ_GROUP: FilterGroup = {
@@ -38,10 +38,16 @@ const READ_GROUP: FilterGroup = {
   ],
 };
 
-function filterGroups(posts: readonly NewsPost[], source: Source): FilterGroup[] {
-  const labels = labelsOf(posts, source);
+const SOURCE_GROUP: FilterGroup = {
+  id: 'sources',
+  heading: 'Source',
+  options: NEWS_SOURCES.map(({ source, title, icon }) => ({ value: source, label: title, icon, tone: 'muted' })),
+};
+
+function filterGroups(posts: readonly NewsPost[], scope: NewsScope | null): FilterGroup[] {
+  const labels = labelsOf(posts, scope);
   const labelGroup: FilterGroup = { id: 'labels', heading: 'Labels', options: labels.map((product) => ({ value: product, label: product, icon: TagIcon, tone: 'muted' })) };
-  return labels.length === 0 ? [READ_GROUP] : [READ_GROUP, labelGroup];
+  return [...(scope === null ? [SOURCE_GROUP] : []), READ_GROUP, ...(labels.length === 0 ? [] : [labelGroup])];
 }
 
 type BulkAction = 'done' | 'read' | 'unread';
@@ -60,9 +66,9 @@ export function NewsList() {
   const posts = useNewsStore((state) => state.posts);
   const lastCheck = useNewsStore((state) => state.lastCheck);
   const offline = useSyncStore((state) => state.syncStatus?.state === 'offline');
-  const { source, kind, query, filters, selection, focusedId, openId } = useViewStore((state) => state.news);
+  const { scope, query, filters, selection, focusedId, openId } = useViewStore((state) => state.news);
 
-  const items = useMemo(() => selectPosts(posts, { source, kind, query, filters }), [posts, source, kind, query, filters]);
+  const items = useMemo(() => selectPosts(posts, { scope, query, filters }), [posts, scope, query, filters]);
   const ids = useMemo(() => items.map((post) => post.guid), [items]);
   const today = useStartOfToday();
   const headers = useMemo(
@@ -74,10 +80,10 @@ export function NewsList() {
     [items, today]
   );
   // The news has no search scope, so the query always applies to the whole list.
-  useAnnounceResults(items.length, 'post', { nav: kind, query, scope: 'view', filters });
-  const groups = useMemo(() => filterGroups(posts, source), [posts, source]);
+  useAnnounceResults(items.length, 'post', { nav: scope, query, scope: 'view', filters });
+  const groups = useMemo(() => filterGroups(posts, scope), [posts, scope]);
 
-  const { virtualizer, scrollerRef } = useSectionedVirtualizer({ ids, focusedId, headers, resetKey: JSON.stringify([kind, filters]) });
+  const { virtualizer, scrollerRef } = useSectionedVirtualizer({ ids, focusedId, headers, resetKey: JSON.stringify([scope, filters]) });
 
   const { handleKeyDown, handleFocusRow, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, tabbableRow } = useListNavigation({
     ids,
@@ -113,10 +119,10 @@ export function NewsList() {
       }
       return <EmptyList heading="No news posts" />;
     }
-    const everything = (override: Partial<typeof filters>) => selectPosts(posts, { source, kind, query, filters: { ...filters, ...override } }).length > 0;
-    if (filters.labels.length > 0 && everything({ labels: [] })) {
-      // The read state stays, so clearing the labels keeps an Unread reader in Unread.
-      return <EmptyList heading="No posts match the filters" action={{ label: 'Clear filters', onClick: () => view.setNewsFilters({ readStates: filters.readStates, labels: [] }) }} />;
+    const everything = (override: Partial<typeof filters>) => selectPosts(posts, { scope, query, filters: { ...filters, ...override } }).length > 0;
+    if ((filters.sources.length > 0 || filters.labels.length > 0) && everything({ sources: [], labels: [] })) {
+      // The read state stays, so clearing the other filters keeps an Unread reader in Unread.
+      return <EmptyList heading="No posts match the filters" action={{ label: 'Clear filters', onClick: () => view.setNewsFilters({ ...filters, sources: [], labels: [] }) }} />;
     }
     if (query.trim() !== '') {
       return <EmptyList heading={`No posts match "${query.trim()}"`} />;
@@ -142,6 +148,7 @@ export function NewsList() {
           return (
             <NewsRow
               post={post}
+              showSource={scope === null}
               index={index}
               offset={offset}
               open={post.guid === openId}
@@ -163,7 +170,7 @@ export function NewsList() {
 
   return (
     <div className={listStyles.list}>
-      <HiddenHeading level="h2">{`Posts in ${newsScopeLabel(source, kind)}`}</HiddenHeading>
+      <HiddenHeading level="h2">{scope === null ? newsScopeLabel(null) : `Posts in ${newsScopeLabel(scope)}`}</HiddenHeading>
       <SearchBox
         value={query}
         onChange={(value) => useViewStore.getState().setNewsQuery(value)}

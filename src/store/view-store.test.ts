@@ -37,26 +37,25 @@ describe('view store', () => {
     expect(useViewStore.getState().settingsSection).toBe('alerts-people');
   });
 
-  it('should clear the selection but keep the filters and query when the news scope changes', () => {
+  it('should clear the selection and the source filter but keep the other filters and query when a changelog type is chosen', () => {
     useViewStore.getState().setNewsQuery('actions');
-    useViewStore.getState().setNewsFilters({ readStates: ['unread'], labels: ['Copilot'] });
+    useViewStore.getState().setNewsFilters({ sources: ['changelog'], readStates: ['unread'], labels: ['Copilot'] });
     useViewStore.getState().setNewsSelection(new Set(['p1']));
 
-    useViewStore.getState().setNewsScope('changelog', 'Release');
+    useViewStore.getState().setNewsScope({ source: 'changelog', kind: 'Release' });
 
     const { news } = useViewStore.getState();
-    expect(news.source).toBe('changelog');
-    expect(news.kind).toBe('Release');
-    expect(news.filters).toEqual({ readStates: ['unread'], labels: ['Copilot'] });
+    expect(news.scope).toEqual({ source: 'changelog', kind: 'Release' });
+    expect(news.filters).toEqual({ sources: [], readStates: ['unread'], labels: ['Copilot'] });
     expect(news.selection.size).toBe(0);
     expect(news.query).toBe('actions');
   });
 
-  it('should drop the label filter but keep the read state when the news source changes', () => {
-    useViewStore.getState().setNewsFilters({ readStates: ['unread'], labels: ['Copilot'] });
+  it('should drop the label filter but keep the read state when a blog section is chosen', () => {
+    useViewStore.getState().setNewsFilters({ sources: [], readStates: ['unread'], labels: ['Copilot'] });
 
-    useViewStore.getState().setNewsScope('blog', null);
+    useViewStore.getState().setNewsScope({ source: 'blog', kind: 'Security' });
 
-    expect(useViewStore.getState().news.filters).toEqual({ readStates: ['unread'], labels: [] });
+    expect(useViewStore.getState().news.filters).toEqual({ sources: [], readStates: ['unread'], labels: [] });
   });
 });

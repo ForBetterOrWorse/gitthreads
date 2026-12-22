@@ -17,15 +17,15 @@ describe('NewsStrip', () => {
   it('should show the section picked from the Blog menu with the keyboard', async () => {
     const user = userEvent.setup();
     useNewsStore.setState({ posts: [post] });
-    useViewStore.getState().setNewsScope('changelog', null);
+    useViewStore.getState().setNewsScope(null);
     render(<NewsStrip />);
 
     await user.tab();
     await user.keyboard('{ArrowDown}{ArrowRight}');
-    await waitFor(() => expect(screen.getByRole('menuitemradio', { name: 'All posts, 1 unread' })).toHaveFocus());
-    await user.keyboard('{ArrowDown}{Enter}');
+    await waitFor(() => expect(screen.getByRole('menuitemradio', { name: 'Security, 1 unread' })).toHaveFocus());
+    await user.keyboard('{Enter}');
 
-    expect(useViewStore.getState().news).toMatchObject({ source: 'blog', kind: 'Security' });
+    expect(useViewStore.getState().news.scope).toEqual({ source: 'blog', kind: 'Security' });
     expect(screen.getByRole('button', { name: 'Blog, 1 unread' })).toHaveAttribute('aria-current', 'page');
   });
 });

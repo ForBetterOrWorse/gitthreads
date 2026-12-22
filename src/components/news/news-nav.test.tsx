@@ -16,7 +16,7 @@ const POSTS = [post({ guid: 'c1', kind: 'Release' }), post({ guid: 'b1', source:
 describe('NewsNav', () => {
   beforeEach(() => {
     useNewsStore.setState({ posts: POSTS, lastCheck: null, loaded: true, hasUnseen: false });
-    useViewStore.getState().setNewsScope('changelog', null);
+    useViewStore.getState().setNewsScope(null);
     useSidebarExpansionStore.setState({ expansion: {} });
   });
 
@@ -29,7 +29,7 @@ describe('NewsNav', () => {
     expect(screen.getByRole('treeitem', { name: 'Blog' })).toHaveFocus();
 
     await user.keyboard('{ArrowDown}');
-    expect(screen.getByRole('treeitem', { name: 'All posts, 1 unread' })).toHaveFocus();
+    expect(screen.getByRole('treeitem', { name: 'Security, 1 unread' })).toHaveFocus();
   });
 
   it('should expand a collapsed source when one of its lists is selected', () => {
@@ -38,7 +38,7 @@ describe('NewsNav', () => {
     act(() => useSidebarExpansionStore.getState().setNavParentExpanded('section:blog', false));
     expect(blog).toHaveAttribute('aria-expanded', 'false');
 
-    act(() => useViewStore.getState().setNewsScope('blog', null));
+    act(() => useViewStore.getState().setNewsScope({ source: 'blog', kind: 'Security' }));
 
     expect(blog).toHaveAttribute('aria-expanded', 'true');
   });

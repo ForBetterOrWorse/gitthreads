@@ -1,5 +1,4 @@
 import { TreeView } from '@primer/react';
-import type { ReactNode } from 'react';
 import type { Source } from '../../ipc/bindings/Source';
 import type { SourceTree } from '../../news/select-posts';
 import { sectionId } from '../../store/sidebar-expansion-store';
@@ -8,43 +7,38 @@ import { useExpandAncestors } from '../sidebar-tree/expansion';
 import { SidebarItem } from '../sidebar-tree/sidebar-item';
 import { SidebarSection } from '../sidebar-tree/sidebar-section';
 import { newsKind, newsScopeLabel } from './news-kind';
-import { NEWS_SOURCES, useNewsTree } from './news-sources';
+import { ALL_POSTS_ICON as AllPostsIcon, NEWS_SOURCES, useNewsTree } from './news-sources';
 
 type SourceGroupProps = {
   source: Source;
   title: string;
-  allIcon: ReactNode;
   tree: SourceTree;
 };
 
-/** A folding section row like the inbox's Priority, then the source's All item and its types or sections. */
-function SourceGroup({ source, title, allIcon, tree }: SourceGroupProps) {
-  // `undefined` when another source is selected, so no item here is current.
-  const current = useViewStore((state) => (state.news.source === source ? state.news.kind : undefined));
-  const select = (kind: string | null) => useViewStore.getState().setNewsScope(source, kind);
+/** A folding section row like the inbox's Priority, with the source's types or sections. */
+function SourceGroup({ source, title, tree }: SourceGroupProps) {
+  const current = useViewStore((state) => (state.news.scope?.source === source ? state.news.scope.kind : null));
   return (
     <SidebarSection id={sectionId(source)} title={title}>
-      <SidebarItem id={`${source}:all`} label={newsScopeLabel(source, null)} count={tree.total} current={current === null} icon={allIcon} onSelect={() => select(null)} />
       {tree.kinds.map(({ kind, unread }) => {
         const { label, icon: KindIcon } = newsKind(source, kind);
-        return <SidebarItem key={kind} id={`${source}:${kind}`} label={label} count={unread} current={current === kind} icon={<KindIcon />} onSelect={() => select(kind)} />;
+        return <SidebarItem key={kind} id={`${source}:${kind}`} label={label} count={unread} current={current === kind} icon={<KindIcon />} onSelect={() => useViewStore.getState().setNewsScope({ source, kind })} />;
       })}
     </SidebarSection>
   );
 }
 
-/** A post has one source and one kind, so each post is under its source's All item and one other item. */
+/** All posts, then a group per source that has posts. */
 export function NewsNav() {
   const tree = useNewsTree();
-  const source = useViewStore((state) => state.news.source);
-  const kind = useViewStore((state) => state.news.kind);
-  // Each change of list, from the sidebar or loading held posts, expands its source so its row shows.
-  // Keyed on the list alone, since the news view changes on every search, focus, and selection.
-  useExpandAncestors(`${source}:${kind ?? ''}`, [sectionId(source)]);
+  const scope = useViewStore((state) => state.news.scope);
+  // Each change of list expands its source so its row shows.
+  useExpandAncestors(scope, scope === null ? [] : [sectionId(scope.source)]);
   return (
     <TreeView aria-label="Lists">
-      {NEWS_SOURCES.map(({ source, title, allIcon: AllIcon }) => (
-        <SourceGroup key={source} source={source} title={title} allIcon={<AllIcon />} tree={tree[source]} />
+      <SidebarItem id="all-posts" label={newsScopeLabel(null)} count={tree.unread} current={scope === null} icon={<AllPostsIcon />} onSelect={() => useViewStore.getState().setNewsScope(null)} />
+      {NEWS_SOURCES.filter(({ source }) => tree[source].kinds.length > 0).map(({ source, title }) => (
+        <SourceGroup key={source} source={source} title={title} tree={tree[source]} />
       ))}
     </TreeView>
   );
