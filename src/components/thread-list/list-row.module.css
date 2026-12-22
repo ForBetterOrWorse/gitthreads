@@ -240,6 +240,7 @@
 
 /* The author tag is a pill, so the line is pill-height wherever it sits. */
 .author {
+  gap: var(--base-size-6);
   margin-block-start: var(--base-size-4);
   min-block-size: var(--base-size-20);
 }
