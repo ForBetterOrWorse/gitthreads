@@ -13,7 +13,6 @@ import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
 import { emitMockEvent, installTauriMocks } from '../../test/tauri-mocks';
 import { setAnnouncer } from '../live-region/announce';
-import { GeneralSettings } from '../settings/general-settings';
 import { AppShell } from './app-shell';
 
 const session: Session = { status: 'signedIn', account: null, authMethod: 'pat', tokenExpiresAt: '2099-01-01T00:00:00Z', mockMode: true };
@@ -307,24 +306,18 @@ describe('AppShell sidebar collapse', () => {
     expect(within(footer).getAllByRole('button')).toEqual(names.map((name) => within(footer).getByRole('button', { name })));
   });
 
-  it('should collapse and expand the sidebar with the General settings switch', async () => {
+  it('should collapse and expand the sidebar with the arrow keys on its divider', async () => {
     const user = userEvent.setup();
-    render(
-      <>
-        <AppShell />
-        <GeneralSettings />
-      </>
-    );
-    const toggle = screen.getByRole('button', { name: 'Collapse sidebar' });
-    // A pointer click would land on a panel separator, because jsdom has no layout.
-    act(() => toggle.focus());
+    // Starts at its narrowest open width, where the next step left collapses it: 216px of the 2,000px that two panels report.
+    localStorage.setItem('react-resizable-panels:main-panels', JSON.stringify({ nav: 10.8, content: 89.2 }));
+    render(<AppShell />);
+    expect(tree()).toBeInTheDocument();
+    act(() => screen.getAllByRole('separator')[0].focus());
 
-    await user.keyboard('{Enter}');
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await user.keyboard('{ArrowLeft}');
     expect(tree()).not.toBeInTheDocument();
 
-    await user.keyboard('{Enter}');
-    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await user.keyboard('{ArrowRight}');
     expect(tree()).toBeInTheDocument();
   });
 

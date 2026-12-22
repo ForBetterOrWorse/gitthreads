@@ -41,7 +41,7 @@ type SidebarCollapseState = {
 
 /**
  * A mirror of the sidebar panel. Whether it is collapsed lives inside `react-resizable-panels`, which restores it from the saved layout and offers only an imperative handle,
- * so the shortcut, Settings, and the sidebar's content could not otherwise read it or re-render when a drag changes it.
+ * so the shortcut and the sidebar's content could not otherwise read it or re-render when a drag changes it.
  */
 export const useSidebarCollapseStore = create<SidebarCollapseState>()((set, get) => ({
   collapsed: false,
