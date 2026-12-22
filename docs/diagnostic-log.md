@@ -1,6 +1,6 @@
 # Diagnostic log
 
-GitThreads keeps a small log on the user's computer so a maintainer can find the cause of a crash, a reload, or a sync that keeps failing. This doc lists every line the log can hold and what each field can contain. It is for users who want to know what the app records, and for developers who add to the log.
+GitThreads keeps a log on the user's computer so a maintainer can find the cause of a crash, a reload, or a sync that keeps failing. This doc lists every line the log can hold and what each field can contain. It is for users who want to know what the app records, and for developers who add to the log.
 
 The design and its alternatives are in `docs/adr/2026-12-18-diagnostic-log.md`. How the code builds and guards the log is in `docs/architecture.md`, "Diagnostic log".
 
@@ -103,11 +103,11 @@ Every field is one of these:
 
 ### Interface and memory
 
-| Event           | When                                                                                        | Fields                                                                                                                                                                                         |
-| --------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `webview.error` | The interface hits an error.                                                                | `source`: render, uncaught, or rejection; `type`, the error class, such as TypeError; `frames`, up to 20 positions in the app's bundled scripts; `external_frames`, a count of other positions |
-| `webview.ended` | The interface's process ends and the app reloads it.                                        | `reason`, such as crashed or out_of_memory; `last_ui_mb`, its last memory reading                                                                                                              |
-| `memory.high`   | The first memory reading after launch, then each time a reading grows by a quarter or more. | `app_mb`, `ui_mb`, in megabytes; `threads`, a count of threads; `webviews`, a count of open interface views                                                                                    |
+| Event            | When                                                                                                                           | Fields                                                                                                                                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `webview.error`  | The interface hits an error.                                                                                                   | `source`: render, uncaught, or rejection; `type`, the error class, such as TypeError; `frames`, up to 20 positions in the app's bundled scripts; `external_frames`, a count of other positions |
+| `webview.ended`  | The interface's process ends and the app reloads it.                                                                           | `reason`, such as crashed or out_of_memory; `last_ui_mb`, its last memory reading                                                                                                              |
+| `memory.changed` | The first memory reading after launch, then each time a reading grows by a quarter or more, or the UI's falls to half or less. | `app_mb`, `ui_mb`, in megabytes; `threads`, a count of threads; `webviews`, a count of open interface views                                                                                    |
 
 ## What the log reveals about use
 

@@ -382,7 +382,7 @@ pub enum DiagEvent {
         frames: Frames,
         external_frames: u32,
     },
-    MemoryHigh {
+    MemoryChanged {
         app_mb: u32,
         ui_mb: MaybeMb,
         threads: u32,
@@ -412,7 +412,7 @@ impl DiagEvent {
             | Self::ChecksCaughtUp { .. }
             | Self::NewsCheckFailed { .. }
             | Self::StatusCheckFailed { .. }
-            | Self::MemoryHigh { .. } => Level::Info,
+            | Self::MemoryChanged { .. } => Level::Info,
             Self::SessionErase { ok: true, .. } => Level::Info,
             Self::AppPreviousSession
             | Self::RequestFailed { .. }
@@ -587,14 +587,14 @@ impl fmt::Display for DiagEvent {
                 }
                 Ok(())
             }
-            Self::MemoryHigh {
+            Self::MemoryChanged {
                 app_mb,
                 ui_mb,
                 threads,
                 webviews,
             } => write!(
                 f,
-                "memory.high app_mb={app_mb} ui_mb={ui_mb} threads={threads} webviews={webviews}"
+                "memory.changed app_mb={app_mb} ui_mb={ui_mb} threads={threads} webviews={webviews}"
             ),
             Self::WebviewEnded { reason, last_ui_mb } => {
                 write!(f, "webview.ended reason={reason} last_ui_mb={last_ui_mb}")
