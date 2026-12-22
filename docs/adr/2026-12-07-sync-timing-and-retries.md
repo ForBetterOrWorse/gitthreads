@@ -12,7 +12,7 @@ The sync loop took one queued command per wake-up and started a tick at once. Ev
 
 A failed tick also retried as itself, and a launch always stayed a launch. A launch whose walk had succeeded but whose CI links or activity checks then failed walked every notification page again each minute. That was 26 requests per retry in mock mode, about 1,560 requests an hour. This was a bug.
 
-`2026-12-05-retry-limits.md` (decision 9) says every computed wait gets jitter. That ADR is about retries of a thread fetch in the pane. The sync loop computes its own waits, so the question of jitter applies there too.
+`2026-12-05-retry-limits.md` (decision 8) says every computed wait gets jitter. That ADR is about retries of a thread fetch in the pane. The sync loop computes its own waits, so the question of jitter applies there too.
 
 Window focus also drives the open thread's refetch after the window was hidden (`2026-12-06-refetch-while-hidden.md`). That is the conversation pane's rule, and this decision leaves it alone.
 
@@ -24,7 +24,7 @@ Window focus also drives the open thread's refetch after the window was hidden (
 4. **A launch that has started its walk retries like a reconcile.** The retry is a poll, or a walk when one is due. It never runs the whole launch again. This also covers a server error on a deep listing page.
 5. **A check or CI-link failure after a good listing settles the tick as a success.** The failed work stays queued for the next tick. Alerts fire and the action queue wakes. An offline failure, a rate limit, and a refused token still fail the tick.
 6. **Other failures wait 60, 120, 240, then 300 s.** The last step repeats until a tick succeeds. No wait is shorter than the poll wait, and any success starts the steps over.
-7. **No jitter on these waits.** This narrows decision 9 of `2026-12-05-retry-limits.md` to the thread fetch and the rate-limit gate. Each failure wait counts from that client's own failed tick. Ticks keep each client's own phase from its launch. Clients that fail together in an outage are therefore already spread across the poll interval. CheckNow fires early only after an offline failure, which depends on each user's own network.
+7. **No jitter on these waits.** This narrows decision 8 of `2026-12-05-retry-limits.md` to the thread fetch and the rate-limit gate. Each failure wait counts from that client's own failed tick. Ticks keep each client's own phase from its launch. Clients that fail together in an outage are therefore already spread across the poll interval. CheckNow fires early only after an offline failure, which depends on each user's own network.
 
 ## Alternatives considered
 

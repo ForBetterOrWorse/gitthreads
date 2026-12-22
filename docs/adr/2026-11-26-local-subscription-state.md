@@ -24,7 +24,6 @@ GitThreads stores the `ignored` value from the `PUT` response on the thread.
 - Storage: `thread.unsubscribed` (`src-tauri/src/db/migration_8.sql`), sent to the UI as `Thread.unsubscribed`.
 - Commands: `unsubscribe(ids)` sends `{"ignored": true}` and `subscribe(ids)` sends `{"ignored": false}`. Each writes the response's `ignored` after its request succeeds.
 - Reset: a sync that brings a newer notification for the thread sets `unsubscribed` back to false. GitHub notifies an ignored thread only after the user comments or is @mentioned, which lifts the ignore.
-- UI: an unsubscribed thread shows Subscribe with a plain bell. Other threads show Unsubscribe with a slashed bell.
 
 ## Alternatives considered
 

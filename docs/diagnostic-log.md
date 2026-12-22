@@ -25,7 +25,7 @@ The file stays on the user's computer. GitThreads uploads nothing. The log leave
 | Linux   | `~/.local/share/com.forbetterorworse.gitthreads/logs/` |
 | Windows | `%LOCALAPPDATA%\com.forbetterorworse.gitthreads\logs\` |
 
-The file is `gitthreads.log`, or `gitthreads-mock.log` for a development build in mock mode. It holds 512 KB, then the app starts a new file and keeps one older one beside it, named `<name>_<date>_<time>.log`. The log never grows past about 1 MB.
+The file is `gitthreads.log`, or `gitthreads-mock.log` for a development build in mock mode. At a size limit, the app starts a new file and keeps one older one beside it, named `<name>_<date>_<time>.log`, so the log never grows without bound.
 
 The log belongs to the app, not an account. Signing out and Erase account data leave it in place, because it holds no account data. To remove it, quit the app and delete the `.log` files in the folder above. On Linux and Windows that folder sits inside the app's data folder, so delete only the files, not the folders around them.
 
@@ -125,7 +125,7 @@ The dialog shows the text before it is copied. A user who doesn't want to share 
 The log exists so a maintainer can explain a bug report without reproducing it.
 
 - **When.** Every new failure path records an event, whether or not the UI shows it. So does a rare change the app makes on its own that a user might report, such as a sync starting to fail or recovering. Ask: if a user reported this, would the log tell a maintainer what happened and where?
-- **What not to record.** User actions, and anything that repeats in normal use. A frequent line pushes the failures out of the 1 MB the log keeps.
+- **What not to record.** User actions, and anything that repeats in normal use. A frequent line pushes the failures out of the limited space the log keeps.
 - **Extend before adding.** When an existing event already marks the moment, add a field to it instead of a new event.
 - **How.** Add a `DiagEvent` variant or field in `src-tauri/src/diagnostics/event.rs`, using only the field kinds above. Add a display test case when a field is optional, and a canary to `planted_names.rs` when a field comes from a GitHub response. Add or update the event's row here, including any new field. A test fails when an event or field has no entry in this doc.
 - **Guards.** When a guard test fails, change the event, not the test. Widening a guard is a security decision.

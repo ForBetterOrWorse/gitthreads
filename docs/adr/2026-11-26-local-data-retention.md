@@ -31,7 +31,7 @@ Every table is already keyed by `account_id`, so the data of several accounts ca
 Sign-out keeps the data. A separate action erases it.
 
 1. **Sign out keeps the whole local database.** The database files and `localStorage` stay.
-2. **Sign out and erase all data** is a separate action, in the Danger zone of Settings, Data. It deletes the database files, every saved credential the app holds, and the webview's browsing data, including preferences. It finds the credentials by listing the credential store and never reads the database, so a database whose rows the app cannot read does not block it.
+2. **Sign out and erase all data** is a separate action. It deletes the database files, every saved credential the app holds, and the webview's browsing data, including preferences. It finds the credentials by listing the credential store and never reads the database, so a database whose rows the app cannot read does not block it.
 3. **Accounts keep their data side by side in one database.** Signing in as another account deletes nothing.
 4. **One account is signed in at a time.** When a user signs in as a different account while one is signed in (Replace token, or the sign-in screen after the sign-in expired), the app refuses with `OtherAccount`. The user signs out first. No account switch path exists.
 5. **Several accounts signed in at once is a future feature** (spec, "Future features: Multiple accounts"). The storage already supports it:
@@ -87,4 +87,3 @@ The decisions this ADR holds, by date. A change to any of them goes in a new ADR
 - 2026-11-27: The erase action erases all app data on this computer, every account and the preferences. Shielding one person's data from another on a shared computer is the OS account's job; the action exists so a user can remove everything the app stores.
 - 2026-11-27: The erase action deletes every saved credential found by listing the credential store, instead of the active account's credential looked up in the database. A database whose account rows the app cannot read does not block the erase.
 - 2026-11-29: The storage layout and the erase scope are now set by `2026-11-29-per-account-storage.md`: each account has its own folder and webview data store, and erase removes only the signed-in account. This supersedes the 2026-11-27 entries on erase scope and on deleting every listed credential, and the line on a backup for a different account: import now refuses it.
-- 2026-11-29: The erase action lives in a Danger zone at the bottom of Settings, Data, and its confirmation dialog offers Export data. Sign out is frequent and reversible, and erase is rare and permanent, so erase sits beside the backup controls rather than next to the everyday Sign out in the account menu.

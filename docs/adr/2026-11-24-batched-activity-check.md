@@ -59,7 +59,6 @@ Predicted cost, unmeasured: a first sign-in with 625 checkable threads, 50 of th
 
 ## Consequences
 
-- **Gray icon while unchecked.** Until its check runs, a PR or issue has no state, so its row shows the default gray subject icon. A closed PR can look unchanged until its check runs, which the drain makes a matter of seconds after a sign-in or team change (predicted). The team considered a loading indicator in every list, authored threads first in the check queue, and a shorter backlog. On 2026-11-25 the user judged the gray default fine and asked for no change and no indicator, so the default stays.
 - **Drain length.** Each run stops at 500 points or at the deadline, and the next tick continues. Conversation loads in the same minute also lower the remaining budget, so a run can stop early. The cost is delay.
 - **Alerts wait for the tick's end.** `settle` flushes list updates and raises alerts when the tick ends. The deadline bounds the tick to about the poll interval during any drain.
 - **Window limits.** A mention or review request outside the newest 25 timeline items of a full check is missed, and an event older than the window at first check is never stored. Conversations load only the newest items, so an attention event on a later review comment can show as "This activity is no longer available." on the item panel.
@@ -71,5 +70,4 @@ Predicted cost, unmeasured: a first sign-in with 625 checkable threads, 50 of th
 The decisions this ADR holds, by date. A change to any of them goes in a new ADR.
 
 - 2026-11-24: batched activity check, requeue on first sign-in and team change.
-- 2026-11-25: unchecked PR and issue rows keep the gray default icon, no loading indicator.
 - 2026-11-25: a state check with no timeline read for threads with no activity after their anchor, a drain of the queue by a point budget with no fixed per-tick limit, and a run deadline at the tick's start plus the poll interval. Running the checks on their own task was rejected.
