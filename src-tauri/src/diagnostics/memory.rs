@@ -1,9 +1,9 @@
 //! Memory readings for the diagnostic log. Every 30 seconds the app samples its own memory and the
-//! UI's (the web content process that renders the window), and writes `memory.high` only when a
-//! number has grown by a quarter since the last line. Each number uses the measure the system's
-//! own monitor shows: the physical footprint on macOS (Activity Monitor), private bytes on Windows
-//! (Task Manager), and the proportional set size on Linux. WebKitGTK gives no way to find its UI
-//! process, so Linux logs the app's number only.
+//! UI's (the web content process that renders the window), and writes `memory.changed` only when
+//! a number has grown by a quarter, or the UI's has fallen to half, since the last line. Each number
+//! uses the measure the system's own monitor shows: the physical footprint on macOS (Activity
+//! Monitor), private bytes on Windows (Task Manager), and the proportional set size on Linux.
+//! WebKitGTK gives no way to find its UI process, so Linux logs the app's number only.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -34,7 +34,7 @@ pub struct Sample {
     pub ui: Option<UiSample>,
 }
 
-/// The numbers a `memory.high` line carries.
+/// The numbers a `memory.changed` line carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Logged {
     pub app_mb: u32,
@@ -42,7 +42,10 @@ pub struct Logged {
 }
 
 /// Decides which samples are written: the first with an app number, then any where a number
-/// reaches 1.25 times the value last written for it.
+/// reaches 1.25 times the value last written for it, or the UI's falls to half of its own. A line
+/// for a fall lowers the UI's baseline, so the log shows whether memory comes back down after a
+/// climb and how far it climbs again. The gap between the two limits keeps a number that wavers
+/// from writing a line at every sample.
 #[derive(Debug, Default)]
 pub struct Growth {
     logged_app_mb: Option<u32>,
@@ -77,7 +80,11 @@ impl Growth {
             self.logged_ui
                 .is_none_or(|logged| has_grown(logged.mb, ui.mb))
         });
-        if !app_grew && !ui_grew {
+        let ui_fell = sample.ui.is_some_and(|ui| {
+            self.logged_ui
+                .is_some_and(|logged| has_halved(logged.mb, ui.mb))
+        });
+        if !app_grew && !ui_grew && !ui_fell {
             return None;
         }
         self.logged_app_mb = Some(app_mb);
@@ -98,6 +105,10 @@ impl Growth {
 
 fn has_grown(logged: u32, now: u32) -> bool {
     u64::from(now) * 4 >= u64::from(logged) * 5
+}
+
+fn has_halved(logged: u32, now: u32) -> bool {
+    u64::from(now) * 2 <= u64::from(logged)
 }
 
 fn growth() -> MutexGuard<'static, Growth> {
@@ -130,7 +141,7 @@ pub fn start(app: &AppHandle) {
             };
             let logged = growth().observe(sample);
             if let Some(logged) = logged {
-                record(DiagEvent::MemoryHigh {
+                record(DiagEvent::MemoryChanged {
                     app_mb: logged.app_mb,
                     ui_mb: MaybeMb(logged.ui_mb),
                     threads: thread_count(&app),
@@ -500,6 +511,32 @@ mod tests {
         let mut growth = Growth::new();
         for (name, sample, expected) in cases {
             assert_eq!(growth.observe(sample), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn should_log_a_ui_fall_to_half_and_measure_growth_from_there() {
+        // Each case runs after the ones before it. The app's number stays at 100.
+        let cases: [(&str, u32, Option<u32>); 6] = [
+            ("the first sample logs", 400, Some(400)),
+            ("a fall that stays above half does not log", 201, None),
+            ("a fall to half logs", 200, Some(200)),
+            ("staying at the lower value does not log", 200, None),
+            (
+                "growth below a quarter of the lower value does not log",
+                249,
+                None,
+            ),
+            (
+                "growth of a quarter from the lower value logs",
+                250,
+                Some(250),
+            ),
+        ];
+        let mut growth = Growth::new();
+        for (name, ui_mb, expected) in cases {
+            let logged = growth.observe(sample(100, Some((7, ui_mb))));
+            assert_eq!(logged.and_then(|logged| logged.ui_mb), expected, "{name}");
         }
     }
 
