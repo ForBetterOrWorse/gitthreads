@@ -55,6 +55,8 @@ const PULL_REQUEST_CHECK_STATUS_FIELDS: &str =
 const FIND_DISCUSSION: &str = include_str!("queries/FindDiscussion.graphql");
 const ISSUE_CONVERSATION: &str = include_str!("queries/IssueConversation.graphql");
 const PULL_REQUEST_CONVERSATION: &str = include_str!("queries/PullRequestConversation.graphql");
+pub const PULL_REQUEST_REVIEW_THREADS: &str =
+    include_str!("queries/PullRequestReviewThreads.graphql");
 const PROJECT_EVENT_FIELDS: &str = include_str!("queries/ProjectEventFields.graphql");
 pub const DISCUSSION_CONVERSATION: &str = include_str!("queries/DiscussionConversation.graphql");
 pub const COMMIT_CONVERSATION: &str = include_str!("queries/CommitConversation.graphql");
@@ -1716,6 +1718,10 @@ mod tests {
             (
                 "PullRequestConversation-projects.graphql",
                 pull_request_conversation_query(true),
+            ),
+            (
+                "PullRequestReviewThreads.graphql",
+                PULL_REQUEST_REVIEW_THREADS.to_owned(),
             ),
         ] {
             std::fs::write(dir.join(name), query).unwrap();

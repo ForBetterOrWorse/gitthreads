@@ -13,6 +13,7 @@ import {
   type MockLinked,
   type MockPullRequestConversation,
   type MockReview,
+  type MockReviewComment,
   type MockReviewRequest,
   type MockStateEvent,
   type MockTimelineItem,
@@ -104,6 +105,21 @@ function commentNode(comment: MockComment, repo: string) {
   };
 }
 
+function reviewCommentNode(comment: MockReviewComment, repo: string) {
+  return {
+    id: comment.id,
+    state: 'SUBMITTED',
+    bodyHTML: comment.bodyHtml,
+    ...minimizedFields(comment),
+    ...authored(comment.author, repo),
+    path: comment.path,
+    diffHunk: comment.diffHunk,
+    replyTo: comment.replyTo === undefined ? null : { id: comment.replyTo },
+    createdAt: comment.createdAt,
+  };
+}
+
+/** A review as the timeline returns it. GitHub puts each reply in a review of its own and leaves that review out of the timeline, so only `PullRequestReviewThreads` has the replies. */
 function reviewNode(review: MockReview, repo: string) {
   return {
     __typename: 'PullRequestReview',
@@ -115,16 +131,10 @@ function reviewNode(review: MockReview, repo: string) {
     ...authored(review.author, repo),
     onBehalfOf: { nodes: (review.onBehalfOf ?? []).map((combinedSlug) => ({ id: `T_${combinedSlug}`, combinedSlug })) },
     comments: {
-      nodes: review.comments.slice(0, NESTED_PAGE_SIZE).map((comment) => ({
-        id: comment.id,
-        bodyHTML: comment.bodyHtml,
-        ...minimizedFields(comment),
-        ...authored(comment.author, repo),
-        path: comment.path,
-        diffHunk: comment.diffHunk,
-        replyTo: comment.replyTo === undefined ? null : { id: comment.replyTo },
-        createdAt: comment.createdAt,
-      })),
+      nodes: review.comments
+        .filter((comment) => comment.replyTo === undefined)
+        .slice(0, NESTED_PAGE_SIZE)
+        .map((comment) => reviewCommentNode(comment, repo)),
     },
   };
 }
@@ -582,6 +592,25 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
       PARENT_PAGE_SIZE
     ),
     ...(includeProjectEventCount ? { projectEvents: { totalCount: projectEventCount(pullRequest.timeline, true) } } : {}),
+  };
+}
+
+/** What `PullRequestReviewThreads` reads: each thread's first comment, then its replies. */
+export function pullRequestReviewThreadsShape(pullRequest: MockPullRequestConversation, after: string | null | undefined) {
+  const repo = repoOfUrl(pullRequest.htmlUrl);
+  const comments = pullRequest.timeline.flatMap((item) => (item.type === 'review' ? item.comments : []));
+  const starters = comments.filter((comment) => comment.replyTo === undefined);
+  return {
+    reviewThreads: paginate(
+      starters,
+      after,
+      (starter) => ({
+        comments: {
+          nodes: [starter, ...comments.filter((comment) => comment.replyTo === starter.id)].slice(0, NESTED_PAGE_SIZE).map((comment) => reviewCommentNode(comment, repo)),
+        },
+      }),
+      PARENT_PAGE_SIZE
+    ),
   };
 }
 

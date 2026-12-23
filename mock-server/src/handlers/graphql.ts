@@ -20,6 +20,7 @@ import {
   issueStateShape,
   pullRequestChecksShape,
   pullRequestHeadShape,
+  pullRequestReviewThreadsShape,
   pullRequestShape,
 } from './graphql-shapes';
 
@@ -208,6 +209,13 @@ const repositoryOperations: Operation[] = [
         pullRequestShape(pullRequest, variables.after as string | null | undefined, query.includes('... on AddedToProjectV2Event'), query.includes('projectEvents: timelineItems'))
       ),
     failable: { operation: 'conversation', threadOf: (inbox, variables) => findThread(inbox, variables, 'pullRequest') },
+  },
+  {
+    name: 'PullRequestReviewThreads',
+    kind: 'query',
+    path: ['repository', 'pullRequest'],
+    repoOf: (_inbox, variables) => repoName(variables),
+    resolve: (inbox, variables) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => pullRequestReviewThreadsShape(pullRequest, variables.after as string | null | undefined)),
   },
   {
     name: 'PullRequestHead',

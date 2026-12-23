@@ -1,0 +1,34 @@
+query PullRequestReviewThreads($owner: String!, $name: String!, $number: Int!, $after: String) {
+  rateLimit {
+    cost
+    remaining
+  }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 30, after: $after) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          comments(first: 50) {
+            nodes {
+              id
+              state
+              bodyHTML
+              isMinimized
+              minimizedReason
+              createdAt
+              authorAssociation
+              author {
+                __typename
+                login
+                avatarUrl
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

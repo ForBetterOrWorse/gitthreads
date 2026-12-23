@@ -24,7 +24,8 @@ use super::ci_run::{
 };
 use super::normalize::{
     CONVERSATION_FORMAT, Connection, RawCommit, RawDiscussion, RawDiscussionNode, RawIssue,
-    RawPullRequest, RawRelease, ThreadMeta, normalize_commit, normalize_discussion,
+    RawPullRequest, RawRelease, RawReviewThread, ThreadMeta, add_thread_replies,
+    has_review_comments, normalize_commit, normalize_discussion,
     normalize_issue_with_project_events, normalize_pull_request_with_project_events,
     normalize_release,
 };
@@ -44,8 +45,8 @@ use crate::dto::{
 use crate::error::AppError;
 use crate::github::GitHubClient;
 use crate::github::graphql::{
-    COMMIT_CONVERSATION, DISCUSSION_CONVERSATION, find_discussion_number, issue_conversation_query,
-    pull_request_conversation_query,
+    COMMIT_CONVERSATION, DISCUSSION_CONVERSATION, PULL_REQUEST_REVIEW_THREADS,
+    find_discussion_number, issue_conversation_query, pull_request_conversation_query,
 };
 use crate::github::limits::RequestError;
 use crate::links::{runs_url, subject_id, thread_html_url};
@@ -144,6 +145,23 @@ pub(super) struct PullRequestData {
 pub(super) struct PullRequestRepository {
     #[serde(rename = "pullRequest")]
     pub(super) pull_request: Option<RawPullRequest>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReviewThreadsData {
+    repository: Option<ReviewThreadsRepository>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReviewThreadsRepository {
+    #[serde(rename = "pullRequest")]
+    pull_request: Option<ReviewThreadsPullRequest>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReviewThreadsPullRequest {
+    #[serde(rename = "reviewThreads")]
+    review_threads: Connection<RawReviewThread>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -432,6 +450,15 @@ enum PagesError {
     NotFound,
 }
 
+impl From<PagesError> for ConversationError {
+    fn from(error: PagesError) -> Self {
+        match error {
+            PagesError::Request(error) => map_error(error),
+            PagesError::NotFound => Self::NotFound,
+        }
+    }
+}
+
 /// `PAGE_RETRY_WAIT` times a random factor from 0.8 to 1.2, so clients that failed together do not
 /// resend together.
 fn page_retry_wait() -> Duration {
@@ -545,17 +572,10 @@ where
         Ok(page) => Ok((page, include_project_events)),
         Err(PagesError::Request(error)) if include_project_events && insufficient_scope(&error) => {
             disable_lost_project_scope(env)?;
-            let page =
-                fetch_pages(fallback, subject, timeline)
-                    .await
-                    .map_err(|error| match error {
-                        PagesError::Request(error) => map_error(error),
-                        PagesError::NotFound => ConversationError::NotFound,
-                    })?;
+            let page = fetch_pages(fallback, subject, timeline).await?;
             Ok((page, false))
         }
-        Err(PagesError::Request(error)) => Err(map_error(error)),
-        Err(PagesError::NotFound) => Err(ConversationError::NotFound),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -675,11 +695,25 @@ async fn fetch_issue_or_pull_request(
             |pull_request: &mut RawPullRequest| &mut pull_request.timeline_items,
         )
         .await?;
-        Ok(normalize_pull_request_with_project_events(
-            &meta,
-            pull_request,
-            included,
-        ))
+        let mut conversation =
+            normalize_pull_request_with_project_events(&meta, pull_request, included);
+        // Replies come from their own request: as part of the timeline query they would repeat on
+        // every timeline page.
+        if has_review_comments(&conversation) {
+            let threads = fetch_pages(
+                &Request {
+                    operation: "PullRequestReviewThreads",
+                    query: PULL_REQUEST_REVIEW_THREADS,
+                    ..request
+                },
+                |data: ReviewThreadsData| data.repository?.pull_request,
+                |pull_request| &mut pull_request.review_threads,
+            )
+            .await?;
+            let threads = threads.review_threads.nodes.into_iter().flatten().flatten();
+            add_thread_replies(&mut conversation, threads.collect());
+        }
+        Ok(conversation)
     }
 }
 
@@ -743,11 +777,7 @@ async fn fetch_discussion(
         |data| data.repository?.discussion,
         |discussion| &mut discussion.comments,
     )
-    .await
-    .map_err(|error| match error {
-        PagesError::Request(error) => map_error(error),
-        PagesError::NotFound => ConversationError::NotFound,
-    })?;
+    .await?;
     Ok(normalize_discussion(&meta, discussion))
 }
 
@@ -2072,6 +2102,20 @@ mod tests {
             }}}}),
         )
         .await;
+        // The reply is in the thread alone: GitHub leaves a review that holds only a reply out of the timeline.
+        mount_page(
+            &server,
+            "PullRequestReviewThreads",
+            Value::Null,
+            json!({"data": {"repository": {"pullRequest": {"reviewThreads": {
+                "pageInfo": {"hasNextPage": false, "endCursor": null},
+                "nodes": [{"comments": {"nodes": [
+                    {"id": "comment", "bodyHTML": "<p>Change this</p>", "createdAt": "2026-11-15T10:00:00Z"},
+                    {"id": "reply", "bodyHTML": "<p>Done</p>", "createdAt": "2026-11-15T10:05:00Z"},
+                ]}}],
+            }}}}}),
+        )
+        .await;
         let (_dir, db) = db_with_thread("PullRequest", UPDATED);
 
         let conversation = run(&server, &db).await.unwrap();
@@ -2088,6 +2132,8 @@ mod tests {
             comment.diff_hunk.as_deref(),
             Some("@@ -1 +1 @@\n-old\n+new")
         );
+        let replies: Vec<&str> = comment.children.iter().map(ConversationItem::id).collect();
+        assert_eq!(replies, ["reply"]);
         let requests = requests_to(&server, "/graphql").await;
         let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
         assert!(body["query"].as_str().unwrap().contains("diffHunk"));
@@ -2100,7 +2146,8 @@ mod tests {
         }
         assert_eq!(run(&server, &db).await.unwrap(), conversation);
         assert_eq!(run(&server, &db).await.unwrap(), conversation);
-        assert_eq!(request_count(&server).await, 2);
+        // Two fetches, each one timeline request and one review threads request.
+        assert_eq!(request_count(&server).await, 4);
     }
 
     #[tokio::test]
