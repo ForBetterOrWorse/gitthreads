@@ -2,6 +2,7 @@
 date: 2026-12-07
 status: accepted
 amends: [2026-11-24-batched-activity-check.md]
+amended-by: [2026-12-23-recheck-keeps-history.md]
 ---
 
 # ADR: Narrow requeues

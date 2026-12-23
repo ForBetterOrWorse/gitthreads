@@ -77,9 +77,3 @@ pub fn for_ui(
     }
     Ok(by_thread)
 }
-
-/// Deletes every stored update event, so the next checks rebuild them.
-pub fn delete_all(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM update_event", [])?;
-    Ok(())
-}

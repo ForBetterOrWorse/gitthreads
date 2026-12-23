@@ -586,16 +586,11 @@ pub fn store_ci_link(
     Ok(before.is_some_and(|before| before != pr_number))
 }
 
-/// Puts every thread that is not Done back in the activity-check queue and the CI link queue, and
-/// forgets every thread's update events and head commit so the checks rebuild them. `activity_at`
-/// stays, because a check can only tell a real update after the attention anchor.
+/// Puts every thread that is not Done back in the activity-check queue. Stored update events and head
+/// commits stay, because a check needs them to tell a new update or push from one it has seen. CI
+/// links stay, because no activity check affects them.
 pub fn requeue_all(conn: &Connection) -> rusqlite::Result<usize> {
-    update_events::delete_all(conn)?;
-    conn.execute("UPDATE thread SET head_oid = NULL", [])?;
-    conn.execute(
-        "UPDATE thread SET checked_for = NULL, ci_pr_checked_for = NULL WHERE is_done = 0",
-        [],
-    )
+    conn.execute("UPDATE thread SET checked_for = NULL WHERE is_done = 0", [])
 }
 
 /// Puts the live threads that get a full activity check back in the activity-check queue: those
@@ -2376,10 +2371,7 @@ mod tests {
         assert_eq!(requeue_all(&conn).unwrap(), 1);
         assert_eq!(column::<Option<String>>(&conn, "1", "checked_for"), None);
         assert!(column::<Option<String>>(&conn, "2", "checked_for").is_some());
-        assert_eq!(
-            column::<Option<String>>(&conn, "1", "ci_pr_checked_for"),
-            None
-        );
+        assert!(column::<Option<String>>(&conn, "1", "ci_pr_checked_for").is_some());
         assert!(column::<Option<String>>(&conn, "2", "ci_pr_checked_for").is_some());
     }
 
