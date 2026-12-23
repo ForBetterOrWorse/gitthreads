@@ -28,6 +28,7 @@ import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadCheckStatus } from '../../ipc/bindings/ThreadCheckStatus';
 import type { TriageKind } from '../../store/inbox-store';
 import { AUTHOR_TAG_LABELS, AuthorTag } from '../author-tag';
+import { sizedAvatarUrl } from '../sized-avatar-url';
 import { ListRow, type RowLayout } from './list-row';
 import { formatRelative, ROW_HEIGHT, rowHeight } from './list-metrics';
 import { RowActions } from './row-actions';
@@ -231,7 +232,7 @@ export function ThreadRow({
       {authorLogin === null ? null : (
         <div className={styles.author}>
           <span className={styles.identity}>
-            {thread.authorAvatarUrl === null ? null : <Avatar loading="lazy" src={thread.authorAvatarUrl} size={14} alt="" />}
+            {thread.authorAvatarUrl === null ? null : <Avatar loading="lazy" src={sizedAvatarUrl(thread.authorAvatarUrl)} size={14} alt="" />}
             <span className={styles.login}>{authorName}</span>
           </span>
           <AuthorTag association={authorAssociation} />

@@ -245,7 +245,7 @@ describe('NavTree', () => {
       useInboxStore.setState({ threads: [thread({ orgAvatarUrl: LOGO })] });
       render(<NavTree />);
 
-      expect(logo()).toHaveAttribute('src', LOGO);
+      expect(logo()).toHaveAttribute('src', 'https://avatars.githubusercontent.com/u/2?v=4&s=80');
     });
 
     it('should show no logo image when there is no avatar URL', () => {

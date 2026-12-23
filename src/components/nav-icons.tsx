@@ -2,6 +2,7 @@ import { BookmarkIcon, CodeReviewIcon, EyeIcon, FlameIcon, GitPullRequestIcon, H
 import { Avatar } from '@primer/react';
 import { useState, type ReactNode } from 'react';
 import type { AttentionCategory } from '../ipc/bindings/AttentionCategory';
+import { sizedAvatarUrl } from './sized-avatar-url';
 
 /** The icons of the inbox sidebar's rows. The settings pages show the same ones, so a row reads the same in both places. */
 export const ATTENTION_ICONS: Record<AttentionCategory, ReactNode> = {
@@ -27,7 +28,7 @@ function AvatarOrIcon({ avatarUrl, square, fallback }: { avatarUrl: string; squa
   if (avatarUrl === '' || failedUrl === avatarUrl) {
     return fallback;
   }
-  return <Avatar src={avatarUrl} size={16} square={square} alt="" onError={() => setFailedUrl(avatarUrl)} />;
+  return <Avatar src={sizedAvatarUrl(avatarUrl)} size={16} square={square} alt="" onError={() => setFailedUrl(avatarUrl)} />;
 }
 
 /** The owner's logo: square for an organization, round for a person. */

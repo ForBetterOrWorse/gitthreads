@@ -48,6 +48,7 @@ The app reads both listings in every sync, so a quiet poll costs two requests: t
 - `github-authentication-token-expiration`: present on a token with an expiry. Format `YYYY-MM-DD HH:MM:SS UTC`, for example `2026-11-23 07:00:00 UTC`. Absent on a token without an expiry.
 - `x-oauth-scopes`: the token's scopes. With one scope it is the bare name (`notifications`). GitHub's docs separate multiple scopes with a comma and a space (`notifications, read:org, repo`). The probe token had one scope, so the probe did not observe the separator.
 - Body fields used: `id` (number), `login` (string), `avatar_url` (string). Also present: `name`, `html_url`, `type`, `node_id`, `created_at`, `updated_at`, and the `*_url` links. `bio`, `company`, `email`, `location`, `twitter_username`, and `hireable` can be `null`.
+- An avatar address on `avatars.githubusercontent.com` takes an `s` query parameter, the size in pixels. Without it, GitHub serves pictures of up to 460 by 460 (checked 2026-12-23). The app sets it with `sizedAvatarUrl`.
 
 ## 2. `GET /notifications?all=true&per_page=50`
 
