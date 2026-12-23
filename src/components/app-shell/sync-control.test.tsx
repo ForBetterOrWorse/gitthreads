@@ -10,6 +10,7 @@ import { useViewStore } from '../../store/view-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { makeThread } from '../conversation/conversation-fixtures';
 import { SyncControl } from './sync-control';
+import { setReportedOnline } from '../../test/reported-connection';
 
 const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z', firstSyncLeft: null };
 
@@ -61,6 +62,7 @@ describe('SyncControl', () => {
     { name: 'offline', status: { ...idle, state: 'offline' as const }, reason: 'Unavailable offline' },
     { name: 'rate limited', status: { ...idle, state: 'rateLimited' as const, resumeAt: '2026-06-01T15:30:00Z' }, reason: `Unavailable until ${formatTime('2026-06-01T15:30:00Z')}` },
   ])('should make refresh unavailable with the reason when $name', async ({ status, reason }) => {
+    setReportedOnline(false);
     const user = userEvent.setup();
     const refresh = vi.fn();
     installTauriMocks({ refresh_inbox: refresh });
@@ -95,6 +97,7 @@ describe('SyncControl', () => {
     });
 
     it('should make refresh unavailable when offline', async () => {
+      setReportedOnline(false);
       const user = userEvent.setup();
       const refreshNews = vi.fn();
       installTauriMocks({ refresh_news: refreshNews });

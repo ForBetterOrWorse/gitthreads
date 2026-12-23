@@ -4,6 +4,7 @@ import type { Inbox } from '../ipc/bindings/Inbox';
 import type { SyncStatus } from '../ipc/bindings/SyncStatus';
 import { onRateLimitHold, onSyncStatus } from '../ipc/events';
 import { describeUnavailable, type SyncFailureKind } from '../components/feedback/github-errors';
+import type { OfflineCause } from '../hooks/use-offline-cause';
 
 type SyncFailure = Extract<SyncStatus, { state: SyncFailureKind }>;
 
@@ -81,9 +82,9 @@ export function selectShownRateLimit(store: Pick<SyncStoreState, 'syncStatus' | 
   return times.length === 0 ? null : times.reduce((latest, time) => (Date.parse(time) > Date.parse(latest) ? time : latest));
 }
 
-/** Why a request that needs GitHub can't go out now (offline, or the shown rate limit), or `null` while it can. */
-export function selectGithubUnavailableReason(store: Pick<SyncStoreState, 'syncStatus' | 'rateLimitResumeAt' | 'rateLimitWaiters'>, now: number): string | null {
-  return describeUnavailable(store.syncStatus?.state === 'offline', selectShownRateLimit(store, now));
+/** Why a request that needs GitHub can't go out now (offline, or the shown rate limit), or `null` while it can. `offlineCause` only words the offline reason. */
+export function selectGithubUnavailableReason(store: Pick<SyncStoreState, 'syncStatus' | 'rateLimitResumeAt' | 'rateLimitWaiters'>, now: number, offlineCause: OfflineCause): string | null {
+  return describeUnavailable(store.syncStatus?.state === 'offline' ? offlineCause : null, selectShownRateLimit(store, now));
 }
 
 export const useSyncStore = create<SyncStoreState>()((set) => ({

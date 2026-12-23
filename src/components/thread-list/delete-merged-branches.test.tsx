@@ -13,6 +13,7 @@ import { DeleteMergedBranchesEndBanner } from '../app-shell/delete-merged-branch
 import { setAnnouncer } from '../live-region/announce';
 import { DeleteMergedBranchesDialog } from './delete-merged-branches';
 import { ThreadList } from './thread-list';
+import { setReportedOnline } from '../../test/reported-connection';
 
 function pr(id: string, overrides: Partial<Thread> = {}): Thread {
   return {
@@ -307,6 +308,7 @@ describe('Delete merged branches', () => {
     });
 
     it('should gate a confirmation when the connection drops while the dialog is open, then allow it on reconnect', async () => {
+      setReportedOnline(false);
       installTauriMocks({});
       setThreads([pr('a')]);
       renderList();

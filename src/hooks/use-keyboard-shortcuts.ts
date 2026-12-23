@@ -1,6 +1,7 @@
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect } from 'react';
 import { describeBlockedShortcut } from '../components/feedback/github-errors';
+import { readOfflineCause } from './use-offline-cause';
 import { announce } from '../components/live-region/announce';
 import { unavailableReasonNow } from '../inbox/github-availability';
 import { loadHeldItems } from '../inbox/load-held-items';
@@ -289,7 +290,7 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
         // The triage buttons show their reason in a tooltip, so a key press says aloud which action was held back and why, instead of doing nothing.
         const kind = triageKind(key, event.shiftKey);
         if (unavailableReasonNow(kind) !== null) {
-          announce(describeBlockedShortcut(kind, useSyncStore.getState().syncStatus?.state === 'offline'));
+          announce(describeBlockedShortcut(kind, useSyncStore.getState().syncStatus?.state === 'offline' ? readOfflineCause() : null));
         } else {
           runTriageAction(kind, keys);
         }

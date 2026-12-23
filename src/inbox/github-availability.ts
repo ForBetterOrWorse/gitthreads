@@ -1,3 +1,4 @@
+import { readOfflineCause } from '../hooks/use-offline-cause';
 import { selectGithubUnavailableReason, useSyncStore } from '../store/sync-store';
 import type { TriageKind } from '../store/inbox-store';
 
@@ -18,5 +19,5 @@ export function reasonFor(kind: TriageKind, githubReason: string | null): string
 
 /** Why an action of this kind can't run now, read from the stores at call time. `null` while it can. */
 export function unavailableReasonNow(kind: TriageKind): string | null {
-  return reasonFor(kind, selectGithubUnavailableReason(useSyncStore.getState(), Date.now()));
+  return reasonFor(kind, selectGithubUnavailableReason(useSyncStore.getState(), Date.now(), readOfflineCause()));
 }

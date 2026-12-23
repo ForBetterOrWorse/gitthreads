@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useSyncStore } from '../../store/sync-store';
 import { ConnectionBanner } from './connection-banner';
+import { setReportedOnline } from '../../test/reported-connection';
 
 describe('ConnectionBanner', () => {
   beforeEach(() => {
@@ -9,6 +10,7 @@ describe('ConnectionBanner', () => {
   });
 
   it('should say the app is offline and which settings wait', () => {
+    setReportedOnline(false);
     useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } });
     render(<ConnectionBanner />);
 

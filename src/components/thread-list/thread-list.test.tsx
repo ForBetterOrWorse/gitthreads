@@ -11,6 +11,7 @@ import { setAnnouncer } from '../live-region/announce';
 import { ThreadList } from './thread-list';
 import { ConversationPane } from '../conversation/conversation-pane';
 import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
+import { setReportedOnline } from '../../test/reported-connection';
 
 function thread(overrides: Partial<Thread>): Thread {
   return {
@@ -932,6 +933,7 @@ describe('ThreadList', () => {
     });
 
     it('should make row and bulk actions that need GitHub unavailable offline and run nothing', async () => {
+      setReportedOnline(false);
       const user = userEvent.setup();
       const markDone = vi.fn(() => ok);
       installTauriMocks({ mark_done: markDone });

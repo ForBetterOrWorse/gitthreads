@@ -282,7 +282,7 @@ Opening the `.app` from Finder, or a click on a desktop alert after the app has 
 
 ### Offline
 
-`pnpm mock:tick offline` (or `o`) closes the API listener, so the app's requests get a refused connection and it shows the offline banner. `pnpm mock:tick online` (or `o` again) listens on the same port again. A `5xx` scenario does not count as offline. The control listener stays up while the API is offline.
+`pnpm mock:tick offline` (or `o`) closes the API listener, so the app's requests get a refused connection. The command blocks only the mock server, so the app shows the "Can't reach GitHub" banner. With the computer's network also off, the banner says "You're offline". `pnpm mock:tick online` (or `o` again) listens on the same port again. A `5xx` scenario does not count as offline. The control listener stays up while the API is offline.
 
 ### Environment variables
 

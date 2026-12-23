@@ -2,7 +2,7 @@
 
 How the webview, desktop alerts, the badge, and the window behave on each system, and the rule each fact sets for the code. These are facts about systems outside the repo, so each can go stale when they update. Recheck a fact after upgrading the component it names.
 
-Every section but the last describes macOS, observed in November 2026 on macOS 26.6 with Tauri 2.12.5 (tauri-runtime-wry 2.12.3, wry 0.57.2, tao 0.37.2) and tauri-plugin-window-state 2.5.0. "Windows and Linux" comes from reading sources, not from running the app on those systems.
+Every section but "Connection report" and the last describes macOS, observed in November 2026 on macOS 26.6 with Tauri 2.12.5 (tauri-runtime-wry 2.12.3, wry 0.57.2, tao 0.37.2) and tauri-plugin-window-state 2.5.0. "Windows and Linux" comes from reading sources, not from running the app on those systems.
 
 ## Keyboard
 
@@ -14,6 +14,10 @@ Every section but the last describes macOS, observed in November 2026 on macOS 2
 | Can `focus()` reach an element whose `visibility` is transitioning from `hidden`? | No. The element still computes `visibility: hidden` at the start of the transition, as the CSS spec defines, so `focus()` does nothing and focus falls to `body`. Primer's focus trap also skips hidden elements.                                               | An element that must take focus as it appears gets no `visibility` transition on the way in (`transition-delay: 0s` on the open state). Delay `visibility: hidden` only on the way out.                                              |
 | Does `inert` on everything behind an overlay keep Tab inside it?                  | No. Tab past the overlay's last control moves focus to `body` before wrapping back in.                                                                                                                                                                          | An overlay that holds focus uses Primer's `useFocusTrap`. `inert` still keeps pointers and assistive technology off the content behind it.                                                                                           |
 | Does clicking a button focus it?                                                  | Not established.                                                                                                                                                                                                                                                | Never rely on a click having focused the clicked button. Code that must restore focus after an action stores the target and calls `focus()` on it.                                                                                   |
+
+## Connection report
+
+The app reads `navigator.onLine` to choose the wording of an offline sync, never to decide what works (`docs/error-handling.md`, "Offline or out of reach"). The report has not been checked in the app's webview on macOS, Windows, or Linux. Where it is wrong, it is assumed to read online, whose wording is still true.
 
 ## Desktop alerts
 

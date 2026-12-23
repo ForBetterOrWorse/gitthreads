@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { selectGithubUnavailableReason, selectShownRateLimit, useSyncStore } from '../store/sync-store';
+import { useOfflineCause } from './use-offline-cause';
 
 /** Renders again when the gate's hold passes, so a selector that reads the clock sees the hold end. */
 function useRerenderWhenHoldEnds(): void {
@@ -25,5 +26,6 @@ export function useShownRateLimit(): string | null {
 /** Why a request that needs GitHub can't go out now (offline, or a rate limit), or `null`. Renders again when the gate's hold passes. */
 export function useGithubUnavailableReason(): string | null {
   useRerenderWhenHoldEnds();
-  return useSyncStore((state) => selectGithubUnavailableReason(state, Date.now()));
+  const offlineCause = useOfflineCause();
+  return useSyncStore((state) => selectGithubUnavailableReason(state, Date.now(), offlineCause));
 }

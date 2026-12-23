@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../../ipc/bindings/Session';
 import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
@@ -14,7 +15,10 @@ import type { GithubStatus } from '../../ipc/bindings/GithubStatus';
 import type { Incident } from '../../ipc/bindings/Incident';
 import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
 import { AppBanners } from './app-banners';
+import { SyncControl } from './sync-control';
 import { formatTime } from './format-time';
+import { setReportedOnline } from '../../test/reported-connection';
+import { RECONNECT_WAIT_MS } from '../../hooks/use-offline-cause';
 
 const NOW = new Date('2026-06-01T12:00:00Z');
 const inDays = (days: number) => new Date(NOW.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
@@ -59,6 +63,7 @@ describe('AppBanners', () => {
     { name: 'a GitHub sign-in with a stale expiry value', session: { ...session, authMethod: 'oauth' as const, tokenExpiresAt: inDays(1) }, sync: sync('idle'), shown: [] },
     { name: 'offline with an expiring token', session: { ...session, tokenExpiresAt: inDays(3) }, sync: sync('offline'), shown: [OFFLINE, EXPIRING] },
   ])('should show only the matching banners for $name', ({ session: current, sync: status, hold, shown }) => {
+    setReportedOnline(false);
     useSyncStore.setState({ rateLimitResumeAt: hold ?? null });
     useSyncStore.setState({ syncStatus: status });
     render(<AppBanners session={current} onBannerDismissed={() => {}} />);
@@ -66,6 +71,92 @@ describe('AppBanners', () => {
     const visible = [OFFLINE, RATE_LIMITED, EXPIRING, EXPIRED, NO_EXPIRY].filter((text) => screen.queryByText(text) !== null);
 
     expect(visible).toEqual(shown);
+  });
+
+  describe("the computer's report of its connection", () => {
+    const announcer = vi.fn();
+    const UNREACHABLE = "Can't reach GitHub. GitThreads will keep trying. If this continues, check your VPN, firewall, or Wi-Fi sign-in page.";
+    const NO_INTERNET = "You're offline. Check your internet connection. GitThreads will update your inbox when you're back online.";
+    const reports = {
+      online: { online: true, banner: UNREACHABLE, reason: "Can't reach GitHub", exit: 'Connected to GitHub.' },
+      offline: { online: false, banner: NO_INTERNET, reason: 'Unavailable offline', exit: 'Back online.' },
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+      vi.setSystemTime(NOW);
+    });
+
+    function showWithRefresh() {
+      setAnnouncer(announcer);
+      announcer.mockClear();
+      useSyncStore.setState({ syncStatus: sync('idle') });
+      render(
+        <>
+          <AppBanners session={session} onBannerDismissed={() => {}} />
+          <SyncControl refreshRef={createRef()} />
+        </>
+      );
+      return screen.getByRole('button', { name: 'Refresh' });
+    }
+
+    function changeReport(online: boolean) {
+      setReportedOnline(online);
+      act(() => {
+        window.dispatchEvent(new Event(online ? 'online' : 'offline'));
+      });
+    }
+
+    it.each([
+      { from: reports.offline, to: reports.online },
+      { from: reports.online, to: reports.offline },
+    ])('should change the banner and the button reason together, announcing the outage once, when the report turns to online=$to.online', ({ from, to }) => {
+      setReportedOnline(from.online);
+      const refresh = showWithRefresh();
+      act(() => useSyncStore.setState({ syncStatus: sync('offline') }));
+      expect(screen.getByText(from.banner)).toBeInTheDocument();
+      expect(refresh).toHaveAccessibleDescription(from.reason);
+      expect(refresh).toHaveAttribute('aria-disabled', 'true');
+
+      changeReport(to.online);
+      act(() => vi.advanceTimersByTime(RECONNECT_WAIT_MS));
+
+      expect(screen.getByText(to.banner)).toBeInTheDocument();
+      expect(screen.queryByText(from.banner)).toBeNull();
+      expect(refresh).toHaveAccessibleDescription(to.reason);
+      expect(refresh).toHaveAttribute('aria-disabled', 'true');
+      expect(announcer).toHaveBeenCalledExactlyOnceWith(from.banner);
+
+      act(() => useSyncStore.setState({ syncStatus: sync('idle') }));
+
+      expect(announcer).toHaveBeenLastCalledWith(to.exit);
+      expect(announcer).toHaveBeenCalledTimes(2);
+    });
+
+    it('should keep the offline text while the sync that follows a reconnect runs', () => {
+      setReportedOnline(false);
+      showWithRefresh();
+      act(() => useSyncStore.setState({ syncStatus: sync('offline') }));
+
+      changeReport(true);
+      act(() => vi.advanceTimersByTime(RECONNECT_WAIT_MS - 1));
+
+      expect(screen.getByText(NO_INTERNET)).toBeInTheDocument();
+
+      act(() => useSyncStore.setState({ syncStatus: sync('idle') }));
+
+      expect(announcer.mock.calls).toEqual([[NO_INTERNET], ['Back online.']]);
+    });
+
+    it('should show no banner and block nothing on the report alone', () => {
+      const refresh = showWithRefresh();
+
+      changeReport(false);
+
+      expect(screen.queryByText(NO_INTERNET)).toBeNull();
+      expect(refresh).toHaveAttribute('aria-disabled', 'false');
+      expect(announcer).not.toHaveBeenCalled();
+    });
   });
 
   describe('first sync', () => {
@@ -151,6 +242,7 @@ describe('AppBanners', () => {
     });
 
     it('should leave the offline banner to announce when the first sync ends offline', () => {
+      setReportedOnline(false);
       useSyncStore.setState({ syncStatus: loading('syncing', 1601) });
       render(<AppBanners {...props} />);
       showAfterDelay();

@@ -9,6 +9,7 @@ import { NO_EXPIRY_DISMISSED_KEY } from '../../store/storage-keys';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { LiveRegion } from '../live-region/live-region';
 import { ReplaceTokenForm } from './replace-token-form';
+import { setReportedOnline } from '../../test/reported-connection';
 
 const account = { id: 1, login: 'octocat', avatarUrl: 'https://example.test/a.png' };
 const signedIn: Session = { status: 'signedIn', account, authMethod: 'pat', tokenExpiresAt: null, mockMode: true };
@@ -55,6 +56,7 @@ describe('ReplaceTokenForm', () => {
   });
 
   it('should leave Replace token unavailable offline and validate nothing', async () => {
+    setReportedOnline(false);
     const user = userEvent.setup();
     const validate = vi.fn(() => ({ account, sameAccount: true }));
     installTauriMocks({ validate_token: validate });
