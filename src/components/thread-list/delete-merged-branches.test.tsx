@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { platform } from '@tauri-apps/plugin-os';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeleteBranchesSummary } from '../../ipc/bindings/DeleteBranchesSummary';
 import type { Thread } from '../../ipc/bindings/Thread';
@@ -295,6 +296,7 @@ describe('Delete merged branches', () => {
     ];
 
     it.each(cases)('should show the banner, counts, and buttons for $name', ({ run, running, banner, lines, deleteButton }) => {
+      vi.mocked(platform).mockReturnValue('macos');
       installTauriMocks({});
       showRun(run, running);
       expect(within(dialog()).queryAllByRole('region')).toHaveLength(banner === null ? 0 : 1);

@@ -12,14 +12,11 @@ import { ExternalLinkButton } from '../external-button';
 import type { PageLink } from '../page-link';
 import { DeviceCodeView } from '../sign-in/device-code-view';
 import { failureText } from '../sign-in/device-failure-text';
+import { neededScopes } from '../sign-in/needed-scopes';
 import styles from './permissions-settings.module.css';
 
-const TOKEN_SETTINGS_URL = 'https://github.com/settings/tokens';
-
-/** A turn-on failure about GitHub or the connection gets the catalog's wording for this action. */
-function turnOnFailureText(reason: unknown): string {
-  return isSignInError(reason) && isSignInProblem(reason) ? describeSignInProblem(reason, 'readProjectChanges').text : READ_PROJECT_CHANGES_FAILED;
-}
+// Scopes are edited on the token settings page, so every "Go to GitHub" link for a token opens it.
+const TOKEN_SETTINGS: PageLink = { url: 'https://github.com/settings/tokens' };
 
 const DESCRIPTION = [
   "Shows when a thread is added to or removed from a project, or the thread's status in the project changes.",
@@ -63,6 +60,32 @@ function rich(text: string, link?: PageLink): ReactNode {
 
 type Message = { variant: 'warning' | 'critical'; text: string; link?: PageLink };
 
+function critical(text: string): Message {
+  return { variant: 'critical', text };
+}
+
+function codeSpans(scopes: string[]): string[] {
+  return scopes.map((scope) => `\`${scope}\``);
+}
+
+/** A turn-on failure about the token's scopes says how to fix them, and one about GitHub or the connection gets the catalog's wording for this action. */
+function turnOnFailure(reason: unknown): Message {
+  if (!isSignInError(reason)) {
+    return critical(READ_PROJECT_CHANGES_FAILED);
+  }
+  if (reason.kind === 'extraScopes' || reason.kind === 'missingScopes') {
+    // The setting is still off, so the scopes to select include the one this setting adds.
+    const needed = codeSpans(neededScopes(true));
+    const list = `${needed.slice(0, -1).join(', ')}, and ${needed[needed.length - 1]}`;
+    const text =
+      reason.kind === 'extraScopes'
+        ? `Your token has scopes GitThreads doesn't use: ${codeSpans(reason.extra).join(', ')}. Go to [GitHub] and keep only ${list} selected, then turn on this setting.`
+        : `Your token is missing scopes: ${codeSpans(reason.missing).join(', ')}. Go to [GitHub] and select ${list}, then turn on this setting.`;
+    return { variant: 'warning', text, link: TOKEN_SETTINGS };
+  }
+  return critical(isSignInProblem(reason) ? describeSignInProblem(reason, 'readProjectChanges').text : READ_PROJECT_CHANGES_FAILED);
+}
+
 export function PermissionsIntro() {
   return (
     <Text as="p" size="medium" className={styles.intro}>
@@ -77,7 +100,7 @@ export function PermissionsSettings() {
   const [settings, setSettings] = useState<ReadProjectChangesSettings | null>(null);
   const [code, setCode] = useState<DeviceCode | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<Message | null>(null);
   // The token's scope status describes the last turn-on attempt, so it shows only after one in this visit.
   const [tried, setTried] = useState(false);
   const flowActive = useRef(false);
@@ -117,7 +140,7 @@ export function PermissionsSettings() {
       }
       flowActive.current = false;
       setCode(null);
-      setFailure(isSignInProblem(reason) ? describeSignInProblem(reason, 'readProjectChanges').text : failureText(reason));
+      setFailure(critical(isSignInProblem(reason) ? describeSignInProblem(reason, 'readProjectChanges').text : failureText(reason, 'readProjectChanges')));
     }).catch(() => null);
     return () => {
       void unlisten.then((stop) => stop?.());
@@ -164,7 +187,7 @@ export function PermissionsSettings() {
       }
       await reload();
     } catch (reason) {
-      setFailure(next ? turnOnFailureText(reason) : SETTING_SAVE_FAILED);
+      setFailure(next ? turnOnFailure(reason) : critical(SETTING_SAVE_FAILED));
     } finally {
       setBusy(false);
     }
@@ -176,19 +199,14 @@ export function PermissionsSettings() {
     cancelDeviceSignIn().catch(() => undefined);
   }
 
-  // Scopes are edited on the token settings page, so every "Go to GitHub" link for a token opens it.
-  const tokenSettings: PageLink = { url: TOKEN_SETTINGS_URL };
-
-  let message: Message | null = null;
-  if (failure !== null) {
-    message = { variant: 'critical', text: failure };
-  } else if (settings !== null && !settings.enabled) {
+  let message: Message | null = failure;
+  if (message === null && settings !== null && !settings.enabled) {
     if (!browserSignIn && tried && settings.scopeStatus === 'missing') {
-      message = { variant: 'warning', text: SCOPE_MISSING, link: tokenSettings };
+      message = { variant: 'warning', text: SCOPE_MISSING, link: TOKEN_SETTINGS };
     } else if (!browserSignIn && tried && settings.scopeStatus === 'writeAccess') {
-      message = { variant: 'warning', text: SCOPE_WRITE_ACCESS, link: tokenSettings };
+      message = { variant: 'warning', text: SCOPE_WRITE_ACCESS, link: TOKEN_SETTINGS };
     } else if (settings.turnedOffByApp) {
-      message = browserSignIn ? { variant: 'warning', text: TURNED_OFF_BROWSER } : { variant: 'warning', text: TURNED_OFF_TOKEN, link: tokenSettings };
+      message = browserSignIn ? { variant: 'warning', text: TURNED_OFF_BROWSER } : { variant: 'warning', text: TURNED_OFF_TOKEN, link: TOKEN_SETTINGS };
     }
   }
   useAnnounceOnShow(message === null ? null : plain(message.text));
@@ -212,7 +230,7 @@ export function PermissionsSettings() {
           </Text>
         ))}
         <Text as="p" size="small" className={styles.caption}>
-          {browserSignIn ? BROWSER_LINE : rich(TOKEN_LINE, tokenSettings)}
+          {browserSignIn ? BROWSER_LINE : rich(TOKEN_LINE, TOKEN_SETTINGS)}
         </Text>
       </Stack>
       {message === null ? null : (
