@@ -175,3 +175,85 @@ fn read_attention_events(conn: &Connection) -> rusqlite::Result<Vec<BackupAttent
     })?
     .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::test_support::temp_db;
+
+    /// The `thread` columns a backup leaves out, because the app rebuilds them.
+    const REBUILT: &[&str] = &[
+        "activity_at",
+        "author_association",
+        "author_avatar_url",
+        "author_login",
+        "bot_avatar_url",
+        "bot_login",
+        "can_write_base",
+        "check_status",
+        "checked_for",
+        "ci_pr_checked_for",
+        "ci_pr_number",
+        "ci_run_commit_headline",
+        "ci_run_head_sha",
+        "ci_run_html_url",
+        "ci_run_id",
+        "ci_run_match",
+        "ci_run_number",
+        "ci_run_started_at",
+        "first_new_anchor",
+        "first_new_fragment",
+        "has_person_reply",
+        "head_branch_deletable",
+        "head_branch_exists",
+        "head_oid",
+        "latest_comment_body",
+        "opened_at",
+        "opened_by_bot",
+        "revive_pending",
+    ];
+
+    fn snake_case(camel: &str) -> String {
+        camel
+            .chars()
+            .flat_map(|c| {
+                let underscore = c.is_ascii_uppercase().then_some('_');
+                underscore.into_iter().chain([c.to_ascii_lowercase()])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn should_export_or_exclude_every_thread_column() {
+        let (_dir, conn) = temp_db();
+        conn.execute(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at)
+             VALUES ('1', 'octo/repo', 'octo', 'repo', 0, 'https://github.com/octo/repo', 'Issue',
+                'Title', 'mention', 1, '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        let exported = serde_json::to_value(&read_threads(&conn).unwrap()[0]).unwrap();
+        let mut accounted: Vec<String> = exported
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|field| snake_case(field))
+            .chain(REBUILT.iter().map(|&column| column.to_owned()))
+            .collect();
+        accounted.sort();
+        let mut columns: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info('thread')")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        columns.sort();
+
+        // A column missing on the left is neither exported nor listed. One extra on the left is
+        // both, or is listed and does not exist.
+        assert_eq!(accounted, columns);
+    }
+}

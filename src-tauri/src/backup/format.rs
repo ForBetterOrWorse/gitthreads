@@ -101,10 +101,8 @@ pub struct BackupAutoDoneBot {
     pub rules: Vec<AutoDoneRule>,
 }
 
-/// Every `thread` column except `latest_comment_body`, `checked_for`, `first_new_fragment`,
-/// `first_new_anchor`, `ci_pr_number`, `ci_pr_checked_for`, `head_branch_exists`, `head_branch_deletable`,
-/// `opened_by_bot`, the `author_*` columns, `can_write_base`, `check_status`, and the `ci_run_*` match
-/// columns, which the next sync rebuilds.
+/// The `thread` columns a backup carries: what only the user has, and what a row needs to show before
+/// a sync sees it. The other columns are left out because the app rebuilds them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupThread {

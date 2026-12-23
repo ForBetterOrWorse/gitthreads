@@ -94,12 +94,12 @@ Every field is one of these:
 
 ### Other features
 
-| Event                 | When                                   | Fields                                               |
-| --------------------- | -------------------------------------- | ---------------------------------------------------- |
-| `news.check_failed`   | A GitHub news feed check fails.        | `source`: changelog or blog; `kind`                  |
-| `status.check_failed` | The GitHub status page check fails.    | `kind`                                               |
-| `update.failed`       | A step of an app update fails.         | `step`: check, download, install, or cleanup; `kind` |
-| `backup.failed`       | Exporting or importing a backup fails. | `op`: export or import; `kind`                       |
+| Event                 | When                                   | Fields                                                                                                                    |
+| --------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `news.check_failed`   | A GitHub news feed check fails.        | `source`: changelog or blog; `kind`                                                                                       |
+| `status.check_failed` | The GitHub status page check fails.    | `kind`                                                                                                                    |
+| `update.failed`       | A step of an app update fails.         | `step`: check, download, install, or cleanup; `kind`                                                                      |
+| `backup.failed`       | Exporting or importing a backup fails. | `op`: export or import; `kind`; `reason`, set when an import refuses a file, such as too_new, truncated, or other_account |
 
 ### Interface and memory
 

@@ -276,6 +276,11 @@ mod tests {
             schema_version: 13,
             migrated_from,
         };
+        let backup_failed = |reason| DiagEvent::BackupFailed {
+            op: BackupOp::Import,
+            kind: FailureKind::BadBody,
+            reason,
+        };
         let known = |major, minor, patch| OsVersion::Known {
             major,
             minor,
@@ -326,6 +331,11 @@ mod tests {
                 "db.opened schema_version=13 migrated_from=12",
             ),
             (opened(None), "db.opened schema_version=13"),
+            (
+                backup_failed(Some(ImportRefusal::Url)),
+                "backup.failed op=import kind=bad_body reason=url",
+            ),
+            (backup_failed(None), "backup.failed op=import kind=bad_body"),
         ];
         for (event, expected) in cases {
             assert_eq!(event.to_string(), expected);

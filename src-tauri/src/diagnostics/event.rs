@@ -116,6 +116,24 @@ words! { UpdateStep {
     Cleanup => "cleanup",
 } }
 words! { BackupOp { Export => "export", Import => "import" } }
+words! {
+    /// Why an import refused a file. A fixed word only, never anything read from the file.
+    ImportRefusal {
+        NotABackup => "not_a_backup",
+        TooNew => "too_new",
+        Truncated => "truncated",
+        Shape => "shape",
+        SidebarRow => "sidebar_row",
+        Bot => "bot",
+        AlertRule => "alert_rule",
+        OwnerType => "owner_type",
+        ThreadId => "thread_id",
+        RepoName => "repo_name",
+        Url => "url",
+        OtherAccount => "other_account",
+        Constraint => "constraint",
+    }
+}
 words! { WindowStep {
     Tray => "tray",
     BuildWebview => "build_webview",
@@ -368,6 +386,7 @@ pub enum DiagEvent {
     BackupFailed {
         op: BackupOp,
         kind: FailureKind,
+        reason: Option<ImportRefusal>,
     },
     WindowFailed {
         step: WindowStep,
@@ -556,7 +575,13 @@ impl fmt::Display for DiagEvent {
             Self::UpdateFailed { step, kind } => {
                 write!(f, "update.failed step={step} kind={kind}")
             }
-            Self::BackupFailed { op, kind } => write!(f, "backup.failed op={op} kind={kind}"),
+            Self::BackupFailed { op, kind, reason } => {
+                write!(f, "backup.failed op={op} kind={kind}")?;
+                if let Some(reason) = reason {
+                    write!(f, " reason={reason}")?;
+                }
+                Ok(())
+            }
             Self::WindowFailed { step, kind } => {
                 write!(f, "window.failed step={step} kind={kind}")
             }
