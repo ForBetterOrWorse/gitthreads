@@ -1,0 +1,4 @@
+/* A parent's rows show only while it is on. */
+.reveal[data-open='false'] {
+  display: none;
+}

@@ -7,9 +7,9 @@ import type { AttentionCategory } from '../../ipc/bindings/AttentionCategory';
 import { getAlertRules, setAlertRules } from '../../ipc/commands';
 import type { AlertPage } from '../../store/view-store';
 import styles from './alert-settings.module.css';
-import { RuleSettings, type RuleWording, type RuleWrite } from './rule-settings';
+import { InboxGroupSettings, type GroupWording, type SwitchWrite } from './inbox-group-settings';
 
-const WORDING: RuleWording = {
+const WORDING: GroupWording = {
   attentionCaption: 'Turning this off stops alerts for every group below.',
   ownerGroups: {
     viewer: { name: 'All your repositories', caption: 'Turning this off stops alerts for every repository below.' },
@@ -47,7 +47,7 @@ export function AlertSettings({ page }: { page: AlertPage }) {
     };
   }, []);
 
-  async function change(writes: RuleWrite[]) {
+  async function change(writes: SwitchWrite[]) {
     // The first write is the switch the user pressed. Its row shows the message.
     const pressed = ruleId(writes[0].node.scope, writes[0].node.key);
     try {
@@ -69,5 +69,5 @@ export function AlertSettings({ page }: { page: AlertPage }) {
     return null;
   }
 
-  return <RuleSettings page={page} isOn={isOn} hasFailed={(scope, key) => failedIds.has(ruleId(scope, key))} onChange={change} wording={WORDING} categories={categories} />;
+  return <InboxGroupSettings page={page} isOn={isOn} hasFailed={(scope, key) => failedIds.has(ruleId(scope, key))} onChange={change} wording={WORDING} categories={categories} />;
 }

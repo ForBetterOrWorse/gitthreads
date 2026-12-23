@@ -1,5 +1,5 @@
 import { CheckIcon, TrashIcon } from '@primer/octicons-react';
-import { Banner, Button, Heading, IconButton, Label, Stack, Text, ToggleSwitch } from '@primer/react';
+import { Banner, Button, Heading, IconButton, Label, Stack, Text } from '@primer/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AutoDonePage } from '../../store/view-store';
@@ -12,6 +12,7 @@ import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { AddBotField } from './add-bot-field';
 import styles from './auto-done-settings.module.css';
 import { SettingSaveError } from './setting-save-error';
+import { SettingSwitchList, SettingSwitchRow } from './setting-switch-list';
 
 type RuleRow = { rule: AutoDoneRule; label: string; caption?: string };
 type RuleKind = 'pr-opened' | 'pr-merged' | 'pr-closed' | 'issue-opened' | 'issue-closed';
@@ -76,45 +77,6 @@ export function AutoDoneIntro() {
   );
 }
 
-type AutoDoneRowProps = RuleRow & { headingId: string; checked: boolean; failed: boolean; onChange: (rule: AutoDoneRule, enabled: boolean) => void };
-
-function AutoDoneRow({ rule, label, caption, headingId, checked, failed, onChange }: AutoDoneRowProps) {
-  const labelId = useId();
-  const captionId = useId();
-  const errorId = useId();
-
-  return (
-    <li className={styles.row}>
-      <Stack gap="none">
-        <Stack direction="horizontal" align="start" justify="space-between" gap="spacious">
-          <Stack.Item grow className={styles.rowText}>
-            <Stack gap="tight">
-              <Text id={labelId} size="medium">
-                {label}
-              </Text>
-              {caption ? (
-                <Text id={captionId} size="small" className={styles.caption}>
-                  {caption}
-                </Text>
-              ) : null}
-            </Stack>
-          </Stack.Item>
-          <Stack.Item shrink={false}>
-            <ToggleSwitch
-              aria-labelledby={`${headingId} ${labelId}`}
-              aria-describedby={failed ? (caption ? `${captionId} ${errorId}` : errorId) : caption ? captionId : undefined}
-              size="small"
-              checked={checked}
-              onChange={(next) => onChange(rule, next)}
-            />
-          </Stack.Item>
-        </Stack>
-        <SettingSaveError id={errorId} failed={failed} />
-      </Stack>
-    </li>
-  );
-}
-
 type AutoDoneGroupProps = {
   heading: string;
   level?: 'h3' | 'h4';
@@ -149,11 +111,11 @@ function AutoDoneGroup({ heading, level = 'h3', caption, tag, action, rows, isOn
           </Text>
         ) : null}
       </Stack>
-      <ul className={styles.list}>
-        {rows.map((row) => (
-          <AutoDoneRow key={row.rule} {...row} headingId={headingId} checked={isOn(row.rule)} failed={hasFailed(row.rule)} onChange={onChange} />
+      <SettingSwitchList>
+        {rows.map(({ rule, label, caption: rowCaption }) => (
+          <SettingSwitchRow key={rule} label={label} contextIds={[headingId]} caption={rowCaption} checked={isOn(rule)} failed={hasFailed(rule)} onChange={(next) => onChange(rule, next)} />
         ))}
-      </ul>
+      </SettingSwitchList>
     </Stack>
   );
 }
