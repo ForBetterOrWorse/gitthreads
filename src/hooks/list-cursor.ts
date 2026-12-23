@@ -3,6 +3,7 @@ import { currentItems } from '../inbox/run-triage-action';
 import { selectPosts } from '../news/select-posts';
 import { useNewsStore } from '../store/news-store';
 import { useViewStore } from '../store/view-store';
+import { focusPane } from './focus-pane';
 
 /** One screen's list position: the ids in view, the selection, the focused row, and the open item. */
 export type ListCursor = {
@@ -12,18 +13,20 @@ export type ListCursor = {
   focusedId: string | null;
   openId: string | null;
   setSelection: (selection: Set<string>) => void;
+  setFocusedId: (id: string | null) => void;
+  setOpenId: (id: string | null) => void;
 };
 
 export function inboxCursor(): ListCursor {
-  const { selection, focusedId, openId, setSelection } = useViewStore.getState();
-  return { ids: currentItems().map((item) => item.key), selection, focusedId, openId, setSelection };
+  const { selection, focusedId, openId, setSelection, setFocusedId, setOpenId } = useViewStore.getState();
+  return { ids: currentItems().map((item) => item.key), selection, focusedId, openId, setSelection, setFocusedId, setOpenId };
 }
 
 export function newsCursor(): ListCursor {
   const view = useViewStore.getState();
   const { selection, focusedId, openId } = view.news;
   const ids = selectPosts(useNewsStore.getState().posts, view.news).map((post) => post.guid);
-  return { ids, selection, focusedId, openId, setSelection: view.setNewsSelection };
+  return { ids, selection, focusedId, openId, setSelection: view.setNewsSelection, setFocusedId: view.setNewsFocusedId, setOpenId: view.setNewsOpenId };
 }
 
 /** The one id `x` toggles: in the content pane the open item, else the focused row, else the open item. Null when it is not in view. */
@@ -55,11 +58,30 @@ export function toggleSelected(cursor: ListCursor, id: string): void {
 }
 
 /** Clears a non-empty selection and announces it. Returns whether there was a selection to clear. */
-export function clearSelection(cursor: ListCursor): boolean {
+function clearSelection(cursor: ListCursor): boolean {
   if (cursor.selection.size === 0) {
     return false;
   }
   cursor.setSelection(new Set());
   announce(selectionMessage(0));
   return true;
+}
+
+/** Closes the open item and moves focus to its row, or to the list's current row when a search or filter hides it. Returns whether an item was open. */
+function closeOpenItem(cursor: ListCursor): boolean {
+  const { ids, openId } = cursor;
+  if (openId === null) {
+    return false;
+  }
+  cursor.setOpenId(null);
+  if (ids.includes(openId)) {
+    cursor.setFocusedId(openId);
+  }
+  requestAnimationFrame(() => focusPane('list'));
+  return true;
+}
+
+/** Escape steps back in the pane that has focus: in the content pane it closes the open item, else it clears the selection. Returns whether it did either. */
+export function stepBack(cursor: ListCursor, inPane: boolean): boolean {
+  return (inPane && closeOpenItem(cursor)) || clearSelection(cursor);
 }

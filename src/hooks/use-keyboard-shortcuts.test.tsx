@@ -2,6 +2,7 @@ import { TreeView } from '@primer/react';
 import { platform } from '@tauri-apps/plugin-os';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NewsList } from '../components/news/news-list';
 import { NewsNav } from '../components/news/news-nav';
@@ -313,6 +314,20 @@ describe('useKeyboardShortcuts', () => {
       useViewStore.getState().setNewsScope(null);
       useViewStore.getState().setNewsSelection(new Set());
       useViewStore.getState().setNewsOpenId(null);
+    });
+
+    it('should close the open post with Escape in its pane and leave the open thread alone', async () => {
+      const user = userEvent.setup();
+      useViewStore.setState({ openId: 'a' });
+      useViewStore.getState().setNewsOpenId('p1');
+      render(<NewsHarness />);
+      act(() => screen.getByRole('region', { name: 'News post' }).focus());
+
+      await user.keyboard('{Escape}');
+
+      expect(useViewStore.getState().news.openId).toBeNull();
+      expect(useViewStore.getState().openId).toBe('a');
+      await vi.waitFor(() => expect(screen.getByRole('row', { name: /Runner update/ })).toHaveFocus());
     });
 
     it('should mark the focused post as read with r', async () => {
@@ -743,6 +758,64 @@ describe('useKeyboardShortcuts', () => {
     await user.keyboard(keys);
 
     expect(applyAction).not.toHaveBeenCalled();
+  });
+
+  describe('Escape in the content pane', () => {
+    function PaneHarness({ children }: { children: ReactNode }) {
+      useKeyboardShortcuts({ onShowShortcuts });
+      return (
+        <>
+          <section id="thread-list" data-pane="list">
+            <ThreadList />
+          </section>
+          <section id="conversation-pane" data-pane="content" tabIndex={-1} aria-label="Conversation">
+            {children}
+          </section>
+        </>
+      );
+    }
+
+    it('should close the thread from a button inside it, keep the selection, and focus its row', async () => {
+      const user = userEvent.setup();
+      useViewStore.setState({ openId: 'b', focusedId: 'a', selection: new Set(['a']) });
+      render(
+        <PaneHarness>
+          <button type="button">Show all</button>
+        </PaneHarness>
+      );
+      act(() => screen.getByRole('button', { name: 'Show all' }).focus());
+
+      await user.keyboard('{Escape}');
+
+      expect(useViewStore.getState().openId).toBeNull();
+      expect(useViewStore.getState().selection).toEqual(new Set(['a']));
+      await vi.waitFor(() => expect(screen.getByRole('row', { name: /Beta/ })).toHaveFocus());
+    });
+
+    it('should leave the thread open when something on the page handles the key, even if it started listening later', async () => {
+      const user = userEvent.setup();
+      useViewStore.setState({ openId: 'b' });
+      render(<PaneHarness>{null}</PaneHarness>);
+      const closeTooltip = (event: KeyboardEvent) => event.preventDefault();
+      document.addEventListener('keydown', closeTooltip);
+      act(() => screen.getByRole('region', { name: 'Conversation' }).focus());
+
+      await user.keyboard('{Escape}');
+      document.removeEventListener('keydown', closeTooltip);
+
+      expect(useViewStore.getState().openId).toBe('b');
+    });
+  });
+
+  it('should keep the thread open on Escape in the list', async () => {
+    const user = userEvent.setup();
+    useViewStore.setState({ openId: 'b' });
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard('{Escape}');
+
+    expect(useViewStore.getState().openId).toBe('b');
   });
 
   it.each([true, false])('should clear the selection with Escape and keep the query when single-key shortcuts are %s', async (enabled) => {

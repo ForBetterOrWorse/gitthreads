@@ -21,7 +21,7 @@ import { useSyncStore } from '../store/sync-store';
 import { useViewStore } from '../store/view-store';
 import { focusPane, type Pane } from './focus-pane';
 import { isEditableElement } from './is-editable-element';
-import { clearSelection, inboxCursor, newsCursor, targetId, targetIds, toggleSelected, type ListCursor } from './list-cursor';
+import { inboxCursor, newsCursor, stepBack, targetId, targetIds, toggleSelected, type ListCursor } from './list-cursor';
 import { navigateToListScreen, type ListScreen } from './navigate-to-list-screen';
 
 const CONVERSATION_PANE_SELECTOR = '#conversation-pane';
@@ -177,7 +177,7 @@ function handleNewsKey(event: KeyboardEvent, inContent: boolean) {
   const key = event.key.toLowerCase();
   const cursor = newsCursor();
   if (key === 'escape') {
-    if (clearSelection(cursor)) {
+    if (stepBack(cursor, inContent)) {
       event.preventDefault();
     }
     return;
@@ -238,7 +238,7 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
         if (useKeySequenceStore.getState().waitingForScreenKey) {
           clearScreenSequence();
           const screen = SCREEN_KEYS[event.key.toLowerCase()];
-          // Escape only cancels the sequence, so it doesn't also clear the selection.
+          // Escape only cancels the sequence, so it doesn't also close the open item or clear the selection.
           if (screen !== undefined || event.key === 'Escape') {
             if (screen !== undefined) {
               navigateToListScreen(screen);
@@ -269,8 +269,9 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
         }
         return;
       }
+      const inConversation = event.target instanceof Element && event.target.closest(CONVERSATION_PANE_SELECTOR) !== null;
       if (event.key === 'Escape') {
-        if (clearSelection(inboxCursor())) {
+        if (stepBack(inboxCursor(), inConversation)) {
           event.preventDefault();
         }
         return;
@@ -278,7 +279,6 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
       if (!usePreferencesStore.getState().singleKeyShortcuts) {
         return;
       }
-      const inConversation = event.target instanceof Element && event.target.closest(CONVERSATION_PANE_SELECTOR) !== null;
       // Caps Lock turns a plain `r` into `'R'`, so the letter picks the action and Shift alone picks the direction.
       const key = event.key.toLowerCase();
       const cursor = inboxCursor();
@@ -314,13 +314,14 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
       event.preventDefault();
     }
     document.addEventListener('keydown', handleGlobalKey, { capture: true });
-    document.addEventListener('keydown', handleKeyDown);
+    // On `window`, so an open Primer tooltip, which listens on `document`, takes Escape first whichever listener was added first.
+    window.addEventListener('keydown', handleKeyDown);
     // After a trip to another window, the user's next key is meant on its own, not as the end of `g`.
     window.addEventListener('blur', clearScreenSequence);
     return () => {
       clearScreenSequence();
       document.removeEventListener('keydown', handleGlobalKey, { capture: true });
-      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('blur', clearScreenSequence);
     };
   }, [onShowShortcuts]);

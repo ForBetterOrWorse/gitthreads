@@ -57,7 +57,7 @@ type NavItemProps = {
 function NavItem({ navKey, label, count, current, icon, expansion, children }: NavItemProps) {
   const id = navId(navKey);
   return (
-    <SidebarItem id={id} label={label} count={count} icon={icon} current={navId(current) === id} onSelect={() => useViewStore.getState().setNav(navKey)} expansion={expansion}>
+    <SidebarItem id={id} label={label} count={count} icon={icon} current={navId(current) === id} onSelect={() => useViewStore.getState().openList(navKey)} expansion={expansion}>
       {children}
     </SidebarItem>
   );

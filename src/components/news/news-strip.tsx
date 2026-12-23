@@ -12,7 +12,7 @@ export function NewsStrip() {
   const scope = useViewStore((state) => state.news.scope);
   return (
     <NavToolbar label="Lists">
-      <NavStripButton label={newsScopeLabel(null)} count={tree.unread} icon={ALL_POSTS_ICON} current={scope === null} onClick={() => useViewStore.getState().setNewsScope(null)} />
+      <NavStripButton label={newsScopeLabel(null)} count={tree.unread} icon={ALL_POSTS_ICON} current={scope === null} onClick={() => useViewStore.getState().openNewsList(null)} />
       {NEWS_SOURCES.filter(({ source }) => tree[source].kinds.length > 0).map(({ source, title, icon }) => {
         const current = scope?.source === source;
         return (
@@ -21,7 +21,7 @@ export function NewsStrip() {
               {/* Names the group for a screen reader. */}
               <ActionList.GroupHeading>{title}</ActionList.GroupHeading>
               {tree[source].kinds.map(({ kind, unread }) => (
-                <NavStripMenuItem key={kind} label={newsKind(source, kind).label} count={unread} selected={current && scope.kind === kind} onSelect={() => useViewStore.getState().setNewsScope({ source, kind })} />
+                <NavStripMenuItem key={kind} label={newsKind(source, kind).label} count={unread} selected={current && scope.kind === kind} onSelect={() => useViewStore.getState().openNewsList({ source, kind })} />
               ))}
             </ActionList.Group>
           </NavStripMenuButton>
