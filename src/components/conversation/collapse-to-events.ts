@@ -80,13 +80,24 @@ export function collapseToEvents(items: ConversationItem[], events: AttentionEve
 export const SHOWN_AT_EACH_END = 15;
 
 /**
+ * The index of the top-level item where a long thread's hidden run ends. The run stops before the last `SHOWN_AT_EACH_END`
+ * items, before the item holding `firstNewId`, and before the item `shownId`. A null or unknown id sets no limit.
+ */
+export function foldEnd(items: ConversationItem[], firstNewId: string | null, shownId: string | null): number {
+  const limit = (index: number) => (index === -1 ? items.length : index);
+  const newIndex = items.findIndex((item) => firstNewId !== null && contains(item, new Set([firstNewId])));
+  const shownIndex = items.findIndex((item) => item.id === shownId);
+  return Math.min(items.length - SHOWN_AT_EACH_END, limit(newIndex), limit(shownIndex));
+}
+
+/**
  * A whole thread, condensed as GitHub's issue page condenses a long one: the first and last `SHOWN_AT_EACH_END` top-level items show
  * and the items between them collapse into one hidden run. Nothing from the first new item on hides, because the reader opened the
  * thread to read it, so the run ends before that item's top-level item. `firstNewId` is the first item created after the user last read.
+ * `shownId` is the first item already on screen after the run: nothing from it on hides, so what the reader sees stays.
  */
-export function condenseLongThread(items: ConversationItem[], firstNewId: string | null): Segment[] {
-  const newIndex = firstNewId === null ? -1 : items.findIndex((item) => contains(item, new Set([firstNewId])));
-  const end = Math.min(items.length - SHOWN_AT_EACH_END, newIndex === -1 ? items.length : newIndex);
+export function condenseLongThread(items: ConversationItem[], firstNewId: string | null, shownId: string | null = null): Segment[] {
+  const end = foldEnd(items, firstNewId, shownId);
   if (end <= SHOWN_AT_EACH_END) {
     return showAll(items);
   }

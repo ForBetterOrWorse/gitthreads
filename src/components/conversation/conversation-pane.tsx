@@ -221,7 +221,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       ) : (
         <>
           {/* The break separates the timeline from PR checks, which show nothing while they report an error about the whole pull request. */}
-          <ConversationTimeline key={thread.id} conversation={conversation} newSince={newSince} endBreak={conversation.kind === 'pullRequest' && prChecksEntry === null} />
+          <ConversationTimeline key={thread.id} conversation={conversation} newSince={newSince} confirmed={confirmed} endBreak={conversation.kind === 'pullRequest' && prChecksEntry === null} />
           {conversation.kind === 'pullRequest' && (
             <PrChecks
               key={`checks:${thread.id}`}

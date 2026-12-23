@@ -91,4 +91,8 @@ describe('condenseLongThread', () => {
   ])('should condense when $case', ({ count, firstNewId, expected }) => {
     expect(shape(condenseLongThread(thread(count), firstNewId))).toEqual(expected);
   });
+
+  it('should keep every item shown when a thread grows past what was on screen', () => {
+    expect(shape(condenseLongThread(thread(32), null, 'i15'))).toEqual(shown(0, 32));
+  });
 });

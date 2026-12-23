@@ -64,7 +64,7 @@ import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
 import { AuthorTag } from '../author-tag';
 import { LinkDelegation } from '../link-delegation';
-import { collapseToEvents, condenseLongThread, expandRuns, isEntry, type Segment } from './collapse-to-events';
+import { collapseToEvents, condenseLongThread, expandRuns, foldEnd, isEntry, SHOWN_AT_EACH_END, type Segment } from './collapse-to-events';
 import { CommitCheckMark } from './commit-check-mark';
 import { groupTimeline, type LabelSegment } from './group-timeline';
 import { markMentions } from './mark-mentions';
@@ -1149,6 +1149,8 @@ type ConversationTimelineProps = {
   conversation: Conversation;
   /** The thread's read time when it was opened. A divider sits before the first item created after it. */
   newSince?: string | null;
+  /** GitHub confirmed this copy. A saved copy may be much shorter than the thread, so it doesn't count as what the reader has seen. */
+  confirmed?: boolean;
   /**
    * An attention item's events. When set, only they show, and the rest of the conversation collapses into hidden runs.
    * `expanded` names the runs that show by their first item id, and `onExpand` asks to show one.
@@ -1160,7 +1162,7 @@ type ConversationTimelineProps = {
 
 const NONE_EXPANDED = new Set<string>();
 
-export const ConversationTimeline = memo(function ConversationTimeline({ conversation, newSince = null, collapse, endBreak = false }: ConversationTimelineProps) {
+export const ConversationTimeline = memo(function ConversationTimeline({ conversation, newSince = null, confirmed = true, collapse, endBreak = false }: ConversationTimelineProps) {
   const [focusId, setFocusId] = useState<string | null>(null);
   // The whole thread's expanded runs. They last as long as this timeline, which the pane mounts once per opened thread.
   const [wholeThreadExpanded, setWholeThreadExpanded] = useState<Set<string>>(NONE_EXPANDED);
@@ -1168,7 +1170,16 @@ export const ConversationTimeline = memo(function ConversationTimeline({ convers
   const events = collapse?.events;
   const expanded = collapse?.expanded ?? wholeThreadExpanded;
   const firstNewId = firstNewItemId(conversation.items, newSince);
-  const segments = useMemo(() => expandRuns(events ? collapseToEvents(conversation.items, events) : condenseLongThread(conversation.items, firstNewId), expanded), [conversation.items, events, firstNewId, expanded]);
+  // The first item shown after a long thread's hidden run. What shows stays shown while the thread is open, so it only moves earlier.
+  const [shownId, setShownId] = useState<string | null>(null);
+  if (confirmed && collapse === undefined) {
+    const end = foldEnd(conversation.items, firstNewId, shownId);
+    const nextShownId = conversation.items[Math.max(end, SHOWN_AT_EACH_END)]?.id ?? null;
+    if (nextShownId !== shownId) {
+      setShownId(nextShownId);
+    }
+  }
+  const segments = useMemo(() => expandRuns(events ? collapseToEvents(conversation.items, events) : condenseLongThread(conversation.items, firstNewId, shownId), expanded), [conversation.items, events, firstNewId, shownId, expanded]);
 
   useEffect(() => {
     if (focusId !== null) {
