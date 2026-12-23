@@ -301,7 +301,7 @@ pub struct CheckedActivity {
 }
 
 /// What a check's write did to a thread.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckWrite {
     /// Whether any field the inbox shows changed.
     pub changed: bool,
@@ -460,20 +460,18 @@ pub fn store_state(
 
 /// Marks a thread checked for `checked_for` when the check gave up on it. What happened is unknown,
 /// so it counts as a real update: `activity_at` moves to `checked_for` and a thread waiting in
-/// `revive_pending` comes back. Reports what the write did.
+/// `revive_pending` comes back. Reports what the write did. `Err(QueryReturnedNoRows)` when the
+/// thread is gone.
 pub fn mark_checked(
     conn: &Connection,
     id: &str,
     checked_for: &str,
 ) -> rusqlite::Result<CheckWrite> {
-    let (moved, waiting) = conn
-        .query_row(
-            "SELECT activity_at IS NOT ?2 OR revive_pending, revive_pending FROM thread WHERE id = ?1",
-            params![id, checked_for],
-            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
-        )
-        .optional()?
-        .unwrap_or((false, false));
+    let (moved, waiting) = conn.query_row(
+        "SELECT activity_at IS NOT ?2 OR revive_pending, revive_pending FROM thread WHERE id = ?1",
+        params![id, checked_for],
+        |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
+    )?;
     conn.execute(
         "UPDATE thread SET checked_for = ?2, activity_at = ?2,
             is_done = CASE WHEN revive_pending THEN 0 ELSE is_done END,
@@ -726,16 +724,6 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
     let mut updates = update_events::for_ui(conn, ids)?;
     stmt.query_map(params_from_iter(ids_json.iter()), |row| {
         let repo_full_name: String = row.get(1)?;
-        let repo_owner: String = row.get(2)?;
-        let org_login = if repo_owner.is_empty() {
-            repo_full_name
-                .split('/')
-                .next()
-                .unwrap_or_default()
-                .to_string()
-        } else {
-            repo_owner
-        };
         let owner_type = parse_text(9, &row.get::<_, String>(9)?, OwnerType::from_db)?;
         let id: String = row.get(0)?;
         let mut items = attention.remove(&id).unwrap_or_default();
@@ -751,7 +739,7 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
             attention: items,
             id,
             repo_full_name,
-            org_login,
+            org_login: row.get(2)?,
             org_avatar_url: row.get(16)?,
             repo_name: row.get(3)?,
             is_private: row.get(4)?,
@@ -1394,19 +1382,6 @@ mod tests {
                 "teams": []
             }])
         );
-    }
-
-    #[test]
-    fn should_fall_back_to_the_full_name_prefix_for_org_login() {
-        let (_dir, mut conn) = temp_db();
-        upsert(
-            &mut conn,
-            &notification("1", "2026-11-16T06:00:00Z", true),
-            None,
-        );
-        conn.execute("UPDATE thread SET repo_owner = ''", [])
-            .unwrap();
-        assert_eq!(list_for_ui(&conn).unwrap()[0].org_login, "octo-org");
     }
 
     #[test]

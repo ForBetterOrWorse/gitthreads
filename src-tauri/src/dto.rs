@@ -791,28 +791,22 @@ pub struct WindowVisibility {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct InboxChanged {
-    pub new_thread_ids: Vec<String>,
     pub source: InboxChangeSource,
 }
 
 impl InboxChanged {
-    pub fn from_sync(new_thread_ids: &[String], source: InboxChangeSource) -> Self {
-        Self {
-            new_thread_ids: new_thread_ids.to_vec(),
-            source,
-        }
+    pub fn from_sync(source: InboxChangeSource) -> Self {
+        Self { source }
     }
 
     pub fn from_import() -> Self {
         Self {
-            new_thread_ids: Vec::new(),
             source: InboxChangeSource::Import,
         }
     }
 
     pub fn from_user_action() -> Self {
         Self {
-            new_thread_ids: Vec::new(),
             source: InboxChangeSource::UserAction,
         }
     }

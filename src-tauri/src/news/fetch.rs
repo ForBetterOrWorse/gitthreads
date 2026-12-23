@@ -165,7 +165,67 @@ fn may_follow(target: &Url) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
     use super::*;
+    use crate::github::test_support::mock_config;
+
+    /// Fetches page 1 of the changelog feed from a server that gives `response`.
+    async fn fetch_from(
+        server: &MockServer,
+        response: ResponseTemplate,
+    ) -> Result<Option<String>, FetchError> {
+        Mock::given(method("GET"))
+            .and(path("/changelog/feed/"))
+            .respond_with(response)
+            .mount(server)
+            .await;
+        let feeds = FeedClient::feeds(&mock_config(&server.uri())).unwrap();
+        feeds.changelog.fetch(1).await
+    }
+
+    #[tokio::test]
+    async fn should_report_a_redirect_to_another_host_without_following_it() {
+        let server = MockServer::start().await;
+        let elsewhere = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("<rss/>"))
+            .expect(0)
+            .mount(&elsewhere)
+            .await;
+
+        let result = fetch_from(
+            &server,
+            ResponseTemplate::new(302).insert_header("Location", elsewhere.uri().as_str()),
+        )
+        .await;
+
+        assert!(
+            matches!(result, Err(FetchError::Status(StatusCode::FOUND))),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn should_read_a_body_up_to_two_megabytes_and_refuse_a_larger_one() {
+        let cases = [(MAX_BODY_BYTES, true), (MAX_BODY_BYTES + 1, false)];
+        for (size, accepted) in cases {
+            let server = MockServer::start().await;
+
+            let result = fetch_from(
+                &server,
+                ResponseTemplate::new(200).set_body_string("a".repeat(size)),
+            )
+            .await;
+
+            if accepted {
+                assert_eq!(result.unwrap().unwrap().len(), size);
+            } else {
+                assert!(matches!(result, Err(FetchError::TooLarge)), "{result:?}");
+            }
+        }
+    }
 
     #[test]
     fn should_follow_redirects_only_to_github_blog_hosts_over_https() {
