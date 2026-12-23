@@ -292,6 +292,27 @@ describe('ConversationPane', () => {
     expect(fetchConversation).toHaveBeenCalledTimes(2);
   });
 
+  it('should fetch the PR checks again when a sync moves the updatedAt of the open thread', async () => {
+    const result = (state: PullRequestChecks['state'], status: 'completed' | 'inProgress'): PullRequestChecks => ({
+      state,
+      mergeConflicts: false,
+      totalCount: 1,
+      checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
+      checks: [{ name: 'lint', workflowName: 'CI', event: 'pull_request', status, conclusion: status === 'completed' ? 'success' : null, startedAt: null, completedAt: null, url: null, isRequired: false }],
+    });
+    const fetchChecks = vi.fn<() => Promise<PullRequestChecks>>().mockResolvedValueOnce(result('success', 'completed')).mockResolvedValue(result('pending', 'inProgress'));
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), fetch_pr_checks: fetchChecks });
+    const thread = makeThread({ unread: false });
+    open([thread]);
+    render(<ConversationPane />);
+    expect(await screen.findByText('All checks have passed')).toBeInTheDocument();
+
+    act(() => useInboxStore.setState({ threads: [{ ...thread, updatedAt: '2030-01-01T00:00:00Z' }] }));
+
+    expect(await screen.findByText("Some checks haven't completed yet")).toBeInTheDocument();
+    expect(fetchChecks).toHaveBeenCalledTimes(2);
+  });
+
   it('should explain that the conversation is not loaded when offline and uncached', async () => {
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => Promise.reject({ kind: 'offline' } satisfies ConversationError) });
     useSyncStore.setState({ syncStatus: offline });

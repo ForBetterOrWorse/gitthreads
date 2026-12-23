@@ -7,6 +7,7 @@ import type { RefObject } from 'react';
 import type { Check } from '../../ipc/bindings/Check';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
 import { type FetchError, useGithubFetch } from '../../hooks/use-github-fetch';
+import { useRevisionWhileVisible } from '../../hooks/use-revision-while-visible';
 import { fetchPrChecks } from '../../ipc/commands';
 import { type ActionId, type DescribableError, describeGithubError } from '../feedback/github-errors';
 import type { MessageAction } from '../feedback/message';
@@ -162,6 +163,8 @@ function isLaterThan(time: string | null, since: string): boolean {
 
 type PrChecksProps = {
   threadId: string;
+  /** The thread's update time. When it moves, the checks are fetched again. */
+  updatedAt: string;
   /** Where "Open on GitHub" goes when the checks can't load. */
   checksUrl: string;
   /** The pane's "new since" anchor, or `null` when a timeline item already carries the divider or the thread was read at open. */
@@ -177,9 +180,9 @@ function describesPullRequest(error: FetchError): boolean {
   return error.kind === 'forbidden' || error.kind === 'notFound' || error.kind === 'restricted';
 }
 
-/** Fetches the pull request's current checks every time it mounts and keeps none of them. */
-export function PrChecks({ threadId, checksUrl, changedSince = null, onPullRequestError, statedAbove }: PrChecksProps) {
-  const { data, error, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useGithubFetch(threadId, fetchPrChecks, { fetchName: 'prChecks' });
+/** Fetches the pull request's current checks when it mounts and again when the thread updates, held while the window is hidden. It stores none of them. */
+export function PrChecks({ threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, statedAbove }: PrChecksProps) {
+  const { data, error, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useGithubFetch(threadId, fetchPrChecks, { fetchName: 'prChecks', revision: useRevisionWhileVisible(threadId, updatedAt) });
   const sectionRef = useRef<HTMLElement>(null);
   const messageRef = useRef<HTMLElement>(null);
 
@@ -246,7 +249,8 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
     content = <ChecksBox checks={data} />;
   }
 
-  const changed = changedSince !== null && data !== null && data.checks.some((check) => isLaterThan(check.completedAt, changedSince) || isLaterThan(check.startedAt, changedSince));
+  // A failed refetch keeps the old data, which the divider must not describe.
+  const changed = entry === null && changedSince !== null && data !== null && data.checks.some((check) => isLaterThan(check.completedAt, changedSince) || isLaterThan(check.startedAt, changedSince));
 
   return (
     <>

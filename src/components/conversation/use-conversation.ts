@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import { type FetchError, useGithubFetch } from '../../hooks/use-github-fetch';
+import { useRevisionWhileVisible } from '../../hooks/use-revision-while-visible';
 import { fetchConversation, getCachedConversation } from '../../ipc/commands';
 import { onReadProjectChangesChanged } from '../../ipc/events';
-import { useWindowVisibilityStore } from '../../store/window-visibility-store';
 
 export type UseConversationResult = {
   conversation: Conversation | null;
@@ -29,16 +29,11 @@ export type UseConversationResult = {
  * Loads a thread's conversation: the saved copy first, then the fetched one, which GitHub's answer replaces. Each fetch
  * names the copy the reader holds, so a stored copy that is current is not sent again. The fetch
  * rules (stale answers, reconnecting, rate limits) live in `useGithubFetch`. It fetches again when a sync moves the
- * thread's `updatedAt` while the thread is open, except while the window is hidden: then it holds the revision it last
- * fetched, and one fetch applies the newest when the window shows again. A thread's first fetch is never held. It also fetches again when the Read project changes setting changes, since the conversation's project rows depend on it.
+ * thread's `updatedAt` while the thread is open, held while the window is hidden (`useRevisionWhileVisible`). It also fetches again when the Read project changes setting changes, since the conversation's project rows depend on it.
  */
 export function useConversation(threadId: string | null, updatedAt: string | null): UseConversationResult {
   const [saved, setSaved] = useState<{ threadId: string; conversation: Conversation } | null>(null);
-  const hidden = useWindowVisibilityStore((state) => state.hidden);
-  const applied = useRef({ threadId, revision: updatedAt });
-  if (applied.current.threadId !== threadId || !hidden) {
-    applied.current = { threadId, revision: updatedAt };
-  }
+  const visibleUpdatedAt = useRevisionWhileVisible(threadId, updatedAt);
   // Turning Read project changes on or off changes what a conversation holds, so each change counts as a new revision.
   const [projectSettingChanges, setProjectSettingChanges] = useState(0);
   useEffect(() => {
@@ -62,7 +57,7 @@ export function useConversation(threadId: string | null, updatedAt: string | nul
       }
       return offered;
     },
-    { fetchName: 'conversation', revision: `${applied.current.revision}:${projectSettingChanges}` }
+    { fetchName: 'conversation', revision: `${visibleUpdatedAt}:${projectSettingChanges}` }
   );
 
   useEffect(() => {

@@ -226,6 +226,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
             <PrChecks
               key={`checks:${thread.id}`}
               threadId={thread.id}
+              updatedAt={thread.updatedAt}
               checksUrl={`${conversation.htmlUrl}/checks`}
               changedSince={firstNewItemId(conversation.items, newSince) === null ? newSince : null}
               onPullRequestError={reportPullRequestError}
