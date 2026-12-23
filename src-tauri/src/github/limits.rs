@@ -290,11 +290,17 @@ pub fn explicit_resume_at(headers: &HeaderMap, now: Timestamp) -> Option<Timesta
     None
 }
 
+/// Whether the headers carry a rate-limit signal: `retry-after`, or no requests left. It holds
+/// without a usable reset time, where `explicit_resume_at` has no time to give.
+pub(super) fn headers_signal_rate_limit(headers: &HeaderMap) -> bool {
+    headers.contains_key("retry-after") || header_i64(headers, "x-ratelimit-remaining") == Some(0)
+}
+
 pub fn fallback_resume_at(now: Timestamp) -> Timestamp {
     now + SignedDuration::from_secs(FALLBACK_BACKOFF_SECONDS)
 }
 
-fn mentions_rate_limit(message: &str) -> bool {
+pub(super) fn mentions_rate_limit(message: &str) -> bool {
     message.to_ascii_lowercase().contains("rate limit")
 }
 

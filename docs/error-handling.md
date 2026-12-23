@@ -16,7 +16,7 @@ Two questions decide how a failure is handled.
 
 **Can the failure pass on its own?**
 
-- **Passing:** offline, a rate limit, a GitHub server error. Waiting fixes it. A GraphQL error with no type counts as a server error, because that is how GitHub reports a query that timed out.
+- **Passing:** offline, a rate limit, a GitHub server error. Waiting fixes it. A GraphQL error with no type counts as a server error, because that is how GitHub reports a query that timed out, unless the answer shows a rate limit (`docs/api-notes.md`).
 - **Lasting:** the item is gone, access is denied, or an organization hasn't approved the app. Waiting doesn't fix it, and the message names whose action does.
 - **Fixable by the user:** a saved sign-in the app can't read, or an unknown failure. The user may be able to fix it now, so the app doesn't make them wait.
 - **Rejected token:** the app goes to sign-in.

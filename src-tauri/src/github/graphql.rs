@@ -7,7 +7,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::head_branch::{HeadBranchFields, can_push};
-use super::limits::{Api, RequestError, classify, explicit_resume_at, fallback_resume_at};
+use super::limits::{
+    Api, RequestError, classify, explicit_resume_at, fallback_resume_at, headers_signal_rate_limit,
+    mentions_rate_limit,
+};
 use super::{GitHubClient, body_message, decode_text, decode_value, read_response, record_failure};
 use crate::classify::attention::is_after;
 use crate::classify::{ActivityEvent, ActivityFacts, HeadCommit, ReviewState, StateChange};
@@ -170,7 +173,7 @@ fn unexpected_body() -> RequestError {
     }
 }
 
-/// Maps a non-empty list of errors that are not `RATE_LIMITED`.
+/// Maps a non-empty list of errors from an answer that is not a rate limit.
 fn map_errors(errors: Vec<GraphQlError>) -> RequestError {
     if let Some(error) = errors
         .iter()
@@ -567,7 +570,9 @@ fn split_batch<T>(
 
 impl GitHubClient {
     /// Sends one GraphQL request and returns its envelope. Transport, HTTP status, an unreadable
-    /// envelope, and `RATE_LIMITED` errors fail here; other GraphQL errors are left to the caller.
+    /// envelope, and a rate limit fail here; other GraphQL errors are left to the caller. A 200 is a
+    /// rate limit when an error is typed `RATE_LIMITED` or `RATE_LIMIT`, or when it has errors, no
+    /// data, and a rate-limit header or message.
     async fn send_graphql(
         &self,
         operation: &'static str,
@@ -621,10 +626,17 @@ impl GitHubClient {
             self.budget.record(remaining);
         }
         let errors = envelope.errors.unwrap_or_default();
-        if errors
+        let typed_limit = errors
             .iter()
-            .any(|error| error.kind.as_deref() == Some("RATE_LIMITED"))
-        {
+            .any(|error| matches!(error.kind.as_deref(), Some("RATE_LIMITED" | "RATE_LIMIT")));
+        // Data means the request was served, even when it spent the last point.
+        let refused_for_limit = envelope.data.is_none()
+            && !errors.is_empty()
+            && (headers_signal_rate_limit(&raw.headers)
+                || errors
+                    .iter()
+                    .any(|error| mentions_rate_limit(&error.message)));
+        if typed_limit || refused_for_limit {
             let resume_at =
                 explicit_resume_at(&raw.headers, now).unwrap_or_else(|| fallback_resume_at(now));
             let error = RequestError::RateLimited { resume_at };
@@ -1872,6 +1884,160 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, RequestError::RateLimited { .. }));
+    }
+
+    #[tokio::test]
+    async fn should_read_a_rate_limit_from_a_200_answer() {
+        #[derive(Debug, PartialEq)]
+        enum Outcome {
+            Limited,
+            LimitedUntilReset,
+            LimitedOnBothApis,
+            GraphQlError,
+            Unexpected(RequestError),
+        }
+        let reset = Timestamp::now().as_second() + 600;
+        let reset_header = reset.to_string();
+        let neutral = "Request refused";
+        let secondary = "You have exceeded a secondary rate limit.";
+        let timeout =
+            "Something went wrong while executing your query. This may be the result of a timeout";
+        type Headers<'a> = &'a [(&'static str, &'a str)];
+        let cases: [(&str, Option<&str>, &str, Headers, Outcome); 7] = [
+            (
+                "type RATE_LIMITED",
+                Some("RATE_LIMITED"),
+                neutral,
+                &[],
+                Outcome::Limited,
+            ),
+            (
+                "type RATE_LIMIT",
+                Some("RATE_LIMIT"),
+                neutral,
+                &[],
+                Outcome::Limited,
+            ),
+            (
+                "no points left until a reset",
+                None,
+                neutral,
+                &[
+                    ("x-ratelimit-remaining", "0"),
+                    ("x-ratelimit-reset", &reset_header),
+                ],
+                Outcome::LimitedUntilReset,
+            ),
+            (
+                "no points left and no reset",
+                None,
+                neutral,
+                &[("x-ratelimit-remaining", "0")],
+                Outcome::Limited,
+            ),
+            (
+                "rate limit message alone",
+                None,
+                secondary,
+                &[],
+                Outcome::Limited,
+            ),
+            (
+                "secondary limit with retry-after",
+                None,
+                secondary,
+                &[("retry-after", "600")],
+                Outcome::LimitedOnBothApis,
+            ),
+            (
+                "timeout with points left",
+                None,
+                timeout,
+                &[("x-ratelimit-remaining", "4000")],
+                Outcome::GraphQlError,
+            ),
+        ];
+
+        let mut outcomes = Vec::new();
+        let mut expected = Vec::new();
+        for (name, kind, message, headers, outcome) in cases {
+            let mut error = json!({"message": message});
+            if let Some(kind) = kind {
+                error["type"] = json!(kind);
+            }
+            let mut response =
+                ResponseTemplate::new(200).set_body_json(json!({"data": null, "errors": [error]}));
+            for (header, value) in headers {
+                response = response.insert_header(*header, *value);
+            }
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(response)
+                .mount(&server)
+                .await;
+            let client = mock_client(&server.uri());
+
+            let error = client
+                .graphql::<Viewer>("Viewer", QUERY, json!({}), &SecretString::from("ghp_mock"))
+                .await
+                .unwrap_err();
+
+            let holds_rest = client
+                .gate
+                .blocked_until(Api::Rest, Timestamp::now())
+                .is_some();
+            let actual = match error {
+                RequestError::RateLimited { .. } if holds_rest => Outcome::LimitedOnBothApis,
+                RequestError::RateLimited { resume_at } if resume_at.as_second() == reset => {
+                    Outcome::LimitedUntilReset
+                }
+                RequestError::RateLimited { .. } => Outcome::Limited,
+                error if error == RequestError::untyped_graphql(&[message]) => {
+                    Outcome::GraphQlError
+                }
+                error => Outcome::Unexpected(error),
+            };
+            outcomes.push((name, actual));
+            expected.push((name, outcome));
+        }
+
+        assert_eq!(outcomes, expected);
+    }
+
+    #[tokio::test]
+    async fn should_use_partial_data_that_spent_the_last_point() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("x-ratelimit-remaining", "0")
+                    .set_body_json(json!({
+                        "data": {
+                            "t0": null,
+                            "t1": {"issueOrPullRequest": {"__typename": "Issue", "viewerDidAuthor": false, "state": "OPEN", "stateReason": null}}
+                        },
+                        "errors": [{"message": "Something went wrong", "path": ["t0"]}]
+                    })),
+            )
+            .mount(&server)
+            .await;
+
+        let outcomes = mock_client(&server.uri())
+            .state_batch(
+                &SecretString::from("ghp_mock"),
+                &[
+                    item("o", 1, ActivityKind::IssueOrPullRequest),
+                    item("o", 2, ActivityKind::IssueOrPullRequest),
+                ],
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            outcomes[0],
+            Err(RequestError::untyped_graphql(&["Something went wrong"]))
+        );
+        assert!(outcomes[1].is_ok());
     }
 
     fn compact(query: &str) -> String {
