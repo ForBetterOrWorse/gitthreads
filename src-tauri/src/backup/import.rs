@@ -6,9 +6,12 @@ use super::format::{
     BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupError, BackupPreferences,
     BackupThread, ImportSummary,
 };
+use crate::classify::is_checkable;
 use crate::db::threads::is_newer;
 use crate::db::{account, alert_rules, auto_done_bots, auto_done_rules, permissions};
+use crate::diagnostics::event::ImportRefusal;
 use crate::dto::{OwnerType, validate_bot_login};
+use crate::links::is_safe_segment;
 
 const GITHUB_PREFIX: &str = "https://github.com/";
 const AVATAR_PREFIX: &str = "https://avatars.githubusercontent.com/";
@@ -22,26 +25,62 @@ pub struct UrlRules {
     pub allow_data_svg_avatars: bool,
 }
 
+/// A failed import: the error the UI shows, and why the file was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportFailure {
+    pub error: BackupError,
+    /// `None` when the file was not refused, such as when the database fails.
+    pub reason: Option<ImportRefusal>,
+}
+
+impl ImportFailure {
+    pub fn not_refused(error: BackupError) -> Self {
+        Self {
+            error,
+            reason: None,
+        }
+    }
+
+    fn refused(error: BackupError, reason: ImportRefusal) -> Self {
+        Self {
+            error,
+            reason: Some(reason),
+        }
+    }
+
+    fn damaged(reason: ImportRefusal) -> Self {
+        Self::refused(BackupError::Damaged, reason)
+    }
+}
+
 /// Parses and checks a backup file. A file that is not JSON or has no backup marker is
 /// `NotABackup`, a newer version is `TooNew`, and a marked file with truncated or invalid content
 /// is `Damaged`.
-pub fn validate(bytes: &[u8], rules: &UrlRules) -> Result<Backup, BackupError> {
+pub fn validate(bytes: &[u8], rules: &UrlRules) -> Result<Backup, ImportFailure> {
+    let not_a_backup =
+        || ImportFailure::refused(BackupError::NotABackup, ImportRefusal::NotABackup);
     let value: Value = serde_json::from_slice(bytes).map_err(|error| {
         if error.classify() == Category::Eof {
-            BackupError::Damaged
+            ImportFailure::damaged(ImportRefusal::Truncated)
         } else {
-            BackupError::NotABackup
+            not_a_backup()
         }
     })?;
     if value.get("format").and_then(Value::as_str) != Some(BACKUP_FORMAT) {
-        return Err(BackupError::NotABackup);
+        return Err(not_a_backup());
     }
     match value.get("version").and_then(Value::as_u64) {
-        Some(version) if version > u64::from(BACKUP_VERSION) => return Err(BackupError::TooNew),
+        Some(version) if version > u64::from(BACKUP_VERSION) => {
+            return Err(ImportFailure::refused(
+                BackupError::TooNew,
+                ImportRefusal::TooNew,
+            ));
+        }
         Some(_) => {}
-        None => return Err(BackupError::Damaged),
+        None => return Err(ImportFailure::damaged(ImportRefusal::Shape)),
     }
-    let backup: Backup = serde_json::from_value(value).map_err(|_| BackupError::Damaged)?;
+    let backup: Backup =
+        serde_json::from_value(value).map_err(|_| ImportFailure::damaged(ImportRefusal::Shape))?;
     check_sidebar_rows(&backup.preferences)?;
     for account in &backup.accounts {
         check_account(account, rules)?;
@@ -49,21 +88,23 @@ pub fn validate(bytes: &[u8], rules: &UrlRules) -> Result<Backup, BackupError> {
     Ok(backup)
 }
 
-fn check_sidebar_rows(preferences: &BackupPreferences) -> Result<(), BackupError> {
+fn check_sidebar_rows(preferences: &BackupPreferences) -> Result<(), ImportFailure> {
     let valid = |id: &String| {
         id.split_once(':').is_some_and(|(scope, key)| {
             matches!(scope, "group" | "category" | "owner" | "repo") && !key.is_empty()
         })
     };
     match &preferences.sidebar_rows {
-        Some(rows) if !rows.keys().all(valid) => Err(BackupError::Damaged),
+        Some(rows) if !rows.keys().all(valid) => {
+            Err(ImportFailure::damaged(ImportRefusal::SidebarRow))
+        }
         _ => Ok(()),
     }
 }
 
-fn check_account(account: &BackupAccount, rules: &UrlRules) -> Result<(), BackupError> {
+fn check_account(account: &BackupAccount, rules: &UrlRules) -> Result<(), ImportFailure> {
     if !avatar_allowed(&account.avatar_url, rules) {
-        return Err(BackupError::Damaged);
+        return Err(ImportFailure::damaged(ImportRefusal::Url));
     }
     // Export writes the normalized form, so any other spelling did not come from the app.
     let bots_ok = account.auto_done_bots.iter().all(|bot| {
@@ -71,14 +112,14 @@ fn check_account(account: &BackupAccount, rules: &UrlRules) -> Result<(), Backup
             && bot.rules.iter().all(|rule| rule.is_bot_rule())
     });
     if !bots_ok {
-        return Err(BackupError::Damaged);
+        return Err(ImportFailure::damaged(ImportRefusal::Bot));
     }
     let alert_rules_ok = account
         .alert_rules
         .iter()
         .all(|rule| alert_rules::is_valid_key(rule.scope, &rule.key));
     if !alert_rules_ok {
-        return Err(BackupError::Damaged);
+        return Err(ImportFailure::damaged(ImportRefusal::AlertRule));
     }
     account
         .threads
@@ -86,7 +127,7 @@ fn check_account(account: &BackupAccount, rules: &UrlRules) -> Result<(), Backup
         .try_for_each(|t| check_thread(t, rules))
 }
 
-fn check_thread(thread: &BackupThread, rules: &UrlRules) -> Result<(), BackupError> {
+fn check_thread(thread: &BackupThread, rules: &UrlRules) -> Result<(), ImportFailure> {
     let urls_ok = thread.repo_html_url.starts_with(GITHUB_PREFIX)
         && thread
             .subject_html_url
@@ -94,11 +135,20 @@ fn check_thread(thread: &BackupThread, rules: &UrlRules) -> Result<(), BackupErr
             .is_none_or(|url| url.starts_with(GITHUB_PREFIX))
         && (thread.repo_owner_avatar_url.is_empty()
             || avatar_allowed(&thread.repo_owner_avatar_url, rules));
-    if urls_ok && OwnerType::from_db(&thread.owner_type).is_ok() {
-        Ok(())
-    } else {
-        Err(BackupError::Damaged)
+    if !urls_ok {
+        return Err(ImportFailure::damaged(ImportRefusal::Url));
     }
+    // These become part of request paths, so a crafted value could send a request elsewhere.
+    if thread.id.is_empty() || !thread.id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(ImportFailure::damaged(ImportRefusal::ThreadId));
+    }
+    if !is_safe_segment(&thread.repo_owner) || !is_safe_segment(&thread.repo_name) {
+        return Err(ImportFailure::damaged(ImportRefusal::RepoName));
+    }
+    if OwnerType::from_db(&thread.owner_type).is_err() {
+        return Err(ImportFailure::damaged(ImportRefusal::OwnerType));
+    }
+    Ok(())
 }
 
 fn avatar_allowed(url: &str, rules: &UrlRules) -> bool {
@@ -116,10 +166,10 @@ fn earlier(a: Option<String>, b: Option<&String>) -> Option<String> {
 
 /// A constraint failure comes from the data (an attention event with no thread). Anything else is
 /// the database failing.
-fn map_db(error: rusqlite::Error) -> BackupError {
+fn map_db(error: rusqlite::Error) -> ImportFailure {
     match error.sqlite_error_code() {
-        Some(ErrorCode::ConstraintViolation) => BackupError::Damaged,
-        _ => BackupError::Other,
+        Some(ErrorCode::ConstraintViolation) => ImportFailure::damaged(ImportRefusal::Constraint),
+        _ => ImportFailure::not_refused(BackupError::Other),
     }
 }
 
@@ -130,15 +180,18 @@ pub fn merge(
     tx: &Transaction,
     backup: &Backup,
     now: Timestamp,
-) -> Result<ImportSummary, BackupError> {
+) -> Result<ImportSummary, ImportFailure> {
     let signed_in = account::get(tx)
         .map_err(map_db)?
         .expect("an open account database holds its account row")
         .account;
     if backup.accounts.iter().any(|a| a.id != signed_in.id) {
-        return Err(BackupError::OtherAccount {
-            signed_in: signed_in.login,
-        });
+        return Err(ImportFailure::refused(
+            BackupError::OtherAccount {
+                signed_in: signed_in.login,
+            },
+            ImportRefusal::OtherAccount,
+        ));
     }
     for account in &backup.accounts {
         merge_account(tx, account, now).map_err(map_db)?;
@@ -208,9 +261,10 @@ fn merge_thread(tx: &Transaction, t: &BackupThread) -> rusqlite::Result<()> {
                 subject_type, subject_title, subject_url, subject_number, reason,
                 unread_remote, local_unread, updated_at, last_read_at, bookmarked, bookmarked_at,
                 is_done, subject_html_url, unread_since, repo_owner_avatar_url, owner_type,
-                is_author, subject_state, close_reason, is_draft, unsubscribed, checked_for
+                is_author, subject_state, close_reason, is_draft, unsubscribed, checked_for,
+                activity_at
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                       ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, NULL)",
+                       ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, NULL, ?28)",
             params![
                 t.id,
                 t.repo_full_name,
@@ -239,6 +293,8 @@ fn merge_thread(tx: &Transaction, t: &BackupThread) -> rusqlite::Result<()> {
                 t.close_reason.map(|reason| reason.as_str()),
                 t.is_draft,
                 t.unsubscribed,
+                // The same rule as `threads::insert_from_notification`.
+                (t.is_done || !is_checkable(t.subject_type)).then_some(&t.updated_at),
             ],
         )?;
         return Ok(());
@@ -250,7 +306,9 @@ fn merge_thread(tx: &Transaction, t: &BackupThread) -> rusqlite::Result<()> {
             local_unread = CASE WHEN ?4 THEN ?5 ELSE local_unread END,
             unread_since = CASE WHEN ?4 THEN ?6 ELSE unread_since END,
             unsubscribed = CASE WHEN ?4 THEN ?7 ELSE unsubscribed END,
-            is_done = CASE WHEN ?4 THEN ?8 ELSE is_done END
+            is_done = CASE WHEN ?4 THEN ?8 ELSE is_done END,
+            activity_at = CASE WHEN ?4 AND ?8 THEN COALESCE(activity_at, updated_at)
+                ELSE activity_at END
          WHERE id = ?1",
         params![
             t.id,
@@ -277,6 +335,7 @@ mod tests {
     use crate::backup::export::build;
     use crate::backup::format::ColorMode;
     use crate::db::test_support::temp_db;
+    use crate::db::threads;
     use crate::dto::{Account, AutoDoneRule, ProjectScopeStatus};
 
     const RULES: UrlRules = UrlRules {
@@ -328,16 +387,16 @@ mod tests {
     fn populated() -> (tempfile::TempDir, Connection) {
         let (dir, conn) = temp_db();
         add_account(&conn, 1, "octo");
-        add_thread(&conn, "t1", "2026-01-02T00:00:00Z");
-        add_thread(&conn, "t2", "2026-01-03T00:00:00Z");
+        add_thread(&conn, "101", "2026-01-02T00:00:00Z");
+        add_thread(&conn, "102", "2026-01-03T00:00:00Z");
         conn.execute(
             "UPDATE thread SET bookmarked = 1, bookmarked_at = '2026-01-05T00:00:00Z',
                 local_unread = 1, unread_since = '2026-01-01T12:00:00Z', unsubscribed = 1
-             WHERE id = 't1'",
+             WHERE id = '101'",
             [],
         )
         .unwrap();
-        add_event(&conn, "t1", "e1");
+        add_event(&conn, "101", "e1");
         conn.execute("UPDATE attention_event SET read = 1, cleared = 1", [])
             .unwrap();
         alert_rules::set(&conn, crate::dto::AlertScope::Group, "your-prs", true).unwrap();
@@ -363,7 +422,18 @@ mod tests {
         serde_json::to_vec(&build(conn, prefs).unwrap()).unwrap()
     }
 
-    fn merge_into(conn: &mut Connection, backup: &Backup) -> Result<ImportSummary, BackupError> {
+    fn refusal(error: BackupError, reason: ImportRefusal) -> ImportFailure {
+        ImportFailure {
+            error,
+            reason: Some(reason),
+        }
+    }
+
+    fn damaged(reason: ImportRefusal) -> ImportFailure {
+        refusal(BackupError::Damaged, reason)
+    }
+
+    fn merge_into(conn: &mut Connection, backup: &Backup) -> Result<ImportSummary, ImportFailure> {
         let tx = conn.transaction().unwrap();
         let summary = merge(&tx, backup, now())?;
         tx.commit().unwrap();
@@ -420,7 +490,7 @@ mod tests {
 
         let (checked_for, body): (Option<String>, Option<String>) = target
             .query_row(
-                "SELECT checked_for, latest_comment_body FROM thread WHERE id = 't1'",
+                "SELECT checked_for, latest_comment_body FROM thread WHERE id = '101'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -448,13 +518,13 @@ mod tests {
         let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
-        add_thread(&target, "t1", "2026-02-01T00:00:00Z");
+        add_thread(&target, "101", "2026-02-01T00:00:00Z");
 
         merge_into(&mut target, &backup).unwrap();
 
         let (unread, since, unsub): (bool, Option<String>, bool) = target
             .query_row(
-                "SELECT local_unread, unread_since, unsubscribed FROM thread WHERE id = 't1'",
+                "SELECT local_unread, unread_since, unsubscribed FROM thread WHERE id = '101'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
@@ -468,13 +538,13 @@ mod tests {
         let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
-        add_thread(&target, "t1", "2025-12-01T00:00:00Z");
+        add_thread(&target, "101", "2025-12-01T00:00:00Z");
 
         merge_into(&mut target, &backup).unwrap();
 
         let (unread, unsub): (bool, bool) = target
             .query_row(
-                "SELECT local_unread, unsubscribed FROM thread WHERE id = 't1'",
+                "SELECT local_unread, unsubscribed FROM thread WHERE id = '101'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -486,17 +556,19 @@ mod tests {
     fn should_keep_a_mark_as_unread_made_after_the_export_when_updated_at_is_equal() {
         let (_a, mut source) = populated();
         let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
-        // t2 was exported read. Mark as unread leaves updated_at alone.
+        // Thread 102 was exported read. Mark as unread leaves updated_at alone.
         source
-            .execute("UPDATE thread SET local_unread = 1 WHERE id = 't2'", [])
+            .execute("UPDATE thread SET local_unread = 1 WHERE id = '102'", [])
             .unwrap();
 
         merge_into(&mut source, &backup).unwrap();
 
         let unread: bool = source
-            .query_row("SELECT local_unread FROM thread WHERE id = 't2'", [], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT local_unread FROM thread WHERE id = '102'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert!(unread);
     }
@@ -507,18 +579,18 @@ mod tests {
         let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
-        add_thread(&target, "t1", "2026-01-02T00:00:00Z");
-        add_thread(&target, "t2", "2026-01-03T00:00:00Z");
-        add_event(&target, "t1", "e1");
+        add_thread(&target, "101", "2026-01-02T00:00:00Z");
+        add_thread(&target, "102", "2026-01-03T00:00:00Z");
+        add_event(&target, "101", "e1");
         target
             .execute(
-                "UPDATE thread SET bookmarked = 1, bookmarked_at = '2026-01-04T00:00:00Z' WHERE id = 't2'",
+                "UPDATE thread SET bookmarked = 1, bookmarked_at = '2026-01-04T00:00:00Z' WHERE id = '102'",
                 [],
             )
             .unwrap();
         target
             .execute(
-                "UPDATE thread SET bookmarked_at = '2026-01-09T00:00:00Z', bookmarked = 1 WHERE id = 't1'",
+                "UPDATE thread SET bookmarked_at = '2026-01-09T00:00:00Z', bookmarked = 1 WHERE id = '101'",
                 [],
             )
             .unwrap();
@@ -534,8 +606,8 @@ mod tests {
                 )
                 .unwrap()
         };
-        assert_eq!(t("t1"), (true, Some("2026-01-05T00:00:00Z".to_owned())));
-        assert_eq!(t("t2"), (true, Some("2026-01-04T00:00:00Z".to_owned())));
+        assert_eq!(t("101"), (true, Some("2026-01-05T00:00:00Z".to_owned())));
+        assert_eq!(t("102"), (true, Some("2026-01-04T00:00:00Z".to_owned())));
         let (read, cleared): (bool, bool) = target
             .query_row("SELECT read, cleared FROM attention_event", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -763,7 +835,11 @@ mod tests {
         for bot in bad_bots {
             let mut value = value_of(&conn);
             value["accounts"][0]["autoDoneBots"] = json!([bot]);
-            assert_eq!(validate_value(&value), Err(BackupError::Damaged), "{bot}");
+            assert_eq!(
+                validate_value(&value),
+                Err(damaged(ImportRefusal::Bot)),
+                "{bot}"
+            );
         }
     }
 
@@ -837,9 +913,12 @@ mod tests {
 
         assert_eq!(
             result,
-            Err(BackupError::OtherAccount {
-                signed_in: "other".to_owned()
-            })
+            Err(refusal(
+                BackupError::OtherAccount {
+                    signed_in: "other".to_owned()
+                },
+                ImportRefusal::OtherAccount
+            ))
         );
         assert_eq!(target.total_changes(), changes_before);
         assert_eq!(build(&target, prefs()).unwrap().accounts, before);
@@ -865,9 +944,12 @@ mod tests {
 
         assert_eq!(
             result,
-            Err(BackupError::OtherAccount {
-                signed_in: "octo".to_owned()
-            })
+            Err(refusal(
+                BackupError::OtherAccount {
+                    signed_in: "octo".to_owned()
+                },
+                ImportRefusal::OtherAccount
+            ))
         );
         assert_eq!(target.total_changes(), changes_before);
         assert_eq!(count(&target, "account"), 1);
@@ -900,7 +982,7 @@ mod tests {
         for (name, bytes) in inputs {
             assert_eq!(
                 validate(bytes, &RULES),
-                Err(BackupError::NotABackup),
+                Err(refusal(BackupError::NotABackup, ImportRefusal::NotABackup)),
                 "case {name}"
             );
         }
@@ -910,7 +992,7 @@ mod tests {
         serde_json::from_slice(&export_bytes(conn, prefs())).unwrap()
     }
 
-    fn validate_value(value: &Value) -> Result<Backup, BackupError> {
+    fn validate_value(value: &Value) -> Result<Backup, ImportFailure> {
         validate(&serde_json::to_vec(value).unwrap(), &RULES)
     }
 
@@ -920,7 +1002,10 @@ mod tests {
         let mut value = value_of(&conn);
         value["version"] = json!(BACKUP_VERSION + 1);
         value["accounts"] = json!("a shape this version cannot read");
-        assert_eq!(validate_value(&value), Err(BackupError::TooNew));
+        assert_eq!(
+            validate_value(&value),
+            Err(refusal(BackupError::TooNew, ImportRefusal::TooNew))
+        );
     }
 
     #[test]
@@ -929,30 +1014,54 @@ mod tests {
         let bytes = export_bytes(&conn, prefs());
         assert_eq!(
             validate(&bytes[..bytes.len() / 2], &RULES),
-            Err(BackupError::Damaged)
+            Err(damaged(ImportRefusal::Truncated))
         );
     }
 
     #[test]
     fn should_report_damaged_for_a_bad_enum_value_or_a_missing_preference() {
+        use ImportRefusal::{OwnerType, Shape};
+
         let (_a, conn) = populated();
-        let paths: [fn(&mut Value); 6] = [
-            |v| v["preferences"]["colorMode"] = json!("sepia"),
-            |v| v["accounts"][0]["threads"][0]["subjectType"] = json!("Nope"),
-            |v| v["accounts"][0]["threads"][0]["ownerType"] = json!("organization"),
-            |v| v["accounts"][0]["attentionEvents"][0]["category"] = json!("nope"),
-            |v| v["accounts"][0]["alertRules"][0]["scope"] = json!("nope"),
-            |v| {
-                v["preferences"]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("singleKeyShortcuts");
-            },
+        type Edit = fn(&mut Value);
+        let paths: [(Edit, ImportRefusal); 7] = [
+            (|v| v["preferences"]["colorMode"] = json!("sepia"), Shape),
+            (
+                |v| v["accounts"][0]["threads"][0]["subjectType"] = json!("Nope"),
+                Shape,
+            ),
+            (
+                |v| v["accounts"][0]["threads"][0]["ownerType"] = json!("organization"),
+                OwnerType,
+            ),
+            (
+                |v| v["accounts"][0]["attentionEvents"][0]["category"] = json!("nope"),
+                Shape,
+            ),
+            (
+                |v| v["accounts"][0]["alertRules"][0]["scope"] = json!("nope"),
+                Shape,
+            ),
+            (
+                |v| {
+                    v["preferences"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("singleKeyShortcuts");
+                },
+                Shape,
+            ),
+            (
+                |v| {
+                    v.as_object_mut().unwrap().remove("version");
+                },
+                Shape,
+            ),
         ];
-        for edit in paths {
+        for (case, (edit, reason)) in paths.into_iter().enumerate() {
             let mut value = value_of(&conn);
             edit(&mut value);
-            assert_eq!(validate_value(&value), Err(BackupError::Damaged));
+            assert_eq!(validate_value(&value), Err(damaged(reason)), "case {case}");
         }
     }
 
@@ -986,7 +1095,7 @@ mod tests {
                 json!([{ "scope": scope, "key": key, "enabled": true }]);
             assert_eq!(
                 validate_value(&value),
-                Err(BackupError::Damaged),
+                Err(damaged(ImportRefusal::AlertRule)),
                 "{scope}:{key}"
             );
         }
@@ -1017,14 +1126,19 @@ mod tests {
         for id in ["bogus:x", "repo:", "no-colon", ":x"] {
             let mut value = value_of(&conn);
             value["preferences"]["sidebarRows"] = json!({ id: true });
-            assert_eq!(validate_value(&value), Err(BackupError::Damaged), "{id}");
+            assert_eq!(
+                validate_value(&value),
+                Err(damaged(ImportRefusal::SidebarRow)),
+                "{id}"
+            );
         }
     }
 
     #[test]
     fn should_report_damaged_for_a_foreign_url() {
         let (_a, conn) = populated();
-        let edits: [fn(&mut Value); 3] = [
+        let edits: [fn(&mut Value); 4] = [
+            |v| v["accounts"][0]["avatarUrl"] = json!("https://evil.example/me.png"),
             |v| v["accounts"][0]["threads"][0]["repoHtmlUrl"] = json!("https://evil.example/x"),
             |v| v["accounts"][0]["threads"][0]["subjectHtmlUrl"] = json!("javascript:alert(1)"),
             |v| {
@@ -1035,7 +1149,31 @@ mod tests {
         for edit in edits {
             let mut value = value_of(&conn);
             edit(&mut value);
-            assert_eq!(validate_value(&value), Err(BackupError::Damaged));
+            assert_eq!(validate_value(&value), Err(damaged(ImportRefusal::Url)));
+        }
+    }
+
+    #[test]
+    fn should_report_damaged_for_a_thread_id_or_repo_name_that_is_not_one() {
+        let (_a, conn) = populated();
+        use ImportRefusal::{RepoName, ThreadId};
+
+        let cases = [
+            ("id", "../../repos/octo/repo/git/refs/heads/main", ThreadId),
+            ("id", "", ThreadId),
+            ("repoOwner", "octo/repo", RepoName),
+            ("repoOwner", "..", RepoName),
+            ("repoName", "repo/../other", RepoName),
+            ("repoName", "repo?per_page=1", RepoName),
+        ];
+        for (field, text, reason) in cases {
+            let mut value = value_of(&conn);
+            value["accounts"][0]["threads"][0][field] = json!(text);
+            assert_eq!(
+                validate_value(&value),
+                Err(damaged(reason)),
+                "{field}: {text}"
+            );
         }
     }
 
@@ -1046,7 +1184,7 @@ mod tests {
         value["accounts"][0]["threads"][0]["repoOwnerAvatarUrl"] =
             json!("data:image/svg+xml,<svg/>");
         let bytes = serde_json::to_vec(&value).unwrap();
-        assert_eq!(validate(&bytes, &RULES), Err(BackupError::Damaged));
+        assert_eq!(validate(&bytes, &RULES), Err(damaged(ImportRefusal::Url)));
         let mock = UrlRules {
             allow_data_svg_avatars: true,
         };
@@ -1062,6 +1200,83 @@ mod tests {
     }
 
     #[test]
+    fn should_list_an_imported_bookmark_that_no_activity_check_will_read() {
+        type Step = fn(&Transaction, &[String]) -> rusqlite::Result<()>;
+        struct Case {
+            name: &'static str,
+            /// The `updated_at` of a row already there, which has no `activity_at`.
+            local: Option<&'static str>,
+            subject_type: &'static str,
+            done: bool,
+            /// Runs after the import. The thread waits for its check until then.
+            then: Option<Step>,
+        }
+        let case = |name, local, subject_type, done, then| Case {
+            name,
+            local,
+            subject_type,
+            done,
+            then,
+        };
+        let cases = [
+            case("inserted Done", None, "PullRequest", true, None),
+            case("inserted with no check", None, "Release", false, None),
+            case(
+                "updated to Done",
+                Some("2025-12-01T00:00:00Z"),
+                "PullRequest",
+                true,
+                None,
+            ),
+            case(
+                "dropped by GitHub",
+                None,
+                "PullRequest",
+                false,
+                Some(threads::drop_unlisted_in_tx),
+            ),
+            case(
+                "marked Done on GitHub",
+                None,
+                "PullRequest",
+                false,
+                Some(threads::mark_done_on_github_in_tx),
+            ),
+        ];
+        for case in cases {
+            let (_a, source) = temp_db();
+            add_account(&source, 1, "octo");
+            add_thread(&source, "101", "2026-01-02T00:00:00Z");
+            source
+                .execute(
+                    "UPDATE thread SET bookmarked = 1, subject_type = ?1, is_done = ?2",
+                    params![case.subject_type, case.done],
+                )
+                .unwrap();
+            let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
+            let (_b, mut target) = temp_db();
+            add_account(&target, 1, "octo");
+            if let Some(updated_at) = case.local {
+                add_thread(&target, "101", updated_at);
+            }
+            let listed = |conn: &Connection| -> Vec<String> {
+                let rows = threads::list_for_ui(conn).unwrap();
+                rows.into_iter().map(|thread| thread.id).collect()
+            };
+
+            merge_into(&mut target, &backup).unwrap();
+
+            if let Some(step) = case.then {
+                assert!(listed(&target).is_empty(), "{}: before", case.name);
+                let tx = target.transaction().unwrap();
+                step(&tx, &["101".to_owned()]).unwrap();
+                tx.commit().unwrap();
+            }
+            assert_eq!(listed(&target), ["101"], "{}", case.name);
+        }
+    }
+
+    #[test]
     fn should_report_damaged_and_roll_back_for_an_attention_event_with_no_thread() {
         let (_a, conn) = populated();
         let mut value = value_of(&conn);
@@ -1074,7 +1289,7 @@ mod tests {
         let result = merge(&tx, &backup, now());
         drop(tx);
 
-        assert_eq!(result, Err(BackupError::Damaged));
+        assert_eq!(result, Err(damaged(ImportRefusal::Constraint)));
         assert_eq!(count(&target, "thread"), 0);
         assert_eq!(count(&target, "alert_rule"), 0);
     }

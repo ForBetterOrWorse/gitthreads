@@ -11,7 +11,7 @@ use ts_rs::TS;
 use crate::alerts;
 use crate::backup::export;
 use crate::backup::format::{BackupError, BackupPreferences, ExportError, ImportSummary};
-use crate::backup::import::{self, UrlRules};
+use crate::backup::import::{self, ImportFailure, UrlRules};
 use crate::diagnostics::event::{BackupOp, FailureKind};
 use crate::diagnostics::{self, DiagEvent};
 use crate::dto::{InboxChanged, SessionStatus};
@@ -137,10 +137,7 @@ pub async fn import_data(app: AppHandle) -> Result<ImportOutcome, BackupError> {
     let rules = UrlRules {
         allow_data_svg_avatars: state.config.mock_mode,
     };
-    let backup = import::validate(&bytes, &rules).map_err(|error| {
-        let kind = import_failure_kind(&error);
-        import_failed(error, kind)
-    })?;
+    let backup = import::validate(&bytes, &rules).map_err(import_refused)?;
     // Same order as `sign_out`: a sign-out or sign-in cannot interleave with the merge.
     let current = state.session.write().await;
     let was_signed_in = current.status == SessionStatus::SignedIn;
@@ -150,17 +147,14 @@ pub async fn import_data(app: AppHandle) -> Result<ImportOutcome, BackupError> {
         // Closed only while signed out; see `export_data`.
         match db.as_mut() {
             Some(conn) => merge_in_transaction(conn, &backup),
-            None => Err(BackupError::Other),
+            None => Err(ImportFailure::not_refused(BackupError::Other)),
         }
     };
     drop(current);
     if was_signed_in {
         state.start_sync(&app);
     }
-    let summary = merged.map_err(|error| {
-        let kind = import_failure_kind(&error);
-        import_failed(error, kind)
-    })?;
+    let summary = merged.map_err(import_refused)?;
     alerts::refresh_badge(&app);
     let _ = app.emit(INBOX_CHANGED_EVENT, InboxChanged::from_import());
     Ok(ImportOutcome::Imported(summary))
@@ -170,6 +164,7 @@ fn export_failed(error: ExportError, kind: FailureKind) -> ExportError {
     diagnostics::record(DiagEvent::BackupFailed {
         op: BackupOp::Export,
         kind,
+        reason: None,
     });
     error
 }
@@ -178,8 +173,23 @@ fn import_failed(error: BackupError, kind: FailureKind) -> BackupError {
     diagnostics::record(DiagEvent::BackupFailed {
         op: BackupOp::Import,
         kind,
+        reason: None,
     });
     error
+}
+
+/// Records a failure of the file's content or of the merge, and returns what the UI shows.
+fn import_refused(failure: ImportFailure) -> BackupError {
+    diagnostics::record(import_failure_event(&failure));
+    failure.error
+}
+
+fn import_failure_event(failure: &ImportFailure) -> DiagEvent {
+    DiagEvent::BackupFailed {
+        op: BackupOp::Import,
+        kind: import_failure_kind(&failure.error),
+        reason: failure.reason,
+    }
 }
 
 /// For a failure of the file's content or of the merge. `Other` there is the merge transaction.
@@ -197,33 +207,59 @@ fn import_failure_kind(error: &BackupError) -> FailureKind {
 fn merge_in_transaction(
     conn: &mut rusqlite::Connection,
     backup: &crate::backup::format::Backup,
-) -> Result<ImportSummary, BackupError> {
-    let tx = conn.transaction().map_err(|_| BackupError::Other)?;
+) -> Result<ImportSummary, ImportFailure> {
+    let database_failed = |_| ImportFailure::not_refused(BackupError::Other);
+    let tx = conn.transaction().map_err(database_failed)?;
     let summary = import::merge(&tx, backup, Timestamp::now())?;
-    tx.commit().map_err(|_| BackupError::Other)?;
+    tx.commit().map_err(database_failed)?;
     Ok(summary)
 }
 
 #[cfg(test)]
 mod failure_kind_tests {
     use super::*;
+    use crate::diagnostics::event::ImportRefusal;
 
     #[test]
     fn should_classify_import_failures_by_what_failed() {
         let cases = [
-            (BackupError::NotABackup, FailureKind::BadBody),
-            (BackupError::TooNew, FailureKind::BadBody),
-            (BackupError::Damaged, FailureKind::BadBody),
+            (
+                BackupError::NotABackup,
+                Some(ImportRefusal::NotABackup),
+                FailureKind::BadBody,
+                "backup.failed op=import kind=bad_body reason=not_a_backup",
+            ),
+            (
+                BackupError::TooNew,
+                Some(ImportRefusal::TooNew),
+                FailureKind::BadBody,
+                "backup.failed op=import kind=bad_body reason=too_new",
+            ),
+            (
+                BackupError::Damaged,
+                Some(ImportRefusal::Constraint),
+                FailureKind::BadBody,
+                "backup.failed op=import kind=bad_body reason=constraint",
+            ),
             (
                 BackupError::OtherAccount {
                     signed_in: "octocat".into(),
                 },
+                Some(ImportRefusal::OtherAccount),
                 FailureKind::Other,
+                "backup.failed op=import kind=other reason=other_account",
             ),
-            (BackupError::Other, FailureKind::Database),
+            (
+                BackupError::Other,
+                None,
+                FailureKind::Database,
+                "backup.failed op=import kind=database",
+            ),
         ];
-        for (error, kind) in cases {
+        for (error, reason, kind, line) in cases {
             assert_eq!(import_failure_kind(&error), kind);
+            let failure = ImportFailure { error, reason };
+            assert_eq!(import_failure_event(&failure).to_string(), line);
         }
     }
 }

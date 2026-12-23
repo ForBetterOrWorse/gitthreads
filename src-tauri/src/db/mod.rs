@@ -17,7 +17,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::diagnostics::{self, DiagEvent};
 
-pub const SCHEMA_VERSION: i32 = 15;
+pub const SCHEMA_VERSION: i32 = 16;
 
 const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0001_initial.sql"),
@@ -35,6 +35,7 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0013_attention_event_teams.sql"),
     include_str!("migrations/0014_project_permissions.sql"),
     include_str!("migrations/0015_thread_author_and_checks.sql"),
+    include_str!("migrations/0016_done_activity_time.sql"),
 ];
 
 /// Why opening the app's database failed.
@@ -533,6 +534,39 @@ mod tests {
                     false
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn should_list_a_bookmarked_done_thread_after_migrating_from_schema_13() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v13.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..13] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                    repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at,
+                    bookmarked, is_done)
+                 VALUES ('t1', 'o/r', 'o', 'r', 0, 'https://g/o/r', 'Issue', 'One', 'mention', 0,
+                    '2026-11-01T00:00:00Z', 1, 1);",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 13).unwrap();
+        }
+
+        let conn = open(&path).unwrap();
+
+        let listed: Vec<(String, String)> = threads::list_for_ui(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|thread| (thread.id, thread.activity_at))
+            .collect();
+        assert_eq!(
+            listed,
+            [("t1".to_owned(), "2026-11-01T00:00:00Z".to_owned())]
         );
     }
 

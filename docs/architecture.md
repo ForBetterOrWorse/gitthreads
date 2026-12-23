@@ -108,9 +108,9 @@ The database is SQLite through `rusqlite`, and the code is in `src-tauri/src/db/
 
 - **Unread is derived.** A thread is unread when the user marked it unread, or when GitHub reports it unread and it had a real update after the anchor. One SQL fragment, `THREAD_UNREAD_SQL`, drives the list, the badge, and the alerts (`docs/adr/2026-12-19-quiet-housekeeping-updates.md`).
 - **Two times.** `activity_at` is the last real update. Lists sort by it. `updated_at` stays GitHub's value, because the conversation cache and the check queue key on it.
-- **A thread with no `activity_at` is hidden.** It waits for its first activity check. A subject the check can't read gets the value at poll time.
+- **A thread with no `activity_at` is hidden.** It is a thread that is not Done and waits for its first activity check. A subject the check can't read gets the value when its row is stored.
 - **Anchor.** The time the user last read the thread. Marking a thread read in the app saves the old time in `unread_since`, so marking it unread again keeps the same anchor. The activity check, the unread rule, and the conversation's divider all use it.
-- **Done rows stay, hidden.** A row with `is_done` set shows only when bookmarked. It stays so that a later listing of the thread is recognized as done, not taken for a new thread. A newer listing revives it at once only for a subject the activity check can't read. Any other waits in `revive_pending` for its check. After a complete walk, the app deletes rows GitHub no longer lists, which bounds the hidden rows (`docs/adr/2026-12-04-done-from-done-listing.md`).
+- **Done rows stay, hidden.** A row with `is_done` set shows only when bookmarked. It always has an `activity_at`: no check reads it, so whatever makes a row Done fills an empty one from `updated_at`. It stays so that a later listing of the thread is recognized as done, not taken for a new thread. A newer listing revives it at once only for a subject the activity check can't read. Any other waits in `revive_pending` for its check. After a complete walk, the app deletes rows GitHub no longer lists, which bounds the hidden rows (`docs/adr/2026-12-04-done-from-done-listing.md`).
 - **Queue overlay.** Readers join `action_queue` and show the wanted state without writing the thread row, so deleting a queue row reverts the screen.
 - **Upsert preserves local state and activity-check results.** Only an activity check changes the activity-check columns.
 - **Subscription.** GitHub's listing carries no subscription state, so the app stores the answer to its own last change. Newer activity resets it (`docs/adr/2026-11-26-local-subscription-state.md`).
@@ -227,7 +227,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
 A backup is a JSON file of the signed-in account's user-owned data. It holds no credential, queue, conversation cache, or derived data (`docs/adr/2026-11-26-local-data-retention.md`). `docs/behavior.md`, "Data", says how conflicts resolve.
 
 - **Rust owns the file.** The native dialog runs in Rust, and the webview never sees a path or the contents, so it gets no dialog permission.
-- **Trust boundary.** An imported file is untrusted. Validation parses it into typed structs and accepts only GitHub URLs, so a hand-edited file cannot make the app open another site.
+- **Trust boundary.** An imported file is untrusted. Validation parses it into typed structs and accepts only GitHub URLs, so a hand-edited file cannot make the app open another site. Thread ids and repository names become part of request paths, so it also refuses any that could point a request at another endpoint.
 - **Merge.** One transaction, with sync stopped, and nothing local is deleted.
 - **Versions.** A file from a newer version is refused (`BACKUP_VERSION`). A migration that changes a user-owned column updates the backup code too (`.claude/rules/db.md`).
 
