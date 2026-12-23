@@ -69,7 +69,7 @@ const COMMAND_BUFFER: usize = 8;
 
 /// Where the poller reports to: Tauri events in the app, a recorder in tests.
 pub trait SyncEvents: Send + Sync {
-    fn inbox_changed(&self, new_thread_ids: &[String], source: InboxChangeSource);
+    fn inbox_changed(&self, source: InboxChangeSource);
     fn sync_status(&self, status: &SyncStatus);
     fn session_changed(&self, session: &Session);
     fn alerts(&self, items: &[AlertItem], account_id: i64);
@@ -102,16 +102,12 @@ impl TauriEvents {
 }
 
 impl SyncEvents for TauriEvents {
-    fn inbox_changed(&self, new_thread_ids: &[String], source: InboxChangeSource) {
+    fn inbox_changed(&self, source: InboxChangeSource) {
         #[cfg(debug_assertions)]
-        crate::diagnostics::debug_line(format_args!(
-            "gitthreads: inbox-changed ({} new)",
-            new_thread_ids.len()
-        ));
-        let _ = self.app.emit(
-            INBOX_CHANGED_EVENT,
-            InboxChanged::from_sync(new_thread_ids, source),
-        );
+        crate::diagnostics::debug_line(format_args!("gitthreads: inbox-changed"));
+        let _ = self
+            .app
+            .emit(INBOX_CHANGED_EVENT, InboxChanged::from_sync(source));
     }
 
     fn sync_status(&self, status: &SyncStatus) {
@@ -508,9 +504,6 @@ struct Syncer {
     resume_at: Option<Timestamp>,
     changes: Changes,
     baseline: Option<TickBaseline>,
-    /// The ids of the threads that showed before the first write since the last flush. The flush
-    /// announces the threads that show now and were not among them.
-    shown_before: Option<HashSet<String>>,
     /// True from a Refresh press until the unit of work it started settles.
     refresh_requested: bool,
     /// When the unit of work in progress, or the last one, began.
@@ -561,7 +554,6 @@ impl Syncer {
             resume_at: None,
             changes: Changes::default(),
             baseline: None,
-            shown_before: None,
             refresh_requested: false,
             tick_started: Instant::now(),
             last_success_before_tick: stored.last_success_at.clone(),
@@ -683,17 +675,8 @@ impl Syncer {
     /// reconcile that follows its own `apply`), the activity checks (`check_activity`), and the
     /// branch checks (`check_branches`). Other writes of a tick (poll state, token expiry, team
     /// handles, requeued checks, check statuses, CI links) leave every column an alert reads as it
-    /// is. It also takes the ids that show, unless held, which the next flush compares against and
-    /// drops whether or not the tick succeeded, so a thread is announced as new once.
+    /// is.
     fn capture_baseline(&mut self) -> Result<(), Failure> {
-        if self.shown_before.is_none() {
-            self.shown_before = Some(self.with_db(|conn| {
-                Ok(threads::alert_rows(conn)?
-                    .into_iter()
-                    .map(|row| row.id)
-                    .collect())
-            })?);
-        }
         if self.baseline.is_some() {
             return Ok(());
         }
@@ -1326,27 +1309,9 @@ impl Syncer {
         }
     }
 
-    /// The threads that show now and did not before the first write since the last flush: new
-    /// threads, threads whose first check found them, and Done threads a real update brought back.
-    fn newly_shown_ids(&self, shown_before: Option<HashSet<String>>) -> Vec<String> {
-        let Some(shown_before) = shown_before else {
-            return Vec::new();
-        };
-        self.with_db(|conn| threads::alert_rows(conn))
-            .map(|rows| {
-                rows.into_iter()
-                    .map(|row| row.id)
-                    .filter(|id| !shown_before.contains(id))
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
     fn flush_changes(&mut self) {
         let changes = std::mem::take(&mut self.changes);
-        let shown_before = self.shown_before.take();
         if !changes.is_empty() {
-            let new_ids = self.newly_shown_ids(shown_before);
             // A baseline is held until its alerts are raised, and longer while threads are queued
             // for their activity check. It is taken before the writes that matter to alerts, so it
             // is present for every flush except one holding only CI links or check statuses.
@@ -1364,7 +1329,7 @@ impl Syncer {
             } else {
                 InboxChangeSource::Sync
             };
-            self.shared.events.inbox_changed(&new_ids, source);
+            self.shared.events.inbox_changed(source);
             self.update_badge();
         }
     }
@@ -1679,7 +1644,7 @@ mod tests {
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum Event {
-        InboxChanged(Vec<String>, InboxChangeSource),
+        InboxChanged(InboxChangeSource),
         Status(SyncStatus),
         Session(Session),
         Alerts(Vec<AlertItem>, i64),
@@ -1696,21 +1661,11 @@ mod tests {
             self.events.lock().unwrap().clone()
         }
 
-        fn inbox_changes(&self) -> Vec<Vec<String>> {
-            self.events()
-                .into_iter()
-                .filter_map(|event| match event {
-                    Event::InboxChanged(ids, _) => Some(ids),
-                    _ => None,
-                })
-                .collect()
-        }
-
         fn inbox_change_sources(&self) -> Vec<InboxChangeSource> {
             self.events()
                 .into_iter()
                 .filter_map(|event| match event {
-                    Event::InboxChanged(_, source) => Some(source),
+                    Event::InboxChanged(source) => Some(source),
                     _ => None,
                 })
                 .collect()
@@ -1768,11 +1723,11 @@ mod tests {
     }
 
     impl SyncEvents for Recorder {
-        fn inbox_changed(&self, new_thread_ids: &[String], source: InboxChangeSource) {
+        fn inbox_changed(&self, source: InboxChangeSource) {
             self.events
                 .lock()
                 .unwrap()
-                .push(Event::InboxChanged(new_thread_ids.to_vec(), source));
+                .push(Event::InboxChanged(source));
         }
 
         fn sync_status(&self, status: &SyncStatus) {
@@ -2345,7 +2300,7 @@ mod tests {
         let result = syncer.run_work(Work::Poll).await;
         assert!(matches!(syncer.settle(result).await, Next::Continue(_)));
 
-        assert!(harness.recorder.inbox_changes().is_empty());
+        assert!(harness.recorder.inbox_change_sources().is_empty());
         assert!(harness.recorder.alert_batches().is_empty());
         assert!(harness.recorder.badges().is_empty());
         let statuses = harness.recorder.statuses();
@@ -2356,7 +2311,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_emit_inbox_changed_with_new_ids_after_a_changed_poll() {
+    async fn should_emit_inbox_changed_after_a_changed_poll() {
         let server = start_server().await;
         mount_single_page_inbox(
             &server,
@@ -2377,7 +2332,10 @@ mod tests {
         syncer.settle(result).await;
 
         let events = harness.recorder.events();
-        assert!(matches!(&events[0], Event::InboxChanged(ids, _) if ids == &vec!["2".to_owned()]));
+        assert!(matches!(
+            &events[0],
+            Event::InboxChanged(InboxChangeSource::FirstSync)
+        ));
         assert!(matches!(&events[1], Event::Badge(2)));
         assert!(matches!(&events[2], Event::Status(status) if status.state == SyncState::Idle));
     }
@@ -3634,7 +3592,10 @@ mod tests {
 
         harness.next_sleep().await;
 
-        assert_eq!(harness.recorder.inbox_changes(), vec![vec!["1".to_owned()]]);
+        assert_eq!(
+            harness.recorder.inbox_change_sources(),
+            vec![InboxChangeSource::FirstSync]
+        );
         let states: Vec<SyncState> = harness
             .recorder
             .statuses()
@@ -3991,9 +3952,10 @@ mod tests {
         assert_eq!(first.len(), 30);
         assert_eq!(first[0], 30);
         assert_eq!(harness.attention_of("t30").as_deref(), Some("mention"));
-        // Every seeded thread waited for its first check, so this tick shows each one for the first time.
-        let shown: Vec<String> = (1..=30).rev().map(|n| format!("t{n}")).collect();
-        assert_eq!(harness.recorder.inbox_changes(), vec![shown]);
+        assert_eq!(
+            harness.recorder.inbox_change_sources(),
+            vec![InboxChangeSource::FirstSync]
+        );
 
         let requests_before = server.received_requests().await.unwrap().len();
         let result = syncer.run_work(Work::Poll).await;
@@ -4002,7 +3964,7 @@ mod tests {
         // The done listing's page 1 and the `all=true` page 1.
         assert_eq!(requests_after - requests_before, 2);
         assert_eq!(checked_numbers(&server).await.len(), 30);
-        assert_eq!(harness.recorder.inbox_changes().len(), 1);
+        assert_eq!(harness.recorder.inbox_change_sources().len(), 1);
     }
 
     impl Harness {
@@ -4746,7 +4708,10 @@ mod tests {
 
         tick(&mut syncer).await;
 
-        assert_eq!(harness.recorder.inbox_changes(), vec![vec!["2".to_owned()]]);
+        assert_eq!(
+            harness.recorder.inbox_change_sources(),
+            vec![InboxChangeSource::Sync]
+        );
         assert!(harness.recorder.alert_batches().is_empty());
     }
 
@@ -4807,43 +4772,6 @@ mod tests {
 
         assert!(harness.recorder.alert_batches().is_empty());
         assert!(syncer.baseline.is_some());
-    }
-
-    #[tokio::test]
-    async fn should_announce_a_thread_as_new_once_on_the_tick_its_first_check_shows_it() {
-        let server = start_server().await;
-        let harness = Harness::new(&server.uri());
-        harness.mark_first_sync_done();
-        let mut syncer = harness.syncer();
-
-        // Inserted, waiting for its first check.
-        syncer.capture_baseline().unwrap();
-        harness.seed_values(vec![mention_notification(
-            "t1",
-            "2026-11-16T06:00:00Z",
-            "mention",
-            1,
-        )]);
-        syncer.changes.mark_changed();
-        syncer.settle(Ok(())).await;
-
-        // The check fills `activity_at`; the tick then fails, which keeps the alert baseline.
-        syncer.capture_baseline().unwrap();
-        fill_activity(lock_db(&harness.shared.db).as_ref().unwrap());
-        syncer.changes.mark_changed();
-        syncer
-            .settle(Err(Failure::Offline(OfflineCause::Connect)))
-            .await;
-
-        // A later change does not announce it again.
-        syncer.capture_baseline().unwrap();
-        syncer.changes.mark_changed();
-        syncer.settle(Ok(())).await;
-
-        assert_eq!(
-            harness.recorder.inbox_changes(),
-            [vec![], vec!["t1".to_owned()], vec![]]
-        );
     }
 
     #[tokio::test]
@@ -5031,7 +4959,10 @@ mod tests {
 
         assert_eq!(listed(), expected);
         // The second tick reads the same statuses, so only the first reloads the list.
-        assert_eq!(harness.recorder.inbox_changes(), [Vec::<String>::new()]);
+        assert_eq!(
+            harness.recorder.inbox_change_sources(),
+            [InboxChangeSource::Sync]
+        );
         assert_eq!(harness.recorder.badges(), [unread.unwrap()]);
         assert!(harness.recorder.alert_batches().is_empty());
     }
@@ -5059,7 +4990,10 @@ mod tests {
         tick(&mut syncer).await;
 
         assert_eq!(listed(), expected);
-        assert_eq!(harness.recorder.inbox_changes(), [Vec::<String>::new()]);
+        assert_eq!(
+            harness.recorder.inbox_change_sources(),
+            [InboxChangeSource::Sync]
+        );
         assert!(harness.recorder.alert_batches().is_empty());
     }
 
@@ -5120,7 +5054,10 @@ mod tests {
 
         tick(&mut syncer).await;
 
-        assert_eq!(harness.recorder.inbox_changes(), vec![vec!["2".to_owned()]]);
+        assert_eq!(
+            harness.recorder.inbox_change_sources(),
+            vec![InboxChangeSource::FirstSync]
+        );
         assert_eq!(
             harness.query::<String>("SELECT updated_at FROM thread WHERE id = '1'"),
             "2026-11-16T06:00:00Z"
@@ -5189,8 +5126,8 @@ mod tests {
 
             assert_eq!(harness.visible_ids(), Vec::<String>::new(), "{work:?}");
             assert_eq!(
-                harness.recorder.inbox_changes(),
-                Vec::<Vec<String>>::new(),
+                harness.recorder.inbox_change_sources(),
+                Vec::<InboxChangeSource>::new(),
                 "{work:?}"
             );
             assert_eq!(

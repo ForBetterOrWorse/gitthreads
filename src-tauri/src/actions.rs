@@ -349,7 +349,7 @@ impl ActionEvents for TauriActionEvents {
     fn inbox_changed(&self) {
         let _ = self.app.emit(
             INBOX_CHANGED_EVENT,
-            InboxChanged::from_sync(&[], InboxChangeSource::Sync),
+            InboxChanged::from_sync(InboxChangeSource::Sync),
         );
     }
 

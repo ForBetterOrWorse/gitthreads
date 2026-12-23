@@ -120,8 +120,8 @@ describe('inbox store', () => {
     installTauriMocks({ get_inbox: () => answers.shift() ?? Promise.reject(new Error('unexpected get_inbox')) });
     await useInboxStore.getState().subscribe();
 
-    await emitMockEvent('inbox-changed', { newThreadIds: [], source: 'refresh' });
-    await emitMockEvent('inbox-changed', { newThreadIds: [], source: 'import' });
+    await emitMockEvent('inbox-changed', { source: 'refresh' });
+    await emitMockEvent('inbox-changed', { source: 'import' });
     newer.resolve({ threads: [makeThread('new')], sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } });
     await vi.waitFor(() => expect(useInboxStore.getState().threads.map((thread) => thread.id)).toEqual(['new']));
     older.resolve({ threads: [makeThread('old')], sync, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } });
@@ -132,7 +132,7 @@ describe('inbox store', () => {
 
   describe('holding a sync while the window is focused', () => {
     const shown = [makeThread('a'), makeThread('b')];
-    const emitSync = (source: InboxChangeSource = 'sync') => emitMockEvent('inbox-changed', { newThreadIds: [], source });
+    const emitSync = (source: InboxChangeSource = 'sync') => emitMockEvent('inbox-changed', { source });
     const withAttention = (id: string, eventId: string) => makeThread(id, { attention: [{ ...attentionItem('security-alert'), events: [{ id: eventId, createdAt: '2026-01-02T00:00:00Z' }] }] });
 
     async function start(incoming: () => Thread[]) {
@@ -515,7 +515,7 @@ describe('inbox store', () => {
       await useInboxStore.getState().subscribe();
 
       void useInboxStore.getState().applyAction('done', ['a', 'b']);
-      await emitMockEvent('inbox-changed', { newThreadIds: [], source: 'sync' });
+      await emitMockEvent('inbox-changed', { source: 'sync' });
       await vi.waitFor(() => expect(useInboxStore.getState().threads).toHaveLength(2));
 
       expect(visibleIds()).toEqual([]);
