@@ -379,12 +379,7 @@ fn store_facts(
     thread: &ThreadRef,
     facts: &ActivityFacts,
 ) -> rusqlite::Result<Stored> {
-    let baseline = match threads::check_baseline(conn, &thread.id) {
-        Ok(baseline) => baseline,
-        // Marked Done and deleted while the request was in flight.
-        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(Stored::Gone),
-        Err(error) => return Err(error),
-    };
+    let baseline = threads::check_baseline(conn, &thread.id)?;
     let anchor = baseline.anchor;
     let new_events = classify::keep_after(&facts.events, anchor.as_deref());
     let mut updates: Vec<NewUpdateEvent> = new_events
@@ -454,18 +449,17 @@ fn store_facts(
         real_update,
     };
     let write = threads::store_activity(conn, &thread.id, &activity, &thread.updated_at)?;
-    Ok(Stored::Found {
+    Ok(Stored {
         changed: inserted > 0 || write.changed,
         tally: CheckTally::full(write, real_update, window_cut),
     })
 }
 
 /// What `store_facts` did with a thread.
-enum Stored {
-    /// The thread's row is gone.
-    Gone,
-    /// The thread was stored. `changed` says whether anything the inbox shows changed.
-    Found { changed: bool, tally: CheckTally },
+struct Stored {
+    /// Whether anything the inbox shows changed.
+    changed: bool,
+    tally: CheckTally,
 }
 
 /// Stores the authorship and state a state check found, and leaves the thread's attention events and
@@ -487,11 +481,7 @@ fn store_state(
         head_branch_deletable: facts.head_branch_deletable,
         head_oid: facts.head_oid.clone(),
     };
-    match threads::store_state(conn, &thread.id, &state, &thread.updated_at) {
-        // Marked Done and deleted while the request was in flight.
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(CheckWrite::default()),
-        other => other,
-    }
+    threads::store_state(conn, &thread.id, &state, &thread.updated_at)
 }
 
 fn mark_checked(
@@ -770,26 +760,19 @@ impl Drain<'_> {
                 changed |= match outcome {
                     Ok(Found::Full(facts)) => {
                         failures.forget(thread);
-                        match store_facts(&tx, ctx, thread, &facts)? {
-                            Stored::Gone => false,
-                            Stored::Found {
-                                changed,
-                                tally: stored,
-                            } => {
-                                tally.add(stored);
-                                // Runs after the events are stored, so a mention found by this
-                                // check keeps the thread in the inbox.
-                                let queued = !switches.is_empty()
-                                    && auto_done::apply(
-                                        &tx,
-                                        &thread.id,
-                                        &switches,
-                                        auto_done::Trigger::Sync,
-                                        Timestamp::now(),
-                                    )?;
-                                changed || queued
-                            }
-                        }
+                        let stored = store_facts(&tx, ctx, thread, &facts)?;
+                        tally.add(stored.tally);
+                        // Runs after the events are stored, so a mention found by this
+                        // check keeps the thread in the inbox.
+                        let queued = !switches.is_empty()
+                            && auto_done::apply(
+                                &tx,
+                                &thread.id,
+                                &switches,
+                                auto_done::Trigger::Sync,
+                                Timestamp::now(),
+                            )?;
+                        stored.changed || queued
                     }
                     Ok(Found::State(facts)) => {
                         failures.forget(thread);
@@ -3207,33 +3190,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn should_store_nothing_and_report_no_change_when_the_thread_is_deleted_mid_flight() {
-        let (_dir, conn) = temp_db();
-        let facts = StateFacts {
-            is_author: true,
-            bot: None,
-            author: None,
-            can_write_base: false,
-            state: Some(SubjectState::Merged),
-            close_reason: None,
-            is_draft: false,
-            head_branch_exists: None,
-            head_branch_deletable: None,
-            head_oid: None,
-        };
-
-        let changed = store_state(&conn, &thread_ref(SubjectType::Issue, Some(7)), &facts)
-            .unwrap()
-            .changed;
-
-        assert!(!changed);
-        let rows: i64 = conn
-            .query_row("SELECT COUNT(*) FROM thread", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(rows, 0);
-    }
-
     /// Answers the Nth `StateBatch` request with what `remaining_after(N)` gives as the budget left,
     /// or a `401` for `None`.
     struct Sequenced<F> {
@@ -3511,10 +3467,9 @@ mod tests {
     /// Checks the only queued thread with `facts` and returns whether the check reported a change.
     fn check_with(conn: &Connection, facts: &ActivityFacts) -> bool {
         let thread = next_batch(conn, 1).unwrap().pop().unwrap();
-        match store_facts(conn, &ctx(&[]), &thread, facts).unwrap() {
-            Stored::Found { changed, .. } => changed,
-            Stored::Gone => panic!("the thread is stored"),
-        }
+        store_facts(conn, &ctx(&[]), &thread, facts)
+            .unwrap()
+            .changed
     }
 
     fn thread_text(conn: &Connection, column: &str) -> Option<String> {
@@ -3997,10 +3952,9 @@ mod tests {
         let thread = next_batch(&conn, 1).unwrap().pop().unwrap();
         let facts = checked_facts(vec![], Some("2026-11-12T00:00:00Z"));
 
-        let Stored::Found { tally, .. } = store_facts(&conn, &ctx(&[]), &thread, &facts).unwrap()
-        else {
-            panic!("the thread is stored");
-        };
+        let tally = store_facts(&conn, &ctx(&[]), &thread, &facts)
+            .unwrap()
+            .tally;
 
         assert_eq!(
             tally,

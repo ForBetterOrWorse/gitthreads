@@ -314,9 +314,8 @@ pub fn list_threads(
 /// A thread the app shows: not Done, or bookmarked. Other stored threads count as not found.
 pub fn get_thread(conn: &Connection, thread_id: &str) -> Result<ThreadDetail, McpQueryError> {
     let ctx = context(conn)?;
-    let thread = threads::list_for_ui(conn)?
-        .into_iter()
-        .find(|thread| thread.id == thread_id)
+    let thread = threads::list_for_ui_ids(conn, &[thread_id.to_owned()])?
+        .pop()
         .ok_or(McpQueryError::ThreadNotFound)?;
     let latest_comment_body: Option<String> = conn.query_row(
         "SELECT latest_comment_body FROM thread WHERE id = ?1",

@@ -16,13 +16,10 @@ fn conversion_error(index: usize, message: &'static str) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(index, Type::Text, message.into())
 }
 
-/// Builds a backup of the active account, or one with no accounts when signed out. `preferences`
-/// are written as given.
+/// Builds a backup of the active account. `preferences` are written as given.
 pub fn build(conn: &Connection, preferences: BackupPreferences) -> rusqlite::Result<Backup> {
-    let accounts = match account::get(conn)? {
-        Some(row) => vec![read_account(conn, &row.account)?],
-        None => Vec::new(),
-    };
+    let row = account::get(conn)?.expect("an open database has an account row");
+    let accounts = vec![read_account(conn, &row.account)?];
     Ok(Backup {
         format: BACKUP_FORMAT.to_owned(),
         version: BACKUP_VERSION,

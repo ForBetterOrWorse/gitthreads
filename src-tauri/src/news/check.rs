@@ -134,7 +134,7 @@ async fn check(
     now: Timestamp,
 ) -> Result<CheckOutcome, CheckError> {
     let cutoff = now - SignedDuration::from_hours(24 * WINDOW_DAYS);
-    let mut posts = parse_feed(feed, &read_page(source, 1).await?)?;
+    let mut posts = parse_feed(feed, &read_first_page(source).await?)?;
     let Some((was_empty, mut facts)) = ({
         let guard = lock_db(db);
         match guard.as_ref() {
@@ -184,12 +184,9 @@ async fn check(
     Ok(CheckOutcome::Checked)
 }
 
-/// A page past the end of the feed is an error here, since page 1 always exists.
-async fn read_page(source: &impl PageSource, n: u32) -> Result<String, FetchError> {
-    source
-        .page(n)
-        .await?
-        .ok_or(FetchError::Network("missing page"))
+/// Unlike a later page, page 1 is never past the end of the feed.
+async fn read_first_page(source: &impl PageSource) -> Result<String, FetchError> {
+    Ok(source.page(1).await?.expect("page 1 always exists"))
 }
 
 fn page_facts(
