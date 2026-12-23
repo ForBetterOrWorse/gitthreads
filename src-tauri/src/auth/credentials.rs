@@ -167,14 +167,15 @@ impl Credential {
     }
 
     fn encode(&self) -> String {
-        serde_json::to_string(&StoredCredential::from(self)).unwrap_or_default()
+        serde_json::to_string(&StoredCredential::from(self))
+            .expect("strings and options always serialize")
     }
 
-    /// A value that is not a serialized credential is a bare token from an install that predates sign-in methods.
-    fn decode(value: &str) -> Self {
+    /// `None` for a value that is not a serialized credential, so the user signs in again.
+    fn decode(value: &str) -> Option<Self> {
         serde_json::from_str::<StoredCredential>(value)
+            .ok()
             .map(Self::from)
-            .unwrap_or_else(|_| Self::pat(value))
     }
 }
 
@@ -212,7 +213,7 @@ impl KeychainStore {
 
     fn read(&self, account_id: i64) -> Result<Option<Credential>, CredentialError> {
         match self.entry(account_id)?.get_password() {
-            Ok(value) => Ok(Some(Credential::decode(&value))),
+            Ok(value) => Ok(Credential::decode(&value)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(_) => Err(CredentialError::Read),
         }
@@ -286,8 +287,7 @@ impl FileStore {
 impl CredentialStore for FileStore {
     fn get(&self, account_id: i64) -> Result<Option<Credential>, CredentialError> {
         match fs::read_to_string(self.path(account_id)) {
-            Ok(value) if value.trim().is_empty() => Ok(None),
-            Ok(value) => Ok(Some(Credential::decode(value.trim()))),
+            Ok(value) => Ok(Credential::decode(&value)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(_) => Err(CredentialError::Read),
         }
@@ -446,19 +446,13 @@ mod tests {
     }
 
     #[test]
-    fn should_read_a_plain_legacy_string_as_a_pat() {
+    fn should_read_a_value_that_is_not_a_saved_sign_in_as_no_credential() {
         let dir = tempfile::tempdir().unwrap();
         let store = FileStore::in_dir(dir.path());
-        fs::write(store.path(ID), "ghp_mock\n").unwrap();
-        assert_eq!(
-            encoded(store.get(ID)),
-            Ok(Some(Credential::pat("ghp_mock").encode()))
-        );
-        fs::write(store.path(ID), "12345").unwrap();
-        assert_eq!(
-            encoded(store.get(ID)),
-            Ok(Some(Credential::pat("12345").encode()))
-        );
+        for value in ["ghp_mock", "12345", ""] {
+            fs::write(store.path(ID), value).unwrap();
+            assert_eq!(encoded(store.get(ID)), Ok(None), "{value:?}");
+        }
     }
 
     #[test]
