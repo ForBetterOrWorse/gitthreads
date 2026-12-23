@@ -133,6 +133,19 @@
       },
       {
         "verb": "get",
+        "path": "/users/{username}",
+        "category": "users",
+        "parameters": [
+          "username"
+        ],
+        "fields": [
+          "login",
+          "avatar_url",
+          "type"
+        ]
+      },
+      {
+        "verb": "get",
         "path": "/user/teams",
         "category": "teams",
         "parameters": [
@@ -243,12 +256,7 @@
           "workflow_runs.html_url",
           "workflow_runs.head_sha",
           "workflow_runs.head_commit.message",
-          "workflow_runs.run_started_at",
-          "workflow_runs.pull_requests.number",
-          "workflow_runs.pull_requests.head.ref",
-          "workflow_runs.pull_requests.base.repo.url",
-          "workflow_runs.head_repository.full_name",
-          "workflow_runs.head_repository.owner.login"
+          "workflow_runs.run_started_at"
         ]
       },
       {
@@ -271,20 +279,6 @@
           "jobs.html_url",
           "jobs.steps.name",
           "jobs.steps.conclusion"
-        ]
-      },
-      {
-        "verb": "get",
-        "path": "/repos/{owner}/{repo}/pulls",
-        "category": "pulls",
-        "parameters": [
-          "owner",
-          "repo",
-          "head",
-          "state"
-        ],
-        "fields": [
-          "number"
         ]
       }
     ],
@@ -312,6 +306,39 @@
             "string"
           ],
           "avatar_url": [
+            "string"
+          ]
+        }
+      },
+      "get /users/{username}": {
+        "exists": true,
+        "parameters": {
+          "username": {
+            "in": "path",
+            "required": true,
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "statusCodes": [
+          "200",
+          "404"
+        ],
+        "progAccess": {
+          "userToServerRest": true,
+          "serverToServer": true,
+          "fineGrainedPat": true,
+          "permissions": []
+        },
+        "fields": {
+          "login": [
+            "string"
+          ],
+          "avatar_url": [
+            "string"
+          ],
+          "type": [
             "string"
           ]
         }
@@ -669,21 +696,6 @@
           ],
           "workflow_runs.run_started_at": [
             "string"
-          ],
-          "workflow_runs.pull_requests.number": [
-            "integer"
-          ],
-          "workflow_runs.pull_requests.head.ref": [
-            "string"
-          ],
-          "workflow_runs.pull_requests.base.repo.url": [
-            "string"
-          ],
-          "workflow_runs.head_repository.full_name": [
-            "string"
-          ],
-          "workflow_runs.head_repository.owner.login": [
-            "string"
           ]
         }
       },
@@ -766,57 +778,6 @@
           "jobs.steps.conclusion": [
             "null",
             "string"
-          ]
-        }
-      },
-      "get /repos/{owner}/{repo}/pulls": {
-        "exists": true,
-        "parameters": {
-          "owner": {
-            "in": "path",
-            "required": true,
-            "type": [
-              "string"
-            ]
-          },
-          "repo": {
-            "in": "path",
-            "required": true,
-            "type": [
-              "string"
-            ]
-          },
-          "head": {
-            "in": "query",
-            "required": false,
-            "type": [
-              "string"
-            ]
-          },
-          "state": {
-            "in": "query",
-            "required": false,
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "statusCodes": [
-          "200",
-          "304",
-          "422"
-        ],
-        "progAccess": {
-          "userToServerRest": true,
-          "serverToServer": true,
-          "fineGrainedPat": true,
-          "permissions": [
-            "\"Pull requests\" repository permissions: read"
-          ]
-        },
-        "fields": {
-          "number": [
-            "integer"
           ]
         }
       }
