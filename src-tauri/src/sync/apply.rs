@@ -395,7 +395,7 @@ mod tests {
         ];
         apply(&mut conn, &ctx(&[]), &page, None);
         threads::set_bookmarked(&conn, &strings(&["1"]), true).unwrap();
-        conversations::put(&conn, "2", "2026-11-16T06:00:00Z", 1, "{}").unwrap();
+        conversations::put(&conn, "2", "2026-11-16T06:00:00Z", 1, "{}", 0).unwrap();
 
         let affected = reconcile(&mut conn, &ctx(&[]), &["3"]);
         assert_eq!(affected, strings(&["1", "2"]));
@@ -574,7 +574,7 @@ mod tests {
             };
             if let Some((is_done, bookmarked)) = c.stored {
                 apply(&mut conn, &ctx(&[]), &page_for(T0, "t"), None);
-                conversations::put(&conn, "1", T0, 1, "{}").unwrap();
+                conversations::put(&conn, "1", T0, 1, "{}", 0).unwrap();
                 if bookmarked {
                     threads::set_bookmarked(&conn, &strings(&["1"]), true).unwrap();
                 }

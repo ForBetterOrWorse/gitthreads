@@ -744,7 +744,7 @@ mod tests {
     #[test]
     fn should_add_the_html_url_and_cache_flag() {
         let (_dir, conn) = seeded();
-        conversations::put(&conn, "a", "2026-11-17T07:00:00Z", 1, "{}").unwrap();
+        conversations::put(&conn, "a", "2026-11-17T07:00:00Z", 1, "{}", 0).unwrap();
         let result = list(&conn, ListThreadsInput::default());
         let a = &result.threads[1];
         assert_eq!(
@@ -808,6 +808,7 @@ mod tests {
             fetched_for,
             1,
             &serde_json::to_string(&conversation).unwrap(),
+            0,
         )
         .unwrap();
     }

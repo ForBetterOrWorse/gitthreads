@@ -23,6 +23,14 @@ export type UseConversationResult = {
   retry: () => void;
   /** The last result came from `retry`. */
   retriedByReader: boolean;
+  /**
+   * An uploaded image failed to load, so its link may have expired: asks for the conversation again, showing nothing if
+   * that fails. Returns whether a reload is running. After a failed one, it is `false` until the thread is reopened or a
+   * fetch succeeds.
+   */
+  reloadExpiredImages: () => boolean;
+  /** Goes up each time such a reload ends, in the same render as the conversation it brought. */
+  imageReloadEnded: number;
 };
 
 /**
@@ -45,10 +53,11 @@ export function useConversation(threadId: string | null, updatedAt: string | nul
   const held = useRef<Conversation | null>(null);
   const fetched = useGithubFetch(
     threadId,
-    async (id) => {
+    // The only quiet fetch is the one for an image that failed to load.
+    async (id, imageExpired = false) => {
       // `held` is the copy shown for the thread being fetched, so it is never another thread's. The answer resolves to the copy this call offered, even if a newer one shows by then.
       const offered = held.current;
-      const answer = await fetchConversation(id, offered?.fetchedForUpdatedAt ?? null);
+      const answer = await fetchConversation(id, offered?.fetchedForUpdatedAt ?? null, imageExpired);
       if (answer.kind === 'full') {
         return answer.conversation;
       }
@@ -92,5 +101,7 @@ export function useConversation(threadId: string | null, updatedAt: string | nul
     retriesUsedUp: fetched.retriesUsedUp,
     retry: fetched.retry,
     retriedByReader: fetched.retriedByReader,
+    reloadExpiredImages: fetched.refetchQuietly,
+    imageReloadEnded: fetched.quietEnded,
   };
 }

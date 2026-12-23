@@ -38,6 +38,15 @@ export type UseGithubFetchResult<T> = {
   retry: () => void;
   /** The last result came from `retry`. */
   retriedByReader: boolean;
+  /**
+   * Fetches again for a reason the reader didn't raise, passing `quiet` to the fetcher. A success replaces the data. A
+   * failure changes nothing: no error, and no try counted. Only one runs at a time for a key and revision. It returns
+   * whether one is now running. After one fails, none starts until the key changes or a normal fetch succeeds, so an
+   * outage costs one request however often the reason comes up.
+   */
+  refetchQuietly: () => boolean;
+  /** Goes up each time a quiet fetch ends, in the same render as its data, so a caller can see what it changed. */
+  quietEnded: number;
 };
 
 /**
@@ -48,7 +57,7 @@ export type UseGithubFetchResult<T> = {
  * sign-in method changes. Every other failure counts toward one budget per `fetchName` and key, which automatic
  * retries and the reader's Try again share and which survives switching keys (see `retry-budget.ts`). A change of `revision` fetches again. A rejection that is not a `ConversationError` is a bug and is rethrown.
  */
-export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => Promise<T>, options: { fetchName: string; revision?: unknown }): UseGithubFetchResult<T> {
+export function useGithubFetch<T>(key: string | null, fetcher: (key: string, quiet?: boolean) => Promise<T>, options: { fetchName: string; revision?: unknown }): UseGithubFetchResult<T> {
   const { fetchName, revision } = options;
   const [settled, setSettled] = useState<Settled<T> | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -62,6 +71,8 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
   const readerAttempt = useRef<{ key: string | null; revision: unknown; attempt: number } | null>(null);
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
+  // The key whose quiet fetch failed.
+  const quietFailedKey = useRef<string | null>(null);
 
   useEffect(() => {
     if (key === null) {
@@ -84,6 +95,7 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
       (data) => {
         if (!stale) {
           clearBudget(fetchName, id);
+          quietFailedKey.current = null;
           setSettled({ key: id, data, error: null, autoRetryAt: null, retriesUsedUp: false, rateLimitRetryAt: null, byReader });
         }
       },
@@ -136,6 +148,59 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
     readerAttempt.current = { key, revision, attempt: attempt + 1 };
     refetch();
   }, [key, fetchName, revision, attempt, refetch]);
+
+  // Names the running quiet fetch. A new key or revision forgets it, so its result is dropped.
+  const quietRun = useRef<object | null>(null);
+  useEffect(
+    () => () => {
+      quietRun.current = null;
+    },
+    [key, fetchName, revision]
+  );
+
+  const [quietEnded, setQuietEnded] = useState(0);
+  useEffect(
+    () => () => {
+      quietFailedKey.current = null;
+    },
+    [key, fetchName]
+  );
+
+  const refetchQuietly = useCallback(() => {
+    if (key === null || quietFailedKey.current === key) {
+      return false;
+    }
+    if (quietRun.current !== null) {
+      return true;
+    }
+    const run = {};
+    quietRun.current = run;
+    fetcherRef.current(key, true).then(
+      (data) => {
+        if (quietRun.current === run) {
+          quietRun.current = null;
+          clearBudget(fetchName, key);
+          setSettled({ key, data, error: null, autoRetryAt: null, retriesUsedUp: false, rateLimitRetryAt: null, byReader: false });
+          setQuietEnded((count) => count + 1);
+        }
+      },
+      (reason: unknown) => {
+        const current = quietRun.current === run;
+        if (current) {
+          quietRun.current = null;
+        }
+        if (!isConversationError(reason)) {
+          throw reason;
+        }
+        // Set even for a dropped result, because the request still failed.
+        quietFailedKey.current = key;
+        if (current) {
+          setQuietEnded((count) => count + 1);
+        }
+      }
+    );
+    return true;
+  }, [key, fetchName]);
 
   const own = settled !== null && settled.key === key ? settled : null;
   const data = own?.data ?? null;
@@ -199,7 +264,7 @@ export function useGithubFetch<T>(key: string | null, fetcher: (key: string) => 
     }
   }, [authMethod, error, refetch]);
 
-  return { data, error, waitingForSignIn, loading: key !== null && data === null && error === null && !waitingForSignIn, autoRetryAt, retriesUsedUp, retry, retriedByReader: own?.byReader ?? false };
+  return { data, error, waitingForSignIn, loading: key !== null && data === null && error === null && !waitingForSignIn, autoRetryAt, retriesUsedUp, retry, retriedByReader: own?.byReader ?? false, refetchQuietly, quietEnded };
 }
 
 /** Only these failures count toward the budget. The rest have their own way out, or offer Open on GitHub. */

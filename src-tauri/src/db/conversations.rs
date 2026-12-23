@@ -9,11 +9,14 @@ pub struct StoredConversation {
     /// The normalizer output format the payload was written in (`CONVERSATION_FORMAT`).
     pub format: i64,
     pub payload_json: String,
+    /// When the fetch that wrote the payload started, in Unix seconds. The payload's signed links
+    /// date from then.
+    pub fetched_at: i64,
 }
 
 pub fn get(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option<StoredConversation>> {
     conn.query_row(
-        "SELECT fetched_for_updated_at, format, payload_json FROM conversation
+        "SELECT fetched_for_updated_at, format, payload_json, fetched_at FROM conversation
          WHERE thread_id = ?1",
         params![thread_id],
         |row| {
@@ -21,6 +24,7 @@ pub fn get(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option<Stored
                 fetched_for_updated_at: row.get(0)?,
                 format: row.get(1)?,
                 payload_json: row.get(2)?,
+                fetched_at: row.get(3)?,
             })
         },
     )
@@ -108,15 +112,24 @@ pub fn put(
     fetched_for_updated_at: &str,
     format: i64,
     payload_json: &str,
+    fetched_at: i64,
 ) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO conversation (thread_id, fetched_for_updated_at, format, payload_json)
-         VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO conversation
+            (thread_id, fetched_for_updated_at, format, payload_json, fetched_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (thread_id) DO UPDATE SET
             fetched_for_updated_at = excluded.fetched_for_updated_at,
             format = excluded.format,
-            payload_json = excluded.payload_json",
-        params![thread_id, fetched_for_updated_at, format, payload_json],
+            payload_json = excluded.payload_json,
+            fetched_at = excluded.fetched_at",
+        params![
+            thread_id,
+            fetched_for_updated_at,
+            format,
+            payload_json,
+            fetched_at
+        ],
     )?;
     Ok(())
 }
@@ -170,14 +183,15 @@ mod tests {
         let (_dir, conn) = temp_db();
         insert_thread(&conn, "1");
         assert_eq!(get(&conn, "1").unwrap(), None);
-        put(&conn, "1", "2026-11-16T06:00:00Z", 1, "{\"a\":1}").unwrap();
-        put(&conn, "1", "2026-11-16T07:00:00Z", 2, "{\"a\":2}").unwrap();
+        put(&conn, "1", "2026-11-16T06:00:00Z", 1, "{\"a\":1}", 100).unwrap();
+        put(&conn, "1", "2026-11-16T07:00:00Z", 2, "{\"a\":2}", 200).unwrap();
         assert_eq!(
             get(&conn, "1").unwrap(),
             Some(StoredConversation {
                 fetched_for_updated_at: "2026-11-16T07:00:00Z".to_string(),
                 format: 2,
                 payload_json: "{\"a\":2}".to_string(),
+                fetched_at: 200,
             })
         );
         delete_for_thread(&conn, "1").unwrap();
@@ -187,6 +201,6 @@ mod tests {
     #[test]
     fn should_reject_a_conversation_without_a_thread() {
         let (_dir, conn) = temp_db();
-        assert!(put(&conn, "missing", "2026-11-16T06:00:00Z", 1, "{}").is_err());
+        assert!(put(&conn, "missing", "2026-11-16T06:00:00Z", 1, "{}", 0).is_err());
     }
 }

@@ -32,7 +32,7 @@ use crate::auth::refresh::{
     Auth, AuthError, fresh_access_token, invalidate_rejected_token, refresh_after_unauthorized,
 };
 use crate::db::account;
-use crate::db::conversations::{self, FetchThread};
+use crate::db::conversations::{self, FetchThread, StoredConversation};
 use crate::db::log_failure;
 use crate::db::permissions;
 use crate::db::threads;
@@ -56,6 +56,11 @@ use crate::timestamp::rfc3339_secs;
 /// A guard against a cursor loop. The queries read 30 or 100 items per page, so this is at least
 /// 6,000 timeline items.
 const MAX_PAGES: usize = 200;
+
+/// GitHub serves an uploaded image from a signed address that stops working about 5 minutes after
+/// the fetch. A younger saved copy still has working links, so a failed image in it is not fetched
+/// again, which also ends the reloads for an image that is gone.
+const UPLOAD_LINK_LIFETIME_SECS: i64 = 5 * 60;
 
 const GITHUB_PREFIX: &str = "https://github.com/";
 const CI_JOBS_PER_PAGE: &str = "100";
@@ -291,9 +296,9 @@ pub(super) struct Lookup {
     pub(super) include_project_events: bool,
 }
 
-/// The stored payload of a thread's conversation, when it was fetched for the thread's current
-/// `updated_at` and in `CONVERSATION_FORMAT`. It is not parsed.
-struct CurrentCopy(Option<String>);
+/// The stored conversation of a thread, when it was fetched for the thread's current
+/// `updated_at` and in `CONVERSATION_FORMAT`. Its payload is not parsed.
+struct CurrentCopy(Option<StoredConversation>);
 
 pub(super) fn lookup(db: &ClosableDb, thread_id: &str) -> Result<Lookup, ConversationError> {
     read_lookup(db, thread_id, false).map(|(found, _)| found)
@@ -322,7 +327,6 @@ fn read_lookup(
                 stored.fetched_for_updated_at == thread.updated_at
                     && stored.format == CONVERSATION_FORMAT
             })
-            .map(|stored| stored.payload_json)
     } else {
         None
     };
@@ -947,12 +951,14 @@ async fn fetch_from_github(
 /// `Unchanged` and the payload is never parsed. Otherwise the cache answers when it was fetched
 /// for the thread's current `updated_at`, else GitHub is asked and the answer is stored. Callers
 /// that arrive while a fetch for the same thread and `updated_at` runs wait for it and share its
-/// result.
+/// result. `image_expired` says that an uploaded image's link no longer works, so a stored copy
+/// old enough for that is passed over and GitHub is asked.
 pub async fn fetch_conversation(
     env: &FetchEnv<'_>,
     fetches: &ConversationFetches,
     thread_id: &str,
     held_updated_at: Option<&str>,
+    image_expired: bool,
 ) -> Result<ConversationAnswer, ConversationError> {
     let (
         Lookup {
@@ -963,11 +969,15 @@ pub async fn fetch_conversation(
         },
         CurrentCopy(current),
     ) = read_lookup(env.db, thread_id, true)?;
-    if let Some(payload) = current {
+    let usable = current.filter(|stored| {
+        !image_expired
+            || Timestamp::now().as_second() - stored.fetched_at <= UPLOAD_LINK_LIFETIME_SECS
+    });
+    if let Some(stored) = usable {
         if held_updated_at == Some(thread.updated_at.as_str()) {
             return Ok(ConversationAnswer::Unchanged);
         }
-        if let Ok(conversation) = serde_json::from_str(&payload) {
+        if let Ok(conversation) = serde_json::from_str(&stored.payload_json) {
             return Ok(ConversationAnswer::Full {
                 conversation: Box::new(conversation),
             });
@@ -1006,6 +1016,8 @@ async fn fetch_and_store(
         return none_conversation(thread_id, thread);
     };
     let flight = Flight { fetches, key };
+    // Taken before the first request: GitHub signs the links then, and later pages can take a while.
+    let fetched_at = Timestamp::now().as_second();
     let conversation = fetch_from_github(
         env,
         key.account_id,
@@ -1030,6 +1042,7 @@ async fn fetch_and_store(
                     &conversation.fetched_for_updated_at,
                     CONVERSATION_FORMAT,
                     &payload,
+                    fetched_at,
                 );
                 if !saved.as_ref().is_err_and(is_missing_thread) {
                     let _ = log_failure(DbOp::Write, saved);
@@ -1103,7 +1116,7 @@ mod tests {
         fetches: &ConversationFetches,
         thread_id: &str,
     ) -> Result<Conversation, ConversationError> {
-        match super::fetch_conversation(env, fetches, thread_id, None).await? {
+        match super::fetch_conversation(env, fetches, thread_id, None, false).await? {
             ConversationAnswer::Full { conversation } => Ok(*conversation),
             ConversationAnswer::Unchanged => panic!("no held copy, so never unchanged"),
         }
@@ -1319,9 +1332,85 @@ mod tests {
             db,
             sleeper: &RecordingSleeper::default(),
         };
-        super::fetch_conversation(&env, &ConversationFetches::default(), "t1", held_updated_at)
+        super::fetch_conversation(
+            &env,
+            &ConversationFetches::default(),
+            "t1",
+            held_updated_at,
+            false,
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn run_after_failed_image(server: &MockServer, db: &ClosableDb) -> ConversationAnswer {
+        let github = mock_client(&server.uri());
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth(Arc::new(FixedToken)),
+            db,
+            sleeper: &RecordingSleeper::default(),
+        };
+        let fetches = ConversationFetches::default();
+        super::fetch_conversation(&env, &fetches, "t1", Some(UPDATED), true)
             .await
             .unwrap()
+    }
+
+    /// Makes the stored copy look fetched `seconds` ago.
+    fn age_stored_copy(db: &ClosableDb, seconds: i64) {
+        let guard = lock_db(db);
+        let conn = guard.as_ref().unwrap();
+        let stored = conversations::get(conn, "t1").unwrap().unwrap();
+        conversations::put(
+            conn,
+            "t1",
+            &stored.fetched_for_updated_at,
+            stored.format,
+            &stored.payload_json,
+            Timestamp::now().as_second() - seconds,
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn should_fetch_again_for_a_failed_image_only_when_the_stored_links_have_expired() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "IssueConversation",
+            Value::Null,
+            issue_page(vec![comment("IC_1")], None),
+        )
+        .await;
+        let (_dir, db) = db_with_thread("Issue", UPDATED);
+        run(&server, &db).await.unwrap();
+
+        age_stored_copy(&db, 4 * 60);
+        assert_eq!(
+            run_after_failed_image(&server, &db).await,
+            ConversationAnswer::Unchanged
+        );
+        age_stored_copy(&db, 6 * 60);
+        assert_eq!(
+            run_holding(&server, &db, Some(UPDATED)).await,
+            ConversationAnswer::Unchanged
+        );
+        assert_eq!(request_count(&server).await, 1);
+
+        let reloaded = run_after_failed_image(&server, &db).await;
+        assert!(
+            matches!(reloaded, ConversationAnswer::Full { .. }),
+            "{reloaded:?}"
+        );
+        assert_eq!(request_count(&server).await, 2);
+
+        // The reload stamped its own time, so an image that stays broken asks no more.
+        assert_eq!(
+            run_after_failed_image(&server, &db).await,
+            ConversationAnswer::Unchanged
+        );
+        assert_eq!(request_count(&server).await, 2);
     }
 
     #[tokio::test]
@@ -1363,6 +1452,7 @@ mod tests {
             UPDATED,
             CONVERSATION_FORMAT,
             "not json",
+            0,
         )
         .unwrap();
 
@@ -2006,7 +2096,7 @@ mod tests {
         {
             let db = lock_db(&db);
             let payload = serde_json::to_string(&conversation).unwrap();
-            conversations::put(db.as_ref().unwrap(), "t1", UPDATED, 0, &payload).unwrap();
+            conversations::put(db.as_ref().unwrap(), "t1", UPDATED, 0, &payload, 0).unwrap();
         }
         assert_eq!(run(&server, &db).await.unwrap(), conversation);
         assert_eq!(run(&server, &db).await.unwrap(), conversation);
@@ -2550,6 +2640,7 @@ mod tests {
             &conversation.fetched_for_updated_at,
             format,
             &payload,
+            0,
         )
         .unwrap();
     }

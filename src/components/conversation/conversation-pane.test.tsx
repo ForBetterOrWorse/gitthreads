@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1030,6 +1030,123 @@ describe('ConversationPane', () => {
     await screen.findByText(/acme-org hasn't approved GitThreads/);
 
     expect(screen.queryByRole('button', { name: 'Use a token' })).not.toBeInTheDocument();
+  });
+
+  describe('an image that fails to load', () => {
+    const SIGNED = 'https://private-user-images.githubusercontent.com/1/shot.png';
+    const FAILED = 'Image failed to load';
+    const image = (src: string, alt = 'screenshot') => `<img src="${src}" alt="${alt}">`;
+    const withBody = (html: string) => makeConversation({ items: [comment('m1', '2026-06-01T02:00:00Z', html)] });
+    type Args = { imageExpired: boolean };
+    /** A fetch that shows `shown`, and `reloaded` when an image failed. */
+    const fetchMock = (shown: string, reloaded: () => Conversation | Promise<Conversation> = () => withBody(shown)) => vi.fn(({ imageExpired }: Args) => (imageExpired ? reloaded() : withBody(shown)));
+    const reloads = (fetch: ReturnType<typeof fetchMock>) => fetch.mock.calls.filter(([args]) => args.imageExpired).length;
+    const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    it.each([
+      { view: 'the whole thread', attention: [], openId: 't1' },
+      { view: 'the event view', attention: [{ category: 'mention' as const, events: [{ id: 'm1', createdAt: '2026-06-01T02:00:00Z' }], latestEventAt: '2026-06-01T02:00:00Z', unread: false, teams: [] }], openId: 't1:mention' },
+    ])('should ask again for an expired link and show the new image in $view', async ({ attention, openId }) => {
+      const fetch = fetchMock(image(`${SIGNED}?jwt=old`), () => withBody(image(`${SIGNED}?jwt=new`)));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetch, set_attention_read: () => ({ threads: [], removedThreadIds: [] }) });
+      open([makeThread({ attention })], openId);
+      render(<ConversationPane />);
+
+      fireEvent.error(await screen.findByRole('img', { name: 'screenshot' }));
+
+      await vi.waitFor(() => expect(screen.getByRole('img', { name: 'screenshot' })).toHaveAttribute('src', `${SIGNED}?jwt=new`));
+      expect(reloads(fetch)).toBe(1);
+      expect(screen.queryByText(FAILED)).not.toBeInTheDocument();
+    });
+
+    it('should ask once for two images, and after that fails show placeholders, no warning, and ask no more', async () => {
+      const reload = deferred<Conversation>();
+      const fetch = fetchMock(image(`${SIGNED}?n=1`, 'first') + image(`${SIGNED}?n=2`, 'second') + image(`${SIGNED}?n=3`, 'third'), () => reload.promise);
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetch });
+      open([makeThread()]);
+      render(<ConversationPane />);
+
+      fireEvent.error(await screen.findByRole('img', { name: 'first' }));
+      fireEvent.error(screen.getByRole('img', { name: 'second' }));
+      expect(screen.queryByText(FAILED)).not.toBeInTheDocument();
+      await act(async () => reload.reject({ kind: 'other', message: 'boom' } satisfies ConversationError));
+      expect(screen.getAllByText(FAILED)).toHaveLength(2);
+      fireEvent.error(screen.getByRole('img', { name: 'third' }));
+
+      expect(screen.getAllByText(FAILED)).toHaveLength(3);
+      expect(reloads(fetch)).toBe(1);
+      expect(screen.queryByRole('region', { name: "Couldn't refresh this conversation." })).not.toBeInTheDocument();
+    });
+
+    it('should show a placeholder inside its link, with the alt text as plain text, when the answer is unchanged', async () => {
+      const shown = withBody(`<a href="https://github.com/user-attachments/assets/1">${image(SIGNED, '&lt;b&gt;diagram&lt;/b&gt;')}</a>`);
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: ({ imageExpired }) => (imageExpired ? { kind: 'unchanged' } : shown) });
+      open([makeThread()]);
+      render(<ConversationPane />);
+
+      fireEvent.error(await screen.findByRole('img', { name: '<b>diagram</b>' }));
+
+      expect(await screen.findByRole('link', { name: `${FAILED}: <b>diagram</b>` })).toHaveAttribute('href', 'https://github.com/user-attachments/assets/1');
+    });
+
+    it.each(['https://avatars.githubusercontent.com/u/1', 'https://private-user-images.githubusercontent.com.example.test/shot.png'])('should show a placeholder at once and not ask again for an image from another host: %s', async (src) => {
+      const fetch = fetchMock(image(src));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetch });
+      open([makeThread()]);
+      render(<ConversationPane />);
+
+      fireEvent.error(await screen.findByRole('img', { name: 'screenshot' }));
+
+      expect(screen.getByText(FAILED)).toBeInTheDocument();
+      expect(reloads(fetch)).toBe(0);
+    });
+
+    it('should leave an avatar that fails as it is', async () => {
+      installTauriMocks({
+        get_cached_conversation: () => null,
+        fetch_conversation: () => withBody('<p>Text</p>'),
+      });
+      open([makeThread()]);
+      render(<ConversationPane />);
+      await screen.findByText('Text');
+      // An avatar is decorative, so it has no `img` role. The first one is the comment's.
+      const [avatar] = screen.getAllByRole('presentation').filter((element) => element instanceof HTMLImageElement);
+
+      fireEvent.error(avatar);
+
+      expect(avatar).toBeInTheDocument();
+      expect(screen.queryByText(FAILED)).not.toBeInTheDocument();
+    });
+
+    it('should ask again from a saved copy whose refresh failed, and confirm the copy when that works', async () => {
+      const fetch = vi.fn(({ imageExpired }: Args) => (imageExpired ? withBody(image(SIGNED)) : Promise.reject({ kind: 'other', message: 'boom' } satisfies ConversationError)));
+      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      installTauriMocks({ get_cached_conversation: () => withBody(image(SIGNED)), fetch_conversation: fetch, mark_read: markRead });
+      open([makeThread({ unread: true })]);
+      render(<ConversationPane />);
+      await screen.findByRole('region', { name: "Couldn't refresh this conversation." });
+      expect(markRead).not.toHaveBeenCalled();
+
+      fireEvent.error(screen.getByRole('img', { name: 'screenshot' }));
+
+      // Only a conversation GitHub confirmed marks the thread read.
+      await vi.waitFor(() => expect(markRead).toHaveBeenCalledWith({ ids: ['t1'] }));
+    });
+
+    it('should show a placeholder and not ask again while the thread has new updates held', async () => {
+      const fetch = fetchMock(image(SIGNED));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetch });
+      useInboxStore.setState({ incoming: [makeThread({ unread: true, updatedAt: '2026-06-02T12:00:00Z', activityAt: '2026-06-02T12:00:00Z' })] });
+      open([makeThread({ unread: true })]);
+      render(<ConversationPane />);
+
+      fireEvent.error(await screen.findByRole('img', { name: 'screenshot' }));
+      await settle();
+
+      expect(screen.getByRole('region', { name: 'This thread has new updates' })).toBeInTheDocument();
+      expect(screen.getByText(FAILED)).toBeInTheDocument();
+      expect(reloads(fetch)).toBe(0);
+    });
   });
 
   describe('project changes', () => {
