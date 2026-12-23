@@ -1,5 +1,4 @@
 import { RepoIcon } from '@primer/octicons-react';
-import { Stack, Text, ToggleSwitch } from '@primer/react';
 import { Blankslate } from '@primer/react/experimental';
 import { useId, useMemo, type ReactNode } from 'react';
 import { ATTENTION_LABELS, ATTENTION_ORDER, buildNavTree, type OwnerNode } from '../../inbox/build-nav-tree';
@@ -10,24 +9,24 @@ import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
 import type { AlertPage } from '../../store/view-store';
 import { ATTENTION_ICONS, OwnerLogo, PRIORITY_ICONS } from '../nav-icons';
-import styles from './rule-settings.module.css';
-import { SettingSaveError } from './setting-save-error';
+import styles from './inbox-group-settings.module.css';
+import { SettingSwitchList, SettingSwitchRow } from './setting-switch-list';
 
-export type RuleNode = {
+export type SwitchNode = {
   scope: AlertScope;
   key: string;
   name: string;
   caption?: string;
   /** The icon or avatar the inbox sidebar shows for this row. */
   icon?: ReactNode;
-  children: RuleNode[];
+  children: SwitchNode[];
 };
 
-export type RuleWrite = { node: RuleNode; enabled: boolean };
+export type SwitchWrite = { node: SwitchNode; enabled: boolean };
 
 type OwnerGroupKey = 'viewer' | 'organizations' | 'people';
 
-export type RuleWording = {
+export type GroupWording = {
   attentionCaption: string;
   /** Each group's switch names its own group, so it never reads as every repository in the inbox. */
   ownerGroups: Record<OwnerGroupKey, { name: string; caption: string }>;
@@ -37,7 +36,7 @@ export type RuleWording = {
 type IsOn = (scope: AlertScope, key: string) => boolean;
 type HasFailed = (scope: AlertScope, key: string) => boolean;
 
-function ownerNode(owner: OwnerNode, square: boolean): RuleNode {
+function ownerNode(owner: OwnerNode, square: boolean): SwitchNode {
   return {
     scope: 'owner',
     key: owner.login,
@@ -48,12 +47,12 @@ function ownerNode(owner: OwnerNode, square: boolean): RuleNode {
 }
 
 /** A group's own switch heads its page and gates every owner below it. */
-function ownerGroup(key: OwnerGroupKey, owners: OwnerNode[], wording: RuleWording): RuleNode[] {
+function ownerGroup(key: OwnerGroupKey, owners: OwnerNode[], wording: GroupWording): SwitchNode[] {
   return [{ scope: 'group', key, ...wording.ownerGroups[key], children: owners.map((owner) => ownerNode(owner, key === 'organizations')) }];
 }
 
-/** Each page lists its rules in the order the inbox sidebar shows them. */
-function buildRuleTree(groups: ReturnType<typeof buildNavTree>['groups'], wording: RuleWording, categories: readonly AttentionCategory[]): Record<AlertPage, RuleNode[]> {
+/** Each page lists its rows in the order the inbox sidebar shows them. */
+function buildSwitchTree(groups: ReturnType<typeof buildNavTree>['groups'], wording: GroupWording, categories: readonly AttentionCategory[]): Record<AlertPage, SwitchNode[]> {
   return {
     bookmarked: [{ scope: 'group', key: 'bookmarked', name: 'Bookmarked', icon: PRIORITY_ICONS.bookmarked, children: [] }],
     priority: [
@@ -85,9 +84,9 @@ function buildRuleTree(groups: ReturnType<typeof buildNavTree>['groups'], wordin
  * The writes one switch causes. A parent is on only while some row under it is on: turning off the
  * last child turns its parents off, and turning on a parent whose rows are all off turns them on.
  */
-function writesFor(isOn: IsOn, ancestors: RuleNode[], node: RuleNode, next: boolean): RuleWrite[] {
-  const childOn = (child: RuleNode) => isOn(child.scope, child.key);
-  const writes: RuleWrite[] = [{ node, enabled: next }];
+function writesFor(isOn: IsOn, ancestors: SwitchNode[], node: SwitchNode, next: boolean): SwitchWrite[] {
+  const childOn = (child: SwitchNode) => isOn(child.scope, child.key);
+  const writes: SwitchWrite[] = [{ node, enabled: next }];
   if (next) {
     if (node.children.length > 0 && node.children.every((child) => !childOn(child))) {
       writes.push(...node.children.map((child) => ({ node: child, enabled: true })));
@@ -106,62 +105,45 @@ function writesFor(isOn: IsOn, ancestors: RuleNode[], node: RuleNode, next: bool
   return writes;
 }
 
-type RuleRowProps = {
-  node: RuleNode;
-  ancestors: RuleNode[];
+type SwitchNodeRowProps = {
+  node: SwitchNode;
+  ancestors: SwitchNode[];
   /** Label ids of the rows above, so a repo switch reads as "acme frontend". */
   parentLabelIds: string[];
   isOn: IsOn;
   hasFailed?: HasFailed;
-  onChange: (ancestors: RuleNode[], node: RuleNode, enabled: boolean) => void;
+  onChange: (ancestors: SwitchNode[], node: SwitchNode, enabled: boolean) => void;
 };
 
-function RuleRow({ node, ancestors, parentLabelIds, isOn, hasFailed, onChange }: RuleRowProps) {
+function SwitchNodeRow({ node, ancestors, parentLabelIds, isOn, hasFailed, onChange }: SwitchNodeRowProps) {
   const labelId = useId();
-  const captionId = useId();
-  const errorId = useId();
   const isBlock = node.scope === 'group' || node.scope === 'owner';
   const checked = isOn(node.scope, node.key);
-  const failed = hasFailed?.(node.scope, node.key) ?? false;
-  const labelIds = node.scope === 'repo' ? [...parentLabelIds, labelId] : [labelId];
   // Owners sit level with their group switch, each as its own block, as groups do in the inbox sidebar.
   const childrenAreBlocks = node.children.some((child) => child.scope === 'owner');
 
   return (
-    <li className={isBlock ? styles.group : undefined}>
-      <Stack gap="none">
-        <Stack direction="horizontal" align="center" justify="space-between" gap="spacious">
-          <Stack direction="horizontal" align="center" gap="condensed">
-            {node.icon ? <span className={styles.icon}>{node.icon}</span> : null}
-            <Text id={labelId} size="medium" weight={isBlock ? 'semibold' : 'normal'}>
-              {node.name}
-            </Text>
-          </Stack>
-          <ToggleSwitch
-            aria-labelledby={labelIds.join(' ')}
-            aria-describedby={failed ? (node.caption ? `${captionId} ${errorId}` : errorId) : node.caption ? captionId : undefined}
-            size="small"
-            checked={checked}
-            onChange={(next) => onChange(ancestors, node, next)}
-          />
-        </Stack>
-        {node.caption ? (
-          <Text id={captionId} size="small" className={styles.caption}>
-            {node.caption}
-          </Text>
-        ) : null}
-        {hasFailed ? <SettingSaveError id={errorId} failed={failed} /> : null}
-      </Stack>
+    <SettingSwitchRow
+      label={node.name}
+      labelId={labelId}
+      contextIds={node.scope === 'repo' ? parentLabelIds : undefined}
+      caption={node.caption}
+      icon={node.icon}
+      strong={isBlock}
+      checked={checked}
+      failed={hasFailed?.(node.scope, node.key)}
+      onChange={(next) => onChange(ancestors, node, next)}
+    >
       {node.children.length > 0 ? (
         <div className={styles.reveal} data-open={checked} inert={!checked} aria-hidden={!checked}>
-          <ul className={childrenAreBlocks ? styles.blocks : styles.children}>
+          <SettingSwitchList nesting={childrenAreBlocks ? 'blocks' : 'indented'}>
             {node.children.map((child) => (
-              <RuleRow key={ruleId(child.scope, child.key)} node={child} ancestors={[...ancestors, node]} parentLabelIds={[labelId]} isOn={isOn} hasFailed={hasFailed} onChange={onChange} />
+              <SwitchNodeRow key={ruleId(child.scope, child.key)} node={child} ancestors={[...ancestors, node]} parentLabelIds={[labelId]} isOn={isOn} hasFailed={hasFailed} onChange={onChange} />
             ))}
-          </ul>
+          </SettingSwitchList>
         </div>
       ) : null}
-    </li>
+    </SettingSwitchRow>
   );
 }
 
@@ -181,31 +163,31 @@ function EmptyGroup({ heading, description }: { heading: string; description: st
   );
 }
 
-type RuleSettingsProps = {
+type InboxGroupSettingsProps = {
   page: AlertPage;
   isOn: IsOn;
   hasFailed?: HasFailed;
-  onChange: (writes: RuleWrite[]) => void | Promise<void>;
-  wording: RuleWording;
+  onChange: (writes: SwitchWrite[]) => void | Promise<void>;
+  wording: GroupWording;
   /** The Need attention categories that get a row, in any order. Every category when absent. */
   categories?: readonly AttentionCategory[];
 };
 
-export function RuleSettings({ page, isOn, hasFailed, onChange, wording, categories = ATTENTION_ORDER }: RuleSettingsProps) {
+export function InboxGroupSettings({ page, isOn, hasFailed, onChange, wording, categories = ATTENTION_ORDER }: InboxGroupSettingsProps) {
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
   const accountLogin = useSessionStore((state) => state.session?.account?.login);
-  const tree = useMemo(() => buildRuleTree(buildNavTree(applyPending(threads, pending), accountLogin).groups, wording, categories)[page], [threads, pending, accountLogin, page, wording, categories]);
+  const tree = useMemo(() => buildSwitchTree(buildNavTree(applyPending(threads, pending), accountLogin).groups, wording, categories)[page], [threads, pending, accountLogin, page, wording, categories]);
 
   const empty = EMPTY_GROUPS[page];
 
   return (
     <div>
-      <ul className={styles.list}>
+      <SettingSwitchList>
         {tree.map((node) => (
-          <RuleRow key={ruleId(node.scope, node.key)} node={node} ancestors={[]} parentLabelIds={[]} isOn={isOn} hasFailed={hasFailed} onChange={(ancestors, changed, next) => void onChange(writesFor(isOn, ancestors, changed, next))} />
+          <SwitchNodeRow key={ruleId(node.scope, node.key)} node={node} ancestors={[]} parentLabelIds={[]} isOn={isOn} hasFailed={hasFailed} onChange={(ancestors, changed, next) => void onChange(writesFor(isOn, ancestors, changed, next))} />
         ))}
-      </ul>
+      </SettingSwitchList>
       {empty !== undefined && tree[0].children.length === 0 ? <EmptyGroup {...empty} /> : null}
     </div>
   );

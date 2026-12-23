@@ -1,0 +1,65 @@
+.box,
+.blocks,
+.indented {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Dividers stop short of the box edge, as on GitHub's settings pages. */
+.box {
+  padding-inline: var(--base-size-8);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+}
+
+.box > li,
+.blocks > li {
+  padding: var(--stack-padding-normal) var(--base-size-8);
+}
+
+.box > li + li,
+.blocks > li {
+  border-block-start: 1px solid var(--borderColor-muted);
+}
+
+/* A block's padding gives the gap above it, so the parent row adds none of its own. */
+.blocks {
+  margin-inline: calc(-1 * var(--base-size-8));
+  padding-block-start: var(--stack-padding-normal);
+}
+
+/*
+ * Indented rows sit under the parent's label, and their dividers start at that label, so they are
+ * shorter than the outer dividers.
+ */
+.indented {
+  margin-block-start: var(--stack-gap-normal);
+}
+
+.indented > li {
+  margin-inline-start: var(--base-size-24);
+  padding-block: var(--base-size-12);
+  border-block-start: 1px solid var(--borderColor-muted);
+}
+
+/* The last nested row leaves the bottom spacing to its parent. */
+.blocks > li:last-child,
+.indented > li:last-child {
+  padding-block-end: 0;
+}
+
+/* Lets long text wrap instead of pushing the switch out of the row. */
+.text {
+  min-inline-size: 0;
+}
+
+.caption {
+  color: var(--fgColor-muted);
+}
+
+/* Octicons and avatars take the muted color the sidebar gives its row icons. */
+.icon {
+  display: inline-flex;
+  color: var(--fgColor-muted);
+}
