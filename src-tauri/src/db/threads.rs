@@ -481,22 +481,21 @@ pub fn mark_checked(
     })
 }
 
-/// A CI notification thread whose pull request is still to be found.
+/// A CI notification thread whose workflow run is still to be looked up.
 #[derive(Debug, PartialEq)]
 pub struct CiLinkThread {
     pub id: String,
     pub repo_owner: String,
     pub repo_name: String,
-    pub repo_full_name: String,
     pub updated_at: String,
     pub title: CiTitle,
 }
 
-/// CI threads not Done whose pull request was not looked up at their current `updated_at`, newest
+/// CI threads not Done whose workflow run was not looked up at their current `updated_at`, newest
 /// first. A thread whose title is not a CI title is skipped, and does not count toward `limit`.
 pub fn ci_link_queue(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<CiLinkThread>> {
     let mut stmt = conn.prepare(
-        "SELECT id, repo_owner, repo_name, repo_full_name, updated_at, subject_title
+        "SELECT id, repo_owner, repo_name, updated_at, subject_title
          FROM thread
          WHERE is_done = 0
            AND subject_type = ?1
@@ -510,12 +509,11 @@ pub fn ci_link_queue(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Ci
             row.get::<_, String>(2)?,
             row.get::<_, String>(3)?,
             row.get::<_, String>(4)?,
-            row.get::<_, String>(5)?,
         ))
     })?;
     let mut queue = Vec::with_capacity(limit);
     for row in rows {
-        let (id, repo_owner, repo_name, repo_full_name, updated_at, title) = row?;
+        let (id, repo_owner, repo_name, updated_at, title) = row?;
         let Some(title) = parse_title(&title) else {
             continue;
         };
@@ -523,7 +521,6 @@ pub fn ci_link_queue(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Ci
             id,
             repo_owner,
             repo_name,
-            repo_full_name,
             updated_at,
             title,
         });
@@ -534,23 +531,14 @@ pub fn ci_link_queue(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Ci
     Ok(queue)
 }
 
-/// Stores the pull request a CI thread links to (`None` for no link), the run its notification
-/// was about (`None` when the match was not read), and the `updated_at` both were looked up at.
-/// Returns whether the link changed.
+/// Stores the run a CI thread's notification was about (`None` when the match was not read), and the
+/// `updated_at` it was looked up at.
 pub fn store_ci_link(
     conn: &Connection,
     id: &str,
-    pr_number: Option<i64>,
     ci_match: Option<&CiMatch>,
     checked_for: &str,
-) -> rusqlite::Result<bool> {
-    let before: Option<Option<i64>> = conn
-        .query_row(
-            "SELECT ci_pr_number FROM thread WHERE id = ?1",
-            params![id],
-            |row| row.get(0),
-        )
-        .optional()?;
+) -> rusqlite::Result<()> {
     let (kind, run) = match ci_match {
         Some(CiMatch::One(run)) => (Some("one"), Some(run)),
         Some(CiMatch::None) => (Some("none"), None),
@@ -558,13 +546,12 @@ pub fn store_ci_link(
         None => (None, None),
     };
     conn.execute(
-        "UPDATE thread SET ci_pr_number = ?2, ci_pr_checked_for = ?3, ci_run_match = ?4,
-            ci_run_id = ?5, ci_run_number = ?6, ci_run_html_url = ?7, ci_run_head_sha = ?8,
-            ci_run_commit_headline = ?9, ci_run_started_at = ?10
+        "UPDATE thread SET ci_pr_checked_for = ?2, ci_run_match = ?3, ci_run_id = ?4,
+            ci_run_number = ?5, ci_run_html_url = ?6, ci_run_head_sha = ?7,
+            ci_run_commit_headline = ?8, ci_run_started_at = ?9
          WHERE id = ?1",
         params![
             id,
-            pr_number,
             checked_for,
             kind,
             run.map(|run| run.id),
@@ -575,7 +562,7 @@ pub fn store_ci_link(
             run.and_then(|run| run.started_at.as_deref()),
         ],
     )?;
-    Ok(before.is_some_and(|before| before != pr_number))
+    Ok(())
 }
 
 /// Puts every thread that is not Done back in the activity-check queue. Stored update events and head

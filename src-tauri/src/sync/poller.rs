@@ -951,10 +951,10 @@ impl Syncer {
         }
     }
 
-    /// Looks up the pull request of new CI threads, within the same tick budget as the activity
-    /// checks.
+    /// Looks up the workflow run of new CI threads, within the same tick budget as the activity
+    /// checks. No list shows the run, so there is no change to announce.
     async fn link_ci_threads(&mut self, token: &SecretString) -> Result<(), Failure> {
-        let run = run_links(
+        let result = run_links(
             &self.shared.github,
             token,
             &self.shared.db,
@@ -962,14 +962,11 @@ impl Syncer {
             self.tick_started + self.poll_wait(),
         )
         .await;
-        if run.changed {
-            self.changes.mark_changed();
-        }
-        match run.error {
-            None => Ok(()),
-            Some(CheckError::Request(error)) => Err(error.into()),
-            Some(CheckError::Store(_)) => Err(Failure::Other),
-            Some(CheckError::Stopped) => Err(Failure::Stopped),
+        match result {
+            Ok(()) => Ok(()),
+            Err(CheckError::Request(error)) => Err(error.into()),
+            Err(CheckError::Store(_)) => Err(Failure::Other),
+            Err(CheckError::Stopped) => Err(Failure::Stopped),
         }
     }
 
@@ -1318,7 +1315,7 @@ impl Syncer {
         if !changes.is_empty() {
             // A baseline is held until its alerts are raised, and longer while threads are queued
             // for their activity check. It is taken before the writes that matter to alerts, so it
-            // is present for every flush except one holding only CI links or check statuses.
+            // is present for every flush except one holding only check statuses.
             if let Some(baseline) = self.baseline.as_mut() {
                 baseline.changed = true;
             }

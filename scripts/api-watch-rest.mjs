@@ -4,7 +4,7 @@
 //
 // Field paths in `rest.operations[].fields` are dotted property names of the response body. An array is transparent:
 // the next name is looked up in the array's items, so `subject.type` is the same path for a notification list and for
-// one notification, and `workflow_runs.pull_requests.head.ref` reaches into the runs array and then its pull requests.
+// one notification, and `jobs.steps.name` reaches into the jobs array and then its steps.
 import { isDeepStrictEqual } from 'node:util';
 import { SourceError, readSource } from './api-watch-source.mjs';
 

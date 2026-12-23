@@ -2673,14 +2673,7 @@ mod tests {
 
     /// Stores what the link step stores for a CI thread looked up at `checked_for`.
     fn store_link(db: &ClosableDb, ci_match: Option<&CiMatch>, checked_for: &str) {
-        threads::store_ci_link(
-            lock_db(db).as_ref().unwrap(),
-            "t1",
-            None,
-            ci_match,
-            checked_for,
-        )
-        .unwrap();
+        threads::store_ci_link(lock_db(db).as_ref().unwrap(), "t1", ci_match, checked_for).unwrap();
     }
 
     fn stored_run() -> CiMatch {

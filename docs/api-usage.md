@@ -31,7 +31,7 @@ The example user keeps the window visible for the whole hour. The inbox lists 50
 | The branch check runs 4 times for 5 merged pull requests                                                               | 0             | 4              |
 | 30 threads get activity the user hasn't read, spread over 15 polls. Each poll sends 1 full check                       | 0             | 15             |
 | 5 other threads update, each in its own poll. Each gets a state check                                                  | 0             | 5              |
-| 4 CI threads arrive                                                                                                    | 4             | 0              |
+| 4 CI threads arrive, each on its own branch                                                                            | 4             | 0              |
 | The user opens 12 pull requests, 8 of them new or changed: 8 conversations with their review threads, and 12 PR checks | 0             | 28             |
 | The user opens 8 issues and discussions, 5 of them new or changed                                                      | 0             | 5              |
 | The user opens 1 release and 1 CI thread                                                                               | 2             | 0              |
@@ -68,8 +68,7 @@ A launch sends `GET /user` (1 request) and reads the user's teams (1 request per
 | `FindDiscussion`                      | The number of a discussion, which its notification doesn't carry                                                   | 1 point per search, until the number is found | Background, before its first check. User, when opened without a number |
 | `BranchBatch`                         | Merged pull requests whose branch was deleted on GitHub, for auto-done                                             | 1 point per 100 pull requests                 | Background, every 15 minutes, only while the auto-done switch is on    |
 | `CheckStatusBatch`                    | The check mark and draft icon on rows                                                                              | 1 point per 100 pull requests                 | Background, every poll while the window is visible                     |
-| `GET .../actions/runs`                | The run a new CI thread is about, and its pull request                                                             | 1 request per CI thread update                | Background, after a poll                                               |
-| `GET .../pulls?head=`                 | The pull request of a run that came from a fork                                                                    | 1 request per such lookup                     | Background, right after the runs lookup                                |
+| `GET .../actions/runs`                | The run a new CI thread is about                                                                                   | 1 request per branch with CI thread updates   | Background, after a poll                                               |
 
 ### Opening a thread
 
@@ -115,7 +114,7 @@ Per hour, with the constant that sets each number:
 - **Full checks, GraphQL:** per request of up to `QUERY_CHUNK` (10) threads, 1 point for up to 3 pull requests, 2 for up to 5, 3 for up to 7, and 4 for 8 to 10. Updates that arrive in different polls cannot share a request, so each poll with any costs at least 1 point.
 - **Earlier pages, GraphQL:** up to `MAX_EARLIER_PAGES` more requests per batch, of `EARLIER_PAGE_ITEMS` items per thread, for busy or never-read threads.
 - **State checks, GraphQL:** 1 point per request of up to `STATE_CHUNK` threads. Full and state checks are separate requests, so a poll with both costs at least 2 points.
-- **CI threads, REST:** 1 per new CI thread update, plus 1 for a fork, at most `LINK_LIMIT` threads per poll.
+- **CI threads, REST:** 1 per branch with new CI thread updates, looking up at most `LINK_LIMIT` threads per poll. Threads on one branch share a request only when the same poll looks them up.
 - **Opening, GraphQL:** conversation pages, plus 1 for PR checks on a pull request. A pull request with inline review comments adds 1 point per started 30 review threads each time its conversation loads. Page sizes are in `src-tauri/src/github/queries/`.
 
 The largest GraphQL bursts are the first sync after sign-in, and the first launch after `CHECK_VERSION` changes. Each checks every listed issue, pull request, and discussion that is not Done. A sync's activity checks stop after `RUN_POINT_CEILING` points, or when fewer than `MIN_BUDGET` points are left, and the rest wait.
