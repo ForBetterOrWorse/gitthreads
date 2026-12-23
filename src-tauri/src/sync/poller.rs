@@ -262,7 +262,8 @@ fn walk_due(walk_started_at: Option<Timestamp>, now: Timestamp) -> bool {
 
 /// The next unit: `work` (a poll after success, the failed unit on a retry), turned into a walk
 /// when one is due. Launch retries as itself until its walk has started. After that, a failed
-/// launch and a failed reconcile both wait for the next due time and poll until then.
+/// launch and a failed reconcile both wait for the next due time and poll until then. A walk whose
+/// first request was offline has not started.
 fn scheduled_work(work: Work, walk_started_at: Option<Timestamp>, now: Timestamp) -> Work {
     match work {
         Work::Launch if walk_started_at.is_none() => Work::Launch,
@@ -1019,14 +1020,17 @@ impl Syncer {
     }
 
     async fn launch(&mut self, token: &SecretString) -> Result<(), Failure> {
-        self.set_status(SyncState::Syncing);
+        self.show_syncing_unless_offline();
         self.rebuild_outdated_data()?;
         self.refresh_first_sync_left();
-        self.set_status(SyncState::Syncing);
+        self.show_syncing_unless_offline();
         if !std::mem::take(&mut self.user_checked_by_sign_in) {
             self.check_user(token).await?;
+            self.set_status(SyncState::Syncing);
         }
-        if self.refresh_teams(token).await? {
+        let teams_changed = self.refresh_teams(token).await?;
+        self.set_status(SyncState::Syncing);
+        if teams_changed {
             self.requeue_activity_checks()?;
         }
         let last_success = self.last_success_at.clone();
@@ -1110,14 +1114,23 @@ impl Syncer {
     /// Walks every page, rechecks page 1, then applies the Done-elsewhere rule only when the walk
     /// reached the last page. Any request error aborts before the rule runs.
     async fn reconcile(&mut self, token: &SecretString) -> Result<WalkSummary, Failure> {
-        self.set_status(SyncState::Syncing);
-        self.walk_started_at = Some(Timestamp::now());
+        self.show_syncing_unless_offline();
+        let last_walk = self.walk_started_at.replace(Timestamp::now());
         let mut ctx = self.context()?;
         let previous = self.with_db(|conn| poll_state::get(conn))?;
         let mut seen: HashSet<String> = HashSet::new();
         let mut high_water = None;
 
-        let mut done_response = self.fetch(DONE_FIRST_PAGE, token, None).await?;
+        let mut done_response =
+            self.fetch(DONE_FIRST_PAGE, token, None)
+                .await
+                .inspect_err(|failure| {
+                    // A walk that never reached GitHub has not started, so its retry walks again.
+                    if matches!(failure, Failure::Offline(_)) {
+                        self.walk_started_at = last_walk;
+                    }
+                })?;
+        self.set_status(SyncState::Syncing);
         let done_etag = etag(&done_response.headers);
         let mut done_pages = 0;
         loop {
@@ -1295,6 +1308,14 @@ impl Syncer {
             .unwrap_or_else(PoisonError::into_inner) = status.clone();
         self.shared.events.sync_status(&status);
         self.status = status;
+    }
+
+    /// Shows the syncing state as a launch or walk starts. Offline stays until GitHub answers, so a
+    /// retry that can't connect doesn't make the offline status flicker.
+    fn show_syncing_unless_offline(&mut self) {
+        if self.status.state != SyncState::Offline {
+            self.set_status(SyncState::Syncing);
+        }
     }
 
     /// Emits only on a transition.
@@ -2431,6 +2452,96 @@ mod tests {
         assert_eq!(recovered.state, SyncState::Idle);
         assert!(recovered.last_updated_at.is_some());
         assert_eq!(harness.thread_count("1"), 1);
+    }
+
+    async fn start_server_at(address: std::net::SocketAddr) -> MockServer {
+        let listener = TcpListener::bind(address).expect("the reserved port was taken");
+        let server = MockServer::builder().listener(listener).start().await;
+        mount_signed_in_basics(&server).await;
+        mount_empty_done_listing(&server).await;
+        server
+    }
+
+    fn an_old_walk_start() -> Option<Timestamp> {
+        Some(Timestamp::now() - SignedDuration::from_secs(2 * WALK_INTERVAL_SECS))
+    }
+
+    #[tokio::test]
+    async fn should_walk_again_after_a_due_walk_could_not_reach_github() {
+        let address = reserve_closed_port();
+        let harness = Harness::new(&format!("http://{address}"));
+        // A poll stops at page 1 below this mark, so only a walk asks for page 2.
+        harness.put_poll_state(&PollState {
+            high_water_updated_at: Some("2026-11-16T07:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+        let mut syncer = harness.syncer();
+        syncer.walk_started_at = an_old_walk_start();
+        let offline = syncer.run_work(Work::Reconcile).await;
+        assert!(matches!(offline, Err(Failure::Offline(_))), "{offline:?}");
+
+        let server = start_server_at(address).await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .and(query_param("page", "2"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(page(&[("b", "2026-11-16T05:00:00Z")])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(&[("a", "2026-11-16T06:00:00Z")]))
+                    .insert_header("link", next_page_link(2)),
+            )
+            .mount(&server)
+            .await;
+        let retry = scheduled_work(Work::Reconcile, syncer.walk_started_at, Timestamp::now());
+        syncer.run_work(retry).await.unwrap();
+
+        assert_eq!(harness.thread_count("b"), 1);
+    }
+
+    #[tokio::test]
+    async fn should_stay_offline_until_github_answers_a_retried_launch_or_walk() {
+        for (work, walk_started_at) in
+            [(Work::Launch, None), (Work::Reconcile, an_old_walk_start())]
+        {
+            let address = reserve_closed_port();
+            let harness = Harness::new(&format!("http://{address}"));
+            let mut syncer = harness.syncer();
+            syncer.walk_started_at = walk_started_at;
+            for _ in 0..2 {
+                let offline = syncer.run_work(work).await;
+                syncer.settle(offline).await;
+            }
+
+            let server = start_server_at(address).await;
+            mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+            let answered = syncer.run_work(work).await;
+            syncer.settle(answered).await;
+
+            let states: Vec<SyncState> = harness
+                .recorder
+                .statuses()
+                .into_iter()
+                .map(|status| status.state)
+                .collect();
+            assert_eq!(
+                states,
+                [
+                    SyncState::Syncing,
+                    SyncState::Offline,
+                    SyncState::Syncing,
+                    SyncState::Idle
+                ],
+                "{work:?}"
+            );
+        }
     }
 
     #[tokio::test]
