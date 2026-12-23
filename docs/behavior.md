@@ -149,6 +149,8 @@ These lists hold every non-Done pull request and issue the user opened, in any s
 
 The conversation pane mirrors GitHub's timeline: comments, reviews and their diffs, commits, and the state and metadata events GitHub shows, worded and grouped as GitHub does (`docs/adr/2026-12-03-conversation-timeline-items.md`, `docs/adr/2026-12-03-every-timeline-type.md`). `docs/api-notes.md` lists the types the app leaves out. A long thread hides its middle behind Load more, as GitHub does, but nothing after the "New since you last read" divider hides. What already shows stays shown while the thread is open, so new activity never folds away something the reader is in the middle of reading.
 
+An uploaded video doesn't play in the app, because the address GitHub gives for it expires within minutes of the fetch. A link opens it on GitHub in the browser.
+
 Known gaps:
 
 - A row the user's token cannot read, such as a cross-reference from a private repository, is hidden, as on GitHub. The saved conversation keeps it hidden until the thread next updates, even after the user gains access (`docs/adr/2026-12-07-hide-unreadable-rows.md`).

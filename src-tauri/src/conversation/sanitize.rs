@@ -5,6 +5,25 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use ammonia::{Builder, UrlRelative};
+use regex::{Captures, Regex};
+use url::Url;
+
+/// GitHub signs each uploaded image and video for this host, and the address expires within minutes.
+const SIGNED_UPLOAD_HOST: &str = "private-user-images.githubusercontent.com";
+
+/// The file name of a signed upload, `<digits>-<uuid>.<type>`.
+static SIGNED_UPLOAD_FILE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^[0-9]+-([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\.[0-9A-Za-z]+$",
+    )
+    .expect("the pattern is valid")
+});
+
+/// A whole `video` element. `\s` before `src` keeps `data-canonical-src` from matching.
+static VIDEO: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?s)<video\b[^>]*?\ssrc="([^"]*)"[^>]*>.*?</video>"#)
+        .expect("the pattern is valid")
+});
 
 static POLICY: LazyLock<Builder<'static>> = LazyLock::new(|| {
     let mut builder = Builder::default();
@@ -15,6 +34,8 @@ static POLICY: LazyLock<Builder<'static>> = LazyLock::new(|| {
         // `type` is allowed only through the value rule below, so only "checkbox" passes.
         .add_tag_attribute_values("input", "type", ["checkbox"])
         .add_generic_attributes(["class"])
+        // GitHub opens the block around a video, and a closed one would hide the video's link.
+        .add_tag_attributes("details", ["open"])
         // A long thread can hold many images; the webview loads each one only when it scrolls near.
         .set_tag_attribute_value("img", "loading", "lazy")
         .url_schemes(["http", "https", "mailto"].into_iter().collect())
@@ -22,6 +43,11 @@ static POLICY: LazyLock<Builder<'static>> = LazyLock::new(|| {
         .link_rel(Some("noopener noreferrer"))
         .attribute_filter(|element, attribute, value| match (element, attribute) {
             ("img", "src") if !is_https(value) => None,
+            // Only links get the permanent address. An image keeps its signed `src`, because the
+            // permanent address redirects to a host the content security policy blocks.
+            ("a", "href") => {
+                Some(permanent_upload_url(value).map_or(Cow::Borrowed(value), Cow::Owned))
+            }
             _ => Some(Cow::Borrowed(value)),
         });
     builder
@@ -34,8 +60,29 @@ fn is_https(value: &str) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
 }
 
+/// The address of a signed upload that keeps working, built from the upload's uuid alone.
+fn permanent_upload_url(address: &str) -> Option<String> {
+    let url = Url::parse(address).ok()?;
+    if url.scheme() != "https" || url.host_str() != Some(SIGNED_UPLOAD_HOST) {
+        return None;
+    }
+    let file = url.path_segments()?.next_back()?;
+    let uuid = &SIGNED_UPLOAD_FILE.captures(file)?[1];
+    Some(format!("https://github.com/user-attachments/assets/{uuid}"))
+}
+
+/// The policy drops `video`, so an uploaded one becomes a link before cleaning.
+fn link_uploaded_videos(html: &str) -> Cow<'_, str> {
+    VIDEO.replace_all(html, |video: &Captures| {
+        match permanent_upload_url(&video[1]) {
+            Some(url) => format!("<a href=\"{url}\">Watch the video on GitHub</a>"),
+            None => video[0].to_string(),
+        }
+    })
+}
+
 pub fn sanitize_html(html: &str) -> String {
-    POLICY.clean(html).to_string()
+    POLICY.clean(&link_uploaded_videos(html)).to_string()
 }
 
 #[cfg(test)]
@@ -125,6 +172,36 @@ mod tests {
                     "rel=\"noopener noreferrer\"",
                 ],
                 &[],
+            ),
+            // A linked upload: the link gets the permanent address, the image keeps the signed one.
+            (
+                "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"https://private-user-images.githubusercontent.com/1001/2002-0a1b2c3d-1111-2222-3333-444455556666.png?jwt=aaa.bbb.ccc\"><img width=\"838\" height=\"1273\" alt=\"image\" src=\"https://private-user-images.githubusercontent.com/1001/2002-0a1b2c3d-1111-2222-3333-444455556666.png?jwt=aaa.bbb.ccc\" style=\"max-width: 100%\" class=\"js-gh-image-fallback\"></a>",
+                &[
+                    "href=\"https://github.com/user-attachments/assets/0a1b2c3d-1111-2222-3333-444455556666\"",
+                    "src=\"https://private-user-images.githubusercontent.com/1001/2002-0a1b2c3d-1111-2222-3333-444455556666.png?jwt=aaa.bbb.ccc\"",
+                ],
+                &["href=\"https://private-user-images"],
+            ),
+            (
+                "<details open=\"\" class=\"details-reset border rounded-2\">\n  <summary class=\"tmp-px-3 py-2\">\n    <svg aria-hidden=\"true\" class=\"octicon octicon-device-camera-video\"><path d=\"M16 3.75v8.5\"></path></svg>\n    <span class=\"m-1\">demo.mp4</span>\n    <span class=\"dropdown-caret\"></span>\n  </summary>\n\n  <video src=\"https://private-user-images.githubusercontent.com/1001/3003-9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff.mp4?jwt=ddd.eee.fff&amp;x=1\" data-canonical-src=\"https://private-user-images.githubusercontent.com/1001/3003-9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff.mp4?jwt=ddd.eee.fff&amp;x=1\" controls=\"controls\" muted=\"muted\" class=\"d-block rounded-bottom-2 border-top width-fit\" style=\"max-height:640px; min-height: 200px\">\n\n  </video>\n</details>",
+                &[
+                    "<details open",
+                    "href=\"https://github.com/user-attachments/assets/9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff\"",
+                    ">Watch the video on GitHub</a>",
+                ],
+                &["jwt", "<video"],
+            ),
+            (
+                "<video src=\"https://evil.example/1001/3003-9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff.mp4?jwt=ddd.eee.fff\"></video>",
+                &[],
+                &["<video", "<a", "Watch the video", "evil.example"],
+            ),
+            (
+                "<a href=\"https://private-user-images.githubusercontent.com.evil.example/1001/2002-0a1b2c3d-1111-2222-3333-444455556666.png?jwt=aaa.bbb.ccc\">x</a>",
+                &[
+                    "href=\"https://private-user-images.githubusercontent.com.evil.example/1001/2002-0a1b2c3d-1111-2222-3333-444455556666.png?jwt=aaa.bbb.ccc\"",
+                ],
+                &["user-attachments"],
             ),
         ];
         for (input, present, absent) in cases {
