@@ -135,7 +135,7 @@ The sign-in methods are decided in `docs/adr/2026-11-17-sign-in-methods.md`, and
 
 `src/ipc/commands.ts` and `src/ipc/events.ts` list every command and event with its types. A typed Rust error arrives in the webview as a plain tagged object, and the wrappers do not catch it.
 
-- `src-tauri/build.rs` fails the build when a command has no matching permission in `capabilities/default.json`.
+- `src-tauri/build.rs` fails the build when a command has no matching permission in `capabilities/default.json`. A test (`src-tauri/tests/capabilities.rs`) fails when the webview gets any other permission than those and the few Tauri ones the UI calls.
 - A triage command returns the changed rows instead of emitting `inbox-changed`. The UI applies them itself (see "Optimistic actions").
 
 ### Bindings
