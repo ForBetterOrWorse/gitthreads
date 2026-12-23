@@ -7,7 +7,8 @@ import { BannerSlot } from '../app-shell/banner-slot';
 import { describeSignInProblem, type SignInPurpose } from '../feedback/github-errors';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { ExternalLinkButton } from '../external-button';
-import { NEW_TOKEN_URL } from './new-token-url';
+import { neededScopes } from './needed-scopes';
+import { newTokenUrl } from './new-token-url';
 import { OtherAccountBanner, otherAccountText } from './other-account-banner';
 import { ScopeIllustration } from './scope-illustration';
 import { storageText } from './storage-text';
@@ -19,12 +20,6 @@ const MISSING_FIX = 'Go to GitHub and update the token settings.';
 const EXTRA_LEAD = "The token has scopes GitThreads doesn't use:";
 const EXTRA_FIX_START = 'Go to GitHub and keep only';
 const EXTRA_FIX_END = 'selected.';
-const NEEDED_SCOPES = ['notifications', 'read:org', 'repo'];
-const PROJECT_SCOPE = 'read:project';
-
-function neededScopes(keepProjectScope: boolean): string[] {
-  return keepProjectScope ? [...NEEDED_SCOPES, PROJECT_SCOPE] : NEEDED_SCOPES;
-}
 
 type TokenPanelProps = {
   /** Resolves when the token is accepted. Rejects when it is refused, after `error` is set. */
@@ -178,7 +173,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
       <Stack gap="normal">
         <ol id={stepsId} className={styles.steps}>
           <li>
-            Go to <ExternalLinkButton link={{ url: NEW_TOKEN_URL }}>GitHub&apos;s classic token page</ExternalLinkButton>.
+            Go to <ExternalLinkButton link={{ url: newTokenUrl(keepProjectScope) }}>GitHub&apos;s classic token page</ExternalLinkButton>.
           </li>
         </ol>
         <Disclosure summary="Why a personal access token?">
@@ -210,7 +205,7 @@ export function TokenPanel({ onSubmit, error, busy, submitLabel = 'Sign in', suc
           </li>
         </ol>
         <Disclosure summary="Illustration of the required scopes">
-          <ScopeIllustration />
+          <ScopeIllustration keepProjectScope={keepProjectScope} />
         </Disclosure>
         <ol id={moreStepsId} className={styles.steps} start={3}>
           <li>Choose an expiration.</li>

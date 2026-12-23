@@ -25,6 +25,9 @@ const SCOPES: Scope[] = [
   { name: 'notifications', description: 'Access notifications', checked: true },
 ];
 
+// Follows `notifications` in GitHub's list.
+const PROJECT_GROUP: Scope = { name: 'project', description: 'Full control of projects', checked: false, children: [{ name: 'read:project', description: 'Read access of projects', checked: true }] };
+
 const WIDTH = 560;
 const ROW_HEIGHT = 28;
 const GROUP_PADDING = 6;
@@ -36,11 +39,11 @@ const MARGIN = 16;
 type Row = { scope: Scope; depth: number; y: number };
 type Divider = { y: number };
 
-function layout(): { rows: Row[]; dividers: Divider[]; height: number } {
+function layout(scopes: Scope[]): { rows: Row[]; dividers: Divider[]; height: number } {
   const rows: Row[] = [];
   const dividers: Divider[] = [];
   let y = 0;
-  SCOPES.forEach((group, index) => {
+  scopes.forEach((group, index) => {
     if (index > 0) {
       dividers.push({ y });
     }
@@ -54,14 +57,14 @@ function layout(): { rows: Row[]; dividers: Divider[]; height: number } {
   return { rows, dividers, height: y };
 }
 
-const { rows, dividers, height } = layout();
-
-const LABEL = 'GitHub’s scope list with repo, read:org, and notifications checked';
+const PICTURE = { ...layout(SCOPES), label: 'GitHub’s scope list with repo, read:org, and notifications checked' };
+const PROJECT_PICTURE = { ...layout([...SCOPES, PROJECT_GROUP]), label: 'GitHub’s scope list with repo, read:org, notifications, and read:project checked' };
 
 /** A picture of the scope list on GitHub's new-token page. It is an image, so nothing in it can be focused or changed. */
-export function ScopeIllustration() {
+export function ScopeIllustration({ keepProjectScope }: { keepProjectScope: boolean }) {
+  const { rows, dividers, height, label } = keepProjectScope ? PROJECT_PICTURE : PICTURE;
   return (
-    <svg className={styles.image} viewBox={`0 0 ${WIDTH} ${height}`} role="img" aria-label={LABEL}>
+    <svg className={styles.image} viewBox={`0 0 ${WIDTH} ${height}`} role="img" aria-label={label}>
       <rect className={styles.frame} x="0.5" y="0.5" width={WIDTH - 1} height={height - 1} rx="6" />
       {dividers.map(({ y }) => (
         <line key={y} className={styles.divider} x1="0" x2={WIDTH} y1={y} y2={y} />

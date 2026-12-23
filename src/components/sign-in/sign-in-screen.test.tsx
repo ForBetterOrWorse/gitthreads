@@ -168,6 +168,22 @@ describe('SignInScreen', () => {
   const refusal = 'That sign-in is for hubot. Sign in again as octocat, or sign out first to switch accounts.';
   const expiredSession: Session = { status: 'tokenInvalid', account: { id: 1, login: 'octocat', avatarUrl: 'https://example.test/a.png' }, authMethod: 'pat', tokenExpiresAt: null, mockMode: true };
 
+  it('should ask an expired sign-in to keep read:project while Read project changes is on, and not after sign-out', async () => {
+    const user = userEvent.setup();
+    const readSetting = vi.fn(() => ({ enabled: true, turnedOffByApp: false, scopeStatus: 'granted' as const }));
+    useSessionStore.setState({ session: expiredSession });
+    installTauriMocks({ get_read_project_changes: readSetting });
+    render(<SignInScreen />);
+    await user.click(screen.getByRole('button', { name: 'Use a personal access token' }));
+
+    expect(await screen.findByText('Keep only these four scopes selected:')).toBeInTheDocument();
+    const reads = readSetting.mock.calls.length;
+    act(() => useSessionStore.setState({ session: signedOut }));
+
+    expect(screen.getByText('Keep only these three scopes selected:')).toBeInTheDocument();
+    expect(readSetting).toHaveBeenCalledTimes(reads);
+  });
+
   it("should show the refusal with a Sign out button that signs out when another account's token is used", async () => {
     const user = userEvent.setup();
     const signOut = vi.fn();
