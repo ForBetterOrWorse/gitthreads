@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
+use crate::diagnostics::event::{DbFailureKind, DbOp};
 use crate::diagnostics::{self, DiagEvent};
 
 pub const SCHEMA_VERSION: i32 = 16;
@@ -54,8 +55,47 @@ pub fn open(path: &Path) -> Result<Connection, OpenError> {
     diagnostics::record(DiagEvent::DbOpened {
         schema_version: SCHEMA_VERSION as u32,
         migrated_from,
+        size_mb: size_mb(&conn).ok(),
     });
     Ok(conn)
+}
+
+/// The database's size in whole megabytes, rounded down, counting pages still in the WAL.
+fn size_mb(conn: &Connection) -> rusqlite::Result<u32> {
+    let pragma = |name| conn.pragma_query_value(None, name, |row| row.get::<_, i64>(0));
+    let bytes = pragma("page_count")? * pragma("page_size")?;
+    Ok(u32::try_from(bytes / (1024 * 1024)).unwrap_or(u32::MAX))
+}
+
+impl From<&rusqlite::Error> for DbFailureKind {
+    fn from(error: &rusqlite::Error) -> Self {
+        use rusqlite::ErrorCode;
+        match error {
+            rusqlite::Error::SqliteFailure(failure, _) => match failure.code {
+                ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => Self::Busy,
+                ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase => Self::Corrupt,
+                ErrorCode::ReadOnly => Self::ReadOnly,
+                ErrorCode::DiskFull => Self::DiskFull,
+                ErrorCode::CannotOpen => Self::CannotOpen,
+                _ => Self::Other,
+            },
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Records `db.failed` when `result` is an error, and returns it unchanged. A row that isn't there
+/// is not a failure.
+pub fn log_failure<T>(op: DbOp, result: rusqlite::Result<T>) -> rusqlite::Result<T> {
+    if let Err(error) = &result
+        && !matches!(error, rusqlite::Error::QueryReturnedNoRows)
+    {
+        diagnostics::record(DiagEvent::DbFailed {
+            op,
+            kind: error.into(),
+        });
+    }
+    result
 }
 
 /// Why a read-only open failed.
@@ -183,6 +223,28 @@ pub(crate) mod test_support {
 mod tests {
     use super::*;
     use crate::db::test_support::{temp_db, write_newer_database};
+    use crate::diagnostics::test_log::lines_on_this_thread;
+
+    #[test]
+    fn should_log_the_database_size_in_whole_megabytes() {
+        let (dir, conn) = temp_db();
+        conn.execute_batch(
+            "CREATE TABLE filler (bytes BLOB);
+             INSERT INTO filler VALUES (zeroblob(3 * 1024 * 1024));",
+        )
+        .unwrap();
+
+        let lines = lines_on_this_thread(|| {
+            open(&dir.path().join("test.sqlite3")).unwrap();
+        });
+
+        assert_eq!(
+            lines,
+            [format!(
+                "INFO db.opened schema_version={SCHEMA_VERSION} size_mb=3"
+            )]
+        );
+    }
 
     #[test]
     fn should_enable_wal() {

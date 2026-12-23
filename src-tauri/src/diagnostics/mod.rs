@@ -18,6 +18,7 @@ use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 use crate::timestamp::rfc3339_secs;
 
 pub use event::DiagEvent;
+use event::FailureKind;
 
 /// The log target of every diagnostics line. The plugin's filter matches it against each record,
 /// so `record` and the plugin builder must use this one constant.
@@ -27,6 +28,24 @@ const MAX_FILE_BYTES: u128 = 512 * 1024;
 
 pub fn record(event: DiagEvent) {
     log::log!(target: TARGET, event.level(), "{event}");
+}
+
+/// The kind of a repeating check's last failure, so one that keeps failing the same way writes one
+/// line.
+#[derive(Debug, Default)]
+pub struct LastFailure(Option<FailureKind>);
+
+impl LastFailure {
+    /// Records `event` unless the failure before it had the same kind.
+    pub fn failed(&mut self, kind: FailureKind, event: DiagEvent) {
+        if self.0.replace(kind) != Some(kind) {
+            record(event);
+        }
+    }
+
+    pub fn succeeded(&mut self) {
+        self.0 = None;
+    }
 }
 
 /// Prints one line to stderr in debug builds, for a developer watching the terminal. The line may
@@ -92,12 +111,13 @@ pub fn plugin<R: Runtime>(mock_mode: bool) -> TauriPlugin<R> {
 #[cfg(test)]
 pub(crate) mod test_log {
     use std::sync::{Mutex, OnceLock};
+    use std::thread::{self, ThreadId};
 
     use log::{LevelFilter, Log, Metadata, Record};
 
     use super::TARGET;
 
-    struct Capture(Mutex<Vec<String>>);
+    struct Capture(Mutex<Vec<(ThreadId, String)>>);
 
     impl Log for Capture {
         fn enabled(&self, metadata: &Metadata) -> bool {
@@ -109,7 +129,10 @@ pub(crate) mod test_log {
                 self.0
                     .lock()
                     .expect("the capture lock is not poisoned")
-                    .push(format!("{} {}", record.level(), record.args()));
+                    .push((
+                        thread::current().id(),
+                        format!("{} {}", record.level(), record.args()),
+                    ));
             }
         }
 
@@ -132,7 +155,23 @@ pub(crate) mod test_log {
         let capture = capture();
         let before = capture.0.lock().expect("lock").len();
         work();
-        capture.0.lock().expect("lock")[before..].to_vec()
+        capture.0.lock().expect("lock")[before..]
+            .iter()
+            .map(|(_, line)| line.clone())
+            .collect()
+    }
+
+    /// Like `lines_during`, but only the lines logged on the calling thread, for a test whose line
+    /// has nothing that tells it from another test's.
+    pub(crate) fn lines_on_this_thread(work: impl FnOnce()) -> Vec<String> {
+        let capture = capture();
+        let before = capture.0.lock().expect("lock").len();
+        work();
+        capture.0.lock().expect("lock")[before..]
+            .iter()
+            .filter(|(thread, _)| *thread == thread::current().id())
+            .map(|(_, line)| line.clone())
+            .collect()
     }
 }
 
@@ -272,21 +311,46 @@ mod tests {
             reason: WebviewEndReason::Unknown,
             last_ui_mb: MaybeMb(last_ui_mb),
         };
-        let opened = |migrated_from| DiagEvent::DbOpened {
+        let opened = |migrated_from, size_mb| DiagEvent::DbOpened {
             schema_version: 13,
             migrated_from,
+            size_mb,
         };
         let backup_failed = |reason| DiagEvent::BackupFailed {
             op: BackupOp::Import,
             kind: FailureKind::BadBody,
             reason,
         };
+        let sync_failed = |kind, cause| DiagEvent::SyncFailed {
+            stage: "poll",
+            kind,
+            consecutive: 2,
+            cause,
+        };
+        let expired = |status| DiagEvent::SessionExpired {
+            reason: ExpiryReason::RefreshRefused,
+            status,
+        };
+        let news = |kind, status| DiagEvent::NewsCheckFailed {
+            source: NewsSource::Blog,
+            kind,
+            status,
+        };
+        let github_status = |kind, status| DiagEvent::StatusCheckFailed { kind, status };
         let known = |major, minor, patch| OsVersion::Known {
             major,
             minor,
             patch,
         };
         let cases = [
+            (
+                sync_failed(FailureKind::Offline, Some(OfflineCause::Dns)),
+                "sync.failed stage=poll kind=offline consecutive=2 cause=dns",
+            ),
+            (
+                sync_failed(FailureKind::ServerError, None),
+                "sync.failed stage=poll kind=server_error consecutive=2",
+            ),
             (
                 started(known(15, 2, 0)),
                 "app.started version=0.9.0 os=macos os_version=15.2 arch=aarch64 mock=false",
@@ -327,15 +391,40 @@ mod tests {
                 "webview.ended reason=unknown last_ui_mb=unknown",
             ),
             (
-                opened(Some(12)),
-                "db.opened schema_version=13 migrated_from=12",
+                opened(Some(12), Some(4)),
+                "db.opened schema_version=13 migrated_from=12 size_mb=4",
             ),
-            (opened(None), "db.opened schema_version=13"),
+            (
+                opened(None, Some(0)),
+                "db.opened schema_version=13 size_mb=0",
+            ),
+            (opened(None, None), "db.opened schema_version=13"),
             (
                 backup_failed(Some(ImportRefusal::Url)),
                 "backup.failed op=import kind=bad_body reason=url",
             ),
             (backup_failed(None), "backup.failed op=import kind=bad_body"),
+            (
+                expired(Some(200)),
+                "session.expired reason=refresh_refused status=200",
+            ),
+            (expired(None), "session.expired reason=refresh_refused"),
+            (
+                news(FailureKind::ServerError, Some(502)),
+                "news.check_failed source=blog kind=server_error status=502",
+            ),
+            (
+                news(FailureKind::Offline, None),
+                "news.check_failed source=blog kind=offline",
+            ),
+            (
+                github_status(FailureKind::ClientError, Some(404)),
+                "status.check_failed kind=client_error status=404",
+            ),
+            (
+                github_status(FailureKind::BadBody, None),
+                "status.check_failed kind=bad_body",
+            ),
         ];
         for (event, expected) in cases {
             assert_eq!(event.to_string(), expected);

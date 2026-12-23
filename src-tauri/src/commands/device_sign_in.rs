@@ -3,13 +3,14 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::session::commit_sign_in;
+use super::session::{commit_sign_in, record_sign_in_failure, storage_failure_kind};
 use crate::actions::in_account;
 use crate::auth::credentials::Credential;
 use crate::auth::device_flow::{Cancel, DeviceFlow, DeviceGrant, Failure, Stop, build_http_client};
 use crate::auth::session;
 use crate::config::Config;
 use crate::db::permissions;
+use crate::diagnostics::event::{DbOp, SignInFailureKind, SignInMethod};
 use crate::dto::{
     DeviceCode, DeviceSignInFailed, DeviceSignInFailure, ProjectScopeStatus, SignInError,
 };
@@ -40,6 +41,26 @@ fn failure_for(error: SignInError) -> DeviceSignInFailure {
     }
 }
 
+/// `None` when what the user did ended the flow.
+fn failure_kind(failure: &DeviceSignInFailure) -> Option<SignInFailureKind> {
+    match failure {
+        DeviceSignInFailure::Offline => Some(SignInFailureKind::Offline),
+        DeviceSignInFailure::RateLimited { .. } => Some(SignInFailureKind::RateLimited),
+        DeviceSignInFailure::ServerError => Some(SignInFailureKind::ServerError),
+        DeviceSignInFailure::Storage { cause } => Some(storage_failure_kind(*cause)),
+        DeviceSignInFailure::ScopeMismatch => Some(SignInFailureKind::ScopeMismatch),
+        DeviceSignInFailure::Disabled => Some(SignInFailureKind::Disabled),
+        DeviceSignInFailure::Other => Some(SignInFailureKind::Other),
+        DeviceSignInFailure::Denied
+        | DeviceSignInFailure::Expired
+        | DeviceSignInFailure::OtherAccount { .. } => None,
+    }
+}
+
+fn record_failure(failure: &DeviceSignInFailure) {
+    record_sign_in_failure(SignInMethod::DeviceFlow, failure_kind(failure));
+}
+
 fn emit_failure(app: &AppHandle, reason: DeviceSignInFailure) {
     let _ = app.emit(DEVICE_SIGN_IN_FAILED_EVENT, DeviceSignInFailed { reason });
 }
@@ -61,7 +82,7 @@ async fn finish_device_sign_in(
     commit_sign_in(app, prepared).await?;
     if enable_read_project_changes {
         let state = app.state::<AppState>();
-        in_account(&state.db, |conn| {
+        in_account(&state.db, DbOp::Write, |conn| {
             permissions::set_scope_status(conn, ProjectScopeStatus::Granted)?;
             permissions::set_enabled(conn, true)?;
             Ok(())
@@ -113,6 +134,7 @@ async fn run_flow(
     };
     app.state::<AppState>().end_device_flow(id);
     if let Err(failure) = result {
+        record_failure(&failure);
         emit_failure(&app, failure);
     }
 }
@@ -172,7 +194,9 @@ async fn start_flow(
         }
         Err(failure) => {
             state.end_device_flow(id);
-            Err(failure.into_dto())
+            let failure = failure.into_dto();
+            record_failure(&failure);
+            Err(failure)
         }
     }
 }
@@ -197,6 +221,46 @@ mod tests {
             },
         ] {
             assert_eq!(failure_for(error), DeviceSignInFailure::ScopeMismatch);
+        }
+    }
+
+    #[test]
+    fn should_log_a_device_sign_in_failure_only_when_the_user_did_not_cause_it() {
+        let logged = [
+            (DeviceSignInFailure::Offline, "offline"),
+            (
+                DeviceSignInFailure::RateLimited {
+                    resume_at: "2026-12-13T15:42:00Z".to_owned(),
+                },
+                "rate_limited",
+            ),
+            (DeviceSignInFailure::ServerError, "server_error"),
+            (
+                DeviceSignInFailure::Storage {
+                    cause: crate::dto::StorageCause::CredentialStore,
+                },
+                "credential_store",
+            ),
+            (DeviceSignInFailure::ScopeMismatch, "scope_mismatch"),
+            (DeviceSignInFailure::Disabled, "disabled"),
+            (DeviceSignInFailure::Other, "other"),
+        ];
+        for (failure, word) in logged {
+            assert_eq!(
+                failure_kind(&failure).map(SignInFailureKind::as_str),
+                Some(word),
+                "{failure:?}"
+            );
+        }
+        for failure in [
+            DeviceSignInFailure::Denied,
+            DeviceSignInFailure::Expired,
+            DeviceSignInFailure::OtherAccount {
+                signed_in: "octo".to_owned(),
+                attempted: "hubot".to_owned(),
+            },
+        ] {
+            assert_eq!(failure_kind(&failure), None, "{failure:?}");
         }
     }
 

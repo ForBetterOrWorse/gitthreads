@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 
+use crate::diagnostics::event::CredentialOp;
+use crate::diagnostics::{self, DiagEvent};
 use crate::dto::AuthMethod;
 
 /// One credential item per GitHub account: Keychain user `github-token-<id>`, mock file
@@ -184,6 +186,10 @@ pub trait CredentialStore: Send + Sync {
     fn delete(&self, account_id: i64) -> Result<(), CredentialError>;
 }
 
+pub(super) fn record_failure(op: CredentialOp) {
+    diagnostics::record(DiagEvent::CredentialFailed { op });
+}
+
 fn keychain_user(account_id: i64) -> String {
     format!("{TOKEN_ITEM_STEM}-{account_id}")
 }
@@ -203,10 +209,8 @@ impl KeychainStore {
         keyring::Entry::new(&self.service, &keychain_user(account_id))
             .map_err(|_| CredentialError::Unavailable)
     }
-}
 
-impl CredentialStore for KeychainStore {
-    fn get(&self, account_id: i64) -> Result<Option<Credential>, CredentialError> {
+    fn read(&self, account_id: i64) -> Result<Option<Credential>, CredentialError> {
         match self.entry(account_id)?.get_password() {
             Ok(value) => Ok(Some(Credential::decode(&value))),
             Err(keyring::Error::NoEntry) => Ok(None),
@@ -214,10 +218,22 @@ impl CredentialStore for KeychainStore {
         }
     }
 
-    fn set(&self, account_id: i64, credential: &Credential) -> Result<(), CredentialError> {
+    fn write(&self, account_id: i64, credential: &Credential) -> Result<(), CredentialError> {
         self.entry(account_id)?
             .set_password(&credential.encode())
             .map_err(|_| CredentialError::Write)
+    }
+}
+
+impl CredentialStore for KeychainStore {
+    fn get(&self, account_id: i64) -> Result<Option<Credential>, CredentialError> {
+        self.read(account_id)
+            .inspect_err(|_| record_failure(CredentialOp::Read))
+    }
+
+    fn set(&self, account_id: i64, credential: &Credential) -> Result<(), CredentialError> {
+        self.write(account_id, credential)
+            .inspect_err(|_| record_failure(CredentialOp::Write))
     }
 
     fn delete(&self, account_id: i64) -> Result<(), CredentialError> {
@@ -275,11 +291,13 @@ impl CredentialStore for FileStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(_) => Err(CredentialError::Read),
         }
+        .inspect_err(|_| record_failure(CredentialOp::Read))
     }
 
     fn set(&self, account_id: i64, credential: &Credential) -> Result<(), CredentialError> {
         self.write(account_id, &credential.encode())
             .map_err(|_| CredentialError::Write)
+            .inspect_err(|_| record_failure(CredentialOp::Write))
     }
 
     fn delete(&self, account_id: i64) -> Result<(), CredentialError> {
@@ -294,6 +312,7 @@ impl CredentialStore for FileStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostics::test_log::lines_on_this_thread;
 
     const ID: i64 = 42;
 
@@ -391,6 +410,30 @@ mod tests {
         let error = store.set(ID, &Credential::pat("ghp_mock")).unwrap_err();
         assert!(!error.to_string().contains("ghp_mock"));
         assert!(!format!("{error:?}").contains("ghp_mock"));
+    }
+
+    #[test]
+    fn should_record_one_line_for_a_failed_read_or_write_and_none_for_a_missing_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FileStore::in_dir(dir.path());
+        let missing = lines_on_this_thread(|| {
+            assert_eq!(encoded(store.get(ID)), Ok(None));
+        });
+        assert_eq!(missing, Vec::<String>::new());
+
+        // A folder where the token file belongs can be neither read nor written.
+        fs::create_dir(store.path(ID)).unwrap();
+        let read = lines_on_this_thread(|| {
+            assert_eq!(encoded(store.get(ID)), Err(CredentialError::Read));
+        });
+        assert_eq!(read, ["WARN credential.failed op=read"]);
+        let write = lines_on_this_thread(|| {
+            assert_eq!(
+                store.set(ID, &Credential::pat("ghp_mock")),
+                Err(CredentialError::Write)
+            );
+        });
+        assert_eq!(write, ["WARN credential.failed op=write"]);
     }
 
     fn oauth(refresh: bool) -> Credential {

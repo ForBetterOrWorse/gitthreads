@@ -16,7 +16,7 @@ use super::parse::{GithubStatus, ParseError, parse};
 use crate::actions::Clock;
 use crate::app_update::wait_until_next_check;
 use crate::diagnostics::event::FailureKind;
-use crate::diagnostics::{DiagEvent, record};
+use crate::diagnostics::{DiagEvent, LastFailure};
 use crate::dto::GithubStatusCheck;
 use crate::sync::poller::Sleeper;
 use crate::timestamp::rfc3339_secs;
@@ -73,6 +73,14 @@ impl CheckError {
             | CheckError::Parse(_) => FailureKind::BadBody,
         }
     }
+
+    /// The HTTP status, when the server answered with an error.
+    fn status(&self) -> Option<u16> {
+        match self {
+            CheckError::Fetch(FetchError::Status(status)) => Some(status.as_u16()),
+            _ => None,
+        }
+    }
 }
 
 async fn check(source: &impl StatusSource) -> Result<GithubStatus, CheckError> {
@@ -97,6 +105,7 @@ pub async fn run(
     sleeper: impl Sleeper,
     emit: impl Fn(),
 ) {
+    let mut last_failure = LastFailure::default();
     while !stopped.load(Ordering::SeqCst) {
         visible
             .wait_for(|visible| *visible)
@@ -109,10 +118,20 @@ pub async fn run(
         }
         match result {
             Ok(status) => {
+                last_failure.succeeded();
                 *last_check.lock().unwrap_or_else(PoisonError::into_inner) =
                     Some(GoodCheck { status, started });
             }
-            Err(error) => record(DiagEvent::StatusCheckFailed { kind: error.kind() }),
+            Err(error) => {
+                let kind = error.kind();
+                last_failure.failed(
+                    kind,
+                    DiagEvent::StatusCheckFailed {
+                        kind,
+                        status: error.status(),
+                    },
+                );
+            }
         }
         emit();
         let next_at = started + CHECK_INTERVAL;
@@ -201,6 +220,7 @@ mod tests {
     use reqwest::StatusCode;
 
     use super::*;
+    use crate::diagnostics::test_log::lines_on_this_thread;
     use crate::github_status::fetch::SummaryFuture;
     use crate::sync::poller::SleepFuture;
     use jiff::SignedDuration;
@@ -333,6 +353,38 @@ mod tests {
         assert_eq!(source.requests(), 2);
         assert_eq!(*time.sleeps.lock().unwrap(), [Duration::from_secs(300); 2]);
         assert_eq!(last.started, start_time() + SignedDuration::from_mins(5));
+    }
+
+    #[test]
+    fn should_log_a_status_failure_only_when_its_kind_changes() {
+        let status = |code: StatusCode| Err(FetchError::Status(code));
+        let offline = || Err(FetchError::Network("connect"));
+        // One thread runs the whole case, so the capture holds only its own lines.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let lines = lines_on_this_thread(|| {
+            runtime.block_on(async {
+                let stopped = Arc::new(AtomicBool::new(false));
+                let time = FakeTime::new(&stopped, 5, false);
+                let source = FakeSource::new(vec![
+                    bad_gateway(),
+                    status(StatusCode::SERVICE_UNAVAILABLE),
+                    offline(),
+                    Ok(NORMAL.to_owned()),
+                    offline(),
+                ]);
+                run_to_end(&source, &time, stopped).await;
+            });
+        });
+        assert_eq!(
+            lines,
+            [
+                "INFO status.check_failed kind=server_error status=502",
+                "INFO status.check_failed kind=offline",
+                "INFO status.check_failed kind=offline",
+            ]
+        );
     }
 
     #[tokio::test]

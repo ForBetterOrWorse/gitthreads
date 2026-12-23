@@ -51,11 +51,24 @@ words! {
         SignInUnreadable => "sign_in_unreadable",
         Io => "io",
         Database => "database",
+        BadSignature => "bad_signature",
+        NotPermitted => "not_permitted",
         Other => "other",
     }
 }
 
 words! { Api { Rest => "rest", Graphql => "graphql" } }
+words! {
+    /// What kept a sync from reaching GitHub.
+    OfflineCause {
+        Dns => "dns",
+        ConnectTimeout => "connect_timeout",
+        Connect => "connect",
+        BodyTimeout => "body_timeout",
+        Timeout => "timeout",
+        TokenRefresh => "token_refresh",
+    }
+}
 words! {
     /// The `type` of a GitHub GraphQL error. Types the app doesn't act on are `Other`, so GitHub's
     /// text never reaches the log.
@@ -65,14 +78,18 @@ words! {
         Untyped => "untyped",
     }
 }
-words! { DbOpenFailure {
-    Busy => "busy",
-    Corrupt => "corrupt",
-    ReadOnly => "read_only",
-    DiskFull => "disk_full",
-    CannotOpen => "cannot_open",
-    Other => "other",
-} }
+words! {
+    /// What kind of database or file error stopped an open, a read, or a write.
+    DbFailureKind {
+        Busy => "busy",
+        Corrupt => "corrupt",
+        ReadOnly => "read_only",
+        DiskFull => "disk_full",
+        CannotOpen => "cannot_open",
+        Other => "other",
+    }
+}
+words! { DbOp { Read => "read", Write => "write" } }
 words! { SignInMethod { Token => "token", DeviceFlow => "device_flow" } }
 words! { EraseStep {
     Marker => "marker",
@@ -80,6 +97,27 @@ words! { EraseStep {
     Pointer => "pointer",
     Store => "store",
     Folder => "folder",
+} }
+words! { CredentialOp { Read => "read", Write => "write", Delete => "delete" } }
+words! {
+    /// Why a sign-in attempt failed, for failures the user's own input didn't cause.
+    SignInFailureKind {
+        Offline => "offline",
+        RateLimited => "rate_limited",
+        ServerError => "server_error",
+        DiskFull => "disk_full",
+        CredentialStore => "credential_store",
+        Storage => "storage",
+        ScopeMismatch => "scope_mismatch",
+        Disabled => "disabled",
+        Other => "other",
+    }
+}
+words! { ExpiryReason {
+    RefreshRefused => "refresh_refused",
+    RefreshExpired => "refresh_expired",
+    TokenRefused => "token_refused",
+    CredentialMissing => "credential_missing",
 } }
 words! { RateLimitResource {
     Core => "core",
@@ -291,14 +329,32 @@ pub enum DiagEvent {
     DbOpened {
         schema_version: u32,
         migrated_from: Option<u32>,
+        size_mb: Option<u32>,
     },
     DbOpenFailed {
-        kind: DbOpenFailure,
+        kind: DbFailureKind,
+    },
+    DbFailed {
+        op: DbOp,
+        kind: DbFailureKind,
     },
     SessionSignedIn {
         method: SignInMethod,
     },
     SessionSignedOut,
+    SignInFailed {
+        method: SignInMethod,
+        kind: SignInFailureKind,
+    },
+    /// The session went from signed in to an expired sign-in. `status` is set when an HTTP answer
+    /// caused it.
+    SessionExpired {
+        reason: ExpiryReason,
+        status: Option<u16>,
+    },
+    CredentialFailed {
+        op: CredentialOp,
+    },
     SessionErase {
         step: EraseStep,
         ok: bool,
@@ -325,6 +381,7 @@ pub enum DiagEvent {
         stage: &'static str,
         kind: FailureKind,
         consecutive: u32,
+        cause: Option<OfflineCause>,
     },
     SyncRecovered {
         after: u32,
@@ -375,9 +432,11 @@ pub enum DiagEvent {
     NewsCheckFailed {
         source: NewsSource,
         kind: FailureKind,
+        status: Option<u16>,
     },
     StatusCheckFailed {
         kind: FailureKind,
+        status: Option<u16>,
     },
     UpdateFailed {
         step: UpdateStep,
@@ -434,6 +493,10 @@ impl DiagEvent {
             | Self::MemoryChanged { .. } => Level::Info,
             Self::SessionErase { ok: true, .. } => Level::Info,
             Self::AppPreviousSession
+            | Self::DbFailed { .. }
+            | Self::SignInFailed { .. }
+            | Self::SessionExpired { .. }
+            | Self::CredentialFailed { .. }
             | Self::RequestFailed { .. }
             | Self::RateLimitHold { .. }
             | Self::SyncFailed { .. }
@@ -471,16 +534,32 @@ impl fmt::Display for DiagEvent {
             Self::DbOpened {
                 schema_version,
                 migrated_from,
+                size_mb,
             } => {
                 write!(f, "db.opened schema_version={schema_version}")?;
                 if let Some(from) = migrated_from {
                     write!(f, " migrated_from={from}")?;
                 }
+                if let Some(size) = size_mb {
+                    write!(f, " size_mb={size}")?;
+                }
                 Ok(())
             }
             Self::DbOpenFailed { kind } => write!(f, "db.open_failed kind={kind}"),
+            Self::DbFailed { op, kind } => write!(f, "db.failed op={op} kind={kind}"),
             Self::SessionSignedIn { method } => write!(f, "session.signed_in method={method}"),
             Self::SessionSignedOut => f.write_str("session.signed_out"),
+            Self::SignInFailed { method, kind } => {
+                write!(f, "session.sign_in_failed method={method} kind={kind}")
+            }
+            Self::SessionExpired { reason, status } => {
+                write!(f, "session.expired reason={reason}")?;
+                if let Some(status) = status {
+                    write!(f, " status={status}")?;
+                }
+                Ok(())
+            }
+            Self::CredentialFailed { op } => write!(f, "credential.failed op={op}"),
             Self::SessionErase { step, ok } => write!(f, "session.erase step={step} ok={ok}"),
             Self::RequestFailed {
                 api,
@@ -525,10 +604,17 @@ impl fmt::Display for DiagEvent {
                 stage,
                 kind,
                 consecutive,
-            } => write!(
-                f,
-                "sync.failed stage={stage} kind={kind} consecutive={consecutive}"
-            ),
+                cause,
+            } => {
+                write!(
+                    f,
+                    "sync.failed stage={stage} kind={kind} consecutive={consecutive}"
+                )?;
+                if let Some(cause) = cause {
+                    write!(f, " cause={cause}")?;
+                }
+                Ok(())
+            }
             Self::SyncRecovered { after } => write!(f, "sync.recovered after={after}"),
             Self::SyncLaunched {
                 pages,
@@ -568,10 +654,24 @@ impl fmt::Display for DiagEvent {
                 f,
                 "action.failed action={action} kind={kind} attempt={attempt}"
             ),
-            Self::NewsCheckFailed { source, kind } => {
-                write!(f, "news.check_failed source={source} kind={kind}")
+            Self::NewsCheckFailed {
+                source,
+                kind,
+                status,
+            } => {
+                write!(f, "news.check_failed source={source} kind={kind}")?;
+                if let Some(status) = status {
+                    write!(f, " status={status}")?;
+                }
+                Ok(())
             }
-            Self::StatusCheckFailed { kind } => write!(f, "status.check_failed kind={kind}"),
+            Self::StatusCheckFailed { kind, status } => {
+                write!(f, "status.check_failed kind={kind}")?;
+                if let Some(status) = status {
+                    write!(f, " status={status}")?;
+                }
+                Ok(())
+            }
             Self::UpdateFailed { step, kind } => {
                 write!(f, "update.failed step={step} kind={kind}")
             }

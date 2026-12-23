@@ -4,15 +4,17 @@ use crate::actions::in_account;
 use crate::alerts;
 use crate::commands::settings;
 use crate::db::permissions;
+use crate::diagnostics::event::DbOp;
 use secrecy::SecretString;
 
 use crate::auth::credentials::Credential;
 use crate::auth::session::{self, PreparedSignIn};
 use crate::auth::token::trimmed;
-use crate::diagnostics::event::SignInMethod;
+use crate::diagnostics::event::{SignInFailureKind, SignInMethod};
 use crate::diagnostics::{self, DiagEvent};
 use crate::dto::{
-    AuthMethod, LaunchState, Session, SessionStatus, SignInError, SignOutError, TokenCheck,
+    AuthMethod, LaunchState, Session, SessionStatus, SignInError, SignOutError, StorageCause,
+    TokenCheck,
 };
 use crate::state::AppState;
 use crate::storage::webview_store_id;
@@ -40,26 +42,66 @@ pub async fn get_session(app: AppHandle) -> Session {
     state.session.read().await.clone()
 }
 
+pub fn storage_failure_kind(cause: StorageCause) -> SignInFailureKind {
+    match cause {
+        StorageCause::DiskFull => SignInFailureKind::DiskFull,
+        StorageCause::CredentialStore => SignInFailureKind::CredentialStore,
+        StorageCause::Other => SignInFailureKind::Storage,
+    }
+}
+
+/// `None` when what the user entered or did caused the refusal.
+fn token_failure_kind(error: &SignInError) -> Option<SignInFailureKind> {
+    match error {
+        SignInError::Offline => Some(SignInFailureKind::Offline),
+        SignInError::RateLimited { .. } => Some(SignInFailureKind::RateLimited),
+        SignInError::ServerError => Some(SignInFailureKind::ServerError),
+        SignInError::Storage { cause } => Some(storage_failure_kind(*cause)),
+        SignInError::Invalid
+        | SignInError::NotClassic
+        | SignInError::SameToken
+        | SignInError::MissingScopes { .. }
+        | SignInError::ExtraScopes { .. }
+        | SignInError::OtherAccount { .. } => None,
+    }
+}
+
+pub fn record_sign_in_failure(method: SignInMethod, kind: Option<SignInFailureKind>) {
+    if let Some(kind) = kind {
+        diagnostics::record(DiagEvent::SignInFailed { method, kind });
+    }
+}
+
+fn record_token_failure(error: &SignInError) {
+    record_sign_in_failure(SignInMethod::Token, token_failure_kind(error));
+}
+
 #[tauri::command]
 pub async fn validate_token(
     app: AppHandle,
     token: SecretString,
 ) -> Result<TokenCheck, SignInError> {
     let state = app.state::<AppState>();
-    session::check_token(&state.session_context(), &token).await
+    session::check_token(&state.session_context(), &token)
+        .await
+        .inspect_err(record_token_failure)
 }
 
 #[tauri::command]
 pub async fn sign_in(app: AppHandle, token: SecretString) -> Result<Session, SignInError> {
     let state = app.state::<AppState>();
-    let prepared = session::prepare_sign_in(
-        &state.session_context(),
-        Credential::Pat {
-            token: trimmed(&token),
-        },
-    )
-    .await?;
-    commit_sign_in(&app, prepared).await
+    async {
+        let prepared = session::prepare_sign_in(
+            &state.session_context(),
+            Credential::Pat {
+                token: trimmed(&token),
+            },
+        )
+        .await?;
+        commit_sign_in(&app, prepared).await
+    }
+    .await
+    .inspect_err(record_token_failure)
 }
 
 /// Stores a validated sign-in and makes its account the signed-in one, moves the app to that
@@ -79,7 +121,7 @@ pub async fn commit_sign_in(
     let credential_lock = state.auth.lock_credential().await;
     // A new token for the same account can add or drop `read:project`, which changes the setting
     // while the window stays on the same page.
-    let project_settings_before = in_account(&state.db, permissions::read).ok();
+    let project_settings_before = in_account(&state.db, DbOp::Read, permissions::read).ok();
     // The sign-in screen runs in the sign-in screen's store, so no webview holds the account's
     // store when a marked folder's erase is finished here. WebKit may still be tearing down the
     // erased account's last page, which `remove_store` waits out.
@@ -209,4 +251,51 @@ async fn finish_sign_out(
     drop(current);
     alerts::update_badge(app, 0);
     announce_session(app, &signed_out).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_log_a_token_sign_in_failure_only_when_the_user_did_not_cause_it() {
+        let storage = |cause| SignInError::Storage { cause };
+        let logged = [
+            (SignInError::Offline, "offline"),
+            (
+                SignInError::RateLimited {
+                    resume_at: "2026-12-13T15:42:00Z".to_owned(),
+                },
+                "rate_limited",
+            ),
+            (SignInError::ServerError, "server_error"),
+            (storage(StorageCause::DiskFull), "disk_full"),
+            (storage(StorageCause::CredentialStore), "credential_store"),
+            (storage(StorageCause::Other), "storage"),
+        ];
+        for (error, word) in logged {
+            assert_eq!(
+                token_failure_kind(&error).map(SignInFailureKind::as_str),
+                Some(word),
+                "{error:?}"
+            );
+        }
+        for error in [
+            SignInError::Invalid,
+            SignInError::NotClassic,
+            SignInError::SameToken,
+            SignInError::MissingScopes {
+                missing: vec!["repo".to_owned()],
+            },
+            SignInError::ExtraScopes {
+                extra: vec!["user".to_owned()],
+            },
+            SignInError::OtherAccount {
+                signed_in: "octo".to_owned(),
+                attempted: "hubot".to_owned(),
+            },
+        ] {
+            assert_eq!(token_failure_kind(&error), None, "{error:?}");
+        }
+    }
 }

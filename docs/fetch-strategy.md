@@ -10,6 +10,7 @@ This doc is the one place that says when GitThreads sends a request, how often, 
 - **Stay inside a budget.** Checks after a poll stop before GitHub's GraphQL budget runs low, and each run takes a capped share of it.
 - **One gate holds every GitHub API request during a rate limit.** It keeps one hold per API and lengthens a repeated limit. The public sites (news feeds, status page, update server) are outside it, because they are not the GitHub API and carry no token.
 - **Retries never outpace the schedule.** Background work backs off and never retries faster than its normal interval. Work the user is waiting on retries a fixed number of times. Only those retries and the rate-limit gate add jitter. Background clients are already spread out, because each keeps the phase of its own launch (`docs/adr/2026-12-07-sync-timing-and-retries.md`).
+- **Connecting has its own limit.** A GitHub API connection that does not open within `CONNECT_TIMEOUT` fails before the whole request's time limit, so the diagnostic log can tell a connection that never opened from a request that got no answer.
 - **Long schedules follow the wall clock.** News and update checks sleep at most 15 minutes at a time and reread the clock, so a computer that slept checks soon after it wakes.
 
 ## Schedule

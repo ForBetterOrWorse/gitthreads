@@ -5,7 +5,8 @@ use tauri::{AppHandle, Manager};
 
 use crate::actions::{self, NetworkAction};
 use crate::alerts;
-use crate::db::{account, attention_events, threads};
+use crate::db::{account, attention_events, log_failure, threads};
+use crate::diagnostics::event::DbOp;
 use crate::dto::{
     ActionOutcome, AttentionCategory, Inbox, RateLimitHold, SendQueuedResult, SyncStatus,
 };
@@ -24,10 +25,10 @@ pub fn read_inbox(
 ) -> Result<Inbox, AppError> {
     let db = lock_db(db);
     let (threads, queue_failing) = match db.as_ref() {
-        Some(conn) => match account::get(conn)? {
+        Some(conn) => match log_failure(DbOp::Read, account::get(conn))? {
             Some(_) => (
-                threads::list_for_ui(conn)?,
-                actions::queue_failing(conn, next_sync_at)?,
+                log_failure(DbOp::Read, threads::list_for_ui(conn))?,
+                log_failure(DbOp::Read, actions::queue_failing(conn, next_sync_at))?,
             ),
             None => Default::default(),
         },
@@ -126,7 +127,7 @@ pub fn write_attention_read(
     if category.is_whole_thread() {
         return Err(AppError::WholeThreadAttention);
     }
-    actions::in_account(db, |conn| {
+    actions::in_account(db, DbOp::Write, |conn| {
         attention_events::set_events_read(conn, thread_id, category, event_ids, read)?;
         actions::outcome(conn, &[thread_id.to_owned()])
     })
@@ -140,7 +141,7 @@ pub fn write_clear_attention(
     category: AttentionCategory,
     event_ids: &[String],
 ) -> Result<ActionOutcome, AppError> {
-    actions::in_account(db, |conn| {
+    actions::in_account(db, DbOp::Write, |conn| {
         attention_events::clear_events(conn, thread_id, category, event_ids)?;
         actions::outcome(conn, &[thread_id.to_owned()])
     })

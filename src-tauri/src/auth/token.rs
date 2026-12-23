@@ -112,7 +112,7 @@ pub fn has_real_token_shape(token: &str) -> bool {
 fn sign_in_error(error: RequestError) -> SignInError {
     match error {
         RequestError::Unauthorized => SignInError::Invalid,
-        RequestError::Offline => SignInError::Offline,
+        RequestError::Offline(_) => SignInError::Offline,
         RequestError::RateLimited { resume_at } => SignInError::RateLimited {
             resume_at: rfc3339_secs(resume_at),
         },

@@ -372,7 +372,7 @@ mod tests {
 
         assert!(matches!(
             result.error,
-            Some(CheckError::Request(RequestError::Offline))
+            Some(CheckError::Request(RequestError::Offline(_)))
         ));
         assert_eq!(column(&db, "1", "ci_pr_checked_for"), None);
     }
