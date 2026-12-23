@@ -43,12 +43,13 @@ jobs:
 
   # The pull request checks, on every system, run on the release commit alongside the build,
   # and publish waits for both. The ruleset checked the release PR before the merge, but not
-  # the merged commit, and the release PR skips macOS. Other pushes skip this: the release PR's
-  # own checks rerun when release-pr updates it, so a broken main can't be released.
+  # the merged commit. Other pushes skip this: the release PR's own checks rerun when
+  # release-pr updates it, so a broken main can't be released.
   ci:
     needs: release-please
     if: needs.release-please.outputs.created == 'true'
     permissions:
+      actions: read # requested by the called workflow's rust-systems and ci-passed jobs
       contents: read # the ceiling for the called workflow's jobs
       pull-requests: read # requested by the called workflow's rust-systems job
     # actionlint rejects the `$/` self-repository syntax, so keep `./` and silence zizmor's suggestion.

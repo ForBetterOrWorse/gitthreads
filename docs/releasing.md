@@ -14,7 +14,7 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 - The release PR, `chore(main): release X.Y.Z`, changes only the version, the changelog, and the version bumps in `package.json` and the Cargo files. The code it releases is already on `main`.
 - The first `feat:` or `fix:` merge since the last release makes the `release-pr` job open it. Every later merge, of any type, rebuilds it on the new `main`.
 - Merging it releases all of `main` at that moment, including `chore:` and `docs:` merges that the changelog leaves out.
-- This is the step that reruns CI on the release PR. When a merge broke `main`, the release PR's checks fail, and the ruleset blocks its merge until a fix lands. So `main` gets no separate check run of its own after each merge.
+- This is the step that reruns CI on the release PR. When a merge broke `main`, the release PR's checks fail, and the ruleset blocks its merge until a fix lands. The release PR also needs a macOS pass on this code. If GitHub had no macOS runner, rerun its failed jobs. So `main` gets no separate check run of its own after each merge.
 
 **3. A maintainer merges the release PR to release.**
 
@@ -23,7 +23,7 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 
 **4. The checks and the build run side by side.**
 
-- The `ci` job runs every CI check, on every system, on the release commit. The release PR passed its checks before the merge, but it skips macOS, and the merged commit and the stable Rust toolchain can differ from what that run checked.
+- The `ci` job runs every CI check, on every system, on the release commit. The release PR passed its checks before the merge, but the merged commit and the stable Rust toolchain can differ from what that run checked.
 - The `build` job starts at the same time. It runs on macOS 26, Windows, and Ubuntu 24.04. Each runner checks out the tag, builds, and signs with the updater key. Building releases nothing, so it doesn't wait for the checks.
 - Each leg uploads its files as a workflow artifact.
 
@@ -80,7 +80,7 @@ The workflow needs a GitHub App, two environments, and a ruleset. Without the Ap
 - **The ruleset on `main`** has these rules:
   - It requires a pull request.
   - It allows squash merges only.
-  - It requires the check `ci-passed`, which passes when no other CI job failed or was cancelled.
+  - It requires the check `ci-passed`, which passes when no other CI job failed or was cancelled. A macOS job that got no runner blocks only the release PR (`docs/development.md`, "CI").
 
   In the repository's general settings, squash merging is the only merge method and its default commit message is the pull request title. Together they make each pull request title the one commit release-please reads; GitHub's own default would use a single-commit pull request's commit title instead.
 
