@@ -16,31 +16,47 @@ import { SettingSaveError } from './setting-save-error';
 type RuleRow = { rule: AutoDoneRule; label: string; caption?: string };
 type RuleKind = 'pr-opened' | 'pr-merged' | 'pr-closed' | 'issue-opened' | 'issue-closed';
 
-const OPENED_CAPTION = 'Threads that request your review, assign you, or mention you stay in your inbox.';
+const PR_CLOSED_CAPTION = 'Closed pull requests, except drafts, are marked as done, even if someone comments or pushes later. After that, they show in your inbox only if someone mentions you.';
+const ISSUE_CLOSED_CAPTION = 'Closed issues are marked as done, even if someone comments later. After that, they show in your inbox only if someone mentions you.';
 
-const KIND_LABELS: [RuleKind, string][] = [
-  ['pr-opened', 'Pull requests opened'],
-  ['pr-merged', 'Pull requests merged'],
-  ['pr-closed', 'Pull requests closed'],
-  ['issue-opened', 'Issues opened'],
-  ['issue-closed', 'Issues closed'],
+const KINDS: { kind: RuleKind; label: string; caption: string }[] = [
+  {
+    kind: 'pr-opened',
+    label: 'Pull requests opened',
+    caption: 'New pull requests are marked as done, even if someone pushes to them later. A pull request shows in your inbox only if someone comments on it, reviews it, requests your review, assigns you, or mentions you.',
+  },
+  {
+    kind: 'pr-merged',
+    label: 'Pull requests merged',
+    caption: 'Merged pull requests are marked as done, even if someone comments or pushes later. After that, they show in your inbox only if someone mentions you.',
+  },
+  { kind: 'pr-closed', label: 'Pull requests closed', caption: PR_CLOSED_CAPTION },
+  {
+    kind: 'issue-opened',
+    label: 'Issues opened',
+    caption: 'New issues are marked as done. An issue shows in your inbox only if someone comments on it, assigns you, or mentions you.',
+  },
+  { kind: 'issue-closed', label: 'Issues closed', caption: ISSUE_CLOSED_CAPTION },
 ];
 
 function rowsFor(prefix: 'other' | 'bot'): RuleRow[] {
-  return KIND_LABELS.map(([kind, label]) => ({
-    rule: `${prefix}-${kind}` as AutoDoneRule,
-    label,
-    caption: kind.endsWith('opened') ? OPENED_CAPTION : undefined,
-  }));
+  return KINDS.map(({ kind, label, caption }) => ({ rule: `${prefix}-${kind}` as AutoDoneRule, label, caption }));
 }
+
+// The default switches on the same page already explain each rule.
+const CUSTOM_BOT_ROWS: RuleRow[] = rowsFor('bot').map(({ rule, label }) => ({ rule, label }));
 
 const GROUPS: Record<AutoDonePage, { heading: string; caption?: string; rows: RuleRow[] }> = {
   you: {
     heading: 'Opened by you',
     rows: [
-      { rule: 'your-pr-merged', label: 'Pull requests merged', caption: 'Merged pull requests are marked as done after their branch is deleted.' },
-      { rule: 'your-pr-closed', label: 'Pull requests closed' },
-      { rule: 'your-issue-closed', label: 'Issues closed' },
+      {
+        rule: 'your-pr-merged',
+        label: 'Pull requests merged',
+        caption: 'Merged pull requests are marked as done after their branch is deleted, even if someone comments later. After that, they show in your inbox only if someone mentions you.',
+      },
+      { rule: 'your-pr-closed', label: 'Pull requests closed', caption: PR_CLOSED_CAPTION },
+      { rule: 'your-issue-closed', label: 'Issues closed', caption: ISSUE_CLOSED_CAPTION },
     ],
   },
   people: { heading: 'Opened by other people', rows: rowsFor('other') },
@@ -51,10 +67,10 @@ export function AutoDoneIntro() {
   return (
     <Stack gap="condensed">
       <Text as="p" size="medium" className={styles.intro}>
-        When a pull request or issue is opened, closed, or merged, GitThreads marks it as done on GitHub. Threads that request your review, assign you, or mention you stay in your inbox.
+        GitThreads can automatically mark a thread as done on GitHub if it matches a rule.
       </Text>
       <Text as="p" size="medium" className={styles.intro}>
-        These settings apply only to new activity after you turn them on.
+        These rules only apply to new activity after you turn them on.
       </Text>
     </Stack>
   );
@@ -70,23 +86,29 @@ function AutoDoneRow({ rule, label, caption, headingId, checked, failed, onChang
   return (
     <li className={styles.row}>
       <Stack gap="none">
-        <Stack direction="horizontal" align="center" justify="space-between" gap="spacious">
-          <Text id={labelId} size="medium">
-            {label}
-          </Text>
-          <ToggleSwitch
-            aria-labelledby={`${headingId} ${labelId}`}
-            aria-describedby={failed ? (caption ? `${captionId} ${errorId}` : errorId) : caption ? captionId : undefined}
-            size="small"
-            checked={checked}
-            onChange={(next) => onChange(rule, next)}
-          />
+        <Stack direction="horizontal" align="start" justify="space-between" gap="spacious">
+          <Stack.Item grow className={styles.rowText}>
+            <Stack gap="tight">
+              <Text id={labelId} size="medium">
+                {label}
+              </Text>
+              {caption ? (
+                <Text id={captionId} size="small" className={styles.caption}>
+                  {caption}
+                </Text>
+              ) : null}
+            </Stack>
+          </Stack.Item>
+          <Stack.Item shrink={false}>
+            <ToggleSwitch
+              aria-labelledby={`${headingId} ${labelId}`}
+              aria-describedby={failed ? (caption ? `${captionId} ${errorId}` : errorId) : caption ? captionId : undefined}
+              size="small"
+              checked={checked}
+              onChange={(next) => onChange(rule, next)}
+            />
+          </Stack.Item>
         </Stack>
-        {caption ? (
-          <Text id={captionId} size="small" className={styles.caption}>
-            {caption}
-          </Text>
-        ) : null}
         <SettingSaveError id={errorId} failed={failed} />
       </Stack>
     </li>
@@ -167,7 +189,7 @@ function BotSection({
           ) : undefined
         }
         action={<IconButton size="small" icon={TrashIcon} aria-label={`Remove ${bot.login}`} aria-describedby={removeFailed ? errorId : undefined} onClick={onRemove} />}
-        rows={rowsFor('bot')}
+        rows={CUSTOM_BOT_ROWS}
         isOn={(rule) => bot.rules.some((setting) => setting.rule === rule && setting.enabled)}
         hasFailed={hasFailed}
         onChange={onChange}

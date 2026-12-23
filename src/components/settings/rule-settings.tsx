@@ -130,26 +130,28 @@ function RuleRow({ node, ancestors, parentLabelIds, isOn, hasFailed, onChange }:
   return (
     <li className={isBlock ? styles.group : undefined}>
       <Stack gap="none">
-        <Stack direction="horizontal" align="center" justify="space-between" gap="spacious">
-          <Stack direction="horizontal" align="center" gap="condensed">
-            {node.icon ? <span className={styles.icon}>{node.icon}</span> : null}
-            <Text id={labelId} size="medium" weight={isBlock ? 'semibold' : 'normal'}>
-              {node.name}
-            </Text>
+        <Stack gap="tight">
+          <Stack direction="horizontal" align="center" justify="space-between" gap="spacious">
+            <Stack direction="horizontal" align="center" gap="condensed">
+              {node.icon ? <span className={styles.icon}>{node.icon}</span> : null}
+              <Text id={labelId} size="medium" weight={isBlock ? 'semibold' : 'normal'}>
+                {node.name}
+              </Text>
+            </Stack>
+            <ToggleSwitch
+              aria-labelledby={labelIds.join(' ')}
+              aria-describedby={failed ? (node.caption ? `${captionId} ${errorId}` : errorId) : node.caption ? captionId : undefined}
+              size="small"
+              checked={checked}
+              onChange={(next) => onChange(ancestors, node, next)}
+            />
           </Stack>
-          <ToggleSwitch
-            aria-labelledby={labelIds.join(' ')}
-            aria-describedby={failed ? (node.caption ? `${captionId} ${errorId}` : errorId) : node.caption ? captionId : undefined}
-            size="small"
-            checked={checked}
-            onChange={(next) => onChange(ancestors, node, next)}
-          />
+          {node.caption ? (
+            <Text id={captionId} size="small" className={styles.caption}>
+              {node.caption}
+            </Text>
+          ) : null}
         </Stack>
-        {node.caption ? (
-          <Text id={captionId} size="small" className={styles.caption}>
-            {node.caption}
-          </Text>
-        ) : null}
         {hasFailed ? <SettingSaveError id={errorId} failed={failed} /> : null}
       </Stack>
       {node.children.length > 0 ? (
