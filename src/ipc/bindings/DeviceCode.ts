@@ -3,8 +3,4 @@
 /**
  * What the user needs to approve a device sign-in. The `device_code` stays in Rust.
  */
-export type DeviceCode = { userCode: string, verificationUri: string, 
-/**
- * RFC 3339.
- */
-expiresAt: string, };
+export type DeviceCode = { userCode: string, verificationUri: string, };

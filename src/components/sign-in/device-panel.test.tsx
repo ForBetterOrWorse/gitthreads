@@ -9,7 +9,7 @@ import { emitMockEvent, installTauriMocks } from '../../test/tauri-mocks';
 import { LiveRegion } from '../live-region/live-region';
 import { DevicePanel } from './device-panel';
 
-const code: DeviceCode = { userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: '2026-11-17T12:15:00Z' };
+const code: DeviceCode = { userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device' };
 const account = { id: 1, login: 'octocat', avatarUrl: 'https://example.test/a.png' };
 const signedIn: Session = { status: 'signedIn', account, authMethod: 'oauth', tokenExpiresAt: null, mockMode: true };
 

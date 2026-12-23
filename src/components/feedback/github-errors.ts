@@ -28,6 +28,9 @@ export type ErrorSubject = {
   itemType: SubjectType;
 };
 
+/** A GitHub error a message can describe. A session that ended and a thread that left the data get no message, so neither reaches here. */
+export type DescribableError = Exclude<ConversationError, { kind: 'gone' | 'sessionEnded' }>;
+
 export type ErrorContext = {
   authMethod: AuthMethod | null;
   /** The content is on screen, so the message is a warning banner above it rather than a stand-in for the content. */
@@ -41,7 +44,7 @@ export type ErrorContext = {
   /** The token panel can be opened from here. */
   canUseToken: boolean;
   /** Errors that banners above this message already state, such as the app's rate limit banner or the pane's banner. */
-  statedAbove: ConversationError[];
+  statedAbove: DescribableError[];
 };
 
 const TARGET_PHRASES: Record<ErrorSubject['target'], string> = {
@@ -114,7 +117,7 @@ function serverErrorState(context: ErrorContext): Retrying {
 }
 
 /** Two errors give the reader the same reason. An `other` error's reason is its message. */
-function sameReason(a: ConversationError, b: ConversationError): boolean {
+function sameReason(a: DescribableError, b: DescribableError): boolean {
   return a.kind === b.kind && (a.kind !== 'other' || (b.kind === 'other' && a.message === b.message));
 }
 
@@ -125,13 +128,13 @@ function sentence(text: string): string {
 const SAVED_COPY_NOTE = 'This may be out of date.';
 
 /**
- * `null` when the pane shows nothing: the sign-in screen answers a session that ended, the inbox reload answers a thread that left
- * the data, the app banner answers a saved sign-in the app can't read while content is on screen, and a banner above already gives the reason for content that is still on screen.
+ * `null` when the pane shows nothing: with content on screen, the app banners answer a lost connection and a saved sign-in the app
+ * can't read, and a banner above already gives the reason for content that is still on screen.
  *
  * A banner above that gives the same reason leaves missing content a muted title, since one reason said twice reads as two problems.
  * Under a banner with another reason, missing content is a warning, because a red section below a yellow banner looks like the worse problem.
  */
-export function describeGithubError(error: ConversationError, subject: ErrorSubject, context: ErrorContext): ErrorEntry | null {
+export function describeGithubError(error: DescribableError, subject: ErrorSubject, context: ErrorContext): ErrorEntry | null {
   const entry = describeAlone(error, subject, context);
   if (entry === null || context.statedAbove.length === 0) {
     return entry;
@@ -142,7 +145,7 @@ export function describeGithubError(error: ConversationError, subject: ErrorSubj
   return entry.variant === 'critical' ? { ...entry, variant: 'warning' } : entry;
 }
 
-function describeAlone(error: ConversationError, subject: ErrorSubject, context: ErrorContext): ErrorEntry | null {
+function describeAlone(error: DescribableError, subject: ErrorSubject, context: ErrorContext): ErrorEntry | null {
   const { contentShown, savedCopy } = context;
   const phrase = TARGET_PHRASES[subject.target];
   const noun = itemNoun(subject.itemType);
@@ -152,9 +155,6 @@ function describeAlone(error: ConversationError, subject: ErrorSubject, context:
   const withNote = (text: string) => (savedCopy ? `${text} ${SAVED_COPY_NOTE}` : text);
 
   switch (error.kind) {
-    case 'gone':
-    case 'sessionEnded':
-      return null;
     case 'offline':
       if (contentShown) {
         return null;

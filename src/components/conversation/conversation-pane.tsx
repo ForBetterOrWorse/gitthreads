@@ -1,7 +1,6 @@
 import { VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import { isNotificationEvent, isThreadUnread, isWholeThread } from '../../inbox/home-of';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { itemKey, listNoun, resolveItem } from '../../inbox/select-items';
@@ -9,7 +8,7 @@ import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
-import { type ActionId, type ErrorEntry, describeGithubError } from '../feedback/github-errors';
+import { type ActionId, type DescribableError, type ErrorEntry, describeGithubError } from '../feedback/github-errors';
 import type { Message, MessageAction } from '../feedback/message';
 import { MessageBanner } from '../feedback/message-banner';
 import { MissingContent } from '../feedback/missing-content';
@@ -25,6 +24,7 @@ import { NewUpdatesBanner } from './new-updates-banner';
 import { PrChecks } from './pr-checks';
 import { useAttentionExpansion } from './use-attention-expansion';
 import { useConversation } from './use-conversation';
+import type { FetchError } from '../../hooks/use-github-fetch';
 import { useGithubUnavailableReason, useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 
 function ProjectChangesFooter({ kind }: { kind: 'issue' | 'pullRequest' }) {
@@ -52,8 +52,8 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const item = useMemo(() => (openId === null ? null : resolveItem(applyPending(threads, pending), openId)), [threads, pending, openId]);
   const thread = item?.thread ?? null;
   const threadId = thread?.id ?? null;
-  const [prChecksError, setPrChecksError] = useState<{ threadId: string; error: ConversationError } | null>(null);
-  const reportPullRequestError = useCallback((error: ConversationError | null) => setPrChecksError(error === null || threadId === null ? null : { threadId, error }), [threadId]);
+  const [prChecksError, setPrChecksError] = useState<{ threadId: string; error: FetchError } | null>(null);
+  const reportPullRequestError = useCallback((error: FetchError | null) => setPrChecksError(error === null || threadId === null ? null : { threadId, error }), [threadId]);
   // An item of an event category shows only its events. A whole-thread item, an item whose events only the notification shows
   // (a mention on a commit or release has no entry in the conversation), and a thread item show the whole conversation.
   const attention = item?.attention ?? null;
@@ -78,10 +78,10 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // The app banner says when GitHub's rate limit holds every request, so the pane leaves that reason to it. Offline replaces that banner, so then the pane says it.
   const rateLimitResumeAt = useShownRateLimit();
   const unavailableReason = useGithubUnavailableReason();
-  const statedByApp = useMemo<ConversationError[]>(() => (rateLimitResumeAt === null ? [] : [{ kind: 'rateLimited', resumeAt: rateLimitResumeAt }]), [rateLimitResumeAt]);
+  const statedByApp = useMemo<DescribableError[]>(() => (rateLimitResumeAt === null ? [] : [{ kind: 'rateLimited', resumeAt: rateLimitResumeAt }]), [rateLimitResumeAt]);
   // With nothing to show, the error replaces the conversation. With a conversation, it is a warning banner above it.
   // The reader's Try again moves focus to the body so it is not lost with the button, and a failed retry moves it to the new message.
-  const shownError: ConversationError | null = error ?? (waitingForSignIn ? { kind: 'signInUnreadable' } : null);
+  const shownError: DescribableError | null = error ?? (waitingForSignIn ? { kind: 'signInUnreadable' } : null);
   const entry =
     thread !== null && shownError !== null
       ? describeGithubError(

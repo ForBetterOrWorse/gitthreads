@@ -5,11 +5,10 @@ import { SkeletonText } from '@primer/react/experimental';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { Check } from '../../ipc/bindings/Check';
-import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
 import { type FetchError, useGithubFetch } from '../../hooks/use-github-fetch';
 import { fetchPrChecks } from '../../ipc/commands';
-import { type ActionId, describeGithubError } from '../feedback/github-errors';
+import { type ActionId, type DescribableError, describeGithubError } from '../feedback/github-errors';
 import type { MessageAction } from '../feedback/message';
 import { MessageBanner } from '../feedback/message-banner';
 import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
@@ -168,9 +167,9 @@ type PrChecksProps = {
   /** The pane's "new since" anchor, or `null` when a timeline item already carries the divider or the thread was read at open. */
   changedSince?: string | null;
   /** Called with an error that describes the whole pull request (access lost, deleted, restricted), and with `null` once it clears. The section shows nothing for it. Must stay the same function while the thread is open. */
-  onPullRequestError: (error: ConversationError | null) => void;
+  onPullRequestError: (error: FetchError | null) => void;
   /** Errors that the app and pane banners above already state, so the section doesn't say the same reason again. */
-  statedAbove: ConversationError[];
+  statedAbove: DescribableError[];
 };
 
 /** These describe the pull request, not its checks, so the pane shows them and the section leaves no empty label behind. */

@@ -133,7 +133,7 @@ describe('SignInScreen', () => {
     const user = userEvent.setup();
     const cancel = vi.fn();
     installTauriMocks({
-      start_device_sign_in: () => ({ userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: '2026-11-17T12:15:00Z' }),
+      start_device_sign_in: () => ({ userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device' }),
       cancel_device_sign_in: cancel,
     });
     render(<SignInScreen />);
@@ -150,7 +150,7 @@ describe('SignInScreen', () => {
     const user = userEvent.setup();
     const cancel = vi.fn();
     installTauriMocks({
-      start_device_sign_in: () => ({ userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: '2026-11-17T12:15:00Z' }),
+      start_device_sign_in: () => ({ userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device' }),
       cancel_device_sign_in: cancel,
       open_link: () => undefined,
     });
@@ -211,7 +211,7 @@ describe('SignInScreen', () => {
     const signOut = vi.fn();
     useSessionStore.setState({ session: expiredSession });
     installTauriMocks({
-      start_device_sign_in: () => ({ userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: '2026-11-17T12:15:00Z' }),
+      start_device_sign_in: () => ({ userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device' }),
       cancel_device_sign_in: () => undefined,
       sign_out: signOut,
     });

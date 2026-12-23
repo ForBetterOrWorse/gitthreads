@@ -8,7 +8,7 @@ import { useSessionStore } from '../../store/session-store';
 import { emitMockEvent, installTauriMocks } from '../../test/tauri-mocks';
 import { PermissionsSettings } from './permissions-settings';
 
-const code: DeviceCode = { userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: '2026-11-17T12:15:00Z' };
+const code: DeviceCode = { userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device' };
 const off: ReadProjectChangesSettings = { enabled: false, turnedOffByApp: false, scopeStatus: 'unknown' };
 const granted: ReadProjectChangesSettings = { enabled: true, turnedOffByApp: false, scopeStatus: 'granted' };
 

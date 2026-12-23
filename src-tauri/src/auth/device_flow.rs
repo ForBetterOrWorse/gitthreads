@@ -16,7 +16,7 @@ use tokio::sync::watch;
 use super::credentials::Credential;
 use super::token::check_scopes;
 use crate::config::Config;
-use crate::dto::{DeviceCode, DeviceSignInFailure, StorageCause};
+use crate::dto::{DeviceCode, DeviceSignInFailure};
 use crate::sync::poller::Sleeper;
 use crate::timestamp::rfc3339_secs;
 
@@ -47,7 +47,6 @@ pub enum Failure {
     Offline,
     /// GitHub answered a request with a `5xx`.
     ServerError,
-    Storage(StorageCause),
     /// GitHub granted scopes other than the ones requested.
     ScopeMismatch,
     Other,
@@ -61,7 +60,6 @@ impl Failure {
             Self::Disabled => DeviceSignInFailure::Disabled,
             Self::Offline => DeviceSignInFailure::Offline,
             Self::ServerError => DeviceSignInFailure::ServerError,
-            Self::Storage(cause) => DeviceSignInFailure::Storage { cause },
             Self::ScopeMismatch => DeviceSignInFailure::ScopeMismatch,
             Self::Other => DeviceSignInFailure::Other,
         }
@@ -129,7 +127,6 @@ impl DeviceGrant {
         DeviceCode {
             user_code: self.user_code.clone(),
             verification_uri: self.verification_uri.clone(),
-            expires_at: rfc3339_secs(self.expires_at),
         }
     }
 }
@@ -596,8 +593,11 @@ mod tests {
             DeviceCode {
                 user_code: "WDJB-MJHT".to_owned(),
                 verification_uri: "https://github.com/login/device".to_owned(),
-                expires_at: "2026-11-17T12:10:00Z".to_owned(),
             }
+        );
+        assert_eq!(
+            grant.expires_at,
+            fixed_now() + SignedDuration::from_secs(600)
         );
     }
 
