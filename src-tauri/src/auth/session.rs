@@ -8,8 +8,9 @@ use secrecy::SecretString;
 use super::credentials::{Credential, CredentialError, CredentialStore, record_failure};
 use super::token::{TokenInfo, trimmed, validate_token};
 use crate::config::Config;
-use crate::db::{self, account, action_queue, permissions};
-use crate::diagnostics::event::{CredentialOp, DbFailureKind, EraseStep, ExpiryReason};
+use crate::conversation::normalize::CONVERSATION_FORMAT;
+use crate::db::{self, account, action_queue, conversations, permissions};
+use crate::diagnostics::event::{CredentialOp, DbFailureKind, DbOp, EraseStep, ExpiryReason};
 use crate::diagnostics::{self, DiagEvent};
 use crate::dto::{
     Account, LaunchState, ProjectScopeStatus, Session, SessionStatus, SignInError, SignOutError,
@@ -211,6 +212,12 @@ fn open_database_file(path: &Path) -> Result<Connection, AppError> {
     }
     options.open(path)?;
     let conn = db::open(path)?;
+    // Only cache cleanup, so a failure, such as on a full disk, must not stop the database from
+    // opening. The next open tries again.
+    let _ = db::log_failure(
+        DbOp::Write,
+        conversations::delete_other_formats(&conn, CONVERSATION_FORMAT),
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1906,6 +1913,35 @@ mod tests {
         let _conn = open_database(&db_path).unwrap();
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&db_path), 0o600);
+    }
+
+    #[tokio::test]
+    async fn should_delete_only_conversations_in_another_format_when_opening_the_database() {
+        let server = two_account_server().await;
+        let fixture = Fixture::new(&server);
+        sign_in(&fixture.ctx(), "ghp_mock").await.unwrap();
+        fixture.insert_thread("old");
+        fixture.insert_thread("current");
+        {
+            let db = lock_db(&fixture.db);
+            let conn = db.as_ref().unwrap();
+            for (id, format) in [
+                ("old", CONVERSATION_FORMAT - 1),
+                ("current", CONVERSATION_FORMAT),
+            ] {
+                conversations::put(conn, id, "2026-11-16T00:00:00Z", format, "{}").unwrap();
+            }
+        }
+        *lock_db(&fixture.db) = None;
+
+        let conn = fixture.launch().db.unwrap();
+
+        assert_eq!(conversations::get(&conn, "old").unwrap(), None);
+        assert!(conversations::get(&conn, "current").unwrap().is_some());
+        let threads: i64 = conn
+            .query_row("SELECT COUNT(*) FROM thread", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(threads, 2);
     }
 
     #[tokio::test]
