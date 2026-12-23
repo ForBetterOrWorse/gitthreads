@@ -29,15 +29,11 @@ query PullRequestChecks($owner: String!, $name: String!, $number: Int!) {
                     name
                   }
                 }
-                app {
-                  name
-                }
               }
             }
             ... on StatusContext {
               context
               state
-              description
               targetUrl
               createdAt
               isRequired(pullRequestNumber: $number)

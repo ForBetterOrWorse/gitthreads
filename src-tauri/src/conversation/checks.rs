@@ -316,7 +316,6 @@ mod tests {
             "isRequired": true,
             "checkSuite": {
                 "workflowRun": {"event": "pull_request", "workflow": {"name": "CI"}},
-                "app": {"name": "GitHub Actions"},
             },
         });
         for (key, value) in overrides.as_object().unwrap() {
@@ -330,7 +329,6 @@ mod tests {
             "__typename": "StatusContext",
             "context": "ci/external",
             "state": "SUCCESS",
-            "description": "Passed",
             "targetUrl": "https://github.com/o/r/status/1",
             "createdAt": "2026-12-05T10:01:00Z",
             "isRequired": false,
@@ -354,7 +352,7 @@ mod tests {
                     "conclusion": null,
                     "completedAt": null,
                     "isRequired": false,
-                    "checkSuite": {"workflowRun": null, "app": {"name": "Vercel"}},
+                    "checkSuite": {"workflowRun": null},
                 })),
                 status_context(json!({"state": "FAILURE"})),
             ]),
