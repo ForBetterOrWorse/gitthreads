@@ -967,10 +967,10 @@ impl Syncer {
     }
 
     /// Local only, so an offline launch still runs it. When the active account's derived thread data
-    /// was built by an older `CHECK_VERSION`, every live thread is checked again and its CI link is
-    /// looked up again. Stored conversations stay. When threads are hidden until that check, as after
-    /// a migration that adds the activity time, the inbox loads again like a first sync: it fills in
-    /// as checks finish, shows its progress, and raises no alerts.
+    /// was built by an older `CHECK_VERSION`, every live thread is checked again. Stored update
+    /// events, head commits, CI links, and conversations stay. When threads are hidden until that
+    /// check, as after a migration that adds the activity time, the inbox loads again like a first
+    /// sync: it fills in as checks finish, shows its progress, and raises no alerts.
     fn rebuild_outdated_data(&self) -> Result<(), Failure> {
         self.with_db(|conn| {
             let Some(row) = account::get(conn)? else {

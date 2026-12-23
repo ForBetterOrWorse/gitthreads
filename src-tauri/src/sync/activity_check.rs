@@ -24,8 +24,9 @@ use crate::state::{ClosableDb, lock_db};
 
 /// Version of what an activity check writes. Bump it in any change that alters what a check
 /// writes (classification, anchors, fragments, state fields): at the next launch the active
-/// account's live threads are checked again and their CI links are looked up again. Stored
-/// conversations stay, because no check writes into one.
+/// account's live threads are checked again. Stored update events, head commits, CI links, and
+/// conversations stay. A change to how stored events are classified, or to the CI matching rules,
+/// clears what it needs in its own migration.
 pub const CHECK_VERSION: u32 = 10;
 /// Threads one round of a run takes from the queue.
 pub const ROUND_LIMIT: usize = 100;
@@ -3866,6 +3867,73 @@ mod tests {
             poll(&mut conn, CHECKED_AT);
             assert_eq!(flag(&conn, "is_done"), !back, "{name} (relisted)");
         }
+    }
+
+    /// A pull request read at `LAST_READ_AT`, checked with head commit `aaa`.
+    fn checked_pull_request_db() -> (tempfile::TempDir, Connection) {
+        let (dir, mut conn) = temp_db();
+        poll(&mut conn, "2026-11-08T00:00:00Z");
+        check_with(&conn, &pushed_facts("aaa"));
+        (dir, conn)
+    }
+
+    /// Facts whose only news can be a head commit by someone else.
+    fn pushed_facts(head: &str) -> ActivityFacts {
+        ActivityFacts {
+            head_oid: Some(head.to_owned()),
+            head_commit: Some(HeadCommit {
+                committed_at: "2026-11-12T00:00:00Z".to_owned(),
+                author_login: Some("someone".to_owned()),
+            }),
+            ..checked_facts(vec![], None)
+        }
+    }
+
+    fn is_unread(conn: &Connection) -> bool {
+        threads::list_for_ui(conn).unwrap()[0].unread
+    }
+
+    #[test]
+    fn should_bring_back_a_done_pull_request_pushed_to_after_a_requeue() {
+        let (_dir, mut conn) = checked_pull_request_db();
+        threads::mark_done_local(&conn, &["1".to_owned()]).unwrap();
+
+        threads::requeue_all(&conn).unwrap();
+        poll(&mut conn, CHECKED_AT);
+        check_with(&conn, &pushed_facts("bbb"));
+
+        assert_eq!(thread_text(&conn, "is_done || ''").as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn should_turn_a_read_pull_request_unread_when_pushed_to_after_a_requeue() {
+        let (_dir, mut conn) = checked_pull_request_db();
+        assert!(!is_unread(&conn));
+
+        threads::requeue_all(&conn).unwrap();
+        poll(&mut conn, CHECKED_AT);
+        check_with(&conn, &pushed_facts("bbb"));
+
+        assert!(is_unread(&conn));
+    }
+
+    #[test]
+    fn should_keep_the_activity_time_of_an_unread_thread_through_a_requeue() {
+        let (_dir, conn) = read_issue_db();
+        let facts = checked_facts(vec![plain_comment("IC_new", "2026-11-12T00:00:00Z")], None);
+        check_with(&conn, &facts);
+        // A label change moves only GitHub's time.
+        conn.execute("UPDATE thread SET updated_at = '2026-11-17T00:00:00Z'", [])
+            .unwrap();
+        check_with(&conn, &facts);
+
+        threads::requeue_all(&conn).unwrap();
+        check_with(&conn, &facts);
+
+        assert_eq!(
+            thread_text(&conn, "activity_at").as_deref(),
+            Some(CHECKED_AT)
+        );
     }
 
     #[tokio::test]

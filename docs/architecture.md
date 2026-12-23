@@ -88,7 +88,7 @@ The database is SQLite through `rusqlite`, and the code is in `src-tauri/src/db/
 | `account`                                               | The one row of per-account state, including the polling state                                              |
 | `thread`                                                | Mixes GitHub's fields, the user's local state, and activity-check results. Each has its own rule on upsert |
 | `attention_event`                                       | One event aimed at the user, with its own read and cleared flags                                           |
-| `update_event`                                          | One real update. Derived, so a `CHECK_VERSION` change deletes the rows                                     |
+| `update_event`                                          | One real update, found by an activity check. A check counts one as new only when no row holds it           |
 | `action_queue`                                          | A change GitHub has not received. No foreign key, because a sync can delete and recreate the thread row    |
 | `alert_rule`                                            | Only the switches the user changed. Defaults live in code                                                  |
 | `auto_done_rule`, `auto_done_bot`, `auto_done_bot_rule` | Only the switches that are On, with the time each was turned on                                            |
@@ -164,7 +164,7 @@ One poll loop runs per signed-in session. It checks a stopped flag under the dat
 
 - **Two listings.** GitHub lists a done thread in `all=true` like a read one, so the app learns Done from a second listing. Every sync applies done pages before `all=true` pages in the same tick, so a thread in both is hidden before it can show. Both listings sort by `updated_at` with the same `per_page`, so a done thread on page `k` of `all=true` is within the first `k` done pages. Changing `per_page` in one URL breaks that.
 - **Only a complete `all=true` walk drops threads.** An aborted walk drops nothing. A partial done walk is safe, because it only hides threads GitHub lists as done.
-- **Launch.** A `CHECK_VERSION` change rebuilds derived data and keeps user-owned columns. A changed set of teams requeues only the threads that get a full check (`docs/adr/2026-12-07-narrow-requeues.md`, `docs/adr/2026-12-07-team-fetch-at-launch.md`). A launch that has started its walk never runs the launch steps again (`docs/adr/2026-12-07-sync-timing-and-retries.md`).
+- **Launch.** A `CHECK_VERSION` change checks every live thread again, and keeps update events, head commits, CI links, and user-owned columns (`docs/adr/2026-12-23-recheck-keeps-history.md`). A changed set of teams requeues only the threads that get a full check (`docs/adr/2026-12-07-narrow-requeues.md`, `docs/adr/2026-12-07-team-fetch-at-launch.md`). A launch that has started its walk never runs the launch steps again (`docs/adr/2026-12-07-sync-timing-and-retries.md`).
 - **Alert baseline.** A write path that can raise an alert must call `capture_baseline` first, or its alerts are lost (see "Desktop alerts").
 
 ### Activity checks
