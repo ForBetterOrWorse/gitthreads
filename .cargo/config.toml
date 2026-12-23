@@ -1,0 +1,7 @@
+# A later file wins, so local.toml overrides defaults.toml. This file overrides both, so keep
+# settings a developer may change out of it.
+include = [
+    "defaults.toml",
+    # Git-ignored. See docs/development.md, "Limit build memory".
+    { path = "local.toml", optional = true },
+]
