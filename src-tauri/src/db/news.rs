@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use rusqlite::types::Type;
 use rusqlite::{Connection, Transaction, params};
 
-use crate::dto::NewsPost;
+use crate::dto::{NewsPost, SanitizedHtml};
 use crate::news::{FeedPost, Source};
 use crate::timestamp::rfc3339_secs;
 
@@ -37,7 +37,7 @@ pub fn upsert_posts(tx: &Transaction, posts: &[FeedPost]) -> rusqlite::Result<us
             rfc3339_secs(post.published_at),
             post.kind,
             serde_json::to_string(&post.labels).expect("a list of strings serializes"),
-            post.body_html,
+            post.body_html.as_str(),
         ])?;
     }
     Ok(inserted)
@@ -112,12 +112,12 @@ pub fn list(conn: &Connection) -> rusqlite::Result<Vec<NewsPost>> {
     .collect()
 }
 
-/// The sanitized HTML body of one post.
-pub fn body(conn: &Connection, guid: &str) -> rusqlite::Result<Option<String>> {
+/// The HTML body of one post.
+pub fn body(conn: &Connection, guid: &str) -> rusqlite::Result<Option<SanitizedHtml>> {
     conn.query_row(
         "SELECT body_html FROM news_post WHERE guid = ?1",
         params![guid],
-        |row| row.get(0),
+        |row| row.get(0).map(SanitizedHtml::from_stored_news_body),
     )
     .map(Some)
     .or_else(|error| match error {
@@ -164,6 +164,7 @@ mod tests {
 
     use super::*;
     use crate::db::test_support::temp_db;
+    use crate::news::sanitize::sanitize_post_html;
 
     fn post(guid: &str, title: &str, day: u32) -> FeedPost {
         FeedPost {
@@ -176,7 +177,7 @@ mod tests {
                 .unwrap(),
             kind: Some("Improvement".to_owned()),
             labels: vec!["Actions".to_owned(), "Copilot".to_owned()],
-            body_html: "<p>Body</p>".to_owned(),
+            body_html: sanitize_post_html("<p>Body</p>"),
         }
     }
 
@@ -194,14 +195,20 @@ mod tests {
         set_read(&conn, &["a".to_owned()], true).unwrap();
         mark_all_seen(&conn).unwrap();
         let mut changed = post("a", "New title", 1);
-        changed.body_html = "<p>New</p>".to_owned();
+        changed.body_html = sanitize_post_html("<p>New</p>");
         upsert(&mut conn, &[changed]);
         let posts = list(&conn).unwrap();
         assert_eq!(posts.len(), 1);
         assert_eq!(posts[0].title, "New title");
         assert!(posts[0].read);
         assert!(!has_unseen(&conn).unwrap());
-        assert_eq!(body(&conn, "a").unwrap().as_deref(), Some("<p>New</p>"));
+        assert_eq!(
+            body(&conn, "a")
+                .unwrap()
+                .as_ref()
+                .map(SanitizedHtml::as_str),
+            Some("<p>New</p>")
+        );
     }
 
     #[test]

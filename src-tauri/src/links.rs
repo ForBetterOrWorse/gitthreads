@@ -54,8 +54,8 @@ pub fn subject_id(subject_url: &str, kind: &str) -> Option<String> {
 }
 
 /// The github.com page for a thread, from stored fields only. A release links to
-/// `subject_html_url` (stored by the release fetch) when that starts with `https://github.com/`,
-/// else to the repo's releases page. A result that is not on `https://github.com/` is refused.
+/// `subject_html_url` (stored by the release fetch) when `is_github_url` accepts it, else
+/// to the repo's releases page. A result that is not on `https://github.com/` is refused.
 pub fn thread_html_url(
     repo_html_url: &str,
     subject_type: SubjectType,
@@ -86,7 +86,7 @@ pub fn thread_html_url(
                 .unwrap_or_else(|| repo.to_owned())
         }
         SubjectType::Release => subject_html_url
-            .filter(|stored| stored.starts_with(GITHUB_PREFIX))
+            .filter(|stored| is_github_url(stored))
             .map_or_else(|| format!("{repo}/releases"), str::to_owned),
         SubjectType::Discussion => match subject_number {
             Some(n) => format!("{repo}/discussions/{n}"),
@@ -102,14 +102,18 @@ pub fn thread_html_url(
     require_github(url)
 }
 
-/// `url` when it is an https link on github.com, else `ForeignLink`. Every link built from stored
-/// or third-party data passes through this before it reaches the webview.
-pub fn require_github(url: String) -> Result<String, AppError> {
-    let on_github = url.starts_with(GITHUB_PREFIX)
-        && Url::parse(&url).is_ok_and(|parsed| {
+/// Whether `url` is an https link on github.com.
+pub fn is_github_url(url: &str) -> bool {
+    url.starts_with(GITHUB_PREFIX)
+        && Url::parse(url).is_ok_and(|parsed| {
             parsed.scheme() == "https" && parsed.host_str() == Some("github.com")
-        });
-    if on_github {
+        })
+}
+
+/// `url` when `is_github_url` accepts it, else `ForeignLink`. Every link built from stored
+/// or third-party data passes through this or `is_github_url` before it reaches the webview.
+pub fn require_github(url: String) -> Result<String, AppError> {
+    if is_github_url(&url) {
         Ok(url)
     } else {
         Err(AppError::ForeignLink)

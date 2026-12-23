@@ -9,6 +9,8 @@ use std::sync::LazyLock;
 use ammonia::{Builder, UrlRelative};
 use url::Url;
 
+use crate::dto::SanitizedHtml;
+
 /// Origins an `img` may load from. Mirrors the https `img-src` sources in the webview CSP. An
 /// entry of the form `https://*.<domain>` matches any subdomain of `<domain>`, not the domain
 /// itself.
@@ -64,8 +66,8 @@ static POLICY: LazyLock<Builder<'static>> = LazyLock::new(|| {
     builder
 });
 
-pub fn sanitize_post_html(html: &str) -> String {
-    POLICY.clean(html).to_string()
+pub fn sanitize_post_html(html: &str) -> SanitizedHtml {
+    SanitizedHtml::clean(&POLICY, html)
 }
 
 fn is_allowed_image_url(value: &str) -> bool {
@@ -207,7 +209,8 @@ mod tests {
             ),
         ];
         for (input, present, absent) in cases {
-            let output = sanitize_post_html(input);
+            let sanitized = sanitize_post_html(input);
+            let output = sanitized.as_str();
             for needle in *present {
                 assert!(
                     output.contains(needle),

@@ -10,9 +10,11 @@ use super::activity_check::{CheckError, record_run_failure, with_db};
 use crate::conversation::ci_run::{RawRun, RawRunsResponse, resolve_match, runs_request_path};
 use crate::db::account;
 use crate::db::threads;
+use crate::diagnostics::event::Api;
 use crate::diagnostics::event::CheckKind;
-use crate::github::GitHubClient;
+use crate::github::api_path::ApiPath;
 use crate::github::limits::RequestError;
+use crate::github::{GitHubClient, record_failure};
 use crate::state::ClosableDb;
 
 /// The most CI threads one run looks up, so a first sync with many CI threads spreads over a few
@@ -24,7 +26,7 @@ pub const LINK_LIMIT: usize = 10;
 async fn fetch_runs(
     client: &GitHubClient,
     token: &SecretString,
-    path: &str,
+    path: &ApiPath,
 ) -> Result<Option<Vec<RawRun>>, RequestError> {
     let response = client.rest_get("CiRuns", path, token, None).await;
     match response.and_then(|response| response.json::<RawRunsResponse>()) {
@@ -50,8 +52,8 @@ fn is_branch_scoped(error: &RequestError) -> bool {
 /// yet, one thread at a time. Threads on the same branch share one request. The run ends early when
 /// the app is stopping or `deadline` has passed (not checked before the first request). `Offline`,
 /// `RateLimited`, and `Unauthorized` end the run and leave the thread queued; a failure tied to one
-/// branch (not found, forbidden, an unreadable body, a 4xx) marks its threads looked up with no
-/// match.
+/// branch (not found, forbidden, an unreadable body, a 4xx, a refused path) marks its threads
+/// looked up with no match.
 pub async fn run_links(
     client: &GitHubClient,
     token: &SecretString,
@@ -82,24 +84,31 @@ async fn link_threads(
     let Some(login) = login else {
         return Ok(());
     };
-    let mut runs_by_path = HashMap::new();
+    let mut runs_by_path: HashMap<ApiPath, Option<Vec<RawRun>>> = HashMap::new();
     for (index, thread) in queue.iter().enumerate() {
         if index > 0 && Instant::now() >= deadline {
             return Ok(());
         }
         let path = runs_request_path(&thread.repo_owner, &thread.repo_name, &thread.title.branch);
-        let runs = match runs_by_path.entry(path) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => {
-                let runs = fetch_runs(client, token, entry.key())
-                    .await
-                    .map_err(CheckError::Request)?;
-                entry.insert(runs)
+        let runs = match path {
+            Ok(path) => match runs_by_path.entry(path) {
+                Entry::Occupied(entry) => entry.into_mut().as_ref(),
+                Entry::Vacant(entry) => {
+                    let runs = fetch_runs(client, token, entry.key())
+                        .await
+                        .map_err(CheckError::Request)?;
+                    entry.insert(runs).as_ref()
+                }
+            },
+            // Ending the run would leave this thread queued ahead of the others on every sync.
+            Err(error) => {
+                record_failure(Api::Rest, "CiRuns", &error, None);
+                None
             }
         };
         // An unreadable `updated_at` or run link leaves no match, so opening the thread reads the
         // runs itself.
-        let ci_match = runs.as_ref().and_then(|runs| {
+        let ci_match = runs.and_then(|runs| {
             let notified_at = thread.updated_at.parse::<Timestamp>().ok()?;
             resolve_match(&thread.title, &login, notified_at, runs).ok()
         });

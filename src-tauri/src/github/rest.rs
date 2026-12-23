@@ -3,6 +3,7 @@ use reqwest::{Method, StatusCode};
 use secrecy::SecretString;
 use serde::de::DeserializeOwned;
 
+use super::api_path::ApiPath;
 use super::limits::{Api, RequestError, classify};
 use super::{GitHubClient, body_message, decode_text, read_response, record_failure};
 use crate::diagnostics::event::Api as LoggedApi;
@@ -34,7 +35,7 @@ impl GitHubClient {
     pub async fn rest_get(
         &self,
         op: &'static str,
-        path: &str,
+        path: &ApiPath,
         token: &SecretString,
         if_none_match: Option<&str>,
     ) -> Result<RestResponse, RequestError> {
@@ -48,7 +49,7 @@ impl GitHubClient {
     pub async fn rest_get_accept(
         &self,
         op: &'static str,
-        path: &str,
+        path: &ApiPath,
         token: &SecretString,
         accept: &str,
     ) -> Result<RestResponse, RequestError> {
@@ -63,7 +64,7 @@ impl GitHubClient {
         &self,
         op: &'static str,
         method: Method,
-        path: &str,
+        path: &ApiPath,
         token: &SecretString,
         body: Option<serde_json::Value>,
     ) -> Result<RestResponse, RequestError> {
@@ -78,7 +79,7 @@ impl GitHubClient {
         &self,
         op: &'static str,
         method: Method,
-        path: &str,
+        path: &ApiPath,
         token: &SecretString,
         extras: Extras<'_>,
     ) -> Result<RestResponse, RequestError> {
@@ -158,7 +159,7 @@ mod tests {
         let response = client
             .rest_get(
                 "Test",
-                "/notifications",
+                &ApiPath::fixed("/notifications"),
                 &SecretString::from(TOKEN),
                 Some("\"abc\""),
             )
@@ -182,7 +183,7 @@ mod tests {
         client
             .rest_get(
                 "Test",
-                "/notifications",
+                &ApiPath::fixed("/notifications"),
                 &SecretString::from(TOKEN),
                 Some("\"3f2a9c\""),
             )
@@ -205,7 +206,12 @@ mod tests {
             .await;
         let client = mock_client(&server.uri());
         let response = client
-            .rest_get("Test", "/user", &SecretString::from(TOKEN), None)
+            .rest_get(
+                "Test",
+                &ApiPath::fixed("/user"),
+                &SecretString::from(TOKEN),
+                None,
+            )
             .await
             .unwrap();
         let body: serde_json::Value = response.json().unwrap();
@@ -227,7 +233,7 @@ mod tests {
         client
             .rest_get_accept(
                 "Test",
-                "/repos/o/r/releases/1",
+                &ApiPath::fixed("/repos/o/r/releases/1"),
                 &SecretString::from(TOKEN),
                 "application/vnd.github.html+json",
             )
@@ -251,7 +257,7 @@ mod tests {
             .rest_send(
                 "Test",
                 Method::PATCH,
-                "/notifications/threads/1",
+                &ApiPath::fixed("/notifications/threads/1"),
                 &SecretString::from(TOKEN),
                 Some(json!({"read": true})),
             )
@@ -316,7 +322,12 @@ mod tests {
         let client = mock_client(&format!("http://127.0.0.1:{port}"));
         assert_eq!(
             client
-                .rest_get("Test", "/user", &SecretString::from(TOKEN), None)
+                .rest_get(
+                    "Test",
+                    &ApiPath::fixed("/user"),
+                    &SecretString::from(TOKEN),
+                    None
+                )
                 .await
                 .unwrap_err(),
             RequestError::Offline(OfflineCause::Connect)
@@ -341,7 +352,12 @@ mod tests {
             .await;
         let client = mock_client(&origin.uri());
         let error = client
-            .rest_get("Test", "/user", &SecretString::from(TOKEN), None)
+            .rest_get(
+                "Test",
+                &ApiPath::fixed("/user"),
+                &SecretString::from(TOKEN),
+                None,
+            )
             .await
             .unwrap_err();
         assert!(matches!(error, RequestError::Http { status: 302, .. }));
@@ -365,7 +381,12 @@ mod tests {
             .await;
         let client = mock_client(&server.uri());
         let response = client
-            .rest_get("Test", "/old", &SecretString::from(TOKEN), None)
+            .rest_get(
+                "Test",
+                &ApiPath::fixed("/old"),
+                &SecretString::from(TOKEN),
+                None,
+            )
             .await
             .unwrap();
         assert_eq!(response.status, 200);
@@ -381,13 +402,9 @@ mod tests {
             .mount(&server)
             .await;
         let client = mock_client(&server.uri());
+        let path = ApiPath::next_page(&client, "https://api.github.com/repos/o/r/pulls/1").unwrap();
         client
-            .rest_get(
-                "Test",
-                "https://api.github.com/repos/o/r/pulls/1",
-                &SecretString::from(TOKEN),
-                None,
-            )
+            .rest_get("Test", &path, &SecretString::from(TOKEN), None)
             .await
             .unwrap();
     }
@@ -415,7 +432,12 @@ mod tests {
                     .mount(&server)
                     .await;
                 let response = mock_client(&server.uri())
-                    .rest_get("RestParseProbe", "/x", &SecretString::from(TOKEN), None)
+                    .rest_get(
+                        "RestParseProbe",
+                        &ApiPath::fixed("/x"),
+                        &SecretString::from(TOKEN),
+                        None,
+                    )
                     .await
                     .unwrap();
                 let _ = response.json::<Items>();
@@ -443,7 +465,12 @@ mod tests {
         let lines = crate::diagnostics::test_log::lines_during(|| {
             tokio::runtime::Runtime::new().unwrap().block_on(async {
                 let _ = mock_client(&format!("http://127.0.0.1:{port}"))
-                    .rest_get("OfflineProbe", "/user", &SecretString::from(TOKEN), None)
+                    .rest_get(
+                        "OfflineProbe",
+                        &ApiPath::fixed("/user"),
+                        &SecretString::from(TOKEN),
+                        None,
+                    )
                     .await;
             });
         });
@@ -452,7 +479,12 @@ mod tests {
 
     async fn client_get(server: &MockServer) -> Result<RestResponse, RequestError> {
         mock_client(&server.uri())
-            .rest_get("Test", "/notifications", &SecretString::from(TOKEN), None)
+            .rest_get(
+                "Test",
+                &ApiPath::fixed("/notifications"),
+                &SecretString::from(TOKEN),
+                None,
+            )
             .await
     }
 }

@@ -7,6 +7,8 @@ use serde::Deserialize;
 
 use crate::dto::{CiConclusion, CiJob, CiRunOutcome};
 use crate::error::AppError;
+use crate::github::api_path::ApiPath;
+use crate::github::limits::RequestError;
 use crate::links::require_github;
 
 /// How long before the notification a run may have finished. GitHub delivers a notification some
@@ -250,13 +252,13 @@ const CI_RUNS_PER_PAGE: &str = "30";
 
 /// The request for the completed runs on `branch`. The conversation pane and the sync's
 /// link step both send it, so they read the same runs.
-pub fn runs_request_path(owner: &str, name: &str, branch: &str) -> String {
-    let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("branch", branch)
-        .append_pair("status", "completed")
-        .append_pair("per_page", CI_RUNS_PER_PAGE)
-        .finish();
-    format!("/repos/{owner}/{name}/actions/runs?{query}")
+pub fn runs_request_path(owner: &str, name: &str, branch: &str) -> Result<ApiPath, RequestError> {
+    let path = ApiPath::with_segments("/repos/{}/{}/actions/runs", &[owner, name])?;
+    Ok(path.with_query(&[
+        ("branch", branch),
+        ("status", "completed"),
+        ("per_page", CI_RUNS_PER_PAGE),
+    ]))
 }
 
 #[cfg(test)]

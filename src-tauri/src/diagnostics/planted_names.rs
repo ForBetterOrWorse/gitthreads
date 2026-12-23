@@ -10,6 +10,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::test_log;
 use crate::github::GitHubClient;
+use crate::github::api_path::ApiPath;
 use crate::github::limits::RequestError;
 use crate::github::test_support::mock_client;
 
@@ -50,7 +51,10 @@ async fn serve(verb: &str, template: ResponseTemplate) -> (MockServer, GitHubCli
 
 async fn rest(op: &'static str, template: ResponseTemplate) -> Result<(), RequestError> {
     let (_server, client) = serve("GET", template).await;
-    client.rest_get(op, PATH, &token(), None).await.map(|_| ())
+    client
+        .rest_get(op, &ApiPath::fixed(PATH), &token(), None)
+        .await
+        .map(|_| ())
 }
 
 async fn graphql(op: &'static str, template: ResponseTemplate) -> Result<(), RequestError> {
@@ -117,7 +121,7 @@ async fn drive() {
     )
     .await;
     let response = client
-        .rest_get("PlantedRestParse", PATH, &token(), None)
+        .rest_get("PlantedRestParse", &ApiPath::fixed(PATH), &token(), None)
         .await
         .expect("a 200 answer");
     let _ = response.json::<Issue>();

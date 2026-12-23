@@ -1,3 +1,4 @@
+pub mod api_path;
 pub mod bots;
 pub mod graphql;
 pub mod head_branch;
@@ -20,6 +21,7 @@ use url::Url;
 use crate::actions::{Clock, SystemClock};
 use crate::config::Config;
 use crate::diagnostics::event::OfflineCause;
+use api_path::ApiPath;
 use limits::RequestError;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -148,13 +150,17 @@ impl GitHubClient {
         self.gate.hold_at(self.clock.now())
     }
 
+    fn api_base(&self) -> &str {
+        self.api_url.as_str().trim_end_matches('/')
+    }
+
     /// Reduces a URL taken from a GitHub response to its path and query on the configured API base.
     pub fn rebase_url(&self, url: &str) -> Result<String, RequestError> {
         let parsed = Url::parse(url).map_err(|_| RequestError::Http {
             status: 0,
             message: "invalid URL".to_owned(),
         })?;
-        let mut rebased = self.api_url.as_str().trim_end_matches('/').to_owned();
+        let mut rebased = self.api_base().to_owned();
         rebased.push_str(parsed.path());
         if let Some(query) = parsed.query() {
             rebased.push('?');
@@ -163,14 +169,9 @@ impl GitHubClient {
         Ok(rebased)
     }
 
-    /// Turns a path (`/notifications?all=true`) into a URL on the API base. Full URLs are rebased first.
-    pub(crate) fn resolve(&self, target: &str) -> Result<Url, RequestError> {
-        let full = if target.starts_with('/') {
-            let base = self.api_url.as_str().trim_end_matches('/');
-            format!("{base}{target}")
-        } else {
-            self.rebase_url(target)?
-        };
+    /// Puts `path` on the API base.
+    pub(crate) fn resolve(&self, path: &ApiPath) -> Result<Url, RequestError> {
+        let full = format!("{}{}", self.api_base(), path.as_str());
         Url::parse(&full).map_err(|_| RequestError::Http {
             status: 0,
             message: "invalid URL".to_owned(),
@@ -196,7 +197,7 @@ impl GitHubClient {
     }
 }
 
-/// The `rel="next"` target of a `Link` header, as GitHub sent it. Callers pass it to `rest_get`, which rebases it.
+/// The `rel="next"` target of a `Link` header, as GitHub sent it. Callers turn it into a path with `ApiPath::next_page`.
 pub fn next_link(headers: &HeaderMap) -> Option<String> {
     let link = headers.get(reqwest::header::LINK)?.to_str().ok()?;
     link.split(',').find_map(|part| {
@@ -811,14 +812,14 @@ mod tests {
         let token = SecretString::from("ghp_mock");
 
         let first = client
-            .rest_get("Test", "/user", &token, None)
+            .rest_get("Test", &ApiPath::fixed("/user"), &token, None)
             .await
             .unwrap_err();
         let RequestError::RateLimited { resume_at } = first else {
             panic!("expected a rate limit, got {first:?}");
         };
         let second = client
-            .rest_get("Test", "/user", &token, None)
+            .rest_get("Test", &ApiPath::fixed("/user"), &token, None)
             .await
             .unwrap_err();
         assert_eq!(second, RequestError::RateLimited { resume_at });
@@ -865,7 +866,7 @@ mod tests {
             Err(RequestError::RateLimited { .. })
         ));
         client
-            .rest_get("Test", "/user", &token, None)
+            .rest_get("Test", &ApiPath::fixed("/user"), &token, None)
             .await
             .unwrap();
     }

@@ -8,6 +8,8 @@ use ammonia::{Builder, UrlRelative};
 use regex::{Captures, Regex};
 use url::Url;
 
+use crate::dto::SanitizedHtml;
+
 /// GitHub signs each uploaded image and video for this host, and the address expires within minutes.
 const SIGNED_UPLOAD_HOST: &str = "private-user-images.githubusercontent.com";
 
@@ -81,8 +83,8 @@ fn link_uploaded_videos(html: &str) -> Cow<'_, str> {
     })
 }
 
-pub fn sanitize_html(html: &str) -> String {
-    POLICY.clean(&link_uploaded_videos(html)).to_string()
+pub fn sanitize_html(html: &str) -> SanitizedHtml {
+    SanitizedHtml::clean(&POLICY, &link_uploaded_videos(html))
 }
 
 #[cfg(test)]
@@ -205,7 +207,8 @@ mod tests {
             ),
         ];
         for (input, present, absent) in cases {
-            let output = sanitize_html(input);
+            let sanitized = sanitize_html(input);
+            let output = sanitized.as_str();
             for needle in *present {
                 assert!(
                     output.contains(needle),

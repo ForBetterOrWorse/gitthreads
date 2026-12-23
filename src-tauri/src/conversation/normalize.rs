@@ -12,10 +12,11 @@ use crate::dto::{
     Conversation, ConversationAuthor, ConversationBranch, ConversationCommit, ConversationEntry,
     ConversationEvent, ConversationItem, ConversationKind, ConversationState, DuplicateSide,
     EntryKind, EventKind, EventTag, LinkedCommit, LinkedDiscussion, LinkedProject, LinkedSubject,
-    LinkedSubjectKind, LockReason, Minimized, ProjectEvents,
+    LinkedSubjectKind, LockReason, Minimized, ProjectEvents, SanitizedHtml,
 };
 use crate::github::graphql::close_reason;
 use crate::github::head_branch::{HeadBranchFacts, HeadRef, can_push};
+use crate::links::is_github_url;
 
 const GITHUB_PREFIX: &str = "https://github.com/";
 /// The review comment count the query fetches. A review with more shows "More on GitHub".
@@ -536,13 +537,13 @@ fn author(raw: Option<RawAuthor>, association: Option<String>) -> Option<Convers
     })
 }
 
-fn html(body: Option<String>) -> String {
+fn html(body: Option<String>) -> SanitizedHtml {
     sanitize_html(&body.unwrap_or_default())
 }
 
 fn html_url(meta: &ThreadMeta, api_url: Option<String>) -> String {
     api_url
-        .filter(|url| url.starts_with(GITHUB_PREFIX))
+        .filter(|url| is_github_url(url))
         .unwrap_or_else(|| meta.html_url.clone())
 }
 
@@ -587,7 +588,7 @@ fn post(
 
 /// A URL from the API, kept only when it points at github.com.
 fn github_url(url: Option<String>) -> Option<String> {
-    url.filter(|url| url.starts_with(GITHUB_PREFIX))
+    url.filter(|url| is_github_url(url))
 }
 
 /// A project the viewer can see, linked on github.com. `None` for a hidden or deleted project, so its row is dropped.
@@ -1723,7 +1724,7 @@ mod tests {
         assert_eq!(conversation.items.len(), 4);
         let post = entry_of(&conversation.items[0]);
         assert_eq!(post.kind, EntryKind::Post);
-        assert_eq!(post.body_html, "<p>It <b>crashes</b></p>");
+        assert_eq!(post.body_html.as_str(), "<p>It <b>crashes</b></p>");
         assert_eq!(post.author.as_ref().unwrap().login, "carol");
         let comment = entry_of(&conversation.items[1]);
         assert_eq!(comment.kind, EntryKind::Comment);
@@ -1755,7 +1756,7 @@ mod tests {
             ),
         );
         assert_eq!(conversation.state, Some(ConversationState::Closed));
-        let body = &entry_of(&conversation.items[1]).body_html;
+        let body = entry_of(&conversation.items[1]).body_html.as_str();
         assert!(!body.contains("onerror"));
         assert!(body.contains("<p>ok</p>"));
     }
@@ -3110,7 +3111,7 @@ mod tests {
         let ids: Vec<&str> = starter.children.iter().map(ConversationItem::id).collect();
         assert_eq!(ids, ["RC_2", "RC_4"]);
         let reply = entry_of(&starter.children[1]);
-        assert_eq!(reply.body_html, "<p>later</p>");
+        assert_eq!(reply.body_html.as_str(), "<p>later</p>");
         assert_eq!(reply.author.as_ref().unwrap().login, "erin");
         assert_eq!(reply.created_at, "2026-11-15T12:00:00Z");
         assert!(entry_of(&review.children[1]).children.is_empty());
@@ -3447,7 +3448,7 @@ mod tests {
         assert_eq!(conversation.items.len(), 3);
         let post = entry_of(&conversation.items[0]);
         assert_eq!(post.kind, EntryKind::Post);
-        assert_eq!(post.body_html, "<p>plan</p>");
+        assert_eq!(post.body_html.as_str(), "<p>plan</p>");
         let first = entry_of(&conversation.items[1]);
         assert_eq!(first.kind, EntryKind::Comment);
         assert_eq!(first.id, "DC_1");
@@ -3506,7 +3507,7 @@ mod tests {
         assert_eq!(post.kind, EntryKind::Post);
         assert_eq!(post.author, None);
         assert_eq!(post.created_at, "2026-11-14T09:00:00Z");
-        assert_eq!(post.body_html, "<p>details</p>");
+        assert_eq!(post.body_html.as_str(), "<p>details</p>");
         let comment = entry_of(&conversation.items[1]);
         assert_eq!(comment.kind, EntryKind::Comment);
         assert_eq!(comment.id, "commit-0");
@@ -3556,7 +3557,7 @@ mod tests {
         assert_eq!(conversation.items.len(), 1);
         let post = entry_of(&conversation.items[0]);
         assert_eq!(post.kind, EntryKind::Post);
-        assert_eq!(post.body_html, "<p>notes</p>");
+        assert_eq!(post.body_html.as_str(), "<p>notes</p>");
         assert_eq!(post.created_at, "2026-11-14T09:00:00Z");
         let author = post.author.as_ref().unwrap();
         assert_eq!(author.login, "carol");

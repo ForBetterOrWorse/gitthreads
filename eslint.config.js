@@ -76,6 +76,8 @@ export default tseslint.config(
     },
     rules: {
       'react/react-in-jsx-scope': 'off',
+      // `customComponentNames` also covers a component that passes the prop on to the DOM.
+      'react/no-danger': ['error', { customComponentNames: ['*'] }],
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',
       'react-refresh/only-export-components': 'warn',
@@ -86,6 +88,12 @@ export default tseslint.config(
       react: {
         version: '19',
       },
+    },
+  },
+  {
+    files: ['src/components/sanitized-html.tsx'],
+    rules: {
+      'react/no-danger': 'off',
     },
   },
   {

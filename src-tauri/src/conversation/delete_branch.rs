@@ -23,14 +23,13 @@ use crate::dto::{
 use crate::github::graphql::{DELETE_REF, PULL_REQUEST_HEAD};
 use crate::github::head_branch::{HeadBranchFields, Keep};
 use crate::github::limits::RequestError;
-use crate::links::thread_html_url;
+use crate::links::{is_github_url, thread_html_url};
 use crate::state::lock_db;
 use crate::sync::auto_done;
 
 /// The event that reports each finished pull request of a bulk run.
 pub const DELETE_BRANCHES_PROGRESS_EVENT: &str = "delete-branches-progress";
 
-const GITHUB_PREFIX: &str = "https://github.com/";
 const FALLBACK_URL: &str = "https://github.com/";
 
 /// GitHub asks for at least a second between requests that change data.
@@ -422,7 +421,7 @@ async fn delete_with_token(
     if let Some(fresh) = pull_request
         .url
         .as_deref()
-        .filter(|fresh| fresh.starts_with(GITHUB_PREFIX))
+        .filter(|fresh| is_github_url(fresh))
     {
         fresh.clone_into(&mut url);
     }

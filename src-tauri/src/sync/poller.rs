@@ -35,6 +35,7 @@ use crate::db::threads::{self, AlertRow};
 use crate::diagnostics::event::{CheckStop, ExpiryReason, FailureKind, OfflineCause};
 use crate::diagnostics::{DiagEvent, record};
 use crate::dto::{InboxChangeSource, InboxChanged, Session, SessionStatus, SyncState, SyncStatus};
+use crate::github::api_path::ApiPath;
 use crate::github::limits::RequestError;
 use crate::github::notification::Notification;
 use crate::github::rest::RestResponse;
@@ -663,7 +664,7 @@ impl Syncer {
 
     async fn fetch(
         &self,
-        target: &str,
+        target: &ApiPath,
         token: &SecretString,
         if_none_match: Option<&str>,
     ) -> Result<RestResponse, Failure> {
@@ -672,6 +673,12 @@ impl Syncer {
             .github
             .rest_get("Notifications", target, token, if_none_match)
             .await?)
+    }
+
+    /// The page a `Link` header names.
+    async fn fetch_next(&self, link: &str, token: &SecretString) -> Result<RestResponse, Failure> {
+        let path = ApiPath::next_page(&self.shared.github, link)?;
+        self.fetch(&path, token, None).await
     }
 
     /// Takes the baseline unless one is held. Every write that can change what `announce_attention`
@@ -1032,7 +1039,7 @@ impl Syncer {
 
     /// `GET /user`: a `401` surfaces as `Unauthorized`; a new expiry value is stored and announced.
     async fn check_user(&self, token: &SecretString) -> Result<(), Failure> {
-        let response = self.fetch(USER_PATH, token, None).await?;
+        let response = self.fetch(&ApiPath::fixed(USER_PATH), token, None).await?;
         let expires_at = token_expires_at(&response.headers);
         let changed = self.with_db(|conn| {
             let Some(row) = account::get(conn)? else {
@@ -1105,15 +1112,15 @@ impl Syncer {
         let mut seen: HashSet<String> = HashSet::new();
         let mut high_water = None;
 
-        let mut done_response =
-            self.fetch(DONE_FIRST_PAGE, token, None)
-                .await
-                .inspect_err(|failure| {
-                    // A walk that never reached GitHub has not started, so its retry walks again.
-                    if matches!(failure, Failure::Offline(_)) {
-                        self.walk_started_at = last_walk;
-                    }
-                })?;
+        let mut done_response = self
+            .fetch(&ApiPath::fixed(DONE_FIRST_PAGE), token, None)
+            .await
+            .inspect_err(|failure| {
+                // A walk that never reached GitHub has not started, so its retry walks again.
+                if matches!(failure, Failure::Offline(_)) {
+                    self.walk_started_at = last_walk;
+                }
+            })?;
         self.set_status(SyncState::Syncing);
         let done_etag = etag(&done_response.headers);
         let mut done_pages = 0;
@@ -1123,13 +1130,13 @@ impl Syncer {
             done_pages += 1;
             match next_link(&done_response.headers) {
                 Some(next) if done_pages < MAX_PAGES => {
-                    done_response = self.fetch(&next, token, None).await?;
+                    done_response = self.fetch_next(&next, token).await?;
                 }
                 _ => break,
             }
         }
 
-        let mut response = self.fetch(FIRST_PAGE, token, None).await?;
+        let mut response = self.fetch(&ApiPath::fixed(FIRST_PAGE), token, None).await?;
         let walk_etag = etag(&response.headers);
         let mut interval = poll_interval(&response.headers);
         let mut pages = 0;
@@ -1144,11 +1151,13 @@ impl Syncer {
             match next_link(&response.headers) {
                 None => break true,
                 Some(_) if pages >= MAX_PAGES => break false,
-                Some(next) => response = self.fetch(&next, token, None).await?,
+                Some(next) => response = self.fetch_next(&next, token).await?,
             }
         };
 
-        let recheck = self.fetch(FIRST_PAGE, token, walk_etag.as_deref()).await?;
+        let recheck = self
+            .fetch(&ApiPath::fixed(FIRST_PAGE), token, walk_etag.as_deref())
+            .await?;
         interval = poll_interval(&recheck.headers).or(interval);
         let mut stored_etag = walk_etag;
         if !is_not_modified(&recheck) {
@@ -1191,7 +1200,11 @@ impl Syncer {
         self.require_account()?;
         let previous = self.with_db(|conn| poll_state::get(conn))?;
         let done_first = self
-            .fetch(DONE_FIRST_PAGE, token, previous.done_etag.as_deref())
+            .fetch(
+                &ApiPath::fixed(DONE_FIRST_PAGE),
+                token,
+                previous.done_etag.as_deref(),
+            )
             .await?;
         let mut done_next = None;
         let mut done_etag = previous.done_etag.clone();
@@ -1201,7 +1214,7 @@ impl Syncer {
             done_next = next_link(&done_first.headers);
         }
         let first = self
-            .fetch(FIRST_PAGE, token, previous.etag.as_deref())
+            .fetch(&ApiPath::fixed(FIRST_PAGE), token, previous.etag.as_deref())
             .await?;
         let mut state = PollState {
             done_etag,
@@ -1226,11 +1239,11 @@ impl Syncer {
                     .filter(|_| outcome.all_newer_than_high_water && pages < MAX_PAGES);
                 let Some(next) = next else { break };
                 if let Some(done_link) = done_next.take() {
-                    let done_page = self.fetch(&done_link, token, None).await?;
+                    let done_page = self.fetch_next(&done_link, token).await?;
                     self.apply_done(&parse_page(&done_page)?)?;
                     done_next = next_link(&done_page.headers);
                 }
-                response = self.fetch(&next, token, None).await?;
+                response = self.fetch_next(&next, token).await?;
             }
             state.high_water_updated_at = high_water;
         }

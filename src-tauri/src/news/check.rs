@@ -311,6 +311,7 @@ mod tests {
     use super::*;
     use crate::db::test_support::temp_db;
     use crate::diagnostics::test_log::lines_on_this_thread;
+    use crate::dto::SanitizedHtml;
     use crate::news::fetch::PageFuture;
     use crate::sync::poller::SleepFuture;
     use tokio::sync::watch;
@@ -400,7 +401,7 @@ mod tests {
                 published_at: now() - SignedDuration::from_hours(24 * *days),
                 kind: None,
                 labels: Vec::new(),
-                body_html: String::new(),
+                body_html: SanitizedHtml::default(),
             })
             .collect();
         store::upsert_posts(&tx, &feed_posts).unwrap();

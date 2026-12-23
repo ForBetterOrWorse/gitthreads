@@ -64,6 +64,7 @@ import type { LinkedProject } from '../../ipc/bindings/LinkedProject';
 import type { LinkedSubject } from '../../ipc/bindings/LinkedSubject';
 import { AuthorTag } from '../author-tag';
 import { LinkDelegation } from '../link-delegation';
+import { SanitizedHtml } from '../sanitized-html';
 import { collapseToEvents, condenseLongThread, expandRuns, foldEnd, isEntry, SHOWN_AT_EACH_END, type Segment } from './collapse-to-events';
 import { CommitCheckMark } from './commit-check-mark';
 import { groupTimeline, type LabelSegment } from './group-timeline';
@@ -925,8 +926,7 @@ export function showImageFailed(image: HTMLImageElement) {
 
 function CommentBody({ html, login, inThread = false }: { html: string; login: string | null; inThread?: boolean }) {
   const marked = useMemo(() => markMentions(html, login), [html, login]);
-  // The only raw-HTML site in the app. The HTML is sanitized in Rust (conversation/sanitize.rs) before it reaches the webview.
-  return <div className={inThread ? `markdown-body ${styles.markdown} ${styles.threadBody}` : `markdown-body ${styles.markdown}`} dangerouslySetInnerHTML={{ __html: marked }} />;
+  return <SanitizedHtml className={inThread ? `markdown-body ${styles.markdown} ${styles.threadBody}` : `markdown-body ${styles.markdown}`} html={marked} />;
 }
 
 /** A review's comment threads, each its own box under the review's comment box, as on github.com. */
