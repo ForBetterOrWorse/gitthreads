@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { platform } from '@tauri-apps/plugin-os';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UnsentCause } from '../../ipc/bindings/UnsentCause';
 import { useSyncStore } from '../../store/sync-store';
@@ -106,6 +107,7 @@ describe('SignOutDialog', () => {
       ['signIn', SIGN_IN],
       ['offline', OFFLINE],
     ] as const)('should say why in a warning banner, then what signing out costs, for %s', async (cause, line) => {
+      vi.mocked(platform).mockReturnValue('macos');
       setReportedOnline(false);
       installTauriMocks({ send_queued_actions: () => unsent(cause), sign_out: vi.fn() });
       renderDialog();

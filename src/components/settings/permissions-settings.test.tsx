@@ -1,13 +1,14 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceCode } from '../../ipc/bindings/DeviceCode';
 import type { ReadProjectChangesSettings } from '../../ipc/bindings/ReadProjectChangesSettings';
+import type { SignInError } from '../../ipc/bindings/SignInError';
 import { useSessionStore } from '../../store/session-store';
 import { emitMockEvent, installTauriMocks } from '../../test/tauri-mocks';
 import { PermissionsSettings } from './permissions-settings';
 
-const code: DeviceCode = { userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: '2026-11-17T12:15:00Z' };
+const code: DeviceCode = { userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device' };
 const off: ReadProjectChangesSettings = { enabled: false, turnedOffByApp: false, scopeStatus: 'unknown' };
 const granted: ReadProjectChangesSettings = { enabled: true, turnedOffByApp: false, scopeStatus: 'granted' };
 
@@ -56,6 +57,24 @@ describe('PermissionsSettings', () => {
     await user.click(await toggle());
 
     expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(isOn()).toBe(false);
+  });
+
+  it.each([
+    [{ kind: 'extraScopes', extra: ['gist'] }, /Your token has scopes GitThreads doesn't use/, "doesn't use: gist."],
+    [{ kind: 'missingScopes', missing: ['repo'] }, /Your token is missing scopes/, 'missing scopes: repo.'],
+  ] satisfies [SignInError, RegExp, string][])('should name the scope and offer GitHub when turning on is rejected with $kind', async (error, lead, named) => {
+    const user = userEvent.setup();
+    setup(off, () => {
+      throw error;
+    });
+    render(<PermissionsSettings />);
+
+    await user.click(await toggle());
+
+    const message = await screen.findByText(lead);
+    expect(message).toHaveTextContent(named);
+    expect(within(message).getByRole('button', { name: 'GitHub' })).toBeInTheDocument();
     expect(isOn()).toBe(false);
   });
 

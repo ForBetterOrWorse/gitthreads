@@ -1,4 +1,5 @@
 import { AlertIcon, CheckCircleIcon, InfoIcon } from '@primer/octicons-react';
+import { platform } from '@tauri-apps/plugin-os';
 import type { AuthMethod } from '../../ipc/bindings/AuthMethod';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { BranchRefusal } from '../../ipc/bindings/BranchRefusal';
@@ -27,6 +28,9 @@ export type ErrorSubject = {
   itemType: SubjectType;
 };
 
+/** A GitHub error a message can describe. A session that ended and a thread that left the data get no message, so neither reaches here. */
+export type DescribableError = Exclude<ConversationError, { kind: 'gone' | 'sessionEnded' }>;
+
 export type ErrorContext = {
   authMethod: AuthMethod | null;
   /** The content is on screen, so the message is a warning banner above it rather than a stand-in for the content. */
@@ -40,7 +44,7 @@ export type ErrorContext = {
   /** The token panel can be opened from here. */
   canUseToken: boolean;
   /** Errors that banners above this message already state, such as the app's rate limit banner or the pane's banner. */
-  statedAbove: ConversationError[];
+  statedAbove: DescribableError[];
 };
 
 const TARGET_PHRASES: Record<ErrorSubject['target'], string> = {
@@ -113,7 +117,7 @@ function serverErrorState(context: ErrorContext): Retrying {
 }
 
 /** Two errors give the reader the same reason. An `other` error's reason is its message. */
-function sameReason(a: ConversationError, b: ConversationError): boolean {
+function sameReason(a: DescribableError, b: DescribableError): boolean {
   return a.kind === b.kind && (a.kind !== 'other' || (b.kind === 'other' && a.message === b.message));
 }
 
@@ -124,13 +128,13 @@ function sentence(text: string): string {
 const SAVED_COPY_NOTE = 'This may be out of date.';
 
 /**
- * `null` when the pane shows nothing: the sign-in screen answers a session that ended, the inbox reload answers a thread that left
- * the data, the app banner answers a saved sign-in the app can't read while content is on screen, and a banner above already gives the reason for content that is still on screen.
+ * `null` when the pane shows nothing: with content on screen, the app banners answer a lost connection and a saved sign-in the app
+ * can't read, and a banner above already gives the reason for content that is still on screen.
  *
  * A banner above that gives the same reason leaves missing content a muted title, since one reason said twice reads as two problems.
  * Under a banner with another reason, missing content is a warning, because a red section below a yellow banner looks like the worse problem.
  */
-export function describeGithubError(error: ConversationError, subject: ErrorSubject, context: ErrorContext): ErrorEntry | null {
+export function describeGithubError(error: DescribableError, subject: ErrorSubject, context: ErrorContext): ErrorEntry | null {
   const entry = describeAlone(error, subject, context);
   if (entry === null || context.statedAbove.length === 0) {
     return entry;
@@ -141,7 +145,7 @@ export function describeGithubError(error: ConversationError, subject: ErrorSubj
   return entry.variant === 'critical' ? { ...entry, variant: 'warning' } : entry;
 }
 
-function describeAlone(error: ConversationError, subject: ErrorSubject, context: ErrorContext): ErrorEntry | null {
+function describeAlone(error: DescribableError, subject: ErrorSubject, context: ErrorContext): ErrorEntry | null {
   const { contentShown, savedCopy } = context;
   const phrase = TARGET_PHRASES[subject.target];
   const noun = itemNoun(subject.itemType);
@@ -151,9 +155,6 @@ function describeAlone(error: ConversationError, subject: ErrorSubject, context:
   const withNote = (text: string) => (savedCopy ? `${text} ${SAVED_COPY_NOTE}` : text);
 
   switch (error.kind) {
-    case 'gone':
-    case 'sessionEnded':
-      return null;
     case 'offline':
       if (contentShown) {
         return null;
@@ -305,8 +306,13 @@ export function describeDeleteMergedBranches(situation: DeleteMergedBranchesSitu
     case 'serverError':
       return line('Stopped', "Couldn't finish deleting merged branches. GitHub is having trouble.");
     case 'signInUnreadable':
-      return line('Sign-in unreadable', "Couldn't read your GitHub sign-in. To try again, press Delete merged branches and choose Always Allow when macOS asks.");
+      return line('Sign-in unreadable', `Couldn't read your GitHub sign-in. To try again, press Delete merged branches and ${platform() === 'macos' ? 'choose Always Allow when macOS asks' : 'allow access if your computer asks'}.`);
   }
+}
+
+/** Only macOS is known to ask with an Always Allow button, so other systems get no button name. */
+function signInUnreadableText(): string {
+  return `Couldn't read your GitHub sign-in. Press Try again, then ${platform() === 'macos' ? 'choose Always Allow when macOS asks' : 'allow access if your computer asks'}.`;
 }
 
 /** What the Sign out dialog says at its top when the queued changes could not be sent: the cause line, then what signing out now costs. A rate limit's time is the one the app banner shows, so the caller passes it from the shared selector. */
@@ -320,7 +326,7 @@ export function describeUnsentChanges(cause: UnsentCause, rateLimitResumeAt: str
     case 'rateLimited':
       return { title: 'Rate limited', lines: [`Can't send your recent changes while GitHub's rate limit is reached.${rateLimitResumeAt === null ? '' : ` You can send them after ${formatTime(rateLimitResumeAt)}.`}`, consequence] };
     case 'signIn':
-      return { title: 'Sign-in unreadable', lines: ["Couldn't read your GitHub sign-in. Press Try again, then choose Always Allow when macOS asks.", consequence] };
+      return { title: 'Sign-in unreadable', lines: [signInUnreadableText(), consequence] };
     case 'githubTrouble':
       return { title: 'Changes not sent', lines: ["Couldn't send some changes to GitHub.", consequence] };
   }
@@ -398,7 +404,7 @@ export function describeSyncFailure(kind: SyncFailureKind, context: SyncFailureC
   }
   return {
     title: "Couldn't read your GitHub sign-in",
-    text: "Couldn't read your GitHub sign-in. Press Try again, then choose Always Allow when macOS asks.",
+    text: signInUnreadableText(),
     variant: context.hasInbox ? 'warning' : 'critical',
     tryAgain: true,
     viewStatus: false,
@@ -527,13 +533,19 @@ export type SignInProblem = { kind: 'offline' } | { kind: 'rateLimited'; resumeA
 /** `replaceToken` is Replace token in Settings, and `readProjectChanges` is turning on Read project changes. Each words the errors for that action. */
 export type SignInPurpose = 'signIn' | 'replaceToken' | 'readProjectChanges';
 
-/** Shown under the Read project changes switch when turning it on fails for a reason other than GitHub or the connection. */
+/** Shown under the Read project changes switch when turning it on fails for a reason that has no text of its own. */
 export const READ_PROJECT_CHANGES_FAILED = "Couldn't turn on Read project changes. Try again.";
 
 const SERVER_ERROR_TEXT: Record<SignInPurpose, string> = {
   signIn: "Couldn't sign in. GitHub is having trouble. Try again in a few minutes.",
   replaceToken: "Couldn't replace the token. GitHub is having trouble. Try again in a few minutes.",
   readProjectChanges: "Couldn't turn on Read project changes. GitHub is having trouble. Try again in a few minutes.",
+};
+
+const RATE_LIMITED_TEXT: Record<SignInPurpose, (time: string) => string> = {
+  signIn: (time) => `Can't sign in while GitHub's rate limit is reached. You can sign in after ${time}.`,
+  replaceToken: (time) => `Can't replace the token while GitHub's rate limit is reached. Try again after ${time}.`,
+  readProjectChanges: (time) => `Can't turn on Read project changes while GitHub's rate limit is reached. Try again after ${time}.`,
 };
 
 /** Narrows a sign-in failure to the three kinds that are about GitHub or the connection, not the token. */
@@ -547,14 +559,7 @@ export function describeSignInProblem(problem: SignInProblem, purpose: SignInPur
     case 'offline':
       return { title: "Can't reach GitHub", text: "Couldn't reach GitHub. Check your connection and try again.", variant: 'warning' };
     case 'rateLimited':
-      return {
-        title: 'Rate limited',
-        text:
-          purpose === 'readProjectChanges'
-            ? `Can't turn on Read project changes while GitHub's rate limit is reached. Try again after ${formatTime(problem.resumeAt)}.`
-            : `Can't sign in while GitHub's rate limit is reached. You can sign in after ${formatTime(problem.resumeAt)}.`,
-        variant: 'warning',
-      };
+      return { title: 'Rate limited', text: RATE_LIMITED_TEXT[purpose](formatTime(problem.resumeAt)), variant: 'warning' };
     case 'serverError':
       return { title: 'GitHub is having trouble', text: SERVER_ERROR_TEXT[purpose], variant: 'critical' };
   }

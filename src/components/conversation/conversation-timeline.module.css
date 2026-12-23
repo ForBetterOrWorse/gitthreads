@@ -239,6 +239,11 @@
   font-size: var(--text-body-size-medium);
 }
 
+/* A sized image wider than the pane shrinks, so its height follows its width. An image with only a height keeps it. */
+.markdown img[width][height] {
+  block-size: auto;
+}
+
 .markdown :global(ul.contains-task-list) {
   list-style: none;
   padding-inline-start: 0;

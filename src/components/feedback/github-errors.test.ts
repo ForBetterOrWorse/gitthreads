@@ -3,28 +3,28 @@ import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import type { DeleteBranchFailure } from '../../ipc/bindings/DeleteBranchFailure';
 import { formatTime } from '../app-shell/format-time';
 import type { QueueFailing } from '../../ipc/bindings/QueueFailing';
-import { describeNewsLoadFailure, describeDeleteBranchFailure, describeGithubError, describeGithubOutage, describeQueueFailing, describeSyncFailure, type ActionId, type ErrorContext } from './github-errors';
+import { describeNewsLoadFailure, describeDeleteBranchFailure, describeGithubError, describeGithubOutage, describeQueueFailing, describeSyncFailure, type ActionId, type DescribableError, type ErrorContext } from './github-errors';
 
 const RESUME_AT = '2026-12-05T15:00:00Z';
 const RETRY_AT = '2026-12-05T15:05:00Z';
 const SUBJECT = { target: 'conversation', itemType: 'Issue' } as const;
 const CONTEXT: ErrorContext = { authMethod: 'oauth', contentShown: false, savedCopy: false, autoRetryAt: null, retriesUsedUp: false, canUseToken: true, statedAbove: [] };
 
-const OFFLINE: ConversationError = { kind: 'offline' };
-const NOT_FOUND: ConversationError = { kind: 'notFound' };
-const FORBIDDEN: ConversationError = { kind: 'forbidden' };
-const RATE_LIMITED: ConversationError = { kind: 'rateLimited', resumeAt: RESUME_AT };
-const RESTRICTED: ConversationError = { kind: 'restricted', org: 'acme' };
-const SERVER_ERROR: ConversationError = { kind: 'serverError' };
-const OTHER: ConversationError = { kind: 'other', message: 'GitHub returned an error.' };
+const OFFLINE: DescribableError = { kind: 'offline' };
+const NOT_FOUND: DescribableError = { kind: 'notFound' };
+const FORBIDDEN: DescribableError = { kind: 'forbidden' };
+const RATE_LIMITED: DescribableError = { kind: 'rateLimited', resumeAt: RESUME_AT };
+const RESTRICTED: DescribableError = { kind: 'restricted', org: 'acme' };
+const SERVER_ERROR: DescribableError = { kind: 'serverError' };
+const OTHER: DescribableError = { kind: 'other', message: 'GitHub returned an error.' };
 
 /** `undefined` when the catalog shows no message at all, and `null` when the message has no action. */
-function action(error: ConversationError, context: Partial<ErrorContext> = {}): ActionId | null | undefined {
+function action(error: DescribableError, context: Partial<ErrorContext> = {}): ActionId | null | undefined {
   return describeGithubError(error, SUBJECT, { ...CONTEXT, ...context })?.action;
 }
 
 describe('describeGithubError', () => {
-  it.each<[string, ConversationError, Partial<ErrorContext>, ActionId | null | undefined]>([
+  it.each<[string, DescribableError, Partial<ErrorContext>, ActionId | null | undefined]>([
     ['offline, no content', OFFLINE, {}, null],
     ['offline, saved copy', OFFLINE, { contentShown: true, savedCopy: true }, undefined],
     ['forbidden', FORBIDDEN, {}, 'openOnGithub'],
@@ -33,10 +33,6 @@ describe('describeGithubError', () => {
     ['notFound, saved copy', NOT_FOUND, { contentShown: true, savedCopy: true }, 'openOnGithub'],
     ['restricted, token panel available', RESTRICTED, {}, 'useToken'],
     ['restricted, no token panel', RESTRICTED, { canUseToken: false }, 'openOnGithub'],
-    ['gone', { kind: 'gone' }, {}, undefined],
-    ['gone, saved copy', { kind: 'gone' }, { contentShown: true, savedCopy: true }, undefined],
-    ['sessionEnded', { kind: 'sessionEnded' }, {}, undefined],
-    ['sessionEnded, saved copy', { kind: 'sessionEnded' }, { contentShown: true, savedCopy: true }, undefined],
     ['signInUnreadable', { kind: 'signInUnreadable' }, {}, null],
     ['signInUnreadable, saved copy', { kind: 'signInUnreadable' }, { contentShown: true, savedCopy: true }, undefined],
   ])('should give the action for %s', (_name, error, context, expected) => {
@@ -48,7 +44,7 @@ describe('describeGithubError', () => {
   const USED_UP = { retriesUsedUp: true };
   const TIME = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
-  it.each<[string, ConversationError, Partial<ErrorContext>, ActionId | null, string]>([
+  it.each<[string, DescribableError, Partial<ErrorContext>, ActionId | null, string]>([
     ['serverError, automatic retry scheduled', SERVER_ERROR, AUTOMATIC, null, 'GitHub had a problem. GitThreads will try again in a moment.'],
     ['serverError, used up', SERVER_ERROR, USED_UP, 'openOnGithub', 'GitHub is still having problems.'],
     ['serverError, saved copy, automatic retry scheduled', SERVER_ERROR, { ...SAVED, ...AUTOMATIC }, null, 'GitHub had a problem, so this may be out of date. GitThreads will try again in a moment.'],
@@ -65,7 +61,7 @@ describe('describeGithubError', () => {
     expect(describeGithubError(error, SUBJECT, { ...CONTEXT, ...context })).toMatchObject({ action: expectedAction, description });
   });
 
-  it.each<[string, ConversationError, Partial<ErrorContext>, string]>([
+  it.each<[string, DescribableError, Partial<ErrorContext>, string]>([
     ['serverError', SERVER_ERROR, AUTOMATIC, 'warning'],
     ['rateLimited', RATE_LIMITED, AUTOMATIC, 'warning'],
     ['forbidden', FORBIDDEN, {}, 'warning'],
@@ -79,7 +75,7 @@ describe('describeGithubError', () => {
 
   const ABOVE_RATE_LIMIT = { statedAbove: [RATE_LIMITED] };
 
-  it.each<[string, ConversationError, Partial<ErrorContext>, { variant: string; description: string | null; action: ActionId | null } | null]>([
+  it.each<[string, DescribableError, Partial<ErrorContext>, { variant: string; description: string | null; action: ActionId | null } | null]>([
     ['nothing above, nothing shown', SERVER_ERROR, AUTOMATIC, { variant: 'warning', description: 'GitHub had a problem. GitThreads will try again in a moment.', action: null }],
     ['the same reason above, nothing shown', RATE_LIMITED, { ...AUTOMATIC, ...ABOVE_RATE_LIMIT }, { variant: 'muted', description: null, action: null }],
     ['the same reason above, used up', RATE_LIMITED, { ...USED_UP, ...ABOVE_RATE_LIMIT }, { variant: 'muted', description: null, action: 'openOnGithub' }],

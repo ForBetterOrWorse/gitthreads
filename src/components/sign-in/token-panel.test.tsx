@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { SignInError } from '../../ipc/bindings/SignInError';
+import { installTauriMocks } from '../../test/tauri-mocks';
 import { LiveRegion } from '../live-region/live-region';
 import { TokenPanel } from './token-panel';
 
@@ -39,6 +40,23 @@ describe('TokenPanel', () => {
     render(<TokenPanel onSubmit={noop} error={{ kind: 'extraScopes', extra: ['project'] }} busy={false} keepProjectScope />);
 
     expect(screen.getByLabelText('Personal access token')).toHaveAccessibleDescription(expect.stringContaining('keep only notifications, read:org, repo, and read:project selected.'));
+  });
+
+  it('should preselect on GitHub the same four scopes the step lists when Read project changes is on', async () => {
+    const user = userEvent.setup();
+    const openLink = vi.fn<(args: { url: string }) => void>();
+    installTauriMocks({ open_link: openLink });
+    render(<TokenPanel onSubmit={noop} error={null} busy={false} keepProjectScope />);
+
+    await user.click(screen.getByRole('button', { name: /classic token page/ }));
+
+    const step = screen.getByText('Keep only these four scopes selected:');
+    const listed = within(step)
+      .getAllByRole('code')
+      .map((code) => code.textContent);
+    expect(listed).toEqual(['notifications', 'read:org', 'repo', 'read:project']);
+    await vi.waitFor(() => expect(openLink).toHaveBeenCalledTimes(1));
+    expect(new URL(openLink.mock.calls[0][0].url).searchParams.get('scopes')?.split(',')).toEqual(listed);
   });
 
   it.each<[string, SignInError, string]>([

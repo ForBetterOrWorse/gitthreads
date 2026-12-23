@@ -1003,8 +1003,6 @@ pub enum SignOutError {
 pub struct DeviceCode {
     pub user_code: String,
     pub verification_uri: String,
-    /// RFC 3339.
-    pub expires_at: String,
 }
 
 /// What the app knows about its own updates: the running version, and a newer version that is

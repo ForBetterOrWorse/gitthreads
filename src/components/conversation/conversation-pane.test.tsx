@@ -487,6 +487,19 @@ describe('ConversationPane', () => {
     expect(screen.getByText('Comment 29')).toBeInTheDocument();
   });
 
+  it('should still hide the middle of a long thread when a shorter saved copy showed first', async () => {
+    const items = Array.from({ length: 50 }, (_, index) => comment(`c${index}`, new Date(Date.UTC(2026, 5, 1, 0, index)).toISOString(), `Comment ${index}`));
+    const fetched = deferred<Conversation>();
+    installTauriMocks({ get_cached_conversation: () => makeConversation({ items: items.slice(0, 20) }), fetch_conversation: () => fetched.promise });
+    open([makeThread()]);
+    render(<ConversationPane />);
+    expect(await screen.findByText('Comment 19')).toBeInTheDocument();
+
+    await act(async () => fetched.resolve(makeConversation({ items })));
+
+    expect(screen.getByText('20 hidden items')).toBeInTheDocument();
+  });
+
   describe('an attention item', () => {
     const mentionItem = { category: 'mention' as const, events: [{ id: 'm1', createdAt: '2026-06-01T02:00:00Z' }], latestEventAt: '2026-06-01T02:00:00Z', unread: true, teams: [] };
     const items = [comment('post', '2026-06-01T01:00:00Z', 'Opening post'), comment('m1', '2026-06-01T02:00:00Z', 'Hey @me'), comment('c2', '2026-06-01T03:00:00Z', 'Later reply')];

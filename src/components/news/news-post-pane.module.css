@@ -110,6 +110,11 @@
   font-size: var(--text-body-size-medium);
 }
 
+/* A sized image wider than the pane shrinks, so its height follows its width. An image with only a height keeps it. */
+.body .markdown img[width][height] {
+  block-size: auto;
+}
+
 .body .markdown a:any-link {
   color: var(--fgColor-accent);
   text-decoration: underline;

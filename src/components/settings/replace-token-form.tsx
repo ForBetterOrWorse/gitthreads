@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useKeepProjectScope } from '../../hooks/use-keep-project-scope';
 import { useGithubUnavailableReason } from '../../hooks/use-rate-limit-hold';
 import type { SignInError } from '../../ipc/bindings/SignInError';
-import { getReadProjectChanges, isSignInError } from '../../ipc/commands';
-import { onReadProjectChangesChanged } from '../../ipc/events';
+import { isSignInError } from '../../ipc/commands';
 import { useSessionStore } from '../../store/session-store';
 import { clearNoExpiryDismissal } from '../../store/storage-keys';
 import { TokenPanel } from '../sign-in/token-panel';
@@ -16,26 +16,7 @@ export function ReplaceTokenForm() {
   const [error, setError] = useState<SignInError | null>(null);
   const [busy, setBusy] = useState(false);
   const unavailableReason = useGithubUnavailableReason();
-  const [keepProjectScope, setKeepProjectScope] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    const refresh = () => {
-      getReadProjectChanges()
-        .then((settings) => {
-          if (active) {
-            setKeepProjectScope(settings.enabled);
-          }
-        })
-        .catch(() => null);
-    };
-    refresh();
-    const unlisten = onReadProjectChangesChanged(refresh).catch(() => null);
-    return () => {
-      active = false;
-      void unlisten.then((stop) => stop?.());
-    };
-  }, []);
+  const keepProjectScope = useKeepProjectScope();
 
   async function handleSubmit(token: string) {
     setBusy(true);

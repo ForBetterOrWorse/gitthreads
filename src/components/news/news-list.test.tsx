@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
@@ -55,6 +55,7 @@ describe('NewsList', () => {
     useNewsStore.setState({ posts: POSTS, lastCheck: null, loaded: true, hasUnseen: false });
     useViewStore.setState({ screen: 'news' });
     useViewStore.getState().setNewsScope(null);
+    useViewStore.getState().setNewsQuery('');
     useViewStore.getState().setNewsFilters({ sources: [], readStates: [], labels: [] });
     useViewStore.getState().setNewsOpenId(null);
     useViewStore.getState().setNewsFocusedId(null);
@@ -191,5 +192,23 @@ describe('NewsList', () => {
 
     expect(screen.getByRole('treeitem', { name: 'New releases' })).toBeInTheDocument();
     expect(screen.getByRole('treeitem', { name: 'All posts, 1 unread' })).toBeInTheDocument();
+  });
+
+  it('should scroll a scrolled list to the top when the search changes', () => {
+    useNewsStore.setState({ posts: Array.from({ length: 30 }, (_, index) => post({ guid: `post-${index}`, title: `Post ${index}` })) });
+    render(<NewsList />);
+    const scroller = screen.getByTestId('news-list-scroller');
+    // jsdom has no layout: the virtualizer clamps a scroll target to scrollHeight minus the viewport.
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 5000 });
+    const scrollTo = vi.fn();
+    scroller.scrollTo = scrollTo;
+    act(() => {
+      scroller.scrollTop = 600;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search titles' }), { target: { value: 'Post' } });
+
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 0 }));
   });
 });

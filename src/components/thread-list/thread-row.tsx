@@ -28,6 +28,7 @@ import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadCheckStatus } from '../../ipc/bindings/ThreadCheckStatus';
 import type { TriageKind } from '../../store/inbox-store';
 import { AUTHOR_TAG_LABELS, AuthorTag } from '../author-tag';
+import { sizedAvatarUrl } from '../sized-avatar-url';
 import { ListRow, type RowLayout } from './list-row';
 import { formatRelative, ROW_HEIGHT, rowHeight } from './list-metrics';
 import { RowActions } from './row-actions';
@@ -97,12 +98,6 @@ export function teamLabel(teams: readonly string[], orgLogin: string): string | 
   const [org, slug] = teams[0].split('/');
   const first = org.toLowerCase() === orgLogin.toLowerCase() ? slug : teams[0];
   return teams.length === 1 ? first : `${first} +${teams.length - 1}`;
-}
-
-/** "review_requested" becomes "Review requested". */
-export function formatReason(reason: string): string {
-  const text = reason.replace(/_/g, ' ');
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 type ThreadRowProps = {
@@ -237,7 +232,7 @@ export function ThreadRow({
       {authorLogin === null ? null : (
         <div className={styles.author}>
           <span className={styles.identity}>
-            {thread.authorAvatarUrl === null ? null : <Avatar loading="lazy" src={thread.authorAvatarUrl} size={14} alt="" />}
+            {thread.authorAvatarUrl === null ? null : <Avatar loading="lazy" src={sizedAvatarUrl(thread.authorAvatarUrl)} size={14} alt="" />}
             <span className={styles.login}>{authorName}</span>
           </span>
           <AuthorTag association={authorAssociation} />

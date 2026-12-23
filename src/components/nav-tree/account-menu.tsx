@@ -16,6 +16,7 @@ import { SignOutDialog } from '../dialogs/sign-out-dialog';
 import { announce } from '../live-region/announce';
 import { openOnRightArrow } from '../nav-strip/nav-strip-menu-button';
 import { ShortcutMenuItem } from '../shortcut-menu-item';
+import { sizedAvatarUrl } from '../sized-avatar-url';
 import { UpdateDot } from '../update-dot/update-dot';
 import styles from './account-menu.module.css';
 
@@ -115,7 +116,7 @@ export function AccountMenu({ account, onShowSettings, onShowShortcuts }: Accoun
             data-level={level ?? undefined}
             onKeyDown={collapsed ? openOnRightArrow : undefined}
             // The avatar alone names the compact button.
-            leadingVisual={<Avatar src={account.avatarUrl} size={20} alt={!collapsed ? '' : level === null ? account.login : `${account.login} ${LEVEL_LABELS[level]}`} />}
+            leadingVisual={<Avatar src={sizedAvatarUrl(account.avatarUrl)} size={20} alt={!collapsed ? '' : level === null ? account.login : `${account.login} ${LEVEL_LABELS[level]}`} />}
             notificationIndicator={level !== null ? 'leadingVisual' : undefined}
             // Passing the prop at all replaces the menu button's caret.
             {...(collapsed ? { trailingAction: null } : {})}

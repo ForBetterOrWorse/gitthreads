@@ -493,6 +493,17 @@ describe('ConversationTimeline', () => {
     });
   });
 
+  it('should keep every item shown when comments arrive on an open thread', () => {
+    const thread = (count: number) => makeConversation({ items: Array.from({ length: count }, (_, index) => entry({ id: `c${index}`, bodyHtml: `<p>Comment ${index}</p>` })) });
+    const { rerender } = render(<ConversationTimeline conversation={thread(30)} />);
+
+    rerender(<ConversationTimeline conversation={thread(32)} />);
+
+    expect(screen.getByText('Comment 15')).toBeInTheDocument();
+    expect(screen.getByText('Comment 16')).toBeInTheDocument();
+    expect(screen.queryByText(/hidden item/)).not.toBeInTheDocument();
+  });
+
   describe('commit runs', () => {
     it('should head a run of commits by one author with the author and the count', () => {
       const items = [commit({ id: 'k1' }), commit({ id: 'k2' }), commit({ id: 'k3' })];
