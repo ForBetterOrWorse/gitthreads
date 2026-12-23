@@ -28,7 +28,11 @@ export function SignInScreen() {
   // A new key remounts the panel, which cancels a flow in progress and returns to the start.
   const [panelKey, setPanelKey] = useState(0);
   const handleWaitingChange = useCallback((value: boolean) => setWaiting(value), []);
-  const onBack = method === 'token' ? () => setMethod('device') : waiting ? () => setPanelKey((key) => key + 1) : undefined;
+  const leaveTokenStep = () => {
+    setMethod('device');
+    setError(null);
+  };
+  const onBack = method === 'token' ? leaveTokenStep : waiting ? () => setPanelKey((key) => key + 1) : undefined;
   useBackShortcut(onBack);
 
   const rateLimitHolds = useIsBefore(problem?.kind === 'rateLimited' ? Date.parse(problem.resumeAt) : null);
@@ -48,6 +52,8 @@ export function SignInScreen() {
       }
       if (isSignInProblem(reason)) {
         setProblem(reason);
+        // An earlier refusal was about another token, and nothing is known about this one.
+        setError(null);
       } else {
         setError(reason);
       }

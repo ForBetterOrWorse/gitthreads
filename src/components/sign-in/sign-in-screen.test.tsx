@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../../ipc/bindings/Session';
+import type { SignInError } from '../../ipc/bindings/SignInError';
 import { setAnnouncer } from '../live-region/announce';
 import { useSessionStore } from '../../store/session-store';
 import { emitMockEvent, installTauriMocks } from '../../test/tauri-mocks';
@@ -302,6 +303,47 @@ describe('SignInScreen', () => {
       await user.click(screen.getByRole('button', { name: 'Back' }));
 
       expect(shown(OFFLINE)).toHaveLength(1);
+    });
+
+    it('should show only the banner when a refused token is followed by a try that cannot reach GitHub', async () => {
+      const user = userEvent.setup();
+      let failure: SignInError = { kind: 'notClassic' };
+      installTauriMocks({
+        sign_in: () => {
+          throw failure;
+        },
+      });
+      render(<SignInScreen />);
+      await user.click(screen.getByRole('button', { name: 'Use a personal access token' }));
+      await user.type(screen.getByLabelText('Personal access token'), 'ghp_first');
+      await user.click(screen.getByRole('button', { name: 'Sign in' }));
+      await screen.findByText(/Use a classic token instead/);
+
+      failure = { kind: 'offline' };
+      await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+      await waitFor(() => expect(shown(OFFLINE)).toHaveLength(1));
+      expect(screen.queryByText(/Use a classic token instead/)).not.toBeInTheDocument();
+    });
+
+    it('should drop a refusal when the user goes back and returns to the token step', async () => {
+      const user = userEvent.setup();
+      installTauriMocks({
+        sign_in: () => {
+          throw { kind: 'notClassic' };
+        },
+      });
+      render(<SignInScreen />);
+      await user.click(screen.getByRole('button', { name: 'Use a personal access token' }));
+      await user.type(screen.getByLabelText('Personal access token'), 'ghp_first');
+      await user.click(screen.getByRole('button', { name: 'Sign in' }));
+      await screen.findByText(/Use a classic token instead/);
+
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      await user.click(screen.getByRole('button', { name: 'Use a personal access token' }));
+
+      expect(screen.getByLabelText('Personal access token')).toHaveValue('');
+      expect(screen.queryByText(/Use a classic token instead/)).not.toBeInTheDocument();
     });
 
     it('should remove the banner when the next sign-in press starts', async () => {
