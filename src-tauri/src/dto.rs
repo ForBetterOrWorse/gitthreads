@@ -1978,6 +1978,8 @@ pub struct Check {
 pub struct PullRequestChecks {
     /// The rollup state. `None` when the head commit has no checks.
     pub state: Option<CheckRollupState>,
+    /// The full hash of the head commit, which `state` and `checks` belong to.
+    pub head_ref_oid: String,
     /// Whether GitHub reports that the pull request has merge conflicts.
     pub merge_conflicts: bool,
     /// The first 100 checks.

@@ -1920,7 +1920,18 @@ function addPullRequestActivity(r: Random, ctx: Context, threads: MockThread[]) 
     if (last !== undefined) {
       conversation.timeline.push(last);
     }
+    markHeadCommit(conversation);
     markCommitChecks(conversation.number, conversation.timeline);
+  }
+}
+
+/** Names the last commit after the head hash. It replaces the drawn hash, so no random draw moves. */
+function markHeadCommit(conversation: MockPullRequestConversation) {
+  const last = conversation.timeline.filter((item) => item.type === 'commit').at(-1);
+  if (last !== undefined) {
+    const abbreviatedOid = conversation.headRefOid.slice(0, 7);
+    last.htmlUrl = last.htmlUrl.replace(last.abbreviatedOid, abbreviatedOid);
+    last.abbreviatedOid = abbreviatedOid;
   }
 }
 

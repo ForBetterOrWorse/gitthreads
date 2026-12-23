@@ -171,12 +171,14 @@ The section shows current state, not history. The data comes from the pull reque
 
 - **It sits at the bottom of the conversation, after the timeline.** The "New since you last read" divider marks everything below it as new. With the section last, a divider at a new comment covers the section too, so one divider serves both. GitHub is testing a layout with checks at the top (observed 2026-12-05). If it ships to everyone, reconsider this placement and how the divider marks the section.
 - **A second divider marks checks that changed.** It shows above the section only when the pull request is unread, no timeline item is new, and a check started or finished after the anchor. The pane never shows two dividers, and a divider always means "everything below is new". The wording says "changed" and not "failed", because the checks may have passed since.
+- **The newest commit in the timeline shows the live overall result.** The saved conversation keeps each commit's result, but a finished check doesn't move the thread's update time, so the saved mark could say checks are still running while the section below says they passed. Until the checks request answers, or after it fails, the commit shows its saved mark.
 - **Lost access describes the pull request, not its checks.** When the checks request learns that the user lost access or the pull request is gone, the section disappears and the pane shows the error above the saved conversation.
 
 Known gaps:
 
 - The section needs a connection. Offline, a cached conversation shows without it.
 - The app reads only the first page of checks. A pull request with more shows a link to the rest on GitHub.
+- The check marks on older commits in the timeline come from the saved conversation and can be out of date. So can the newest one in a view that shows only an item's events, which has no PR checks section.
 
 ## CI notifications
 

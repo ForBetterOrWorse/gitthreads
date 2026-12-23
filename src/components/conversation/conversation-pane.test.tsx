@@ -6,6 +6,7 @@ import { formatTime } from '../app-shell/format-time';
 import type { Conversation } from '../../ipc/bindings/Conversation';
 import type { ConversationEntry } from '../../ipc/bindings/ConversationEntry';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
+import type { ConversationItem } from '../../ipc/bindings/ConversationItem';
 import type { SyncStatus } from '../../ipc/bindings/SyncStatus';
 import type { Thread } from '../../ipc/bindings/Thread';
 import { useInboxStore } from '../../store/inbox-store';
@@ -295,6 +296,7 @@ describe('ConversationPane', () => {
   it('should fetch the PR checks again when a sync moves the updatedAt of the open thread', async () => {
     const result = (state: PullRequestChecks['state'], status: 'completed' | 'inProgress'): PullRequestChecks => ({
       state,
+      headRefOid: 'abcdef0123456789abcdef0123456789abcdef01',
       mergeConflicts: false,
       totalCount: 1,
       checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
@@ -311,6 +313,73 @@ describe('ConversationPane', () => {
 
     expect(await screen.findByText("Some checks haven't completed yet")).toBeInTheDocument();
     expect(fetchChecks).toHaveBeenCalledTimes(2);
+  });
+
+  describe('the check mark on the head commit', () => {
+    const HEAD_OID = 'abcdef0123456789abcdef0123456789abcdef01';
+    const PENDING = "Some checks haven't completed yet";
+    const PASSED = 'All checks have passed';
+    const commit = (id: string, abbreviatedOid: string, headline: string): ConversationItem => ({
+      type: 'commit',
+      id,
+      author: null,
+      authorName: null,
+      abbreviatedOid,
+      headline,
+      url: `https://github.com/acme/frontend/commit/${abbreviatedOid}`,
+      createdAt: '2026-06-01T11:00:00Z',
+      checkState: 'pending',
+    });
+    const answer = (state: PullRequestChecks['state']): PullRequestChecks => ({ state, headRefOid: HEAD_OID, mergeConflicts: false, checks: [], totalCount: 0, checksUrl: 'https://github.com/acme/frontend/pull/42/checks' });
+    // One name per commit that has a mark, in timeline order: the older commit, then the head commit.
+    const marks = () => screen.queryAllByRole('img', { name: /checks/ }).map((mark) => mark.getAttribute('aria-label'));
+
+    function openWithChecks(fetchChecks: () => PullRequestChecks | Promise<PullRequestChecks>) {
+      installTauriMocks({
+        get_cached_conversation: () => null,
+        fetch_conversation: () => makeConversation({ items: [commit('k1', '1111111', 'Older commit'), commit('k2', HEAD_OID.slice(0, 9), 'Head commit')] }),
+        fetch_pr_checks: fetchChecks,
+      });
+      const thread = makeThread({ unread: false });
+      open([thread]);
+      render(<ConversationPane />);
+      return thread;
+    }
+
+    it('should show the live result on the head commit only, once the checks answer', async () => {
+      const checks = deferred<PullRequestChecks>();
+      openWithChecks(() => checks.promise);
+      await screen.findByRole('link', { name: 'Head commit' });
+      expect(marks()).toEqual([PENDING, PENDING]);
+
+      await act(async () => checks.resolve(answer('success')));
+
+      expect(marks()).toEqual([PENDING, PASSED]);
+    });
+
+    it('should show no mark on the head commit when it has no checks', async () => {
+      const checks = deferred<PullRequestChecks>();
+      openWithChecks(() => checks.promise);
+      await screen.findByRole('link', { name: 'Head commit' });
+      expect(marks()).toEqual([PENDING, PENDING]);
+
+      await act(async () => checks.resolve(answer(null)));
+
+      expect(marks()).toEqual([PENDING]);
+    });
+
+    it.each(['offline', 'signInUnreadable'] as const)('should go back to the saved mark when the next checks request fails: %s', async (kind) => {
+      const fetchChecks = vi
+        .fn<() => Promise<PullRequestChecks>>()
+        .mockResolvedValueOnce(answer('success'))
+        .mockRejectedValue({ kind } satisfies ConversationError);
+      const thread = openWithChecks(fetchChecks);
+      await vi.waitFor(() => expect(marks()).toEqual([PENDING, PASSED]));
+
+      act(() => useInboxStore.setState({ threads: [{ ...thread, updatedAt: '2030-01-01T00:00:00Z' }] }));
+
+      await vi.waitFor(() => expect(marks()).toEqual([PENDING, PENDING]));
+    });
   });
 
   it('should explain that the conversation is not loaded when offline and uncached', async () => {
@@ -1015,6 +1084,7 @@ describe('ConversationPane', () => {
     const LATER = '2026-06-01T13:00:00Z';
     const checkAt = (startedAt: string): PullRequestChecks => ({
       state: 'success',
+      headRefOid: 'abcdef0123456789abcdef0123456789abcdef01',
       mergeConflicts: false,
       totalCount: 1,
       checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
