@@ -198,6 +198,7 @@ mod tests {
         assert!(
             first
                 .body_html
+                .as_str()
                 .contains("<strong>February 28, 2027</strong>")
         );
 
@@ -205,10 +206,10 @@ mod tests {
         assert_eq!(posts[1].labels, ["Copilot", "CLI", "Models"]);
 
         let video_post = &posts[2];
-        assert!(video_post.body_html.contains(
+        assert!(video_post.body_html.as_str().contains(
             "<video src=\"https://blog.github.com/media/changelog/programmatic-tool-calling-in-github-copilot/programmatic-tool-calling.mp4\""
         ));
-        assert!(posts[3].body_html.contains(
+        assert!(posts[3].body_html.as_str().contains(
             "<img src=\"https://blog.github.com/media/changelog/view-and-remove-organization-access-to-your-npm-packages/image-1.jpg\""
         ));
     }
@@ -342,11 +343,11 @@ mod tests {
     fn should_strip_the_footer_from_every_body() {
         let posts = parse_feed(Source::Changelog, FIXTURE).unwrap();
         for post in &posts {
-            assert!(!post.body_html.is_empty(), "{}", post.guid);
+            assert!(!post.body_html.as_str().is_empty(), "{}", post.guid);
             assert!(
-                !post.body_html.contains("appeared first on"),
+                !post.body_html.as_str().contains("appeared first on"),
                 "{}",
-                post.body_html
+                post.body_html.as_str()
             );
         }
     }
@@ -359,7 +360,7 @@ mod tests {
              <description><![CDATA[<p>Summary</p>\n<p>The post <a href=\"https://blog.github.com/changelog/x/\">T</a> appeared first on <a href=\"https://blog.github.com\">The GitHub Blog</a>.</p>\n]]></description></item>",
         )]);
         let posts = parse_feed(Source::Changelog, &xml).unwrap();
-        assert_eq!(posts[0].body_html, "<p>Summary</p>");
+        assert_eq!(posts[0].body_html.as_str(), "<p>Summary</p>");
     }
 
     #[test]
@@ -369,7 +370,7 @@ mod tests {
              <pubDate>Mon, 14 Dec 2026 20:10:38 +0000</pubDate><guid>g</guid></item>",
         )]);
         let posts = parse_feed(Source::Changelog, &xml).unwrap();
-        assert_eq!(posts[0].body_html, "");
+        assert_eq!(posts[0].body_html.as_str(), "");
     }
 
     #[test]
@@ -380,7 +381,7 @@ mod tests {
              <content:encoded><![CDATA[<p>Hi</p><script>alert(1)</script>]]></content:encoded></item>",
         )]);
         let posts = parse_feed(Source::Changelog, &xml).unwrap();
-        assert_eq!(posts[0].body_html, "<p>Hi</p>");
+        assert_eq!(posts[0].body_html.as_str(), "<p>Hi</p>");
     }
 
     #[test]

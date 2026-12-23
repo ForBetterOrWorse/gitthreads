@@ -11,6 +11,7 @@ import { formatDate } from '../app-shell/format-time';
 import { OpenOnGithubButton } from '../external-button';
 import { MissingContent } from '../feedback/missing-content';
 import { LinkDelegation } from '../link-delegation';
+import { SanitizedHtml } from '../sanitized-html';
 import { ShortcutIconButton } from '../shortcut-icon-button';
 import { SHORTCUT_KEYS } from '../thread-list/row-actions';
 import { newsKind } from './news-kind';
@@ -39,10 +40,9 @@ function PostBody({ guid }: { guid: string }) {
   if (html === null) {
     return null;
   }
-  // The HTML is sanitized in Rust (news/sanitize.rs) before it reaches the webview, as conversation bodies are.
   return (
     <LinkDelegation>
-      <div ref={attachBody} className={`markdown-body ${styles.markdown}`} dangerouslySetInnerHTML={{ __html: html }} />
+      <SanitizedHtml ref={attachBody} className={`markdown-body ${styles.markdown}`} html={html} />
       {headingLinks.map((link, index) => createPortal(<LinkIcon className={styles.headingLinkIcon} verticalAlign="middle" aria-hidden="true" />, link, String(index)))}
     </LinkDelegation>
   );

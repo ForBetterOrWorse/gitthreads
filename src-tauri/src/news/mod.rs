@@ -9,6 +9,8 @@ use jiff::Timestamp;
 use serde::Serialize;
 use ts_rs::TS;
 
+use crate::dto::SanitizedHtml;
+
 /// Which GitHub feed a post comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
@@ -46,6 +48,5 @@ pub struct FeedPost {
     /// The changelog post type, or the blog section's display name.
     pub kind: Option<String>,
     pub labels: Vec<String>,
-    /// Already passed through `sanitize::sanitize_post_html`.
-    pub body_html: String,
+    pub body_html: SanitizedHtml,
 }

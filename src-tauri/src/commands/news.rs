@@ -1,7 +1,7 @@
 use tauri::{AppHandle, Manager};
 
 use crate::db::news;
-use crate::dto::{News, NewsCheck};
+use crate::dto::{News, NewsCheck, SanitizedHtml};
 use crate::error::AppError;
 use crate::state::{AppState, ClosableDb, lock_db};
 
@@ -20,7 +20,7 @@ pub fn read_news(db: &ClosableDb, last_check: Option<NewsCheck>) -> Result<News,
 }
 
 /// The post's body, or an empty string when no such post is stored.
-fn read_post_body(db: &ClosableDb, guid: &str) -> Result<String, AppError> {
+fn read_post_body(db: &ClosableDb, guid: &str) -> Result<SanitizedHtml, AppError> {
     with_conn(db, |conn| Ok(news::body(conn, guid)?.unwrap_or_default()))
 }
 
@@ -44,7 +44,7 @@ pub async fn get_news(app: AppHandle) -> Result<News, AppError> {
 }
 
 #[tauri::command]
-pub async fn get_news_post_body(app: AppHandle, guid: String) -> Result<String, AppError> {
+pub async fn get_news_post_body(app: AppHandle, guid: String) -> Result<SanitizedHtml, AppError> {
     read_post_body(&app.state::<AppState>().db, &guid)
 }
 
@@ -78,6 +78,7 @@ mod tests {
     use super::*;
     use crate::db::test_support::temp_db;
     use crate::news::FeedPost;
+    use crate::news::sanitize::sanitize_post_html;
 
     fn fresh_post() -> FeedPost {
         FeedPost {
@@ -88,7 +89,7 @@ mod tests {
             published_at: "2026-12-01T10:00:00Z".parse::<Timestamp>().unwrap(),
             kind: None,
             labels: vec![],
-            body_html: "<p>Body</p>".to_owned(),
+            body_html: sanitize_post_html("<p>Body</p>"),
         }
     }
 
@@ -110,8 +111,8 @@ mod tests {
         assert_eq!(result.posts.len(), 1);
         assert!(result.has_unseen);
         assert_eq!(result.last_check, Some(check));
-        assert_eq!(read_post_body(&db, "a").unwrap(), "<p>Body</p>");
-        assert_eq!(read_post_body(&db, "gone").unwrap(), "");
+        assert_eq!(read_post_body(&db, "a").unwrap().as_str(), "<p>Body</p>");
+        assert_eq!(read_post_body(&db, "gone").unwrap().as_str(), "");
     }
 
     #[test]

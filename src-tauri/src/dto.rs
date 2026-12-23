@@ -27,6 +27,30 @@ pub fn validate_bot_login(input: &str) -> Result<String, AppError> {
     }
 }
 
+/// HTML that an ammonia policy has cleaned, so the webview can draw it as markup. `clean` runs the
+/// policy, so no caller can wrap HTML that skipped one. The other ways in read back HTML cleaned
+/// before it was saved: `Deserialize` for conversations, and `from_stored_news_body` for news.
+/// Never make it a field of a struct that parses a GitHub response, because deserializing does not
+/// clean.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SanitizedHtml(String);
+
+impl SanitizedHtml {
+    pub fn clean(policy: &ammonia::Builder<'_>, raw: &str) -> Self {
+        Self(policy.clean(raw).to_string())
+    }
+
+    /// For reading `news_post.body_html`, which is written only from a `SanitizedHtml`.
+    pub fn from_stored_news_body(body: String) -> Self {
+        Self(body)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// One Need attention category. Variants are in nav display order. The ids follow GitHub's
 /// notification reasons and inbox filters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
@@ -1659,7 +1683,8 @@ pub struct ConversationEntry {
     pub id: String,
     pub author: Option<ConversationAuthor>,
     pub created_at: String,
-    pub body_html: String,
+    #[ts(type = "string")]
+    pub body_html: SanitizedHtml,
     pub review_state: Option<String>,
     /// The teams (`org/team`) a review was submitted on behalf of. Empty for every other entry.
     pub on_behalf_of: Vec<String>,
