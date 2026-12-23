@@ -1,6 +1,7 @@
 use secrecy::SecretString;
 
 use super::GitHubClient;
+use super::api_path::ApiPath;
 use super::limits::RequestError;
 use super::rest::RestResponse;
 use crate::dto::{BotLookup, normalize_bot_login};
@@ -8,8 +9,11 @@ use crate::dto::{BotLookup, normalize_bot_login};
 /// Asks GitHub whether `login` (already validated) is a bot account. It sends one request and
 /// never retries: the user is typing, and the next pause asks again.
 pub async fn look_up_bot(client: &GitHubClient, token: &SecretString, login: &str) -> BotLookup {
-    let path = format!("/users/{login}%5Bbot%5D");
-    read_lookup(&client.rest_get("BotLookup", &path, token, None).await)
+    let response = match ApiPath::bot_account(login) {
+        Ok(path) => client.rest_get("BotLookup", &path, token, None).await,
+        Err(error) => Err(error),
+    };
+    read_lookup(&response)
 }
 
 #[derive(serde::Deserialize)]

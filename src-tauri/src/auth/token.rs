@@ -6,6 +6,7 @@ use serde::Deserialize;
 use crate::config::Config;
 use crate::dto::{Account, SignInError};
 use crate::github::GitHubClient;
+use crate::github::api_path::ApiPath;
 use crate::github::limits::RequestError;
 use crate::timestamp::rfc3339_secs;
 
@@ -75,7 +76,7 @@ pub async fn inspect_token(
     }
 
     let response = client
-        .rest_get("Viewer", "/user", &token, None)
+        .rest_get("Viewer", &ApiPath::fixed("/user"), &token, None)
         .await
         .map_err(sign_in_error)?;
     let granted_scopes = granted_scopes(&response.headers)?;

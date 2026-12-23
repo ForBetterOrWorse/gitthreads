@@ -37,18 +37,19 @@ use crate::db::conversations::{self, FetchThread, StoredConversation};
 use crate::db::log_failure;
 use crate::db::permissions;
 use crate::db::threads;
-use crate::diagnostics::event::{DbOp, GqlErrorType};
+use crate::diagnostics::event::{Api, DbOp, GqlErrorType};
 use crate::dto::{
     AuthMethod, CiRun, CiRunDetails, CiRunResult, Conversation, ConversationAnswer,
     ConversationError, ConversationKind, ProjectEvents, ProjectScopeStatus, SubjectType,
 };
 use crate::error::AppError;
-use crate::github::GitHubClient;
+use crate::github::api_path::ApiPath;
 use crate::github::graphql::{
     COMMIT_CONVERSATION, DISCUSSION_CONVERSATION, PULL_REQUEST_REVIEW_THREADS,
     find_discussion_number, issue_conversation_query, pull_request_conversation_query,
 };
 use crate::github::limits::RequestError;
+use crate::github::{GitHubClient, record_failure};
 use crate::links::{runs_url, subject_id, thread_html_url};
 use crate::state::{ClosableDb, lock_db};
 use crate::sync::poller::Sleeper;
@@ -841,10 +842,12 @@ async fn fetch_release(
         .and_then(|url| subject_id(url, "releases"))
         .filter(|id| id.chars().all(|c| c.is_ascii_digit()))
         .ok_or_else(|| other(REASON_GENERIC))?;
-    let path = format!(
-        "/repos/{}/{}/releases/{id}",
-        thread.repo_owner, thread.repo_name
-    );
+    let path = ApiPath::with_segments(
+        "/repos/{}/{}/releases/{}",
+        &[&thread.repo_owner, &thread.repo_name, id.as_str()],
+    )
+    .inspect_err(|error| record_failure(Api::Rest, "Release", error, None))
+    .map_err(map_error)?;
     let release: RawRelease = env
         .github
         .rest_get_accept("Release", &path, token, RELEASE_ACCEPT)
@@ -885,7 +888,9 @@ async fn fetch_ci_run(
     let ci_match = match &thread.ci_match {
         Some(stored) => stored.clone(),
         None => {
-            let runs_path = runs_request_path(&thread.repo_owner, &thread.repo_name, &title.branch);
+            let runs_path = runs_request_path(&thread.repo_owner, &thread.repo_name, &title.branch)
+                .inspect_err(|error| record_failure(Api::Rest, "CiRuns", error, None))
+                .map_err(map_error)?;
             let runs: RawRunsResponse = env
                 .github
                 .rest_get("CiRuns", &runs_path, token, None)
@@ -899,10 +904,18 @@ async fn fetch_ci_run(
     };
     let (html_url, result) = match ci_match {
         CiMatch::One(run) => {
-            let jobs_path = format!(
-                "/repos/{}/{}/actions/runs/{}/attempts/{}/jobs?per_page={CI_JOBS_PER_PAGE}",
-                thread.repo_owner, thread.repo_name, run.id, title.attempt
-            );
+            let jobs_path = ApiPath::with_segments(
+                "/repos/{}/{}/actions/runs/{}/attempts/{}/jobs",
+                &[
+                    &thread.repo_owner,
+                    &thread.repo_name,
+                    &run.id.to_string(),
+                    &title.attempt.to_string(),
+                ],
+            )
+            .inspect_err(|error| record_failure(Api::Rest, "CiJobs", error, None))
+            .map_err(map_error)?
+            .with_query(&[("per_page", CI_JOBS_PER_PAGE)]);
             let jobs: RawJobsResponse = env
                 .github
                 .rest_get("CiJobs", &jobs_path, token, None)

@@ -1,6 +1,7 @@
 use secrecy::SecretString;
 use serde::Deserialize;
 
+use super::api_path::ApiPath;
 use super::limits::RequestError;
 use super::{GitHubClient, next_link};
 
@@ -24,11 +25,10 @@ pub async fn fetch_team_handles(
     token: &SecretString,
 ) -> Result<Vec<String>, RequestError> {
     let mut handles = Vec::new();
-    let mut target = Some(FIRST_PAGE.to_owned());
-    for _ in 0..MAX_PAGES {
-        let Some(page) = target.take() else { break };
+    let mut path = ApiPath::fixed(FIRST_PAGE);
+    for page in 1..=MAX_PAGES {
         let response = client
-            .rest_get("TeamMemberships", &page, token, None)
+            .rest_get("TeamMemberships", &path, token, None)
             .await?;
         let teams: Vec<Team> = response.json()?;
         handles.extend(
@@ -36,7 +36,10 @@ pub async fn fetch_team_handles(
                 .into_iter()
                 .map(|team| format!("{}/{}", team.organization.login, team.slug)),
         );
-        target = next_link(&response.headers);
+        match next_link(&response.headers) {
+            Some(link) if page < MAX_PAGES => path = ApiPath::next_page(client, &link)?,
+            _ => break,
+        }
     }
     Ok(handles)
 }

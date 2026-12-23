@@ -37,6 +37,7 @@ use crate::dto::{
 };
 use crate::error::AppError;
 use crate::github::GitHubClient;
+use crate::github::api_path::ApiPath;
 use crate::github::limits::RequestError;
 use crate::github::rest::RestResponse;
 use crate::state::{AppState, ClosableDb, lock_db};
@@ -87,15 +88,14 @@ impl NetworkAction {
         }
     }
 
-    fn path(self, id: &str) -> String {
-        match self {
-            NetworkAction::MarkRead | NetworkAction::MarkDone => {
-                format!("/notifications/threads/{id}")
-            }
+    fn path(self, id: &str) -> Result<ApiPath, RequestError> {
+        let template = match self {
+            NetworkAction::MarkRead | NetworkAction::MarkDone => "/notifications/threads/{}",
             NetworkAction::Unsubscribe | NetworkAction::Subscribe => {
-                format!("/notifications/threads/{id}/subscription")
+                "/notifications/threads/{}/subscription"
             }
-        }
+        };
+        ApiPath::with_segments(template, &[id])
     }
 
     fn body(self) -> Option<serde_json::Value> {
@@ -833,17 +833,15 @@ impl Worker {
             Err(error) => return Ok(self.paused_for(&error)),
         };
         let id = entry.thread_id.as_str();
-        let sent = self
-            .shared
-            .github
-            .rest_send(
-                action.op(),
-                action.method(),
-                &action.path(id),
-                &token,
-                action.body(),
-            )
-            .await;
+        let sent = match action.path(id) {
+            Ok(path) => {
+                self.shared
+                    .github
+                    .rest_send(action.op(), action.method(), &path, &token, action.body())
+                    .await
+            }
+            Err(error) => Err(error),
+        };
         self.last_sent_at = Some(self.shared.clock.now());
         match sent {
             Ok(response) => self.applied(id, action, &response),
@@ -1551,6 +1549,18 @@ mod tests {
         };
         let read_at = read_at.parse::<Timestamp>().unwrap().as_second();
         assert!(read_at >= before && read_at <= Timestamp::now().as_second());
+    }
+
+    #[tokio::test]
+    async fn should_send_nothing_for_a_thread_id_that_is_not_one_path_segment() {
+        let id = "../../repos/o/r/git/refs/heads/main";
+        let h = Harness::new(&[id]).await;
+        h.respond("DELETE", ResponseTemplate::new(204)).await;
+
+        h.run(NetworkAction::MarkDone, &[id]).await;
+
+        assert!(h.server.received_requests().await.unwrap().is_empty());
+        assert_eq!(h.failures(id), 1);
     }
 
     #[tokio::test]
