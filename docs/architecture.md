@@ -281,7 +281,7 @@ The webview's policy is `app.security.csp` in `src-tauri/tauri.conf.json`. It al
 
 Rust sends every alert, so Rust owns the rules. What alerts is in `docs/behavior.md`, "Desktop alerts". Delivery and the badge on each system are in `docs/platform-notes.md`.
 
-- **Baseline.** Before a tick's first write that can change an alert, the poller captures the state alerts compare against. After a good tick it compares before and after. A failed tick keeps the baseline for the next one, so its alerts are late, not lost. A quiet tick reads nothing.
+- **Baseline.** Before a tick's first write that can change an alert, the poller captures the state alerts compare against. After a good tick it compares before and after. A failed tick keeps the baseline for the next one, so its alerts are late, not lost. A good tick that leaves threads queued for their activity check also keeps one: it refreshes the rows and events, so nothing alerts twice, and holds the earlier success time, so what the remaining checks find still counts as new. During the first sync, a good tick always drops the baseline. A quiet tick with no baseline reads nothing.
 - **First sync.** It raises no alerts, and it ends after the first good tick that leaves no thread waiting for its first activity check.
 - **A thread queued as Done raises no alert,** whether the user or Auto-done queued it.
 - **Alert data holds ids only,** never a title or URL. A click whose data isn't a valid alert of the active account opens Inbox.

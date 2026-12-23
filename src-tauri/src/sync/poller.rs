@@ -484,14 +484,16 @@ fn parse_page(response: &RestResponse) -> Result<Vec<Notification>, Failure> {
 
 /// What a tick compares against: taken just before the tick's first write that can raise an alert
 /// and kept until a tick succeeds, so changes made by a failed tick still count when the next one
-/// settles. A tick that writes nothing never takes one.
+/// settles. A success that leaves threads queued for their activity check also keeps one: after a
+/// comparison it holds the rows and events just read and the old `last_success_at`, so what those
+/// checks find later still counts as new. A tick that writes nothing never takes one.
 struct TickBaseline {
     threads: Vec<AlertRow>,
     events: Vec<AttentionEventKey>,
     last_success_at: Option<String>,
     first_sync_done: bool,
-    /// Set when a tick flushed changes since the baseline was taken, including a tick that failed.
-    /// Without it the next success has nothing to announce and drops the baseline unread.
+    /// Set when a tick flushed changes since the rows and events were read, including a tick that
+    /// failed. Without it the next success has nothing to announce and compares nothing.
     changed: bool,
 }
 
@@ -713,21 +715,26 @@ impl Syncer {
     }
 
     /// Alerts for items that became Need attention since the baseline. A baseline whose ticks
-    /// flushed no change is dropped without reading, since nothing could have changed an alert. The
-    /// first sync after sign-in raises none, including the tick that finishes it.
+    /// flushed no change is not compared, since nothing could have changed an alert. While threads
+    /// are queued for their activity check, a baseline stays: the unchanged one, or the rows and
+    /// events just compared, which stops a second alert, with the old `last_success_at`. The first
+    /// sync after sign-in raises none, including the tick that finishes it.
     fn announce_attention(&mut self) {
-        let Some(baseline) = self.baseline.take() else {
+        // A first-sync baseline is never kept: it would suppress every later alert.
+        let Some(baseline) = self
+            .baseline
+            .take()
+            .filter(|baseline| baseline.first_sync_done)
+        else {
             return;
         };
-        if baseline.first_sync_done && !baseline.changed {
-            return;
-        }
-        let alerts = self.with_db(|conn| {
+        let compared = self.with_db(|conn| {
             let Some(row) = account::get(conn)? else {
                 return Ok(None);
             };
-            if !baseline.first_sync_done {
-                return Ok(None);
+            let queued = queued_count(conn)? > 0;
+            if !baseline.changed {
+                return Ok(Some((queued.then_some(baseline), None)));
             }
             let after = threads::alert_rows(conn)?;
             let after_events = attention_events::alert_keys(conn)?;
@@ -741,9 +748,20 @@ impl Syncer {
                 &rules,
                 &row.account.login,
             );
-            Ok(Some((row.account.id, items)))
+            let next = queued.then_some(TickBaseline {
+                threads: after,
+                events: after_events,
+                last_success_at: baseline.last_success_at,
+                first_sync_done: true,
+                changed: false,
+            });
+            Ok(Some((next, Some((row.account.id, items)))))
         });
-        if let Ok(Some((account_id, items))) = alerts
+        let Ok(Some((next, alerts))) = compared else {
+            return;
+        };
+        self.baseline = next;
+        if let Some((account_id, items)) = alerts
             && !items.is_empty()
         {
             self.shared.events.alerts(&items, account_id);
@@ -1308,9 +1326,9 @@ impl Syncer {
         let shown_before = self.shown_before.take();
         if !changes.is_empty() {
             let new_ids = self.newly_shown_ids(shown_before);
-            // A baseline is held until its alerts are raised. It is taken before the writes that
-            // matter to alerts, so it is present for every flush except one holding only CI links or
-            // check statuses.
+            // A baseline is held until its alerts are raised, and longer while threads are queued
+            // for their activity check. It is taken before the writes that matter to alerts, so it
+            // is present for every flush except one holding only CI links or check statuses.
             if let Some(baseline) = self.baseline.as_mut() {
                 baseline.changed = true;
             }
@@ -1567,6 +1585,7 @@ mod tests {
     use crate::github::test_support::{
         AliasAnswer, BatchResponder, batch_numbers, head_ref_json, mock_client, set_head_branch,
     };
+    use crate::sync::activity_check::RUN_POINT_CEILING;
     use rusqlite::{OptionalExtension, params};
     use serde_json::{Value, json};
     use std::collections::HashMap;
@@ -3785,6 +3804,11 @@ mod tests {
     /// Answers `ActivityBatch` with an open issue whose timeline is `nodes` for each listed number,
     /// and `NOT_FOUND` for any other.
     async fn mount_issue_activities(server: &MockServer, timelines: HashMap<i64, Value>) {
+        issue_activities(timelines, 4000).mount(server).await;
+    }
+
+    /// The `mount_issue_activities` answer, reporting `remaining` GraphQL points.
+    fn issue_activities(timelines: HashMap<i64, Value>, remaining: i64) -> Mock {
         let answer = move |number: i64| match timelines.get(&number) {
             Some(nodes) => AliasAnswer::Value(json!({"issueOrPullRequest": {
                 "__typename": "Issue",
@@ -3800,12 +3824,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/graphql"))
             .and(body_partial_json(json!({"operationName": "ActivityBatch"})))
-            .respond_with(BatchResponder {
-                answer,
-                remaining: 4000,
-            })
-            .mount(server)
-            .await;
+            .respond_with(BatchResponder { answer, remaining })
     }
 
     async fn mount_issue_check(server: &MockServer, number: i64, body: &str, created_at: &str) {
@@ -4676,7 +4695,7 @@ mod tests {
         syncer.settle(Ok(())).await;
 
         assert!(harness.recorder.alert_batches().is_empty());
-        assert!(syncer.baseline.is_none());
+        assert!(syncer.baseline.is_some());
     }
 
     #[tokio::test]
@@ -4751,11 +4770,76 @@ mod tests {
             .settle(Err(Failure::Offline(OfflineCause::Connect)))
             .await;
         syncer.settle(Ok(())).await;
-        assert!(syncer.baseline.is_none());
+        assert!(syncer.baseline.is_some());
 
         tick(&mut syncer).await;
 
         assert_eq!(harness.recorder.alert_batches().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_alert_once_for_a_mention_whose_check_failed_in_a_successful_tick() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        harness
+            .arrange_mention_tick(&server, "2026-11-16T06:00:00Z")
+            .await;
+        harness.mark_first_sync_done();
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(502))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+        assert_eq!(harness.attention_of("t1"), None);
+        tick(&mut syncer).await;
+        tick(&mut syncer).await;
+
+        let batches = harness.recorder.alert_batches();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_alert_once_per_thread_when_a_check_run_stops_early() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        harness.arrange_mention_ticks(&server, 30).await;
+        harness.mark_first_sync_done();
+        // The second request shows the run's points spent, which ends it with threads queued.
+        let timelines: HashMap<i64, Value> = (1..=30)
+            .map(|n| (n, comment_nodes("ping @mockuser", "2026-11-16T06:00:00Z")))
+            .collect();
+        for (priority, remaining) in [(1, 4000), (2, 4000 - RUN_POINT_CEILING)] {
+            issue_activities(timelines.clone(), remaining)
+                .up_to_n_times(1)
+                .with_priority(priority)
+                .mount(&server)
+                .await;
+        }
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+        assert_eq!(checked_numbers(&server).await.len(), 20);
+        tick(&mut syncer).await;
+        assert_eq!(checked_numbers(&server).await.len(), 30);
+        tick(&mut syncer).await;
+
+        let mut alerted: Vec<String> = harness
+            .recorder
+            .alert_batches()
+            .into_iter()
+            .flatten()
+            .map(|item| item.thread_id)
+            .collect();
+        alerted.sort();
+        let mut expected: Vec<String> = (1..=30).map(|n| format!("t{n}")).collect();
+        expected.sort();
+        assert_eq!(alerted, expected);
     }
 
     /// Seeds `t1` to `t3` as open pull requests of the user's that list and need no activity check,
