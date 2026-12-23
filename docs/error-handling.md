@@ -111,6 +111,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change the screen at once
 | Auto-done Done                             | App        | The app                                                 | App banner after repeated failures. The thread lists again                        |
 | Bot lookup in Auto-done                    | User       | Nobody. More typing asks again                          | Inside the Add custom rule box                                                    |
 | Conversation and PR checks                 | Open       | The app for passing failures, the user for fixable ones | Error in place of the content, or a warning above the saved copy                  |
+| Comment image that doesn't load            | App        | The app asks once for a fresh link to an upload         | A placeholder in the image's place. No warning when asking fails                  |
 | Triage actions, read on open               | User       | The app. For a local save failure, the user             | App banner. The pane banner when new updates on the open thread block the press   |
 | Delete branch                              | User       | The user, for a limited number of presses               | Box in place of the prompt                                                        |
 | Delete merged branches                     | User       | The user                                                | Results in the dialog, or an app banner when it is closed                         |

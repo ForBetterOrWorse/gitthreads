@@ -4017,7 +4017,8 @@ mod tests {
             conn.execute("UPDATE thread SET checked_for = updated_at", [])
                 .unwrap();
             for id in ["t1", "t2"] {
-                crate::db::conversations::put(conn, id, "2026-11-16T06:00:00Z", 1, "{}").unwrap();
+                crate::db::conversations::put(conn, id, "2026-11-16T06:00:00Z", 1, "{}", 0)
+                    .unwrap();
             }
             conn.execute("UPDATE account SET check_version = ?1", params![version])
                 .unwrap();

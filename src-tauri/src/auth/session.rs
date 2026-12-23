@@ -1929,7 +1929,7 @@ mod tests {
                 ("old", CONVERSATION_FORMAT - 1),
                 ("current", CONVERSATION_FORMAT),
             ] {
-                conversations::put(conn, id, "2026-11-16T00:00:00Z", format, "{}").unwrap();
+                conversations::put(conn, id, "2026-11-16T00:00:00Z", format, "{}", 0).unwrap();
             }
         }
         *lock_db(&fixture.db) = None;

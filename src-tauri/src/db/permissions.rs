@@ -133,7 +133,7 @@ mod tests {
             params![id, subject_type],
         )
         .unwrap();
-        conversations::put(conn, id, "2026-11-15T10:00:00Z", 1, "{}").unwrap();
+        conversations::put(conn, id, "2026-11-15T10:00:00Z", 1, "{}", 0).unwrap();
     }
 
     fn stored(conn: &Connection, id: &str) -> bool {

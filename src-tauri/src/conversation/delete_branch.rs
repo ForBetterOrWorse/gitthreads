@@ -162,6 +162,8 @@ fn clear_cached_branch(env: &FetchEnv<'_>, thread_id: &str) {
             &stored.fetched_for_updated_at,
             stored.format,
             &payload,
+            // Nothing was fetched, so the signed links in the payload are as old as before.
+            stored.fetched_at,
         );
         let _ = log_failure(DbOp::Write, saved);
     }
@@ -684,6 +686,7 @@ mod tests {
             UPDATED,
             CONVERSATION_FORMAT,
             &serde_json::to_string(&conversation).unwrap(),
+            0,
         )
         .unwrap();
     }
@@ -1408,6 +1411,45 @@ mod tests {
         assert_eq!(summary.deleted, ids(&["t1"]));
         assert!(summary.already_gone.is_empty());
         assert_eq!(requests_named(&server, "DeleteRef").await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_keep_the_fetch_time_when_clearing_the_cached_branch() {
+        let server = MockServer::start().await;
+        let (_dir, db) = db_with_thread("PullRequest", Some(7));
+        cache_conversation(&db);
+        {
+            let guard = lock_db(&db);
+            let conn = guard.as_ref().unwrap();
+            let stored = conversations::get(conn, "t1").unwrap().unwrap();
+            conversations::put(
+                conn,
+                "t1",
+                UPDATED,
+                CONVERSATION_FORMAT,
+                &stored.payload_json,
+                1_000,
+            )
+            .unwrap();
+        }
+
+        clear_cached_branch(
+            &FetchEnv {
+                github: &mock_client(&server.uri()),
+                auth: &auth(Arc::new(FixedToken)),
+                db: &db,
+                sleeper: &TokioSleeper,
+            },
+            "t1",
+        );
+
+        let guard = lock_db(&db);
+        let stored = conversations::get(guard.as_ref().unwrap(), "t1")
+            .unwrap()
+            .unwrap();
+        let conversation: Conversation = serde_json::from_str(&stored.payload_json).unwrap();
+        assert_eq!(conversation.branch, None);
+        assert_eq!(stored.fetched_at, 1_000);
     }
 
     fn server_failure() -> ResponseTemplate {

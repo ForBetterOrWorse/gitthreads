@@ -1,6 +1,6 @@
 import { VisuallyHidden } from '@primer/react';
 import { SkeletonText } from '@primer/react/experimental';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type SyntheticEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { isNotificationEvent, isThreadUnread, isWholeThread } from '../../inbox/home-of';
 import { runTriageAction } from '../../inbox/run-triage-action';
 import { itemKey, listNoun, resolveItem } from '../../inbox/select-items';
@@ -18,7 +18,7 @@ import { AttentionPrompt } from './attention-prompt';
 import { CiRunView } from './ci-run-view';
 import { ConversationHeader } from './conversation-header';
 import styles from './conversation-pane.module.css';
-import { ConversationTimeline, firstNewItemId } from './conversation-timeline';
+import { ConversationTimeline, firstNewItemId, showImageFailed } from './conversation-timeline';
 import type { HeadCommit } from './conversation-timeline';
 import { DeleteBranchBanner } from './delete-branch-banner';
 import { NewUpdatesBanner } from './new-updates-banner';
@@ -27,6 +27,9 @@ import { useAttentionExpansion } from './use-attention-expansion';
 import { useConversation } from './use-conversation';
 import type { FetchError } from '../../hooks/use-github-fetch';
 import { useGithubUnavailableReason, useShownRateLimit } from '../../hooks/use-rate-limit-hold';
+
+/** GitHub serves uploaded images from here, at signed addresses that expire. */
+const UPLOADED_IMAGE_PREFIX = 'https://private-user-images.githubusercontent.com/';
 
 function ProjectChangesFooter({ kind }: { kind: 'issue' | 'pullRequest' }) {
   return (
@@ -61,7 +64,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // (a mention on a commit or release has no entry in the conversation), and a thread item show the whole conversation.
   const attention = item?.attention ?? null;
   const eventCategory = attention !== null && !isWholeThread(attention.category) && !attention.events.every(isNotificationEvent) ? attention.category : null;
-  const { conversation, savedCopy, error, waitingForSignIn, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useConversation(threadId, thread?.updatedAt ?? null);
+  const { conversation, savedCopy, error, waitingForSignIn, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader, reloadExpiredImages, imageReloadEnded } = useConversation(threadId, thread?.updatedAt ?? null);
   const titleId = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
   const missingRef = useRef<HTMLDivElement>(null);
@@ -118,6 +121,14 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       missingRef.current?.focus();
     }
   }, [retriedByReader, conversation, error]);
+
+  // Failed images waiting for a reload to end. One still on the page then won't load. One the reload redrew has left the page,
+  // so replacing it shows nothing, and the new image tries its new link.
+  const awaitingReload = useRef(new Set<HTMLImageElement>());
+  useEffect(() => {
+    awaitingReload.current.forEach(showImageFailed);
+    awaitingReload.current.clear();
+  }, [imageReloadEnded]);
 
   // Captured once per opened thread, before the mark-read effect below changes the thread. Declared first so it runs first.
   // A thread opened with new updates is not marked read, so loading them captures again from the loaded thread.
@@ -208,6 +219,19 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     }
   }
 
+  // Only images in comments: an avatar keeps its own fallback. With new updates held, a fetch would show the activity the
+  // banner still holds back, so nothing is asked. Loading them fetches again anyway.
+  function handleImageError({ target }: SyntheticEvent) {
+    if (!(target instanceof HTMLImageElement) || target.closest('.markdown-body') === null) {
+      return;
+    }
+    if (!hasNewUpdates && target.src.startsWith(UPLOADED_IMAGE_PREFIX) && reloadExpiredImages()) {
+      awaitingReload.current.add(target);
+    } else {
+      showImageFailed(target);
+    }
+  }
+
   let body;
   if (conversation?.kind === 'none') {
     body = <MissingContent headingLevel="h3" title="Details for this notification aren't available" action={{ label: 'Open on GitHub', link: { itemKey: itemKey(thread.id, attention?.category) } }} />;
@@ -263,7 +287,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       <ConversationHeader thread={thread} attention={item?.attention} conversation={conversation} unavailableReason={unavailableReason} titleId={titleId} />
       <div className={styles.bodyFrame}>
         {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a scrollable region must be focusable (WCAG 2.1.1). */}
-        <div ref={bodyRef} role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body}>
+        <div ref={bodyRef} role="region" aria-labelledby={titleId} tabIndex={0} data-pane-body className={styles.body} onErrorCapture={handleImageError}>
           <MessageBanner className={styles.errorBox} message={paneError === null ? null : messageFor(paneError)} />
           {eventCategory !== null && <AttentionPrompt thread={thread} category={eventCategory} expansion={expansion} unavailableReason={unavailableReason} />}
           <DeleteBranchBanner threadId={thread.id} conversation={conversation} unavailableReason={unavailableReason} />

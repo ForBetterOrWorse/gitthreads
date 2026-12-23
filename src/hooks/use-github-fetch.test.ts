@@ -269,6 +269,57 @@ describe('useGithubFetch', () => {
     expect(result.current.retriedByReader).toBe(true);
   });
 
+  it('should count no try for a failed quiet fetch, and allow no other until a normal fetch succeeds', async () => {
+    const fetcher = vi.fn<() => Promise<string>>().mockResolvedValueOnce('first').mockRejectedValueOnce({ kind: 'serverError' }).mockResolvedValue('second');
+    const { result, rerender } = renderHook(({ revision }) => useGithubFetch('t1', fetcher, { fetchName, revision }), { initialProps: { revision: 'a' } });
+    await waitFor(() => expect(result.current.data).toBe('first'));
+
+    await act(async () => void result.current.refetchQuietly());
+    expect(result.current).toMatchObject({ data: 'first', error: null, autoRetryAt: null });
+    let allowed = true;
+    act(() => void (allowed = result.current.refetchQuietly()));
+    expect(allowed).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+
+    // A counted server error would hold this fetch back until its wait ran out.
+    rerender({ revision: 'b' });
+    await waitFor(() => expect(result.current.data).toBe('second'));
+    await act(async () => void (allowed = result.current.refetchQuietly()));
+    expect(allowed).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  });
+
+  it('should allow a quiet fetch again when the key is reopened after one failed', async () => {
+    const fetcher = vi.fn((key: string, quiet?: boolean) => (quiet ? Promise.reject({ kind: 'offline' }) : Promise.resolve(key)));
+    const { result, rerender } = renderHook(({ key }) => useGithubFetch(key, fetcher, { fetchName }), { initialProps: { key: 't1' as string | null } });
+    await waitFor(() => expect(result.current.data).toBe('t1'));
+    await act(async () => void result.current.refetchQuietly());
+
+    rerender({ key: null });
+    rerender({ key: 't1' });
+
+    let allowed = false;
+    await act(async () => void (allowed = result.current.refetchQuietly()));
+    expect(allowed).toBe(true);
+  });
+
+  it.each([
+    { change: 'key', next: { key: 't2', revision: 'a' } },
+    { change: 'revision', next: { key: 't1', revision: 'b' } },
+  ])('should drop a quiet result after the $change changes', async ({ next }) => {
+    let resolveQuiet: (value: string) => void = () => undefined;
+    const fetcher = vi.fn((key: string, quiet?: boolean) => (quiet ? new Promise<string>((resolve) => (resolveQuiet = resolve)) : Promise.resolve(`data for ${key}`)));
+    const { result, rerender } = renderHook(({ key, revision }) => useGithubFetch(key, fetcher, { fetchName, revision }), { initialProps: { key: 't1', revision: 'a' } });
+    await waitFor(() => expect(result.current.data).toBe('data for t1'));
+    act(() => void result.current.refetchQuietly());
+
+    rerender(next);
+    await waitFor(() => expect(result.current.data).toBe(`data for ${next.key}`));
+    await act(async () => resolveQuiet('stale data'));
+
+    expect(result.current.data).toBe(`data for ${next.key}`);
+  });
+
   it('should fetch again when the revision changes', async () => {
     const fetcher = vi.fn<() => Promise<string>>().mockResolvedValueOnce('first').mockResolvedValue('second');
     const { result, rerender } = renderHook(({ revision }) => useGithubFetch('t1', fetcher, { fetchName, revision }), { initialProps: { revision: 'a' } });

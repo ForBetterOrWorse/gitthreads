@@ -36,7 +36,7 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0013_attention_event_teams.sql"),
     include_str!("migrations/0014_project_permissions.sql"),
     include_str!("migrations/0015_thread_author_and_checks.sql"),
-    include_str!("migrations/0016_done_activity_time.sql"),
+    include_str!("migrations/0016_done_activity_and_fetch_time.sql"),
 ];
 
 /// Why opening the app's database failed.

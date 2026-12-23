@@ -68,7 +68,7 @@ export type CommandTable = {
   queued_action_count: { args: undefined; result: number };
   send_queued_actions: { args: { timeoutMs: number }; result: SendQueuedResult };
   get_cached_conversation: { args: { threadId: string }; result: Conversation | null };
-  fetch_conversation: { args: { threadId: string; heldUpdatedAt: string | null }; result: ConversationAnswer };
+  fetch_conversation: { args: { threadId: string; heldUpdatedAt: string | null; imageExpired: boolean }; result: ConversationAnswer };
   fetch_pr_checks: { args: { threadId: string }; result: PullRequestChecks };
   delete_branch: { args: { threadId: string }; result: void };
   delete_merged_branches: { args: { threadIds: string[] }; result: DeleteBranchesSummary };
@@ -385,12 +385,13 @@ export function getCachedConversation(threadId: string): Promise<Conversation | 
 }
 
 /**
- * Asks GitHub only when the cache is older than the thread. `heldUpdatedAt` is the `fetchedForUpdatedAt` of the copy the
+ * Asks GitHub only when the cache is older than the thread, or when `imageExpired` says an uploaded image failed to load
+ * and the cached copy is old enough for its link to have expired. `heldUpdatedAt` is the `fetchedForUpdatedAt` of the copy the
  * caller holds, or `null` when it holds none. The answer is `unchanged` only when that copy is the current one.
  * Rejects with a `ConversationError`.
  */
-export function fetchConversation(threadId: string, heldUpdatedAt: string | null): Promise<ConversationAnswer> {
-  return call('fetch_conversation', { threadId, heldUpdatedAt });
+export function fetchConversation(threadId: string, heldUpdatedAt: string | null, imageExpired: boolean): Promise<ConversationAnswer> {
+  return call('fetch_conversation', { threadId, heldUpdatedAt, imageExpired });
 }
 
 /** Asks GitHub on every call and stores nothing. Rejects with a `ConversationError`. */

@@ -905,6 +905,24 @@ function CommentBox({ entry, childSegments, htmlUrl, firstNewId, expansion, revi
   );
 }
 
+/**
+ * Puts a short message where a comment image didn't load. A link around the image stays, since it opens the upload on
+ * GitHub. The alt text comes from the comment, so it is only ever set as text.
+ */
+export function showImageFailed(image: HTMLImageElement) {
+  const placeholder = document.createElement('span');
+  placeholder.className = styles.imageFailed;
+  placeholder.textContent = 'Image failed to load';
+  // "image" is what GitHub writes for an upload nobody described.
+  if (image.alt !== '' && image.alt.toLowerCase() !== 'image') {
+    const description = document.createElement('span');
+    description.className = styles.imageFailedAlt;
+    description.textContent = `: ${image.alt}`;
+    placeholder.append(description);
+  }
+  image.replaceWith(placeholder);
+}
+
 function CommentBody({ html, login, inThread = false }: { html: string; login: string | null; inThread?: boolean }) {
   const marked = useMemo(() => markMentions(html, login), [html, login]);
   // The only raw-HTML site in the app. The HTML is sanitized in Rust (conversation/sanitize.rs) before it reaches the webview.

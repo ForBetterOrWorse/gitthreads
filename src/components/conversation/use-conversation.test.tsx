@@ -57,7 +57,7 @@ describe('useConversation holding a copy', () => {
 
     await waitFor(() => expect(result.current.savedCopy).toBe(false));
     expect(result.current.conversation).toEqual(held);
-    expect(fetch).toHaveBeenLastCalledWith({ threadId: 't1', heldUpdatedAt: '2026-06-01T00:00:00Z' });
+    expect(fetch).toHaveBeenLastCalledWith({ threadId: 't1', heldUpdatedAt: '2026-06-01T00:00:00Z', imageExpired: false });
   });
 
   it('should show the conversation when a repeated fetch finds the cache already filled, not stay on the loader', async () => {
@@ -91,7 +91,23 @@ describe('useConversation holding a copy', () => {
 
     rerender({ threadId: 't2' });
 
-    await waitFor(() => expect(fetch).toHaveBeenCalledWith({ threadId: 't2', heldUpdatedAt: null }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith({ threadId: 't2', heldUpdatedAt: null, imageExpired: false }));
+  });
+});
+
+describe('useConversation after an image failed to load', () => {
+  it('should keep the conversation confirmed when asking again fails', async () => {
+    const shown = makeConversation();
+    const fetch = vi.fn(({ imageExpired }: { imageExpired: boolean }) => (imageExpired ? Promise.reject({ kind: 'other', message: 'boom' }) : shown));
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetch });
+    const { result } = renderHook(() => useConversation('t1', '2026-06-01T00:00:00Z'));
+    await waitFor(() => expect(result.current.conversation).not.toBeNull());
+
+    act(() => void result.current.reloadExpiredImages());
+
+    await waitFor(() => expect(result.current.imageReloadEnded).toBe(1));
+    expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining({ imageExpired: true }));
+    expect(result.current).toMatchObject({ conversation: shown, savedCopy: false, error: null });
   });
 });
 

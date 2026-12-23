@@ -35,11 +35,14 @@ pub async fn get_cached_conversation(
 
 /// The conversation, from GitHub only when the cache is older than the thread's `updated_at`.
 /// `held_updated_at` is the `fetchedForUpdatedAt` of the copy the webview shows, if any.
+/// `image_expired` says an uploaded image in that copy failed to load, which can make Rust ask
+/// GitHub for a conversation the thread's `updated_at` says is current.
 #[tauri::command]
 pub async fn fetch_conversation(
     app: AppHandle,
     thread_id: String,
     held_updated_at: Option<String>,
+    image_expired: bool,
 ) -> Result<ConversationAnswer, ConversationError> {
     let state = app.state::<AppState>();
     let before = read_project_settings(&state.db);
@@ -54,6 +57,7 @@ pub async fn fetch_conversation(
         &app.state::<ConversationFetches>(),
         &thread_id,
         held_updated_at.as_deref(),
+        image_expired,
     )
     .await;
     if before

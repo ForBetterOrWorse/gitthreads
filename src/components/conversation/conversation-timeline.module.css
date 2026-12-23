@@ -244,6 +244,26 @@
   block-size: auto;
 }
 
+.imageFailed {
+  position: relative;
+  display: inline-block;
+  padding-block: var(--base-size-4);
+  padding-inline: var(--base-size-8);
+  color: var(--fgColor-muted);
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+}
+
+/* Read by screen readers only. */
+.imageFailedAlt {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .markdown :global(ul.contains-task-list) {
   list-style: none;
   padding-inline-start: 0;
