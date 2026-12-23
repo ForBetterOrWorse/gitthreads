@@ -269,35 +269,51 @@ pub struct Found<H> {
     pub handle: H,
 }
 
-/// Why a check or a download failed. `offline` is set when the computer could not reach the
-/// server at all.
+/// Why a check or a download failed. The kind is `Offline` only when the computer could not reach
+/// the server at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceError {
-    pub offline: bool,
+    pub kind: FailureKind,
 }
 
 impl SourceError {
     fn other() -> Self {
-        Self { offline: false }
-    }
-
-    fn kind(&self) -> FailureKind {
-        if self.offline {
-            FailureKind::Offline
-        } else {
-            FailureKind::Other
+        Self {
+            kind: FailureKind::Other,
         }
     }
 }
 
 impl From<tauri_plugin_updater::Error> for SourceError {
     fn from(error: tauri_plugin_updater::Error) -> Self {
+        Self {
+            kind: failure_kind(&error),
+        }
+    }
+}
+
+/// The log's word for a plugin error from a check, a download, or an install.
+fn failure_kind(error: &tauri_plugin_updater::Error) -> FailureKind {
+    use tauri_plugin_updater::Error;
+
+    match error {
         // The same rule as `github::classify`: a refused connection or a timeout.
-        let offline = matches!(
-            &error,
-            tauri_plugin_updater::Error::Reqwest(source) if source.is_connect() || source.is_timeout()
-        );
-        Self { offline }
+        Error::Reqwest(source) if source.is_connect() || source.is_timeout() => {
+            FailureKind::Offline
+        }
+        Error::Minisign(_)
+        | Error::Base64(_)
+        | Error::SignatureUtf8(_)
+        | Error::SignedVersionMismatch { .. }
+        | Error::MissingSignedVersion => FailureKind::BadSignature,
+        // Linux reports a failed or cancelled password prompt as its own error. macOS reports it
+        // as a permission error, the same as any other refused move.
+        Error::AuthenticationFailed => FailureKind::NotPermitted,
+        Error::Io(source) if source.kind() == io::ErrorKind::PermissionDenied => {
+            FailureKind::NotPermitted
+        }
+        Error::Io(_) => FailureKind::Io,
+        _ => FailureKind::Other,
     }
 }
 
@@ -343,14 +359,14 @@ impl CheckFailure {
     fn check(error: SourceError) -> Self {
         Self {
             step: UpdateStep::Check,
-            kind: error.kind(),
+            kind: error.kind,
         }
     }
 
     fn download(error: SourceError) -> Self {
         Self {
             step: UpdateStep::Download,
-            kind: error.kind(),
+            kind: error.kind,
         }
     }
 }
@@ -449,8 +465,8 @@ pub async fn package_bytes<S: VersionSource>(
         handle: ready.handle.clone(),
     };
     source.download(&found).await.map_err(|error| {
-        record_failure(UpdateStep::Download, error.kind());
-        if error.offline {
+        record_failure(UpdateStep::Download, error.kind);
+        if error.kind == FailureKind::Offline {
             AppUpdateError::Offline
         } else {
             AppUpdateError::DownloadFailed
@@ -707,7 +723,7 @@ pub fn install_package(update: Update, bytes: Vec<u8>, reopen: bool) -> Result<(
     update
         .restart_after_install(reopen)
         .install(bytes)
-        .map_err(|_| FailureKind::Other)
+        .map_err(|error| failure_kind(&error))
 }
 
 /// Installs the ready version when the app exits, unless that would ask for a password or a
@@ -755,6 +771,27 @@ mod tests {
 
     fn state(current: &str) -> UpdateState<&'static str> {
         UpdateState::new(v(current), None)
+    }
+
+    #[test]
+    fn should_log_each_plugin_error_under_its_own_word() {
+        use tauri_plugin_updater::Error;
+
+        let io_error = |kind| Error::Io(io::Error::from(kind));
+        let cases = [
+            (Error::MissingSignedVersion, FailureKind::BadSignature),
+            (Error::AuthenticationFailed, FailureKind::NotPermitted),
+            (
+                io_error(io::ErrorKind::PermissionDenied),
+                FailureKind::NotPermitted,
+            ),
+            (io_error(io::ErrorKind::StorageFull), FailureKind::Io),
+            (Error::ReleaseNotFound, FailureKind::Other),
+        ];
+        for (error, expected) in cases {
+            let name = format!("{error:?}");
+            assert_eq!(SourceError::from(error).kind, expected, "{name}");
+        }
     }
 
     #[test]
@@ -984,7 +1021,11 @@ mod tests {
     /// The reason "offline" stands for a computer that cannot reach the server.
     fn source_error(reason: &str) -> SourceError {
         SourceError {
-            offline: reason == "offline",
+            kind: if reason == "offline" {
+                FailureKind::Offline
+            } else {
+                FailureKind::Other
+            },
         }
     }
 

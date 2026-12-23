@@ -19,7 +19,7 @@ use crate::actions::Clock;
 use crate::app_update::wait_until_next_check;
 use crate::db::news as store;
 use crate::diagnostics::event::{FailureKind, NewsSource};
-use crate::diagnostics::{DiagEvent, record};
+use crate::diagnostics::{DiagEvent, LastFailure};
 use crate::dto::{NewsChangeSource, NewsCheck};
 use crate::state::{ClosableDb, lock_db};
 use crate::sync::poller::Sleeper;
@@ -67,6 +67,14 @@ impl CheckError {
             CheckError::Db(_) => FailureKind::Database,
         }
     }
+
+    /// The HTTP status, when the server answered with an error.
+    fn status(&self) -> Option<u16> {
+        match self {
+            CheckError::Fetch(FetchError::Status(status)) => Some(status.as_u16()),
+            _ => None,
+        }
+    }
 }
 
 fn logged_source(source: Source) -> NewsSource {
@@ -85,22 +93,29 @@ struct PageFacts {
 
 /// Checks both feeds, each on its own. A failing feed doesn't keep the other from being stored.
 /// Returns `Stopped` as soon as either check is stopped, and otherwise the first error, if any.
+/// `failures` holds each feed's last failure, in the order of `Feeds::each`.
 pub async fn check_feeds(
     feeds: &Feeds<impl PageSource>,
     db: &ClosableDb,
     stopped: &AtomicBool,
     now: Timestamp,
+    failures: &mut [LastFailure; 2],
 ) -> Result<CheckOutcome, CheckError> {
     let mut first_error = None;
-    for (source, pages) in feeds.each() {
+    for ((source, pages), last_failure) in feeds.each().into_iter().zip(failures) {
         match check(source, pages, db, stopped, now).await {
             Ok(CheckOutcome::Stopped) => return Ok(CheckOutcome::Stopped),
-            Ok(CheckOutcome::Checked) => {}
+            Ok(CheckOutcome::Checked) => last_failure.succeeded(),
             Err(error) => {
-                record(DiagEvent::NewsCheckFailed {
-                    source: logged_source(source),
-                    kind: error.kind(),
-                });
+                let kind = error.kind();
+                last_failure.failed(
+                    kind,
+                    DiagEvent::NewsCheckFailed {
+                        source: logged_source(source),
+                        kind,
+                        status: error.status(),
+                    },
+                );
                 first_error.get_or_insert(error);
             }
         }
@@ -206,9 +221,10 @@ pub async fn run(
     emit: impl Fn(NewsChangeSource),
 ) {
     let mut source = NewsChangeSource::Schedule;
+    let mut failures = <[LastFailure; 2]>::default();
     while !stopped.load(Ordering::SeqCst) {
         let started = clock.now();
-        let result = check_feeds(&feeds, &db, &stopped, started).await;
+        let result = check_feeds(&feeds, &db, &stopped, started, &mut failures).await;
         let interval = if result.is_ok() {
             CHECK_INTERVAL
         } else {
@@ -289,6 +305,7 @@ mod tests {
 
     use super::*;
     use crate::db::test_support::temp_db;
+    use crate::diagnostics::test_log::lines_on_this_thread;
     use crate::news::fetch::PageFuture;
     use crate::sync::poller::SleepFuture;
 
@@ -823,9 +840,84 @@ mod tests {
             changelog: FakeSource::new(vec![page(&[("a", 1)])]),
             blog: FakeSource::new(vec![Err(FetchError::Status(StatusCode::BAD_GATEWAY))]),
         };
-        let result = check_feeds(&feeds, &db, &AtomicBool::new(false), now()).await;
+        let result = check_feeds(
+            &feeds,
+            &db,
+            &AtomicBool::new(false),
+            now(),
+            &mut Default::default(),
+        )
+        .await;
         assert!(matches!(result, Err(CheckError::Fetch(_))));
         assert_eq!(stored(&db), ["a"]);
+    }
+
+    #[test]
+    fn should_log_a_feed_failure_only_when_its_kind_changes() {
+        let status = |code: StatusCode| Err(FetchError::Status(code));
+        let bad_gateway = || status(StatusCode::BAD_GATEWAY);
+        let offline = || Err(FetchError::Network("connect"));
+        let changelog = vec![
+            bad_gateway(),
+            status(StatusCode::SERVICE_UNAVAILABLE),
+            bad_gateway(),
+            offline(),
+            page(&[]),
+            offline(),
+        ];
+        let blog = vec![
+            bad_gateway(),
+            page(&[]),
+            bad_gateway(),
+            bad_gateway(),
+            bad_gateway(),
+            bad_gateway(),
+        ];
+        // One thread runs the whole case, so the capture holds only its own lines.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        // Opening the database logs a line of its own, so it happens before the capture.
+        let db = db_with(&[]);
+        let lines = lines_on_this_thread(|| {
+            runtime.block_on(async {
+                let stopped = Arc::new(AtomicBool::new(false));
+                let slot = Arc::new(Mutex::new(None));
+                let time = Arc::new(FakeTime {
+                    now: Mutex::new(now()),
+                    sleeps: Mutex::default(),
+                    // Six failed checks, two 15-minute steps after each.
+                    stop_after: 12,
+                    stopped: Arc::clone(&stopped),
+                    slot: Arc::clone(&slot),
+                    first_slot: Mutex::default(),
+                });
+                run(
+                    Feeds {
+                        changelog: Arc::new(FakeSource::new(changelog)),
+                        blog: Arc::new(FakeSource::new(blog)),
+                    },
+                    db,
+                    stopped,
+                    slot,
+                    Arc::new(Notify::new()),
+                    Arc::clone(&time),
+                    time,
+                    |_| {},
+                )
+                .await;
+            });
+        });
+        assert_eq!(
+            lines,
+            [
+                "INFO news.check_failed source=changelog kind=server_error status=502",
+                "INFO news.check_failed source=blog kind=server_error status=502",
+                "INFO news.check_failed source=blog kind=server_error status=502",
+                "INFO news.check_failed source=changelog kind=offline",
+                "INFO news.check_failed source=changelog kind=offline",
+            ]
+        );
     }
 
     struct FakeClock;

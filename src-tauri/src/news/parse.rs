@@ -1,5 +1,6 @@
 //! Turns a GitHub RSS feed (changelog or blog) into posts. The feed is untrusted input: an item that fails any
-//! rule below is skipped, and the rest of the feed is kept.
+//! rule below is skipped, and the rest of the feed is kept. A feed whose items all fail is an error,
+//! so a format change doesn't pass for a feed with no news.
 
 use jiff::Timestamp;
 use jiff::fmt::rfc2822;
@@ -20,15 +21,21 @@ const FOOTER_MARKER: &str = " appeared first on ";
 pub enum ParseError {
     #[error("news feed is not valid RSS: {0}")]
     Feed(#[from] rss::Error),
+    #[error("no item in the news feed is valid")]
+    NoValidItem,
 }
 
 pub fn parse_feed(source: Source, xml: &str) -> Result<Vec<FeedPost>, ParseError> {
     let channel = Channel::read_from(xml.as_bytes())?;
-    Ok(channel
+    let posts: Vec<FeedPost> = channel
         .items()
         .iter()
         .filter_map(|item| parse_item(source, item))
-        .collect())
+        .collect();
+    if posts.is_empty() && !channel.items().is_empty() {
+        return Err(ParseError::NoValidItem);
+    }
+    Ok(posts)
 }
 
 fn parse_item(source: Source, item: &Item) -> Option<FeedPost> {
@@ -300,6 +307,22 @@ mod tests {
             let posts = parse_feed(Source::Changelog, &xml).unwrap();
             assert_eq!(guids(&posts), ["before", "after"], "{name}");
         }
+    }
+
+    #[test]
+    fn should_fail_a_feed_only_when_it_has_items_and_none_is_valid() {
+        let changed_date_format = item(
+            "g",
+            "https://blog.github.com/changelog/x/",
+            "2026-12-14T20:10:38Z",
+            "T",
+        );
+        let all_invalid = feed(&[changed_date_format.clone(), changed_date_format]);
+        assert!(matches!(
+            parse_feed(Source::Changelog, &all_invalid),
+            Err(ParseError::NoValidItem)
+        ));
+        assert_eq!(parse_feed(Source::Changelog, &feed(&[])).unwrap(), []);
     }
 
     #[test]

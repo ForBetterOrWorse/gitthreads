@@ -18,6 +18,7 @@ use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 use crate::timestamp::rfc3339_secs;
 
 pub use event::DiagEvent;
+use event::FailureKind;
 
 /// The log target of every diagnostics line. The plugin's filter matches it against each record,
 /// so `record` and the plugin builder must use this one constant.
@@ -27,6 +28,24 @@ const MAX_FILE_BYTES: u128 = 512 * 1024;
 
 pub fn record(event: DiagEvent) {
     log::log!(target: TARGET, event.level(), "{event}");
+}
+
+/// The kind of a repeating check's last failure, so one that keeps failing the same way writes one
+/// line.
+#[derive(Debug, Default)]
+pub struct LastFailure(Option<FailureKind>);
+
+impl LastFailure {
+    /// Records `event` unless the failure before it had the same kind.
+    pub fn failed(&mut self, kind: FailureKind, event: DiagEvent) {
+        if self.0.replace(kind) != Some(kind) {
+            record(event);
+        }
+    }
+
+    pub fn succeeded(&mut self) {
+        self.0 = None;
+    }
 }
 
 /// Prints one line to stderr in debug builds, for a developer watching the terminal. The line may
@@ -312,6 +331,12 @@ mod tests {
             reason: ExpiryReason::RefreshRefused,
             status,
         };
+        let news = |kind, status| DiagEvent::NewsCheckFailed {
+            source: NewsSource::Blog,
+            kind,
+            status,
+        };
+        let github_status = |kind, status| DiagEvent::StatusCheckFailed { kind, status };
         let known = |major, minor, patch| OsVersion::Known {
             major,
             minor,
@@ -384,6 +409,22 @@ mod tests {
                 "session.expired reason=refresh_refused status=200",
             ),
             (expired(None), "session.expired reason=refresh_refused"),
+            (
+                news(FailureKind::ServerError, Some(502)),
+                "news.check_failed source=blog kind=server_error status=502",
+            ),
+            (
+                news(FailureKind::Offline, None),
+                "news.check_failed source=blog kind=offline",
+            ),
+            (
+                github_status(FailureKind::ClientError, Some(404)),
+                "status.check_failed kind=client_error status=404",
+            ),
+            (
+                github_status(FailureKind::BadBody, None),
+                "status.check_failed kind=bad_body",
+            ),
         ];
         for (event, expected) in cases {
             assert_eq!(event.to_string(), expected);

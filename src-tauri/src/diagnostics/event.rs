@@ -51,6 +51,8 @@ words! {
         SignInUnreadable => "sign_in_unreadable",
         Io => "io",
         Database => "database",
+        BadSignature => "bad_signature",
+        NotPermitted => "not_permitted",
         Other => "other",
     }
 }
@@ -430,9 +432,11 @@ pub enum DiagEvent {
     NewsCheckFailed {
         source: NewsSource,
         kind: FailureKind,
+        status: Option<u16>,
     },
     StatusCheckFailed {
         kind: FailureKind,
+        status: Option<u16>,
     },
     UpdateFailed {
         step: UpdateStep,
@@ -650,10 +654,24 @@ impl fmt::Display for DiagEvent {
                 f,
                 "action.failed action={action} kind={kind} attempt={attempt}"
             ),
-            Self::NewsCheckFailed { source, kind } => {
-                write!(f, "news.check_failed source={source} kind={kind}")
+            Self::NewsCheckFailed {
+                source,
+                kind,
+                status,
+            } => {
+                write!(f, "news.check_failed source={source} kind={kind}")?;
+                if let Some(status) = status {
+                    write!(f, " status={status}")?;
+                }
+                Ok(())
             }
-            Self::StatusCheckFailed { kind } => write!(f, "status.check_failed kind={kind}"),
+            Self::StatusCheckFailed { kind, status } => {
+                write!(f, "status.check_failed kind={kind}")?;
+                if let Some(status) = status {
+                    write!(f, " status={status}")?;
+                }
+                Ok(())
+            }
             Self::UpdateFailed { step, kind } => {
                 write!(f, "update.failed step={step} kind={kind}")
             }
