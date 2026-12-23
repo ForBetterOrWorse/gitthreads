@@ -6,7 +6,7 @@ use jiff::{SignedDuration, Timestamp};
 use reqwest::header::HeaderMap;
 use tokio::sync::watch;
 
-use crate::diagnostics::event::{FailureKind, GqlErrorType, RateLimitResource};
+use crate::diagnostics::event::{FailureKind, GqlErrorType, OfflineCause, RateLimitResource};
 use crate::diagnostics::{DiagEvent, record};
 
 const FALLBACK_BACKOFF_SECONDS: i64 = 60;
@@ -14,7 +14,7 @@ const FALLBACK_BACKOFF_SECONDS: i64 = 60;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RequestError {
     #[error("offline")]
-    Offline,
+    Offline(OfflineCause),
     #[error("rate limited until {resume_at}")]
     RateLimited { resume_at: Timestamp },
     #[error("unauthorized")]
@@ -39,7 +39,7 @@ impl RequestError {
     /// The failure's class for the diagnostic log. Never reads GitHub's message.
     pub fn kind(&self) -> FailureKind {
         match self {
-            Self::Offline => FailureKind::Offline,
+            Self::Offline(_) => FailureKind::Offline,
             Self::RateLimited { .. } => FailureKind::RateLimited,
             Self::Unauthorized => FailureKind::Unauthorized,
             Self::NotFound => FailureKind::NotFound,
@@ -72,7 +72,7 @@ impl RequestError {
     /// server error, or a GraphQL error other than a missing permission.
     pub fn is_transient(&self) -> bool {
         match self {
-            Self::Offline => true,
+            Self::Offline(_) => true,
             Self::GraphQl { error_type, .. } => *error_type != GqlErrorType::InsufficientScopes,
             Self::Http { status, .. } => *status >= 500,
             Self::RateLimited { .. } | Self::Unauthorized | Self::NotFound | Self::Forbidden(_) => {

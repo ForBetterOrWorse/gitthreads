@@ -19,9 +19,13 @@ use url::Url;
 
 use crate::actions::{Clock, SystemClock};
 use crate::config::Config;
+use crate::diagnostics::event::OfflineCause;
 use limits::RequestError;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// Shorter than `REQUEST_TIMEOUT`, so a connection that never opened is told apart from a request
+/// that got no answer.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_REDIRECTS: usize = 10;
 pub const API_VERSION: &str = "2026-03-10";
 const USER_AGENT: &str = "GitThreads";
@@ -78,6 +82,7 @@ impl GitHubClient {
 
         let http = Client::builder()
             .timeout(REQUEST_TIMEOUT)
+            .connect_timeout(CONNECT_TIMEOUT)
             .https_only(!config.mock_mode)
             .redirect(same_origin_only)
             .user_agent(USER_AGENT)
@@ -289,14 +294,30 @@ fn parse_failed<T>(
     }
 }
 
-pub(crate) fn transport_error(error: &reqwest::Error) -> RequestError {
+/// `reading_body` says whether the response had begun to arrive, which the error doesn't.
+fn transport_error(error: &reqwest::Error, reading_body: bool) -> RequestError {
     if error.is_connect() || error.is_timeout() {
-        RequestError::Offline
+        RequestError::Offline(offline_cause(error, reading_body))
     } else {
         RequestError::Http {
             status: 0,
             message: "request failed".to_owned(),
         }
+    }
+}
+
+/// The order matters: a failed name lookup is also a connect error.
+fn offline_cause(error: &reqwest::Error, reading_body: bool) -> OfflineCause {
+    if error.is_dns() {
+        OfflineCause::Dns
+    } else if error.is_connect() && error.is_timeout() {
+        OfflineCause::ConnectTimeout
+    } else if error.is_connect() {
+        OfflineCause::Connect
+    } else if reading_body {
+        OfflineCause::BodyTimeout
+    } else {
+        OfflineCause::Timeout
     }
 }
 
@@ -312,7 +333,7 @@ pub(crate) async fn read_response(
     operation: &'static str,
 ) -> Result<RawResponse, RequestError> {
     let (client, built) = request.build_split();
-    let built = built.map_err(|e| transport_error(&e))?;
+    let built = built.map_err(|e| transport_error(&e, false))?;
     #[cfg(debug_assertions)]
     let (method, path) = (built.method().to_string(), built.url().path().to_owned());
     let sent = client.execute(built).await;
@@ -334,10 +355,13 @@ pub(crate) async fn read_response(
     ));
     #[cfg(not(debug_assertions))]
     let _ = operation;
-    let response = sent.map_err(|e| transport_error(&e))?;
+    let response = sent.map_err(|e| transport_error(&e, false))?;
     let status = response.status().as_u16();
     let headers = response.headers().clone();
-    let body = response.text().await.map_err(|e| transport_error(&e))?;
+    let body = response
+        .text()
+        .await
+        .map_err(|e| transport_error(&e, true))?;
     Ok(RawResponse {
         status,
         headers,
@@ -565,6 +589,74 @@ mod tests {
                     deserialized = false;
                 }
             }
+        }
+    }
+
+    /// Answers one request with headers that promise a body, then sends none. The connection stays
+    /// open until the returned handle is dropped.
+    fn stalled_body_server() -> (
+        std::net::SocketAddr,
+        std::thread::JoinHandle<std::net::TcpStream>,
+    ) {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n")
+                .unwrap();
+            stream
+        });
+        (addr, server)
+    }
+
+    #[tokio::test]
+    async fn should_name_the_cause_of_an_offline_failure() {
+        let builder = || Client::builder().no_proxy();
+        let short = Duration::from_secs(2);
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        // Never accepts: the system completes the TCP handshake, and then nothing answers.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let silent_addr = silent.local_addr().unwrap();
+        let (stalled_addr, _stalled) = stalled_body_server();
+        let cases = [
+            (
+                builder(),
+                "http://gitthreads.invalid/".to_owned(),
+                OfflineCause::Dns,
+            ),
+            // The TLS handshake is part of connecting.
+            (
+                builder().connect_timeout(short),
+                format!("https://{silent_addr}/"),
+                OfflineCause::ConnectTimeout,
+            ),
+            (
+                builder(),
+                format!("http://{closed}/"),
+                OfflineCause::Connect,
+            ),
+            (
+                builder().timeout(short),
+                format!("http://{stalled_addr}/"),
+                OfflineCause::BodyTimeout,
+            ),
+            (
+                builder().timeout(short),
+                format!("http://{silent_addr}/"),
+                OfflineCause::Timeout,
+            ),
+        ];
+        for (client, url, cause) in cases {
+            let request = client.build().unwrap().get(&url);
+            let error = read_response(request, "Test").await.err();
+            assert_eq!(error, Some(RequestError::Offline(cause)), "{url}");
         }
     }
 

@@ -302,6 +302,12 @@ mod tests {
             kind: FailureKind::BadBody,
             reason,
         };
+        let sync_failed = |kind, cause| DiagEvent::SyncFailed {
+            stage: "poll",
+            kind,
+            consecutive: 2,
+            cause,
+        };
         let expired = |status| DiagEvent::SessionExpired {
             reason: ExpiryReason::RefreshRefused,
             status,
@@ -312,6 +318,14 @@ mod tests {
             patch,
         };
         let cases = [
+            (
+                sync_failed(FailureKind::Offline, Some(OfflineCause::Dns)),
+                "sync.failed stage=poll kind=offline consecutive=2 cause=dns",
+            ),
+            (
+                sync_failed(FailureKind::ServerError, None),
+                "sync.failed stage=poll kind=server_error consecutive=2",
+            ),
             (
                 started(known(15, 2, 0)),
                 "app.started version=0.9.0 os=macos os_version=15.2 arch=aarch64 mock=false",

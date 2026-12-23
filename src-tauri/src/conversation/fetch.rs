@@ -192,7 +192,7 @@ pub(super) fn other(message: &str) -> ConversationError {
 /// token.
 pub fn map_error(error: RequestError) -> ConversationError {
     match error {
-        RequestError::Offline => ConversationError::Offline,
+        RequestError::Offline(_) => ConversationError::Offline,
         RequestError::NotFound => ConversationError::NotFound,
         RequestError::Forbidden(message) if mentions_restriction(&message) => {
             ConversationError::Restricted {

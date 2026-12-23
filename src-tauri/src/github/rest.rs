@@ -137,6 +137,7 @@ impl GitHubClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostics::event::OfflineCause;
     use crate::github::test_support::mock_client;
     use jiff::Timestamp;
     use serde_json::json;
@@ -318,7 +319,7 @@ mod tests {
                 .rest_get("Test", "/user", &SecretString::from(TOKEN), None)
                 .await
                 .unwrap_err(),
-            RequestError::Offline
+            RequestError::Offline(OfflineCause::Connect)
         );
     }
 

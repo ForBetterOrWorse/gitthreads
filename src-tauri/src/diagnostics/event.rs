@@ -57,6 +57,17 @@ words! {
 
 words! { Api { Rest => "rest", Graphql => "graphql" } }
 words! {
+    /// What kept a sync from reaching GitHub.
+    OfflineCause {
+        Dns => "dns",
+        ConnectTimeout => "connect_timeout",
+        Connect => "connect",
+        BodyTimeout => "body_timeout",
+        Timeout => "timeout",
+        TokenRefresh => "token_refresh",
+    }
+}
+words! {
     /// The `type` of a GitHub GraphQL error. Types the app doesn't act on are `Other`, so GitHub's
     /// text never reaches the log.
     GqlErrorType {
@@ -368,6 +379,7 @@ pub enum DiagEvent {
         stage: &'static str,
         kind: FailureKind,
         consecutive: u32,
+        cause: Option<OfflineCause>,
     },
     SyncRecovered {
         after: u32,
@@ -588,10 +600,17 @@ impl fmt::Display for DiagEvent {
                 stage,
                 kind,
                 consecutive,
-            } => write!(
-                f,
-                "sync.failed stage={stage} kind={kind} consecutive={consecutive}"
-            ),
+                cause,
+            } => {
+                write!(
+                    f,
+                    "sync.failed stage={stage} kind={kind} consecutive={consecutive}"
+                )?;
+                if let Some(cause) = cause {
+                    write!(f, " cause={cause}")?;
+                }
+                Ok(())
+            }
             Self::SyncRecovered { after } => write!(f, "sync.recovered after={after}"),
             Self::SyncLaunched {
                 pages,

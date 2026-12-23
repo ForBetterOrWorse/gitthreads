@@ -848,7 +848,7 @@ impl Worker {
         match sent {
             Ok(response) => self.applied(id, action, &response),
             Err(RequestError::RateLimited { resume_at }) => Ok(Step::RateLimited(resume_at)),
-            Err(RequestError::Offline) => Ok(Step::Paused(Pause::Offline)),
+            Err(RequestError::Offline(_)) => Ok(Step::Paused(Pause::Offline)),
             Err(RequestError::Unauthorized) => Ok(self.unauthorized().await),
             Err(RequestError::NotFound) => self.dropped(id),
             Err(

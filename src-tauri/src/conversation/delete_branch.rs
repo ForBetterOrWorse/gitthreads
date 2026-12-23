@@ -484,6 +484,7 @@ mod tests {
     use crate::conversation::normalize::CONVERSATION_FORMAT;
     use crate::db::auto_done_rules;
     use crate::db::test_support::temp_db;
+    use crate::diagnostics::event::OfflineCause;
     use crate::diagnostics::test_log::lines_on_this_thread;
     use crate::dto::AutoDoneRule;
     use crate::dto::{Account, ConversationBranch, ConversationKind, ConversationState};
@@ -593,7 +594,7 @@ mod tests {
         let cases = [
             (
                 "offline",
-                RequestError::Offline,
+                RequestError::Offline(OfflineCause::Connect),
                 request(ConversationError::Offline),
             ),
             (

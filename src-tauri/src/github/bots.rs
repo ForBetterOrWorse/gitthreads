@@ -41,6 +41,7 @@ fn read_lookup(result: &Result<RestResponse, RequestError>) -> BotLookup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostics::event::OfflineCause;
     use reqwest::header::HeaderMap;
 
     fn ok(status: u16, body: &str) -> Result<RestResponse, RequestError> {
@@ -85,7 +86,10 @@ mod tests {
                 }),
                 BotLookup::Unavailable,
             ),
-            (Err(RequestError::Offline), BotLookup::Unavailable),
+            (
+                Err(RequestError::Offline(OfflineCause::Connect)),
+                BotLookup::Unavailable,
+            ),
             (Err(RequestError::Unauthorized), BotLookup::Unavailable),
         ];
         for (result, expected) in cases {

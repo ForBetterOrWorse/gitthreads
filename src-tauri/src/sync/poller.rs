@@ -32,7 +32,7 @@ use crate::db::account::{self, PollState, poll_state};
 use crate::db::alert_rules;
 use crate::db::attention_events::{self, AttentionEventKey};
 use crate::db::threads::{self, AlertRow};
-use crate::diagnostics::event::{CheckStop, ExpiryReason, FailureKind};
+use crate::diagnostics::event::{CheckStop, ExpiryReason, FailureKind, OfflineCause};
 use crate::diagnostics::{DiagEvent, record};
 use crate::dto::{InboxChangeSource, InboxChanged, Session, SessionStatus, SyncState, SyncStatus};
 use crate::github::limits::RequestError;
@@ -284,7 +284,7 @@ fn refresh_work(work: Work, walk_started_at: Option<Timestamp>, now: Timestamp) 
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Failure {
-    Offline,
+    Offline(OfflineCause),
     RateLimited(Timestamp),
     Unauthorized,
     /// The saved sign-in could not be read. Every request reads it, so a retry on a timer would
@@ -298,7 +298,7 @@ impl Failure {
     /// The failure's class for the diagnostic log. A stop is not a failure.
     fn kind(&self) -> Option<FailureKind> {
         match self {
-            Failure::Offline => Some(FailureKind::Offline),
+            Failure::Offline(_) => Some(FailureKind::Offline),
             Failure::RateLimited(_) => Some(FailureKind::RateLimited),
             Failure::Unauthorized => Some(FailureKind::Unauthorized),
             Failure::SignInUnreadable => Some(FailureKind::SignInUnreadable),
@@ -306,34 +306,42 @@ impl Failure {
             Failure::Stopped => None,
         }
     }
+
+    fn cause(&self) -> Option<OfflineCause> {
+        match self {
+            Failure::Offline(cause) => Some(*cause),
+            _ => None,
+        }
+    }
 }
 
 /// How many units of work in a row failed. The log shows a streak at its start and whenever the
-/// kind changes, then its end, so a long outage does not fill it.
+/// kind or cause changes, then its end, so a long outage does not fill it.
 #[derive(Debug, Default)]
 struct FailureStreak {
     count: u32,
-    last_kind: Option<FailureKind>,
+    last: Option<(FailureKind, Option<OfflineCause>)>,
 }
 
 impl FailureStreak {
-    fn failed(&mut self, stage: &'static str, kind: FailureKind) {
+    fn failed(&mut self, stage: &'static str, kind: FailureKind, cause: Option<OfflineCause>) {
         self.count += 1;
-        if self.last_kind != Some(kind) {
+        if self.last != Some((kind, cause)) {
             record(DiagEvent::SyncFailed {
                 stage,
                 kind,
                 consecutive: self.count,
+                cause,
             });
         }
-        self.last_kind = Some(kind);
+        self.last = Some((kind, cause));
     }
 
     fn succeeded(&mut self) {
         if self.count > 0 {
             record(DiagEvent::SyncRecovered { after: self.count });
             self.count = 0;
-            self.last_kind = None;
+            self.last = None;
         }
     }
 }
@@ -376,7 +384,7 @@ struct WalkSummary {
 impl From<RequestError> for Failure {
     fn from(error: RequestError) -> Self {
         match error {
-            RequestError::Offline => Failure::Offline,
+            RequestError::Offline(cause) => Failure::Offline(cause),
             RequestError::RateLimited { resume_at } => Failure::RateLimited(resume_at),
             RequestError::Unauthorized => Failure::Unauthorized,
             _ => Failure::Other,
@@ -391,7 +399,7 @@ impl From<AuthError> for Failure {
         match error {
             AuthError::SignedOut => Failure::Stopped,
             AuthError::Rejected => Failure::Unauthorized,
-            AuthError::Network => Failure::Offline,
+            AuthError::Network => Failure::Offline(OfflineCause::TokenRefresh),
             AuthError::Storage(_) => Failure::SignInUnreadable,
         }
     }
@@ -510,7 +518,7 @@ struct Syncer {
     /// Consecutive ticks that failed for another reason; picks the next wait.
     other_failures: usize,
     check_failures: CheckFailures,
-    /// The kind of unit that ran last, named in the log when it fails.
+    /// The step that ran last, named in the log when it fails.
     stage: &'static str,
     streak: FailureStreak,
     backlog: CheckBacklog,
@@ -774,6 +782,8 @@ impl Syncer {
     }
 
     async fn run_with_token(&mut self, work: Work, token: &SecretString) -> Result<(), Failure> {
+        // A run repeated after a `401` starts here with the first run's last step.
+        self.stage = work.stage();
         match work {
             Work::Launch => self.launch(token).await?,
             Work::Reconcile => {
@@ -786,38 +796,37 @@ impl Syncer {
             }
         }
         // The launch just tried; a failed fetch waits for the next tick.
-        if self.teams_unconfirmed
-            && !matches!(work, Work::Launch)
-            && self.refresh_teams(token).await?
-        {
-            self.requeue_activity_checks()?;
+        if self.teams_unconfirmed && !matches!(work, Work::Launch) {
+            self.stage = "teams_refresh";
+            if self.refresh_teams(token).await? {
+                self.requeue_activity_checks()?;
+            }
         }
+        self.stage = "activity_checks";
         let checked = self.check_activity(token).await;
-        self.tolerate_other(checked, "activity checks")?;
+        self.tolerate_other(checked)?;
+        self.stage = "branch_checks";
         let branches = self.check_branches(token).await;
-        self.tolerate_other(branches, "branch checks")?;
+        self.tolerate_other(branches)?;
+        self.stage = "check_statuses";
         let statuses = self.check_statuses(token).await;
-        self.tolerate_other(statuses, "check statuses")?;
+        self.tolerate_other(statuses)?;
+        self.stage = "ci_links";
         let linked = self.link_ci_threads(token).await;
-        self.tolerate_other(linked, "CI links")
+        self.tolerate_other(linked)
     }
 
     /// A later stage that fails for another reason leaves its work queued for the next tick. The
     /// tick that already walked or polled still succeeds, so a failing stage cannot rerun the walk.
     /// The checks record their own failures, so this only notes the retry for a developer.
-    fn tolerate_other(
-        &self,
-        result: Result<(), Failure>,
-        stage: &'static str,
-    ) -> Result<(), Failure> {
+    fn tolerate_other(&self, result: Result<(), Failure>) -> Result<(), Failure> {
         match result {
             Err(Failure::Other) => {
                 #[cfg(debug_assertions)]
                 crate::diagnostics::debug_line(format_args!(
-                    "gitthreads: {stage} failed, retrying next tick"
+                    "gitthreads: {} failed, retrying next tick",
+                    self.stage
                 ));
-                #[cfg(not(debug_assertions))]
-                let _ = stage;
                 Ok(())
             }
             other => other,
@@ -1349,7 +1358,8 @@ impl Syncer {
             self.other_failures = 0;
             self.streak.succeeded();
         } else if let Some(kind) = result.as_ref().err().and_then(Failure::kind) {
-            self.streak.failed(self.stage, kind);
+            let cause = result.as_ref().err().and_then(Failure::cause);
+            self.streak.failed(self.stage, kind, cause);
         }
         match result {
             Ok(()) => {
@@ -1365,7 +1375,7 @@ impl Syncer {
                 self.shared.action_wake.notify_one();
                 Next::Continue(wait)
             }
-            Err(Failure::Offline) => {
+            Err(Failure::Offline(_)) => {
                 self.flush_changes();
                 self.set_status(SyncState::Offline);
                 Next::Retry(OFFLINE_RETRY)
@@ -1580,7 +1590,7 @@ mod tests {
                 FailureKind::ServerError,
                 FailureKind::ServerError,
             ] {
-                streak.failed("streak_test", kind);
+                streak.failed("streak_test", kind, None);
             }
             streak.succeeded();
             streak.succeeded();
@@ -1749,6 +1759,71 @@ mod tests {
         fn badge(&self, unread: i64) {
             self.events.lock().unwrap().push(Event::Badge(unread));
         }
+    }
+
+    #[test]
+    fn should_record_a_new_line_when_the_cause_changes_inside_a_streak() {
+        let mut streak = FailureStreak::default();
+        let lines = crate::diagnostics::test_log::lines_on_this_thread(|| {
+            for (kind, cause) in [
+                (FailureKind::Offline, Some(OfflineCause::Dns)),
+                (FailureKind::Offline, Some(OfflineCause::Dns)),
+                (FailureKind::Offline, Some(OfflineCause::Timeout)),
+                (FailureKind::Other, None),
+                (FailureKind::Other, None),
+            ] {
+                streak.failed("poll", kind, cause);
+            }
+        });
+        assert_eq!(
+            lines,
+            [
+                "WARN sync.failed stage=poll kind=offline consecutive=1 cause=dns",
+                "WARN sync.failed stage=poll kind=offline consecutive=3 cause=timeout",
+                "WARN sync.failed stage=poll kind=other consecutive=4",
+            ]
+        );
+    }
+
+    #[test]
+    fn should_name_the_later_step_that_could_not_reach_github() {
+        // One thread runs the whole case, so the capture holds only its own lines.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let lines = crate::diagnostics::test_log::lines_on_this_thread(|| {
+            runtime.block_on(async {
+                let server = start_server().await;
+                mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
+                let mut harness = Harness::new(&server.uri());
+                // The listings use REST and answer; the activity check uses GraphQL.
+                let mut config = mock_config(&server.uri());
+                config.graphql_url = format!("http://{}/graphql", reserve_closed_port());
+                harness.shared.github = GitHubClient::new(&config).unwrap();
+                let mut syncer = harness.syncer();
+                let result = syncer.run_work(Work::Poll).await;
+                syncer.settle(result).await;
+            });
+        });
+        let failed: Vec<&String> = lines
+            .iter()
+            .filter(|line| line.contains("sync.failed"))
+            .collect();
+        assert_eq!(
+            failed,
+            ["WARN sync.failed stage=activity_checks kind=offline consecutive=1 cause=connect"]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_name_a_repeated_run_from_its_first_step() {
+        let harness = Harness::new(&format!("http://{}", reserve_closed_port()));
+        let mut syncer = harness.syncer();
+        syncer.stage = "ci_links";
+        let token = SecretString::from("ghp_mock");
+        assert!(syncer.run_with_token(Work::Poll, &token).await.is_err());
+        assert_eq!(syncer.stage, "poll");
     }
 
     /// Reports each requested wait, then waits for the test to release it.
@@ -4555,7 +4630,9 @@ mod tests {
         harness.mark_first_sync_done();
         let mut syncer = harness.syncer();
         syncer.capture_baseline().unwrap();
-        syncer.settle(Err(Failure::Offline)).await;
+        syncer
+            .settle(Err(Failure::Offline(OfflineCause::Connect)))
+            .await;
         harness.put_poll_state(&PollState {
             etag: Some("\"e1\"".to_owned()),
             last_success_at: Some("2026-11-16T05:30:00Z".to_owned()),
@@ -4624,7 +4701,9 @@ mod tests {
         syncer.capture_baseline().unwrap();
         fill_activity(lock_db(&harness.shared.db).as_ref().unwrap());
         syncer.changes.mark_changed();
-        syncer.settle(Err(Failure::Offline)).await;
+        syncer
+            .settle(Err(Failure::Offline(OfflineCause::Connect)))
+            .await;
 
         // A later change does not announce it again.
         syncer.capture_baseline().unwrap();
@@ -4649,7 +4728,9 @@ mod tests {
         syncer.capture_baseline().unwrap();
         harness.store_mention_event("t1", "IC_new", "2026-11-16T06:00:00Z");
         syncer.changes.mark_changed();
-        syncer.settle(Err(Failure::Offline)).await;
+        syncer
+            .settle(Err(Failure::Offline(OfflineCause::Connect)))
+            .await;
 
         syncer.settle(Ok(())).await;
 
@@ -4666,7 +4747,9 @@ mod tests {
         harness.mark_first_sync_done();
         let mut syncer = harness.syncer();
         syncer.capture_baseline().unwrap();
-        syncer.settle(Err(Failure::Offline)).await;
+        syncer
+            .settle(Err(Failure::Offline(OfflineCause::Connect)))
+            .await;
         syncer.settle(Ok(())).await;
         assert!(syncer.baseline.is_none());
 
@@ -4970,7 +5053,9 @@ mod tests {
         let harness = Harness::new(&server.uri());
         let mut syncer = harness.syncer();
 
-        syncer.settle(Err(Failure::Offline)).await;
+        syncer
+            .settle(Err(Failure::Offline(OfflineCause::Connect)))
+            .await;
         assert!(!woke(&harness.shared.action_wake).await);
 
         tick(&mut syncer).await;
@@ -4987,7 +5072,9 @@ mod tests {
         let mut syncer = harness.syncer();
 
         syncer.settle(Err(Failure::Other)).await;
-        syncer.settle(Err(Failure::Offline)).await;
+        syncer
+            .settle(Err(Failure::Offline(OfflineCause::Connect)))
+            .await;
         assert_eq!(harness.shared.action_tick.next_sync_at(), None);
 
         let before = Timestamp::now();
