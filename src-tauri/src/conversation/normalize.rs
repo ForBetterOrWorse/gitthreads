@@ -16,6 +16,7 @@ use crate::dto::{
 };
 use crate::github::graphql::close_reason;
 use crate::github::head_branch::{HeadBranchFacts, HeadRef, can_push};
+use crate::links::is_github_url;
 
 const GITHUB_PREFIX: &str = "https://github.com/";
 /// The review comment count the query fetches. A review with more shows "More on GitHub".
@@ -542,7 +543,7 @@ fn html(body: Option<String>) -> SanitizedHtml {
 
 fn html_url(meta: &ThreadMeta, api_url: Option<String>) -> String {
     api_url
-        .filter(|url| url.starts_with(GITHUB_PREFIX))
+        .filter(|url| is_github_url(url))
         .unwrap_or_else(|| meta.html_url.clone())
 }
 
@@ -587,7 +588,7 @@ fn post(
 
 /// A URL from the API, kept only when it points at github.com.
 fn github_url(url: Option<String>) -> Option<String> {
-    url.filter(|url| url.starts_with(GITHUB_PREFIX))
+    url.filter(|url| is_github_url(url))
 }
 
 /// A project the viewer can see, linked on github.com. `None` for a hidden or deleted project, so its row is dropped.

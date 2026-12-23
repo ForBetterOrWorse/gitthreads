@@ -50,7 +50,7 @@ use crate::github::graphql::{
 };
 use crate::github::limits::RequestError;
 use crate::github::{GitHubClient, record_failure};
-use crate::links::{runs_url, subject_id, thread_html_url};
+use crate::links::{is_github_url, runs_url, subject_id, thread_html_url};
 use crate::state::{ClosableDb, lock_db};
 use crate::sync::poller::Sleeper;
 use crate::timestamp::rfc3339_secs;
@@ -64,7 +64,6 @@ const MAX_PAGES: usize = 200;
 /// again, which also ends the reloads for an image that is gone.
 const UPLOAD_LINK_LIFETIME_SECS: i64 = 5 * 60;
 
-const GITHUB_PREFIX: &str = "https://github.com/";
 const CI_JOBS_PER_PAGE: &str = "100";
 const RELEASE_ACCEPT: &str = "application/vnd.github.html+json";
 /// For failures the reader can only retry: a GitHub server error, unreadable data from GitHub, or
@@ -855,11 +854,7 @@ async fn fetch_release(
         .map_err(map_error)?
         .json()
         .map_err(map_error)?;
-    if let Some(url) = release
-        .html_url
-        .as_deref()
-        .filter(|url| url.starts_with(GITHUB_PREFIX))
-    {
+    if let Some(url) = release.html_url.as_deref().filter(|url| is_github_url(url)) {
         // A store failure only means Open on GitHub falls back to the releases page.
         let _ = with_db(env, |conn| {
             threads::set_subject_html_url(conn, thread_id, url)

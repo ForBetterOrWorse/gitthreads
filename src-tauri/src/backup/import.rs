@@ -11,9 +11,8 @@ use crate::db::threads::is_newer;
 use crate::db::{account, alert_rules, auto_done_bots, auto_done_rules, permissions};
 use crate::diagnostics::event::ImportRefusal;
 use crate::dto::{OwnerType, validate_bot_login};
-use crate::links::is_safe_segment;
+use crate::links::{is_github_url, is_safe_segment};
 
-const GITHUB_PREFIX: &str = "https://github.com/";
 const AVATAR_PREFIX: &str = "https://avatars.githubusercontent.com/";
 const SVG_AVATAR_PREFIX: &str = "data:image/svg+xml";
 
@@ -128,11 +127,8 @@ fn check_account(account: &BackupAccount, rules: &UrlRules) -> Result<(), Import
 }
 
 fn check_thread(thread: &BackupThread, rules: &UrlRules) -> Result<(), ImportFailure> {
-    let urls_ok = thread.repo_html_url.starts_with(GITHUB_PREFIX)
-        && thread
-            .subject_html_url
-            .as_deref()
-            .is_none_or(|url| url.starts_with(GITHUB_PREFIX))
+    let urls_ok = is_github_url(&thread.repo_html_url)
+        && thread.subject_html_url.as_deref().is_none_or(is_github_url)
         && (thread.repo_owner_avatar_url.is_empty()
             || avatar_allowed(&thread.repo_owner_avatar_url, rules));
     if !urls_ok {
