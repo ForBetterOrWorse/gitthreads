@@ -1,0 +1,133 @@
+# API usage
+
+How much of the user's hourly GitHub allowance GitThreads uses, what uses it, and how much a new feature would add. This doc is for developers. Read it before adding a request.
+
+- When each request runs and how it backs off: `docs/fetch-strategy.md`.
+- What one send costs and how that price is known: `docs/api-notes.md`, "Rate-limit cost summary".
+
+Two things hold down the totals. Scheduled requests stop while the screen is locked. The check status request asks only about pull requests that have a check status.
+
+## A typical hour
+
+In an hour of ordinary use, GitThreads makes 207 requests that count toward GitHub's limits: 93 to the REST API and 114 to the GraphQL API.
+
+| API       | Counted requests | Limit per hour  | Share of that limit |
+| --------- | ---------------- | --------------- | ------------------- |
+| REST      | 93               | 5,000 requests  | 1.9%                |
+| GraphQL   | 114              | 5,000 points    | 2.3%                |
+| **Total** | **207**          | No shared limit |                     |
+
+GitHub limits the two APIs separately, so using one leaves the other's allowance untouched, and the shares don't add up to a combined one. GraphQL is limited by points, and each GraphQL request in this example costs 1 point. The app also sends about 90 listing requests that GitHub doesn't count, because nothing changed.
+
+This is an estimate for one example user. GitThreads collects no usage data, so the activity in the example is assumed, not a measured median. Most prices are worked out from GitHub's rules, not measured (`docs/api-notes.md`).
+
+The example user keeps the window visible for the whole hour. The inbox lists 500 threads, 300 of them Done.
+
+| What happens in the hour                                                                         | REST requests | GraphQL points |
+| ------------------------------------------------------------------------------------------------ | ------------- | -------------- |
+| The app polls 60 times. The main listing changed in 20 polls and the done listing in 10          | 30            | 0              |
+| The hourly full walk reads 10 main pages and 6 done pages, then rechecks the first page          | 17            | 0              |
+| Every poll asks for the check status of 30 pull requests                                         | 0             | 60             |
+| The branch check runs 4 times for 5 merged pull requests                                         | 0             | 4              |
+| 30 threads get activity the user hasn't read, spread over 15 polls. Each poll sends 1 full check | 0             | 15             |
+| 5 other threads update, each in its own poll. Each gets a state check                            | 0             | 5              |
+| 4 CI threads arrive                                                                              | 4             | 0              |
+| The user opens 12 pull requests, 8 of them new or changed: 8 conversations and 12 PR checks      | 0             | 20             |
+| The user opens 8 issues and discussions, 5 of them new or changed                                | 0             | 5              |
+| The user opens 1 release and 1 CI thread                                                         | 2             | 0              |
+| An open pull request updates twice: 2 conversations and 2 PR checks                              | 0             | 4              |
+| An expired image reloads 1 conversation                                                          | 0             | 1              |
+| 40 threads are marked read or Done, including those marked read on open                          | 40            | 0              |
+| **Total**                                                                                        | **93**        | **114**        |
+
+- **The largest cost is check status.** With the window hidden for the whole hour, GraphQL use drops by 60 points.
+- **Listing pages that did not change count as 0.** That is measured for the main listing. For the done listing it is GitHub's documented rule. If GitHub did charge for those, the hour would use about 50 more REST requests.
+- **Each conversation in the example fits on one page.**
+
+### What a launch adds
+
+A launch sends `GET /user` (1 request) and reads the user's teams (1 request per 100 teams). It also runs a full walk. If the app was already open in that hour, this walk is on top of the hourly one. It then checks every thread that changed while the app was closed, at the full check and state check prices in "What makes usage grow".
+
+## Usage by feature
+
+"Background" requests run on the app's own schedule, with the window hidden too unless the row says otherwise. None of them starts while the screen is locked. "User" requests follow from something the user does.
+
+### Inbox sync
+
+| Request                               | What it is for                                                         | Uses                                          | Runs                                                                   |
+| ------------------------------------- | ---------------------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------- |
+| Main listing, `GET /notifications`    | New and changed threads. Older pages only while every item is new      | 1 request per changed page                    | Background, every poll                                                 |
+| Done listing, the same with `is_done` | Threads marked Done on GitHub                                          | 1 request per changed page                    | Background, every poll                                                 |
+| Full walk of both listings            | Threads read, marked Done, or removed beyond page 1                    | 1 request per page, plus 1                    | Background, at launch and then hourly. Refresh runs it when one is due |
+| `GET /user`                           | The token's expiry date                                                | 1 request                                     | Background, at launch, except right after sign-in                      |
+| `GET /user/teams`                     | Which team mentions and review requests are the user's                 | 1 request per 100 teams                       | Background, at launch. Again on later polls after a server error       |
+| `ActivityBatch` (full check)          | What happened in a thread updated since the user read it               | 1 to 3 points per 10 threads                  | Background, after the poll that saw the update                         |
+| `ActivityPages`                       | Older timeline items, when the first ones don't reach the last read    | 1 to 5 points per 10 threads                  | Background, with the full check                                        |
+| `StateBatch` (state check)            | State, draft flag, and author of any other updated thread              | 1 point per 100 threads                       | Background, after the poll that saw the update                         |
+| `FindDiscussion`                      | The number of a discussion, which its notification doesn't carry       | 1 point per search, until the number is found | Background, before its first check. User, when opened without a number |
+| `BranchBatch`                         | Merged pull requests whose branch was deleted on GitHub, for auto-done | 1 point per 100 pull requests                 | Background, every 15 minutes, only while the auto-done switch is on    |
+| `CheckStatusBatch`                    | The check mark and draft icon on rows                                  | 1 point per 100 pull requests                 | Background, every poll while the window is visible                     |
+| `GET .../actions/runs`                | The run a new CI thread is about, and its pull request                 | 1 request per CI thread update                | Background, after a poll                                               |
+| `GET .../pulls?head=`                 | The pull request of a run that came from a fork                        | 1 request per such lookup                     | Background, right after the runs lookup                                |
+
+### Opening a thread
+
+A saved conversation that is current for the thread's last update costs no conversation request. The exception is an uploaded image whose link has expired ("Image reload").
+
+| Request                     | What it is for                      | Uses                    | Runs                                                                                                            |
+| --------------------------- | ----------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `PullRequestConversation`   | A pull request's posts and events   | 1 point per page of 30  | User, on open of a new or changed thread. Again while it is open, on an update or a Read project changes switch |
+| `IssueConversation`         | An issue's posts and events         | 1 point per page of 100 | The same                                                                                                        |
+| `DiscussionConversation`    | A discussion's comments and replies | 1 point per page of 30  | The same                                                                                                        |
+| `CommitConversation`        | A commit and its comments           | 1 point                 | The same                                                                                                        |
+| `GET .../releases/{id}`     | Release notes                       | 1 request               | The same                                                                                                        |
+| `GET .../actions/runs`      | The run of a CI thread              | 1 request               | User, on open, only when the sync stored no match                                                               |
+| `GET .../attempts/{n}/jobs` | The job list of a CI thread         | 1 request               | User, on open, when exactly one run matches                                                                     |
+| `PullRequestChecks`         | The PR checks section. Never saved  | 1 point                 | User, on each open of a pull request as a whole thread, and on each update while it is open                     |
+
+**Image reload.** GitHub signs the links to uploaded images for a few minutes. When one fails to load and the saved copy is older than that (`UPLOAD_LINK_LIFETIME_SECS`), the app fetches the whole conversation again: every page for an issue, pull request, or discussion, or the one request for a release or commit. It does not fetch PR checks again. A younger copy sends nothing. Nothing is asked while the pane is holding back new updates.
+
+### Actions and account
+
+| Request                                       | What it is for                        | Uses                                 | Runs                                                                                             |
+| --------------------------------------------- | ------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `PATCH`, `DELETE /notifications/threads/{id}` | Mark read, mark Done                  | 1 request per thread                 | User, or an auto-done rule                                                                       |
+| `PUT .../subscription`                        | Subscribe or unsubscribe              | 1 request                            | The same                                                                                         |
+| `PullRequestHead`                             | Whether a branch may still be deleted | 1 point per branch                   | User, Delete branch and Delete merged branches                                                   |
+| `DeleteRef`                                   | Deletes the branch                    | Unknown number of points             | User, after `PullRequestHead` allows it                                                          |
+| `GET /users/{login}[bot]`                     | Whether a typed bot name exists       | 1 request                            | User, when typing pauses. Known names are skipped                                                |
+| `GET /user`                                   | The account and the token's scopes    | 1 request. Replacing a token sends 2 | User, at sign-in, on a token change, and on turning on Read project changes with a classic token |
+| OAuth device code and token poll              | Signing in with GitHub                | Nothing from the user's allowance    | User, during sign-in                                                                             |
+| OAuth token refresh                           | Keeping that sign-in valid            | Nothing from the user's allowance    | Automatic, near expiry or after a `401`                                                          |
+
+The news, GitHub status, and app update checks go to public sites, not the GitHub API, and use no allowance.
+
+## What makes usage grow
+
+Per hour, with the constant that sets each number:
+
+- **Full walk, REST:** main pages + done pages + 1. Each listing has 1 page per started 50 threads (`per_page` in `FIRST_PAGE` and `DONE_FIRST_PAGE`), up to `MAX_PAGES`. The main listing includes Done threads, so a Done thread counts in both. The walk runs once an hour (`WALK_INTERVAL_SECS`).
+- **Polls, REST:** 1 per changed listing page. Polls run at GitHub's poll interval, at most one per `MIN_POLL_INTERVAL_SECS`, so 60 scheduled polls an hour. Each Refresh adds one, with its check status request.
+- **Check status, GraphQL:** polls × 1 point per started 100 pull requests (`STATE_CHUNK`). Anything from 1 to 100 costs 60 points an hour, and 101 to 200 costs 120. A hidden window costs none.
+- **Branch check, GraphQL:** 4 runs (`CHECK_INTERVAL`) × 1 point per started 100 merged pull requests (`STATE_CHUNK`).
+- **Full checks, GraphQL:** per request of up to `QUERY_CHUNK` (10) threads, 1 point for up to 5 pull requests, 2 for up to 8, and 3 for 9 or 10. Updates that arrive in different polls cannot share a request, so each poll with any costs at least 1 point.
+- **Earlier pages, GraphQL:** up to `MAX_EARLIER_PAGES` more requests per batch, of `EARLIER_PAGE_ITEMS` items per thread, for busy or never-read threads.
+- **State checks, GraphQL:** 1 point per request of up to `STATE_CHUNK` threads. Full and state checks are separate requests, so a poll with both costs at least 2 points.
+- **CI threads, REST:** 1 per new CI thread update, plus 1 for a fork, at most `LINK_LIMIT` threads per poll.
+- **Opening, GraphQL:** conversation pages, plus 1 for PR checks on a pull request. Page sizes are in `src-tauri/src/github/queries/`.
+
+The largest GraphQL bursts are the first sync after sign-in, and the first launch after `CHECK_VERSION` changes. Each checks every listed issue, pull request, and discussion that is not Done. A sync's activity checks stop after `RUN_POINT_CEILING` points, or when fewer than `MIN_BUDGET` points are left, and the rest wait.
+
+## Questions to answer before adding a request
+
+1. Does the app already have the answer, in the database or in a response it already reads?
+2. Does another request return it, or can one more field on an existing query add it? Check what the field does to the query's [connection count](api-notes.md#connection-counts).
+3. What does the user lose without it?
+4. Does its cost grow with the inbox? Work out what it adds to the typical hour, and to an inbox with thousands of threads.
+5. Can it wait until the user opens something?
+
+A new scheduled request also needs a row in `docs/fetch-strategy.md`, and a new REST call needs an entry in `.github/api-watch.json`.
+
+## GitHub's limits
+
+Each user has 5,000 REST requests an hour and, separately, 5,000 GraphQL points an hour ([REST limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), [GraphQL limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api)) (checked 2026-12-23). A `304` to an authorized conditional request is free ([best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)) (checked 2026-12-23).

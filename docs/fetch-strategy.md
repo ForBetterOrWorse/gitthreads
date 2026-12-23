@@ -1,6 +1,6 @@
 # Fetch strategy
 
-This doc is the one place that says when GitThreads sends a request, how often, and how it backs off. It is an overview for developers who add a request or change a schedule. How each piece works is in `docs/architecture.md` and the code. Who retries a failure and what the user sees is in `docs/error-handling.md`.
+This doc is the one place that says when GitThreads sends a request, how often, and how it backs off. It is an overview for developers who add a request or change a schedule. How each piece works is in `docs/architecture.md` and the code. Who retries a failure and what the user sees is in `docs/error-handling.md`. How much of the user's hourly allowance the requests use is in `docs/api-usage.md`.
 
 ## Rules
 
@@ -39,7 +39,7 @@ This doc is the one place that says when GitThreads sends a request, how often, 
 ## Inbox sync
 
 - **Listing a quiet inbox costs nothing.** A poll reads page 1 of the done listing, then page 1 of `all=true`, each with its ETag. When both answer `304`, the listing is free, and check status is the only request that can still run on every poll, while some listed pull request has one. When page 1 changed, it follows older pages only while every item on the page is new.
-- **The hourly walk is the most expensive request pattern.** It reads every page of both listings, because only a walk learns about threads read or marked Done on github.com past the first page.
+- **The hourly walk is the sync's largest burst of REST requests.** It reads every page of both listings, because only a walk learns about threads read or marked Done on github.com past the first page.
 - **Commands merge.** Refresh, focus, and reconnect that arrive during a tick or a wait start at most one tick. Refresh starts one at once, unless a rate limit holds it. Focus (at most once a minute) and reconnect start one early only when the last tick failed offline, because that tick never reached GitHub.
 - **A failed check after a good listing still counts as a good tick.** Its work stays queued, so a failing check never repeats the walk.
 
@@ -49,7 +49,7 @@ This doc is the one place that says when GitThreads sends a request, how often, 
 - **Threads wait for their check.** An issue, pull request, or discussion shows only after its first activity check, usually seconds later in the same tick. When a run stops early (the point budget or the next poll) or GitHub is offline or rate limited, held threads wait for the next run, which can be until the rate limit resets. During the first sync after sign-in, the loading banner shows how many are left. A thread therefore never shows unread and then flips back. Other subjects need no check and show at once.
 - **A failed batch is split** into smaller requests (100, 10, 5, then 1 thread). A thread that fails 3 times at the same update is marked checked.
 - **The branch check** asks about branches because GitHub sends no notification when one is deleted. It skips its run when the budget is low.
-- **Check status** asks for the combined check result and draft flag of the pull requests that have a check status, 100 per request: open, not Done, and opened by the user or in a repository they can write to. No request is sent only for a draft icon, so any other pull request's draft flag waits for its thread's next activity or state check. A request costs a predicted 1 to 2 points, so at one poll a minute, up to 100 pull requests cost 60 to 120 of the 5,000 GraphQL points an hour. A run stops when points left fall below 200 or a request fails (`docs/adr/2026-12-21-check-status-every-poll.md`, `docs/adr/2026-12-24-draft-flag-with-checks.md`).
+- **Check status** asks for the combined check result and draft flag of the pull requests that have a check status, 100 per request: open, not Done, and opened by the user or in a repository they can write to. No request is sent only for a draft icon, so any other pull request's draft flag waits for its thread's next activity or state check. A run stops when points left fall below 200 or a request fails (`docs/adr/2026-12-21-check-status-every-poll.md`, `docs/adr/2026-12-24-draft-flag-with-checks.md`).
 
 ## Rate-limit gate
 
