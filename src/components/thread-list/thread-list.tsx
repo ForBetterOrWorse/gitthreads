@@ -88,7 +88,7 @@ export function ThreadList() {
   const showCategory = nav.kind === 'attention' && nav.category === undefined;
   const showTeams = isTeamList(nav);
   const viewKey = JSON.stringify([nav, filters, query, scope]);
-  const { virtualizer, scrollerRef, rowOffsets } = useSectionedVirtualizer({ ids, focusedId, headers, heights, resetKey: JSON.stringify([nav, filters]) });
+  const { virtualizer, scrollerRef, rowOffsets } = useSectionedVirtualizer({ ids, focusedId, headers, heights, resetKey: viewKey });
   const { exiting, entering, sliding } = useRowMotion(items, ids, rowOffsets, viewKey);
 
   const { handleKeyDown, handleFocusRow, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, focusList } = useListNavigation({

@@ -84,7 +84,7 @@ export function NewsList() {
   const groups = useMemo(() => filterGroups(posts, scope), [posts, scope]);
 
   const viewKey = JSON.stringify([scope, query, filters]);
-  const { virtualizer, scrollerRef, rowOffsets } = useSectionedVirtualizer({ ids, focusedId, headers, resetKey: JSON.stringify([scope, filters]) });
+  const { virtualizer, scrollerRef, rowOffsets } = useSectionedVirtualizer({ ids, focusedId, headers, resetKey: viewKey });
   const { exiting, entering, sliding } = useRowMotion(items, ids, rowOffsets, viewKey);
 
   const { handleKeyDown, handleFocusRow, handleToggleSelect, handleToggleAll, allSelected, countInView, registerRow, tabbableId, focusList } = useListNavigation({

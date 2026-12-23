@@ -436,6 +436,23 @@ describe('ThreadList', () => {
       expect(screen.getByRole('heading', { name: 'No threads match "zzz" in all repositories' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Search all repositories' })).not.toBeInTheDocument();
     });
+
+    it('should scroll a scrolled list to the top when the search changes', () => {
+      useInboxStore.setState({ threads: makeThreads(30) });
+      render(<ThreadList />);
+      const scroller = screen.getByTestId('thread-list-scroller');
+      Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 5000 });
+      const scrollTo = vi.fn();
+      scroller.scrollTo = scrollTo;
+      act(() => {
+        scroller.scrollTop = 600;
+        scroller.dispatchEvent(new Event('scroll'));
+      });
+
+      fireEvent.change(search(), { target: { value: 'Thread' } });
+
+      expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 0 }));
+    });
   });
 
   describe('selection', () => {

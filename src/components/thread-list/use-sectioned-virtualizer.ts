@@ -14,7 +14,7 @@ type SectionedVirtualizerOptions = {
   headers: readonly (DateSection | null)[];
   /** One row height per item, for a list whose rows differ. Without it every row is `ROW_HEIGHT`. */
   heights?: readonly number[];
-  /** Changes when the user switches view or filters. Each change scrolls to the top. */
+  /** Changes with the view, filters, or search. Each change scrolls to the top. */
   resetKey: string;
 };
 
@@ -91,7 +91,7 @@ export function useSectionedVirtualizer({ ids, focusedId, headers, heights, rese
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowOffsets]);
 
-  // A different view starts at the top. The virtualizer instance is stable across renders.
+  // A change of view, filters, or search starts at the top. The virtualizer instance is stable across renders.
   useEffect(() => {
     virtualizer.scrollToOffset(0);
   }, [virtualizer, resetKey]);

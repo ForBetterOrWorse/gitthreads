@@ -99,12 +99,6 @@ export function teamLabel(teams: readonly string[], orgLogin: string): string | 
   return teams.length === 1 ? first : `${first} +${teams.length - 1}`;
 }
 
-/** "review_requested" becomes "Review requested". */
-export function formatReason(reason: string): string {
-  const text = reason.replace(/_/g, ' ');
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
 type ThreadRowProps = {
   item: ListItem;
   /** Zero-based position, exposed as `aria-rowindex`. */
