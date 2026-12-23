@@ -1338,6 +1338,7 @@ pub fn normalize_issue_with_project_events(
         branch: None,
         ci_run: None,
         project_events: Some(project_events),
+        replies_missing: false,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }
@@ -1419,6 +1420,7 @@ pub fn normalize_pull_request_with_project_events(
         branch,
         ci_run: None,
         project_events: Some(project_events),
+        replies_missing: false,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }
@@ -1480,6 +1482,7 @@ pub fn normalize_discussion(meta: &ThreadMeta, discussion: RawDiscussion) -> Con
         branch: None,
         ci_run: None,
         project_events: None,
+        replies_missing: false,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }
@@ -1510,6 +1513,7 @@ pub fn normalize_commit(meta: &ThreadMeta, commit: RawCommit) -> Option<Conversa
         branch: None,
         ci_run: None,
         project_events: None,
+        replies_missing: false,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     })
 }
@@ -1544,6 +1548,7 @@ pub fn normalize_release(
         branch: None,
         ci_run: None,
         project_events: None,
+        replies_missing: false,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }

@@ -154,6 +154,7 @@ describe('AppShell', () => {
         branch: null,
         ciRun: null,
         projectEvents: { kind: 'hidden', count: 0 },
+        repliesMissing: false,
         fetchedForUpdatedAt: thread.updatedAt,
       }),
     });

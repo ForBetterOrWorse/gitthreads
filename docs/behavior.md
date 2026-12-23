@@ -133,8 +133,7 @@ The item panel shows only the item's events, with the rest of the conversation c
 
 ### Known gaps
 
-- The app reads each conversation back to when the user last read it, up to a page limit, and only the latest comments of each review and replies of each discussion comment. On a very busy thread it misses an event outside those limits, even one after the user last read the thread.
-- A reply to an inline review comment, sent on its own, doesn't count, even when it mentions the user, because GitHub's timeline leaves it out. The conversation still shows it.
+- The app reads each conversation back to when the user last read it, up to a page limit, only the latest comments of each review and replies of each discussion comment, and only the latest replies sent on their own to inline review comments. On a very busy thread it misses an event outside those limits, even one after the user last read the thread.
 - Editing a comment to add a mention doesn't count, because the edit keeps the comment's original time.
 - A review request or assignment item opens GitHub at the top of the page, because GitHub gives those events no link.
 - A discussion the user started never shows under Your PRs or Your issues.
@@ -214,7 +213,6 @@ The app learns Done from GitHub's listing of done threads, not from a thread mis
 
 ### Known gaps
 
-- A reply to an inline review comment, sent on its own, is not seen as a real update, because GitHub's timeline leaves it out. When it is the only new activity, the thread doesn't turn unread, move up, alert, or come back from Done.
 - Done on github.com can take until the next full walk to reach the app. Done doesn't change a thread's update time, so a thread last updated long ago sits deep in the done listing, and the app reads past its first page only in the full walk.
 - A done thread that gets only housekeeping returns to GitHub's web inbox and stays Done in the app.
 - A done thread comes back on new activity only if GitHub's API takes it out of the done listing, as the web inbox does. That API behavior is assumed, not confirmed.

@@ -19,4 +19,8 @@ ciRun: CiRun | null,
 /**
  * Present only on issue and pull request conversations.
  */
-projectEvents: ProjectEvents | null, fetchedForUpdatedAt: string, };
+projectEvents: ProjectEvents | null, 
+/**
+ * The replies that GitHub's timeline leaves out could not be loaded. Such a copy is never stored.
+ */
+repliesMissing: boolean, fetchedForUpdatedAt: string, };

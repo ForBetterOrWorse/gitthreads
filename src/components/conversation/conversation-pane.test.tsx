@@ -517,6 +517,17 @@ describe('ConversationPane', () => {
     expect(markRead).not.toHaveBeenCalled();
   });
 
+  it('should show a conversation whose replies did not load, say so, and leave the thread unread', async () => {
+    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ repliesMissing: true, items: [comment('c1', '2026-06-01T10:00:00Z', 'Still readable')] }), mark_read: markRead });
+    open([makeThread({ unread: true })]);
+    render(<ConversationPane />);
+
+    expect(await screen.findByRole('region', { name: 'Some replies to review comments may be missing.' })).toBeInTheDocument();
+    expect(screen.getByText('Still readable')).toBeInTheDocument();
+    expect(markRead).not.toHaveBeenCalled();
+  });
+
   const unreachable: { name: string; status: SyncStatus }[] = [
     { name: 'offline', status: offline },
     { name: 'rate limited', status: { state: 'rateLimited', lastUpdatedAt: idle.lastUpdatedAt, firstSyncLeft: null, resumeAt: new Date(Date.now() + 60_000).toISOString() } },

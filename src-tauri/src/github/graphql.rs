@@ -706,7 +706,8 @@ impl GitHubClient {
     /// every thread's latest window. While a window starts after its thread's anchor, `ActivityPages`
     /// queries read the pages before it, up to `MAX_EARLIER_PAGES` per thread. An outer error of any
     /// query fails the whole batch; otherwise each item gets its own result, in order. An error on
-    /// one thread's earlier page keeps what was read so far, with its `window_start`.
+    /// one thread's earlier page keeps what was read so far, with its `window_start`. The first query
+    /// also reads each pull request's latest reviews, for the replies its timeline leaves out.
     pub async fn activity_batch(
         &self,
         token: &SecretString,
@@ -751,7 +752,7 @@ impl GitHubClient {
         }
         Ok(results
             .into_iter()
-            .map(|result| result.map(|read| read.facts))
+            .map(|result| result.map(ReadFacts::into_facts))
             .collect())
     }
 
@@ -1080,6 +1081,8 @@ fn window<T>(nodes: Option<Nodes<T>>, created_at: impl Fn(&T) -> &str) -> Window
 struct ReadFacts {
     facts: ActivityFacts,
     before: Option<String>,
+    /// The pull request's latest reviews that hold only replies to inline comments.
+    reply_reviews: Vec<ReplyReview>,
 }
 
 impl ReadFacts {
@@ -1098,6 +1101,25 @@ impl ReadFacts {
         self.facts.window_start = page.start;
         self.before = page.before;
     }
+
+    /// The facts, with the replies of every review the timeline left out.
+    fn into_facts(self) -> ActivityFacts {
+        let mut facts = self.facts;
+        for review in self.reply_reviews {
+            if !facts.events.iter().any(|event| event.id() == review.id) {
+                facts.events.extend(review.replies);
+            }
+        }
+        facts.latest_comment_body = newest_comment_body(&facts.events);
+        facts
+    }
+}
+
+/// A review that holds only replies to inline comments. GitHub wraps each reply sent on its own in
+/// such a review and leaves the review out of the timeline.
+struct ReplyReview {
+    id: String,
+    replies: Vec<ActivityEvent>,
 }
 
 /// The events of one earlier page of a full check.
@@ -1115,6 +1137,39 @@ struct BodyNode {
     created_at: String,
     url: Option<String>,
     author: Option<Commenter>,
+    /// The comment an inline review comment answers. Only `reviews` selects it.
+    #[serde(rename = "replyTo")]
+    reply_to: Option<ReplyTo>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReplyTo {}
+
+/// A review as `reviews` returns it.
+#[derive(Debug, Deserialize)]
+struct ReviewNode {
+    id: String,
+    state: String,
+    body: String,
+    comments: Option<Nodes<BodyNode>>,
+}
+
+impl ReviewNode {
+    /// `None` for a review the timeline shows, because it has a verdict, a body, or a comment that
+    /// starts a thread, and for the user's own unsent review.
+    fn into_reply_review(self) -> Option<ReplyReview> {
+        let comments = items(self.comments);
+        let only_replies = review_state(Some(&self.state)) == ReviewState::Commented
+            && self.body.is_empty()
+            && comments.iter().all(|comment| comment.reply_to.is_some());
+        only_replies.then(|| ReplyReview {
+            id: self.id,
+            replies: comments
+                .into_iter()
+                .map(|comment| comment.into_event(false))
+                .collect(),
+        })
+    }
 }
 
 impl BodyNode {
@@ -1254,6 +1309,8 @@ struct IssueOrPullRequest {
     created_at: String,
     #[serde(rename = "timelineItems")]
     timeline_items: Option<Nodes<TimelineNode>>,
+    /// Only a pull request has it.
+    reviews: Option<Nodes<ReviewNode>>,
     /// Only a pull request has it.
     commits: Option<Nodes<CommitNode>>,
 }
@@ -1514,6 +1571,10 @@ impl IssueOrPullRequest {
                     .map(|user| user.login),
             });
         let timeline = window(subject.timeline_items, |node| &node.created_at);
+        let reply_reviews = items(subject.reviews)
+            .into_iter()
+            .filter_map(ReviewNode::into_reply_review)
+            .collect();
         let bot = bot_author(subject.author.as_ref());
         let author = thread_author(
             subject.author.as_ref(),
@@ -1547,6 +1608,7 @@ impl IssueOrPullRequest {
                 )
             },
             before: timeline.before,
+            reply_reviews,
         }
     }
 }
@@ -1610,6 +1672,7 @@ impl DiscussionNode {
                 comments.start,
             ),
             before: comments.before,
+            reply_reviews: Vec::new(),
         }
     }
 }
@@ -2306,6 +2369,43 @@ mod tests {
             Some("pullrequestreview-2")
         );
         assert_eq!(facts.latest_comment_body.as_deref(), Some("looks good"));
+    }
+
+    #[tokio::test]
+    async fn should_add_only_the_replies_the_timeline_left_out() {
+        let review = |id: &str, state: &str, body: &str, comment: &str, reply_to: Value| {
+            json!({"id": id, "state": state, "body": body, "comments": {"nodes": [
+                {"id": comment, "body": comment, "createdAt": "2026-11-05T00:00:00Z", "replyTo": reply_to}
+            ]}})
+        };
+        let starter = json!({"id": "PRRC_0"});
+        let results = batch_with(
+            json!({"data": {"t0": {"issueOrPullRequest": {
+                "__typename": "PullRequest", "viewerDidAuthor": false, "state": "OPEN",
+                "body": "opening", "createdAt": "2026-11-01T00:00:00Z",
+                "timelineItems": {"nodes": [
+                    {"__typename": "PullRequestReview", "id": "PRR_shown", "state": "COMMENTED", "body": "",
+                        "createdAt": "2026-11-04T00:00:00Z",
+                        "comments": {"nodes": [{"id": "shown", "body": "shown", "createdAt": "2026-11-04T00:00:00Z"}]}}
+                ]},
+                "reviews": {"nodes": [
+                    review("PRR_shown", "COMMENTED", "", "shown", starter.clone()),
+                    review("PRR_starter", "COMMENTED", "", "starts a thread", Value::Null),
+                    review("PRR_body", "COMMENTED", "see below", "with a body", starter.clone()),
+                    review("PRR_verdict", "APPROVED", "", "with a verdict", starter.clone()),
+                    review("PRR_draft", "PENDING", "", "unsent", starter.clone()),
+                    review("PRR_reply", "COMMENTED", "", "reply", starter),
+                ]}
+            }}}}),
+            &[item("o", 1, ActivityKind::IssueOrPullRequest)],
+        )
+        .await
+        .unwrap();
+
+        let facts = results[0].as_ref().unwrap();
+        let ids: Vec<&str> = facts.events.iter().map(ActivityEvent::id).collect();
+        assert_eq!(ids, ["post", "PRR_shown", "shown", "reply"]);
+        assert_eq!(facts.latest_comment_body.as_deref(), Some("reply"));
     }
 
     fn urls_of(facts: &ActivityFacts) -> Vec<Option<&str>> {

@@ -97,7 +97,8 @@ pub enum ActivityEvent {
         url: Option<String>,
         /// Whether a bot wrote it.
         by_bot: bool,
-        /// Whether it is an inline comment of a pull request review.
+        /// Whether it is an inline comment of a review that is an event of its own. A reply sent on its
+        /// own is not: GitHub shows no review for it.
         in_review: bool,
     },
     /// A pull request review. Its `body` is empty when the reviewer wrote none, and its `url` anchors a

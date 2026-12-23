@@ -38,9 +38,10 @@ These hold across the app (`docs/adr/2026-12-05-retry-limits.md`, `docs/adr/2026
 - **A rejected token shows no error.** The sign-in screen replaces the window, so an error would only flash before the switch.
 - **Content stays when a refresh fails,** with a warning that the copy may be out of date. Without the warning, a stale copy looks current.
 - **For a read the user is waiting on, passing failures retry by themselves.** No button shows meanwhile, since pressing it could only retry at the same time. The count is kept per thread and fetch, so reopening the thread doesn't restart it. When the retries run out, Open on GitHub appears, because the cause is likely to last.
+- **A conversation shows without its review replies when only they fail to load.** They come from a request of their own. A warning says that some may be missing, the thread stays unread, and the copy isn't saved, so the next open asks again.
 - **A lasting failure offers no retry.** It names who can fix it and offers Open on GitHub.
 - **A failure the user may fix offers Try again at once,** for a limited number of presses, then Open on GitHub. The sign-in banner's Try again has no limit, since nothing would replace it.
-- **One layer retries.** The pane's retry is the only one for a conversation's first page. A later page is sent once more, because that keeps the pages already fetched.
+- **One layer retries.** The pane's retry is the only one for a conversation's first page. A later page is sent once more, because that keeps the pages already fetched. So is each page of a pull request's review replies, because the pane doesn't retry when only the replies are missing.
 - **The user's own action shows its result beside the control they pressed.** A triage press and Restart to update GitThreads have no control that stays on screen, so their results show in a dismissible app banner.
 - **The app never repeats an action the user started.** A failed Delete branch or Delete merged branches waits for the user. The action queue is the exception (see "Queued actions").
 - **Errors carry fixed text, never a response body** (`docs/architecture.md`, "GitHub access"). The exception is GitHub's own message when it refuses a branch delete, because that message names the rule that blocked it.
