@@ -1,0 +1,4 @@
+[build]
+# Cargo's default is one job per CPU core, which can run a computer with 16 GB of memory out of
+# it when two worktrees build at once.
+jobs = 4

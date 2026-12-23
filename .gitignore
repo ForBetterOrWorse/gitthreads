@@ -43,6 +43,9 @@ Thumbs.db
 # Playwright MCP browser output
 .playwright-mcp/
 
+# A developer's own Cargo settings
+.cargo/local.toml
+
 # Claude Code agent worktrees
 .claude/worktrees/
 

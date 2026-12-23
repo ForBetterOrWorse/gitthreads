@@ -61,10 +61,10 @@ jobs:
       - run: pnpm test
 
   # Picks the systems test-rust runs on, if any. A pull request that leaves the Rust code, the
-  # bindings, and this file alone skips test-rust. The release pull request rechecks everything
-  # merged since the last release on Windows and Linux, and the release commit gets every
-  # system before it publishes. The release pull request skips macOS, because GitHub's macOS
-  # runners are often unavailable and it reruns after every merge.
+  # Cargo settings, the bindings, and this file alone skips test-rust. The release pull request
+  # rechecks everything merged since the last release on Windows and Linux, and the release
+  # commit gets every system before it publishes. The release pull request skips macOS, because
+  # GitHub's macOS runners are often unavailable and it reruns after every merge.
   # Runs no repository code: no checkout.
   rust-systems:
     runs-on: ubuntu-latest
@@ -89,7 +89,7 @@ jobs:
             os="$without_macos"
           else
             files="$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" --jq '.[].filename')"
-            if grep -qE '^(src-tauri/|src/ipc/bindings/|\.github/workflows/ci\.yml$)' <<< "$files"; then
+            if grep -qE '^(src-tauri/|\.cargo/|src/ipc/bindings/|\.github/workflows/ci\.yml$)' <<< "$files"; then
               os="$all"
             else
               os='[]'

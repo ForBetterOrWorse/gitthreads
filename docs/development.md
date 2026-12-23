@@ -18,7 +18,7 @@ On Windows, the app creates its files without Unix permission modes. The data fo
 
 On every system:
 
-- Rust 1.92 or newer (`rustup`)
+- Rust 1.94 or newer (`rustup`)
 - Node 26
 - pnpm 12
 
@@ -57,6 +57,25 @@ Run from the repository root.
 | `pnpm typecheck`   | Type-check the UI and `mock-server`                                                                                                           |
 | `pnpm check:api`   | Report changes in GitHub's REST and GraphQL APIs that touch the app ([API change watch](#api-change-watch))                                   |
 
+## Limit build memory
+
+Each Rust build runs a limited number of compile jobs at once (`.cargo/defaults.toml`), so that two builds in separate worktrees are less likely to run a computer out of memory. The limit covers the `pnpm` scripts and direct `cargo` commands run inside the repository.
+
+The limit applies to each build on its own. Builds in separate worktrees still run at the same time, and their jobs add up.
+
+To use a different number, create `.cargo/local.toml`, which Git ignores. A lower number uses less memory, and a higher one can build faster:
+
+```toml
+[build]
+jobs = 2
+```
+
+Each worktree reads its own copy of this file. To change the number for one command, set `CARGO_BUILD_JOBS`, which overrides both files:
+
+```bash
+CARGO_BUILD_JOBS=2 pnpm test:rust
+```
+
 ## Free disk space
 
 `pnpm dev`, `pnpm build`, `pnpm build:debug`, and `pnpm test:rust` share one Rust build folder, `src-tauri/target/`. Each script compiles the app with different settings and keeps its own copy of the compiled app, so the folder holds several copies and grows to tens of gigabytes. No build removes it on its own, because every build would then recompile every Rust dependency. To delete it, run `pnpm clean`.
@@ -93,7 +112,7 @@ After a change to a Rust type that the UI receives, run `pnpm gen:types`. It reg
 | `ci-passed`      | Ubuntu                                                            | Passes when no job above failed or was cancelled. The ruleset requires this one check, because the `test-rust` legs vary by pull request                                                                       |
 
 - **`test-rust` runs only where it can catch something.** Each change gets the Rust checks once before it ships, so CI spends no runners checking the same code twice:
-  - A pull request that changes `src-tauri/`, `src/ipc/bindings/`, or `ci.yml` runs every leg.
+  - A pull request that changes `src-tauri/`, `.cargo/`, `src/ipc/bindings/`, or `ci.yml` runs every leg.
   - Any other pull request skips `test-rust`. Its changes can't affect the Rust build. They can still break `pnpm build:web`, which only `test-rust` runs, and the release PR catches that.
   - The release PR reruns after every merge, so it rechecks everything merged since the last release, on Windows and Ubuntu. It skips macOS, because GitHub's macOS runners are often unavailable, and a job that waits too long for one is cancelled.
   - The release commit runs every leg before the release builds.
