@@ -9,6 +9,7 @@ import { installTauriMocks } from '../../test/tauri-mocks';
 import { DeleteMergedBranchesDialog } from '../thread-list/delete-merged-branches';
 import { setAnnouncer } from '../live-region/announce';
 import { DeleteMergedBranchesEndBanner } from './delete-merged-branches-end-banner';
+import { setReportedOnline } from '../../test/reported-connection';
 
 const store = useDeleteMergedBranchesStore;
 const thread = (id: string) => ({ id, title: `PR ${id}` }) as Thread;
@@ -71,6 +72,7 @@ describe('DeleteMergedBranchesEndBanner', () => {
     [{ kind: 'serverError' } as const, "Couldn't finish deleting merged branches. GitHub is having trouble."],
     [{ kind: 'offline' } as const, "Can't delete branches while you're offline. Check your connection."],
   ])('should say why a run stopped on %j', async (stopped, text) => {
+    setReportedOnline(false);
     renderBanner();
     const end = await startRun();
     await end({ ...emptySummary, deleted: ['a'], stopped, notTried: ['b'] });

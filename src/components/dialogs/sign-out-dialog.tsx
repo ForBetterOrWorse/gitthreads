@@ -1,5 +1,6 @@
 import { Banner, Dialog, Spinner, Stack, Text, type DialogButtonProps } from '@primer/react';
 import { useEffect, useEffectEvent, useId, useRef, useState, type RefObject } from 'react';
+import { useOfflineCause } from '../../hooks/use-offline-cause';
 import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 import type { UnsentCause } from '../../ipc/bindings/UnsentCause';
 import { sendQueuedActions } from '../../ipc/commands';
@@ -25,9 +26,10 @@ export function SignOutDialog({ onClose, returnFocusRef }: SignOutDialogProps) {
   const [unsent, setUnsent] = useState<UnsentCause | null>(null);
   const offline = useSyncStore((state) => state.syncStatus?.state === 'offline');
   const rateLimitResumeAt = useShownRateLimit();
+  const offlineCause = useOfflineCause();
   const bannerId = useId();
   const signingOutRef = useRef(false);
-  const unsentMessage = unsent === null ? null : describeUnsentChanges(unsent, rateLimitResumeAt);
+  const unsentMessage = unsent === null ? null : describeUnsentChanges(unsent, rateLimitResumeAt, offlineCause);
   const tryAgainBlocked = (unsent === 'offline' && offline) || (unsent === 'rateLimited' && rateLimitResumeAt !== null);
   useAnnounceOnShow(unsentMessage === null ? SENDING_TEXT : unsentMessage.lines.join(' '), { key: `${attempt}:${unsent !== null}` });
 

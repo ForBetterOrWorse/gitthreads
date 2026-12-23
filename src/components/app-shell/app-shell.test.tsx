@@ -14,6 +14,7 @@ import { useViewStore } from '../../store/view-store';
 import { emitMockEvent, installTauriMocks } from '../../test/tauri-mocks';
 import { setAnnouncer } from '../live-region/announce';
 import { AppShell } from './app-shell';
+import { setReportedOnline } from '../../test/reported-connection';
 
 const session: Session = { status: 'signedIn', account: null, authMethod: 'pat', tokenExpiresAt: '2099-01-01T00:00:00Z', mockMode: true };
 const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z', firstSyncLeft: null };
@@ -192,6 +193,7 @@ describe('AppShell', () => {
   });
 
   it('should announce offline, online, and rate limit changes but not the initial status', async () => {
+    setReportedOnline(false);
     const announcer = vi.fn();
     setAnnouncer(announcer);
     render(<AppShell />);

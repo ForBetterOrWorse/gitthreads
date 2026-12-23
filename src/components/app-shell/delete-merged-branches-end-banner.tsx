@@ -1,5 +1,6 @@
 import { Banner } from '@primer/react';
 import { useEffect, useRef } from 'react';
+import { useOfflineCause, type OfflineCause } from '../../hooks/use-offline-cause';
 import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 import { runCounts, useDeleteMergedBranchesStore, type EndNotice, type Run } from '../../store/delete-merged-branches-store';
 import { describeDeleteMergedBranches } from '../feedback/github-errors';
@@ -10,7 +11,7 @@ import { BannerSlot } from './banner-slot';
 const SHOW_DETAILS = 'Show details';
 
 /** The dialog's top-banner copy for how the run ended. */
-function describeEnd({ end }: EndNotice, run: Run, rateLimitResumeAt: string | null): Message | null {
+function describeEnd({ end }: EndNotice, run: Run, rateLimitResumeAt: string | null, offlineCause: OfflineCause): Message | null {
   const counts = runCounts(run);
   switch (end) {
     case 'allDeleted':
@@ -20,7 +21,7 @@ function describeEnd({ end }: EndNotice, run: Run, rateLimitResumeAt: string | n
     case 'stopped':
       switch (run.stopped?.kind) {
         case 'offline':
-          return describeDeleteMergedBranches({ kind: 'offline' });
+          return describeDeleteMergedBranches({ kind: 'offline', cause: offlineCause });
         case 'rateLimited':
           return describeDeleteMergedBranches({ kind: 'rateLimited', resumeAt: rateLimitResumeAt ?? run.stopped.resumeAt });
         case 'serverError':
@@ -47,12 +48,13 @@ export function DeleteMergedBranchesEndBanner({ onDismissed }: DeleteMergedBranc
   const showResults = useDeleteMergedBranchesStore((state) => state.showResults);
   const dismissEndNotice = useDeleteMergedBranchesStore((state) => state.dismissEndNotice);
   const rateLimitResumeAt = useShownRateLimit();
+  const offlineCause = useOfflineCause();
   const bannerRef = useRef<HTMLElement>(null);
 
-  const message = notice !== null && run !== null ? describeEnd(notice, run, rateLimitResumeAt) : null;
+  const message = notice !== null && run !== null ? describeEnd(notice, run, rateLimitResumeAt, offlineCause) : null;
   const text = typeof message?.description === 'string' ? message.description : null;
 
-  // A later change of the text, such as a new rate limit time, does not announce or move focus again.
+  // A later change of the text, such as a new rate limit time or offline cause, does not announce or move focus again.
   const textRef = useRef(text);
   useEffect(() => {
     textRef.current = text;

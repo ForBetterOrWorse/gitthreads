@@ -1,4 +1,5 @@
 import { Banner } from '@primer/react';
+import { useOfflineCause } from '../../hooks/use-offline-cause';
 import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 import { useSyncStore } from '../../store/sync-store';
 import { BannerSlot } from '../app-shell/banner-slot';
@@ -10,7 +11,8 @@ import { describeSettingsConnection } from '../feedback/github-errors';
  */
 export function ConnectionBanner() {
   const offline = useSyncStore((store) => store.syncStatus?.state === 'offline');
-  const notice = describeSettingsConnection(offline, useShownRateLimit());
+  const offlineCause = useOfflineCause();
+  const notice = describeSettingsConnection(offline ? offlineCause : null, useShownRateLimit());
 
   return (
     <BannerSlot>

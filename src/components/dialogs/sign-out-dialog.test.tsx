@@ -7,6 +7,7 @@ import { formatTime } from '../app-shell/format-time';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { LiveRegion } from '../live-region/live-region';
 import { SignOutDialog } from './sign-out-dialog';
+import { setReportedOnline } from '../../test/reported-connection';
 
 const SENDING = 'Sending your recent changes to GitHub before signing out.';
 const TROUBLE = "Couldn't send some changes to GitHub.";
@@ -105,6 +106,7 @@ describe('SignOutDialog', () => {
       ['signIn', SIGN_IN],
       ['offline', OFFLINE],
     ] as const)('should say why in a warning banner, then what signing out costs, for %s', async (cause, line) => {
+      setReportedOnline(false);
       installTauriMocks({ send_queued_actions: () => unsent(cause), sign_out: vi.fn() });
       renderDialog();
 

@@ -167,7 +167,7 @@ describe('DeleteBranchBanner', () => {
       useSyncStore.setState({ syncStatus: { state: 'offline', lastUpdatedAt: null, firstSyncLeft: null } });
       const button = await failWith({ kind: 'offline' });
       expect(button).toHaveAttribute('aria-disabled', 'true');
-      expect(button).toHaveAccessibleDescription(/back online/);
+      expect(button).toHaveAccessibleDescription(/once GitThreads reconnects/);
 
       act(() => useSyncStore.setState({ syncStatus: { state: 'idle', lastUpdatedAt: null, firstSyncLeft: null } }));
 

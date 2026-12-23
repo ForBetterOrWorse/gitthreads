@@ -9,6 +9,7 @@ import type { SignInError } from '../../ipc/bindings/SignInError';
 import type { SubjectType } from '../../ipc/bindings/SubjectType';
 import type { TriageKind } from '../../ipc/bindings/TriageKind';
 import type { UnsentCause } from '../../ipc/bindings/UnsentCause';
+import type { OfflineCause } from '../../hooks/use-offline-cause';
 import { formatTime } from '../app-shell/format-time';
 import type { Message } from './message';
 
@@ -157,8 +158,8 @@ function describeAlone(error: ConversationError, subject: ErrorSubject, context:
       if (contentShown) {
         return null;
       }
-      // Nothing failed, and the connection banner already says the app is offline, so the title says what is missing.
-      return { title: NOT_LOADED_TITLES[subject.target], description: "It will load when you're back online.", variant: 'info', icon: AlertIcon, action: null };
+      // Nothing failed, and the connection banner already gives the reason, so the title says what is missing.
+      return { title: NOT_LOADED_TITLES[subject.target], description: 'Loading will start once GitThreads connects to GitHub.', variant: 'info', icon: AlertIcon, action: null };
     case 'rateLimited': {
       const state = rateLimitState(context);
       return { title: loadTitle, variant, icon: AlertIcon, ...state, description: withNote(state.description) };
@@ -261,7 +262,7 @@ function describeRequestFailure(error: ConversationError, wait: DeleteBranchWait
     case 'signInUnreadable':
       return null;
     case 'offline':
-      return { title: DELETE_BRANCH_TITLE, description: wait.usedUp ? "Couldn't reach GitHub." : "Couldn't reach GitHub. You can delete the branch once you're back online.", actions };
+      return { title: DELETE_BRANCH_TITLE, description: wait.usedUp ? "Couldn't reach GitHub." : "Couldn't reach GitHub. You can delete the branch once GitThreads reconnects.", actions };
     case 'rateLimited':
       return {
         title: DELETE_BRANCH_TITLE,
@@ -284,7 +285,7 @@ function describeRequestFailure(error: ConversationError, wait: DeleteBranchWait
 
 /** What the Delete merged branches dialog says at its top, or in the middle of a run. */
 export type DeleteMergedBranchesSituation =
-  { kind: 'offline' } | { kind: 'rateLimited'; resumeAt: string } | { kind: 'running' } | { kind: 'allDeleted'; count: number } | { kind: 'someNotDeleted'; count: number } | { kind: 'serverError' } | { kind: 'signInUnreadable' };
+  { kind: 'offline'; cause: OfflineCause } | { kind: 'rateLimited'; resumeAt: string } | { kind: 'running' } | { kind: 'allDeleted'; count: number } | { kind: 'someNotDeleted'; count: number } | { kind: 'serverError' } | { kind: 'signInUnreadable' };
 
 /** The banner at the top of the Delete merged branches dialog. A rate limit's time is the one the app banner shows, so the caller passes it from the shared selector. */
 export function describeDeleteMergedBranches(situation: DeleteMergedBranchesSituation): Message {
@@ -292,7 +293,7 @@ export function describeDeleteMergedBranches(situation: DeleteMergedBranchesSitu
   const line = (title: string, description: string, variant: keyof typeof icons = 'warning'): Message => ({ title, description, variant, icon: icons[variant], hideTitle: true });
   switch (situation.kind) {
     case 'offline':
-      return line('Offline', "Can't delete branches while you're offline. Check your connection.");
+      return situation.cause === 'noInternet' ? line('Offline', "Can't delete branches while you're offline. Check your connection.") : line("Can't reach GitHub", "Can't delete branches while GitHub is unreachable.");
     case 'rateLimited':
       return line('Rate limited', `Can't delete branches while GitHub's rate limit is reached. You can delete them after ${formatTime(situation.resumeAt)}.`);
     case 'running':
@@ -309,11 +310,13 @@ export function describeDeleteMergedBranches(situation: DeleteMergedBranchesSitu
 }
 
 /** What the Sign out dialog says at its top when the queued changes could not be sent: the cause line, then what signing out now costs. A rate limit's time is the one the app banner shows, so the caller passes it from the shared selector. */
-export function describeUnsentChanges(cause: UnsentCause, rateLimitResumeAt: string | null): { title: string; lines: [string, string] } {
+export function describeUnsentChanges(cause: UnsentCause, rateLimitResumeAt: string | null, offlineCause: OfflineCause): { title: string; lines: [string, string] } {
   const consequence = 'If you sign out now, your unsent changes will be lost.';
   switch (cause) {
     case 'offline':
-      return { title: 'Offline', lines: ["Can't send your recent changes while you're offline.", consequence] };
+      return offlineCause === 'noInternet'
+        ? { title: 'Offline', lines: ["Can't send your recent changes while you're offline.", consequence] }
+        : { title: "Can't reach GitHub", lines: ["Can't send your recent changes while GitHub is unreachable.", consequence] };
     case 'rateLimited':
       return { title: 'Rate limited', lines: [`Can't send your recent changes while GitHub's rate limit is reached.${rateLimitResumeAt === null ? '' : ` You can send them after ${formatTime(rateLimitResumeAt)}.`}`, consequence] };
     case 'signIn':
@@ -326,7 +329,7 @@ export function describeUnsentChanges(cause: UnsentCause, rateLimitResumeAt: str
 export const DELETE_MERGED_BRANCHES_STARTED = 'Deleting merged branches.';
 
 /** What a screen reader hears when a run ends, or `null` when another screen answers (the sign-in screen for a session that ended). */
-export function describeDeleteMergedBranchesEnd(end: { kind: 'allDeleted'; deleted: number } | { kind: 'someNotDeleted'; notDeleted: number } | { kind: 'stopped'; stop: ConversationError }): string | null {
+export function describeDeleteMergedBranchesEnd(end: { kind: 'allDeleted'; deleted: number } | { kind: 'someNotDeleted'; notDeleted: number } | { kind: 'stopped'; stop: ConversationError; offlineCause: OfflineCause }): string | null {
   switch (end.kind) {
     case 'allDeleted':
       return `Deleted ${end.deleted} merged ${end.deleted === 1 ? 'branch' : 'branches'}.`;
@@ -337,7 +340,7 @@ export function describeDeleteMergedBranchesEnd(end: { kind: 'allDeleted'; delet
         case 'sessionEnded':
           return null;
         case 'offline':
-          return "Couldn't finish deleting merged branches. You're offline.";
+          return end.offlineCause === 'noInternet' ? "Couldn't finish deleting merged branches. You're offline." : "Couldn't finish deleting merged branches. GitHub is unreachable.";
         case 'rateLimited':
           return "Couldn't finish deleting merged branches. GitHub's rate limit is reached.";
         case 'serverError':
@@ -478,18 +481,25 @@ const SHORTCUT_VERBS: Partial<Record<TriageKind, string>> = {
  * What a screen reader hears when a shortcut key asks for an action that needs GitHub while it can't be reached. A keyboard user sees
  * no tooltip, so it names the action. The rate limit's time stays in the app banner.
  */
-export function describeBlockedShortcut(kind: TriageKind, offline: boolean): string {
+export function describeBlockedShortcut(kind: TriageKind, offlineCause: OfflineCause | null): string {
   const verb = SHORTCUT_VERBS[kind];
   if (verb === undefined) {
     throw new Error(`The ${kind} shortcut never needs GitHub`);
   }
-  return offline ? `Can't ${verb} while you're offline.` : `Can't ${verb} while GitHub's rate limit is reached.`;
+  switch (offlineCause) {
+    case 'noInternet':
+      return `Can't ${verb} while you're offline.`;
+    case 'githubUnreachable':
+      return `Can't ${verb} while GitHub is unreachable.`;
+    case null:
+      return `Can't ${verb} while GitHub's rate limit is reached.`;
+  }
 }
 
 /** The reason a button that needs GitHub is unavailable: offline, or until the shown rate limit ends. `null` when GitHub is reachable. */
-export function describeUnavailable(offline: boolean, rateLimitResumeAt: string | null): string | null {
-  if (offline) {
-    return 'Unavailable offline';
+export function describeUnavailable(offlineCause: OfflineCause | null, rateLimitResumeAt: string | null): string | null {
+  if (offlineCause !== null) {
+    return offlineCause === 'noInternet' ? 'Unavailable offline' : "Can't reach GitHub";
   }
   return rateLimitResumeAt === null ? null : `Unavailable until ${formatTime(rateLimitResumeAt)}`;
 }
@@ -498,8 +508,11 @@ export function describeUnavailable(offline: boolean, rateLimitResumeAt: string 
  * The Settings page's banner for a lost connection or a rate limit. Settings save on the user's computer, so only what asks GitHub waits:
  * the bot name lookup and Replace token. `null` while GitHub is reachable.
  */
-export function describeSettingsConnection(offline: boolean, rateLimitResumeAt: string | null): { title: string; text: string } | null {
-  if (offline) {
+export function describeSettingsConnection(offlineCause: OfflineCause | null, rateLimitResumeAt: string | null): { title: string; text: string } | null {
+  if (offlineCause === 'githubUnreachable') {
+    return { title: "Can't reach GitHub", text: "Can't reach GitHub. Actions that need GitHub are unavailable until GitThreads connects." };
+  }
+  if (offlineCause === 'noInternet') {
     return { title: 'Offline', text: "You're offline. Check your internet connection. Some actions on this page need GitHub and will work when you're back online." };
   }
   if (rateLimitResumeAt !== null) {

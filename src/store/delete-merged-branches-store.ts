@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { describeDeleteMergedBranchesEnd, DELETE_MERGED_BRANCHES_STARTED } from '../components/feedback/github-errors';
 import { announce } from '../components/live-region/announce';
+import { readOfflineCause } from '../hooks/use-offline-cause';
 import type { ConversationError } from '../ipc/bindings/ConversationError';
 import type { DeleteBranchesSummary } from '../ipc/bindings/DeleteBranchesSummary';
 import type { DeleteBranchProgress } from '../ipc/bindings/DeleteBranchProgress';
@@ -183,7 +184,7 @@ function announceEnd(run: Run): void {
   }
   const message =
     end === 'stopped' && run.stopped !== null
-      ? describeDeleteMergedBranchesEnd({ kind: 'stopped', stop: run.stopped })
+      ? describeDeleteMergedBranchesEnd({ kind: 'stopped', stop: run.stopped, offlineCause: readOfflineCause() })
       : end === 'someNotDeleted'
         ? describeDeleteMergedBranchesEnd({ kind: 'someNotDeleted', notDeleted: counts.refused.length })
         : describeDeleteMergedBranchesEnd({ kind: 'allDeleted', deleted: counts.deleted });

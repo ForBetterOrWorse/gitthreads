@@ -2,6 +2,7 @@ import { Banner } from '@primer/react';
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Session } from '../../ipc/bindings/Session';
+import { useOfflineCause, type OfflineCause } from '../../hooks/use-offline-cause';
 import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 import { useQueueFailingStore } from '../../store/queue-failing-store';
 import { useSessionStore } from '../../store/session-store';
@@ -56,18 +57,27 @@ function writeDismissed(): void {
   }
 }
 
-type Connection = { title: string; text: string; exit?: string };
+/** `key` names what holds requests back, so new wording for the same one is not announced again. */
+type Connection = { key: 'offline' | 'rateLimited'; title: string; text: string; exit?: string };
 
 /**
  * The banner for a lost connection or a rate limit. Both hold back every GitHub request, so the banner spans the window and the panes
  * leave the reason to it. The same text goes to screen readers when it appears.
  */
-function connectionNotice(offline: boolean, rateLimitResumeAt: string | null): Connection | null {
-  if (offline) {
-    return { title: 'Offline', text: "You're offline. Check your internet connection. GitThreads will update your inbox when you're back online.", exit: 'Back online.' };
+function connectionNotice(offlineCause: OfflineCause | null, rateLimitResumeAt: string | null): Connection | null {
+  if (offlineCause === 'githubUnreachable') {
+    return {
+      key: 'offline',
+      title: "Can't reach GitHub",
+      text: "Can't reach GitHub. GitThreads will keep trying. If this continues, check your VPN, firewall, or Wi-Fi sign-in page.",
+      exit: 'Connected to GitHub.',
+    };
+  }
+  if (offlineCause === 'noInternet') {
+    return { key: 'offline', title: 'Offline', text: "You're offline. Check your internet connection. GitThreads will update your inbox when you're back online.", exit: 'Back online.' };
   }
   if (rateLimitResumeAt !== null) {
-    return { title: 'Rate limited', text: `GitHub's rate limit was reached. You don't need to do anything. GitThreads will try again at ${formatTime(rateLimitResumeAt)}.` };
+    return { key: 'rateLimited', title: 'Rate limited', text: `GitHub's rate limit was reached. You don't need to do anything. GitThreads will try again at ${formatTime(rateLimitResumeAt)}.` };
   }
   return null;
 }
@@ -113,9 +123,10 @@ export function AppBanners({ session, onReplaceToken, onBannerDismissed }: AppBa
   useAnnounceOnShow(!statusKnown ? undefined : (outage?.text ?? null), { key: failingInOutage, skipInitial: true });
 
   const rateLimitResumeAt = useShownRateLimit();
-  const connection = connectionNotice(offline, rateLimitResumeAt);
-  // The first status found is not announced. A new resume time updates the text without a second announcement.
-  useAnnounceOnShow(!statusKnown ? undefined : (connection?.text ?? null), { key: connection?.title, exit: connection?.exit, skipInitial: true });
+  const offlineCause = useOfflineCause();
+  const connection = connectionNotice(offline ? offlineCause : null, rateLimitResumeAt);
+  // The first status found is not announced. A new resume time or offline cause updates the text without a second announcement.
+  useAnnounceOnShow(!statusKnown ? undefined : (connection?.text ?? null), { key: connection?.key, exit: connection?.exit, skipInitial: true });
 
   // Offline, a rate limit, and a failing sync all stop the queue from sending, so its retry time would be stale and the reason is already stated.
   const queueFailing = useQueueFailingStore((store) => store.failing);

@@ -17,6 +17,7 @@ import { setAnnouncer } from '../live-region/announce';
 import { makeCiRun, makeConversation, makeThread } from './conversation-fixtures';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
 import { ConversationPane } from './conversation-pane';
+import { setReportedOnline } from '../../test/reported-connection';
 
 const idle: SyncStatus = { state: 'idle', lastUpdatedAt: '2026-06-01T12:00:00Z', firstSyncLeft: null };
 const offline: SyncStatus = { state: 'offline', lastUpdatedAt: '2026-06-01T12:00:00Z', firstSyncLeft: null };
@@ -298,7 +299,7 @@ describe('ConversationPane', () => {
     render(<ConversationPane />);
 
     expect(await screen.findByRole('heading', { name: "This conversation isn't loaded yet." })).toBeInTheDocument();
-    expect(screen.getByText("It will load when you're back online.")).toBeInTheDocument();
+    expect(screen.getByText('Loading will start once GitThreads connects to GitHub.')).toBeInTheDocument();
   });
 
   it('should not refetch in a loop when GitHub reports offline but the sync status does not', async () => {
@@ -307,7 +308,7 @@ describe('ConversationPane', () => {
     open([makeThread()]);
     render(<ConversationPane />);
 
-    await screen.findByText(/back online/);
+    await screen.findByText(/once GitThreads connects/);
     await act(async () => undefined);
 
     expect(fetchConversation).toHaveBeenCalledOnce();
@@ -365,6 +366,7 @@ describe('ConversationPane', () => {
   });
 
   it('should disable the header actions with the offline tooltip when offline', async () => {
+    setReportedOnline(false);
     installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => makeConversation() });
     useSyncStore.setState({ syncStatus: offline });
     open([makeThread()]);

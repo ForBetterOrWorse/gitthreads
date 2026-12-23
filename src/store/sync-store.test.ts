@@ -100,6 +100,6 @@ describe('shown rate limit', () => {
     ['offline with a hold in force', { hold: IN_A_MINUTE, sync: 'offline' }, 'Unavailable offline'],
     ['rate limited', { hold: IN_A_MINUTE }, `Unavailable until ${formatTime(IN_A_MINUTE)}`],
   ])('should give the reason GitHub is unavailable when %s', (_name, input, expected) => {
-    expect(selectGithubUnavailableReason(stateOf(input), NOW)).toBe(expected);
+    expect(selectGithubUnavailableReason(stateOf(input), NOW, 'noInternet')).toBe(expected);
   });
 });

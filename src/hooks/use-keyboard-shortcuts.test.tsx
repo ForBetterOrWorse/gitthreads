@@ -16,6 +16,7 @@ import { usePreferencesStore } from '../store/preferences-store';
 import { NO_FILTERS, useViewStore } from '../store/view-store';
 import { installTauriMocks } from '../test/tauri-mocks';
 import { useKeyboardShortcuts } from './use-keyboard-shortcuts';
+import { setReportedOnline } from '../test/reported-connection';
 
 function thread(overrides: Partial<Thread>): Thread {
   return {
@@ -444,6 +445,7 @@ describe('useKeyboardShortcuts', () => {
     ['m', "Can't unsubscribe while you're offline."],
     ['{Shift>}M{/Shift}', "Can't subscribe while you're offline."],
   ])('should announce which action is held back and not run it for %s while offline', async (key, expected) => {
+    setReportedOnline(false);
     const user = userEvent.setup();
     const messages: string[] = [];
     setAnnouncer((message) => messages.push(message));

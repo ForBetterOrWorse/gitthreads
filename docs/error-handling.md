@@ -45,6 +45,14 @@ These hold across the app (`docs/adr/2026-12-05-retry-limits.md`, `docs/adr/2026
 - **The app never repeats an action the user started.** A failed Delete branch or Delete merged branches waits for the user. The action queue is the exception (see "Queued actions").
 - **Errors carry fixed text, never a response body** (`docs/architecture.md`, "GitHub access"). The exception is GitHub's own message when it refuses a branch delete, because that message names the rule that blocked it.
 
+## Offline or out of reach
+
+The sync reports offline whenever it can't connect to GitHub or the connection times out, and the user's internet may work fine then. The wording therefore follows the computer's own report (`navigator.onLine`). When the computer reports no connection, the messages say the user is offline. When it reports one, they say GitHub can't be reached. Two messages are worded to be true under both reports: a conversation or PR checks not loaded yet, and a failed Delete branch, whose text is stored when the press fails.
+
+The report changes wording only. It never makes a control available or unavailable, and never shows or hides a banner, which follow the sync state. The report can't carry those decisions: a report of no connection is reliable, but a report of a connection only means the computer is on some network, so a Wi-Fi sign-in page, a VPN, or a firewall can still block GitHub. The computer reconnecting also prompts an early check, which is separate from the wording (`docs/fetch-strategy.md`).
+
+A banner and the reason on an unavailable button agree, because both follow the report as it changes (`src/hooks/use-offline-cause.ts`). A change of wording doesn't announce the same outage again. When the connection returns, the offline wording stays for a few seconds, because the early check usually ends the outage and new wording would only flash.
+
 ## Delete merged branches
 
 A run deletes many branches one at a time, so it runs in the background and leaving Your PRs doesn't end it.

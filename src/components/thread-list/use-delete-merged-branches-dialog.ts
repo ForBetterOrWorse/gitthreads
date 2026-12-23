@@ -1,4 +1,5 @@
 import { useEffect, useReducer } from 'react';
+import { useOfflineCause } from '../../hooks/use-offline-cause';
 import { useShownRateLimit } from '../../hooks/use-rate-limit-hold';
 import { notTriedIds, runCounts, useDeleteMergedBranchesStore, type Run } from '../../store/delete-merged-branches-store';
 import { useSyncStore } from '../../store/sync-store';
@@ -40,12 +41,13 @@ export function useDeleteMergedBranchesDialogView(): DialogView {
   const running = useDeleteMergedBranchesStore((state) => state.running);
   const run: Run | null = useDeleteMergedBranchesStore((state) => state.run);
   const offline = useSyncStore((state) => state.syncStatus?.state === 'offline');
+  const offlineCause = useOfflineCause();
   const rateLimitedUntil = useShownRateLimit();
   const stoppedAt = run?.stoppedAt ?? null;
   const syncedAfterStop = useSyncStore(stoppedAt === null ? () => false : syncedSince(stoppedAt));
   const countdownSeconds = useCountdownSeconds(run?.retryAt ?? null);
 
-  const gate: Message | null = offline ? describeDeleteMergedBranches({ kind: 'offline' }) : rateLimitedUntil !== null ? describeDeleteMergedBranches({ kind: 'rateLimited', resumeAt: rateLimitedUntil }) : null;
+  const gate: Message | null = offline ? describeDeleteMergedBranches({ kind: 'offline', cause: offlineCause }) : rateLimitedUntil !== null ? describeDeleteMergedBranches({ kind: 'rateLimited', resumeAt: rateLimitedUntil }) : null;
 
   if (confirming) {
     return { banner: gate, deleteButton: { unavailable: gate !== null, loading: false, countdownSeconds: null } };
@@ -68,7 +70,7 @@ export function useDeleteMergedBranchesDialogView(): DialogView {
     case 'offline': {
       // A run's own offline stop reaches the sync only on its next pass, so the button waits for a good pass after the stop.
       const unavailable = gate !== null || !syncedAfterStop;
-      return { banner: gate ?? (unavailable ? describeDeleteMergedBranches({ kind: 'offline' }) : null), deleteButton: { unavailable, loading: false, countdownSeconds: null } };
+      return { banner: gate ?? (unavailable ? describeDeleteMergedBranches({ kind: 'offline', cause: offlineCause }) : null), deleteButton: { unavailable, loading: false, countdownSeconds: null } };
     }
     case 'rateLimited':
       return { banner: gate, deleteButton: { unavailable: gate !== null, loading: false, countdownSeconds: null } };

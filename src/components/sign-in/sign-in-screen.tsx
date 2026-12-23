@@ -32,7 +32,7 @@ export function SignInScreen() {
   const rateLimitHolds = useIsBefore(problem?.kind === 'rateLimited' ? Date.parse(problem.resumeAt) : null);
   // After a rate limit's reset time the banner is stale and the buttons work again.
   const shownProblem = problem?.kind === 'rateLimited' && !rateLimitHolds ? null : problem;
-  const unavailableReason = problem?.kind === 'rateLimited' && rateLimitHolds ? describeUnavailable(false, problem.resumeAt) : null;
+  const unavailableReason = problem?.kind === 'rateLimited' && rateLimitHolds ? describeUnavailable(null, problem.resumeAt) : null;
   useAnnounceOnShow(shownProblem ? describeSignInProblem(shownProblem).text : null, { key: shownProblem });
 
   async function handleSubmit(token: string) {
