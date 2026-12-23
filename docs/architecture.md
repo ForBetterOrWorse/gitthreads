@@ -186,10 +186,10 @@ The branch check exists because GitHub sends no notification when a branch is de
 
 ### Check status
 
-The activity check reads a pull request only when its thread's `updated_at` moves. A finished check doesn't move it, and the app can't count on a draft change to. So a separate request reads both on every good poll (`docs/adr/2026-12-21-check-status-every-poll.md`, `docs/adr/2026-12-23-draft-flag-every-poll.md`).
+The activity check reads a pull request only when its thread's `updated_at` moves. A finished check doesn't move it, so a separate request reads check results on every good poll. The same request reads the draft flag, at no extra cost (`docs/adr/2026-12-21-check-status-every-poll.md`, `docs/adr/2026-12-24-draft-flag-with-checks.md`).
 
-- **Two rules.** `LISTED_OPEN_PULL_REQUEST_SQL` picks the pull requests to ask about, because every one of them shows a draft or open icon. `HAS_CHECK_STATUS_SQL` picks the narrower set that has a check status. Both the write and the list apply it, so other pull requests' checks never reload the list or show on a row.
-- **The conversation header takes draft or open from the thread,** because a saved conversation keeps the state it was fetched with until the thread updates.
+- **One rule.** `HAS_CHECK_STATUS_SQL` picks the pull requests that have a check status. The request, the write, and the list all apply it, so other pull requests' checks are never asked about, never reload the list, and never show on a row.
+- **The conversation header takes draft or open from the thread,** so it agrees with the row. A saved conversation keeps the state it was fetched with until the thread updates.
 
 ### Classification
 

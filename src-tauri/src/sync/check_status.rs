@@ -4,13 +4,13 @@ use rusqlite::{Connection, params};
 use secrecy::SecretString;
 
 use super::activity_check::{CheckError, MIN_BUDGET, STATE_CHUNK, record_run_failure, with_db};
-use crate::db::threads::{self, LISTED_OPEN_PULL_REQUEST_SQL};
+use crate::db::threads::{self, HAS_CHECK_STATUS_SQL};
 use crate::diagnostics::event::CheckKind;
 use crate::github::GitHubClient;
 use crate::github::graphql::{ActivityItem, ActivityKind, PullRequestStatus};
 use crate::state::ClosableDb;
 
-/// An open pull request the list can show.
+/// A pull request that has a check status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub thread_id: String,
@@ -24,7 +24,7 @@ pub fn candidates(conn: &Connection) -> rusqlite::Result<Vec<Candidate>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, t.repo_owner, t.repo_name, t.subject_number
          FROM thread t
-         WHERE {LISTED_OPEN_PULL_REQUEST_SQL}
+         WHERE {HAS_CHECK_STATUS_SQL}
          ORDER BY t.updated_at DESC, t.id"
     ))?;
     stmt.query_map(params![], |row| {
@@ -114,7 +114,7 @@ mod tests {
     use crate::db::test_support::temp_db;
 
     #[test]
-    fn should_ask_about_every_listed_open_pull_request_and_list_checks_only_for_actionable_ones() {
+    fn should_ask_about_and_list_checks_only_for_actionable_pull_requests() {
         let (_dir, conn) = temp_db();
         // Each thread is an open pull request of the user's with a stored status, before its
         // change. The flags say whether a run asks about it and whether the list shows a status.
@@ -127,14 +127,14 @@ mod tests {
                 true,
             ),
             ("draft", "is_draft = 1", true, true),
-            ("neither", "is_author = 0", true, false),
+            ("neither", "is_author = 0", false, false),
             ("closed", "subject_state = 'closed'", false, false),
             ("merged", "subject_state = 'merged'", false, false),
             ("done", "is_done = 1", false, false),
             (
                 "bookmarked_done",
                 "is_done = 1, bookmarked = 1",
-                true,
+                false,
                 false,
             ),
             // Listed as Done while the queue has not sent the Done yet.

@@ -360,11 +360,7 @@ function checkStatusOf({ checks }: MockPullRequestConversation): MockCheckStatus
   return checks.state === 'FAILURE' || checks.state === 'ERROR' ? 'failing' : 'running';
 }
 
-/**
- * Moves the checks of the newest pull request whose row shows a status to the next one. As on GitHub, the notification and the
- * listing stay as they are, so the app learns of it only by asking for the status.
- */
-function checksTick(data: AccountData): MockThread {
+function newestWithCheckStatus(data: AccountData): PullRequestThread {
   const { login } = data.inbox.user;
   const target = data.inbox.threads
     .filter(
@@ -375,22 +371,25 @@ function checksTick(data: AccountData): MockThread {
   if (!target) {
     throw new TickError('The inbox has no pull request that shows a check status', 409);
   }
+  return target;
+}
+
+/**
+ * Moves the checks of the newest pull request whose row shows a status to the next one. As on GitHub, the notification and the
+ * listing stay as they are, so the app learns of it only by asking for the status.
+ */
+function checksTick(data: AccountData): MockThread {
+  const target = newestWithCheckStatus(data);
   setCheckStatus(target.conversation, NEXT_CHECK_STATUS[checkStatusOf(target.conversation)]);
   return target;
 }
 
 /**
- * Moves the newest open pull request between draft and ready for review. Like `checksTick`, it leaves the notification and the
- * listing as they are.
+ * Moves the newest pull request whose row shows a check status between draft and ready for review. The app asks about no other
+ * pull request's draft flag between updates. Like `checksTick`, it leaves the notification and the listing as they are.
  */
 function draftTick(data: AccountData): MockThread {
-  const target = data.inbox.threads
-    .filter((thread): thread is PullRequestThread => thread.conversation.kind === 'pullRequest' && thread.notification.repository.full_name !== ERROR_CASES_REPO && thread.conversation.state === 'OPEN')
-    .sort(oldestFirst)
-    .at(-1);
-  if (!target) {
-    throw new TickError('The inbox has no open pull request', 409);
-  }
+  const target = newestWithCheckStatus(data);
   target.conversation.isDraft = !target.conversation.isDraft;
   return target;
 }

@@ -4969,33 +4969,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_store_a_changed_draft_flag_in_a_repository_the_user_can_only_read() {
+    async fn should_ask_for_no_check_status_of_pull_requests_the_user_can_only_read() {
         let server = start_server().await;
         let harness = Harness::new(&server.uri());
         arrange_open_pull_requests(&server, &harness).await;
-        harness.execute(
-            "UPDATE thread SET is_author = 0, check_status = NULL, is_draft = (id = 't1')",
-        );
+        harness.execute("UPDATE thread SET is_author = 0, check_status = NULL");
         mount_check_status_answer(&server).await;
-        let listed = || {
-            let db = lock_db(&harness.shared.db);
-            threads::list_for_ui(db.as_ref().unwrap()).unwrap()
-        };
-        let mut expected = listed();
-        for thread in &mut expected {
-            thread.is_draft = thread.id == "t2";
-        }
-        let mut syncer = harness.syncer();
 
-        tick(&mut syncer).await;
-        tick(&mut syncer).await;
+        tick(&mut harness.syncer()).await;
 
-        assert_eq!(listed(), expected);
-        assert_eq!(
-            harness.recorder.inbox_change_sources(),
-            [InboxChangeSource::Sync]
-        );
-        assert!(harness.recorder.alert_batches().is_empty());
+        let asked = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .any(|request| request.url.path() == "/graphql");
+        assert!(!asked);
     }
 
     #[tokio::test]
