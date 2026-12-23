@@ -7,6 +7,7 @@ import type { RefObject } from 'react';
 import type { Check } from '../../ipc/bindings/Check';
 import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
 import { type FetchError, useGithubFetch } from '../../hooks/use-github-fetch';
+import { useRevisionWhileVisible } from '../../hooks/use-revision-while-visible';
 import { fetchPrChecks } from '../../ipc/commands';
 import { type ActionId, type DescribableError, describeGithubError } from '../feedback/github-errors';
 import type { MessageAction } from '../feedback/message';
@@ -15,6 +16,7 @@ import { useAnnounceOnShow } from '../live-region/use-announce-on-show';
 import { CheckItem } from './check-item';
 import { NewDivider } from './conversation-timeline';
 import type { Tone } from './check-item';
+import type { HeadCommit } from './conversation-timeline';
 import { ExternalLink } from './external-link';
 import { categoryCounts, categoryOf, checkLabel, countsLine, groupChecks, resultText, summaryHeading } from './pr-checks-groups';
 import type { CheckCategory, CheckGroup } from './pr-checks-groups';
@@ -162,12 +164,16 @@ function isLaterThan(time: string | null, since: string): boolean {
 
 type PrChecksProps = {
   threadId: string;
+  /** The thread's update time. When it moves, the checks are fetched again. */
+  updatedAt: string;
   /** Where "Open on GitHub" goes when the checks can't load. */
   checksUrl: string;
   /** The pane's "new since" anchor, or `null` when a timeline item already carries the divider or the thread was read at open. */
   changedSince?: string | null;
   /** Called with an error that describes the whole pull request (access lost, deleted, restricted), and with `null` once it clears. The section shows nothing for it. Must stay the same function while the thread is open. */
   onPullRequestError: (error: FetchError | null) => void;
+  /** Called with the head commit and its overall result once the checks answer, and with `null` when they fail. Must stay the same function while the thread is open. */
+  onHeadCommit: (headCommit: HeadCommit | null) => void;
   /** Errors that the app and pane banners above already state, so the section doesn't say the same reason again. */
   statedAbove: DescribableError[];
 };
@@ -177,9 +183,9 @@ function describesPullRequest(error: FetchError): boolean {
   return error.kind === 'forbidden' || error.kind === 'notFound' || error.kind === 'restricted';
 }
 
-/** Fetches the pull request's current checks every time it mounts and keeps none of them. */
-export function PrChecks({ threadId, checksUrl, changedSince = null, onPullRequestError, statedAbove }: PrChecksProps) {
-  const { data, error, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useGithubFetch(threadId, fetchPrChecks, { fetchName: 'prChecks' });
+/** Fetches the pull request's current checks when it mounts and again when the thread updates, held while the window is hidden. It stores none of them. */
+export function PrChecks({ threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, onHeadCommit, statedAbove }: PrChecksProps) {
+  const { data, error, waitingForSignIn, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useGithubFetch(threadId, fetchPrChecks, { fetchName: 'prChecks', revision: useRevisionWhileVisible(threadId, updatedAt) });
   const sectionRef = useRef<HTMLElement>(null);
   const messageRef = useRef<HTMLElement>(null);
 
@@ -193,6 +199,18 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
     onPullRequestError(pullRequestError);
     return () => onPullRequestError(null);
   }, [pullRequestError, onPullRequestError]);
+
+  // A failed read keeps the old data, which is no longer current.
+  const answered = error === null && !waitingForSignIn ? data : null;
+  const headOid = answered?.headRefOid ?? null;
+  const headState = answered?.state ?? null;
+  useEffect(() => {
+    if (headOid === null) {
+      return;
+    }
+    onHeadCommit({ oid: headOid, state: headState });
+    return () => onHeadCommit(null);
+  }, [headOid, headState, onHeadCommit]);
 
   const entry =
     sectionError === null ? null : describeGithubError(sectionError, { target: 'prChecks', itemType: 'PullRequest' }, { authMethod: null, contentShown: false, savedCopy: false, autoRetryAt, retriesUsedUp, canUseToken: false, statedAbove });
@@ -246,7 +264,8 @@ export function PrChecks({ threadId, checksUrl, changedSince = null, onPullReque
     content = <ChecksBox checks={data} />;
   }
 
-  const changed = changedSince !== null && data !== null && data.checks.some((check) => isLaterThan(check.completedAt, changedSince) || isLaterThan(check.startedAt, changedSince));
+  // A failed refetch keeps the old data, which the divider must not describe.
+  const changed = entry === null && changedSince !== null && data !== null && data.checks.some((check) => isLaterThan(check.completedAt, changedSince) || isLaterThan(check.startedAt, changedSince));
 
   return (
     <>

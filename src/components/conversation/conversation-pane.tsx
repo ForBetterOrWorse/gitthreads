@@ -19,6 +19,7 @@ import { CiRunView } from './ci-run-view';
 import { ConversationHeader } from './conversation-header';
 import styles from './conversation-pane.module.css';
 import { ConversationTimeline, firstNewItemId } from './conversation-timeline';
+import type { HeadCommit } from './conversation-timeline';
 import { DeleteBranchBanner } from './delete-branch-banner';
 import { NewUpdatesBanner } from './new-updates-banner';
 import { PrChecks } from './pr-checks';
@@ -54,6 +55,8 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const threadId = thread?.id ?? null;
   const [prChecksError, setPrChecksError] = useState<{ threadId: string; error: FetchError } | null>(null);
   const reportPullRequestError = useCallback((error: FetchError | null) => setPrChecksError(error === null || threadId === null ? null : { threadId, error }), [threadId]);
+  const [liveHead, setLiveHead] = useState<{ threadId: string; headCommit: HeadCommit } | null>(null);
+  const reportHeadCommit = useCallback((headCommit: HeadCommit | null) => setLiveHead(headCommit === null || threadId === null ? null : { threadId, headCommit }), [threadId]);
   // An item of an event category shows only its events. A whole-thread item, an item whose events only the notification shows
   // (a mention on a commit or release has no entry in the conversation), and a thread item show the whole conversation.
   const attention = item?.attention ?? null;
@@ -221,14 +224,23 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       ) : (
         <>
           {/* The break separates the timeline from PR checks, which show nothing while they report an error about the whole pull request. */}
-          <ConversationTimeline key={thread.id} conversation={conversation} newSince={newSince} confirmed={confirmed} endBreak={conversation.kind === 'pullRequest' && prChecksEntry === null} />
+          <ConversationTimeline
+            key={thread.id}
+            conversation={conversation}
+            newSince={newSince}
+            confirmed={confirmed}
+            headCommit={liveHead?.threadId === thread.id ? liveHead.headCommit : null}
+            endBreak={conversation.kind === 'pullRequest' && prChecksEntry === null}
+          />
           {conversation.kind === 'pullRequest' && (
             <PrChecks
               key={`checks:${thread.id}`}
               threadId={thread.id}
+              updatedAt={thread.updatedAt}
               checksUrl={`${conversation.htmlUrl}/checks`}
               changedSince={firstNewItemId(conversation.items, newSince) === null ? newSince : null}
               onPullRequestError={reportPullRequestError}
+              onHeadCommit={reportHeadCommit}
               statedAbove={statedAboveChecks}
             />
           )}

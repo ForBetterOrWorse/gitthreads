@@ -6,12 +6,14 @@ import type { PullRequestChecks } from '../../ipc/bindings/PullRequestChecks';
 import type { ConversationError } from '../../ipc/bindings/ConversationError';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
+import { useWindowVisibilityStore } from '../../store/window-visibility-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { setAnnouncer } from '../live-region/announce';
 import { PrChecks } from './pr-checks';
 
 const CHECKS_URL = 'https://github.com/acme/frontend/pull/42/checks';
 const TITLE = "Couldn't load PR checks.";
+const UPDATED_AT = '2026-06-01T00:00:00Z';
 const onPullRequestError = vi.fn();
 
 function check(overrides: Partial<Check> = {}): Check {
@@ -19,7 +21,7 @@ function check(overrides: Partial<Check> = {}): Check {
 }
 
 function checks(overrides: Partial<PullRequestChecks> = {}): PullRequestChecks {
-  return { state: 'failure', mergeConflicts: false, checks: [], totalCount: overrides.checks?.length ?? 0, checksUrl: 'https://github.com/acme/frontend/pull/42/checks', ...overrides };
+  return { state: 'failure', headRefOid: 'abcdef0123456789abcdef0123456789abcdef01', mergeConflicts: false, checks: [], totalCount: overrides.checks?.length ?? 0, checksUrl: 'https://github.com/acme/frontend/pull/42/checks', ...overrides };
 }
 
 const mixed = checks({
@@ -31,11 +33,12 @@ describe('PrChecks', () => {
   beforeEach(() => {
     onPullRequestError.mockClear();
     document.body.style.overflowY = 'auto';
+    useWindowVisibilityStore.setState({ hidden: false });
   });
 
   it('should start the failing group expanded and the others collapsed', async () => {
     installTauriMocks({ fetch_pr_checks: () => mixed });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+    render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
 
     expect(await screen.findByRole('button', { name: '1 failing check' })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('button', { name: '1 successful check' })).toHaveAttribute('aria-expanded', 'false');
@@ -46,7 +49,7 @@ describe('PrChecks', () => {
 
   it('should show a group as expanded after its button is pressed', async () => {
     installTauriMocks({ fetch_pr_checks: () => mixed });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+    render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
 
     await userEvent.click(await screen.findByRole('button', { name: '1 successful check' }));
 
@@ -56,7 +59,7 @@ describe('PrChecks', () => {
 
   it('should collapse and expand the whole box from the header button', async () => {
     installTauriMocks({ fetch_pr_checks: () => mixed });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+    render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
 
     const toggle = await screen.findByRole('button', { name: 'PR checks details' });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -68,7 +71,7 @@ describe('PrChecks', () => {
 
   it('should not render a check without a url as a link', async () => {
     installTauriMocks({ fetch_pr_checks: () => mixed });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+    render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
 
     await userEvent.click(await screen.findByRole('button', { name: '1 skipped check' }));
 
@@ -78,7 +81,7 @@ describe('PrChecks', () => {
 
   it('should show nothing when the commit has no checks', async () => {
     installTauriMocks({ fetch_pr_checks: () => checks({ state: null }) });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+    render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
 
     expect(screen.getByRole('region', { name: 'PR checks' })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('region', { name: 'PR checks' })).not.toBeInTheDocument());
@@ -86,14 +89,14 @@ describe('PrChecks', () => {
 
   it('should show merge conflicts when the commit has no checks', async () => {
     installTauriMocks({ fetch_pr_checks: () => checks({ state: null, mergeConflicts: true }) });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+    render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
 
     expect(await screen.findByText('This branch has conflicts that must be resolved')).toBeVisible();
   });
 
   it('should keep the conflict visible when check details are collapsed', async () => {
     installTauriMocks({ fetch_pr_checks: () => ({ ...mixed, mergeConflicts: true }) });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+    render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
 
     await userEvent.click(await screen.findByRole('button', { name: 'PR checks details' }));
 
@@ -111,7 +114,7 @@ describe('PrChecks', () => {
         return mixed;
       },
     });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+    render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
 
     expect(await screen.findByText("Couldn't load PR checks.")).toBeVisible();
     await userEvent.click(screen.getAllByRole('button', { name: 'Try again' })[0]);
@@ -139,7 +142,7 @@ describe('PrChecks', () => {
           throw error;
         },
       });
-      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+      render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
 
       const section = await screen.findByRole('region', { name: 'PR checks' });
       expect(await within(section).findByText(title)).toBeVisible();
@@ -153,7 +156,7 @@ describe('PrChecks', () => {
           throw { kind: 'rateLimited', resumeAt };
         },
       });
-      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+      render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
 
       const section = await screen.findByRole('region', { name: 'PR checks' });
       expect(await within(section).findByText(TITLE)).toBeVisible();
@@ -166,7 +169,7 @@ describe('PrChecks', () => {
           throw error;
         },
       });
-      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+      render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
 
       await waitFor(() => expect(onPullRequestError).toHaveBeenCalledWith(error));
       expect(screen.queryByRole('region', { name: 'PR checks' })).not.toBeInTheDocument();
@@ -183,11 +186,11 @@ describe('PrChecks', () => {
           return mixed;
         },
       });
-      const { rerender } = render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+      const { rerender } = render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
       await waitFor(() => expect(onPullRequestError).toHaveBeenCalledWith({ kind: 'forbidden' }));
       expect(onPullRequestError).not.toHaveBeenCalledWith(null);
 
-      rerender(<PrChecks threadId="t2" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+      rerender(<PrChecks threadId="t2" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
 
       expect(await screen.findByText('Some checks were not successful')).toBeVisible();
       expect(onPullRequestError).toHaveBeenLastCalledWith(null);
@@ -206,7 +209,7 @@ describe('PrChecks', () => {
             throw { kind: 'serverError' };
           },
         });
-        render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+        render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
         const section = await screen.findByRole('region', { name: 'PR checks' });
 
         // Each automatic retry is scheduled only after the one before it fails, so time moves on once per retry.
@@ -233,7 +236,7 @@ describe('PrChecks', () => {
           throw error;
         },
       });
-      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[error]} />);
+      render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[error]} />);
 
       const section = await screen.findByRole('region', { name: 'PR checks' });
       expect(await within(section).findByText(TITLE)).toBeVisible();
@@ -254,7 +257,7 @@ describe('PrChecks', () => {
           });
         },
       });
-      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+      render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
       const section = await screen.findByRole('region', { name: 'PR checks' });
       await within(section).findByText(TITLE);
       expect(section).not.toHaveFocus();
@@ -278,7 +281,7 @@ describe('PrChecks', () => {
           throw { kind: 'other', message: 'boom' };
         },
       });
-      render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+      render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
       await userEvent.click((await screen.findAllByRole('button', { name: 'Try again' }))[0]);
       await screen.findAllByRole('button', { name: 'Try again' });
 
@@ -288,10 +291,45 @@ describe('PrChecks', () => {
 
   it('should link to all checks when GitHub has more than the first page', async () => {
     installTauriMocks({ fetch_pr_checks: () => checks({ checks: [check()], totalCount: 130 }) });
-    render(<PrChecks threadId="t1" checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} statedAbove={[]} />);
+    render(<PrChecks threadId="t1" updatedAt={UPDATED_AT} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />);
 
     const section = await screen.findByRole('region', { name: 'PR checks' });
     expect(await within(section).findByText(/Showing 1 of 130 checks\./)).toBeVisible();
     expect(within(section).getByRole('link', { name: 'See all checks on GitHub' })).toHaveAttribute('href', 'https://github.com/acme/frontend/pull/42/checks');
+  });
+
+  it('should hold a refetch while the window is hidden and send one when it shows', async () => {
+    const fetch = vi.fn(() => mixed);
+    installTauriMocks({ fetch_pr_checks: fetch });
+    const at = (updatedAt: string) => <PrChecks threadId="t1" updatedAt={updatedAt} checksUrl={CHECKS_URL} onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />;
+    const { rerender } = render(at(UPDATED_AT));
+    await screen.findByText('Some checks were not successful');
+
+    act(() => useWindowVisibilityStore.setState({ hidden: true }));
+    rerender(at('2026-06-01T00:01:00Z'));
+    rerender(at('2026-06-01T00:02:00Z'));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    act(() => useWindowVisibilityStore.setState({ hidden: false }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('should drop the changed divider when a refetch fails', async () => {
+    const fetch = vi
+      .fn<() => Promise<PullRequestChecks>>()
+      .mockResolvedValueOnce(checks({ checks: [check({ completedAt: '2026-06-01T13:00:00Z' })] }))
+      .mockRejectedValue({ kind: 'other', message: 'boom' } satisfies ConversationError);
+    installTauriMocks({ fetch_pr_checks: fetch });
+    const at = (updatedAt: string) => <PrChecks threadId="t1" updatedAt={updatedAt} checksUrl={CHECKS_URL} changedSince="2026-06-01T12:00:00Z" onPullRequestError={onPullRequestError} onHeadCommit={() => undefined} statedAbove={[]} />;
+    const { rerender } = render(at(UPDATED_AT));
+    await screen.findByRole('separator', { name: 'PR checks changed since you last read' });
+
+    rerender(at('2026-06-01T00:01:00Z'));
+
+    expect(await screen.findByText(TITLE)).toBeVisible();
+    expect(screen.queryByRole('separator')).not.toBeInTheDocument();
   });
 });

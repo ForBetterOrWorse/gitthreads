@@ -210,7 +210,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
 
 ## Conversations
 
-- **Cache.** A saved conversation is current when both its `updated_at` and its `CONVERSATION_FORMAT` match, and a current one sends no request. The pane shows an outdated copy while it refetches, but never one in another format, so what the user reads doesn't change shape. A normalizer change that would make an older copy show less than a fresh fetch bumps `CONVERSATION_FORMAT`.
+- **Cache.** A saved conversation is current when both its `updated_at` and its `CONVERSATION_FORMAT` match, and a current one sends no request. The pane shows an outdated copy while it refetches, but never one in another format, so what the user reads doesn't change shape. Opening the account's database deletes copies in another format. A normalizer change that would make an older copy show less than a fresh fetch bumps `CONVERSATION_FORMAT`.
 - **One timeline.** `normalize.rs` turns each subject type into one timeline of posts, comments, reviews, commits, and events, in the order GitHub returns them. The queries name the item types they read (`docs/adr/2026-12-03-conversation-timeline-items.md`).
 - **CI runs.** The sync matches a CI notification to its run and stores the result, so opening the thread usually skips the search. Every URL from the Actions responses passes the GitHub host check before it reaches the webview (`docs/adr/2026-12-04-ci-run-matching.md`, `docs/adr/2026-12-07-stored-ci-run-match.md`).
 - **PR checks.** They have their own request, apart from the conversation's, so checks never wait on timeline pages and are never cached (`docs/adr/2026-12-05-pr-checks.md`).
@@ -341,6 +341,7 @@ Primer's `Banner` has no live role, so the polite live region (`src/components/l
 - **Boundary.** `mcp` imports only modules with no network or credential code, and a test in `mcp/mod.rs` enforces the list. New tools must stay read-only.
 - **Database.** Each call resolves the active-account pointer and opens that account's database read-only, so the server follows account switches in the app. A schema version that differs from the server's own is an error that asks the user to restart the stale side.
 - **Same rules as the app.** The tools filter the same query as the thread list, so counts and unread state match, and a Done thread that is not bookmarked is not found.
+- **Saved conversations.** The tools read them as they are, without checking `CONVERSATION_FORMAT`. This is safe because the app deletes copies in another format when it opens the database (see "Conversations").
 - **Untrusted text.** Tool descriptions tell the agent that titles, comments, and author names come from other GitHub users and are data.
 
 ## Accepted dependency advisories

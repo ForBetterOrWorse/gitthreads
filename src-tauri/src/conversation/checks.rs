@@ -33,6 +33,8 @@ struct ChecksRepository {
 struct RawChecksPullRequest {
     state: String,
     mergeable: String,
+    #[serde(rename = "headRefOid")]
+    head_ref_oid: String,
     #[serde(rename = "statusCheckRollup")]
     status_check_rollup: Option<RawRollup>,
 }
@@ -195,6 +197,7 @@ fn parse(data: ChecksData, checks_url: String) -> Result<PullRequestChecks, Conv
     let Some(rollup) = pull_request.status_check_rollup else {
         return Ok(PullRequestChecks {
             state: None,
+            head_ref_oid: pull_request.head_ref_oid,
             merge_conflicts,
             checks: Vec::new(),
             total_count: 0,
@@ -215,6 +218,7 @@ fn parse(data: ChecksData, checks_url: String) -> Result<PullRequestChecks, Conv
         .collect();
     Ok(PullRequestChecks {
         state: Some(rollup_state(&rollup.state)),
+        head_ref_oid: pull_request.head_ref_oid,
         merge_conflicts,
         checks,
         total_count: rollup.contexts.total_count,
@@ -277,6 +281,7 @@ mod tests {
     use super::*;
 
     const CHECKS_URL: &str = "https://github.com/o/r/pull/7/checks";
+    const HEAD_OID: &str = "1a2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d";
 
     fn parsed(data: &Value) -> PullRequestChecks {
         let data: ChecksData = serde_json::from_value(data.clone()).unwrap();
@@ -289,6 +294,7 @@ mod tests {
                 "pullRequest": {
                     "state": "OPEN",
                     "mergeable": "MERGEABLE",
+                    "headRefOid": HEAD_OID,
                     "statusCheckRollup": {
                         "state": state,
                         "contexts": {"totalCount": total, "nodes": nodes},
@@ -310,7 +316,6 @@ mod tests {
             "isRequired": true,
             "checkSuite": {
                 "workflowRun": {"event": "pull_request", "workflow": {"name": "CI"}},
-                "app": {"name": "GitHub Actions"},
             },
         });
         for (key, value) in overrides.as_object().unwrap() {
@@ -324,7 +329,6 @@ mod tests {
             "__typename": "StatusContext",
             "context": "ci/external",
             "state": "SUCCESS",
-            "description": "Passed",
             "targetUrl": "https://github.com/o/r/status/1",
             "createdAt": "2026-12-05T10:01:00Z",
             "isRequired": false,
@@ -348,7 +352,7 @@ mod tests {
                     "conclusion": null,
                     "completedAt": null,
                     "isRequired": false,
-                    "checkSuite": {"workflowRun": null, "app": {"name": "Vercel"}},
+                    "checkSuite": {"workflowRun": null},
                 })),
                 status_context(json!({"state": "FAILURE"})),
             ]),
@@ -358,6 +362,7 @@ mod tests {
 
         assert_eq!(checks.state, Some(CheckRollupState::Failure));
         assert_eq!(checks.total_count, 3);
+        assert_eq!(checks.head_ref_oid, HEAD_OID);
         assert_eq!(checks.checks_url, CHECKS_URL);
         assert_eq!(
             checks.checks,
@@ -495,12 +500,14 @@ mod tests {
         let data = json!({"repository": {"pullRequest": {
             "state": "OPEN",
             "mergeable": "MERGEABLE",
+            "headRefOid": HEAD_OID,
             "statusCheckRollup": null
         }}});
 
         let checks = parsed(&data);
 
         assert_eq!(checks.state, None);
+        assert_eq!(checks.head_ref_oid, HEAD_OID);
         assert!(checks.checks.is_empty());
         assert_eq!(checks.total_count, 0);
         assert_eq!(checks.checks_url, CHECKS_URL);

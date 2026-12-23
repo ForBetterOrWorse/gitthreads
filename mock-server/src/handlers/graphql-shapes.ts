@@ -599,10 +599,10 @@ export function pullRequestHeadShape(pullRequest: MockPullRequestConversation) {
 /** The checks page size of the `PullRequestChecks` query. */
 const CHECKS_PAGE_SIZE = 100;
 
-/** What `PullRequestChecks` reads from a pull request: its state, whether it conflicts, and the status check rollup, which is `null` when the head commit has no checks. */
+/** What `PullRequestChecks` reads from a pull request: its state, whether it conflicts, its head commit, and the status check rollup, which is `null` when the head commit has no checks. */
 export function pullRequestChecksShape(pullRequest: MockPullRequestConversation) {
   const { checks } = pullRequest;
-  const mergeState = { state: pullRequest.state, mergeable: pullRequest.mergeConflicts === true ? 'CONFLICTING' : 'MERGEABLE' };
+  const mergeState = { state: pullRequest.state, mergeable: pullRequest.mergeConflicts === true ? 'CONFLICTING' : 'MERGEABLE', headRefOid: pullRequest.headRefOid };
   if (!checks) {
     return { ...mergeState, statusCheckRollup: null };
   }

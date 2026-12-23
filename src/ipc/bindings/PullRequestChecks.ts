@@ -11,6 +11,10 @@ export type PullRequestChecks = {
  */
 state: CheckRollupState | null, 
 /**
+ * The full hash of the head commit, which `state` and `checks` belong to.
+ */
+headRefOid: string, 
+/**
  * Whether GitHub reports that the pull request has merge conflicts.
  */
 mergeConflicts: boolean, 

@@ -133,6 +133,14 @@ pub fn delete_issues_and_pull_requests(conn: &Connection) -> rusqlite::Result<()
     Ok(())
 }
 
+pub fn delete_other_formats(conn: &Connection, format: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM conversation WHERE format != ?1",
+        params![format],
+    )?;
+    Ok(())
+}
+
 pub fn delete_for_thread(conn: &Connection, thread_id: &str) -> rusqlite::Result<()> {
     conn.execute(
         "DELETE FROM conversation WHERE thread_id = ?1",

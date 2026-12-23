@@ -261,8 +261,8 @@ Delete branch reads the pull request's merge state and head branch with `PullReq
 
 Probed on two repositories with GitHub Actions and a third-party app (observed 2026-12-05). The query reads `statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on CheckRun {...} ... on StatusContext {...} } } }` of a pull request.
 
-- The query takes `$owner`, `$name`, and `$number`, and reads `repository.pullRequest.statusCheckRollup`. Each node of `contexts(first: 100)` is a `CheckRun` (`name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:) checkSuite { workflowRun { event workflow { name } } app { name } }`) or a `StatusContext` (`context state description targetUrl createdAt isRequired(pullRequestNumber:)`). `contexts.totalCount` says when a pull request has more than the 100 read.
-- It cost 1 point (`rateLimit { cost }`) on every call. The app runs it on every open of a pull request conversation.
+- The query takes `$owner`, `$name`, and `$number`, and reads `repository.pullRequest.statusCheckRollup`. It also reads `headRefOid` (not observed on this query), which matches the result to a commit in the timeline. Each node of `contexts(first: 100)` is a `CheckRun` (`name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:) checkSuite { workflowRun { event workflow { name } } }`) or a `StatusContext` (`context state targetUrl createdAt isRequired(pullRequestNumber:)`). `contexts.totalCount` says when a pull request has more than the 100 read.
+- It cost 1 point (`rateLimit { cost }`) on every call. The app runs it when a pull request conversation opens, and again when the open pull request updates.
 - `statusCheckRollup` is `null` when the head commit has no checks.
 - The rollup `state` seen was `FAILURE` and `PENDING`. A cancelled required check gave `FAILURE`, so the overall result comes from the rollup and not from the individual checks.
 - `contexts.nodes` mixes `CheckRun` and `StatusContext` entries. One pull request had 7 check runs and 1 status context.

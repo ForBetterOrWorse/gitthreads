@@ -1132,18 +1132,23 @@ function CommitsHeading({ author, count }: { author: string | null; count: numbe
 }
 
 /** The first commit of a run is a full timeline item, as on GitHub. The commits after it are condensed: a small badge and tighter spacing. */
-function CommitRow({ commit, focusId, condensed }: { commit: ConversationCommit; focusId: string | null; condensed: boolean }) {
+function CommitRow({ commit, headCommit, focusId, condensed }: { commit: ConversationCommit; headCommit: HeadCommit | null; focusId: string | null; condensed: boolean }) {
+  // A saved result goes stale, because a finished check doesn't move the thread's update time.
+  const checkState = headCommit?.oid.startsWith(commit.abbreviatedOid) ? headCommit.state : commit.checkState;
   return (
     <Timeline.Item {...focusProps(commit.id, focusId)} condensed={condensed} className={styles.eventItem}>
       <Timeline.Badge>
         <GitCommitIcon />
       </Timeline.Badge>
       <Timeline.Body>
-        <CommitLine commit={commit} author={commit.author} authorName={commit.authorName} checkState={commit.checkState} />
+        <CommitLine commit={commit} author={commit.author} authorName={commit.authorName} checkState={checkState} />
       </Timeline.Body>
     </Timeline.Item>
   );
 }
+
+/** The pull request's head commit and its current overall check result. A `null` state means it has no checks. */
+export type HeadCommit = { oid: string; state: CheckRollupState | null };
 
 type ConversationTimelineProps = {
   conversation: Conversation;
@@ -1151,6 +1156,8 @@ type ConversationTimelineProps = {
   newSince?: string | null;
   /** GitHub confirmed this copy. A saved copy may be much shorter than the thread, so it doesn't count as what the reader has seen. */
   confirmed?: boolean;
+  /** The live result for the head commit, shown in place of its saved one. `null` until the checks answer, and after they fail. */
+  headCommit?: HeadCommit | null;
   /**
    * An attention item's events. When set, only they show, and the rest of the conversation collapses into hidden runs.
    * `expanded` names the runs that show by their first item id, and `onExpand` asks to show one.
@@ -1162,7 +1169,7 @@ type ConversationTimelineProps = {
 
 const NONE_EXPANDED = new Set<string>();
 
-export const ConversationTimeline = memo(function ConversationTimeline({ conversation, newSince = null, confirmed = true, collapse, endBreak = false }: ConversationTimelineProps) {
+export const ConversationTimeline = memo(function ConversationTimeline({ conversation, newSince = null, confirmed = true, headCommit = null, collapse, endBreak = false }: ConversationTimelineProps) {
   const [focusId, setFocusId] = useState<string | null>(null);
   // The whole thread's expanded runs. They last as long as this timeline, which the pane mounts once per opened thread.
   const [wholeThreadExpanded, setWholeThreadExpanded] = useState<Set<string>>(NONE_EXPANDED);
@@ -1213,7 +1220,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({ convers
                 {index > 0 && first.item.id === firstNewId && <NewDivider />}
                 {unit.commits.length > 1 && <CommitsHeading author={unit.author} count={unit.commits.length} />}
                 {unit.commits.map(({ item }, position) => (
-                  <CommitRow key={item.id} commit={item} focusId={focusId} condensed={position > 0} />
+                  <CommitRow key={item.id} commit={item} headCommit={headCommit} focusId={focusId} condensed={position > 0} />
                 ))}
               </Fragment>
             );

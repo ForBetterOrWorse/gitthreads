@@ -17,9 +17,8 @@ use crate::db::conversations::{self, FetchThread};
 use crate::db::log_failure;
 use crate::diagnostics::event::DbOp;
 use crate::dto::{
-    BranchRefusal, Conversation, ConversationError, ConversationKind, ConversationState,
-    DeleteBranchError, DeleteBranchFailure, DeleteBranchProgress, DeleteBranchesSummary,
-    RefusedBranch, SubjectType,
+    BranchRefusal, Conversation, ConversationError, DeleteBranchError, DeleteBranchFailure,
+    DeleteBranchProgress, DeleteBranchesSummary, RefusedBranch, SubjectType,
 };
 use crate::github::graphql::{DELETE_REF, PULL_REQUEST_HEAD};
 use crate::github::head_branch::{HeadBranchFields, Keep};
@@ -256,19 +255,6 @@ async fn delete_one(env: &FetchEnv<'_>, thread_id: &str) -> Result<bool, Failed>
     Ok(store_branch_gone(env, thread_id))
 }
 
-/// Whether the thread's conversation was fetched for its current `updated_at` and shows a merged
-/// pull request with no head branch. Such a branch needs no request. A stale, missing, or
-/// unreadable copy answers `false` and leaves the case to `delete_one`.
-fn cached_branch_is_gone(env: &FetchEnv<'_>, thread_id: &str, updated_at: &str) -> bool {
-    let Ok(Some(conversation)) = fetch::cached(env.db, thread_id) else {
-        return false;
-    };
-    conversation.kind == ConversationKind::PullRequest
-        && conversation.state == Some(ConversationState::Merged)
-        && conversation.branch.is_none()
-        && conversation.fetched_for_updated_at == updated_at
-}
-
 /// What a request failure does to a bulk run: `None` skips the pull request, because its thread
 /// left the inbox, and `Some` ends the run, because every further request would meet the same
 /// trouble or the app can't tell it won't.
@@ -309,8 +295,8 @@ fn sent_a_request(result: &Result<bool, Failed>) -> bool {
 }
 
 /// Deletes the head branches of merged pull requests one at a time, each through the same fresh
-/// check as `delete_branch`, so the rules stay in one place. A thread whose current cached
-/// conversation shows no branch is counted as already gone without a request. A second passes
+/// check as `delete_branch`, so the rules stay in one place. The cached conversation never decides,
+/// because it also shows no branch when the user couldn't delete it at the time. A second passes
 /// between one pull request's requests and the next's. Offline, a rate limit, a rejected token, a
 /// server error, any other failed request, or an unreadable sign-in ends the run: the id that hit
 /// it and every later id come back in `not_tried`, so a retry can pass them all again. A thread
@@ -349,14 +335,6 @@ pub async fn delete_merged_branches(
                 continue;
             }
         };
-        if cached_branch_is_gone(env, thread_id, &thread.updated_at) {
-            queued_done |= store_branch_gone(env, thread_id);
-            summary.already_gone.push(thread_id.clone());
-            on_progress(&DeleteBranchProgress::AlreadyGone {
-                thread_id: thread_id.clone(),
-            });
-            continue;
-        }
         if request_sent {
             env.sleeper.sleep(PAUSE_BETWEEN_DELETES).await;
         }
@@ -1305,7 +1283,7 @@ mod tests {
     async fn should_store_what_a_bulk_run_learns_about_each_branch() {
         let server = MockServer::start().await;
         let (_dir, db) = db_with_thread("PullRequest", Some(1));
-        for (id, number) in [("t2", 2), ("t3", 3), ("t4", 4), ("t5", 5)] {
+        for (id, number) in [("t2", 2), ("t3", 3), ("t4", 4)] {
             add_thread(&db, id, number);
         }
         {
@@ -1325,49 +1303,28 @@ mod tests {
             )
             .unwrap();
         }
-        // t1: the branch is gone on GitHub. t2: the cached conversation shows no branch.
-        // t3: a rule refuses. t4: GitHub refuses. t5: deleted.
+        // t1: the branch is gone. t2: a rule refuses. t3: GitHub refuses. t4: deleted.
         mount_fetch_for(&server, 1, json!({"headRef": null})).await;
-        cache_conversation(&db);
         mount_fetch_for(
             &server,
-            3,
+            2,
             json!({"headRef": {
-                "id": "REF_3", "name": "feature", "target": {"oid": "abc123"},
+                "id": "REF_2", "name": "feature", "target": {"oid": "abc123"},
                 "refUpdateRule": {"allowsDeletions": false},
             }}),
         )
         .await;
-        mount_fetch_for(&server, 4, json!({})).await;
+        mount_fetch_for(&server, 3, json!({})).await;
         mount_delete_for(
             &server,
-            "REF_4",
+            "REF_3",
             ResponseTemplate::new(200).set_body_json(json!({"data": null, "errors": [{
                 "type": "FORBIDDEN", "message": "Cannot delete a protected branch",
             }]})),
         )
         .await;
-        mount_fetch_for(&server, 5, json!({})).await;
-        mount_delete_for(&server, "REF_5", deleted_ok()).await;
-        // `cache_conversation` stores t1; make t2's copy the one with no branch.
-        {
-            let guard = lock_db(&db);
-            let conn = guard.as_ref().unwrap();
-            let stored = conversations::get(conn, "t1").unwrap().unwrap();
-            let mut conversation: Conversation =
-                serde_json::from_str(&stored.payload_json).unwrap();
-            conversation.thread_id = "t2".to_owned();
-            conversation.branch = None;
-            conversations::put(
-                conn,
-                "t2",
-                &conversation.fetched_for_updated_at,
-                CONVERSATION_FORMAT,
-                &serde_json::to_string(&conversation).unwrap(),
-            )
-            .unwrap();
-            conversations::delete_for_thread(conn, "t1").unwrap();
-        }
+        mount_fetch_for(&server, 4, json!({})).await;
+        mount_delete_for(&server, "REF_4", deleted_ok()).await;
         let github = mock_client(&server.uri());
         let env = FetchEnv {
             github: &github,
@@ -1377,25 +1334,24 @@ mod tests {
         };
 
         let (summary, queued_done) =
-            delete_merged_branches(&env, &ids(&["t1", "t2", "t3", "t4", "t5"]), |_| {}).await;
+            delete_merged_branches(&env, &ids(&["t1", "t2", "t3", "t4"]), |_| {}).await;
 
-        assert_eq!(summary.already_gone, ids(&["t1", "t2"]));
-        assert_eq!(summary.deleted, ids(&["t5"]));
+        assert_eq!(summary.already_gone, ids(&["t1"]));
+        assert_eq!(summary.deleted, ids(&["t4"]));
         assert_eq!(
             summary
                 .refused
                 .iter()
                 .map(|refused| refused.thread_id.as_str())
                 .collect::<Vec<_>>(),
-            ["t3", "t4"]
+            ["t2", "t3"]
         );
         assert!(queued_done);
         // (head_branch_exists, head_branch_deletable, queued as Done)
         assert_eq!(stored(&db, "t1"), (Some(0), Some(0), true));
-        assert_eq!(stored(&db, "t2"), (Some(0), Some(0), true));
+        assert_eq!(stored(&db, "t2"), (Some(1), Some(0), false));
         assert_eq!(stored(&db, "t3"), (Some(1), Some(0), false));
-        assert_eq!(stored(&db, "t4"), (Some(1), Some(0), false));
-        assert_eq!(stored(&db, "t5"), (Some(0), Some(0), true));
+        assert_eq!(stored(&db, "t4"), (Some(0), Some(0), true));
     }
 
     #[tokio::test]
@@ -1431,8 +1387,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_skip_a_merged_pull_request_whose_current_cache_has_no_branch() {
+    async fn should_delete_a_live_branch_that_the_saved_conversation_does_not_show() {
         let server = MockServer::start().await;
+        mount_fetch_for(&server, 7, json!({})).await;
+        mount_delete_for(&server, "REF_7", deleted_ok()).await;
         let (_dir, db) = db_with_thread("PullRequest", Some(7));
         cache_conversation(&db);
         clear_cached_branch(
@@ -1447,52 +1405,9 @@ mod tests {
 
         let summary = run_many(&server, &db, &["t1"]).await;
 
-        assert_eq!(summary.already_gone, ids(&["t1"]));
-        assert!(summary.deleted.is_empty() && summary.refused.is_empty());
-        assert!(server.received_requests().await.unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn should_check_with_github_when_the_cache_is_stale_or_not_a_merged_pull_request() {
-        for (label, stale, state) in [
-            ("stale copy", true, ConversationState::Merged),
-            ("open pull request", false, ConversationState::Open),
-        ] {
-            let server = MockServer::start().await;
-            mount_fetch_for(&server, 7, json!({})).await;
-            mount_delete_for(&server, "REF_7", deleted_ok()).await;
-            let (_dir, db) = db_with_thread("PullRequest", Some(7));
-            cache_conversation(&db);
-            {
-                let guard = lock_db(&db);
-                let conn = guard.as_ref().unwrap();
-                let stored = conversations::get(conn, "t1").unwrap().unwrap();
-                let mut conversation: Conversation =
-                    serde_json::from_str(&stored.payload_json).unwrap();
-                conversation.branch = None;
-                conversation.state = Some(state);
-                if stale {
-                    conversation.fetched_for_updated_at = "2026-11-01T00:00:00Z".to_owned();
-                }
-                conversations::put(
-                    conn,
-                    "t1",
-                    &conversation.fetched_for_updated_at,
-                    CONVERSATION_FORMAT,
-                    &serde_json::to_string(&conversation).unwrap(),
-                )
-                .unwrap();
-            }
-
-            let summary = run_many(&server, &db, &["t1"]).await;
-
-            assert_eq!(summary.deleted, ids(&["t1"]), "{label}");
-            assert_eq!(
-                requests_named(&server, "DeleteRef").await.len(),
-                1,
-                "{label}"
-            );
-        }
+        assert_eq!(summary.deleted, ids(&["t1"]));
+        assert!(summary.already_gone.is_empty());
+        assert_eq!(requests_named(&server, "DeleteRef").await.len(), 1);
     }
 
     fn server_failure() -> ResponseTemplate {
@@ -1624,39 +1539,6 @@ mod tests {
             run_many_with(&server, &db, &["t1", "t2", "t3"], Arc::new(FixedToken)).await;
 
         assert_eq!(waits, vec![Duration::from_secs(1); 2]);
-    }
-
-    #[tokio::test]
-    async fn should_not_pause_for_a_branch_counted_gone_from_the_cache() {
-        let server = MockServer::start().await;
-        let (_dir, db) = db_with_thread("PullRequest", Some(1));
-        add_thread(&db, "t2", 2);
-        cache_conversation(&db);
-        {
-            let guard = lock_db(&db);
-            let conn = guard.as_ref().unwrap();
-            let stored = conversations::get(conn, "t1").unwrap().unwrap();
-            let mut conversation: Conversation =
-                serde_json::from_str(&stored.payload_json).unwrap();
-            conversation.branch = None;
-            conversations::put(
-                conn,
-                "t1",
-                &conversation.fetched_for_updated_at,
-                CONVERSATION_FORMAT,
-                &serde_json::to_string(&conversation).unwrap(),
-            )
-            .unwrap();
-        }
-        mount_fetch_for(&server, 2, json!({})).await;
-        mount_delete_for(&server, "REF_2", deleted_ok()).await;
-
-        let (summary, _, waits) =
-            run_many_with(&server, &db, &["t1", "t2"], Arc::new(FixedToken)).await;
-
-        assert_eq!(summary.already_gone, ids(&["t1"]));
-        assert_eq!(summary.deleted, ids(&["t2"]));
-        assert_eq!(waits, Vec::<Duration>::new());
     }
 
     const RESTRICTION: &str = "Although you appear to have the correct authorization credentials, the `acme-org` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited.";
