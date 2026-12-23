@@ -6,6 +6,7 @@ use super::format::{
     BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupError, BackupPreferences,
     BackupThread, ImportSummary,
 };
+use crate::classify::is_checkable;
 use crate::db::threads::is_newer;
 use crate::db::{account, alert_rules, auto_done_bots, auto_done_rules, permissions};
 use crate::dto::{OwnerType, validate_bot_login};
@@ -212,9 +213,10 @@ fn merge_thread(tx: &Transaction, t: &BackupThread) -> rusqlite::Result<()> {
                 subject_type, subject_title, subject_url, subject_number, reason,
                 unread_remote, local_unread, updated_at, last_read_at, bookmarked, bookmarked_at,
                 is_done, subject_html_url, unread_since, repo_owner_avatar_url, owner_type,
-                is_author, subject_state, close_reason, is_draft, unsubscribed, checked_for
+                is_author, subject_state, close_reason, is_draft, unsubscribed, checked_for,
+                activity_at
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                       ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, NULL)",
+                       ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, NULL, ?28)",
             params![
                 t.id,
                 t.repo_full_name,
@@ -243,6 +245,8 @@ fn merge_thread(tx: &Transaction, t: &BackupThread) -> rusqlite::Result<()> {
                 t.close_reason.map(|reason| reason.as_str()),
                 t.is_draft,
                 t.unsubscribed,
+                // The same rule as `threads::insert_from_notification`.
+                (t.is_done || !is_checkable(t.subject_type)).then_some(&t.updated_at),
             ],
         )?;
         return Ok(());
@@ -254,7 +258,9 @@ fn merge_thread(tx: &Transaction, t: &BackupThread) -> rusqlite::Result<()> {
             local_unread = CASE WHEN ?4 THEN ?5 ELSE local_unread END,
             unread_since = CASE WHEN ?4 THEN ?6 ELSE unread_since END,
             unsubscribed = CASE WHEN ?4 THEN ?7 ELSE unsubscribed END,
-            is_done = CASE WHEN ?4 THEN ?8 ELSE is_done END
+            is_done = CASE WHEN ?4 THEN ?8 ELSE is_done END,
+            activity_at = CASE WHEN ?4 AND ?8 THEN COALESCE(activity_at, updated_at)
+                ELSE activity_at END
          WHERE id = ?1",
         params![
             t.id,
@@ -281,6 +287,7 @@ mod tests {
     use crate::backup::export::build;
     use crate::backup::format::ColorMode;
     use crate::db::test_support::temp_db;
+    use crate::db::threads;
     use crate::dto::{Account, AutoDoneRule, ProjectScopeStatus};
 
     const RULES: UrlRules = UrlRules {
@@ -1087,6 +1094,83 @@ mod tests {
         let mut value = value_of(&conn);
         value["accounts"][0]["threads"][0]["repoOwnerAvatarUrl"] = json!("");
         assert!(validate_value(&value).is_ok());
+    }
+
+    #[test]
+    fn should_list_an_imported_bookmark_that_no_activity_check_will_read() {
+        type Step = fn(&Transaction, &[String]) -> rusqlite::Result<()>;
+        struct Case {
+            name: &'static str,
+            /// The `updated_at` of a row already there, which has no `activity_at`.
+            local: Option<&'static str>,
+            subject_type: &'static str,
+            done: bool,
+            /// Runs after the import. The thread waits for its check until then.
+            then: Option<Step>,
+        }
+        let case = |name, local, subject_type, done, then| Case {
+            name,
+            local,
+            subject_type,
+            done,
+            then,
+        };
+        let cases = [
+            case("inserted Done", None, "PullRequest", true, None),
+            case("inserted with no check", None, "Release", false, None),
+            case(
+                "updated to Done",
+                Some("2025-12-01T00:00:00Z"),
+                "PullRequest",
+                true,
+                None,
+            ),
+            case(
+                "dropped by GitHub",
+                None,
+                "PullRequest",
+                false,
+                Some(threads::drop_unlisted_in_tx),
+            ),
+            case(
+                "marked Done on GitHub",
+                None,
+                "PullRequest",
+                false,
+                Some(threads::mark_done_on_github_in_tx),
+            ),
+        ];
+        for case in cases {
+            let (_a, source) = temp_db();
+            add_account(&source, 1, "octo");
+            add_thread(&source, "101", "2026-01-02T00:00:00Z");
+            source
+                .execute(
+                    "UPDATE thread SET bookmarked = 1, subject_type = ?1, is_done = ?2",
+                    params![case.subject_type, case.done],
+                )
+                .unwrap();
+            let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
+            let (_b, mut target) = temp_db();
+            add_account(&target, 1, "octo");
+            if let Some(updated_at) = case.local {
+                add_thread(&target, "101", updated_at);
+            }
+            let listed = |conn: &Connection| -> Vec<String> {
+                let rows = threads::list_for_ui(conn).unwrap();
+                rows.into_iter().map(|thread| thread.id).collect()
+            };
+
+            merge_into(&mut target, &backup).unwrap();
+
+            if let Some(step) = case.then {
+                assert!(listed(&target).is_empty(), "{}: before", case.name);
+                let tx = target.transaction().unwrap();
+                step(&tx, &["101".to_owned()]).unwrap();
+                tx.commit().unwrap();
+            }
+            assert_eq!(listed(&target), ["101"], "{}", case.name);
+        }
     }
 
     #[test]

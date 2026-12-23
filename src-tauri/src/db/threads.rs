@@ -904,9 +904,13 @@ pub fn mark_done_local(conn: &Connection, ids: &[String]) -> rusqlite::Result<()
 }
 
 /// Hides every thread and clears its attention events. An unbookmarked thread also drops its cached
-/// conversation, which nothing shows and a fetch rebuilds.
+/// conversation, which nothing shows and a fetch rebuilds. No check reads a Done row, so an empty
+/// `activity_at` takes `updated_at`.
 pub fn mark_done_on_github_in_tx(tx: &Transaction, ids: &[String]) -> rusqlite::Result<()> {
-    let mut hide = tx.prepare("UPDATE thread SET is_done = 1 WHERE id = ?1")?;
+    let mut hide = tx.prepare(
+        "UPDATE thread SET is_done = 1, activity_at = COALESCE(activity_at, updated_at)
+         WHERE id = ?1",
+    )?;
     let mut drop_conversation = tx.prepare(
         "DELETE FROM conversation WHERE thread_id = ?1
            AND EXISTS (SELECT 1 FROM thread WHERE id = ?1 AND bookmarked = 0)",
@@ -920,9 +924,13 @@ pub fn mark_done_on_github_in_tx(tx: &Transaction, ids: &[String]) -> rusqlite::
 }
 
 /// GitHub no longer lists these threads. An unbookmarked thread is deleted, and a bookmarked one is
-/// hidden with its attention events cleared.
+/// hidden with its attention events cleared. No check reads a Done row, so an empty `activity_at`
+/// takes `updated_at`.
 pub fn drop_unlisted_in_tx(tx: &Transaction, ids: &[String]) -> rusqlite::Result<()> {
-    let mut keep = tx.prepare("UPDATE thread SET is_done = 1 WHERE id = ?1 AND bookmarked = 1")?;
+    let mut keep = tx.prepare(
+        "UPDATE thread SET is_done = 1, activity_at = COALESCE(activity_at, updated_at)
+         WHERE id = ?1 AND bookmarked = 1",
+    )?;
     let mut delete = tx.prepare("DELETE FROM thread WHERE id = ?1 AND bookmarked = 0")?;
     for id in ids {
         attention_events::clear(tx, id, None)?;
