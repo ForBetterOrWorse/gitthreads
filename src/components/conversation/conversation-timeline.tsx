@@ -1026,6 +1026,17 @@ function ThreadComment({ entry, focusId = null, isFirstNew = false }: { entry: C
   );
 }
 
+/** Team names in bold, joined as GitHub joins them: "a and b", or "a, b, and c". */
+function TeamList({ teams }: { teams: string[] }) {
+  const lastSeparator = teams.length > 2 ? ', and ' : ' and ';
+  return teams.map((team, index) => (
+    <Fragment key={team}>
+      {index > 0 && (index === teams.length - 1 ? lastSeparator : ', ')}
+      <span className={styles.identity}>{team}</span>
+    </Fragment>
+  ));
+}
+
 function ReviewActivity({ entry, childSegments, htmlUrl, firstNewId, expansion, focusId, activity }: CommentBoxProps & { focusId: string | null; activity: NonNullable<ReturnType<typeof reviewActivity>> }) {
   const author = entry.author ?? GHOST;
   return (
@@ -1035,14 +1046,14 @@ function ReviewActivity({ entry, childSegments, htmlUrl, firstNewId, expansion, 
       </Timeline.Avatar>
       <Timeline.Badge variant={activity.variant}>{activity.icon}</Timeline.Badge>
       <Timeline.Body className={styles.reviewBody}>
-        <div className={styles.reviewSummary}>
+        <div>
           <AuthorName author={author} />{' '}
           <span>
             {activity.text}
             {entry.onBehalfOf.length > 0 && (
               <>
                 {' '}
-                on behalf of <span className={styles.identity}>{entry.onBehalfOf.join(', ')}</span>
+                on behalf of <TeamList teams={entry.onBehalfOf} />
               </>
             )}{' '}
             <RelativeTime date={new Date(entry.createdAt)} />
