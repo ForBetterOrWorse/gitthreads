@@ -33,6 +33,7 @@ Rust core, `src-tauri/src/`:
 | `diagnostics/`         | The diagnostic log (see "Diagnostic log")                                                                |
 | `app_update.rs`        | New versions: check loop, state, package folder, install at quit                                         |
 | `window.rs`, `tray.rs` | The main window and its content webviews; the tray icon on Windows and Linux                             |
+| `screen_lock.rs`       | Whether the screen is locked, one file per system                                                        |
 | `commands/`            | `#[tauri::command]` wrappers                                                                             |
 | `mcp/`                 | Read-only MCP server (see "Agent access")                                                                |
 
@@ -166,6 +167,12 @@ One poll loop runs per signed-in session. It checks a stopped flag under the dat
 - **Only a complete `all=true` walk drops threads.** An aborted walk drops nothing. A partial done walk is safe, because it only hides threads GitHub lists as done.
 - **Launch.** A `CHECK_VERSION` change checks every live thread again, and keeps update events, head commits, CI links, and user-owned columns (`docs/adr/2026-12-23-recheck-keeps-history.md`). A changed set of teams requeues only the threads that get a full check (`docs/adr/2026-12-07-narrow-requeues.md`, `docs/adr/2026-12-07-team-fetch-at-launch.md`). A launch that has started its walk never runs the launch steps again (`docs/adr/2026-12-07-sync-timing-and-retries.md`).
 - **Alert baseline.** A write path that can raise an alert must call `capture_baseline` first, or its alerts are lost (see "Desktop alerts").
+
+### Screen lock
+
+Rust owns one signal, `screen_locked` on `AppState`, that says whether the screen is locked. `screen_lock` sets it from what the system reports, and a focus of the main window clears it, because a lost unlock message must not stop fetching for good. It starts unlocked and stays so on a system that reports nothing, so the app fetches as usual when it can't tell (`docs/adr/2026-12-24-pause-while-locked.md`).
+
+Each scheduled loop holds its own receiver. The poll loop starts no unit while the signal is set, and still takes commands. The GitHub status, news, and app update loops wait for the unlock before a check. The action queue and the fetches the user starts don't read it.
 
 ### Activity checks
 

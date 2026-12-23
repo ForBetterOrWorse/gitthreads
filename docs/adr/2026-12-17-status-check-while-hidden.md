@@ -2,6 +2,7 @@
 date: 2026-12-17
 status: accepted
 amends: [2026-12-17-github-status-page.md]
+amended-by: [2026-12-24-pause-while-locked.md]
 ---
 
 # ADR: Hold the GitHub status check while the window is hidden

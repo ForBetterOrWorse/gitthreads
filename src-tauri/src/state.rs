@@ -71,6 +71,9 @@ pub struct AppState {
     /// Whether anyone can see the main window, as the UI reports it. The status loop waits on it,
     /// and the poller skips check statuses without it.
     pub window_visible: tokio::sync::watch::Sender<bool>,
+    /// Whether the screen is locked, as the system or a focused window reports it. The sync,
+    /// status, news, and update loops start no scheduled fetch while it is.
+    pub screen_locked: tokio::sync::watch::Sender<bool>,
     pub recently_done: Arc<RecentlyDone>,
     pub sync_status: Arc<Mutex<SyncStatus>>,
     pub device_flow: Mutex<Option<ActiveDeviceFlow>>,
@@ -125,6 +128,8 @@ impl AppState {
             action_tick: queue.sync_tick(),
             status_check_wake: Arc::clone(&self.github_status_refresh),
             window_visible: self.window_visible.subscribe(),
+            screen_locked: self.screen_locked.subscribe(),
+            clock: Arc::new(SystemClock),
         };
         if let Some(previous) = lock(&self.action_queue).replace(queue) {
             previous.stop();
@@ -137,6 +142,7 @@ impl AppState {
             self.news_feeds.clone(),
             Arc::clone(&self.db),
             Arc::clone(&self.news_check),
+            self.screen_locked.subscribe(),
             SystemClock,
             TokioSleeper,
             move |source| {
@@ -152,6 +158,7 @@ impl AppState {
             Arc::clone(&self.github_status_check),
             Arc::clone(&self.github_status_refresh),
             self.window_visible.subscribe(),
+            self.screen_locked.subscribe(),
             SystemClock,
             TokioSleeper,
             move || {

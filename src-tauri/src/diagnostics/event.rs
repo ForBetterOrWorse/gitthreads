@@ -177,6 +177,7 @@ words! { WindowStep {
     BuildWebview => "build_webview",
     ClearBrowsingData => "clear_browsing_data",
     RemoveStore => "remove_store",
+    ScreenLock => "screen_lock",
 } }
 words! {
     /// Why the UI's web content process ended, as far as the platform says.

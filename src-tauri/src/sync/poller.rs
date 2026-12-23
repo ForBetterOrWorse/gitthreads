@@ -22,7 +22,7 @@ use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish
 use super::branch_check::{self, run_branch_check};
 use super::check_status::{self, run_check_status};
 use super::ci_links::run_links;
-use crate::actions::{RecentlyDone, SyncTick};
+use crate::actions::{Clock, RecentlyDone, SyncTick};
 use crate::alerts::{self, AlertItem, AlertRules};
 use crate::auth::refresh::{Auth, AuthError, fresh_access_token, refresh_after_unauthorized};
 use crate::auth::token::token_expires_at;
@@ -149,6 +149,10 @@ pub struct SyncShared {
     pub status_check_wake: Arc<Notify>,
     /// Whether anyone can see the main window. Check statuses are only read for a window in view.
     pub window_visible: watch::Receiver<bool>,
+    /// Whether the screen is locked. No unit starts while it is.
+    pub screen_locked: watch::Receiver<bool>,
+    /// The wall clock the schedule reads, injectable so tests can move it.
+    pub clock: Arc<dyn Clock>,
 }
 
 /// What the app asks of the loop. Commands queued together act as one request (see `run`).
@@ -1098,7 +1102,7 @@ impl Syncer {
     /// reached the last page. Any request error aborts before the rule runs.
     async fn reconcile(&mut self, token: &SecretString) -> Result<WalkSummary, Failure> {
         self.show_syncing_unless_offline();
-        let last_walk = self.walk_started_at.replace(Timestamp::now());
+        let last_walk = self.walk_started_at.replace(self.shared.clock.now());
         let mut ctx = self.context()?;
         let previous = self.with_db(|conn| poll_state::get(conn))?;
         let mut seen: HashSet<String> = HashSet::new();
@@ -1475,6 +1479,10 @@ fn queued(commands: &mut mpsc::Receiver<SyncCommand>) -> Option<Pending> {
 /// A rate limit in force holds `RefreshNow` too. After the saved sign-in could not be read, the loop
 /// waits for a `RefreshNow` and starts no unit on its own, because each unit would bring the
 /// system's access prompt back.
+///
+/// While the screen is locked, no unit starts. A unit that comes due waits for the unlock, and
+/// commands are still taken. A wait that ran out by the wall clock ends at the unlock, because
+/// the timer stops while the computer sleeps. A walk that came due meanwhile runs as a walk.
 pub async fn run(
     shared: SyncShared,
     mut commands: mpsc::Receiver<SyncCommand>,
@@ -1482,20 +1490,47 @@ pub async fn run(
     start: SyncStart,
 ) {
     let sleeper = Arc::clone(&shared.sleeper);
+    let clock = Arc::clone(&shared.clock);
+    let mut screen_locked = shared.screen_locked.clone();
     let mut syncer = Syncer::new(shared, stopped);
     syncer.user_checked_by_sign_in = start == SyncStart::AfterSignIn;
     let mut work = Work::Launch;
     let mut wait = Wait::Until(Duration::ZERO);
     let mut due = Instant::now();
+    // When the last unit's wait was set by the wall clock, and how long it was.
+    let mut scheduled = (clock.now(), Duration::ZERO);
+    // Set when the screen was locked at any point of the wait, so the next unit is picked again.
+    let mut was_locked = false;
     loop {
         loop {
             let pending = match queued(&mut commands) {
                 Some(pending) => pending,
                 None => {
+                    // A lock and its unlock can both pass before the loop looks, such as after
+                    // a wake, so an unseen change counts as a lock.
+                    was_locked |= screen_locked
+                        .has_changed()
+                        .expect("the app state holds the sender while the app runs");
+                    let locked = *screen_locked.borrow_and_update();
+                    was_locked |= locked;
+                    // The timer stops while the computer sleeps, so after a lock the wall clock
+                    // also says whether the wait ran out. It is read on every pass, because a
+                    // command can arrive together with the unlock.
+                    if was_locked
+                        && !locked
+                        && let Wait::Until(duration) = wait
+                        && !duration.is_zero()
+                        // A clock set back counts as no time passed.
+                        && Duration::try_from(clock.now() - scheduled.0).unwrap_or(Duration::ZERO)
+                            >= scheduled.1
+                    {
+                        wait = Wait::Until(Duration::ZERO);
+                    }
+                    // A wait of zero is a unit ready to start. This is the only way out to it.
                     let timer: SleepFuture = match wait {
-                        Wait::Until(duration) if duration.is_zero() => break,
-                        Wait::Until(duration) => sleeper.sleep(duration),
-                        Wait::Command => Box::pin(std::future::pending()),
+                        Wait::Until(duration) if duration.is_zero() && !locked => break,
+                        Wait::Until(duration) if !duration.is_zero() => sleeper.sleep(duration),
+                        Wait::Until(_) | Wait::Command => Box::pin(std::future::pending()),
                     };
                     tokio::select! {
                         biased;
@@ -1503,19 +1538,30 @@ pub async fn run(
                             let first = Pending::from(command);
                             first.max(queued(&mut commands).unwrap_or(first))
                         }
-                        () = timer => break,
+                        changed = screen_locked.changed() => {
+                            changed.expect("the app state holds the sender while the app runs");
+                            was_locked = true;
+                            // The timer is made again on the next pass, for what is left.
+                            if let Wait::Until(duration) = wait
+                                && !duration.is_zero()
+                            {
+                                wait = Wait::Until(due.saturating_duration_since(Instant::now()));
+                            }
+                            continue;
+                        }
+                        () = timer => {
+                            wait = Wait::Until(Duration::ZERO);
+                            continue;
+                        }
                     }
                 }
             };
             match pending {
                 Pending::Stop => return,
                 Pending::Refresh => {
-                    work = refresh_work(work, syncer.walk_started_at, Timestamp::now());
+                    work = refresh_work(work, syncer.walk_started_at, clock.now());
                     syncer.refresh_requested = true;
-                    match syncer.rate_limit_remaining() {
-                        Some(remaining) => wait = Wait::Until(remaining),
-                        None => break,
-                    }
+                    wait = Wait::Until(syncer.rate_limit_remaining().unwrap_or(Duration::ZERO));
                 }
                 Pending::SignInUnreadable => {
                     syncer.enter_sign_in_unreadable();
@@ -1523,9 +1569,10 @@ pub async fn run(
                 }
                 Pending::Check => {
                     if syncer.check_wakes() {
-                        break;
-                    }
-                    if let Wait::Until(_) = wait {
+                        wait = Wait::Until(Duration::ZERO);
+                    } else if let Wait::Until(duration) = wait
+                        && !duration.is_zero()
+                    {
                         wait = Wait::Until(due.saturating_duration_since(Instant::now()));
                     }
                 }
@@ -1533,6 +1580,9 @@ pub async fn run(
         }
         if syncer.is_stopped() {
             return;
+        }
+        if std::mem::take(&mut was_locked) {
+            work = scheduled_work(work, syncer.walk_started_at, clock.now());
         }
         #[cfg(debug_assertions)]
         crate::diagnostics::debug_line(format_args!("gitthreads: poll {}", Timestamp::now()));
@@ -1545,10 +1595,11 @@ pub async fn run(
             Next::WaitForCommand => (work, Wait::Command),
             Next::Stop => return,
         };
-        work = scheduled_work(next_work, syncer.walk_started_at, Timestamp::now());
+        work = scheduled_work(next_work, syncer.walk_started_at, clock.now());
         wait = next_wait;
         if let Wait::Until(duration) = next_wait {
             due = Instant::now() + duration;
+            scheduled = (clock.now(), duration);
         }
     }
 }
@@ -1834,6 +1885,12 @@ mod tests {
         skew: Mutex<SignedDuration>,
     }
 
+    impl SkewedClock {
+        fn advance(&self, secs: i64) {
+            *self.skew.lock().unwrap() += SignedDuration::from_secs(secs);
+        }
+    }
+
     impl Clock for SkewedClock {
         fn now(&self) -> Timestamp {
             Timestamp::now() + *self.skew.lock().unwrap()
@@ -1860,6 +1917,8 @@ mod tests {
         recorder: Arc<Recorder>,
         sleeps: mpsc::UnboundedReceiver<Duration>,
         release: mpsc::UnboundedSender<()>,
+        screen: watch::Sender<bool>,
+        clock: Arc<SkewedClock>,
     }
 
     impl Harness {
@@ -1895,6 +1954,7 @@ mod tests {
                 token_expires_at: Some(STORED_EXPIRY.to_owned()),
                 mock_mode: true,
             }));
+            let screen = watch::Sender::new(false);
             let notify = Arc::clone(&recorder);
             let auth = Auth::new(
                 &mock_config(api_url),
@@ -1914,14 +1974,18 @@ mod tests {
                 sleeper: Arc::new(ScriptedSleeper {
                     requests,
                     release: Arc::new(tokio::sync::Mutex::new(release_rx)),
-                    clock,
+                    clock: Arc::clone(&clock),
                 }),
                 action_wake: Arc::new(Notify::new()),
                 action_tick: SyncTick::default(),
                 status_check_wake: Arc::new(Notify::new()),
                 window_visible: watch::Sender::new(true).subscribe(),
+                screen_locked: screen.subscribe(),
+                clock: Arc::clone(&clock) as Arc<dyn Clock>,
             };
             Self {
+                screen,
+                clock,
                 _tmp: tmp,
                 credentials,
                 shared,
@@ -3669,6 +3733,150 @@ mod tests {
         commands.send(SyncCommand::CheckNow).await.unwrap();
         tokio::time::sleep(Duration::from_millis(150)).await;
         assert_eq!(notification_requests(&server).await.len(), requests);
+    }
+
+    /// Long enough for the loop to take what the test sent, and to send a request if it were
+    /// going to.
+    async fn let_the_loop_run() {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+
+    /// Whether a full walk ran since `seen` statuses were recorded. A poll shows no syncing state.
+    fn walked_since(harness: &Harness, seen: usize) -> bool {
+        harness.recorder.statuses()[seen..]
+            .iter()
+            .any(|status| status.state == SyncState::Syncing)
+    }
+
+    /// A loop that finished its launch, then saw the screen lock during its wait for the next poll.
+    async fn locked_after_launch(
+        server: &MockServer,
+    ) -> (
+        Harness,
+        mpsc::Sender<SyncCommand>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        mount_signed_in_basics(server).await;
+        mount_single_page_inbox(server, &[], "\"e1\"").await;
+        let mut harness = Harness::new(&server.uri());
+        let (commands, task) = harness.spawn();
+        harness.next_sleep().await;
+        harness.screen.send_replace(true);
+        harness.next_sleep().await;
+        (harness, commands, task)
+    }
+
+    #[tokio::test]
+    async fn should_hold_a_due_sync_while_locked_and_send_it_at_the_unlock() {
+        let server = start_server().await;
+        let (mut harness, _commands, _task) = locked_after_launch(&server).await;
+        let requests = notification_requests(&server).await.len();
+
+        harness.wake();
+        let_the_loop_run().await;
+        assert_eq!(notification_requests(&server).await.len(), requests);
+
+        harness.screen.send_replace(false);
+        harness.next_sleep().await;
+        assert!(notification_requests(&server).await.len() > requests);
+    }
+
+    #[tokio::test]
+    async fn should_send_nothing_early_when_unlocked_before_the_next_sync_is_due() {
+        let server = start_server().await;
+        let (mut harness, _commands, _task) = locked_after_launch(&server).await;
+        let requests = notification_requests(&server).await.len();
+
+        harness.screen.send_replace(false);
+
+        let remaining = harness.next_sleep().await;
+        assert!(
+            remaining > Duration::from_secs(55) && remaining <= Duration::from_secs(60),
+            "{remaining:?}"
+        );
+        assert_eq!(notification_requests(&server).await.len(), requests);
+    }
+
+    #[tokio::test]
+    async fn should_walk_at_the_unlock_when_a_walk_came_due_during_the_lock() {
+        let server = start_server().await;
+        let (mut harness, _commands, _task) = locked_after_launch(&server).await;
+        harness.wake();
+        let_the_loop_run().await;
+        let seen = harness.recorder.statuses().len();
+
+        harness.clock.advance(WALK_INTERVAL_SECS);
+        harness.screen.send_replace(false);
+        harness.next_sleep().await;
+
+        assert!(walked_since(&harness, seen));
+    }
+
+    #[tokio::test]
+    async fn should_sync_at_the_unlock_when_the_computer_slept_past_the_next_sync() {
+        let server = start_server().await;
+        let (mut harness, _commands, _task) = locked_after_launch(&server).await;
+        let requests = notification_requests(&server).await.len();
+        let seen = harness.recorder.statuses().len();
+
+        // The wall clock moves while the timer, which stops during sleep, has not fired.
+        harness.clock.advance(WALK_INTERVAL_SECS);
+        harness.screen.send_replace(false);
+        harness.next_sleep().await;
+
+        assert!(notification_requests(&server).await.len() > requests);
+        assert!(walked_since(&harness, seen));
+    }
+
+    /// A focus clears the lock and sends its check at once, so both can reach the loop together.
+    #[tokio::test]
+    async fn should_sync_after_a_sleep_when_a_check_arrives_with_the_unlock() {
+        let server = start_server().await;
+        let (mut harness, commands, _task) = locked_after_launch(&server).await;
+        let requests = notification_requests(&server).await.len();
+
+        harness.clock.advance(WALK_INTERVAL_SECS);
+        harness.screen.send_replace(false);
+        commands.try_send(SyncCommand::CheckNow).unwrap();
+        harness.next_sleep().await;
+
+        assert!(notification_requests(&server).await.len() > requests);
+    }
+
+    #[tokio::test]
+    async fn should_hold_a_reconnect_check_until_the_unlock() {
+        let address = reserve_closed_port();
+        let mut harness = Harness::new(&format!("http://{address}"));
+        let (commands, _task) = harness.spawn();
+        assert_eq!(harness.next_sleep().await, OFFLINE_RETRY);
+        let server = start_server_at(address).await;
+        mount_signed_in_basics(&server).await;
+        mount_single_page_inbox(&server, &[], "\"e1\"").await;
+        harness.screen.send_replace(true);
+        harness.next_sleep().await;
+
+        commands.send(SyncCommand::CheckNow).await.unwrap();
+        let_the_loop_run().await;
+        assert!(server.received_requests().await.unwrap().is_empty());
+
+        harness.screen.send_replace(false);
+        harness.assert_poll_wait(60).await;
+        assert!(!notification_requests(&server).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_end_the_loop_on_stop_while_a_due_sync_waits_for_the_unlock() {
+        let server = start_server().await;
+        let (harness, commands, task) = locked_after_launch(&server).await;
+        harness.wake();
+        let_the_loop_run().await;
+
+        commands.send(SyncCommand::Stop).await.unwrap();
+
+        tokio::time::timeout(WAIT_LIMIT, task)
+            .await
+            .expect("the loop kept running")
+            .unwrap();
     }
 
     #[tokio::test]

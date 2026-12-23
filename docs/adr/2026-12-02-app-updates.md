@@ -1,6 +1,7 @@
 ---
 date: 2026-12-02
 status: accepted
+amended-by: [2026-12-24-pause-while-locked.md]
 ---
 
 # ADR: App updates

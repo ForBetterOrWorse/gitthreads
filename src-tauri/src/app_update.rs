@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use tauri::utils::config::BundleType;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
+use tokio::sync::watch;
 
 use crate::actions::Clock;
 use crate::auth::session::remove_dir_if_present;
@@ -376,8 +377,8 @@ fn record_failure(step: UpdateStep, kind: FailureKind) {
 }
 
 /// Checks at once, then four hours after the start of each check by the wall clock. Every failure
-/// is logged and the next check tries again. `check_lock` makes a check and `download_now` take
-/// turns.
+/// is logged and the next check tries again. A due check waits while the screen is locked.
+/// `check_lock` makes a check and `download_now` take turns.
 #[expect(
     clippy::too_many_arguments,
     reason = "each argument is one shared piece the tests replace with a fake"
@@ -388,12 +389,17 @@ pub async fn run<S: VersionSource>(
     source: S,
     store: PackageStore,
     waiting: WaitingStore,
+    mut screen_locked: watch::Receiver<bool>,
     clock: impl Clock,
     sleeper: impl Sleeper,
     installs_on_quit: bool,
     emit: impl Fn(AppUpdate),
 ) {
     loop {
+        screen_locked
+            .wait_for(|locked| !*locked)
+            .await
+            .expect("the app state holds the sender while the app runs");
         let started = clock.now();
         {
             let _turn = check_lock.lock().await;
@@ -669,7 +675,11 @@ impl VersionSource for PluginSource {
 
 /// Registers the shared state, clears packages a previous run left, and starts the checks unless
 /// the endpoint is off.
-pub fn start(app: &AppHandle, endpoint: UpdateEndpoint) -> tauri::Result<()> {
+pub fn start(
+    app: &AppHandle,
+    endpoint: UpdateEndpoint,
+    screen_locked: watch::Receiver<bool>,
+) -> tauri::Result<()> {
     let installs_on_quit =
         installs_on_quit(tauri::utils::platform::bundle_type(), app_folder_writable);
     // The updater compares against this version, which a `--config` override can change and
@@ -700,6 +710,7 @@ pub fn start(app: &AppHandle, endpoint: UpdateEndpoint) -> tauri::Result<()> {
             checks.source.clone(),
             checks.store.clone(),
             checks.waiting.clone(),
+            screen_locked,
             crate::actions::SystemClock,
             TokioSleeper,
             installs_on_quit,
@@ -1135,6 +1146,7 @@ mod tests {
                 Arc::clone(&source),
                 PackageStore::new(dir.path().join("updates")),
                 waiting,
+                watch::Sender::new(false).subscribe(),
                 Arc::clone(&time),
                 Arc::clone(&time),
                 true,
@@ -1347,6 +1359,7 @@ mod tests {
             Arc::clone(&download.source),
             download.store(),
             waiting_store(&download.dir),
+            watch::Sender::new(false).subscribe(),
             Arc::clone(&time),
             Arc::clone(&time),
             true,
@@ -1374,6 +1387,43 @@ mod tests {
         assert_eq!(download.source.downloaded.lock().unwrap().len(), 1);
         assert_eq!(download.emitted.lock().unwrap().len(), 1);
         assert_eq!(status.unwrap().ready.unwrap().version, "1.1.0");
+    }
+
+    #[tokio::test]
+    async fn should_hold_a_due_check_until_the_screen_unlocks() {
+        let screen = watch::Sender::new(true);
+        let time = FakeTime::new();
+        let source = FakeSource::new(&time, vec![], vec![]);
+        let download = Download::new(Arc::clone(&source));
+        let background = run(
+            Arc::clone(&download.state),
+            Arc::new(tokio::sync::Mutex::new(())),
+            Arc::clone(&download.source),
+            download.store(),
+            waiting_store(&download.dir),
+            screen.subscribe(),
+            Arc::clone(&time),
+            Arc::clone(&time),
+            true,
+            |_| {},
+        );
+        let unlocked = async {
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            assert!(source.check_times.lock().unwrap().is_empty());
+            screen.send_replace(false);
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::select! {
+            biased;
+            () = background => unreachable!("the loop never ends"),
+            () = unlocked => {}
+        }
+
+        assert_eq!(source.check_times.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

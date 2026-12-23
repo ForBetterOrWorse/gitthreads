@@ -14,12 +14,13 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, Webview, WebviewUrl, Window,
     WindowEvent,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use crate::auth::session::{held_account, remove_dir_if_present};
 use crate::diagnostics::event::{FailureKind, WindowStep};
 use crate::diagnostics::{self, DiagEvent};
 use crate::dto::{Session, WindowVisibility};
+use crate::screen_lock;
 use crate::state::AppState;
 use crate::storage::{create_private_dir, webview_data_dir, webview_store_id};
 use crate::sync::poller::SyncCommand;
@@ -746,17 +747,32 @@ fn check_on_focus(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    let now = Instant::now();
-    {
-        let mut last = LAST_FOCUS_CHECK
+    let check = focused(
+        &state.screen_locked,
+        &mut LAST_FOCUS_CHECK
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if !should_check_on_focus(*last, now, FOCUS_CHECK_INTERVAL) {
-            return;
-        }
-        *last = Some(now);
+            .unwrap_or_else(PoisonError::into_inner),
+        Instant::now(),
+    );
+    if check {
+        state.send_sync(SyncCommand::CheckNow);
     }
-    state.send_sync(SyncCommand::CheckNow);
+}
+
+/// Takes a focus of the main window, and returns whether it sends a check. A window takes focus
+/// only on an unlocked screen, so every focus clears the lock, also inside the interval between
+/// checks. A missed unlock message then can't stop scheduled fetches for good.
+fn focused(
+    screen_locked: &watch::Sender<bool>,
+    last_check: &mut Option<Instant>,
+    now: Instant,
+) -> bool {
+    screen_lock::set(screen_locked, false);
+    if !should_check_on_focus(*last_check, now, FOCUS_CHECK_INTERVAL) {
+        return false;
+    }
+    *last_check = Some(now);
+    true
 }
 
 fn should_check_on_focus(last: Option<Instant>, now: Instant, min_gap: Duration) -> bool {
@@ -1117,6 +1133,20 @@ mod tests {
         assert_eq!(closing.close_requested(false), CloseAction::Wait);
         assert!(closing.full_screen_exited());
         assert_eq!(closing.close_requested(false), CloseAction::Hide);
+    }
+
+    #[test]
+    fn should_clear_a_missed_unlock_on_focus_even_inside_the_interval() {
+        let screen_locked = watch::Sender::new(false);
+        let mut last_check = None;
+        let now = Instant::now();
+        assert!(focused(&screen_locked, &mut last_check, now));
+
+        screen_locked.send_replace(true);
+        let soon = now + Duration::from_secs(1);
+        assert!(!focused(&screen_locked, &mut last_check, soon));
+
+        assert!(!*screen_locked.borrow());
     }
 
     #[test]
