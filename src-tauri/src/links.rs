@@ -54,8 +54,8 @@ pub fn subject_id(subject_url: &str, kind: &str) -> Option<String> {
 }
 
 /// The github.com page for a thread, from stored fields only. A release links to
-/// `subject_html_url` (stored by the release fetch) when that starts with `https://github.com/`,
-/// else to the repo's releases page. A result that is not on `https://github.com/` is refused.
+/// `subject_html_url` (stored by the release fetch) when `is_github_url` accepts it, else
+/// to the repo's releases page. A result that is not on `https://github.com/` is refused.
 pub fn thread_html_url(
     repo_html_url: &str,
     subject_type: SubjectType,
