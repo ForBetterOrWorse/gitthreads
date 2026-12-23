@@ -62,16 +62,20 @@ jobs:
 
   # Picks the systems test-rust runs on, if any. A pull request that leaves the Rust code, the
   # Cargo settings, the bindings, and this file alone skips test-rust. The release pull request
-  # rechecks everything merged since the last release on Windows and Linux, and the release
-  # commit gets every system before it publishes. The release pull request skips macOS, because
-  # GitHub's macOS runners are often unavailable and it reruns after every merge.
+  # rechecks everything merged since the last release on Windows and Linux. It adds macOS unless
+  # macOS already passed on the same code: GitHub's macOS runners are often unavailable, a pull
+  # request can merge without one, and the release pull request reruns after every merge. The
+  # release commit gets every system before it publishes.
   # Runs no repository code: no checkout.
   rust-systems:
     runs-on: ubuntu-latest
     permissions:
+      actions: read # look for a recorded macOS pass
+      contents: read # identify the Rust code by its git object ids
       pull-requests: read # list the pull request's changed files
     outputs:
       os: ${{ steps.pick.outputs.os }}
+      macos-pass: ${{ steps.pick.outputs.macos-pass }}
     steps:
       - id: pick
         env:
@@ -83,10 +87,38 @@ jobs:
         run: |
           all='["macos-26","windows-latest","ubuntu-24.04"]'
           without_macos='["windows-latest","ubuntu-24.04"]'
+
+          # The release pull request bumps the version in the Cargo files, so its own code never
+          # matches a tested pull request. Its first parent is the main it releases.
+          commit="$GITHUB_SHA"
+          if [[ "$HEAD_REF" == release-please--* ]]; then commit="$GITHUB_SHA^1"; fi
+          # The same paths as the changed-files check below.
+          # shellcheck disable=SC2016 # GraphQL variables, not shell ones
+          ids="$(gh api graphql \
+            -f query='query($owner: String!, $name: String!, $rust: String!, $cargo: String!, $bindings: String!, $ci: String!) {
+              repository(owner: $owner, name: $name) {
+                rust: object(expression: $rust) { oid }
+                cargo: object(expression: $cargo) { oid }
+                bindings: object(expression: $bindings) { oid }
+                ci: object(expression: $ci) { oid }
+              }
+            }' \
+            -f owner="${GH_REPO%/*}" -f name="${GH_REPO#*/}" \
+            -f rust="$commit:src-tauri" -f cargo="$commit:.cargo" \
+            -f bindings="$commit:src/ipc/bindings" -f ci="$commit:.github/workflows/ci.yml" \
+            --jq '.data.repository | [.rust.oid, .cargo.oid, .bindings.oid, .ci.oid] | map(. // "missing") | join(" ")')"
+          [[ "$ids" =~ ^[0-9a-f]{40}\  ]] || { echo "No src-tauri folder found at $commit"; exit 1; }
+          macos_pass="macos-26-passed-$(sha256sum <<< "$ids" | cut -c1-64)"
+          echo "macos-pass=$macos_pass" >> "$GITHUB_OUTPUT"
+
           if [[ "$EVENT" != pull_request ]]; then
             os="$all"
           elif [[ "$HEAD_REF" == release-please--* ]]; then
-            os="$without_macos"
+            # A fork's pull request can upload an artifact with any name, so only this
+            # repository's own branches count.
+            passes="$(gh api "repos/$GH_REPO/actions/artifacts?name=$macos_pass&per_page=100" \
+              --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length')"
+            if [[ "$passes" -gt 0 ]]; then os="$without_macos"; else os="$all"; fi
           else
             files="$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" --jq '.[].filename')"
             if grep -qE '^(src-tauri/|\.cargo/|src/ipc/bindings/|\.github/workflows/ci\.yml$)' <<< "$files"; then
@@ -153,19 +185,58 @@ jobs:
         shell: bash
         # git status, not git diff: a new binding is an untracked file.
         run: test -z "$(git status --porcelain -- src/ipc/bindings)"
+      # The artifact's name is the record: rust-systems looks it up for the release pull request.
+      - name: Write the macOS pass
+        if: runner.os == 'macOS'
+        env:
+          MACOS_PASS: ${{ needs.rust-systems.outputs.macos-pass }}
+        run: echo "$MACOS_PASS" > "$RUNNER_TEMP/macos-pass.txt"
+      - name: Record the macOS pass
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ needs.rust-systems.outputs.macos-pass }}
+          path: ${{ runner.temp }}/macos-pass.txt
+          if-no-files-found: error
+          overwrite: true # a rerun uploads the same name
 
   # The one check the ruleset requires. The test-rust legs vary by pull request, so the
   # ruleset can't name them. A skipped job passes: test-rust skips by design, and a job
   # skipped because another failed leaves that failure in the results.
+  # GitHub cancels a macOS leg that gets no runner. That doesn't block a pull request, because
+  # the release pull request runs macOS on any code without a recorded pass. A macOS leg that
+  # fails always blocks.
   ci-passed:
     if: always()
     needs: [lint-workflows, test-webview, rust-systems, test-rust]
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      actions: read # read each test-rust leg's result
     steps:
       - env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          RESULTS: ${{ needs.lint-workflows.result }} ${{ needs.test-webview.result }} ${{ needs.rust-systems.result }}
+          RUST_RESULT: ${{ needs.test-rust.result }}
         run: |
           for result in $RESULTS; do
             [[ "$result" == success || "$result" == skipped ]] || { echo "A required job ended with: $result"; exit 1; }
           done
+          if [[ "$RUST_RESULT" == success || "$RUST_RESULT" == skipped ]]; then exit 0; fi
+          if [[ "$EVENT" != pull_request || "$HEAD_REF" == release-please--* ]]; then
+            echo "test-rust ended with: $RUST_RESULT"
+            exit 1
+          fi
+          # The matrix has one result for all its legs, so read each leg's own.
+          legs="$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
+            --jq '.jobs[] | select(.name | startswith("test-rust")) | "\(.name): \(.conclusion)"')"
+          [[ -n "$legs" ]] || { echo "Found no test-rust jobs"; exit 1; }
+          while IFS= read -r leg; do
+            case "$leg" in
+              *": success") ;;
+              "test-rust (macos-26): cancelled") echo "::warning::macOS did not run. The release pull request will check it." ;;
+              *) echo "A required job ended with: $leg"; exit 1 ;;
+            esac
+          done <<< "$legs"
