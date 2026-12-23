@@ -32,7 +32,7 @@ use crate::db::account::{self, PollState, poll_state};
 use crate::db::alert_rules;
 use crate::db::attention_events::{self, AttentionEventKey};
 use crate::db::threads::{self, AlertRow};
-use crate::diagnostics::event::{CheckStop, FailureKind};
+use crate::diagnostics::event::{CheckStop, ExpiryReason, FailureKind};
 use crate::diagnostics::{DiagEvent, record};
 use crate::dto::{InboxChangeSource, InboxChanged, Session, SessionStatus, SyncState, SyncStatus};
 use crate::github::limits::RequestError;
@@ -1327,6 +1327,10 @@ impl Syncer {
             return;
         }
         session.status = SessionStatus::TokenInvalid;
+        record(DiagEvent::SessionExpired {
+            reason: ExpiryReason::TokenRefused,
+            status: Some(401),
+        });
         let invalid = session.clone();
         drop(session);
         self.shared.events.session_changed(&invalid);
@@ -3287,6 +3291,40 @@ mod tests {
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].status, SessionStatus::TokenInvalid);
         assert_eq!(harness.thread_count("kept"), 1);
+    }
+
+    #[test]
+    fn should_record_one_expiry_when_the_sync_loop_also_sees_the_refused_refresh() {
+        // One thread runs the loop and the mock refresh, so the capture holds only their lines.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let lines = crate::diagnostics::test_log::lines_on_this_thread(|| {
+            runtime.block_on(async {
+                let server = start_server().await;
+                mount_refresh(&server, json!({"error": "bad_refresh_token"})).await;
+                Mock::given(method("GET"))
+                    .and(path("/user"))
+                    .respond_with(ResponseTemplate::new(401))
+                    .mount(&server)
+                    .await;
+                let harness = Harness::new(&server.uri());
+                harness
+                    .credentials
+                    .set(ACCOUNT_ID, &oauth_with_time_left())
+                    .unwrap();
+                run_to_end(&harness).await;
+            });
+        });
+        let expired: Vec<String> = lines
+            .into_iter()
+            .filter(|line| line.contains("session.expired"))
+            .collect();
+        assert_eq!(
+            expired,
+            ["WARN session.expired reason=refresh_refused status=200"]
+        );
     }
 
     #[tokio::test]

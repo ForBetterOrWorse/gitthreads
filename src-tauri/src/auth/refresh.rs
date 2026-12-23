@@ -27,6 +27,8 @@ use super::credentials::{Credential, CredentialError, CredentialStore};
 use super::device_flow::{ACCESS_TOKEN_PATH, Clock, TokenBody, build_http_client};
 use super::token::has_real_token_shape;
 use crate::config::Config;
+use crate::diagnostics::event::ExpiryReason;
+use crate::diagnostics::{self, DiagEvent};
 use crate::dto::{AuthMethod, Session, SessionStatus};
 
 /// An access token with less than this left is refreshed before use.
@@ -147,7 +149,10 @@ enum Need<'a> {
 /// What one refresh request produced.
 enum Outcome {
     Token(Credential),
-    Rejected,
+    Rejected {
+        reason: ExpiryReason,
+        status: Option<u16>,
+    },
     Network,
 }
 
@@ -222,7 +227,7 @@ fn replacement_for(credential: &Credential, rejected: &SecretString) -> Option<S
 /// Called when GitHub answers `401` to `rejected` and no refresh can help: there is nothing to
 /// refresh, or the token a refresh just produced was refused too.
 pub async fn invalidate_rejected_token(auth: &Auth, rejected: &SecretString) {
-    invalidate_session(auth, |credential| {
+    invalidate_session(auth, ExpiryReason::TokenRefused, Some(401), |credential| {
         credential.access_token().expose_secret() == rejected.expose_secret()
     })
     .await;
@@ -264,28 +269,29 @@ async fn refresh(
             if parse_time(refresh_expires_at.as_deref()).is_some_and(|at| at <= auth.now())
     );
     let outcome = if refresh_expired {
-        Outcome::Rejected
+        Outcome::Rejected {
+            reason: ExpiryReason::RefreshExpired,
+            status: None,
+        }
     } else {
         request_refresh(auth, &refresh_token).await
     };
-    let result = match outcome {
+    let (reason, status) = match outcome {
         Outcome::Token(fresh) => {
             // Saved before use: a token that is not stored would be lost with the old pair dead.
             auth.credentials.set(account_id, &fresh)?;
             return Ok(Some(fresh.access_token().clone()));
         }
-        Outcome::Network => Err(AuthError::Network),
-        Outcome::Rejected => Err(AuthError::Rejected),
+        Outcome::Network => return Err(AuthError::Network),
+        Outcome::Rejected { reason, status } => (reason, status),
     };
     drop(guard);
-    if matches!(result, Err(AuthError::Rejected)) {
-        invalidate_session(auth, |credential| {
-            refresh_token_of(credential)
-                .is_some_and(|stored| stored.expose_secret() == refresh_token.expose_secret())
-        })
-        .await;
-    }
-    result
+    invalidate_session(auth, reason, status, |credential| {
+        refresh_token_of(credential)
+            .is_some_and(|stored| stored.expose_secret() == refresh_token.expose_secret())
+    })
+    .await;
+    Err(AuthError::Rejected)
 }
 
 /// `POST {oauth_url}/login/oauth/access_token` with `grant_type=refresh_token`. A device-flow app
@@ -313,8 +319,12 @@ async fn request_refresh(auth: &Auth, refresh_token: &SecretString) -> Outcome {
     if status.is_server_error() || status.as_u16() == 429 {
         return Outcome::Network;
     }
+    let refused = Outcome::Rejected {
+        reason: ExpiryReason::RefreshRefused,
+        status: Some(status.as_u16()),
+    };
     if status.is_client_error() {
-        return Outcome::Rejected;
+        return refused;
     }
     let Ok(bytes) = response.bytes().await else {
         return Outcome::Network;
@@ -325,14 +335,14 @@ async fn request_refresh(auth: &Auth, refresh_token: &SecretString) -> Outcome {
     };
     // GitHub answers `bad_refresh_token` and other refusals with `200` and an `error` field.
     if parsed.error.is_some() {
-        return Outcome::Rejected;
+        return refused;
     }
     let Some(token) = parsed.into_token() else {
         return Outcome::Network;
     };
     let fresh = token.into_credential(auth.now());
     if auth.mock_mode && has_mock_unsafe_token(&fresh) {
-        return Outcome::Rejected;
+        return refused;
     }
     Outcome::Token(fresh)
 }
@@ -346,15 +356,26 @@ fn has_mock_unsafe_token(credential: &Credential) -> bool {
 
 /// Shows the sign-in screen with the inbox kept, as the poller does on a `401`. Skipped when a new
 /// sign-in replaced the refused credential in the meantime, which `is_refused` checks.
-async fn invalidate_session(auth: &Auth, is_refused: impl Fn(&Credential) -> bool) {
-    invalidate_session_if(auth, |stored| stored.is_some_and(&is_refused)).await;
+async fn invalidate_session(
+    auth: &Auth,
+    reason: ExpiryReason,
+    status: Option<u16>,
+    is_refused: impl Fn(&Credential) -> bool,
+) {
+    invalidate_session_if(auth, reason, status, |stored| {
+        stored.is_some_and(&is_refused)
+    })
+    .await;
 }
 
 /// Shows the sign-in screen when the credential store has no entry while the session is signed in,
 /// for example after the entry was deleted outside the app. `sign_out` holds the session lock while
 /// it deletes the credential and marks the session signed out, so this never fires during a sign-out.
 async fn invalidate_lost_credential(auth: &Auth) {
-    invalidate_session_if(auth, |stored| stored.is_none()).await;
+    invalidate_session_if(auth, ExpiryReason::CredentialMissing, None, |stored| {
+        stored.is_none()
+    })
+    .await;
 }
 
 /// The session's account id and the credential stored for it, or `SignedOut`. A missing credential
@@ -370,7 +391,12 @@ async fn stored_or_invalidate(auth: &Auth) -> Result<(i64, Credential), AuthErro
 
 /// Sets the session to `tokenInvalid` when it is signed in and `should` accepts what the store holds
 /// now. A store that cannot be read leaves the session alone.
-async fn invalidate_session_if(auth: &Auth, should: impl FnOnce(Option<&Credential>) -> bool) {
+async fn invalidate_session_if(
+    auth: &Auth,
+    reason: ExpiryReason,
+    status: Option<u16>,
+    should: impl FnOnce(Option<&Credential>) -> bool,
+) {
     let mut session = auth.session.write().await;
     if session.status != SessionStatus::SignedIn {
         return;
@@ -387,6 +413,7 @@ async fn invalidate_session_if(auth: &Auth, should: impl FnOnce(Option<&Credenti
         return;
     }
     session.status = SessionStatus::TokenInvalid;
+    diagnostics::record(DiagEvent::SessionExpired { reason, status });
     let invalid = session.clone();
     drop(session);
     (auth.notify)(&invalid);
@@ -468,6 +495,7 @@ mod tests {
     use super::test_support::{ACCOUNT_ID, signed_in_session};
     use super::*;
     use crate::auth::credentials::FileStore;
+    use crate::diagnostics::test_log::lines_on_this_thread;
     use crate::github::test_support::mock_config;
     use crate::timestamp::rfc3339_secs;
 
@@ -978,6 +1006,45 @@ mod tests {
         assert_eq!(stored(h.store.get(ACCOUNT_ID)), Ok(Some(parts(&oauth(60)))));
     }
 
+    #[test]
+    fn should_record_one_expiry_with_the_status_and_no_response_text_for_a_refused_refresh() {
+        let refusal = json!({
+            "error": "canary_error",
+            "error_description": "canary description",
+        });
+        for (response, status) in [
+            (
+                ResponseTemplate::new(200).set_body_json(refusal.clone()),
+                200,
+            ),
+            (ResponseTemplate::new(418).set_body_json(refusal), 418),
+        ] {
+            // One thread runs the whole case, so the capture holds only its own lines.
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let lines = lines_on_this_thread(|| {
+                runtime.block_on(async {
+                    let h = Harness::new(oauth(60)).await;
+                    h.mount(response).await;
+                    for _ in 0..2 {
+                        assert_eq!(
+                            tok(fresh_access_token(&h.auth).await),
+                            Err(AuthError::Rejected)
+                        );
+                    }
+                });
+            });
+            assert_eq!(
+                lines,
+                [format!(
+                    "WARN session.expired reason=refresh_refused status={status}"
+                )]
+            );
+        }
+    }
+
     #[tokio::test]
     async fn should_not_mark_a_newer_sign_in_invalid() {
         let h = Harness::new(oauth(60)).await;
@@ -987,9 +1054,14 @@ mod tests {
         h.store
             .set(ACCOUNT_ID, &Credential::pat("ghp_mock"))
             .unwrap();
-        invalidate_session(&h.auth, |credential| {
-            refresh_token_of(credential).map(|token| token.expose_secret()) == Some("ghr_old")
-        })
+        invalidate_session(
+            &h.auth,
+            ExpiryReason::RefreshRefused,
+            Some(200),
+            |credential| {
+                refresh_token_of(credential).map(|token| token.expose_secret()) == Some("ghr_old")
+            },
+        )
         .await;
 
         assert_eq!(h.status().await, SessionStatus::SignedIn);

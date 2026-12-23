@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension};
 use secrecy::SecretString;
 
-use super::credentials::{Credential, CredentialError, CredentialStore};
+use super::credentials::{Credential, CredentialError, CredentialStore, record_failure};
 use super::token::{TokenInfo, trimmed, validate_token};
 use crate::config::Config;
 use crate::db::{self, account, action_queue, permissions};
-use crate::diagnostics::event::{DbOpenFailure, EraseStep};
+use crate::diagnostics::event::{CredentialOp, DbOpenFailure, EraseStep, ExpiryReason};
 use crate::diagnostics::{self, DiagEvent};
 use crate::dto::{
     Account, LaunchState, ProjectScopeStatus, Session, SessionStatus, SignInError, SignOutError,
@@ -95,7 +95,10 @@ impl SessionContext<'_> {
         if saved.is_err() {
             let _ = match &previous {
                 Some(previous) => self.credentials.set(account_id, previous),
-                None => self.credentials.delete(account_id),
+                None => self
+                    .credentials
+                    .delete(account_id)
+                    .inspect_err(|_| record_failure(CredentialOp::Delete)),
             };
             return saved;
         }
@@ -449,6 +452,7 @@ pub fn sign_out(ctx: &SessionContext<'_>) -> Result<(), SignOutFailure> {
         action_queue::delete_all(&tx).map_err(other)?;
         ctx.credentials
             .delete(account_id)
+            .inspect_err(|_| record_failure(CredentialOp::Delete))
             .map_err(|_| SignOutFailure::unchanged(SignOutError::CredentialAccess))?;
         tx.commit()
     };
@@ -590,7 +594,14 @@ fn load_session(credentials: &dyn CredentialStore, conn: &Connection, mock_mode:
             },
             mock_mode,
         },
-        _ => Session::signed_out(mock_mode),
+        Ok(None) => {
+            diagnostics::record(DiagEvent::SessionExpired {
+                reason: ExpiryReason::CredentialMissing,
+                status: None,
+            });
+            Session::signed_out(mock_mode)
+        }
+        Err(_) => Session::signed_out(mock_mode),
     }
 }
 
@@ -603,6 +614,7 @@ mod tests {
 
     use super::*;
     use crate::auth::credentials::{CredentialError, FileStore};
+    use crate::diagnostics::test_log::lines_on_this_thread;
     use crate::dto::{Account, AuthMethod};
     use crate::github::test_support::mock_config;
     use rusqlite::params;
@@ -1781,9 +1793,13 @@ mod tests {
             Some("2026-11-23T07:00:00Z")
         );
         fixture.credentials.delete(42).unwrap();
-        let launch = fixture.launch();
-        assert_eq!(launch.session, Session::signed_out(true));
-        assert!(launch.db.is_none());
+        let lines = lines_on_this_thread(|| {
+            let launch = fixture.launch();
+            assert_eq!(launch.session, Session::signed_out(true));
+            assert!(launch.db.is_none());
+        });
+        let expected = "WARN session.expired reason=credential_missing";
+        assert!(lines.iter().any(|line| line == expected), "{lines:?}");
     }
 
     #[tokio::test]

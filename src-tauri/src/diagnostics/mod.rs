@@ -92,12 +92,13 @@ pub fn plugin<R: Runtime>(mock_mode: bool) -> TauriPlugin<R> {
 #[cfg(test)]
 pub(crate) mod test_log {
     use std::sync::{Mutex, OnceLock};
+    use std::thread::{self, ThreadId};
 
     use log::{LevelFilter, Log, Metadata, Record};
 
     use super::TARGET;
 
-    struct Capture(Mutex<Vec<String>>);
+    struct Capture(Mutex<Vec<(ThreadId, String)>>);
 
     impl Log for Capture {
         fn enabled(&self, metadata: &Metadata) -> bool {
@@ -109,7 +110,10 @@ pub(crate) mod test_log {
                 self.0
                     .lock()
                     .expect("the capture lock is not poisoned")
-                    .push(format!("{} {}", record.level(), record.args()));
+                    .push((
+                        thread::current().id(),
+                        format!("{} {}", record.level(), record.args()),
+                    ));
             }
         }
 
@@ -132,7 +136,23 @@ pub(crate) mod test_log {
         let capture = capture();
         let before = capture.0.lock().expect("lock").len();
         work();
-        capture.0.lock().expect("lock")[before..].to_vec()
+        capture.0.lock().expect("lock")[before..]
+            .iter()
+            .map(|(_, line)| line.clone())
+            .collect()
+    }
+
+    /// Like `lines_during`, but only the lines logged on the calling thread, for a test whose line
+    /// has nothing that tells it from another test's.
+    pub(crate) fn lines_on_this_thread(work: impl FnOnce()) -> Vec<String> {
+        let capture = capture();
+        let before = capture.0.lock().expect("lock").len();
+        work();
+        capture.0.lock().expect("lock")[before..]
+            .iter()
+            .filter(|(thread, _)| *thread == thread::current().id())
+            .map(|(_, line)| line.clone())
+            .collect()
     }
 }
 
@@ -281,6 +301,10 @@ mod tests {
             kind: FailureKind::BadBody,
             reason,
         };
+        let expired = |status| DiagEvent::SessionExpired {
+            reason: ExpiryReason::RefreshRefused,
+            status,
+        };
         let known = |major, minor, patch| OsVersion::Known {
             major,
             minor,
@@ -336,6 +360,11 @@ mod tests {
                 "backup.failed op=import kind=bad_body reason=url",
             ),
             (backup_failed(None), "backup.failed op=import kind=bad_body"),
+            (
+                expired(Some(200)),
+                "session.expired reason=refresh_refused status=200",
+            ),
+            (expired(None), "session.expired reason=refresh_refused"),
         ];
         for (event, expected) in cases {
             assert_eq!(event.to_string(), expected);

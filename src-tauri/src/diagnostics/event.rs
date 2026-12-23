@@ -81,6 +81,27 @@ words! { EraseStep {
     Store => "store",
     Folder => "folder",
 } }
+words! { CredentialOp { Read => "read", Write => "write", Delete => "delete" } }
+words! {
+    /// Why a sign-in attempt failed, for failures the user's own input didn't cause.
+    SignInFailureKind {
+        Offline => "offline",
+        RateLimited => "rate_limited",
+        ServerError => "server_error",
+        DiskFull => "disk_full",
+        CredentialStore => "credential_store",
+        Storage => "storage",
+        ScopeMismatch => "scope_mismatch",
+        Disabled => "disabled",
+        Other => "other",
+    }
+}
+words! { ExpiryReason {
+    RefreshRefused => "refresh_refused",
+    RefreshExpired => "refresh_expired",
+    TokenRefused => "token_refused",
+    CredentialMissing => "credential_missing",
+} }
 words! { RateLimitResource {
     Core => "core",
     Graphql => "graphql",
@@ -299,6 +320,19 @@ pub enum DiagEvent {
         method: SignInMethod,
     },
     SessionSignedOut,
+    SignInFailed {
+        method: SignInMethod,
+        kind: SignInFailureKind,
+    },
+    /// The session went from signed in to an expired sign-in. `status` is set when an HTTP answer
+    /// caused it.
+    SessionExpired {
+        reason: ExpiryReason,
+        status: Option<u16>,
+    },
+    CredentialFailed {
+        op: CredentialOp,
+    },
     SessionErase {
         step: EraseStep,
         ok: bool,
@@ -434,6 +468,9 @@ impl DiagEvent {
             | Self::MemoryChanged { .. } => Level::Info,
             Self::SessionErase { ok: true, .. } => Level::Info,
             Self::AppPreviousSession
+            | Self::SignInFailed { .. }
+            | Self::SessionExpired { .. }
+            | Self::CredentialFailed { .. }
             | Self::RequestFailed { .. }
             | Self::RateLimitHold { .. }
             | Self::SyncFailed { .. }
@@ -481,6 +518,17 @@ impl fmt::Display for DiagEvent {
             Self::DbOpenFailed { kind } => write!(f, "db.open_failed kind={kind}"),
             Self::SessionSignedIn { method } => write!(f, "session.signed_in method={method}"),
             Self::SessionSignedOut => f.write_str("session.signed_out"),
+            Self::SignInFailed { method, kind } => {
+                write!(f, "session.sign_in_failed method={method} kind={kind}")
+            }
+            Self::SessionExpired { reason, status } => {
+                write!(f, "session.expired reason={reason}")?;
+                if let Some(status) = status {
+                    write!(f, " status={status}")?;
+                }
+                Ok(())
+            }
+            Self::CredentialFailed { op } => write!(f, "credential.failed op={op}"),
             Self::SessionErase { step, ok } => write!(f, "session.erase step={step} ok={ok}"),
             Self::RequestFailed {
                 api,
