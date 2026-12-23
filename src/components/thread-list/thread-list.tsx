@@ -62,6 +62,15 @@ function open(id: string, input: OpenInput) {
   focusOpenedContent(input);
 }
 
+// Defined once, so the memoized rows see the same handlers on every render.
+function openByPointer(id: string) {
+  open(id, 'pointer');
+}
+
+function handleRowAction(kind: TriageKind, id: string) {
+  runTriageAction(kind, [id]);
+}
+
 export function ThreadList() {
   const threads = useInboxStore((state) => state.threads);
   const pending = useInboxStore((state) => state.pending);
@@ -114,10 +123,6 @@ export function ThreadList() {
   function handleBulkOpen() {
     const { selection: selected } = useViewStore.getState();
     openItemsOnGithub(ids.filter((id) => selected.has(id)));
-  }
-
-  function handleRowAction(kind: TriageKind, id: string) {
-    runTriageAction(kind, [id]);
   }
 
   // A chosen team stays a choice after its last item is done, so the user can still turn it off.
@@ -184,7 +189,7 @@ export function ThreadList() {
               entering={entering.has(item.key)}
               unavailableReason={unavailableReason}
               onAction={handleRowAction}
-              onOpen={(id) => open(id, 'pointer')}
+              onOpen={openByPointer}
               onFocusRow={handleFocusRow}
             />
           );
