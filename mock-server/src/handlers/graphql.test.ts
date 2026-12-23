@@ -660,6 +660,30 @@ describe('ActivityBatch issueOrPullRequest', () => {
     expect(new Set(urls).size).toBe(urls.length);
   });
 
+  it('should leave review replies out of the timeline and return each in a review of its own', async () => {
+    const state = createState();
+    const isReply = (comment: { replyTo?: string }) => comment.replyTo !== undefined;
+    const thread = find(state, (t) => t.conversation.kind === 'pullRequest' && t.conversation.timeline.some((item) => item.type === 'review' && item.comments.some(isReply)));
+    const timeline = (thread.conversation as { timeline: { type: string; comments?: { id: string; replyTo?: string }[] }[] }).timeline;
+    const replyIds = timeline
+      .flatMap((item) => (item.type === 'review' ? (item.comments ?? []) : []))
+      .filter(isReply)
+      .map((comment) => comment.id);
+
+    const subject = await activity(state, thread);
+
+    const timelineIds = (subject.timelineItems.nodes as { comments?: { nodes: { id: string }[] } }[]).flatMap((node) => node.comments?.nodes ?? []).map((comment) => comment.id);
+    expect(timelineIds.filter((id) => replyIds.includes(id))).toEqual([]);
+    const reviews = subject.reviews.nodes as { state: string; body: string; comments: { nodes: { id: string; replyTo: { id: string } | null }[] } }[];
+    const replyReviews = reviews.filter((review) => review.comments.nodes.some((comment) => comment.replyTo !== null));
+    expect(replyReviews.length).toBeGreaterThan(0);
+    for (const review of replyReviews) {
+      expect(review).toMatchObject({ state: 'COMMENTED', body: '' });
+      expect(review.comments.nodes).toHaveLength(1);
+      expect(replyIds).toContain(review.comments.nodes[0].id);
+    }
+  });
+
   it('should report earlier timeline items only when the fixture has more than 25', async () => {
     const state = createState();
     const { thread, conversation } = threadOfKind(state.accounts.mainuser.inbox, 'issue');

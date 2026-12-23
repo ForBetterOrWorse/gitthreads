@@ -20,6 +20,20 @@ type ListNavigationOptions = {
   setSelection: (selection: Set<string>) => void;
 };
 
+/**
+ * Left and Right walk the row's stops: the row, then its controls in order, without wrapping.
+ * The controls stay out of the Tab order, so the list is one tab stop.
+ */
+function moveWithinRow(row: HTMLElement, target: HTMLElement, step: number) {
+  const stops = [row, ...row.querySelectorAll<HTMLElement>('input, button')];
+  const next = stops[stops.indexOf(target) + step];
+  if (next === row) {
+    focusWithRing(row);
+  } else {
+    next?.focus();
+  }
+}
+
 /** Keyboard movement, focus after a row leaves, opening, and selection for a list of rows that carry `data-item-key`. */
 export function useListNavigation({ paneId, ids, viewKey, virtualizer, focusedId, setFocusedId, open, selection, setSelection }: ListNavigationOptions) {
   const rowElements = useRef(new Map<string, HTMLElement>());
@@ -90,94 +104,90 @@ export function useListNavigation({ paneId, ids, viewKey, virtualizer, focusedId
     focusWithRing((tabbableId === null ? undefined : rowElements.current.get(tabbableId)) ?? document.getElementById(paneId));
   }
 
-  /**
-   * Left and Right walk the row's stops: the row, then its controls in order, without wrapping.
-   * The controls stay out of the Tab order, so the list is one tab stop.
-   */
-  function moveWithinRow(row: HTMLElement, target: HTMLElement, step: number) {
-    const stops = [row, ...row.querySelectorAll<HTMLElement>('input, button')];
-    const next = stops[stops.indexOf(target) + step];
-    if (next === row) {
-      focusWithRing(row);
-    } else {
-      next?.focus();
-    }
-  }
-
-  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const row = event.currentTarget;
-    const target = event.target as HTMLElement;
-    const id = row.dataset.itemKey;
-    // A key in the row's action menu bubbles here through React's tree, though the menu renders outside the row. Primer's menu button takes Up and Down to open its menu.
-    if (id === undefined || !row.contains(target) || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) {
-      return;
-    }
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-      event.preventDefault();
-      moveWithinRow(row, target, event.key === 'ArrowRight' ? 1 : -1);
-      return;
-    }
-    const current = ids.indexOf(id);
-    if (event.key === 'Enter') {
-      // Enter on a control activates the control.
-      if (target !== row) {
+  // The row handlers change only with the list, so a memoized row renders again only when its own props change.
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      const row = event.currentTarget;
+      const target = event.target as HTMLElement;
+      const id = row.dataset.itemKey;
+      // A key in the row's action menu bubbles here through React's tree, though the menu renders outside the row. Primer's menu button takes Up and Down to open its menu.
+      if (id === undefined || !row.contains(target) || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        moveWithinRow(row, target, event.key === 'ArrowRight' ? 1 : -1);
+        return;
+      }
+      const current = ids.indexOf(id);
+      if (event.key === 'Enter') {
+        // Enter on a control activates the control.
+        if (target !== row) {
+          return;
+        }
+        event.preventDefault();
+        open(id, 'key');
+        return;
+      }
+      const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+      if (step === 0) {
         return;
       }
       event.preventDefault();
-      open(id, 'key');
-      return;
-    }
-    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-    if (step === 0) {
-      return;
-    }
-    event.preventDefault();
-    const next = Math.min(Math.max(current + step, 0), ids.length - 1);
-    focusAfterRender.current = 'key';
-    focusedIdRef.current = ids[next];
-    setFocusedId(ids[next]);
-    virtualizer.scrollToIndex(next, { align: 'auto' });
-    if (ids[next] === id) {
-      focusAfterRender.current = false;
-    }
-  }
+      const next = Math.min(Math.max(current + step, 0), ids.length - 1);
+      focusAfterRender.current = 'key';
+      focusedIdRef.current = ids[next];
+      setFocusedId(ids[next]);
+      virtualizer.scrollToIndex(next, { align: 'auto' });
+      if (ids[next] === id) {
+        focusAfterRender.current = false;
+      }
+    },
+    [ids, open, setFocusedId, virtualizer]
+  );
 
   /** Records that a row took DOM focus. */
-  function handleFocusRow(id: string) {
-    if (focusedIdRef.current !== id) {
-      focusedIdRef.current = id;
-      setFocusedId(id);
-    }
-  }
+  const handleFocusRow = useCallback(
+    (id: string) => {
+      if (focusedIdRef.current !== id) {
+        focusedIdRef.current = id;
+        setFocusedId(id);
+      }
+    },
+    [setFocusedId]
+  );
 
   // Items hidden by a filter or search stay selected but are not counted.
-  function countInView(set: ReadonlySet<string>): number {
-    return ids.filter((id) => set.has(id)).length;
-  }
+  const countInView = useCallback((set: ReadonlySet<string>) => ids.filter((id) => set.has(id)).length, [ids]);
 
-  function commitSelection(next: Set<string>) {
-    selectionRef.current = next;
-    setSelection(next);
-    const count = countInView(next);
-    announce(selectionMessage(count));
-  }
+  const commitSelection = useCallback(
+    (next: Set<string>) => {
+      selectionRef.current = next;
+      setSelection(next);
+      announce(selectionMessage(countInView(next)));
+    },
+    [countInView, setSelection]
+  );
 
-  function handleToggleSelect(id: string, range: boolean) {
-    const next = new Set(selectionRef.current);
-    const anchorIndex = anchorId.current === null ? -1 : ids.indexOf(anchorId.current);
-    if (range && anchorIndex >= 0) {
-      const index = ids.indexOf(id);
-      for (let position = Math.min(anchorIndex, index); position <= Math.max(anchorIndex, index); position += 1) {
-        next.add(ids[position]);
+  const handleToggleSelect = useCallback(
+    (id: string, range: boolean) => {
+      const next = new Set(selectionRef.current);
+      const anchorIndex = anchorId.current === null ? -1 : ids.indexOf(anchorId.current);
+      if (range && anchorIndex >= 0) {
+        const index = ids.indexOf(id);
+        for (let position = Math.min(anchorIndex, index); position <= Math.max(anchorIndex, index); position += 1) {
+          next.add(ids[position]);
+        }
+      } else if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
       }
-    } else if (next.has(id)) {
-      next.delete(id);
-    } else {
-      next.add(id);
-    }
-    anchorId.current = id;
-    commitSelection(next);
-  }
+      anchorId.current = id;
+      commitSelection(next);
+    },
+    [ids, commitSelection]
+  );
 
   function handleToggleAll() {
     commitSelection(allSelected ? new Set() : new Set(ids));

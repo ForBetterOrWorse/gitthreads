@@ -27,7 +27,7 @@ use crate::state::{ClosableDb, lock_db};
 /// account's live threads are checked again. Stored update events, head commits, CI links, and
 /// conversations stay. A change to how stored events are classified, or to the CI matching rules,
 /// clears what it needs in its own migration.
-pub const CHECK_VERSION: u32 = 10;
+pub const CHECK_VERSION: u32 = 11;
 /// Threads one round of a run takes from the queue.
 pub const ROUND_LIMIT: usize = 100;
 pub const MIN_BUDGET: i64 = 200;
@@ -1543,6 +1543,53 @@ mod tests {
             )
             .unwrap();
         assert_eq!(fragment.as_deref(), Some("issuecomment-7"));
+    }
+
+    #[tokio::test]
+    async fn should_bring_back_a_done_pull_request_for_a_reply_the_timeline_leaves_out() {
+        let row = Row {
+            subject_type: "PullRequest",
+            last_read_at: Some("2026-11-10T00:00:00Z"),
+            is_done: true,
+            ..Row::issue("1", "2026-11-16T06:00:00Z")
+        };
+        let mut answer = subject("PullRequest", false, "OPEN", Value::Null, json!([]));
+        answer["reviews"] = json!({"nodes": [{
+            "id": "PRR_1", "state": "COMMENTED", "body": "",
+            "comments": {"nodes": [{
+                "id": "PRRC_1", "body": "hey @mockuser", "createdAt": "2026-11-16T05:59:00Z",
+                "url": "https://github.com/o/r/pull/7#discussion_r9", "replyTo": {"id": "PRRC_0"}
+            }]}
+        }]});
+        let (_, db) = run_one_prepared(
+            &row,
+            "ActivityBatch",
+            issue_response(answer, 4000),
+            |conn| {
+                conn.execute(
+                    "UPDATE thread SET revive_pending = 1, activity_at = '2026-11-09T00:00:00Z'",
+                    [],
+                )
+                .unwrap();
+            },
+        )
+        .await;
+
+        assert_eq!(events(&db, "1"), [pair("PRRC_1", "mention")]);
+        assert_eq!(
+            column(&db, "1", "first_new_fragment").as_deref(),
+            Some("discussion_r9")
+        );
+        let guard = lock_db(&db);
+        let conn = guard.as_ref().unwrap();
+        assert_eq!(
+            update_rows(conn),
+            [update_row("PRRC_1", "commented", "2026-11-16T05:59:00Z")]
+        );
+        let listed = &threads::list_for_ui(conn).unwrap()[0];
+        assert!(!listed.is_done);
+        assert!(listed.unread);
+        assert_eq!(listed.activity_at, "2026-11-16T06:00:00Z");
     }
 
     #[tokio::test]

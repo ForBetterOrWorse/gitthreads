@@ -68,5 +68,26 @@ fragment IssueActivityFields on IssueOrPullRequest {
     timelineItems(last: 25, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) {
       ...PullRequestTimelinePage
     }
+    reviews(last: 15) {
+      nodes {
+        id
+        state
+        body
+        comments(last: 10) {
+          nodes {
+            id
+            body
+            createdAt
+            url
+            replyTo {
+              id
+            }
+            author {
+              __typename
+            }
+          }
+        }
+      }
+    }
   }
 }

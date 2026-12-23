@@ -3,6 +3,8 @@ date: 2026-12-03
 status: accepted
 amends:
   - 2026-12-03-conversation-timeline-items.md
+amended-by:
+  - 2026-12-24-review-thread-replies.md
 ---
 
 # ADR: Every timeline type

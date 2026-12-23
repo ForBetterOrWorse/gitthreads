@@ -145,6 +145,15 @@ export function describeGithubError(error: DescribableError, subject: ErrorSubje
   return entry.variant === 'critical' ? { ...entry, variant: 'warning' } : entry;
 }
 
+/** A pull request that loaded without the replies GitHub sends separately. The app can't tell whether there were any. */
+export const REPLIES_MISSING: ErrorEntry = {
+  title: 'Some replies to review comments may be missing.',
+  description: "Couldn't load these replies. GitThreads will try again the next time you open this pull request.",
+  variant: 'warning',
+  icon: AlertIcon,
+  action: 'openOnGithub',
+};
+
 function describeAlone(error: DescribableError, subject: ErrorSubject, context: ErrorContext): ErrorEntry | null {
   const { contentShown, savedCopy } = context;
   const phrase = TARGET_PHRASES[subject.target];

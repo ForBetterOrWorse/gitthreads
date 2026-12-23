@@ -87,6 +87,8 @@
       "PullRequestReview",
       "PullRequestReviewComment",
       "PullRequestReviewCommentConnection",
+      "PullRequestReviewThread",
+      "PullRequestReviewThreadConnection",
       "PullRequestTimelineItemsConnection",
       "Query",
       "RateLimit",

@@ -133,7 +133,7 @@ The item panel shows only the item's events, with the rest of the conversation c
 
 ### Known gaps
 
-- The app reads each conversation back to when the user last read it, up to a page limit, and only the latest comments of each review and replies of each discussion comment. On a very busy thread it misses an event outside those limits, even one after the user last read the thread.
+- The app reads each conversation back to when the user last read it, up to a page limit, only the latest comments of each review and replies of each discussion comment, and only the latest replies sent on their own to inline review comments. On a very busy thread it misses an event outside those limits, even one after the user last read the thread.
 - Editing a comment to add a mention doesn't count, because the edit keeps the comment's original time.
 - A review request or assignment item opens GitHub at the top of the page, because GitHub gives those events no link.
 - A discussion the user started never shows under Your PRs or Your issues.

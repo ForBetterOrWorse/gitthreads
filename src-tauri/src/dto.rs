@@ -1759,6 +1759,8 @@ pub struct Conversation {
     pub ci_run: Option<CiRun>,
     /// Present only on issue and pull request conversations.
     pub project_events: Option<ProjectEvents>,
+    /// The replies that GitHub's timeline leaves out could not be loaded. Such a copy is never stored.
+    pub replies_missing: bool,
     pub fetched_for_updated_at: String,
 }
 

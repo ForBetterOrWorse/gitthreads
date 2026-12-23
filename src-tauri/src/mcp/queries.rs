@@ -800,6 +800,7 @@ mod tests {
             branch: None,
             ci_run: None,
             project_events: None,
+            replies_missing: false,
             fetched_for_updated_at: fetched_for.into(),
         };
         conversations::put(

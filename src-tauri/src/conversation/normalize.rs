@@ -1,7 +1,7 @@
 //! Turns GraphQL issue, pull request, discussion, and commit responses and the REST release
 //! response into the `Conversation` DTO. Every HTML body passes through `sanitize_html`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 
@@ -22,7 +22,7 @@ const GITHUB_PREFIX: &str = "https://github.com/";
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 15;
+pub const CONVERSATION_FORMAT: i64 = 16;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -86,6 +86,8 @@ pub struct RawReviewComments {
 #[serde(rename_all = "camelCase")]
 pub struct RawReviewComment {
     pub id: Option<String>,
+    /// `PENDING` for the user's own comment in a review they have not submitted. Only the review threads query reads it.
+    pub state: Option<String>,
     #[serde(rename = "bodyHTML")]
     pub body_html: Option<String>,
     /// Set when a maintainer minimized the comment on GitHub.
@@ -98,6 +100,12 @@ pub struct RawReviewComment {
     pub created_at: Option<String>,
     pub author: Option<RawAuthor>,
     pub author_association: Option<String>,
+}
+
+/// A review thread: its first comment, then the replies to it, oldest first.
+#[derive(Debug, Deserialize)]
+pub struct RawReviewThread {
+    pub comments: RawReviewComments,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1027,44 +1035,109 @@ fn event_kind(timeline: &TimelineOf, node: &mut RawNode) -> Option<EventKind> {
     })
 }
 
+fn review_comment(id: String, raw: RawReviewComment) -> ConversationEntry {
+    ConversationEntry {
+        author: author(raw.author, raw.author_association),
+        created_at: raw.created_at.unwrap_or_default(),
+        minimized: minimized(raw.is_minimized, raw.minimized_reason),
+        path: raw.path,
+        diff_hunk: raw.diff_hunk,
+        ..entry(EntryKind::Comment, id, raw.body_html)
+    }
+}
+
+/// A reply under its thread's first comment leaves out the file and diff that comment already shows.
+fn thread_reply(id: String, raw: RawReviewComment) -> ConversationItem {
+    ConversationItem::Entry(ConversationEntry {
+        path: None,
+        diff_hunk: None,
+        ..review_comment(id, raw)
+    })
+}
+
 fn review_comments(review_id: &str, raw: RawReviewComments) -> (Vec<ConversationItem>, bool) {
     let nodes: Vec<RawReviewComment> = raw.nodes.into_iter().flatten().flatten().collect();
     let truncated = raw
         .total_count
         .is_some_and(|total| total > REVIEW_COMMENT_LIMIT);
     let mut children: Vec<ConversationEntry> = Vec::new();
-    for (index, comment) in nodes.into_iter().enumerate() {
+    for (index, mut comment) in nodes.into_iter().enumerate() {
         // A reply whose thread starter is not in this review (it sits in another review, or past the fetched page) stays a comment of its own, with its file and diff.
         let starter = comment
             .reply_to
+            .take()
             .and_then(|reply_to| reply_to.id)
             .and_then(|id| children.iter().position(|child| child.id == id));
-        let item = ConversationEntry {
-            author: author(comment.author, comment.author_association),
-            created_at: comment.created_at.unwrap_or_default(),
-            minimized: minimized(comment.is_minimized, comment.minimized_reason),
-            // A reply under its starter leaves out the file and diff the starter already shows.
-            path: comment.path.filter(|_| starter.is_none()),
-            diff_hunk: comment.diff_hunk.filter(|_| starter.is_none()),
-            ..entry(
-                EntryKind::Comment,
-                comment
-                    .id
-                    .unwrap_or_else(|| format!("{review_id}-comment-{index}")),
-                comment.body_html,
-            )
-        };
+        let id = comment
+            .id
+            .take()
+            .unwrap_or_else(|| format!("{review_id}-comment-{index}"));
         match starter {
-            Some(position) => children[position]
-                .children
-                .push(ConversationItem::Entry(item)),
-            None => children.push(item),
+            Some(position) => children[position].children.push(thread_reply(id, comment)),
+            None => children.push(review_comment(id, comment)),
         }
     }
     (
         children.into_iter().map(ConversationItem::Entry).collect(),
         truncated,
     )
+}
+
+/// The comments directly under each review: thread starters, and replies whose starter is in another review.
+fn review_comment_entries(
+    items: &mut [ConversationItem],
+) -> impl Iterator<Item = &mut ConversationEntry> {
+    items
+        .iter_mut()
+        .filter_map(|item| match item {
+            ConversationItem::Entry(entry) if entry.kind == EntryKind::Review => {
+                Some(&mut entry.children)
+            }
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|child| match child {
+            ConversationItem::Entry(comment) => Some(comment),
+            _ => None,
+        })
+}
+
+/// Whether any review has an inline comment, so the pull request has review threads to read.
+pub fn has_review_comments(conversation: &Conversation) -> bool {
+    conversation.items.iter().any(|item| {
+        matches!(item, ConversationItem::Entry(entry)
+            if entry.kind == EntryKind::Review && !entry.children.is_empty())
+    })
+}
+
+/// Adds the replies the timeline leaves out. GitHub wraps each reply sent on its own in a review of
+/// its own, and omits that review from the timeline, so only the thread holds the reply. A comment
+/// the timeline did return keeps its place.
+pub fn add_thread_replies(conversation: &mut Conversation, threads: Vec<RawReviewThread>) {
+    let mut shown: HashSet<String> = HashSet::new();
+    for comment in review_comment_entries(&mut conversation.items) {
+        shown.insert(comment.id.clone());
+        shown.extend(comment.children.iter().map(|reply| reply.id().to_owned()));
+    }
+    let mut replies: HashMap<String, Vec<ConversationItem>> = HashMap::new();
+    for thread in threads {
+        let mut comments = thread.comments.nodes.into_iter().flatten().flatten();
+        let Some(starter) = comments.next().and_then(|comment| comment.id) else {
+            continue;
+        };
+        let missing = comments
+            .filter(|comment| comment.state.as_deref() != Some("PENDING"))
+            .filter_map(|mut comment| {
+                let id = comment.id.take().filter(|id| !shown.contains(id))?;
+                Some(thread_reply(id, comment))
+            });
+        replies.insert(starter, missing.collect());
+    }
+    for comment in review_comment_entries(&mut conversation.items) {
+        comment
+            .children
+            .extend(replies.remove(&comment.id).unwrap_or_default());
+    }
 }
 
 /// What a timeline belongs to. Only an issue's closed event carries a close reason.
@@ -1265,6 +1338,7 @@ pub fn normalize_issue_with_project_events(
         branch: None,
         ci_run: None,
         project_events: Some(project_events),
+        replies_missing: false,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }
@@ -1346,6 +1420,7 @@ pub fn normalize_pull_request_with_project_events(
         branch,
         ci_run: None,
         project_events: Some(project_events),
+        replies_missing: false,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }
@@ -1407,6 +1482,7 @@ pub fn normalize_discussion(meta: &ThreadMeta, discussion: RawDiscussion) -> Con
         branch: None,
         ci_run: None,
         project_events: None,
+        replies_missing: false,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }
@@ -1437,6 +1513,7 @@ pub fn normalize_commit(meta: &ThreadMeta, commit: RawCommit) -> Option<Conversa
         branch: None,
         ci_run: None,
         project_events: None,
+        replies_missing: false,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     })
 }
@@ -1471,6 +1548,7 @@ pub fn normalize_release(
         branch: None,
         ci_run: None,
         project_events: None,
+        replies_missing: false,
         fetched_for_updated_at: meta.fetched_for_updated_at.clone(),
     }
 }
@@ -2998,6 +3076,44 @@ mod tests {
         let orphan = entry_of(&review.children[1]);
         assert_eq!(orphan.id, "RC_3");
         assert!(orphan.diff_hunk.is_some());
+    }
+
+    #[test]
+    fn should_add_only_the_thread_replies_the_timeline_left_out() {
+        let review = json!({
+            "__typename": "PullRequestReview", "id": "PRR_1", "state": "COMMENTED",
+            "bodyHTML": "", "createdAt": "2026-11-15T11:00:00Z", "author": author_json("dave"),
+            "comments": {"nodes": [
+                {"id": "RC_1", "bodyHTML": "<p>start</p>", "path": "src/a.rs", "diffHunk": "@@ -1 +1 @@"},
+                {"id": "RC_2", "bodyHTML": "<p>same review</p>", "replyTo": {"id": "RC_1"}},
+                {"id": "RC_3", "bodyHTML": "<p>no replies</p>", "path": "src/b.rs"},
+            ]},
+        });
+        let mut conversation =
+            normalize_pull_request(&meta(), pull_request(json!({}), vec![review]));
+        let threads = serde_json::from_value(json!([
+            {"comments": {"nodes": [
+                {"id": "RC_1", "bodyHTML": "<p>start</p>"},
+                {"id": "RC_2", "bodyHTML": "<p>same review</p>"},
+                {"id": "RC_4", "bodyHTML": "<p>later</p><script>x</script>", "author": author_json("erin"),
+                 "createdAt": "2026-11-15T12:00:00Z", "state": "SUBMITTED"},
+                {"id": "RC_5", "bodyHTML": "<p>my draft</p>", "state": "PENDING"},
+            ]}},
+            {"comments": {"nodes": [{"id": "RC_3", "bodyHTML": "<p>no replies</p>"}]}},
+        ]))
+        .unwrap();
+
+        add_thread_replies(&mut conversation, threads);
+
+        let review = entry_of(&conversation.items[1]);
+        let starter = entry_of(&review.children[0]);
+        let ids: Vec<&str> = starter.children.iter().map(ConversationItem::id).collect();
+        assert_eq!(ids, ["RC_2", "RC_4"]);
+        let reply = entry_of(&starter.children[1]);
+        assert_eq!(reply.body_html, "<p>later</p>");
+        assert_eq!(reply.author.as_ref().unwrap().login, "erin");
+        assert_eq!(reply.created_at, "2026-11-15T12:00:00Z");
+        assert!(entry_of(&review.children[1]).children.is_empty());
     }
 
     #[test]

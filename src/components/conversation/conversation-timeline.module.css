@@ -465,19 +465,6 @@
   display: none;
 }
 
-.timeline .reviewBody {
-  margin-block-start: 0;
-}
-
-.reviewSummary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--base-size-8);
-  min-block-size: var(--base-size-32);
-  color: var(--fgColor-muted);
-}
-
 .timeline {
   /* Where a review's body starts, measured from the timeline's start: Primer's item margin, then its badge column. The review's comment box and threads reach back this far, so the box spans the timeline like github.com's. */
   --review-body-offset: calc(var(--base-size-40) + var(--borderWidth-thin));

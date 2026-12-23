@@ -8,7 +8,7 @@ import { applyPending, useInboxStore } from '../../store/inbox-store';
 import { useSessionStore } from '../../store/session-store';
 import { useSyncStore } from '../../store/sync-store';
 import { useViewStore } from '../../store/view-store';
-import { type ActionId, type DescribableError, type ErrorEntry, describeGithubError } from '../feedback/github-errors';
+import { type ActionId, type DescribableError, type ErrorEntry, describeGithubError, REPLIES_MISSING } from '../feedback/github-errors';
 import type { Message, MessageAction } from '../feedback/message';
 import { MessageBanner } from '../feedback/message-banner';
 import { MissingContent } from '../feedback/missing-content';
@@ -108,7 +108,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
       : null;
   // The pane shows one message at a time. New updates already say the copy on screen isn't current, and loading them fetches again,
   // so they hide the error, which shows again if that fetch fails too.
-  const paneError = conversation === null || hasNewUpdates ? null : (entry ?? prChecksEntry);
+  const paneError = conversation === null || hasNewUpdates ? null : (entry ?? prChecksEntry ?? (conversation.repliesMissing ? REPLIES_MISSING : null));
   // PR checks render only while the error box isn't about the pull request, so an error box above them is the refresh's.
   const statedAboveChecks = paneError !== null && error !== null ? [...statedByApp, error] : statedByApp;
 
@@ -150,8 +150,8 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // GitHub can't take the read while offline or rate limited. It goes out after the first good sync once GitHub is reachable again,
   // so activity that arrived meanwhile has reached the inbox and the new-updates check sees it. A thread closed before then sends none.
   // The read also waits for a conversation GitHub confirmed, because a failed load or a saved copy it never confirmed may lack the
-  // activity that made the thread unread. A thread closed before its conversation loads sends none.
-  const confirmed = conversation !== null && !savedCopy;
+  // activity that made the thread unread. So may a conversation whose replies didn't load. A thread closed before its conversation loads sends none.
+  const confirmed = conversation !== null && !savedCopy && !conversation.repliesMissing;
   useEffect(() => {
     if (item === null || hasNewUpdates) {
       markedFor.current = null;

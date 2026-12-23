@@ -19,7 +19,7 @@ import {
   type Icon,
 } from '@primer/octicons-react';
 import { Avatar, Label } from '@primer/react';
-import type { KeyboardEvent } from 'react';
+import { memo, type KeyboardEvent } from 'react';
 import { ATTENTION_LABELS, ATTENTION_ORDER } from '../../inbox/build-nav-tree';
 import { shownCheckStatus } from '../../inbox/check-status';
 import { isItemUnread, type ListItem } from '../../inbox/select-items';
@@ -133,7 +133,8 @@ type ThreadRowProps = {
   exiting?: boolean;
 };
 
-export function ThreadRow({
+/** Memoized, because moving focus renders the list and each row holds several buttons and a menu. */
+export const ThreadRow = memo(function ThreadRow({
   item,
   index,
   offset,
@@ -241,4 +242,4 @@ export function ThreadRow({
       )}
     </ListRow>
   );
-}
+});

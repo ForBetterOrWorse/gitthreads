@@ -677,6 +677,7 @@ mod tests {
             }),
             ci_run: None,
             project_events: None,
+            replies_missing: false,
             fetched_for_updated_at: UPDATED.to_owned(),
         };
         let guard = lock_db(db);

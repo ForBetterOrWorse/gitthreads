@@ -51,6 +51,7 @@ export function makeConversation(overrides: Partial<Conversation> = {}): Convers
     branch: null,
     ciRun: null,
     projectEvents: { kind: 'hidden', count: 0 },
+    repliesMissing: false,
     fetchedForUpdatedAt: '2026-06-01T12:00:00Z',
     ...overrides,
   };

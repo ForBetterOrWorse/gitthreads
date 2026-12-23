@@ -13,6 +13,7 @@ import {
   type MockLinked,
   type MockPullRequestConversation,
   type MockReview,
+  type MockReviewComment,
   type MockReviewRequest,
   type MockStateEvent,
   type MockTimelineItem,
@@ -28,6 +29,8 @@ export const NESTED_PAGE_SIZE = 50;
 /** The windows the `IssueActivityFields` and `DiscussionActivityFields` fragments read: the last 25 timeline items, and the last 10 review comments, discussion comments, and replies. */
 export const ACTIVITY_TIMELINE_ITEMS = 25;
 export const ACTIVITY_NESTED_ITEMS = 10;
+/** The latest reviews the `IssueActivityFields` fragment reads for the replies the timeline leaves out. */
+export const ACTIVITY_REVIEWS = 15;
 /** The top-level items of each page an `ActivityPages` query reads before a cursor. */
 export const ACTIVITY_EARLIER_ITEMS = 50;
 
@@ -104,6 +107,21 @@ function commentNode(comment: MockComment, repo: string) {
   };
 }
 
+function reviewCommentNode(comment: MockReviewComment, repo: string) {
+  return {
+    id: comment.id,
+    state: 'SUBMITTED',
+    bodyHTML: comment.bodyHtml,
+    ...minimizedFields(comment),
+    ...authored(comment.author, repo),
+    path: comment.path,
+    diffHunk: comment.diffHunk,
+    replyTo: comment.replyTo === undefined ? null : { id: comment.replyTo },
+    createdAt: comment.createdAt,
+  };
+}
+
+/** A review as the timeline returns it. GitHub puts each reply in a review of its own and leaves that review out of the timeline, so only `PullRequestReviewThreads` has the replies. */
 function reviewNode(review: MockReview, repo: string) {
   return {
     __typename: 'PullRequestReview',
@@ -115,16 +133,10 @@ function reviewNode(review: MockReview, repo: string) {
     ...authored(review.author, repo),
     onBehalfOf: { nodes: (review.onBehalfOf ?? []).map((combinedSlug) => ({ id: `T_${combinedSlug}`, combinedSlug })) },
     comments: {
-      nodes: review.comments.slice(0, NESTED_PAGE_SIZE).map((comment) => ({
-        id: comment.id,
-        bodyHTML: comment.bodyHtml,
-        ...minimizedFields(comment),
-        ...authored(comment.author, repo),
-        path: comment.path,
-        diffHunk: comment.diffHunk,
-        replyTo: comment.replyTo === undefined ? null : { id: comment.replyTo },
-        createdAt: comment.createdAt,
-      })),
+      nodes: review.comments
+        .filter((comment) => comment.replyTo === undefined)
+        .slice(0, NESTED_PAGE_SIZE)
+        .map((comment) => reviewCommentNode(comment, repo)),
     },
   };
 }
@@ -585,6 +597,25 @@ export function pullRequestShape(pullRequest: MockPullRequestConversation, after
   };
 }
 
+/** What `PullRequestReviewThreads` reads: each thread's first comment, then its replies. */
+export function pullRequestReviewThreadsShape(pullRequest: MockPullRequestConversation, after: string | null | undefined) {
+  const repo = repoOfUrl(pullRequest.htmlUrl);
+  const comments = pullRequest.timeline.flatMap((item) => (item.type === 'review' ? item.comments : []));
+  const starters = comments.filter((comment) => comment.replyTo === undefined);
+  return {
+    reviewThreads: paginate(
+      starters,
+      after,
+      (starter) => ({
+        comments: {
+          nodes: [starter, ...comments.filter((comment) => comment.replyTo === starter.id)].slice(0, NESTED_PAGE_SIZE).map((comment) => reviewCommentNode(comment, repo)),
+        },
+      }),
+      PARENT_PAGE_SIZE
+    ),
+  };
+}
+
 /** What `PullRequestHead` reads from a pull request: its merge state and head branch, without the timeline. */
 export function pullRequestHeadShape(pullRequest: MockPullRequestConversation) {
   return {
@@ -696,6 +727,10 @@ function bodyAndTime(item: { id: string; body: string; createdAt: string; author
   return { id: item.id, body: item.body, createdAt: item.createdAt, author: commenterKind(item.author), authorAssociation: authorAssociationOf(repo, item.author) };
 }
 
+function activityReviewCommentNode(comment: MockReviewComment, position: number, index: number, pageUrl: string) {
+  return { ...bodyAndTime(comment, repoOfUrl(pageUrl)), url: `${pageUrl}#discussion_r${numericId(comment.id, nestedPosition(position, index))}` };
+}
+
 function activityNode(item: Exclude<MockTimelineItem, MockConversationOnlyItem>, position: number, pageUrl: string) {
   const repo = repoOfUrl(pageUrl);
   switch (item.type) {
@@ -708,7 +743,11 @@ function activityNode(item: Exclude<MockTimelineItem, MockConversationOnlyItem>,
         state: item.dismissed === true ? 'DISMISSED' : item.state,
         url: `${pageUrl}#pullrequestreview-${numericId(item.id, position)}`,
         comments: {
-          nodes: item.comments.map((comment, index) => ({ ...bodyAndTime(comment, repo), url: `${pageUrl}#discussion_r${numericId(comment.id, nestedPosition(position, index))}` })).slice(-ACTIVITY_NESTED_ITEMS),
+          nodes: item.comments
+            .map((comment, index) => ({ comment, node: activityReviewCommentNode(comment, position, index, pageUrl) }))
+            .filter(({ comment }) => comment.replyTo === undefined)
+            .map(({ node }) => node)
+            .slice(-ACTIVITY_NESTED_ITEMS),
         },
       };
     case 'review-requested':
@@ -746,15 +785,48 @@ function lastPage<T>(items: T[], size: number, before?: string) {
   };
 }
 
-/** The timeline items the activity query reads, as nodes. Positions count only the items the activity query can see, so conversation-only items never shift a URL. */
+/** The timeline items the activity query can see, each with its position among them, so conversation-only items never shift a URL. */
+function activityItems(conversation: MockIssueConversation | MockPullRequestConversation) {
+  return conversation.timeline.filter((item): item is Exclude<MockTimelineItem, MockConversationOnlyItem> => !isConversationOnly(item)).map((item, position) => ({ item, position }));
+}
+
+/** The timeline items the activity query reads, as nodes. */
 function activityNodes(conversation: MockIssueConversation | MockPullRequestConversation, ref: ActivityRef) {
   const pullRequest = conversation.kind === 'pullRequest';
   const pageUrl = baseUrl(ref, pullRequest ? 'pull' : 'issues');
-  return conversation.timeline
-    .filter((item): item is Exclude<MockTimelineItem, MockConversationOnlyItem> => !isConversationOnly(item))
-    .map((item, position) => ({ item, position }))
+  return activityItems(conversation)
     .filter(({ item }) => isActivityItem(item, pullRequest))
     .map(({ item, position }) => activityNode(item, position, pageUrl));
+}
+
+/** `reviews` as `IssueActivityFields` reads it, oldest first: the timeline's reviews, and a review of its own for each reply, which GitHub leaves out of the timeline. */
+function activityReviews(pullRequest: MockPullRequestConversation, ref: ActivityRef) {
+  const pageUrl = baseUrl(ref, 'pull');
+  const reviews = activityItems(pullRequest).flatMap(({ item, position }) => {
+    if (item.type !== 'review') {
+      return [];
+    }
+    const comments = item.comments.map((comment, index) => ({
+      createdAt: comment.createdAt,
+      replyTo: comment.replyTo === undefined ? null : { id: comment.replyTo },
+      node: activityReviewCommentNode(comment, position, index, pageUrl),
+    }));
+    const review = {
+      id: item.id,
+      createdAt: item.createdAt,
+      state: item.dismissed === true ? 'DISMISSED' : item.state,
+      body: item.body,
+      comments: comments.filter((comment) => comment.replyTo === null),
+    };
+    const replies = comments.filter((comment) => comment.replyTo !== null).map((reply) => ({ id: `PRR_${reply.node.id}`, createdAt: reply.createdAt, state: 'COMMENTED', body: '', comments: [reply] }));
+    return [review, ...replies];
+  });
+  return {
+    nodes: reviews
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+      .slice(-ACTIVITY_REVIEWS)
+      .map(({ id, state, body, comments }) => ({ id, state, body, comments: { nodes: comments.slice(-ACTIVITY_NESTED_ITEMS).map(({ node, replyTo }) => ({ ...node, replyTo })) } })),
+  };
 }
 
 /** The newest commit as `IssueActivityFields` reads it: the last commit in the timeline, or the pull request's opening when the fixture has none. */
@@ -780,7 +852,7 @@ export function issueActivityShape(conversation: MockIssueConversation | MockPul
     state: conversation.state,
     ...(conversation.kind === 'issue'
       ? { stateReason: conversation.stateReason }
-      : { isDraft: conversation.isDraft, ...headBranchShape(conversation), baseRepository: baseRepositoryShape(conversation, login), commits: headCommitShape(conversation) }),
+      : { isDraft: conversation.isDraft, ...headBranchShape(conversation), baseRepository: baseRepositoryShape(conversation, login), commits: headCommitShape(conversation), reviews: activityReviews(conversation, ref) }),
     body: conversation.body,
     createdAt: conversation.createdAt,
     timelineItems: lastPage(activityNodes(conversation, ref), ACTIVITY_TIMELINE_ITEMS),
