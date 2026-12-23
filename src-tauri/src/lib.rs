@@ -17,6 +17,7 @@ pub mod github_status;
 pub mod links;
 pub mod mcp;
 pub mod news;
+mod screen_lock;
 pub mod state;
 pub mod storage;
 pub mod sync;
@@ -113,6 +114,7 @@ fn build_state(
         github_status_check: Arc::new(Mutex::new(None)),
         github_status_refresh: Arc::new(tokio::sync::Notify::new()),
         window_visible: tokio::sync::watch::Sender::new(true),
+        screen_locked: tokio::sync::watch::Sender::new(false),
         recently_done: Arc::new(actions::RecentlyDone::default()),
         sync_status: Arc::new(Mutex::new(sync_status)),
         device_flow: Mutex::new(None),
@@ -235,7 +237,12 @@ pub fn run() {
                 });
             }
             finish_pending_erases(app.handle(), &state);
-            app_update::start(app.handle(), state.config.update_endpoint.clone())?;
+            screen_lock::start(app.handle(), state.screen_locked.clone());
+            app_update::start(
+                app.handle(),
+                state.config.update_endpoint.clone(),
+                state.screen_locked.subscribe(),
+            )?;
             app.notification().on_action({
                 let app = app.handle().clone();
                 move |performed| alerts::on_alert_action(&app, performed)

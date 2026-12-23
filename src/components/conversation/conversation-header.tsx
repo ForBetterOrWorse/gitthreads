@@ -28,8 +28,9 @@ type StateStatus = 'issueOpened' | 'issueClosed' | 'issueClosedNotPlanned' | 'pu
 const STATE_TEXT = { open: 'Open', closed: 'Closed', merged: 'Merged', draft: 'Draft' } as const;
 
 /**
- * The state to show. A pull request can move between draft and ready without a new notification, so the saved conversation keeps
- * the old one, while every poll updates the thread.
+ * The state to show. Draft or open comes from the thread, so the header agrees with the row. The saved conversation keeps the
+ * state it was fetched with, while a pull request with a check status gets its thread's draft flag updated by polls, without a new
+ * notification.
  */
 function currentState(thread: Thread, { kind, state }: Conversation): Conversation['state'] {
   if (kind === 'pullRequest' && thread.subjectState === 'open' && (state === 'open' || state === 'draft')) {

@@ -33,6 +33,7 @@ Rust core, `src-tauri/src/`:
 | `diagnostics/`         | The diagnostic log (see "Diagnostic log")                                                                |
 | `app_update.rs`        | New versions: check loop, state, package folder, install at quit                                         |
 | `window.rs`, `tray.rs` | The main window and its content webviews; the tray icon on Windows and Linux                             |
+| `screen_lock.rs`       | Whether the screen is locked, one file per system                                                        |
 | `commands/`            | `#[tauri::command]` wrappers                                                                             |
 | `mcp/`                 | Read-only MCP server (see "Agent access")                                                                |
 
@@ -167,6 +168,12 @@ One poll loop runs per signed-in session. It checks a stopped flag under the dat
 - **Launch.** A `CHECK_VERSION` change checks every live thread again, and keeps update events, head commits, CI links, and user-owned columns (`docs/adr/2026-12-23-recheck-keeps-history.md`). A changed set of teams requeues only the threads that get a full check (`docs/adr/2026-12-07-narrow-requeues.md`, `docs/adr/2026-12-07-team-fetch-at-launch.md`). A launch that has started its walk never runs the launch steps again (`docs/adr/2026-12-07-sync-timing-and-retries.md`).
 - **Alert baseline.** A write path that can raise an alert must call `capture_baseline` first, or its alerts are lost (see "Desktop alerts").
 
+### Screen lock
+
+Rust owns one signal, `screen_locked` on `AppState`, that says whether the screen is locked. `screen_lock` sets it from what the system reports, and a focus of the main window clears it, because a lost unlock message must not stop fetching for good. It starts unlocked and stays so on a system that reports nothing, so the app fetches as usual when it can't tell (`docs/adr/2026-12-24-pause-while-locked.md`).
+
+Each scheduled loop holds its own receiver. The poll loop starts no unit while the signal is set, and still takes commands. The GitHub status, news, and app update loops wait for the unlock before a check. The action queue and the fetches the user starts don't read it.
+
 ### Activity checks
 
 A notification says nothing about mentions, review requests, or the state of the user's own pull requests, so the app reads those per thread with batched GraphQL (`docs/adr/2026-11-24-batched-activity-check.md`).
@@ -186,10 +193,10 @@ The branch check exists because GitHub sends no notification when a branch is de
 
 ### Check status
 
-The activity check reads a pull request only when its thread's `updated_at` moves. A finished check doesn't move it, and the app can't count on a draft change to. So a separate request reads both on every good poll (`docs/adr/2026-12-21-check-status-every-poll.md`, `docs/adr/2026-12-23-draft-flag-every-poll.md`).
+The activity check reads a pull request only when its thread's `updated_at` moves. A finished check doesn't move it, so a separate request reads check results on every good poll. The same request reads the draft flag, at no extra cost (`docs/adr/2026-12-21-check-status-every-poll.md`, `docs/adr/2026-12-24-draft-flag-with-checks.md`).
 
-- **Two rules.** `LISTED_OPEN_PULL_REQUEST_SQL` picks the pull requests to ask about, because every one of them shows a draft or open icon. `HAS_CHECK_STATUS_SQL` picks the narrower set that has a check status. Both the write and the list apply it, so other pull requests' checks never reload the list or show on a row.
-- **The conversation header takes draft or open from the thread,** because a saved conversation keeps the state it was fetched with until the thread updates.
+- **One rule.** `HAS_CHECK_STATUS_SQL` picks the pull requests that have a check status. The request, the write, and the list all apply it, so other pull requests' checks are never asked about, never reload the list, and never show on a row.
+- **The conversation header takes draft or open from the thread,** so it agrees with the row. A saved conversation keeps the state it was fetched with until the thread updates.
 
 ### Classification
 

@@ -115,7 +115,8 @@ A row for an issue, pull request, or discussion shows who opened it, so the user
 - **Check status covers the pull requests the user can act on:** open ones, drafts included, that are not Done and that the user opened or can write to. Write access means access to the repository the pull request merges into, not to the fork it comes from.
 - **A check status is metadata, not an update.** A change never marks the thread unread, moves it, adds an update type, counts in the dock badge, or alerts.
 - **The app asks on every poll while the window shows,** because a check finishes without moving the thread's update time (`docs/adr/2026-12-21-check-status-every-poll.md`).
-- **The same request keeps the draft icon current** on every open pull request in the list, including those the user can only read. A draft change is metadata too, so it stays as quiet as a check status (`docs/adr/2026-12-23-draft-flag-every-poll.md`).
+- **The same request keeps the draft icon current** on the pull requests that have a check status. A draft change is metadata too, so it stays as quiet as a check status. No request is sent only for a draft icon (`docs/adr/2026-12-24-draft-flag-with-checks.md`).
+- **Known gap: a draft icon can be out of date** on a pull request without a check status, such as one the user can only read. It updates with the thread, so if GitHub doesn't move the thread's update time on a draft change, the row and the conversation header keep the old icon until the next update.
 
 ## Need attention
 
@@ -280,6 +281,8 @@ Settings has a switch for every list, Need attention category, owner, and reposi
 - Your PRs and Your issues alert on a merge or close, and on a real update while the thread is unread.
 - Bookmarked, owners, and repositories alert on a real update on an unread thread that lives there, like Watching a repository on GitHub.
 
+While the screen is locked, the app doesn't check GitHub, so alerts and the dock badge wait for the unlock and then arrive together (`docs/adr/2026-12-24-pause-while-locked.md`).
+
 The groups add up: turning a repository off never mutes a Need attention alert. A thread raises at most one alert per poll, and a poll with many alerts sends one summary instead. The first sync after sign-in raises none.
 
 ## GitHub news
@@ -335,7 +338,7 @@ One account is signed in at a time, and each account's data lives in its own fol
 
 ## Closing the window
 
-Closing the window hides it, and the app keeps checking GitHub and sending alerts. On Windows and Linux the account menu has a Quit item, because a Linux desktop may have no tray. Platform details are in `docs/platform-notes.md`.
+Closing the window hides it, and the app keeps checking GitHub and sending alerts, except while the screen is locked. On Windows and Linux the account menu has a Quit item, because a Linux desktop may have no tray. Platform details are in `docs/platform-notes.md`.
 
 ## New versions
 
@@ -363,4 +366,4 @@ Settings, About GitThreads opens a dialog with the exact text Copy puts on the c
 
 ## Agent access
 
-The app binary started with `--mcp` is a read-only MCP server for AI agents. It reads the local database and has no token. Setup is in `README.md`, under "Agent access".
+The app binary started with `--mcp` is a read-only MCP server for AI agents. It reads the local database and has no token, so it sees what the last sync stored, and none runs while the screen is locked. Setup is in `README.md`, under "Agent access".

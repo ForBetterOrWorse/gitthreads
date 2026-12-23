@@ -215,16 +215,10 @@ pub(crate) const THREAD_UNREAD_SQL: &str = "(t.local_unread = 1 OR (t.unread_rem
 /// has no `activity_at`, and waits until the check tells whether it holds a real update.
 const THREAD_CHECKED_SQL: &str = "t.activity_at IS NOT NULL";
 
-/// The open pull requests the list can show, over `thread t`: those whose draft flag must stay
-/// current. A Done one lists only while bookmarked.
-pub(crate) const LISTED_OPEN_PULL_REQUEST_SQL: &str = "(t.subject_type = 'PullRequest' \
-    AND t.subject_state = 'open' AND (t.is_done = 0 OR t.bookmarked = 1) \
-    AND t.subject_number IS NOT NULL)";
-
 /// The threads that have a check status, over `thread t`: open pull requests that are not Done and
-/// are the user's or in a repository they can write to. The status of any other thread is neither
-/// stored nor listed.
-const HAS_CHECK_STATUS_SQL: &str = "(t.subject_type = 'PullRequest' \
+/// are the user's or in a repository they can write to. A check status run asks about these only.
+/// The status of any other thread is not listed, and a run stores none for it.
+pub(crate) const HAS_CHECK_STATUS_SQL: &str = "(t.subject_type = 'PullRequest' \
     AND t.subject_state = 'open' AND t.is_done = 0 \
     AND (t.is_author = 1 OR t.can_write_base = 1) AND t.subject_number IS NOT NULL)";
 

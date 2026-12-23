@@ -1,7 +1,7 @@
 ---
 date: 2026-12-21
 status: accepted
-amended-by: [2026-12-23-draft-flag-every-poll.md]
+amended-by: [2026-12-23-draft-flag-every-poll.md, 2026-12-24-draft-flag-with-checks.md]
 ---
 
 # ADR: Fetch check status on every poll

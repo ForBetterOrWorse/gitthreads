@@ -416,7 +416,7 @@ The titles start with the request that fails, such as "Conversation:", "Refresh:
 | `own-push`                | Pushes a commit by the ticked account to the newest pull request. The row stays quiet                                                                                                                                   |
 | `team-review-request`     | Asks a team for a review of the newest pull request. Housekeeping: the badge and alerts stay unchanged (`409` when none exists)                                                                                         |
 | `checks`                  | Moves the check status of the newest open pull request the account opened or can write to: passing, failing, running, no checks, then passing again. Changes nothing else, not even the `ETag` (`409` when none exists) |
-| `draft`                   | Moves the newest open pull request between draft and ready for review. Like `checks`, it changes nothing else (`409` when none exists)                                                                                  |
+| `draft`                   | Moves the newest open pull request the account opened or can write to between draft and ready for review. Like `checks`, it changes nothing else (`409` when none exists)                                               |
 
 `mention` mentions the ticked account's own login (such as `@mainuser`). The response is `{ "kind": "...", "threads": { "<account>": "<threadId>" } }`, with one entry per ticked account.
 

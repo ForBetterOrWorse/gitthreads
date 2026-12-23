@@ -1,7 +1,8 @@
 ---
 date: 2026-12-23
-status: accepted
+status: superseded
 amends: [2026-12-21-check-status-every-poll.md]
+superseded-by: [2026-12-24-draft-flag-with-checks.md]
 ---
 
 # ADR: Read the draft flag on every poll

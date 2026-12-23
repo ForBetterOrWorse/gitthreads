@@ -1,6 +1,7 @@
 ---
 date: 2026-12-15
 status: accepted
+amended-by: [2026-12-24-pause-while-locked.md]
 ---
 
 # ADR: GitHub changelog feed

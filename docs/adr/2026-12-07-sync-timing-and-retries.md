@@ -2,6 +2,7 @@
 date: 2026-12-07
 status: accepted
 amends: [2026-12-05-retry-limits.md]
+amended-by: [2026-12-24-pause-while-locked.md]
 ---
 
 # ADR: Sync timing and retries

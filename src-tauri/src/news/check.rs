@@ -1,7 +1,8 @@
 //! Keeps the stored news posts current: a check of each feed at session start and every four
 //! hours, older feed pages to fill a gap, and a 30-day window for done posts. Each feed is checked
-//! on its own rows. `check` and `run` take their page sources, clock, and sleeper as arguments,
-//! so tests drive them with fakes.
+//! on its own rows. A check that comes due while the screen is locked waits for the unlock.
+//! `check` and `run` take their page sources, clock, and sleeper as arguments, so tests drive
+//! them with fakes.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -213,6 +214,7 @@ pub async fn run(
     stopped: Arc<AtomicBool>,
     last_check: Arc<Mutex<Option<NewsCheck>>>,
     refresh: Arc<Notify>,
+    mut screen_locked: tokio::sync::watch::Receiver<bool>,
     clock: impl Clock,
     sleeper: impl Sleeper,
     emit: impl Fn(NewsChangeSource),
@@ -220,6 +222,10 @@ pub async fn run(
     let mut source = NewsChangeSource::Schedule;
     let mut failures = <[LastFailure; 2]>::default();
     while !stopped.load(Ordering::SeqCst) {
+        screen_locked
+            .wait_for(|locked| !*locked)
+            .await
+            .expect("the app state holds the sender while the app runs");
         let started = clock.now();
         let result = check_feeds(&feeds, &db, &stopped, started, &mut failures).await;
         let interval = if result.is_ok() {
@@ -256,6 +262,7 @@ impl NewsHandle {
         feeds: Feeds<impl PageSource + 'static>,
         db: Arc<ClosableDb>,
         last_check: Arc<Mutex<Option<NewsCheck>>>,
+        screen_locked: tokio::sync::watch::Receiver<bool>,
         clock: impl Clock + 'static,
         sleeper: impl Sleeper + 'static,
         emit: impl Fn(NewsChangeSource) + Send + 'static,
@@ -268,6 +275,7 @@ impl NewsHandle {
             Arc::clone(&stopped),
             last_check,
             Arc::clone(&refresh),
+            screen_locked,
             clock,
             sleeper,
             emit,
@@ -305,6 +313,7 @@ mod tests {
     use crate::diagnostics::test_log::lines_on_this_thread;
     use crate::news::fetch::PageFuture;
     use crate::sync::poller::SleepFuture;
+    use tokio::sync::watch;
 
     fn now() -> Timestamp {
         "2026-12-15T12:00:00Z".parse::<Timestamp>().unwrap()
@@ -642,6 +651,7 @@ mod tests {
             stopped,
             Arc::clone(&slot),
             Arc::new(Notify::new()),
+            watch::Sender::new(false).subscribe(),
             Arc::clone(&time),
             Arc::clone(&time),
             move |_| {
@@ -687,6 +697,7 @@ mod tests {
             stopped,
             Arc::clone(&slot),
             Arc::new(Notify::new()),
+            watch::Sender::new(false).subscribe(),
             Arc::clone(&time),
             Arc::clone(&time),
             |_| {},
@@ -696,16 +707,49 @@ mod tests {
         assert!(stored(&db).is_empty());
     }
 
+    /// Never wakes, and counts the waits it was asked for.
+    struct NeverSleeper(Arc<AtomicUsize>);
+    impl Sleeper for NeverSleeper {
+        fn sleep(&self, _: Duration) -> SleepFuture {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[tokio::test]
+    async fn should_hold_a_due_check_until_the_screen_unlocks() {
+        let waits = Arc::new(AtomicUsize::new(0));
+        let source = Arc::new(FakeSource::new(vec![page(&[("a", 1)])]));
+        let screen = watch::Sender::new(true);
+        let task = tokio::spawn(run(
+            Feeds {
+                changelog: Arc::clone(&source),
+                blog: Arc::new(quiet_blog(1)),
+            },
+            db_with(&[]),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(None)),
+            Arc::new(Notify::new()),
+            screen.subscribe(),
+            FakeClock,
+            NeverSleeper(Arc::clone(&waits)),
+            |_| {},
+        ));
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert!(source.requested().is_empty());
+
+        screen.send_replace(false);
+        while waits.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(source.requested(), [1]);
+        task.abort();
+    }
+
     #[tokio::test]
     async fn should_check_again_at_once_and_tag_it_refresh_when_woken_during_the_wait() {
-        /// Never wakes, and counts the waits it was asked for.
-        struct NeverSleeper(Arc<AtomicUsize>);
-        impl Sleeper for NeverSleeper {
-            fn sleep(&self, _: Duration) -> SleepFuture {
-                self.0.fetch_add(1, Ordering::SeqCst);
-                Box::pin(std::future::pending())
-            }
-        }
         let waits = Arc::new(AtomicUsize::new(0));
         let db = db_with(&[]);
         let stopped = Arc::new(AtomicBool::new(false));
@@ -713,6 +757,7 @@ mod tests {
         let refresh = Arc::new(Notify::new());
         let emitted = Arc::new(Mutex::new(Vec::new()));
         let sources = Arc::clone(&emitted);
+        let screen = watch::Sender::new(false);
         let task = tokio::spawn(run(
             Feeds {
                 changelog: Arc::clone(&source),
@@ -722,6 +767,7 @@ mod tests {
             Arc::clone(&stopped),
             Arc::new(Mutex::new(None)),
             Arc::clone(&refresh),
+            screen.subscribe(),
             FakeClock,
             NeverSleeper(Arc::clone(&waits)),
             move |source| sources.lock().unwrap().push(source),
@@ -819,6 +865,7 @@ mod tests {
             stopped,
             Arc::clone(&slot),
             Arc::new(Notify::new()),
+            watch::Sender::new(false).subscribe(),
             Arc::clone(&time),
             Arc::clone(&time),
             |_| {},
@@ -898,6 +945,7 @@ mod tests {
                     stopped,
                     slot,
                     Arc::new(Notify::new()),
+                    watch::Sender::new(false).subscribe(),
                     Arc::clone(&time),
                     time,
                     |_| {},
