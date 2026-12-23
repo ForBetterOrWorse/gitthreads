@@ -227,7 +227,7 @@ Mark as read, Mark as done, Unsubscribe, and Subscribe change GitHub, so they go
 A backup is a JSON file of the signed-in account's user-owned data. It holds no credential, queue, conversation cache, or derived data (`docs/adr/2026-11-26-local-data-retention.md`). `docs/behavior.md`, "Data", says how conflicts resolve.
 
 - **Rust owns the file.** The native dialog runs in Rust, and the webview never sees a path or the contents, so it gets no dialog permission.
-- **Trust boundary.** An imported file is untrusted. Validation parses it into typed structs and accepts only GitHub URLs, so a hand-edited file cannot make the app open another site.
+- **Trust boundary.** An imported file is untrusted. Validation parses it into typed structs and accepts only GitHub URLs, so a hand-edited file cannot make the app open another site. Thread ids and repository names become part of request paths, so it also refuses any that could point a request at another endpoint.
 - **Merge.** One transaction, with sync stopped, and nothing local is deleted.
 - **Versions.** A file from a newer version is refused (`BACKUP_VERSION`). A migration that changes a user-owned column updates the backup code too (`.claude/rules/db.md`).
 

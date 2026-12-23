@@ -9,6 +9,7 @@ use super::format::{
 use crate::db::threads::is_newer;
 use crate::db::{account, alert_rules, auto_done_bots, auto_done_rules, permissions};
 use crate::dto::{OwnerType, validate_bot_login};
+use crate::links::is_safe_segment;
 
 const GITHUB_PREFIX: &str = "https://github.com/";
 const AVATAR_PREFIX: &str = "https://avatars.githubusercontent.com/";
@@ -94,7 +95,10 @@ fn check_thread(thread: &BackupThread, rules: &UrlRules) -> Result<(), BackupErr
             .is_none_or(|url| url.starts_with(GITHUB_PREFIX))
         && (thread.repo_owner_avatar_url.is_empty()
             || avatar_allowed(&thread.repo_owner_avatar_url, rules));
-    if urls_ok && OwnerType::from_db(&thread.owner_type).is_ok() {
+    // These become part of request paths, so a crafted value could send a request elsewhere.
+    let id_ok = !thread.id.is_empty() && thread.id.bytes().all(|byte| byte.is_ascii_digit());
+    let repo_ok = is_safe_segment(&thread.repo_owner) && is_safe_segment(&thread.repo_name);
+    if urls_ok && id_ok && repo_ok && OwnerType::from_db(&thread.owner_type).is_ok() {
         Ok(())
     } else {
         Err(BackupError::Damaged)
@@ -328,16 +332,16 @@ mod tests {
     fn populated() -> (tempfile::TempDir, Connection) {
         let (dir, conn) = temp_db();
         add_account(&conn, 1, "octo");
-        add_thread(&conn, "t1", "2026-01-02T00:00:00Z");
-        add_thread(&conn, "t2", "2026-01-03T00:00:00Z");
+        add_thread(&conn, "101", "2026-01-02T00:00:00Z");
+        add_thread(&conn, "102", "2026-01-03T00:00:00Z");
         conn.execute(
             "UPDATE thread SET bookmarked = 1, bookmarked_at = '2026-01-05T00:00:00Z',
                 local_unread = 1, unread_since = '2026-01-01T12:00:00Z', unsubscribed = 1
-             WHERE id = 't1'",
+             WHERE id = '101'",
             [],
         )
         .unwrap();
-        add_event(&conn, "t1", "e1");
+        add_event(&conn, "101", "e1");
         conn.execute("UPDATE attention_event SET read = 1, cleared = 1", [])
             .unwrap();
         alert_rules::set(&conn, crate::dto::AlertScope::Group, "your-prs", true).unwrap();
@@ -420,7 +424,7 @@ mod tests {
 
         let (checked_for, body): (Option<String>, Option<String>) = target
             .query_row(
-                "SELECT checked_for, latest_comment_body FROM thread WHERE id = 't1'",
+                "SELECT checked_for, latest_comment_body FROM thread WHERE id = '101'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -448,13 +452,13 @@ mod tests {
         let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
-        add_thread(&target, "t1", "2026-02-01T00:00:00Z");
+        add_thread(&target, "101", "2026-02-01T00:00:00Z");
 
         merge_into(&mut target, &backup).unwrap();
 
         let (unread, since, unsub): (bool, Option<String>, bool) = target
             .query_row(
-                "SELECT local_unread, unread_since, unsubscribed FROM thread WHERE id = 't1'",
+                "SELECT local_unread, unread_since, unsubscribed FROM thread WHERE id = '101'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
@@ -468,13 +472,13 @@ mod tests {
         let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
-        add_thread(&target, "t1", "2025-12-01T00:00:00Z");
+        add_thread(&target, "101", "2025-12-01T00:00:00Z");
 
         merge_into(&mut target, &backup).unwrap();
 
         let (unread, unsub): (bool, bool) = target
             .query_row(
-                "SELECT local_unread, unsubscribed FROM thread WHERE id = 't1'",
+                "SELECT local_unread, unsubscribed FROM thread WHERE id = '101'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -486,17 +490,19 @@ mod tests {
     fn should_keep_a_mark_as_unread_made_after_the_export_when_updated_at_is_equal() {
         let (_a, mut source) = populated();
         let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
-        // t2 was exported read. Mark as unread leaves updated_at alone.
+        // Thread 102 was exported read. Mark as unread leaves updated_at alone.
         source
-            .execute("UPDATE thread SET local_unread = 1 WHERE id = 't2'", [])
+            .execute("UPDATE thread SET local_unread = 1 WHERE id = '102'", [])
             .unwrap();
 
         merge_into(&mut source, &backup).unwrap();
 
         let unread: bool = source
-            .query_row("SELECT local_unread FROM thread WHERE id = 't2'", [], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT local_unread FROM thread WHERE id = '102'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert!(unread);
     }
@@ -507,18 +513,18 @@ mod tests {
         let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
-        add_thread(&target, "t1", "2026-01-02T00:00:00Z");
-        add_thread(&target, "t2", "2026-01-03T00:00:00Z");
-        add_event(&target, "t1", "e1");
+        add_thread(&target, "101", "2026-01-02T00:00:00Z");
+        add_thread(&target, "102", "2026-01-03T00:00:00Z");
+        add_event(&target, "101", "e1");
         target
             .execute(
-                "UPDATE thread SET bookmarked = 1, bookmarked_at = '2026-01-04T00:00:00Z' WHERE id = 't2'",
+                "UPDATE thread SET bookmarked = 1, bookmarked_at = '2026-01-04T00:00:00Z' WHERE id = '102'",
                 [],
             )
             .unwrap();
         target
             .execute(
-                "UPDATE thread SET bookmarked_at = '2026-01-09T00:00:00Z', bookmarked = 1 WHERE id = 't1'",
+                "UPDATE thread SET bookmarked_at = '2026-01-09T00:00:00Z', bookmarked = 1 WHERE id = '101'",
                 [],
             )
             .unwrap();
@@ -534,8 +540,8 @@ mod tests {
                 )
                 .unwrap()
         };
-        assert_eq!(t("t1"), (true, Some("2026-01-05T00:00:00Z".to_owned())));
-        assert_eq!(t("t2"), (true, Some("2026-01-04T00:00:00Z".to_owned())));
+        assert_eq!(t("101"), (true, Some("2026-01-05T00:00:00Z".to_owned())));
+        assert_eq!(t("102"), (true, Some("2026-01-04T00:00:00Z".to_owned())));
         let (read, cleared): (bool, bool) = target
             .query_row("SELECT read, cleared FROM attention_event", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -1036,6 +1042,28 @@ mod tests {
             let mut value = value_of(&conn);
             edit(&mut value);
             assert_eq!(validate_value(&value), Err(BackupError::Damaged));
+        }
+    }
+
+    #[test]
+    fn should_report_damaged_for_a_thread_id_or_repo_name_that_is_not_one() {
+        let (_a, conn) = populated();
+        let cases = [
+            ("id", "../../repos/octo/repo/git/refs/heads/main"),
+            ("id", ""),
+            ("repoOwner", "octo/repo"),
+            ("repoOwner", ".."),
+            ("repoName", "repo/../other"),
+            ("repoName", "repo?per_page=1"),
+        ];
+        for (field, text) in cases {
+            let mut value = value_of(&conn);
+            value["accounts"][0]["threads"][0][field] = json!(text);
+            assert_eq!(
+                validate_value(&value),
+                Err(BackupError::Damaged),
+                "{field}: {text}"
+            );
         }
     }
 

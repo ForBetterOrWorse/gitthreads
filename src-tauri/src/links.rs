@@ -13,7 +13,9 @@ pub fn validate_external_url(url: &str) -> Result<Url, AppError> {
     }
 }
 
-fn is_safe_segment(segment: &str) -> bool {
+/// Whether an owner, repository name, or id is one plain path segment, so putting it in a request
+/// path cannot reach another endpoint.
+pub(crate) fn is_safe_segment(segment: &str) -> bool {
     !segment.is_empty()
         && segment != "."
         && segment != ".."
