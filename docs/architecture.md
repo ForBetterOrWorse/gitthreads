@@ -328,7 +328,7 @@ The inbox sidebar and the news screen's left pane are each one Primer `TreeView`
 
 ### Keyboard and focus
 
-`src/hooks/use-keyboard-shortcuts.ts` installs two `document` listeners. The capture-phase one owns the keys that work from anywhere, because `TreeView` type-ahead stops every printable key on a focused tree item. The bubble-phase one owns `Escape` and the keys that act on list items, and skips keys a component already handled, so type-ahead keeps working.
+`src/hooks/use-keyboard-shortcuts.ts` installs two listeners. The capture-phase one owns the keys that work from anywhere, because `TreeView` type-ahead stops every printable key on a focused tree item. The bubble-phase one owns `Escape` and the keys that act on list items, and skips keys a component already handled, so type-ahead keeps working. It listens on `window`, after every `document` listener, so an open Primer tooltip takes `Escape` before the open thread does.
 
 - **The letter keys act on the selection, else the current row, else the open thread.** While focus is in the conversation pane, they act on the open thread only, so a key does what the pane header's button with that key hint does.
 - **The two-key screen sequence has no time limit,** because a timed reply would need a setting to lift it under WCAG 2.2.1.

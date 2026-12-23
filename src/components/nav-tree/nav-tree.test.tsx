@@ -86,6 +86,16 @@ describe('NavTree', () => {
 
       expect(useViewStore.getState().nav).toEqual({ kind: 'inbox' });
     });
+
+    it('should close the open thread when the list already showing is chosen', async () => {
+      const user = userEvent.setup();
+      useViewStore.setState({ openId: '1' });
+      render(<NavTree />);
+
+      await user.click(screen.getByRole('treeitem', { name: 'Inbox, 4 unread' }));
+
+      expect(useViewStore.getState().openId).toBeNull();
+    });
   });
 
   it('should include the unread count in the accessible name and omit it at zero', async () => {

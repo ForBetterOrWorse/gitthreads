@@ -87,6 +87,8 @@ type ViewState = {
   closeNews: () => void;
   /** Clears the selection, whose posts may not be in the new type. The query and the filters stay, since a label such as Copilot spans every type, except the labels when the source changes. */
   setNewsScope: (scope: NewsScope | null) => void;
+  /** `openList` for the news screen: shows the picked list and closes the open post. */
+  openNewsList: (scope: NewsScope | null) => void;
   setNewsQuery: (query: string) => void;
   setNewsFilters: (filters: NewsView['filters']) => void;
   setNewsSelection: (selection: Set<string>) => void;
@@ -97,6 +99,8 @@ type ViewState = {
    * The query and the read state filter stay, since reading only unread threads is a mode the user keeps across lists, as in an email app.
    */
   setNav: (nav: NavKey) => void;
+  /** Shows the list the user picked in the sidebar and closes the open thread, even when that list is already showing. */
+  openList: (nav: NavKey) => void;
   setFilters: (filters: ListFilters) => void;
   setQuery: (query: string) => void;
   setScope: (scope: 'view' | 'all') => void;
@@ -110,7 +114,7 @@ type ViewState = {
 
 const INITIAL_NEWS_VIEW: NewsView = { scope: null, query: '', filters: { sources: [], readStates: [], labels: [] }, selection: new Set(), focusedId: null, openId: null };
 
-export const useViewStore = create<ViewState>()((set) => ({
+export const useViewStore = create<ViewState>()((set, get) => ({
   screen: 'inbox',
   settingsReturnScreen: 'inbox',
   statusReturnScreen: 'inbox',
@@ -143,12 +147,20 @@ export const useViewStore = create<ViewState>()((set) => ({
       const labels = scope?.source === 'blog' ? [] : filters.labels;
       return { news: { ...state.news, scope, filters: { ...filters, sources: [], labels }, selection: new Set() } };
     }),
+  openNewsList: (scope) => {
+    get().setNewsScope(scope);
+    get().setNewsOpenId(null);
+  },
   setNewsQuery: (query) => set((state) => ({ news: { ...state.news, query } })),
   setNewsFilters: (filters) => set((state) => ({ news: { ...state.news, filters } })),
   setNewsSelection: (selection) => set((state) => ({ news: { ...state.news, selection } })),
   setNewsFocusedId: (focusedId) => set((state) => ({ news: { ...state.news, focusedId } })),
   setNewsOpenId: (openId) => set((state) => ({ news: { ...state.news, openId } })),
   setNav: (nav) => set((state) => ({ nav, scope: 'view', filters: { ...NO_FILTERS, readStates: state.filters.readStates }, selection: new Set() })),
+  openList: (nav) => {
+    get().setNav(nav);
+    get().setOpenId(null);
+  },
   setFilters: (filters) => set({ filters }),
   setQuery: (query) => set({ query }),
   setScope: (scope) => set({ scope }),

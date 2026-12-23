@@ -25,11 +25,11 @@ export function NavStrip() {
   const { tree, shown } = useSidebarLists();
 
   function listButton(navKey: NavKey, label: string, count: number, icon: ElementType) {
-    return <NavStripButton label={label} count={count} icon={icon} current={navId(current) === navId(navKey)} onClick={() => useViewStore.getState().setNav(navKey)} />;
+    return <NavStripButton label={label} count={count} icon={icon} current={navId(current) === navId(navKey)} onClick={() => useViewStore.getState().openList(navKey)} />;
   }
 
   function attentionItem(navKey: NavKey, label: string, count: number) {
-    return <NavStripMenuItem key={navId(navKey)} label={label} count={count} selected={navId(current) === navId(navKey)} onSelect={() => useViewStore.getState().setNav(navKey)} />;
+    return <NavStripMenuItem key={navId(navKey)} label={label} count={count} selected={navId(current) === navId(navKey)} onSelect={() => useViewStore.getState().openList(navKey)} />;
   }
 
   return (
@@ -70,7 +70,7 @@ export function NavStrip() {
                     label={repo.name}
                     count={repo.unread}
                     selected={current.kind === 'repo' && current.repo === repo.fullName}
-                    onSelect={() => useViewStore.getState().setNav({ kind: 'repo', repo: repo.fullName })}
+                    onSelect={() => useViewStore.getState().openList({ kind: 'repo', repo: repo.fullName })}
                   />
                 ))}
               </ActionList.Group>

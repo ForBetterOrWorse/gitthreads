@@ -76,6 +76,12 @@ Known gap: a bot is a GitHub App account, such as Dependabot or Renovate. A mach
 
 Opening a thread moves focus into its conversation, because opening is a request to read. The arrow keys move through the list without opening, so Enter and a click are the only ways to open from the list.
 
+The user can close a thread without marking it done, which leaves the conversation pane empty. News posts close the same way.
+
+- **Escape steps back in the pane that has focus.** In the conversation it closes the thread and returns focus to its row. In the list it clears the selection. It works from any button or link in the conversation, because after a click the user can't see which control has focus. An open menu, dialog, or tooltip takes the key first.
+- **Choosing a list in the sidebar closes the thread,** even the list already showing. This is the mouse's way to close, and the keyboard's second one, for a screen reader that keeps Escape for itself.
+- **Clicking the open row again does not close it,** because a double-click would open and close the thread.
+
 - **Each pane key lands on its pane's main content,** so the arrow keys work at once: the current sidebar item, the current row, or the open conversation.
 - **When the focused row leaves the list, focus moves to the next row.** It shows a focus ring only if a key removed the row, because a mouse user didn't ask to see where focus went.
 - **The conversation header and the sidebar footer are each one toolbar with one Tab stop,** so Tab doesn't stop at every button on the way to the content.

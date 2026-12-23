@@ -27,6 +27,7 @@ function navigationShortcuts(): Shortcut[] {
     { keys: ['g n'], action: 'Go to Inbox' },
     { keys: ['g b'], action: 'Go to GitHub news' },
     { keys: [backShortcut()], action: 'Go back from Settings, GitHub status, or sign-in' },
+    { keys: ['Escape'], action: "Close the thread or post you're reading" },
     { keys: ['/'], action: 'Go to search' },
     { keys: ['Shift+S'], action: 'Open the filter menu' },
     { keys: ['n'], action: 'Load new notifications or posts' },

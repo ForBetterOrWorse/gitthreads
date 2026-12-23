@@ -22,7 +22,7 @@ function SourceGroup({ source, title, tree }: SourceGroupProps) {
     <SidebarSection id={sectionId(source)} title={title}>
       {tree.kinds.map(({ kind, unread }) => {
         const { label, icon: KindIcon } = newsKind(source, kind);
-        return <SidebarItem key={kind} id={`${source}:${kind}`} label={label} count={unread} current={current === kind} icon={<KindIcon />} onSelect={() => useViewStore.getState().setNewsScope({ source, kind })} />;
+        return <SidebarItem key={kind} id={`${source}:${kind}`} label={label} count={unread} current={current === kind} icon={<KindIcon />} onSelect={() => useViewStore.getState().openNewsList({ source, kind })} />;
       })}
     </SidebarSection>
   );
@@ -36,7 +36,7 @@ export function NewsNav() {
   useExpandAncestors(scope, scope === null ? [] : [sectionId(scope.source)]);
   return (
     <TreeView aria-label="Lists">
-      <SidebarItem id="all-posts" label={newsScopeLabel(null)} count={tree.unread} current={scope === null} icon={<AllPostsIcon />} onSelect={() => useViewStore.getState().setNewsScope(null)} />
+      <SidebarItem id="all-posts" label={newsScopeLabel(null)} count={tree.unread} current={scope === null} icon={<AllPostsIcon />} onSelect={() => useViewStore.getState().openNewsList(null)} />
       {NEWS_SOURCES.filter(({ source }) => tree[source].kinds.length > 0).map(({ source, title }) => (
         <SourceGroup key={source} source={source} title={title} tree={tree[source]} />
       ))}
