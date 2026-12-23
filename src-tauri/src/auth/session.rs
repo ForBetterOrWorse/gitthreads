@@ -9,7 +9,7 @@ use super::credentials::{Credential, CredentialError, CredentialStore, record_fa
 use super::token::{TokenInfo, trimmed, validate_token};
 use crate::config::Config;
 use crate::db::{self, account, action_queue, permissions};
-use crate::diagnostics::event::{CredentialOp, DbOpenFailure, EraseStep, ExpiryReason};
+use crate::diagnostics::event::{CredentialOp, DbFailureKind, EraseStep, ExpiryReason};
 use crate::diagnostics::{self, DiagEvent};
 use crate::dto::{
     Account, LaunchState, ProjectScopeStatus, Session, SessionStatus, SignInError, SignOutError,
@@ -187,25 +187,17 @@ pub fn open_database(path: &Path) -> Result<Connection, AppError> {
     opened
 }
 
-fn open_failure(error: &AppError) -> DbOpenFailure {
-    use rusqlite::ErrorCode;
+fn open_failure(error: &AppError) -> DbFailureKind {
     match error {
-        AppError::Database(rusqlite::Error::SqliteFailure(failure, _)) => match failure.code {
-            ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => DbOpenFailure::Busy,
-            ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase => DbOpenFailure::Corrupt,
-            ErrorCode::ReadOnly => DbOpenFailure::ReadOnly,
-            ErrorCode::DiskFull => DbOpenFailure::DiskFull,
-            ErrorCode::CannotOpen => DbOpenFailure::CannotOpen,
-            _ => DbOpenFailure::Other,
-        },
+        AppError::Database(error) => error.into(),
         AppError::Io(error) => match error.kind() {
-            io::ErrorKind::StorageFull => DbOpenFailure::DiskFull,
+            io::ErrorKind::StorageFull => DbFailureKind::DiskFull,
             io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
-                DbOpenFailure::ReadOnly
+                DbFailureKind::ReadOnly
             }
-            _ => DbOpenFailure::CannotOpen,
+            _ => DbFailureKind::CannotOpen,
         },
-        _ => DbOpenFailure::Other,
+        _ => DbFailureKind::Other,
     }
 }
 
@@ -631,27 +623,27 @@ mod tests {
         let sqlite =
             |code| AppError::Database(rusqlite::Error::SqliteFailure(ffi::Error::new(code), None));
         let cases = [
-            (sqlite(ffi::SQLITE_BUSY), DbOpenFailure::Busy),
-            (sqlite(ffi::SQLITE_LOCKED), DbOpenFailure::Busy),
-            (sqlite(ffi::SQLITE_CORRUPT), DbOpenFailure::Corrupt),
-            (sqlite(ffi::SQLITE_NOTADB), DbOpenFailure::Corrupt),
-            (sqlite(ffi::SQLITE_READONLY), DbOpenFailure::ReadOnly),
-            (sqlite(ffi::SQLITE_FULL), DbOpenFailure::DiskFull),
-            (sqlite(ffi::SQLITE_CANTOPEN), DbOpenFailure::CannotOpen),
-            (sqlite(ffi::SQLITE_NOMEM), DbOpenFailure::Other),
+            (sqlite(ffi::SQLITE_BUSY), DbFailureKind::Busy),
+            (sqlite(ffi::SQLITE_LOCKED), DbFailureKind::Busy),
+            (sqlite(ffi::SQLITE_CORRUPT), DbFailureKind::Corrupt),
+            (sqlite(ffi::SQLITE_NOTADB), DbFailureKind::Corrupt),
+            (sqlite(ffi::SQLITE_READONLY), DbFailureKind::ReadOnly),
+            (sqlite(ffi::SQLITE_FULL), DbFailureKind::DiskFull),
+            (sqlite(ffi::SQLITE_CANTOPEN), DbFailureKind::CannotOpen),
+            (sqlite(ffi::SQLITE_NOMEM), DbFailureKind::Other),
             (
                 AppError::Io(io::ErrorKind::StorageFull.into()),
-                DbOpenFailure::DiskFull,
+                DbFailureKind::DiskFull,
             ),
             (
                 AppError::Io(io::ErrorKind::PermissionDenied.into()),
-                DbOpenFailure::ReadOnly,
+                DbFailureKind::ReadOnly,
             ),
             (
                 AppError::Io(io::ErrorKind::NotFound.into()),
-                DbOpenFailure::CannotOpen,
+                DbFailureKind::CannotOpen,
             ),
-            (AppError::DataNewerThanApp, DbOpenFailure::Other),
+            (AppError::DataNewerThanApp, DbFailureKind::Other),
         ];
         for (error, expected) in cases {
             assert_eq!(open_failure(&error), expected);

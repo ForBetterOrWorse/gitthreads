@@ -292,9 +292,10 @@ mod tests {
             reason: WebviewEndReason::Unknown,
             last_ui_mb: MaybeMb(last_ui_mb),
         };
-        let opened = |migrated_from| DiagEvent::DbOpened {
+        let opened = |migrated_from, size_mb| DiagEvent::DbOpened {
             schema_version: 13,
             migrated_from,
+            size_mb,
         };
         let backup_failed = |reason| DiagEvent::BackupFailed {
             op: BackupOp::Import,
@@ -351,10 +352,14 @@ mod tests {
                 "webview.ended reason=unknown last_ui_mb=unknown",
             ),
             (
-                opened(Some(12)),
-                "db.opened schema_version=13 migrated_from=12",
+                opened(Some(12), Some(4)),
+                "db.opened schema_version=13 migrated_from=12 size_mb=4",
             ),
-            (opened(None), "db.opened schema_version=13"),
+            (
+                opened(None, Some(0)),
+                "db.opened schema_version=13 size_mb=0",
+            ),
+            (opened(None, None), "db.opened schema_version=13"),
             (
                 backup_failed(Some(ImportRefusal::Url)),
                 "backup.failed op=import kind=bad_body reason=url",

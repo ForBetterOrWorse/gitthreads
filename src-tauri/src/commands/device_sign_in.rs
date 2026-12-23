@@ -10,7 +10,7 @@ use crate::auth::device_flow::{Cancel, DeviceFlow, DeviceGrant, Failure, Stop, b
 use crate::auth::session;
 use crate::config::Config;
 use crate::db::permissions;
-use crate::diagnostics::event::{SignInFailureKind, SignInMethod};
+use crate::diagnostics::event::{DbOp, SignInFailureKind, SignInMethod};
 use crate::dto::{
     DeviceCode, DeviceSignInFailed, DeviceSignInFailure, ProjectScopeStatus, SignInError,
 };
@@ -82,7 +82,7 @@ async fn finish_device_sign_in(
     commit_sign_in(app, prepared).await?;
     if enable_read_project_changes {
         let state = app.state::<AppState>();
-        in_account(&state.db, |conn| {
+        in_account(&state.db, DbOp::Write, |conn| {
             permissions::set_scope_status(conn, ProjectScopeStatus::Granted)?;
             permissions::set_enabled(conn, true)?;
             Ok(())

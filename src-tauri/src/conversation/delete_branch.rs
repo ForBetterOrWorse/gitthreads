@@ -14,6 +14,8 @@ use super::fetch::{self, FetchEnv, auth_error, forbidden_unless_oauth, lookup, w
 use crate::auth::refresh::{Auth, AuthError};
 use crate::db::account;
 use crate::db::conversations::{self, FetchThread};
+use crate::db::log_failure;
+use crate::diagnostics::event::DbOp;
 use crate::dto::{
     BranchRefusal, Conversation, ConversationError, ConversationKind, ConversationState,
     DeleteBranchError, DeleteBranchFailure, DeleteBranchProgress, DeleteBranchesSummary,
@@ -144,10 +146,10 @@ fn check(pull_request: &PullRequestHead) -> Result<&str, BranchRefusal> {
 fn clear_cached_branch(env: &FetchEnv<'_>, thread_id: &str) {
     let db = lock_db(env.db);
     let Some(conn) = db.as_ref() else { return };
-    let Ok(Some(_)) = account::get(conn) else {
+    let Ok(Some(_)) = log_failure(DbOp::Read, account::get(conn)) else {
         return;
     };
-    let Ok(Some(stored)) = conversations::get(conn, thread_id) else {
+    let Ok(Some(stored)) = log_failure(DbOp::Read, conversations::get(conn, thread_id)) else {
         return;
     };
     let Ok(mut conversation) = serde_json::from_str::<Conversation>(&stored.payload_json) else {
@@ -155,13 +157,14 @@ fn clear_cached_branch(env: &FetchEnv<'_>, thread_id: &str) {
     };
     conversation.branch = None;
     if let Ok(payload) = serde_json::to_string(&conversation) {
-        let _ = conversations::put(
+        let saved = conversations::put(
             conn,
             thread_id,
             &stored.fetched_for_updated_at,
             stored.format,
             &payload,
         );
+        let _ = log_failure(DbOp::Write, saved);
     }
 }
 
@@ -174,10 +177,10 @@ fn store_branch_gone(env: &FetchEnv<'_>, thread_id: &str) -> bool {
     let Some(conn) = db.as_mut() else {
         return false;
     };
-    if !matches!(account::get(conn), Ok(Some(_))) {
+    if !matches!(log_failure(DbOp::Read, account::get(conn)), Ok(Some(_))) {
         return false;
     }
-    queue_after_delete(conn, thread_id).unwrap_or(false)
+    log_failure(DbOp::Write, queue_after_delete(conn, thread_id)).unwrap_or(false)
 }
 
 /// Stores that the branch stays, so the thread leaves the deletable count. A failure leaves the
@@ -185,13 +188,14 @@ fn store_branch_gone(env: &FetchEnv<'_>, thread_id: &str) -> bool {
 fn store_not_deletable(env: &FetchEnv<'_>, thread_id: &str) {
     let db = lock_db(env.db);
     let Some(conn) = db.as_ref() else { return };
-    if !matches!(account::get(conn), Ok(Some(_))) {
+    if !matches!(log_failure(DbOp::Read, account::get(conn)), Ok(Some(_))) {
         return;
     }
-    let _ = conn.execute(
+    let updated = conn.execute(
         "UPDATE thread SET head_branch_deletable = 0 WHERE id = ?1",
         params![thread_id],
     );
+    let _ = log_failure(DbOp::Write, updated);
 }
 
 fn queue_after_delete(conn: &mut Connection, thread_id: &str) -> rusqlite::Result<bool> {
@@ -480,6 +484,7 @@ mod tests {
     use crate::conversation::normalize::CONVERSATION_FORMAT;
     use crate::db::auto_done_rules;
     use crate::db::test_support::temp_db;
+    use crate::diagnostics::test_log::lines_on_this_thread;
     use crate::dto::AutoDoneRule;
     use crate::dto::{Account, ConversationBranch, ConversationKind, ConversationState};
     use crate::github::test_support::mock_client;
@@ -536,6 +541,39 @@ mod tests {
 
     fn refused_with(reason: BranchRefusal) -> DeleteBranchFailure {
         DeleteBranchFailure::Refused { reason }
+    }
+
+    #[test]
+    fn should_record_a_database_error_and_nothing_when_signed_out() {
+        let (_dir, db) = db_with_thread("PullRequest", Some(7));
+        let github = mock_client("http://127.0.0.1:9");
+        let auth = auth(Arc::new(FixedToken));
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth,
+            db: &db,
+            sleeper: &TokioSleeper,
+        };
+        let run = |sql: &str| lock_db(&db).as_ref().unwrap().execute_batch(sql).unwrap();
+        let store_both = || {
+            assert!(!store_branch_gone(&env, "t1"));
+            store_not_deletable(&env, "t1");
+        };
+
+        run("PRAGMA query_only = 1");
+        assert_eq!(
+            lines_on_this_thread(store_both),
+            ["WARN db.failed op=write kind=read_only"; 2]
+        );
+
+        run("PRAGMA query_only = 0; DELETE FROM account");
+        assert_eq!(lines_on_this_thread(store_both), [""; 0]);
+
+        run("DROP TABLE account");
+        assert_eq!(
+            lines_on_this_thread(store_both),
+            ["WARN db.failed op=read kind=other"; 2]
+        );
     }
 
     #[test]

@@ -4,6 +4,7 @@ use crate::actions::in_account;
 use crate::alerts;
 use crate::commands::settings;
 use crate::db::permissions;
+use crate::diagnostics::event::DbOp;
 use secrecy::SecretString;
 
 use crate::auth::credentials::Credential;
@@ -120,7 +121,7 @@ pub async fn commit_sign_in(
     let credential_lock = state.auth.lock_credential().await;
     // A new token for the same account can add or drop `read:project`, which changes the setting
     // while the window stays on the same page.
-    let project_settings_before = in_account(&state.db, permissions::read).ok();
+    let project_settings_before = in_account(&state.db, DbOp::Read, permissions::read).ok();
     // The sign-in screen runs in the sign-in screen's store, so no webview holds the account's
     // store when a marked folder's erase is finished here. WebKit may still be tearing down the
     // erased account's last page, which `remove_store` waits out.

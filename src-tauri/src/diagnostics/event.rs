@@ -65,14 +65,18 @@ words! {
         Untyped => "untyped",
     }
 }
-words! { DbOpenFailure {
-    Busy => "busy",
-    Corrupt => "corrupt",
-    ReadOnly => "read_only",
-    DiskFull => "disk_full",
-    CannotOpen => "cannot_open",
-    Other => "other",
-} }
+words! {
+    /// What kind of database or file error stopped an open, a read, or a write.
+    DbFailureKind {
+        Busy => "busy",
+        Corrupt => "corrupt",
+        ReadOnly => "read_only",
+        DiskFull => "disk_full",
+        CannotOpen => "cannot_open",
+        Other => "other",
+    }
+}
+words! { DbOp { Read => "read", Write => "write" } }
 words! { SignInMethod { Token => "token", DeviceFlow => "device_flow" } }
 words! { EraseStep {
     Marker => "marker",
@@ -312,9 +316,14 @@ pub enum DiagEvent {
     DbOpened {
         schema_version: u32,
         migrated_from: Option<u32>,
+        size_mb: Option<u32>,
     },
     DbOpenFailed {
-        kind: DbOpenFailure,
+        kind: DbFailureKind,
+    },
+    DbFailed {
+        op: DbOp,
+        kind: DbFailureKind,
     },
     SessionSignedIn {
         method: SignInMethod,
@@ -468,6 +477,7 @@ impl DiagEvent {
             | Self::MemoryChanged { .. } => Level::Info,
             Self::SessionErase { ok: true, .. } => Level::Info,
             Self::AppPreviousSession
+            | Self::DbFailed { .. }
             | Self::SignInFailed { .. }
             | Self::SessionExpired { .. }
             | Self::CredentialFailed { .. }
@@ -508,14 +518,19 @@ impl fmt::Display for DiagEvent {
             Self::DbOpened {
                 schema_version,
                 migrated_from,
+                size_mb,
             } => {
                 write!(f, "db.opened schema_version={schema_version}")?;
                 if let Some(from) = migrated_from {
                     write!(f, " migrated_from={from}")?;
                 }
+                if let Some(size) = size_mb {
+                    write!(f, " size_mb={size}")?;
+                }
                 Ok(())
             }
             Self::DbOpenFailed { kind } => write!(f, "db.open_failed kind={kind}"),
+            Self::DbFailed { op, kind } => write!(f, "db.failed op={op} kind={kind}"),
             Self::SessionSignedIn { method } => write!(f, "session.signed_in method={method}"),
             Self::SessionSignedOut => f.write_str("session.signed_out"),
             Self::SignInFailed { method, kind } => {

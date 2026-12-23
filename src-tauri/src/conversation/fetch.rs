@@ -33,9 +33,10 @@ use crate::auth::refresh::{
 };
 use crate::db::account;
 use crate::db::conversations::{self, FetchThread};
+use crate::db::log_failure;
 use crate::db::permissions;
 use crate::db::threads;
-use crate::diagnostics::event::GqlErrorType;
+use crate::diagnostics::event::{DbOp, GqlErrorType};
 use crate::dto::{
     AuthMethod, CiRun, CiRunDetails, CiRunResult, Conversation, ConversationAnswer,
     ConversationError, ConversationKind, ProjectEvents, ProjectScopeStatus, SubjectType,
@@ -160,10 +161,23 @@ struct CommitRepository {
     object: Option<RawCommit>,
 }
 
-fn storage(_: impl std::fmt::Debug) -> ConversationError {
-    ConversationError::Other {
-        message: REASON_GENERIC.to_owned(),
+/// Records a database failure and answers with the generic error.
+fn storage(op: DbOp) -> impl FnOnce(rusqlite::Error) -> ConversationError {
+    move |error| {
+        let _ = log_failure::<()>(op, Err(error));
+        ConversationError::Other {
+            message: REASON_GENERIC.to_owned(),
+        }
     }
+}
+
+/// Whether a conversation save failed because its thread is no longer stored.
+fn is_missing_thread(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(failure, _)
+            if failure.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY
+    )
 }
 
 pub(super) fn other(message: &str) -> ConversationError {
@@ -294,16 +308,16 @@ fn read_lookup(
     let db = lock_db(db);
     let conn = db.as_ref().ok_or(ConversationError::Gone)?;
     let row = account::get(conn)
-        .map_err(storage)?
+        .map_err(storage(DbOp::Read))?
         .ok_or(ConversationError::Gone)?;
     let thread = conversations::fetch_thread(conn, thread_id)
-        .map_err(storage)?
+        .map_err(storage(DbOp::Read))?
         .ok_or(ConversationError::Gone)?;
     let include_project_events =
-        permissions::should_include_project_events(conn).map_err(storage)?;
+        permissions::should_include_project_events(conn).map_err(storage(DbOp::Read))?;
     let copy = if with_copy {
         conversations::get(conn, thread_id)
-            .map_err(storage)?
+            .map_err(storage(DbOp::Read))?
             .filter(|stored| {
                 stored.fetched_for_updated_at == thread.updated_at
                     && stored.format == CONVERSATION_FORMAT
@@ -507,7 +521,8 @@ fn insufficient_scope(error: &RequestError) -> bool {
 fn disable_lost_project_scope(env: &FetchEnv<'_>) -> Result<(), ConversationError> {
     let db = lock_db(env.db);
     let conn = db.as_ref().ok_or(ConversationError::Gone)?;
-    permissions::set_scope_status(conn, ProjectScopeStatus::Missing).map_err(storage)?;
+    permissions::set_scope_status(conn, ProjectScopeStatus::Missing)
+        .map_err(storage(DbOp::Write))?;
     Ok(())
 }
 
@@ -590,7 +605,7 @@ fn with_db<T>(
     write: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<T>,
 ) -> Option<T> {
     let db = lock_db(env.db);
-    write(db.as_ref()?).ok()
+    log_failure(DbOp::Write, write(db.as_ref()?)).ok()
 }
 
 async fn fetch_issue_or_pull_request(
@@ -1004,17 +1019,21 @@ async fn fetch_and_store(
     if let Ok(payload) = serde_json::to_string(&conversation) {
         let db = lock_db(env.db);
         if let Some(conn) = db.as_ref() {
-            let mode_still_matches = permissions::should_include_project_events(conn)
+            let include_project_events = permissions::should_include_project_events(conn);
+            let mode_still_matches = log_failure(DbOp::Read, include_project_events)
                 .is_ok_and(|enabled| matches_project_mode(&conversation, enabled));
             if mode_still_matches {
                 // The thread may have gone since the lookup. The caller still gets the conversation.
-                let _ = conversations::put(
+                let saved = conversations::put(
                     conn,
                     thread_id,
                     &conversation.fetched_for_updated_at,
                     CONVERSATION_FORMAT,
                     &payload,
                 );
+                if !saved.as_ref().is_err_and(is_missing_thread) {
+                    let _ = log_failure(DbOp::Write, saved);
+                }
             }
         }
     }
@@ -1039,6 +1058,7 @@ mod tests {
     };
     use crate::conversation::ci_run::MatchedRun;
     use crate::db::test_support::temp_db;
+    use crate::diagnostics::test_log::lines_on_this_thread;
     use crate::dto::{Account, CiConclusion, CiRunOutcome, ConversationItem, SessionStatus};
     use crate::github::test_support::mock_client;
     use crate::sync::poller::{SleepFuture, TokioSleeper};
@@ -1163,6 +1183,65 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
             .mount(server)
             .await;
+    }
+
+    #[test]
+    fn should_record_a_failed_save_but_not_one_for_a_removed_thread() {
+        // One thread runs the whole case, so the capture holds only its own lines.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        for (change, expected) in [
+            ("DELETE FROM thread", &[][..]),
+            (
+                "PRAGMA query_only = 1",
+                &["WARN db.failed op=write kind=read_only"][..],
+            ),
+        ] {
+            let server = runtime.block_on(MockServer::start());
+            runtime.block_on(mount_page(
+                &server,
+                "IssueConversation",
+                Value::Null,
+                issue_page(vec![comment("IC_1")], None),
+            ));
+            let (_dir, db) = db_with_thread("Issue", UPDATED);
+            let found = lookup(&db, "t1").unwrap();
+            let key = FetchKey {
+                account_id: found.account_id,
+                thread_id: "t1".to_owned(),
+                updated_at: found.thread.updated_at.clone(),
+                include_project_events: found.include_project_events,
+            };
+            lock_db(&db)
+                .as_ref()
+                .unwrap()
+                .execute_batch(change)
+                .unwrap();
+            let github = mock_client(&server.uri());
+            let auth = auth(Arc::new(FixedToken));
+            let env = FetchEnv {
+                github: &github,
+                auth: &auth,
+                db: &db,
+                sleeper: &TokioSleeper,
+            };
+            let fetches = ConversationFetches::default();
+
+            let lines = lines_on_this_thread(|| {
+                let fetched = runtime.block_on(fetch_and_store(
+                    &env,
+                    &fetches,
+                    &key,
+                    &found.viewer_login,
+                    &found.thread,
+                ));
+                assert!(fetched.is_ok(), "{fetched:?}");
+            });
+
+            assert_eq!(lines, expected, "{change}");
+        }
     }
 
     #[tokio::test]

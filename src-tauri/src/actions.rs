@@ -28,8 +28,8 @@ use crate::auth::refresh::{
     Auth, AuthError, fresh_access_token, invalidate_rejected_token, refresh_after_unauthorized,
 };
 use crate::db::action_queue::{self, FAILING_AFTER, Origin, QueueEntry, Wanted};
-use crate::db::{account, threads};
-use crate::diagnostics::event::{FailureKind, QueuedAction};
+use crate::db::{account, log_failure, threads};
+use crate::diagnostics::event::{DbOp, FailureKind, QueuedAction};
 use crate::diagnostics::{DiagEvent, record};
 use crate::dto::{
     ActionOutcome, InboxChangeSource, InboxChanged, QueueFailing, SendQueuedResult, SyncState,
@@ -162,15 +162,17 @@ fn has_account(db: &ClosableDb) -> Result<bool, AppError> {
     }
 }
 
-/// Runs `write` for the active account. Signed out, it fails with `SignedOut`.
+/// Runs `work` for the active account. Signed out, it fails with `SignedOut`. `op` names a database
+/// failure in the log, and work that both writes and reads is a write.
 pub fn in_account<T>(
     db: &ClosableDb,
-    write: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    op: DbOp,
+    work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
 ) -> Result<T, AppError> {
     let db = lock_db(db);
     let conn = db.as_ref().ok_or(AppError::SignedOut)?;
-    account::get(conn)?.ok_or(AppError::SignedOut)?;
-    Ok(write(conn)?)
+    log_failure(op, account::get(conn))?.ok_or(AppError::SignedOut)?;
+    Ok(log_failure(op, work(conn))?)
 }
 
 /// The rows of `ids` as they list now, with the queue applied. An id that no longer lists (queued
@@ -199,7 +201,7 @@ pub fn enqueue(
     now: Timestamp,
 ) -> Result<ActionOutcome, AppError> {
     let ids = dedup(ids);
-    in_account(db, |conn| {
+    in_account(db, DbOp::Write, |conn| {
         let tx = conn.unchecked_transaction()?;
         for id in &ids {
             match action_queue::set_wanted(&tx, id, wanted, Origin::User, now) {
@@ -240,7 +242,7 @@ fn local_write(
     write: impl FnOnce(&Connection, &[String]) -> rusqlite::Result<()>,
 ) -> Result<ActionOutcome, AppError> {
     let ids = dedup(ids);
-    in_account(db, |conn| {
+    in_account(db, DbOp::Write, |conn| {
         write(conn, &ids)?;
         outcome(conn, &ids)
     })
@@ -1041,6 +1043,7 @@ mod tests {
     use crate::auth::credentials::{Credential, CredentialStore, FileStore};
     use crate::auth::refresh::test_support::auth_at;
     use crate::db::test_support::{fill_activity, temp_db};
+    use crate::diagnostics::test_log::lines_on_this_thread;
     use crate::dto::Account;
     use crate::github::notification::Notification;
     use crate::github::test_support::mock_client;
@@ -1049,6 +1052,57 @@ mod tests {
     use jiff::SignedDuration;
 
     const ACCOUNT: i64 = 1;
+
+    #[test]
+    fn should_record_one_line_for_a_failed_read_or_write_and_none_when_signed_out() {
+        let (_dir, conn) = temp_db();
+        let signed_out = Mutex::new(Some(conn));
+        let closed: ClosableDb = Mutex::new(None);
+        let (_signed_in_dir, conn) = temp_db();
+        account::upsert(
+            &conn,
+            &Account {
+                id: ACCOUNT,
+                login: "octo".to_owned(),
+                avatar_url: "https://a/1".to_owned(),
+            },
+        )
+        .unwrap();
+        let db = Mutex::new(Some(conn));
+        let write = |conn: &Connection| conn.execute("UPDATE account SET login = 'other'", []);
+        let read = |conn: &Connection| conn.prepare("SELECT id FROM thread").map(drop);
+
+        let lines = lines_on_this_thread(|| {
+            for db in [&signed_out, &closed] {
+                assert!(in_account(db, DbOp::Write, write).is_err());
+            }
+            let missing_row = in_account(&db, DbOp::Read, |conn| {
+                conn.query_row("SELECT id FROM thread", [], |row| row.get::<_, String>(0))
+            });
+            assert!(missing_row.is_err());
+        });
+        assert_eq!(lines, [""; 0]);
+
+        lock_db(&db)
+            .as_ref()
+            .unwrap()
+            .pragma_update(None, "query_only", true)
+            .unwrap();
+        let lines = lines_on_this_thread(|| {
+            assert!(in_account(&db, DbOp::Write, write).is_err());
+        });
+        assert_eq!(lines, ["WARN db.failed op=write kind=read_only"]);
+
+        lock_db(&db)
+            .as_ref()
+            .unwrap()
+            .execute_batch("PRAGMA query_only = 0; PRAGMA foreign_keys = 0; DROP TABLE thread;")
+            .unwrap();
+        let lines = lines_on_this_thread(|| {
+            assert!(in_account(&db, DbOp::Read, read).is_err());
+        });
+        assert_eq!(lines, ["WARN db.failed op=read kind=other"]);
+    }
 
     /// A clock that moves only when the worker sleeps. The grace wait does not move it and lasts until
     /// `release_grace`.

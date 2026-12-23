@@ -8,6 +8,7 @@ use crate::auth::token::{check_scopes, inspect_token};
 use crate::db::alert_rules;
 use crate::db::permissions;
 use crate::db::{auto_done_bots, auto_done_rules};
+use crate::diagnostics::event::DbOp;
 use crate::dto::{
     AlertRule, AlertScope, AuthMethod, AutoDoneBot, AutoDoneRule, AutoDoneSetting, BotLookup,
     DeviceCode, DeviceSignInFailure, KnownBot, ProjectScopeStatus, ReadProjectChangesSettings,
@@ -29,7 +30,7 @@ fn validate(scope: AlertScope, key: &str) -> Result<(), AppError> {
 }
 
 pub fn read_alert_rules(db: &ClosableDb) -> Result<Vec<AlertRule>, AppError> {
-    in_account(db, alert_rules::list)
+    in_account(db, DbOp::Read, alert_rules::list)
 }
 
 /// Writes nothing unless every rule is valid, and then every rule or none.
@@ -37,7 +38,7 @@ pub fn write_alert_rules(db: &ClosableDb, rules: &[AlertRule]) -> Result<(), App
     for rule in rules {
         validate(rule.scope, &rule.key)?;
     }
-    in_account(db, |conn| alert_rules::set_all(conn, rules))
+    in_account(db, DbOp::Write, |conn| alert_rules::set_all(conn, rules))
 }
 
 /// Every group and category rule with its default applied, then every stored owner and
@@ -57,7 +58,11 @@ pub async fn set_alert_rules(app: AppHandle, rules: Vec<AlertRule>) -> Result<()
 /// All 13 auto-done switches in `AutoDoneRule::ALL` order, each On or Off.
 #[tauri::command]
 pub async fn get_auto_done_rules(app: AppHandle) -> Result<Vec<AutoDoneSetting>, AppError> {
-    let on = in_account(&app.state::<AppState>().db, auto_done_rules::list)?;
+    let on = in_account(
+        &app.state::<AppState>().db,
+        DbOp::Read,
+        auto_done_rules::list,
+    )?;
     Ok(AutoDoneRule::ALL
         .into_iter()
         .map(|rule| AutoDoneSetting {
@@ -75,7 +80,7 @@ pub async fn set_auto_done_rule(
     rule: AutoDoneRule,
     enabled: bool,
 ) -> Result<(), AppError> {
-    in_account(&app.state::<AppState>().db, |conn| {
+    in_account(&app.state::<AppState>().db, DbOp::Write, |conn| {
         auto_done_rules::set(conn, rule, enabled, Timestamp::now())
     })
 }
@@ -84,7 +89,7 @@ pub async fn set_auto_done_rule(
 pub async fn get_read_project_changes(
     app: AppHandle,
 ) -> Result<ReadProjectChangesSettings, AppError> {
-    in_account(&app.state::<AppState>().db, permissions::read)
+    in_account(&app.state::<AppState>().db, DbOp::Read, permissions::read)
 }
 
 /// Turns off the feature locally, or enables it after checking the current credential. Browser
@@ -95,14 +100,16 @@ pub async fn set_read_project_changes(
     enabled: bool,
 ) -> Result<Option<DeviceCode>, SignInError> {
     let state = app.state::<AppState>();
-    let before = in_account(&state.db, permissions::read).map_err(|_| SignInError::Storage {
-        cause: StorageCause::Other,
-    })?;
+    let before =
+        in_account(&state.db, DbOp::Read, permissions::read).map_err(|_| SignInError::Storage {
+            cause: StorageCause::Other,
+        })?;
     if !enabled {
-        in_account(&state.db, |conn| permissions::set_enabled(conn, false)).map_err(|_| {
-            SignInError::Storage {
-                cause: StorageCause::Other,
-            }
+        in_account(&state.db, DbOp::Write, |conn| {
+            permissions::set_enabled(conn, false)
+        })
+        .map_err(|_| SignInError::Storage {
+            cause: StorageCause::Other,
         })?;
         emit_if_settings_changed(&app, &state.db, before);
         return Ok(None);
@@ -148,7 +155,7 @@ pub async fn set_read_project_changes(
                 check_scopes(&info.granted_scopes)?;
                 ProjectScopeStatus::Missing
             };
-            in_account(&state.db, |conn| {
+            in_account(&state.db, DbOp::Write, |conn| {
                 permissions::set_scope_status(conn, scope_status)?;
                 if scope_status == ProjectScopeStatus::Granted {
                     permissions::set_enabled(conn, true)?;
@@ -170,7 +177,7 @@ pub(crate) fn emit_if_settings_changed(
     db: &ClosableDb,
     before: ReadProjectChangesSettings,
 ) {
-    if in_account(db, permissions::read).is_ok_and(|after| after != before) {
+    if in_account(db, DbOp::Read, permissions::read).is_ok_and(|after| after != before) {
         let _ = app.emit(READ_PROJECT_CHANGES_CHANGED_EVENT, ());
     }
 }
@@ -211,7 +218,11 @@ fn device_failure_as_sign_in_error(error: DeviceSignInFailure) -> SignInError {
 /// Each listed bot with its five switches in `AutoDoneRule::ALL` order, each On or Off.
 #[tauri::command]
 pub async fn get_auto_done_bots(app: AppHandle) -> Result<Vec<AutoDoneBot>, AppError> {
-    let rows = in_account(&app.state::<AppState>().db, auto_done_bots::list)?;
+    let rows = in_account(
+        &app.state::<AppState>().db,
+        DbOp::Read,
+        auto_done_bots::list,
+    )?;
     Ok(rows
         .into_iter()
         .map(|bot| AutoDoneBot {
@@ -232,7 +243,7 @@ pub async fn get_auto_done_bots(app: AppHandle) -> Result<Vec<AutoDoneBot>, AppE
 #[tauri::command]
 pub async fn add_auto_done_bot(app: AppHandle, login: String) -> Result<(), AppError> {
     let login = validate_bot_login(&login)?;
-    in_account(&app.state::<AppState>().db, |conn| {
+    in_account(&app.state::<AppState>().db, DbOp::Write, |conn| {
         auto_done_bots::add(conn, &login, Timestamp::now())
     })
 }
@@ -240,7 +251,7 @@ pub async fn add_auto_done_bot(app: AppHandle, login: String) -> Result<(), AppE
 #[tauri::command]
 pub async fn remove_auto_done_bot(app: AppHandle, login: String) -> Result<(), AppError> {
     let login = validate_bot_login(&login)?;
-    in_account(&app.state::<AppState>().db, |conn| {
+    in_account(&app.state::<AppState>().db, DbOp::Write, |conn| {
         auto_done_bots::remove(conn, &login)
     })
 }
@@ -256,7 +267,7 @@ pub async fn set_auto_done_bot_rule(
     if !rule.is_bot_rule() {
         return Err(AppError::NotBotRule);
     }
-    in_account(&app.state::<AppState>().db, |conn| {
+    in_account(&app.state::<AppState>().db, DbOp::Write, |conn| {
         auto_done_bots::set(conn, &login, rule, enabled, Timestamp::now())
     })
 }
@@ -265,7 +276,7 @@ pub async fn set_auto_done_bot_rule(
 /// threads have not been rechecked yet has an empty avatar.
 #[tauri::command]
 pub async fn known_bots(app: AppHandle) -> Result<Vec<KnownBot>, AppError> {
-    in_account(&app.state::<AppState>().db, read_known_bots)
+    in_account(&app.state::<AppState>().db, DbOp::Read, read_known_bots)
 }
 
 fn read_known_bots(conn: &Connection) -> rusqlite::Result<Vec<KnownBot>> {
