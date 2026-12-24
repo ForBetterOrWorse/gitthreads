@@ -18,7 +18,7 @@ const KIND_ITEMS = new Map<string, KindVisual>([
 /** Every blog section looks the same, so the book icon says "blog post" and the name says which section. */
 export function newsKind(source: Source, kind: string): KindVisual {
   if (source === 'blog') {
-    return { label: kind, icon: BookIcon, tone: 'muted' };
+    return { label: kind, icon: BookIcon, tone: 'accent' };
   }
   return KIND_ITEMS.get(kind) ?? { label: kind, icon: TagIcon, tone: 'muted' };
 }
