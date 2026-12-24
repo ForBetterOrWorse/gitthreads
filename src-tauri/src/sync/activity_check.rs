@@ -769,7 +769,7 @@ impl Drain<'_> {
         let failures = &mut self.failures;
         let (changed, tally) = with_db(db, stopped, |conn| {
             let tx = conn.transaction()?;
-            let switches = auto_done::AutoDoneSwitches::load(&tx)?;
+            let rules = auto_done::AutoDoneRules::load(&tx)?;
             let mut changed = false;
             let mut tally = CheckTally::default();
             for ((thread, _), outcome) in piece.iter().zip(outcomes) {
@@ -780,11 +780,11 @@ impl Drain<'_> {
                         tally.add(stored.tally);
                         // Runs after the events are stored, so a mention found by this
                         // check keeps the thread in the inbox.
-                        let queued = !switches.is_empty()
+                        let queued = !rules.is_empty()
                             && auto_done::apply(
                                 &tx,
                                 &thread.id,
-                                &switches,
+                                &rules,
                                 auto_done::Trigger::Sync,
                                 Timestamp::now(),
                             )?;
@@ -874,9 +874,10 @@ mod tests {
     use super::*;
     use crate::classify::{ActivityEvent, HeadCommit, ReviewState};
     use crate::db::action_queue::{self, Origin, Wanted};
-    use crate::db::auto_done_rules;
-    use crate::db::test_support::temp_db;
-    use crate::dto::{AuthorAssociation, AutoDoneRule, CloseReason, SubjectState};
+    use crate::db::test_support::{
+        OTHER_ISSUE_CLOSED, YOUR_ISSUE_CLOSED, YOUR_PR_MERGED, add_auto_done_rule, temp_db,
+    };
+    use crate::dto::{AuthorAssociation, CloseReason, SubjectState};
     use crate::github::test_support::{
         AliasAnswer, BatchResponder, batch_numbers, head_ref_json, mock_client,
         protected_head_ref_json, set_head_branch,
@@ -1783,7 +1784,7 @@ mod tests {
             (
                 "closed issue with only a close event",
                 &issue_row,
-                AutoDoneRule::YourIssueClosed,
+                YOUR_ISSUE_CLOSED,
                 closed_issue(close_only.clone()),
                 true,
                 None,
@@ -1791,7 +1792,7 @@ mod tests {
             (
                 "closed issue with a comment that mentions the user",
                 &issue_row,
-                AutoDoneRule::YourIssueClosed,
+                YOUR_ISSUE_CLOSED,
                 closed_issue(json!([comment("ping @mockuser", "2026-11-15T00:00:00Z")])),
                 false,
                 None,
@@ -1799,7 +1800,7 @@ mod tests {
             (
                 "closed issue with a comment that mentions the team",
                 &issue_row,
-                AutoDoneRule::YourIssueClosed,
+                YOUR_ISSUE_CLOSED,
                 closed_issue(json!([comment(
                     "cc @mock-org/frontend",
                     "2026-11-15T00:00:00Z"
@@ -1810,7 +1811,7 @@ mod tests {
             (
                 "rule turned on after the last activity",
                 &before_enabled,
-                AutoDoneRule::YourIssueClosed,
+                YOUR_ISSUE_CLOSED,
                 closed_issue(close_only.clone()),
                 false,
                 None,
@@ -1818,7 +1819,7 @@ mod tests {
             (
                 "revived by a later comment and still closed",
                 &revived,
-                AutoDoneRule::YourIssueClosed,
+                YOUR_ISSUE_CLOSED,
                 closed_issue(json!([comment("thanks", "2026-11-15T00:00:00Z")])),
                 true,
                 None,
@@ -1826,15 +1827,15 @@ mod tests {
             (
                 "reopened issue",
                 &issue_row,
-                AutoDoneRule::YourIssueClosed,
+                YOUR_ISSUE_CLOSED,
                 issue_response(subject("Issue", true, "OPEN", Value::Null, json!([])), 4000),
                 false,
                 None,
             ),
             (
-                "closed issue whose switch is off",
+                "closed issue with only a rule for others' issues",
                 &issue_row,
-                AutoDoneRule::OtherIssueClosed,
+                OTHER_ISSUE_CLOSED,
                 closed_issue(close_only),
                 false,
                 None,
@@ -1842,7 +1843,7 @@ mod tests {
             (
                 "merged pull request with its branch still there",
                 &pr_row,
-                AutoDoneRule::YourPrMerged,
+                YOUR_PR_MERGED,
                 merged_pr(head_ref_json()),
                 false,
                 Some("1"),
@@ -1850,7 +1851,7 @@ mod tests {
             (
                 "merged pull request with its branch gone",
                 &pr_row,
-                AutoDoneRule::YourPrMerged,
+                YOUR_PR_MERGED,
                 merged_pr(Value::Null),
                 true,
                 Some("0"),
@@ -1859,7 +1860,7 @@ mod tests {
 
         for (name, row, rule, response, queued, head_branch_exists) in cases {
             let (run, db) = run_one_prepared(row, "ActivityBatch", response, |conn| {
-                auto_done_rules::set(conn, rule, true, enabled_at).unwrap();
+                add_auto_done_rule(conn, rule, enabled_at);
             })
             .await;
 
@@ -1905,8 +1906,7 @@ mod tests {
                 ("ActivityPages", earlier),
             ],
             |conn| {
-                auto_done_rules::set(conn, AutoDoneRule::YourIssueClosed, true, enabled_at)
-                    .unwrap();
+                add_auto_done_rule(conn, YOUR_ISSUE_CLOSED, enabled_at);
             },
         )
         .await;
@@ -2136,8 +2136,7 @@ mod tests {
                 4000,
             ),
             |conn| {
-                auto_done_rules::set(conn, AutoDoneRule::YourIssueClosed, true, enabled_at)
-                    .unwrap();
+                add_auto_done_rule(conn, YOUR_ISSUE_CLOSED, enabled_at);
                 let queued_at = Timestamp::now() - SignedDuration::from_hours(1);
                 action_queue::set_wanted(conn, "1", Wanted::Done, Origin::User, queued_at).unwrap();
             },

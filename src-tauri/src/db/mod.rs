@@ -191,8 +191,70 @@ pub fn user_version(conn: &Connection) -> rusqlite::Result<i32> {
 pub(crate) mod test_support {
     use std::path::Path;
 
+    use jiff::Timestamp;
     use rusqlite::Connection;
     use tempfile::TempDir;
+
+    use crate::db::auto_done_filters;
+    use crate::dto::{
+        AutoDoneFilterAnyOp, AutoDoneFilterAuthor, AutoDoneFilterAuthorValue,
+        AutoDoneFilterCondition, AutoDoneFilterConditions, AutoDoneFilterGroup,
+        AutoDoneFilterMatch, AutoDoneFilterStatus, AutoDoneFilterType, CanonicalAutoDoneFilter,
+    };
+
+    /// An Auto-done rule for one author group, subject type, and status.
+    pub type SimpleRule = (
+        AutoDoneFilterGroup,
+        AutoDoneFilterType,
+        AutoDoneFilterStatus,
+    );
+
+    pub const YOUR_PR_MERGED: SimpleRule = (
+        AutoDoneFilterGroup::You,
+        AutoDoneFilterType::PullRequest,
+        AutoDoneFilterStatus::Merged,
+    );
+    pub const YOUR_PR_CLOSED: SimpleRule = (
+        AutoDoneFilterGroup::You,
+        AutoDoneFilterType::PullRequest,
+        AutoDoneFilterStatus::Closed,
+    );
+    pub const YOUR_ISSUE_CLOSED: SimpleRule = (
+        AutoDoneFilterGroup::You,
+        AutoDoneFilterType::Issue,
+        AutoDoneFilterStatus::Closed,
+    );
+    pub const OTHER_ISSUE_CLOSED: SimpleRule = (
+        AutoDoneFilterGroup::People,
+        AutoDoneFilterType::Issue,
+        AutoDoneFilterStatus::Closed,
+    );
+
+    /// Adds the rule, On and active since `now`.
+    pub fn add_auto_done_rule(
+        conn: &Connection,
+        (group, subject_type, status): SimpleRule,
+        now: Timestamp,
+    ) {
+        let filter = CanonicalAutoDoneFilter::new(AutoDoneFilterConditions {
+            matching: AutoDoneFilterMatch::All,
+            conditions: vec![
+                AutoDoneFilterCondition::Author(AutoDoneFilterAuthor::Any {
+                    values: vec![AutoDoneFilterAuthorValue::Group(group)],
+                }),
+                AutoDoneFilterCondition::Type {
+                    op: AutoDoneFilterAnyOp::Any,
+                    values: vec![subject_type],
+                },
+                AutoDoneFilterCondition::Status {
+                    op: AutoDoneFilterAnyOp::Any,
+                    values: vec![status],
+                },
+            ],
+        })
+        .unwrap();
+        auto_done_filters::add(conn, &filter, now).unwrap();
+    }
 
     pub fn temp_db() -> (TempDir, Connection) {
         let dir = tempfile::tempdir().unwrap();

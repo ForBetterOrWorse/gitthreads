@@ -8,9 +8,8 @@ use secrecy::SecretString;
 
 use super::activity_check::{CheckError, MIN_BUDGET, STATE_CHUNK, record_run_failure, with_db};
 use super::auto_done;
-use crate::db::{auto_done_rules, threads};
+use crate::db::threads;
 use crate::diagnostics::event::CheckKind;
-use crate::dto::AutoDoneRule;
 use crate::github::GitHubClient;
 use crate::github::graphql::{ActivityItem, ActivityKind, BranchFacts};
 use crate::state::ClosableDb;
@@ -31,12 +30,10 @@ pub struct Candidate {
 
 /// The pull requests a branch check asks about, each once, newest first: the user's own merged pull
 /// requests in the inbox that have no branch answer yet, which "Delete merged branches" needs, and,
-/// while the "Yours, Pull requests merged" switch is on, those whose head branch was last seen,
+/// while an On Auto-done rule can match such a pull request, those whose head branch was last seen,
 /// because it may be gone by now.
 pub fn candidates(conn: &Connection) -> rusqlite::Result<Vec<Candidate>> {
-    let switch_on = auto_done_rules::list(conn)?
-        .iter()
-        .any(|row| row.rule == AutoDoneRule::YourPrMerged);
+    let rule_waits = auto_done::AutoDoneRules::load(conn)?.can_match_own_merged_pull_request();
     #[derive(Default)]
     struct Facts {
         is_author: bool,
@@ -73,7 +70,7 @@ pub fn candidates(conn: &Connection) -> rusqlite::Result<Vec<Candidate>> {
                 && facts.is_merged
                 && match facts.head_branch_exists {
                     None => true,
-                    Some(exists) => exists && switch_on,
+                    Some(exists) => exists && rule_waits,
                 }
         })
         .map(|(candidate, _)| candidate)
@@ -184,7 +181,7 @@ fn store_answers(
     }
     with_db(db, stopped, |conn| {
         let tx = conn.transaction()?;
-        let switches = auto_done::AutoDoneSwitches::load(&tx)?;
+        let rules = auto_done::AutoDoneRules::load(&tx)?;
         let mut changed = false;
         for (candidate, facts) in answered {
             for thread_id in &candidate.thread_ids {
@@ -206,7 +203,7 @@ fn store_answers(
             changed |= auto_done::apply(
                 &tx,
                 &candidate.thread_ids[0],
-                &switches,
+                &rules,
                 auto_done::Trigger::Sync,
                 Timestamp::now(),
             )?;
@@ -221,8 +218,9 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::db::auto_done_rules;
-    use crate::db::test_support::temp_db;
+    use crate::db::auto_done_filters;
+    use crate::db::test_support::{YOUR_PR_MERGED, add_auto_done_rule, temp_db};
+    use crate::dto::CanonicalAutoDoneFilter;
     use crate::github::test_support::{
         AliasAnswer, BatchResponder, batch_numbers, head_ref_json, mock_client,
         protected_head_ref_json, set_head_branch,
@@ -250,14 +248,9 @@ mod tests {
         .unwrap();
     }
 
-    fn switch_on(conn: &Connection) {
-        auto_done_rules::set(
-            conn,
-            AutoDoneRule::YourPrMerged,
-            true,
-            ENABLED_AT.parse::<Timestamp>().unwrap(),
-        )
-        .unwrap();
+    fn add_merged_rule(conn: &Connection) {
+        let now = ENABLED_AT.parse::<Timestamp>().unwrap();
+        add_auto_done_rule(conn, YOUR_PR_MERGED, now);
     }
 
     fn column(db: &ClosableDb, id: &str, column: &str) -> Option<i64> {
@@ -383,7 +376,7 @@ mod tests {
             number,
         };
         assert_eq!(candidates(&conn).unwrap(), [candidate("unchecked", 5)]);
-        switch_on(&conn);
+        add_merged_rule(&conn);
         assert_eq!(
             candidates(&conn).unwrap(),
             [candidate("match", 1), candidate("unchecked", 5)]
@@ -403,7 +396,7 @@ mod tests {
     #[test]
     fn should_ask_once_per_row_unless_one_of_its_notifications_has_the_answer() {
         // The `head_branch_exists` of two runs of one pull request, and whether it is asked about
-        // with the switch Off and On.
+        // without and with a rule for the user's merged pull requests.
         let cases = [
             (None, None, true, true),
             (Some(true), None, false, true),
@@ -438,7 +431,7 @@ mod tests {
                 expected(asked_off),
                 "{first:?} {second:?}"
             );
-            switch_on(&conn);
+            add_merged_rule(&conn);
             assert_eq!(
                 candidates(&conn).unwrap(),
                 expected(asked_on),
@@ -447,8 +440,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn should_ask_about_an_existing_branch_only_while_a_rule_can_match_the_merge() {
+        let you = json!({"field": "author", "op": "any", "values": [{"group": "you"}]});
+        let people = json!({"field": "author", "op": "any", "values": [{"group": "people"}]});
+        let label = json!({"field": "label", "op": "any", "values": ["bug"]});
+        let issue = json!({"field": "type", "op": "any", "values": ["issue"]});
+        let closed = json!({"field": "status", "op": "any", "values": ["closed"]});
+        let cases = [
+            ("no type or status", json!([you, label]), true),
+            ("without You", json!([people, label]), false),
+            ("issues only", json!([you, issue]), false),
+            ("closed only", json!([you, closed]), false),
+        ];
+        for (name, conditions, asked) in cases {
+            let (_dir, conn) = temp_db();
+            insert_pr(&conn, "t1", "r", 1);
+            let document =
+                serde_json::from_value(json!({"match": "all", "conditions": conditions})).unwrap();
+            let filter = CanonicalAutoDoneFilter::new(document).unwrap();
+            auto_done_filters::add(&conn, &filter, ENABLED_AT.parse().unwrap()).unwrap();
+
+            assert_eq!(
+                candidates(&conn).unwrap().len(),
+                usize::from(asked),
+                "{name}"
+            );
+        }
+    }
+
     #[tokio::test]
-    async fn should_offer_to_delete_a_branch_that_exists_while_the_switch_is_off() {
+    async fn should_offer_to_delete_a_branch_that_exists_with_no_rule() {
         let server = MockServer::start().await;
         mount_branch_batch(&server, |_| head_ref(true), 4000).await;
         let (_dir, conn) = temp_db();
@@ -476,7 +498,7 @@ mod tests {
         let server = MockServer::start().await;
         mount_branch_batch(&server, |_| head_ref(false), 4000).await;
         let (_dir, conn) = temp_db();
-        switch_on(&conn);
+        add_merged_rule(&conn);
         let db = Mutex::new(Some(conn));
 
         let run = run(&server, &db).await;
@@ -486,7 +508,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_send_no_request_while_the_switch_is_off() {
+    async fn should_send_no_request_with_no_rule() {
         let server = MockServer::start().await;
         mount_branch_batch(&server, |_| head_ref(false), 4000).await;
         let (_dir, conn) = temp_db();
@@ -504,7 +526,7 @@ mod tests {
         let server = MockServer::start().await;
         mount_branch_batch(&server, |number| head_ref(number != 1), 4000).await;
         let (_dir, conn) = temp_db();
-        switch_on(&conn);
+        add_merged_rule(&conn);
         insert_pr(&conn, "gone", "r", 1);
         insert_pr(&conn, "kept", "r", 2);
         let db = Mutex::new(Some(conn));
@@ -537,7 +559,7 @@ mod tests {
         )
         .await;
         let (_dir, conn) = temp_db();
-        switch_on(&conn);
+        add_merged_rule(&conn);
         insert_pr(&conn, "open", "r", 1);
         insert_pr(&conn, "protected", "r", 2);
         insert_pr(&conn, "gone", "r", 3);
@@ -557,7 +579,7 @@ mod tests {
         let server = MockServer::start().await;
         mount_branch_batch(&server, |_| head_ref(false), 4000).await;
         let (_dir, conn) = temp_db();
-        switch_on(&conn);
+        add_merged_rule(&conn);
         insert_pr(&conn, "old", "r", 1);
         conn.execute(
             "UPDATE thread SET updated_at = '2026-11-01T00:00:00Z' WHERE id = 'old'",
@@ -578,7 +600,7 @@ mod tests {
         let server = MockServer::start().await;
         mount_branch_batch(&server, |_| head_ref(true), 4000).await;
         let (_dir, conn) = temp_db();
-        switch_on(&conn);
+        add_merged_rule(&conn);
         insert_pr(&conn, "a", "alpha", 1);
         insert_pr(&conn, "b", "beta", 2);
         let db = Mutex::new(Some(conn));
@@ -604,7 +626,7 @@ mod tests {
         let server = MockServer::start().await;
         mount_branch_batch(&server, |_| head_ref(true), 4000).await;
         let (_dir, conn) = temp_db();
-        switch_on(&conn);
+        add_merged_rule(&conn);
         for number in 1..=101 {
             insert_pr(&conn, &format!("t{number}"), "r", number);
         }
@@ -638,7 +660,7 @@ mod tests {
         )
         .await;
         let (_dir, conn) = temp_db();
-        switch_on(&conn);
+        add_merged_rule(&conn);
         insert_pr(&conn, "lost", "r", 1);
         insert_pr(&conn, "gone", "r", 2);
         let db = Mutex::new(Some(conn));
@@ -656,7 +678,7 @@ mod tests {
         let server = MockServer::start().await;
         mount_branch_batch(&server, |_| head_ref(false), MIN_BUDGET - 1).await;
         let (_dir, conn) = temp_db();
-        switch_on(&conn);
+        add_merged_rule(&conn);
         for number in 1..=101 {
             insert_pr(&conn, &format!("t{number}"), "r", number);
         }
@@ -700,7 +722,7 @@ mod tests {
             .mount(&server)
             .await;
         let (_dir, conn) = temp_db();
-        switch_on(&conn);
+        add_merged_rule(&conn);
         insert_pr(&conn, "t1", "r", 1);
         let db = Mutex::new(Some(conn));
 

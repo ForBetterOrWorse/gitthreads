@@ -221,12 +221,12 @@ fn queue_after_delete(conn: &mut Connection, thread_id: &str) -> rusqlite::Resul
             params![id],
         )?;
     }
-    let switches = auto_done::AutoDoneSwitches::load(&tx)?;
-    let queued = !switches.is_empty()
+    let rules = auto_done::AutoDoneRules::load(&tx)?;
+    let queued = !rules.is_empty()
         && auto_done::apply(
             &tx,
             thread_id,
-            &switches,
+            &rules,
             auto_done::Trigger::UserAction,
             Timestamp::now(),
         )?;
@@ -478,11 +478,9 @@ mod tests {
     };
     use crate::conversation::fetch::cached;
     use crate::conversation::normalize::CONVERSATION_FORMAT;
-    use crate::db::auto_done_rules;
-    use crate::db::test_support::temp_db;
+    use crate::db::test_support::{YOUR_PR_MERGED, add_auto_done_rule, temp_db};
     use crate::diagnostics::event::OfflineCause;
     use crate::diagnostics::test_log::lines_on_this_thread;
-    use crate::dto::AutoDoneRule;
     use crate::dto::{Account, ConversationBranch, ConversationKind, ConversationState};
     use crate::github::test_support::mock_client;
     use crate::state::ClosableDb;
@@ -789,9 +787,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_store_the_gone_branch_and_queue_the_users_merged_pull_request_only_with_the_switch_on()
+    async fn should_store_the_gone_branch_and_queue_the_users_merged_pull_request_only_with_a_rule_on()
      {
-        for (switch_on, expect_queued) in [(true, true), (false, false)] {
+        for (rule_on, expect_queued) in [(true, true), (false, false)] {
             let server = MockServer::start().await;
             mount_fetch(&server, pull_request(json!({}))).await;
             mount_delete(
@@ -809,14 +807,12 @@ mod tests {
                     [],
                 )
                 .unwrap();
-                if switch_on {
-                    auto_done_rules::set(
+                if rule_on {
+                    add_auto_done_rule(
                         conn,
-                        AutoDoneRule::YourPrMerged,
-                        true,
+                        YOUR_PR_MERGED,
                         "2026-11-10T00:00:00Z".parse::<Timestamp>().unwrap(),
-                    )
-                    .unwrap();
+                    );
                 }
             }
 
@@ -838,14 +834,14 @@ mod tests {
                     |row| row.get(0),
                 )
                 .unwrap();
-            assert_eq!(branch_exists, Some(0), "switch on: {switch_on}");
-            assert_eq!(queued, expect_queued, "switch on: {switch_on}");
-            assert_eq!(in_queue, i64::from(expect_queued), "switch on: {switch_on}");
+            assert_eq!(branch_exists, Some(0), "rule on: {rule_on}");
+            assert_eq!(queued, expect_queued, "rule on: {rule_on}");
+            assert_eq!(in_queue, i64::from(expect_queued), "rule on: {rule_on}");
         }
     }
 
     #[tokio::test]
-    async fn should_queue_a_merged_pull_request_last_updated_before_the_switch_was_turned_on() {
+    async fn should_queue_a_merged_pull_request_last_updated_before_the_rule_was_turned_on() {
         let server = MockServer::start().await;
         mount_fetch(&server, pull_request(json!({}))).await;
         mount_delete(
@@ -864,13 +860,11 @@ mod tests {
                 [],
             )
             .unwrap();
-            auto_done_rules::set(
+            add_auto_done_rule(
                 conn,
-                AutoDoneRule::YourPrMerged,
-                true,
+                YOUR_PR_MERGED,
                 "2026-11-10T00:00:00Z".parse::<Timestamp>().unwrap(),
-            )
-            .unwrap();
+            );
         }
 
         let queued = run(&server, &db).await.unwrap();
@@ -1315,13 +1309,11 @@ mod tests {
                 [],
             )
             .unwrap();
-            auto_done_rules::set(
+            add_auto_done_rule(
                 conn,
-                AutoDoneRule::YourPrMerged,
-                true,
+                YOUR_PR_MERGED,
                 "2026-11-10T00:00:00Z".parse::<Timestamp>().unwrap(),
-            )
-            .unwrap();
+            );
         }
         // t1: the branch is gone. t2: a rule refuses. t3: GitHub refuses. t4: deleted.
         mount_fetch_for(&server, 1, json!({"headRef": null})).await;
@@ -1396,13 +1388,11 @@ mod tests {
                         head_branch_deletable = 1",
                 )
                 .unwrap();
-                auto_done_rules::set(
+                add_auto_done_rule(
                     conn,
-                    AutoDoneRule::YourPrMerged,
-                    true,
+                    YOUR_PR_MERGED,
                     "2026-11-10T00:00:00Z".parse::<Timestamp>().unwrap(),
-                )
-                .unwrap();
+                );
             }
             mount_fetch_for(
                 &server,
