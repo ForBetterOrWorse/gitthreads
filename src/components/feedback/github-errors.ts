@@ -511,6 +511,11 @@ export function describeBlockedShortcut(kind: TriageKind, offlineCause: OfflineC
   }
 }
 
+/** What a screen reader hears when a shortcut key asks to change the subscription of threads that have none to change. */
+export function describeNoSubscription(kind: 'subscribe' | 'unsubscribe'): string {
+  return kind === 'subscribe' ? 'Nothing to subscribe to.' : 'Nothing to unsubscribe from.';
+}
+
 /** The reason a button that needs GitHub is unavailable: offline, or until the shown rate limit ends. `null` when GitHub is reachable. */
 export function describeUnavailable(offlineCause: OfflineCause | null, rateLimitResumeAt: string | null): string | null {
   if (offlineCause !== null) {

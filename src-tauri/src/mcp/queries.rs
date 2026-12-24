@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use jiff::Timestamp;
 use regex::Regex;
 use rusqlite::{Connection, params};
 use serde::Serialize;
@@ -227,7 +226,7 @@ pub fn inbox_summary(conn: &Connection, mock_mode: bool) -> Result<InboxSummary,
         last_updated_at: ctx.last_updated_at,
         account: AgentAccount { login: ctx.login },
         mock_mode,
-        unread_count: threads::unread_item_count(conn)?,
+        unread_count: threads::count_unread(&rows),
         attention,
         bookmarked_count: rows.iter().filter(|thread| thread.bookmarked).count() as i64,
     })
@@ -311,7 +310,9 @@ pub fn list_threads(
     })
 }
 
-/// A thread the app shows: not Done, or bookmarked. Other stored threads count as not found.
+/// The inbox row that the notification `thread_id` belongs to. A row the app doesn't show, neither
+/// in the inbox nor bookmarked, counts as not found. The conversation and latest comment are those
+/// stored under the row's id.
 pub fn get_thread(conn: &Connection, thread_id: &str) -> Result<ThreadDetail, McpQueryError> {
     let ctx = context(conn)?;
     let thread = threads::list_for_ui_ids(conn, &[thread_id.to_owned()])?
@@ -319,13 +320,14 @@ pub fn get_thread(conn: &Connection, thread_id: &str) -> Result<ThreadDetail, Mc
         .ok_or(McpQueryError::ThreadNotFound)?;
     let latest_comment_body: Option<String> = conn.query_row(
         "SELECT latest_comment_body FROM thread WHERE id = ?1",
-        params![thread_id],
+        params![thread.id],
         |row| row.get(0),
     )?;
-    let stored = conversations::get(conn, thread_id)?;
-    let conversation = stored
-        .and_then(|stored| serde_json::from_str::<Conversation>(&stored.payload_json).ok())
-        .map(|conversation| agent_conversation(conversation, &thread.updated_at));
+    let conversation = conversations::get(conn, &thread.id)?.and_then(|stored| {
+        let conversation = serde_json::from_str::<Conversation>(&stored.payload_json).ok()?;
+        let is_stale = !stored.is_current_for(&thread.updated_at);
+        Some(agent_conversation(conversation, is_stale))
+    });
     let cached = cached_conversation_ids(conn)?;
     Ok(ThreadDetail {
         last_updated_at: ctx.last_updated_at,
@@ -335,17 +337,7 @@ pub fn get_thread(conn: &Connection, thread_id: &str) -> Result<ThreadDetail, Mc
     })
 }
 
-fn is_newer(candidate: &str, baseline: &str) -> bool {
-    match (
-        candidate.parse::<Timestamp>(),
-        baseline.parse::<Timestamp>(),
-    ) {
-        (Ok(candidate), Ok(baseline)) => candidate > baseline,
-        _ => candidate > baseline,
-    }
-}
-
-fn agent_conversation(conversation: Conversation, thread_updated_at: &str) -> AgentConversation {
+fn agent_conversation(conversation: Conversation, is_stale: bool) -> AgentConversation {
     let omitted_items = conversation
         .items
         .len()
@@ -353,7 +345,7 @@ fn agent_conversation(conversation: Conversation, thread_updated_at: &str) -> Ag
     AgentConversation {
         kind: conversation.kind,
         state: conversation.state,
-        is_stale: is_newer(thread_updated_at, &conversation.fetched_for_updated_at),
+        is_stale,
         fetched_for_updated_at: conversation.fetched_for_updated_at,
         omitted_items,
         items: conversation
@@ -803,15 +795,12 @@ mod tests {
             replies_missing: false,
             fetched_for_updated_at: fetched_for.into(),
         };
-        conversations::put(
+        conversations::test_support::put_in_current_format(
             conn,
             id,
             fetched_for,
-            1,
             &serde_json::to_string(&conversation).unwrap(),
-            0,
-        )
-        .unwrap();
+        );
     }
 
     #[test]
@@ -910,6 +899,39 @@ mod tests {
         let detail = get_thread(&conn, "a").unwrap();
         assert!(detail.conversation.unwrap().is_stale);
         assert!(detail.thread.has_cached_conversation);
+    }
+
+    #[test]
+    fn should_read_a_pull_request_by_the_id_of_any_of_its_notifications() {
+        let (_dir, conn) = temp_db();
+        seed_account(&conn);
+        insert(&conn, &Row::new("own", "2026-11-17T06:00:00Z"));
+        insert(&conn, &Row::new("run", "2026-11-17T07:00:00Z"));
+        conn.execute_batch(
+            "UPDATE thread SET subject_type = 'PullRequest', latest_comment_body = 'Ship it'
+             WHERE id = 'own';
+             UPDATE thread SET subject_type = 'CheckSuite', subject_number = NULL, ci_pr_number = 12,
+                 ci_pr_checked_for = updated_at, ci_outcome = 'failure'
+             WHERE id = 'run';",
+        )
+        .unwrap();
+        // The failed run moves the row, so only a copy read for the run's time is current.
+        for (fetched_for, is_stale) in [
+            ("2026-11-17T06:00:00Z", true),
+            ("2026-11-17T07:00:00Z", false),
+        ] {
+            store_conversation(&conn, "own", fetched_for, vec![]);
+
+            let detail = get_thread(&conn, "run").unwrap();
+
+            assert_eq!(detail.thread.thread.id, "own");
+            assert_eq!(detail.latest_comment_body.as_deref(), Some("Ship it"));
+            assert_eq!(
+                detail.conversation.unwrap().is_stale,
+                is_stale,
+                "{fetched_for}"
+            );
+        }
     }
 
     #[test]

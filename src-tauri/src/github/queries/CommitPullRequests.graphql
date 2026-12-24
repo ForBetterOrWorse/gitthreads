@@ -1,0 +1,17 @@
+query CommitPullRequests($owner: String!, $name: String!, $oid: GitObjectID!) {
+  rateLimit {
+    cost
+    remaining
+  }
+  repository(owner: $owner, name: $name) {
+    object(oid: $oid) {
+      ... on Commit {
+        associatedPullRequests(first: 10) {
+          nodes {
+            ...CommitPullRequestFields
+          }
+        }
+      }
+    }
+  }
+}

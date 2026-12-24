@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
 use rusqlite::{
@@ -7,12 +7,13 @@ use rusqlite::{
 
 use crate::classify::attention::{is_checkable, needs_events};
 use crate::conversation::ci_run::{CiMatch, CiTitle, parse_title};
+use crate::db::rows::{self, Member, Part, ROW_KEY_SQL, Standing};
 use crate::db::{action_queue, attention_events, update_events};
 use crate::dto::{
-    AttentionCategory, AuthorAssociation, CloseReason, OwnerType, ParseEnumError, SubjectState,
+    AuthorAssociation, CiRunOutcome, CloseReason, OwnerType, ParseEnumError, SubjectState,
     SubjectType, Thread, ThreadCheckStatus,
 };
-use crate::github::graphql::{BotAuthor, PullRequestStatus, ThreadAuthor};
+use crate::github::graphql::{BotAuthor, LinkedPullRequest, PullRequestStatus, ThreadAuthor};
 use crate::github::notification::Notification;
 use crate::timestamp::rfc3339_secs;
 
@@ -203,24 +204,98 @@ pub fn upsert_from_notification(
     })
 }
 
+/// Whether the run of the CI thread row aliased `t` is loud, as SQL: any outcome but success,
+/// cancelled, and skipped, which are quiet. An unknown outcome is loud.
+macro_rules! loud_run_sql {
+    () => {
+        "COALESCE(t.ci_outcome NOT IN ('success', 'cancelled', 'skipped'), 1)"
+    };
+}
+
+pub(crate) const LOUD_RUN_SQL: &str = loud_run_sql!();
+
+/// Whether the thread row aliased `t` is a CI notification whose run is not loud, as SQL.
+const QUIET_RUN_SQL: &str = concat!(
+    "(t.subject_type = 'CheckSuite' AND NOT ",
+    loud_run_sql!(),
+    ")"
+);
+
+/// Whether the thread row aliased `t`, with its `action_queue` row aliased `q`, is Done or hidden
+/// by a queued Done, as SQL.
+fn done_sql() -> String {
+    format!("(t.is_done OR {})", action_queue::hides_as_done())
+}
+
+/// Reads the `Standing` of a query row with the columns `done`, `checked`, `bookmarked`, and
+/// `quiet_run`.
+fn standing(row: &Row) -> rusqlite::Result<Standing> {
+    Ok(Standing {
+        done: row.get("done")?,
+        checked: row.get("checked")?,
+        bookmarked: row.get("bookmarked")?,
+        quiet_run: row.get("quiet_run")?,
+    })
+}
+
+/// Whether the run of the CI thread row aliased `t` is settled, as SQL: the checks of its pull
+/// request passed since, or the pull request is merged or closed.
+macro_rules! settled_run_sql {
+    () => {
+        "(t.ci_passed_since = 1 OR (t.ci_pr_number IS NOT NULL
+            AND COALESCE(t.subject_state IN ('merged', 'closed'), 0)))"
+    };
+}
+
 /// Whether the thread row aliased `t` is unread, as SQL: marked unread in the app, or unread on
 /// GitHub with a real update after the attention anchor (or never read). A notification GitHub raised
-/// for housekeeping alone, such as a label change, leaves a read thread read. Callers that apply the
-/// action queue add its queued read themselves.
-pub(crate) const THREAD_UNREAD_SQL: &str = "(t.local_unread = 1 OR (t.unread_remote = 1 AND (
+/// for housekeeping alone, such as a label change, leaves a read thread read. A CI thread is unread
+/// on GitHub's word only while its run is loud and not settled. Callers that apply the action queue
+/// add its queued read themselves.
+pub(crate) const THREAD_UNREAD_SQL: &str = concat!(
+    "(t.local_unread = 1 OR (t.unread_remote = 1 AND (
         COALESCE(t.unread_since, t.last_read_at) IS NULL
-        OR julianday(t.activity_at) > julianday(COALESCE(t.unread_since, t.last_read_at)))))";
+        OR julianday(t.activity_at) > julianday(COALESCE(t.unread_since, t.last_read_at)))
+      AND (t.subject_type <> 'CheckSuite' OR (",
+    loud_run_sql!(),
+    "
+        AND NOT ",
+    settled_run_sql!(),
+    "))))"
+);
 
 /// Whether the thread row aliased `t` can show, as SQL. A row the activity check has not read yet
-/// has no `activity_at`, and waits until the check tells whether it holds a real update.
-const THREAD_CHECKED_SQL: &str = "t.activity_at IS NOT NULL";
+/// has no `activity_at`, and waits until the check tells whether it holds a real update. A live CI
+/// thread also waits for its first pull request lookup, which decides what it shows as. A later
+/// update keeps it showing. No lookup reads a Done row, so a Done one doesn't wait.
+const THREAD_CHECKED_SQL: &str = "(t.activity_at IS NOT NULL AND (t.subject_type <> 'CheckSuite'
+    OR t.is_done = 1 OR t.ci_pr_checked_for IS NOT NULL))";
 
-/// The threads that have a check status, over `thread t`: open pull requests that are not Done and
-/// are the user's or in a repository they can write to. A check status run asks about these only.
-/// The status of any other thread is not listed, and a run stores none for it.
-pub(crate) const HAS_CHECK_STATUS_SQL: &str = "(t.subject_type = 'PullRequest' \
-    AND t.subject_state = 'open' AND t.is_done = 0 \
-    AND (t.is_author = 1 OR t.can_write_base = 1) AND t.subject_number IS NOT NULL)";
+/// The type, title, and number the row aliased `t` shows, as SQL. A CI thread tied to a pull request
+/// shows as that pull request.
+pub(crate) const SHOWN_TYPE_SQL: &str =
+    "CASE WHEN t.ci_pr_number IS NULL THEN t.subject_type ELSE 'PullRequest' END";
+pub(crate) const SHOWN_TITLE_SQL: &str = "COALESCE(t.ci_pr_title, t.subject_title)";
+pub(crate) const SHOWN_NUMBER_SQL: &str = "COALESCE(t.ci_pr_number, t.subject_number)";
+
+/// Whether the user opened the pull request of the thread aliased `t` or can write to its repository,
+/// as SQL.
+macro_rules! actionable_sql {
+    () => {
+        "(t.is_author = 1 OR t.can_write_base = 1)"
+    };
+}
+
+/// The threads whose stored check status is listed, over `thread t`: open pull requests, and CI
+/// threads tied to one, that are not Done and are the user's or in a repository they can write to.
+/// Checks matter only to someone who can act on them.
+const LISTS_CHECK_STATUS_SQL: &str = concat!(
+    "(((t.subject_type = 'PullRequest'
+        AND t.subject_number IS NOT NULL) OR t.ci_pr_number IS NOT NULL)
+      AND t.subject_state = 'open' AND t.is_done = 0 AND ",
+    actionable_sql!(),
+    ")"
+);
 
 /// The "New since you last read" anchor: the read time saved before the app marked the thread read,
 /// else GitHub's last read time. `None` when the thread was never read. `Err(QueryReturnedNoRows)`
@@ -491,17 +566,36 @@ pub struct CiLinkThread {
     pub title: CiTitle,
 }
 
-/// CI threads not Done whose workflow run was not looked up at their current `updated_at`, newest
-/// first. A thread whose title is not a CI title is skipped, and does not count toward `limit`.
-pub fn ci_link_queue(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<CiLinkThread>> {
-    let mut stmt = conn.prepare(
+/// The CI threads not Done whose workflow run was not looked up at their current `updated_at`.
+#[derive(Debug, Default)]
+pub struct CiLinkQueue {
+    /// Newest first.
+    pub threads: Vec<CiLinkThread>,
+    /// The id and `updated_at` of each whose title is not a CI title, so nothing can be asked
+    /// about it.
+    pub unreadable: Vec<(String, String)>,
+}
+
+/// Which rows of `thread` wait for their lookup, with the CI subject type as `?1`.
+const CI_WAITING_SQL: &str =
+    "is_done = 0 AND subject_type = ?1 AND ci_pr_checked_for IS NOT updated_at";
+
+/// How many threads `ci_link_queue` holds.
+pub fn ci_waiting_count(conn: &Connection) -> rusqlite::Result<u32> {
+    conn.query_row(
+        &format!("SELECT COUNT(*) FROM thread WHERE {CI_WAITING_SQL}"),
+        params![SubjectType::CheckSuite.as_str()],
+        |row| row.get(0),
+    )
+}
+
+pub fn ci_link_queue(conn: &Connection) -> rusqlite::Result<CiLinkQueue> {
+    let mut stmt = conn.prepare(&format!(
         "SELECT id, repo_owner, repo_name, updated_at, subject_title
          FROM thread
-         WHERE is_done = 0
-           AND subject_type = ?1
-           AND ci_pr_checked_for IS NOT updated_at
-         ORDER BY updated_at DESC, id",
-    )?;
+         WHERE {CI_WAITING_SQL}
+         ORDER BY updated_at DESC, id"
+    ))?;
     let rows = stmt.query_map(params![SubjectType::CheckSuite.as_str()], |row| {
         Ok((
             row.get::<_, String>(0)?,
@@ -511,41 +605,87 @@ pub fn ci_link_queue(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Ci
             row.get::<_, String>(4)?,
         ))
     })?;
-    let mut queue = Vec::with_capacity(limit);
+    let mut queue = CiLinkQueue::default();
     for row in rows {
         let (id, repo_owner, repo_name, updated_at, title) = row?;
         let Some(title) = parse_title(&title) else {
+            queue.unreadable.push((id, updated_at));
             continue;
         };
-        queue.push(CiLinkThread {
+        queue.threads.push(CiLinkThread {
             id,
             repo_owner,
             repo_name,
             updated_at,
             title,
         });
-        if queue.len() == limit {
-            break;
-        }
     }
     Ok(queue)
 }
 
-/// Stores the run a CI thread's notification was about (`None` when the match was not read), and the
-/// `updated_at` it was looked up at. `from_viewer_pr` decides the thread's home list. Returns whether
-/// it changed.
+/// The numbers of the pull requests that stored CI threads name for a run of commit `head_sha` on
+/// `branch`, Done threads included.
+pub fn ci_pull_request_numbers(
+    conn: &Connection,
+    repo_owner: &str,
+    repo_name: &str,
+    branch: &str,
+    head_sha: &str,
+) -> rusqlite::Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT ci_pr_number, subject_title
+         FROM thread
+         WHERE subject_type = ?1 AND repo_owner = ?2 AND repo_name = ?3 AND ci_run_head_sha = ?4
+           AND ci_pr_number IS NOT NULL",
+    )?;
+    let rows = stmt.query_map(
+        params![
+            SubjectType::CheckSuite.as_str(),
+            repo_owner,
+            repo_name,
+            head_sha
+        ],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+    )?;
+    let mut numbers = Vec::new();
+    for row in rows {
+        let (number, title) = row?;
+        if parse_title(&title).is_some_and(|title| title.branch == branch) {
+            numbers.push(number);
+        }
+    }
+    Ok(numbers)
+}
+
+/// Stores how the run of a CI thread's notification ended, the run it was about (`None` when the
+/// match was not read), the pull request the run belongs to, and the `updated_at` they were looked up
+/// at. The outcome is `None` when the title can't be read. `from_viewer_pr` decides the thread's
+/// home list. Returns whether the thread may list differently, which includes its first lookup,
+/// because that one makes it show. A new `updated_at` is a new run or a rerun, so checks that passed
+/// before it no longer settle a failure.
 pub fn store_ci_link(
     conn: &Connection,
     id: &str,
+    outcome: Option<CiRunOutcome>,
     ci_match: Option<&CiMatch>,
     from_viewer_pr: bool,
+    pull_request: Option<&LinkedPullRequest>,
     checked_for: &str,
 ) -> rusqlite::Result<bool> {
-    let changed = conn.query_row(
-        "SELECT ci_from_viewer_pr IS NOT ?2 FROM thread WHERE id = ?1",
-        params![id, from_viewer_pr],
-        |row| row.get(0),
+    let outcome = outcome.map(CiRunOutcome::github_value);
+    let (shows_differently, old_number) = conn.query_row(
+        "SELECT ci_pr_checked_for IS NULL OR ci_from_viewer_pr IS NOT ?2 OR ci_outcome IS NOT ?3,
+            ci_pr_number
+         FROM thread WHERE id = ?1",
+        params![id, from_viewer_pr, outcome],
+        |row| Ok((row.get::<_, bool>(0)?, row.get::<_, Option<i64>>(1)?)),
     )?;
+    let number = pull_request.map(|pull_request| pull_request.number);
+    if number != old_number {
+        // The saved conversation is of the run, or of another pull request.
+        conn.execute("DELETE FROM conversation WHERE thread_id = ?1", params![id])?;
+    }
+    store_ci_pull_request(conn, id, pull_request)?;
     let (kind, run) = match ci_match {
         Some(CiMatch::One(run)) => (Some("one"), Some(run)),
         Some(CiMatch::None) => (Some("none"), None),
@@ -555,7 +695,9 @@ pub fn store_ci_link(
     conn.execute(
         "UPDATE thread SET ci_pr_checked_for = ?2, ci_run_match = ?3, ci_run_id = ?4,
             ci_run_number = ?5, ci_run_html_url = ?6, ci_run_head_sha = ?7,
-            ci_run_commit_headline = ?8, ci_run_started_at = ?9, ci_from_viewer_pr = ?10
+            ci_run_commit_headline = ?8, ci_run_started_at = ?9, ci_from_viewer_pr = ?10,
+            ci_outcome = ?11,
+            ci_passed_since = CASE WHEN ci_pr_checked_for IS ?2 THEN ci_passed_since ELSE 0 END
          WHERE id = ?1",
         params![
             id,
@@ -568,9 +710,48 @@ pub fn store_ci_link(
             run.map(|run| run.commit_headline.as_str()),
             run.and_then(|run| run.started_at.as_deref()),
             from_viewer_pr,
+            outcome,
         ],
     )?;
-    Ok(changed)
+    Ok(shows_differently || number.is_some() || old_number.is_some())
+}
+
+/// Stores the facts of the pull request a CI thread shows as, or clears them.
+fn store_ci_pull_request(
+    conn: &Connection,
+    id: &str,
+    pull_request: Option<&LinkedPullRequest>,
+) -> rusqlite::Result<()> {
+    let facts = pull_request.map(|pull_request| &pull_request.facts);
+    let author = facts.and_then(|facts| facts.author.as_ref());
+    let bot = facts.and_then(|facts| facts.bot.as_ref());
+    conn.execute(
+        "UPDATE thread SET ci_pr_number = ?2, ci_pr_title = ?3, is_author = ?4,
+            subject_state = ?5, is_draft = ?6, opened_by_bot = ?7, author_login = ?8,
+            author_avatar_url = ?9, author_association = ?10, can_write_base = ?11,
+            bot_login = ?12, bot_avatar_url = ?13
+         WHERE id = ?1",
+        params![
+            id,
+            pull_request.map(|pull_request| pull_request.number),
+            pull_request.map(|pull_request| pull_request.title.as_str()),
+            facts.is_some_and(|facts| facts.is_author),
+            facts
+                .and_then(|facts| facts.state)
+                .map(SubjectState::as_str),
+            facts.is_some_and(|facts| facts.is_draft),
+            bot.is_some(),
+            author.map(|author| author.login.as_str()),
+            author.map(|author| author.avatar_url.as_str()),
+            author
+                .and_then(|author| author.association)
+                .map(AuthorAssociation::as_str),
+            facts.is_some_and(|facts| facts.can_write_base),
+            bot.map(|bot| bot.login.as_str()),
+            bot.map(|bot| bot.avatar_url.as_str()),
+        ],
+    )?;
+    Ok(())
 }
 
 /// Puts every thread that is not Done back in the activity-check queue. Stored update events and head
@@ -616,28 +797,63 @@ pub fn requeue_full_checks(conn: &Connection) -> rusqlite::Result<usize> {
     Ok(ids.len())
 }
 
-/// Stores an open pull request's draft flag, and its combined check status when it has one, and
-/// reports whether either changed. Neither is an update to the thread, so nothing else is written.
+/// What storing an answer about a pull request did to one of its notifications.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusWrite {
+    /// Whether anything the inbox shows or counts changed.
+    pub changed: bool,
+    /// The state the notification has now, when the answer changed it.
+    pub new_state: Option<SubjectState>,
+}
+
+/// Stores what GitHub says of a pull request on one of its notifications: the state, and while it is
+/// open the draft flag and the combined check status. Passing checks settle the failed run of a
+/// CI notification, unless it failed at startup: such a run adds no check to the commit, so passing
+/// checks say nothing about it. None of it is an update to the thread, and nothing here makes one
+/// unread. GitHub doesn't update a pull request's notification when the user merges it, so this is
+/// how the app learns of that merge.
 pub fn set_pull_request_status(
     conn: &Connection,
     id: &str,
     status: PullRequestStatus,
-) -> rusqlite::Result<bool> {
+) -> rusqlite::Result<StatusWrite> {
     let checks = status.checks.map(|checks| match checks {
         ThreadCheckStatus::Passing => "passing",
         ThreadCheckStatus::Failing => "failing",
         ThreadCheckStatus::Running => "running",
     });
-    let changed = conn.execute(
+    // First, because the draft flag and the check status belong to an open pull request only.
+    let state_changed = conn.execute(
+        "UPDATE thread SET subject_state = ?2
+         WHERE id = ?1 AND ?2 IS NOT NULL AND subject_state IS NOT ?2",
+        params![id, status.state.map(SubjectState::as_str)],
+    )? > 0;
+    let is_draft = "(?2 AND t.subject_state IS 'open')";
+    let check_status = "CASE WHEN t.subject_state IS 'open' THEN ?3 END";
+    let passed_since = format!(
+        "(t.ci_passed_since OR (?4 AND t.ci_pr_number IS NOT NULL AND {LOUD_RUN_SQL}
+            AND t.ci_outcome IS NOT 'startup_failure'))"
+    );
+    let rest_changed = conn.execute(
         &format!(
             "UPDATE thread AS t
-             SET is_draft = ?2, check_status = CASE WHEN {HAS_CHECK_STATUS_SQL} THEN ?3 END
-             WHERE t.id = ?1 AND (t.is_draft IS NOT ?2
-                OR t.check_status IS NOT CASE WHEN {HAS_CHECK_STATUS_SQL} THEN ?3 END)"
+             SET is_draft = {is_draft}, check_status = {check_status},
+                ci_passed_since = {passed_since}
+             WHERE t.id = ?1 AND (t.is_draft IS NOT {is_draft}
+                OR t.check_status IS NOT {check_status}
+                OR t.ci_passed_since IS NOT {passed_since})"
         ),
-        params![id, status.is_draft, checks],
-    )?;
-    Ok(changed > 0)
+        params![
+            id,
+            status.is_draft,
+            checks,
+            status.checks == Some(ThreadCheckStatus::Passing)
+        ],
+    )? > 0;
+    Ok(StatusWrite {
+        changed: state_changed || rest_changed,
+        new_state: status.state.filter(|_| state_changed),
+    })
 }
 
 pub fn set_subject_number(conn: &Connection, id: &str, number: i64) -> rusqlite::Result<()> {
@@ -648,34 +864,66 @@ pub fn set_subject_number(conn: &Connection, id: &str, number: i64) -> rusqlite:
     Ok(())
 }
 
-/// Every listed thread with the action queue applied, without writing the thread row. A queued done
-/// leaves the thread out, as Done does, unless it is bookmarked, which then stays with `isDone` and no
-/// attention items (as `mark_done_local` leaves it). Auto-done's Done stops applying once it is
-/// failing, so the thread lists as before until GitHub takes it. A queued read lists the thread and every item
-/// read. A queued subscription change sets `unsubscribed`. A thread the activity check has not read
-/// yet is left out. Newest activity first.
+/// Every listed row with the action queue applied, without writing the thread rows. A pull request
+/// lists as one row (see `rows`). A queued done counts as Done, so its thread is left out unless it
+/// is bookmarked, which then stays with no attention items (as `mark_done_local` leaves it).
+/// Auto-done's Done stops applying once it is failing, so the thread lists as before until GitHub
+/// takes it. A queued read lists the thread and every item read. A queued subscription change sets
+/// `unsubscribed`. A thread the activity check has not read yet is left out. Newest activity first.
 pub fn list_for_ui(conn: &Connection) -> rusqlite::Result<Vec<Thread>> {
     list_threads(conn, None)
 }
 
-/// The rows of `list_for_ui` for `ids`, in the same order. An id that does not list, or does not
-/// exist, is left out.
+/// The rows of `list_for_ui` that the notifications `ids` belong to, each whole, in the same order.
+/// An id that does not exist, or whose row does not list, adds nothing.
 pub fn list_for_ui_ids(conn: &Connection, ids: &[String]) -> rusqlite::Result<Vec<Thread>> {
     list_threads(conn, Some(ids))
 }
 
-fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<Vec<Thread>> {
+/// The query for the ids of every stored thread in the rows to list. With `filtered`, those are the
+/// rows of the thread ids in the JSON array `?1`. Without, every row that holds a thread that is
+/// bookmarked, or not Done.
+fn member_ids_sql(filtered: bool) -> String {
     // Two disjoint branches rather than one `OR`, so each can use its own index to filter: bookmarked
     // rows (any done state) use `thread_bookmarked_updated`, and the rest use `thread_done_updated`
-    // without reading Done rows. The sort is by column position because the select list has no
-    // names to sort by in a compound query: 26 is `activity_at`, 1 is `id`.
+    // without reading Done rows. The filtered scan starts from the ids and looks each up by primary
+    // key, because the planner would otherwise walk every not-Done row through `thread_done_updated`.
+    let keys = if filtered {
+        format!(
+            "SELECT DISTINCT {ROW_KEY_SQL} AS row_key
+             FROM json_each(?1) j CROSS JOIN thread t ON t.id = j.value"
+        )
+    } else {
+        let hidden = action_queue::hides_as_done();
+        format!(
+            "SELECT {ROW_KEY_SQL} AS row_key
+             FROM thread t
+             WHERE t.bookmarked = 1 AND {THREAD_CHECKED_SQL}
+             UNION
+             SELECT {ROW_KEY_SQL}
+             FROM thread t
+             LEFT JOIN action_queue q ON q.thread_id = t.id
+             WHERE t.bookmarked = 0 AND t.is_done = 0 AND NOT {hidden} AND {THREAD_CHECKED_SQL}"
+        )
+    };
+    format!("SELECT t.id FROM ({keys}) k CROSS JOIN thread t ON {ROW_KEY_SQL} = k.row_key")
+}
+
+fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<Vec<Thread>> {
+    // The ids go in as one JSON array, so a list of any size uses one parameter.
+    let ids_json = ids.map(attention_events::ids_json);
+    let member_ids = conn
+        .prepare(&member_ids_sql(ids.is_some()))?
+        .query_map(params_from_iter(ids_json.iter()), |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
     let hidden = action_queue::hides_as_done();
+    let done = done_sql();
     let unread = format!("{THREAD_UNREAD_SQL} AND q.want_read IS NULL");
-    let columns = format!(
-        "t.id, t.repo_full_name, t.repo_owner, t.repo_name, t.repo_private, t.subject_type,
-                t.subject_title, t.subject_number, t.reason, t.owner_type, t.is_author,
+    let mut stmt = conn.prepare(&format!(
+        "SELECT t.id, t.repo_full_name, t.repo_owner, t.repo_name, t.repo_private, {SHOWN_TYPE_SQL},
+                {SHOWN_TITLE_SQL}, {SHOWN_NUMBER_SQL}, t.reason, t.owner_type, t.is_author,
                 {unread},
-                t.updated_at, t.bookmarked, t.is_done OR {hidden},
+                t.updated_at, t.bookmarked, {done} AS done,
                 CASE WHEN {unread} THEN COALESCE(t.unread_since, t.last_read_at) END,
                 t.repo_owner_avatar_url, t.subject_state, t.close_reason, t.is_draft,
                 COALESCE(q.want_ignored, t.unsubscribed),
@@ -683,82 +931,123 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
                 COALESCE(t.subject_state = 'merged' AND t.head_branch_deletable = 1, 0),
                 t.opened_by_bot, t.activity_at, t.author_login, t.author_avatar_url,
                 t.author_association,
-                CASE WHEN {HAS_CHECK_STATUS_SQL} AND NOT {hidden} THEN t.check_status END,
-                t.ci_from_viewer_pr"
-    );
-    // The ids go in as one JSON array, so a bulk action of any size uses one parameter.
-    let ids_json = ids.map(attention_events::ids_json);
-    // The filtered scan starts from the ids and looks each up by primary key, because the planner
-    // would otherwise walk every not-Done row through `thread_done_updated`.
-    let source = if ids.is_some() {
-        "(SELECT DISTINCT value AS id FROM json_each(?1)) j CROSS JOIN thread t ON t.id = j.id"
-    } else {
-        "thread t"
-    };
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {columns}
-         FROM {source}
-         LEFT JOIN action_queue q ON q.thread_id = t.id
-         WHERE t.bookmarked = 1 AND {THREAD_CHECKED_SQL}
-         UNION ALL
-         SELECT {columns}
-         FROM {source}
-         LEFT JOIN action_queue q ON q.thread_id = t.id
-         WHERE t.bookmarked = 0 AND t.is_done = 0 AND NOT {hidden} AND {THREAD_CHECKED_SQL}
-         ORDER BY 26 DESC, 1"
+                CASE WHEN {LISTS_CHECK_STATUS_SQL} AND NOT {hidden} THEN t.check_status END,
+                t.ci_from_viewer_pr,
+                CASE WHEN t.subject_type = 'CheckSuite' THEN t.subject_title END,
+                {ROW_KEY_SQL}, {THREAD_CHECKED_SQL} AS checked, t.subject_type = 'CheckSuite',
+                {QUIET_RUN_SQL} AS quiet_run, {settled}, COALESCE(t.unread_since, t.last_read_at)
+         FROM json_each(?1) j
+         CROSS JOIN thread t ON t.id = j.value
+         LEFT JOIN action_queue q ON q.thread_id = t.id",
+        settled = settled_run_sql!(),
     ))?;
-    let mut attention = match ids {
+    // The full list reads every uncleared event and update, which is cheaper than naming the ids.
+    let filter = ids.map(|_| member_ids.as_slice());
+    let mut attention = match filter {
         Some(ids) => attention_events::for_ui_ids(conn, ids)?,
         None => attention_events::for_ui(conn)?,
     };
-    let mut updates = update_events::for_ui(conn, ids)?;
-    stmt.query_map(params_from_iter(ids_json.iter()), |row| {
-        let repo_full_name: String = row.get(1)?;
-        let owner_type = parse_text(9, &row.get::<_, String>(9)?, OwnerType::from_db)?;
-        let id: String = row.get(0)?;
-        let mut items = attention.remove(&id).unwrap_or_default();
-        let thread_updates = updates.remove(&id).unwrap_or_default();
-        if row.get::<_, bool>(22)? {
-            items.clear();
-        } else if row.get::<_, bool>(21)? {
-            for item in &mut items {
-                item.unread = false;
+    let mut updates = update_events::for_ui(conn, filter)?;
+    let members = stmt
+        .query_map(params![attention_events::ids_json(&member_ids)], |row| {
+            let repo_full_name: String = row.get(1)?;
+            let owner_type = parse_text(9, &row.get::<_, String>(9)?, OwnerType::from_db)?;
+            let id: String = row.get(0)?;
+            let mut items = attention.remove(&id).unwrap_or_default();
+            if row.get::<_, bool>(22)? {
+                items.clear();
+            } else if row.get::<_, bool>(21)? {
+                for item in &mut items {
+                    item.unread = false;
+                }
             }
-        }
-        Ok(Thread {
-            attention: items,
-            id,
-            repo_full_name,
-            org_login: row.get(2)?,
-            org_avatar_url: row.get(16)?,
-            repo_name: row.get(3)?,
-            is_private: row.get(4)?,
-            subject_type: parse_subject_type(row, 5)?,
-            title: row.get(6)?,
-            number: row.get(7)?,
-            reason: row.get(8)?,
-            owner_type,
-            is_author: row.get(10)?,
-            is_from_viewer_pr: row.get(30)?,
-            subject_state: parse_optional(row, 17, SubjectState::from_db)?,
-            close_reason: parse_optional(row, 18, CloseReason::from_db)?,
-            is_draft: row.get(19)?,
-            unread: row.get(11)?,
-            updated_at: row.get(12)?,
-            activity_at: row.get(25)?,
-            updates: thread_updates,
-            bookmarked: row.get(13)?,
-            unsubscribed: row.get(20)?,
-            is_done: row.get(14)?,
-            new_since: row.get(15)?,
-            branch_deletable: row.get(23)?,
-            opened_by_bot: row.get(24)?,
-            author_login: row.get(26)?,
-            author_avatar_url: row.get(27)?,
-            author_association: parse_optional(row, 28, AuthorAssociation::from_db)?,
-            check_status: parse_optional(row, 29, ThreadCheckStatus::from_db)?,
-        })
+            let ci_title = row
+                .get::<_, Option<String>>(31)?
+                .and_then(|title| parse_title(&title));
+            let is_run: bool = row.get(34)?;
+            let standing = standing(row)?;
+            let thread = Thread {
+                row_key: row.get(32)?,
+                notification_ids: vec![id.clone()],
+                can_unsubscribe: true,
+                failed_workflows: Vec::new(),
+                attention: items,
+                id: id.clone(),
+                repo_full_name,
+                org_login: row.get(2)?,
+                org_avatar_url: row.get(16)?,
+                repo_name: row.get(3)?,
+                is_private: row.get(4)?,
+                subject_type: parse_subject_type(row, 5)?,
+                title: row.get(6)?,
+                number: row.get(7)?,
+                reason: row.get(8)?,
+                owner_type,
+                is_author: row.get(10)?,
+                is_from_viewer_pr: row.get(30)?,
+                ci_outcome: ci_title.as_ref().map(|title| title.outcome),
+                subject_state: parse_optional(row, 17, SubjectState::from_db)?,
+                close_reason: parse_optional(row, 18, CloseReason::from_db)?,
+                is_draft: row.get(19)?,
+                unread: row.get(11)?,
+                updated_at: row.get(12)?,
+                // NULL only before the first check, and no row lists or dates from such a thread.
+                activity_at: row.get::<_, Option<String>>(25)?.unwrap_or_default(),
+                updates: Vec::new(),
+                bookmarked: standing.bookmarked,
+                unsubscribed: row.get(20)?,
+                is_done: standing.done,
+                new_since: row.get(15)?,
+                branch_deletable: row.get(23)?,
+                opened_by_bot: row.get(24)?,
+                author_login: row.get(26)?,
+                author_avatar_url: row.get(27)?,
+                author_association: parse_optional(row, 28, AuthorAssociation::from_db)?,
+                check_status: parse_optional(row, 29, ThreadCheckStatus::from_db)?,
+            };
+            Ok(Member {
+                thread,
+                standing,
+                is_run,
+                settled: row.get(36)?,
+                workflow_name: ci_title.map(|title| title.workflow_name),
+                read_at: row.get(37)?,
+                updates: updates.remove(&id).unwrap_or_default(),
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows::build(members))
+}
+
+/// The row key of each of `ids` that has a stored thread.
+pub fn row_keys(conn: &Connection, ids: &[String]) -> rusqlite::Result<HashMap<String, String>> {
+    conn.prepare(&format!(
+        "SELECT t.id, {ROW_KEY_SQL} FROM json_each(?1) j CROSS JOIN thread t ON t.id = j.value"
+    ))?
+    .query_map(params![attention_events::ids_json(ids)], |row| {
+        Ok((row.get(0)?, row.get(1)?))
     })?
+    .collect()
+}
+
+/// The notification Mark as unread marks in each row that `ids` belong to, among those of `ids`: one
+/// that is not Done before a Done one, then an own notification or loud run before a quiet run,
+/// which is no real update, then the newest.
+pub fn mark_unread_targets(conn: &Connection, ids: &[String]) -> rusqlite::Result<Vec<String>> {
+    let done = done_sql();
+    conn.prepare(&format!(
+        "SELECT id FROM (
+             SELECT t.id, ROW_NUMBER() OVER (
+                 PARTITION BY {ROW_KEY_SQL}
+                 ORDER BY {done}, {QUIET_RUN_SQL}, t.activity_at DESC, t.id
+             ) AS place
+             FROM json_each(?1) j
+             CROSS JOIN thread t ON t.id = j.value
+             LEFT JOIN action_queue q ON q.thread_id = t.id
+         )
+         WHERE place = 1"
+    ))?
+    .query_map(params![attention_events::ids_json(ids)], |row| row.get(0))?
     .collect()
 }
 
@@ -778,9 +1067,11 @@ pub struct LinkFields {
 
 pub fn link_fields(conn: &Connection, id: &str) -> rusqlite::Result<Option<LinkFields>> {
     conn.query_row(
-        "SELECT repo_html_url, subject_type, subject_url, subject_number, subject_html_url,
-                first_new_fragment, first_new_anchor
-         FROM thread WHERE id = ?1",
+        &format!(
+            "SELECT repo_html_url, {SHOWN_TYPE_SQL}, subject_url, {SHOWN_NUMBER_SQL},
+                subject_html_url, first_new_fragment, first_new_anchor
+             FROM thread t WHERE id = ?1"
+        ),
         params![id],
         |row| {
             Ok(LinkFields {
@@ -825,20 +1116,24 @@ pub fn set_local_unread(conn: &Connection, ids: &[String], unread: bool) -> rusq
 /// had before, as `unread_since`, so the divider survives Mark as unread. A second read keeps the first marker.
 pub fn mark_read_local(conn: &Connection, ids: &[String], read_at: &str) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
-    {
-        let mut stmt = tx.prepare(
-            "UPDATE thread SET
-                unread_since = CASE WHEN local_unread OR unread_remote
-                    THEN COALESCE(unread_since, last_read_at) ELSE unread_since END,
-                local_unread = 0, unread_remote = 0, last_read_at = ?2
-             WHERE id = ?1",
-        )?;
-        for id in ids {
-            stmt.execute(params![id, read_at])?;
-            attention_events::set_read(&tx, id, None, true)?;
-        }
-    }
+    mark_read_in_tx(&tx, ids, read_at)?;
     tx.commit()
+}
+
+/// `mark_read_local` inside the caller's transaction.
+pub fn mark_read_in_tx(tx: &Transaction, ids: &[String], read_at: &str) -> rusqlite::Result<()> {
+    let mut stmt = tx.prepare(
+        "UPDATE thread SET
+            unread_since = CASE WHEN local_unread OR unread_remote
+                THEN COALESCE(unread_since, last_read_at) ELSE unread_since END,
+            local_unread = 0, unread_remote = 0, last_read_at = ?2
+         WHERE id = ?1",
+    )?;
+    for id in ids {
+        stmt.execute(params![id, read_at])?;
+        attention_events::set_read(tx, id, None, true)?;
+    }
+    Ok(())
 }
 
 pub fn set_bookmarked(conn: &Connection, ids: &[String], bookmarked: bool) -> rusqlite::Result<()> {
@@ -963,13 +1258,17 @@ pub fn set_updated_at(tx: &Transaction, id: &str, updated_at: &str) -> rusqlite:
     Ok(())
 }
 
+/// One notification, as the alert triggers read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlertRow {
     pub id: String,
+    /// The key of the inbox row it belongs to.
+    pub row_key: String,
     pub title: String,
     pub is_done: bool,
     pub activity_at: String,
     pub unread: bool,
+    /// Whether its row is bookmarked, through this notification or another one.
     pub bookmarked: bool,
     pub is_author: bool,
     pub is_from_viewer_pr: bool,
@@ -980,73 +1279,190 @@ pub struct AlertRow {
     pub owner_type: OwnerType,
 }
 
-/// Every thread that shows and is not Done or queued as Done, newest activity first, with what the
-/// alert triggers read.
+/// Every notification that is in the inbox and not queued as Done, newest activity first, with what
+/// the alert triggers read. A notification its row leaves out (`rows::parts`) is not one. A CI
+/// thread waiting for the lookup of its latest update is left out even while it shows, because its
+/// stored outcome is of the run before. It counts as new activity once the lookup answers.
 pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
+    let done = done_sql();
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, t.subject_title, t.activity_at,
                 {THREAD_UNREAD_SQL}, t.bookmarked, t.is_author, t.subject_type,
                 t.subject_state, t.repo_full_name, t.repo_owner, t.owner_type,
-                t.ci_from_viewer_pr
-         FROM thread t
+                t.ci_from_viewer_pr, {ROW_KEY_SQL}, {done} AS done,
+                {THREAD_CHECKED_SQL} AS checked, {QUIET_RUN_SQL} AS quiet_run,
+                q.want_done IS NULL AND (t.subject_type <> 'CheckSuite'
+                    OR t.ci_pr_checked_for IS t.updated_at) AS alertable
+         FROM ({members}) m
+         CROSS JOIN thread t ON t.id = m.id
          LEFT JOIN action_queue q ON q.thread_id = t.id
-         WHERE t.is_done = 0 AND q.want_done IS NULL AND {THREAD_CHECKED_SQL}
-         ORDER BY t.activity_at DESC, t.id"
+         ORDER BY t.activity_at DESC, t.id",
+        members = member_ids_sql(false),
     ))?;
-    stmt.query_map([], |row| {
-        Ok(AlertRow {
-            id: row.get(0)?,
-            title: row.get(1)?,
-            is_done: false,
-            activity_at: row.get(2)?,
-            unread: row.get(3)?,
-            bookmarked: row.get(4)?,
-            is_author: row.get(5)?,
-            is_from_viewer_pr: row.get(11)?,
-            subject_type: parse_subject_type(row, 6)?,
-            subject_state: parse_optional(row, 7, SubjectState::from_db)?,
-            repo_full_name: row.get(8)?,
-            repo_owner: row.get(9)?,
-            owner_type: parse_text(10, &row.get::<_, String>(10)?, OwnerType::from_db)?,
+    // Each notification with its part's input and whether it may alert.
+    let members = stmt
+        .query_map([], |row| {
+            let alert = AlertRow {
+                id: row.get(0)?,
+                row_key: row.get(12)?,
+                title: row.get(1)?,
+                is_done: false,
+                // NULL only before the first check, and no such thread is in the inbox.
+                activity_at: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                unread: row.get(3)?,
+                bookmarked: false,
+                is_author: row.get(5)?,
+                is_from_viewer_pr: row.get(11)?,
+                subject_type: parse_subject_type(row, 6)?,
+                subject_state: parse_optional(row, 7, SubjectState::from_db)?,
+                repo_full_name: row.get(8)?,
+                repo_owner: row.get(9)?,
+                owner_type: parse_text(10, &row.get::<_, String>(10)?, OwnerType::from_db)?,
+            };
+            Ok((alert, standing(row)?, row.get::<_, bool>("alertable")?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let parts = rows::parts_by_key(
+        members
+            .iter()
+            .map(|(alert, standing, _)| (alert.row_key.as_str(), *standing)),
+    );
+    let bookmarked: HashSet<String> = members
+        .iter()
+        .zip(&parts)
+        .filter(|((_, standing, _), part)| **part != Part::Out && standing.bookmarked)
+        .map(|((alert, _, _), _)| alert.row_key.clone())
+        .collect();
+    Ok(members
+        .into_iter()
+        .zip(parts)
+        .filter(|((_, _, alertable), part)| *part == Part::Live && *alertable)
+        .map(|((alert, _, _), _)| AlertRow {
+            bookmarked: bookmarked.contains(&alert.row_key),
+            ..alert
         })
-    })?
-    .collect()
+        .collect())
 }
 
-/// The unread count of the app icon: the unread threads in Inbox, which shows each thread once. A thread
-/// counts once when it is unread as a whole or one of its uncleared events is unread. A team review
-/// request never counts. The action queue applies: a queued done leaves the thread out (unless it is
-/// auto-done's and failing) and a queued read counts none of its items.
-pub fn unread_item_count(conn: &Connection) -> rusqlite::Result<i64> {
-    let not_event_items = AttentionCategory::ALL
+/// The ids of the `Part::Live` notifications of the row `thread_id` belongs to, most recently updated
+/// first.
+pub fn live_row_ids(conn: &Connection, thread_id: &str) -> rusqlite::Result<Vec<String>> {
+    let done = done_sql();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT t.id, {done} AS done, {THREAD_CHECKED_SQL} AS checked, t.bookmarked,
+                {QUIET_RUN_SQL} AS quiet_run
+         FROM ({members}) m
+         CROSS JOIN thread t ON t.id = m.id
+         LEFT JOIN action_queue q ON q.thread_id = t.id
+         ORDER BY t.updated_at DESC, t.id",
+        members = member_ids_sql(true),
+    ))?;
+    let (ids, standings): (Vec<String>, Vec<Standing>) = stmt
+        .query_map(
+            params![attention_events::ids_json(&[thread_id.to_owned()])],
+            |row| Ok((row.get(0)?, standing(row)?)),
+        )?
+        .collect::<rusqlite::Result<Vec<(String, Standing)>>>()?
         .into_iter()
-        .filter(|category| category.is_whole_thread() || !category.is_alertable())
-        .map(|category| format!("'{}'", category.as_str()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let hidden = action_queue::hides_as_done();
-    conn.query_row(
-        &format!(
-            "SELECT COALESCE(SUM(
-                 CASE WHEN unread OR event_items > 0 THEN 1 ELSE 0 END
-             ), 0)
-             FROM (
-                 SELECT
-                     {THREAD_UNREAD_SQL} AND q.want_read IS NULL AS unread,
-                     CASE WHEN q.want_read IS NULL THEN
-                         (SELECT COUNT(DISTINCT a.category) FROM attention_event a
-                          WHERE a.thread_id = t.id
-                            AND a.cleared = 0 AND a.read = 0
-                            AND a.category NOT IN ({not_event_items}))
-                     ELSE 0 END AS event_items
-                 FROM thread t
-                 LEFT JOIN action_queue q ON q.thread_id = t.id
-                 WHERE t.is_done = 0 AND NOT {hidden} AND {THREAD_CHECKED_SQL}
-             )"
-        ),
-        [],
-        |row| row.get(0),
-    )
+        .unzip();
+    Ok(ids
+        .into_iter()
+        .zip(rows::parts(&standings))
+        .filter(|(_, part)| *part == Part::Live)
+        .map(|(id, _)| id)
+        .collect())
+}
+
+/// A notification of a pull request that is in the inbox: the pull request's own, or a CI
+/// notification of one of its runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LivePullRequestNotification {
+    pub id: String,
+    /// The key of the inbox row it belongs to.
+    pub row_key: String,
+    pub repo_owner: String,
+    pub repo_name: String,
+    pub number: i64,
+    /// Whether the pull request is open, as far as this notification knows.
+    pub is_open: bool,
+    /// Whether this notification says that the user opened the pull request or can write to its
+    /// repository.
+    pub is_actionable: bool,
+    pub is_author: bool,
+    pub is_merged: bool,
+    /// `None` until this notification has a branch answer.
+    pub head_branch_exists: Option<bool>,
+}
+
+/// Every `Part::Live` notification of a pull request, newest first.
+pub fn live_pull_request_notifications(
+    conn: &Connection,
+) -> rusqlite::Result<Vec<LivePullRequestNotification>> {
+    let done = done_sql();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT t.id, {ROW_KEY_SQL}, t.repo_owner, t.repo_name, {SHOWN_NUMBER_SQL},
+                t.subject_state IS 'open', {actionable}, {done} AS done,
+                {THREAD_CHECKED_SQL} AS checked, t.bookmarked, {QUIET_RUN_SQL} AS quiet_run,
+                t.is_author, t.subject_state IS 'merged' AS merged, t.head_branch_exists
+         FROM ({members}) m
+         CROSS JOIN thread t ON t.id = m.id
+         LEFT JOIN action_queue q ON q.thread_id = t.id
+         WHERE {ROW_KEY_SQL} <> t.id
+         ORDER BY t.updated_at DESC, t.id",
+        actionable = actionable_sql!(),
+        members = member_ids_sql(false),
+    ))?;
+    let members = stmt
+        .query_map([], |row| {
+            let notification = LivePullRequestNotification {
+                id: row.get(0)?,
+                row_key: row.get(1)?,
+                repo_owner: row.get(2)?,
+                repo_name: row.get(3)?,
+                number: row.get(4)?,
+                is_open: row.get(5)?,
+                is_actionable: row.get(6)?,
+                is_author: row.get("is_author")?,
+                is_merged: row.get("merged")?,
+                head_branch_exists: row.get("head_branch_exists")?,
+            };
+            Ok((notification, standing(row)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let parts = rows::parts_by_key(
+        members
+            .iter()
+            .map(|(notification, standing)| (notification.row_key.as_str(), *standing)),
+    );
+    Ok(members
+        .into_iter()
+        .zip(parts)
+        .filter(|(_, part)| *part == Part::Live)
+        .map(|((notification, _), _)| notification)
+        .collect())
+}
+
+/// The unread count of the app icon: the unread rows in Inbox.
+pub fn unread_item_count(conn: &Connection) -> rusqlite::Result<i64> {
+    Ok(count_unread(&list_for_ui(conn)?))
+}
+
+/// The rows of `rows` that count as unread. A row that is not Done counts once when it is unread as
+/// a whole or holds an unread event item. A whole-thread item is as unread as its row, and a team
+/// review request never counts.
+pub fn count_unread(rows: &[Thread]) -> i64 {
+    rows.iter()
+        .filter(|row| {
+            !row.is_done
+                && (row.unread
+                    || row.attention.iter().any(|item| {
+                        item.unread
+                            && !item.category.is_whole_thread()
+                            && item.category.is_alertable()
+                    }))
+        })
+        .count() as i64
 }
 
 #[cfg(test)]
@@ -1054,6 +1470,8 @@ mod tests {
     use super::*;
     use crate::db::attention_events::NewAttentionEvent;
     use crate::db::test_support::temp_db;
+    use crate::dto::{AttentionCategory, UpdateKind};
+    use crate::github::test_support::linked_pull_request;
 
     fn notification(id: &str, updated_at: &str, unread: bool) -> Notification {
         serde_json::from_str(&format!(
@@ -1457,7 +1875,7 @@ mod tests {
         upsert(
             conn,
             &notification(id, "2026-11-16T06:00:00Z", thread_unread),
-            Some(42),
+            id.parse().ok(),
         );
         for (index, category) in categories.iter().enumerate() {
             let event_id = format!("{id}-{index}");
@@ -1652,7 +2070,6 @@ mod tests {
     #[test]
     fn should_list_the_kinds_of_updates_after_the_anchor_newest_first_while_unread() {
         use crate::db::update_events::{self, NewUpdateEvent};
-        use crate::dto::UpdateKind;
         let (_dir, mut conn) = temp_db();
         let mut n = notification("1", "2026-11-16T09:00:00Z", true);
         n.last_read_at = Some("2026-11-16T06:00:00Z".to_owned());
@@ -2588,6 +3005,407 @@ mod tests {
         setup: fn(&Connection),
     }
 
+    /// A CI thread with a saved conversation of its workflow run.
+    fn insert_ci_thread(conn: &Connection) {
+        conn.execute_batch(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at,
+                activity_at)
+             VALUES ('ci', 'o/r', 'o', 'r', 0, 'https://github.com/o/r', 'CheckSuite',
+                'Build workflow run failed for fix branch', 'ci_activity', 1,
+                '2026-11-16T06:00:00Z', '2026-11-16T06:00:00Z');
+             INSERT INTO conversation (thread_id, payload_json, fetched_for_updated_at, fetched_at,
+                format)
+             VALUES ('ci', '{}', '2026-11-16T06:00:00Z', '2026-11-16T06:00:00Z', 1);",
+        )
+        .unwrap();
+    }
+
+    fn link_ci_thread(conn: &Connection, pull_request: Option<&LinkedPullRequest>) -> bool {
+        link_ci_run(conn, Some(CiRunOutcome::Failure), pull_request)
+    }
+
+    fn link_ci_run(
+        conn: &Connection,
+        outcome: Option<CiRunOutcome>,
+        pull_request: Option<&LinkedPullRequest>,
+    ) -> bool {
+        store_ci_link(
+            conn,
+            "ci",
+            outcome,
+            None,
+            true,
+            pull_request,
+            "2026-11-16T06:00:00Z",
+        )
+        .unwrap()
+    }
+
+    fn listed_ci_thread(conn: &Connection) -> Thread {
+        list_for_ui(conn).unwrap().pop().unwrap()
+    }
+
+    #[test]
+    fn should_store_the_bot_of_a_ci_threads_pull_request_and_clear_it_with_the_link() {
+        let (_dir, conn) = temp_db();
+        insert_ci_thread(&conn);
+        let mut pull_request = linked_pull_request(7, "Bump serde");
+        pull_request.facts.bot = Some(BotAuthor {
+            login: "dependabot".to_owned(),
+            avatar_url: "https://avatars.githubusercontent.com/in/29110".to_owned(),
+        });
+        let stored = |conn: &Connection| {
+            (
+                column::<Option<String>>(conn, "ci", "bot_login"),
+                column::<Option<String>>(conn, "ci", "bot_avatar_url"),
+            )
+        };
+
+        link_ci_thread(&conn, Some(&pull_request));
+
+        assert_eq!(
+            stored(&conn),
+            (
+                Some("dependabot".to_owned()),
+                Some("https://avatars.githubusercontent.com/in/29110".to_owned())
+            )
+        );
+
+        link_ci_thread(&conn, None);
+
+        assert_eq!(stored(&conn), (None, None));
+    }
+
+    #[test]
+    fn should_show_and_link_a_ci_thread_as_the_pull_request_of_its_run() {
+        let (_dir, conn) = temp_db();
+        insert_ci_thread(&conn);
+
+        assert!(link_ci_thread(
+            &conn,
+            Some(&linked_pull_request(7, "Fix login"))
+        ));
+
+        let thread = listed_ci_thread(&conn);
+        assert_eq!(thread.subject_type, SubjectType::PullRequest);
+        assert_eq!(thread.title, "Fix login");
+        assert_eq!(thread.number, Some(7));
+        assert_eq!(thread.author_login.as_deref(), Some("mockuser"));
+        assert_eq!(thread.subject_state, Some(SubjectState::Open));
+        assert_eq!(thread.failed_workflows, ["Build"]);
+        let link = link_fields(&conn, "ci").unwrap().unwrap();
+        assert_eq!(
+            (link.subject_type, link.subject_number),
+            (SubjectType::PullRequest, Some(7))
+        );
+        let saved: i64 = conn
+            .query_row("SELECT COUNT(*) FROM conversation", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(saved, 0);
+
+        // A later run on the branch belongs to no pull request the app can name.
+        assert!(link_ci_thread(&conn, None));
+
+        let thread = listed_ci_thread(&conn);
+        assert_eq!(thread.subject_type, SubjectType::CheckSuite);
+        assert_eq!(thread.title, "Build workflow run failed for fix branch");
+        assert_eq!((thread.number, thread.author_login), (None, None));
+        assert_eq!(thread.subject_state, None);
+        assert_eq!(thread.ci_outcome, Some(CiRunOutcome::Failure));
+    }
+
+    #[test]
+    fn should_count_a_ci_thread_unread_only_for_a_loud_unsettled_run_or_a_mark() {
+        use CiRunOutcome::*;
+        type Setup = fn(&Connection);
+        const NONE: Setup = |_| {};
+        const MERGED: Setup = |conn| {
+            conn.execute("UPDATE thread SET subject_state = 'merged'", [])
+                .unwrap();
+        };
+        const CLOSED: Setup = |conn| {
+            conn.execute("UPDATE thread SET subject_state = 'closed'", [])
+                .unwrap();
+        };
+        const PASSED_SINCE: Setup = |conn| {
+            conn.execute("UPDATE thread SET ci_passed_since = 1", [])
+                .unwrap();
+        };
+        const MARKED: Setup = |conn| {
+            set_local_unread(conn, &ids(&["ci"]), true).unwrap();
+        };
+        const READ: Setup = |conn| {
+            mark_read_local(conn, &ids(&["ci"]), "2026-11-16T07:00:00Z").unwrap();
+        };
+        const QUEUED_READ: Setup = |conn| {
+            queue(conn, "ci", crate::db::action_queue::Wanted::Read);
+        };
+        const PR: bool = true;
+        const NO_PR: bool = false;
+        // Outcome (`None` for a title that can't be read), pull request, setups, unread, and whether
+        // the row lists the failed workflow as an update.
+        type Case = (Option<CiRunOutcome>, bool, &'static [Setup], bool, bool);
+        let cases: [Case; 20] = [
+            (Some(Success), NO_PR, &[NONE], false, false),
+            (Some(Cancelled), NO_PR, &[NONE], false, false),
+            (Some(Skipped), NO_PR, &[NONE], false, false),
+            (Some(Success), PR, &[NONE], false, false),
+            (Some(Failure), NO_PR, &[NONE], true, false),
+            (Some(StartupFailure), NO_PR, &[NONE], true, false),
+            (None, NO_PR, &[NONE], true, false),
+            (Some(Failure), PR, &[NONE], true, true),
+            (Some(StartupFailure), PR, &[NONE], true, true),
+            (Some(Failure), PR, &[MERGED], false, false),
+            (Some(Failure), PR, &[CLOSED], false, false),
+            (Some(Failure), PR, &[PASSED_SINCE], false, false),
+            (Some(Success), PR, &[MARKED], true, false),
+            (Some(Cancelled), NO_PR, &[MARKED], true, false),
+            (Some(Skipped), NO_PR, &[MARKED], true, false),
+            (Some(Failure), PR, &[MERGED, MARKED], true, true),
+            (Some(Failure), PR, &[PASSED_SINCE, MARKED], true, true),
+            (Some(Failure), PR, &[READ], false, false),
+            (Some(Failure), PR, &[READ, MARKED], true, true),
+            (Some(Failure), PR, &[QUEUED_READ], false, false),
+        ];
+        for (index, (outcome, has_pull_request, setups, unread, listed)) in
+            cases.into_iter().enumerate()
+        {
+            let (_dir, conn) = temp_db();
+            insert_ci_thread(&conn);
+            let pull_request = linked_pull_request(7, "Fix login");
+            link_ci_run(&conn, outcome, has_pull_request.then_some(&pull_request));
+            for setup in setups {
+                setup(&conn);
+            }
+
+            let thread = listed_ci_thread(&conn);
+            let updates: &[UpdateKind] = if listed {
+                &[UpdateKind::WorkflowFailed]
+            } else {
+                &[]
+            };
+            assert_eq!(thread.unread, unread, "case {index}: unread");
+            assert_eq!(thread.updates, updates, "case {index}: updates");
+            assert_eq!(
+                unread_item_count(&conn).unwrap(),
+                i64::from(unread),
+                "case {index}: count"
+            );
+            assert_eq!(
+                list_for_ui_ids(&conn, &ids(&["ci"])).unwrap()[0].updates,
+                updates,
+                "case {index}: updates by id"
+            );
+        }
+    }
+
+    #[test]
+    fn should_order_a_failed_workflow_among_the_stored_updates_by_time() {
+        use crate::db::update_events::{self, NewUpdateEvent};
+        let (_dir, conn) = temp_db();
+        insert_ci_thread(&conn);
+        link_ci_thread(&conn, Some(&linked_pull_request(7, "Fix login")));
+        let update = |id: &str, kind, created_at: &str| NewUpdateEvent {
+            event_id: id.to_owned(),
+            kind,
+            created_at: created_at.to_owned(),
+        };
+        update_events::insert_new(
+            &conn,
+            "ci",
+            &[
+                update("push", UpdateKind::Pushed, "2026-11-16T05:00:00Z"),
+                update("comment", UpdateKind::Commented, "2026-11-16T07:00:00Z"),
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(
+            listed_ci_thread(&conn).updates,
+            [
+                UpdateKind::Commented,
+                UpdateKind::WorkflowFailed,
+                UpdateKind::Pushed
+            ]
+        );
+    }
+
+    #[test]
+    fn should_report_a_ci_link_as_a_change_when_only_the_outcome_differs() {
+        let (_dir, conn) = temp_db();
+        insert_ci_thread(&conn);
+        link_ci_run(&conn, Some(CiRunOutcome::Failure), None);
+
+        assert!(!link_ci_run(&conn, Some(CiRunOutcome::Failure), None));
+        assert!(link_ci_run(&conn, Some(CiRunOutcome::Success), None));
+    }
+
+    /// The pull request's own notification, open, a draft, and with failing checks.
+    fn insert_own_notification(conn: &Connection) {
+        conn.execute_batch(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, subject_type, subject_title, subject_number, reason, unread_remote,
+                updated_at, activity_at, subject_state, is_author, is_draft, check_status)
+             VALUES ('pr', 'o/r', 'o', 'r', 0, 'https://github.com/o/r', 'PullRequest',
+                'Fix login', 7, 'author', 0, '2026-11-16T06:00:00Z', '2026-11-16T06:00:00Z',
+                'open', 1, 1, 'failing')",
+        )
+        .unwrap();
+    }
+
+    fn status(state: SubjectState, checks: Option<ThreadCheckStatus>) -> PullRequestStatus {
+        PullRequestStatus {
+            state: Some(state),
+            is_draft: false,
+            checks,
+        }
+    }
+
+    #[test]
+    fn should_store_a_merge_a_check_status_run_reports_and_clear_what_only_an_open_one_has() {
+        let (_dir, conn) = temp_db();
+        insert_ci_thread(&conn);
+        link_ci_thread(&conn, Some(&linked_pull_request(7, "Fix login")));
+        insert_own_notification(&conn);
+        let merged = PullRequestStatus {
+            is_draft: true,
+            ..status(SubjectState::Merged, Some(ThreadCheckStatus::Failing))
+        };
+
+        for id in ["ci", "pr"] {
+            let write = set_pull_request_status(&conn, id, merged).unwrap();
+            assert_eq!(
+                write,
+                StatusWrite {
+                    changed: true,
+                    new_state: Some(SubjectState::Merged)
+                },
+                "{id}"
+            );
+            assert!(!column::<bool>(&conn, id, "is_draft"), "{id}");
+            let check_status: Option<String> = column(&conn, id, "check_status");
+            assert_eq!(check_status, None, "{id}");
+
+            let again = set_pull_request_status(&conn, id, merged).unwrap();
+            assert_eq!(
+                again,
+                StatusWrite {
+                    changed: false,
+                    new_state: None
+                },
+                "{id} again"
+            );
+        }
+    }
+
+    #[test]
+    fn should_store_the_checks_on_a_notification_that_does_not_tell_that_the_user_can_act() {
+        let (_dir, conn) = temp_db();
+        insert_own_notification(&conn);
+        conn.execute("UPDATE thread SET is_author = 0", []).unwrap();
+
+        set_pull_request_status(
+            &conn,
+            "pr",
+            status(SubjectState::Open, Some(ThreadCheckStatus::Running)),
+        )
+        .unwrap();
+
+        let check_status: String = column(&conn, "pr", "check_status");
+        assert_eq!(check_status, "running");
+        assert_eq!(list_for_ui(&conn).unwrap()[0].check_status, None);
+    }
+
+    #[test]
+    fn should_settle_only_a_failure_that_passing_checks_speak_for() {
+        use CiRunOutcome::*;
+        use ThreadCheckStatus::*;
+        // Outcome, the pull request's checks, and whether the run is settled.
+        let cases = [
+            (Some(Failure), Some(Passing), true),
+            (None, Some(Passing), true),
+            (Some(StartupFailure), Some(Passing), false),
+            (Some(Success), Some(Passing), false),
+            (Some(Failure), Some(Failing), false),
+            (Some(Failure), Some(Running), false),
+            (Some(Failure), None::<ThreadCheckStatus>, false),
+        ];
+        for (outcome, checks, settled) in cases {
+            let name = format!("{outcome:?} {checks:?}");
+            let (_dir, conn) = temp_db();
+            insert_ci_thread(&conn);
+            link_ci_run(&conn, outcome, Some(&linked_pull_request(7, "Fix login")));
+            let unread = unread_item_count(&conn).unwrap();
+            // Leaves only what the checks settle to change.
+            conn.execute(
+                "UPDATE thread SET check_status = ?1",
+                [checks.map(|checks| match checks {
+                    Passing => "passing",
+                    Failing => "failing",
+                    Running => "running",
+                })],
+            )
+            .unwrap();
+
+            let write = set_pull_request_status(&conn, "ci", status(SubjectState::Open, checks));
+
+            assert_eq!(write.unwrap().changed, settled, "{name}");
+            assert_eq!(
+                column::<bool>(&conn, "ci", "ci_passed_since"),
+                settled,
+                "{name}"
+            );
+            let expected = if settled { 0 } else { unread };
+            assert_eq!(unread_item_count(&conn).unwrap(), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn should_count_a_new_failure_after_an_earlier_one_was_settled() {
+        const RERUN: &str = "2026-11-16T08:00:00Z";
+        type Fail = fn(&Connection);
+        let same_notification: Fail = |conn| {
+            conn.execute(
+                "UPDATE thread SET updated_at = ?1, activity_at = ?1",
+                [RERUN],
+            )
+            .unwrap();
+            store_ci_link(
+                conn,
+                "ci",
+                Some(CiRunOutcome::Failure),
+                None,
+                true,
+                Some(&linked_pull_request(7, "Fix login")),
+                RERUN,
+            )
+            .unwrap();
+        };
+        let new_notification: Fail = |conn| {
+            insert_own_notification(conn);
+            add_run(conn, "pr", "failed", "failure");
+        };
+        for (name, fail) in [
+            ("the same notification", same_notification),
+            ("a new notification", new_notification),
+        ] {
+            let (_dir, conn) = temp_db();
+            insert_ci_thread(&conn);
+            let pull_request = linked_pull_request(7, "Fix login");
+            link_ci_thread(&conn, Some(&pull_request));
+            let passing = status(SubjectState::Open, Some(ThreadCheckStatus::Passing));
+            set_pull_request_status(&conn, "ci", passing).unwrap();
+            // Looking the same update up again leaves it settled.
+            link_ci_thread(&conn, Some(&pull_request));
+            assert_eq!(unread_item_count(&conn).unwrap(), 0, "{name}");
+
+            fail(&conn);
+
+            assert_eq!(unread_item_count(&conn).unwrap(), 1, "{name}");
+        }
+    }
+
     fn rule_case_notification(case: &RuleCase) -> Notification {
         let subject_type = match case.subject_type {
             SubjectType::PullRequest => "PullRequest",
@@ -2617,6 +3435,23 @@ mod tests {
             },
         }))
         .unwrap()
+    }
+
+    /// A CI notification of the pull request `own`, for a run that ended as `outcome`.
+    fn add_run(conn: &Connection, own: &str, phrase: &str, outcome: &str) {
+        conn.execute(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, repo_owner_avatar_url, owner_type, subject_type, subject_title,
+                reason, unread_remote, updated_at, activity_at, ci_pr_number, ci_pr_title,
+                ci_pr_checked_for, ci_outcome)
+             SELECT id || '-run', repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, repo_owner_avatar_url, owner_type, 'CheckSuite',
+                'Build workflow run ' || ?2 || ' for fix branch', 'ci_activity', 1, updated_at,
+                updated_at, subject_number, subject_title, updated_at, ?3
+             FROM thread WHERE id = ?1",
+            params![own, phrase, outcome],
+        )
+        .unwrap();
     }
 
     fn home_name(home: crate::alerts::Home) -> &'static str {
@@ -2685,7 +3520,18 @@ mod tests {
                 subject_type: SubjectType::CheckSuite,
                 unread: true,
                 categories: &[],
-                setup: none,
+                setup: |conn| {
+                    store_ci_link(
+                        conn,
+                        "workflow-run",
+                        Some(CiRunOutcome::Failure),
+                        None,
+                        false,
+                        None,
+                        "2026-11-16T06:00:00Z",
+                    )
+                    .unwrap();
+                },
             },
             RuleCase {
                 id: "workflow-run-of-your-pr",
@@ -2697,8 +3543,10 @@ mod tests {
                     store_ci_link(
                         conn,
                         "workflow-run-of-your-pr",
+                        Some(CiRunOutcome::Failure),
                         None,
                         true,
+                        None,
                         "2026-11-16T06:00:00Z",
                     )
                     .unwrap();
@@ -2797,14 +3645,41 @@ mod tests {
                 },
             },
         ];
+        // Pull requests that also have a workflow run, each one row.
+        let cases = cases.into_iter().chain([
+            RuleCase {
+                id: "run-on-unread",
+                reason: "subscribed",
+                subject_type: SubjectType::PullRequest,
+                unread: true,
+                categories: &[],
+                setup: |conn| add_run(conn, "run-on-unread", "failed", "failure"),
+            },
+            RuleCase {
+                id: "failure-on-read",
+                reason: "author",
+                subject_type: SubjectType::PullRequest,
+                unread: false,
+                categories: &[],
+                setup: |conn| add_run(conn, "failure-on-read", "failed", "failure"),
+            },
+            RuleCase {
+                id: "success-on-unread",
+                reason: "subscribed",
+                subject_type: SubjectType::PullRequest,
+                unread: true,
+                categories: &[],
+                setup: |conn| add_run(conn, "success-on-unread", "succeeded", "success"),
+            },
+        ]);
         let (_dir, mut conn) = temp_db();
-        for case in &cases {
+        for (number, case) in (1..).zip(cases) {
             let tx = conn.transaction().unwrap();
             upsert_from_notification(
                 &tx,
-                &rule_case_notification(case),
+                &rule_case_notification(&case),
                 case.subject_type,
-                Some(1),
+                Some(number),
             )
             .unwrap();
             tx.commit().unwrap();
@@ -2834,9 +3709,12 @@ mod tests {
             .filter(|key| key.category.is_whole_thread())
             .map(|key| key.thread_id)
             .collect();
+        let listed = list_for_ui(&conn).unwrap();
+        // The home of each row, by the id the row lists under.
         let homes: std::collections::BTreeMap<String, &str> = alert_rows(&conn)
             .unwrap()
             .iter()
+            .filter(|row| listed.iter().any(|thread| thread.id == row.id))
             .map(|row| {
                 (
                     row.id.clone(),
@@ -2845,7 +3723,7 @@ mod tests {
             })
             .collect();
         let fixture = serde_json::json!({
-            "threads": list_for_ui(&conn).unwrap(),
+            "threads": listed,
             "homes": homes,
             "inboxUnread": unread_item_count(&conn).unwrap(),
         });
@@ -2859,5 +3737,43 @@ mod tests {
             stored == written,
             "{UI_RULES_FIXTURE} is out of date. Run with GITTHREADS_UPDATE_UI_RULES_FIXTURE=1, then `pnpm test`, and fix whichever side disagrees."
         );
+    }
+
+    #[test]
+    fn should_keep_a_run_out_of_every_list_and_count_until_its_first_lookup() {
+        let (_dir, conn) = temp_db();
+        insert_ci_thread(&conn);
+        let shown = |conn: &Connection| {
+            (
+                list_for_ui(conn).unwrap().len(),
+                list_for_ui_ids(conn, &ids(&["ci"])).unwrap().len(),
+                unread_item_count(conn).unwrap(),
+                alert_rows(conn).unwrap().len(),
+            )
+        };
+
+        assert_eq!(shown(&conn), (0, 0, 0, 0));
+
+        link_ci_thread(&conn, None);
+        assert_eq!(shown(&conn), (1, 1, 1, 1));
+
+        // A later update keeps the row listed, and alerts wait for its lookup.
+        conn.execute(
+            "UPDATE thread SET updated_at = '2026-11-16T07:00:00Z',
+                activity_at = '2026-11-16T07:00:00Z'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(shown(&conn), (1, 1, 1, 0));
+    }
+
+    #[test]
+    fn should_list_a_bookmarked_done_run_that_was_never_looked_up() {
+        let (_dir, conn) = temp_db();
+        insert_ci_thread(&conn);
+        set_bookmarked(&conn, &ids(&["ci"]), true).unwrap();
+        mark_done_local(&conn, &ids(&["ci"])).unwrap();
+
+        assert_eq!(list_for_ui(&conn).unwrap().len(), 1);
     }
 }

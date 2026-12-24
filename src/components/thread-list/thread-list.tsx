@@ -92,6 +92,7 @@ export function ThreadList() {
   const today = useStartOfToday();
   const headers = useMemo(() => sectionStarts(items, new Date(today)), [items, today]);
   const noun = listNoun(nav, scope, query);
+  const selected = items.filter((item) => selection.has(item.key));
   const inYourPrs = nav.kind === 'authored' && nav.subject === 'pr';
   const mergedBranches = useDeleteMergedBranches(inYourPrs ? deletableYourPrs(items.map((item) => item.thread)) : [], inYourPrs);
   const showCategory = nav.kind === 'attention' && nav.category === undefined;
@@ -237,7 +238,7 @@ export function ThreadList() {
         onToggleAll={handleToggleAll}
         noun={noun}
         viewActions={<DeleteMergedBranchesButton action={mergedBranches} />}
-        bulkActions={<BulkActionBar onAction={handleBulkAction} onOpen={handleBulkOpen} unavailableReason={unavailableReason} />}
+        bulkActions={<BulkActionBar onAction={handleBulkAction} onOpen={handleBulkOpen} unavailableReason={unavailableReason} canUnsubscribe={selected.length === 0 || selected.some((item) => item.thread.canUnsubscribe)} />}
       />
       <div ref={scrollerRef} className={styles.scroller} data-testid="thread-list-scroller">
         {renderBody()}

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -293,6 +293,47 @@ describe('ConversationPane', () => {
     expect(fetchConversation).toHaveBeenCalledTimes(2);
   });
 
+  describe('when the checks answer says the conversation is out of date', () => {
+    const checks = (conversationOutdated: boolean): PullRequestChecks => ({ state: null, headRefOid: 'abc', mergeConflicts: false, checks: [], totalCount: 0, checksUrl: '', conversationOutdated });
+
+    it('should fetch the conversation once more and keep the old one on screen until it arrives', async () => {
+      const newer = deferred<Conversation>();
+      const fetchConversation = vi
+        .fn<() => Conversation | Promise<Conversation>>()
+        .mockReturnValueOnce(makeConversation({ state: 'open' }))
+        .mockReturnValue(newer.promise);
+      const fetchChecks = vi.fn(() => checks(true));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation, fetch_pr_checks: fetchChecks });
+      open([makeThread()]);
+      render(<ConversationPane />);
+
+      await waitFor(() => expect(fetchConversation).toHaveBeenCalledTimes(2));
+      expect(screen.getByText('Open')).toBeInTheDocument();
+      expect(screen.queryByText('Loading conversation')).not.toBeInTheDocument();
+      await act(async () => newer.resolve(makeConversation({ state: 'merged' })));
+
+      expect(screen.getByText('Merged')).toBeInTheDocument();
+      expect(fetchConversation).toHaveBeenCalledTimes(2);
+      expect(fetchChecks).toHaveBeenCalledTimes(1);
+    });
+
+    it('should not fetch for another thread that opened before the answer', async () => {
+      const late = deferred<PullRequestChecks>();
+      const fetchConversation = vi.fn(({ threadId }: { threadId: string }) => makeConversation({ threadId }));
+      const fetchChecks = vi.fn(({ threadId }: { threadId: string }) => (threadId === 't1' ? late.promise : checks(false)));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation, fetch_pr_checks: fetchChecks });
+      open([makeThread(), makeThread({ id: 't2' })]);
+      render(<ConversationPane />);
+      await waitFor(() => expect(fetchChecks).toHaveBeenCalledTimes(1));
+
+      act(() => useViewStore.setState({ openId: 't2' }));
+      await waitFor(() => expect(fetchChecks).toHaveBeenCalledTimes(2));
+      await act(async () => late.resolve(checks(true)));
+
+      expect(fetchConversation.mock.calls.map(([{ threadId }]) => threadId)).toEqual(['t1', 't2']);
+    });
+  });
+
   it('should fetch the PR checks again when a sync moves the updatedAt of the open thread', async () => {
     const result = (state: PullRequestChecks['state'], status: 'completed' | 'inProgress'): PullRequestChecks => ({
       state,
@@ -300,6 +341,7 @@ describe('ConversationPane', () => {
       mergeConflicts: false,
       totalCount: 1,
       checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
+      conversationOutdated: false,
       checks: [{ name: 'lint', workflowName: 'CI', event: 'pull_request', status, conclusion: status === 'completed' ? 'success' : null, startedAt: null, completedAt: null, url: null, isRequired: false }],
     });
     const fetchChecks = vi.fn<() => Promise<PullRequestChecks>>().mockResolvedValueOnce(result('success', 'completed')).mockResolvedValue(result('pending', 'inProgress'));
@@ -330,7 +372,15 @@ describe('ConversationPane', () => {
       createdAt: '2026-06-01T11:00:00Z',
       checkState: 'pending',
     });
-    const answer = (state: PullRequestChecks['state']): PullRequestChecks => ({ state, headRefOid: HEAD_OID, mergeConflicts: false, checks: [], totalCount: 0, checksUrl: 'https://github.com/acme/frontend/pull/42/checks' });
+    const answer = (state: PullRequestChecks['state']): PullRequestChecks => ({
+      state,
+      headRefOid: HEAD_OID,
+      mergeConflicts: false,
+      checks: [],
+      totalCount: 0,
+      checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
+      conversationOutdated: false,
+    });
     // One name per commit that has a mark, in timeline order: the older commit, then the head commit.
     const marks = () => screen.queryAllByRole('img', { name: /checks/ }).map((mark) => mark.getAttribute('aria-label'));
 
@@ -480,7 +530,7 @@ describe('ConversationPane', () => {
   });
 
   it.each([{ strict: false }, { strict: true }])('should mark an unread thread read exactly once per open (strict mode: $strict)', async ({ strict }) => {
-    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), mark_read: markRead });
     open([makeThread({ unread: true })]);
     const pane = <ConversationPane />;
@@ -492,7 +542,7 @@ describe('ConversationPane', () => {
   });
 
   it('should leave an unread thread unread while its conversation fails to load, and mark it read once a load works', async () => {
-    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
     const fetchConversation = vi.fn((): Promise<Conversation> => Promise.reject({ kind: 'other', message: 'boom' } satisfies ConversationError));
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation, mark_read: markRead });
     open([makeThread({ unread: true })]);
@@ -508,7 +558,7 @@ describe('ConversationPane', () => {
   });
 
   it('should leave an unread thread unread when only a saved copy shows because the refresh failed', async () => {
-    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
     installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => Promise.reject({ kind: 'other', message: 'boom' } satisfies ConversationError), mark_read: markRead });
     open([makeThread({ unread: true })]);
     render(<ConversationPane />);
@@ -518,7 +568,7 @@ describe('ConversationPane', () => {
   });
 
   it('should show a conversation whose replies did not load, say so, and leave the thread unread', async () => {
-    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ repliesMissing: true, items: [comment('c1', '2026-06-01T10:00:00Z', 'Still readable')] }), mark_read: markRead });
     open([makeThread({ unread: true })]);
     render(<ConversationPane />);
@@ -534,7 +584,7 @@ describe('ConversationPane', () => {
   ];
 
   it.each(unreachable)('should mark a thread opened while $name read once, after the first good sync once GitHub is reachable', async ({ status }) => {
-    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
     installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => makeConversation(), mark_read: markRead });
     useSyncStore.setState({ syncStatus: status });
     open([makeThread({ unread: true })]);
@@ -552,7 +602,7 @@ describe('ConversationPane', () => {
   });
 
   it('should not mark a thread read that was closed before GitHub was reachable again', async () => {
-    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
     installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: () => makeConversation(), mark_read: markRead });
     useSyncStore.setState({ syncStatus: offline });
     open([makeThread({ unread: true })]);
@@ -568,7 +618,7 @@ describe('ConversationPane', () => {
 
   it('should hide the read middle of a long thread, still mark it read, and show the middle on Load more', async () => {
     const user = userEvent.setup();
-    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
     const items = Array.from({ length: 50 }, (_, index) => comment(`c${index}`, new Date(Date.UTC(2026, 5, 1, 0, index)).toISOString(), `Comment ${index}`));
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), mark_read: markRead });
     // Read up to comment 29, so comments 30 to 49 are new: more than the last 15 that always show.
@@ -606,7 +656,7 @@ describe('ConversationPane', () => {
     const items = [comment('post', '2026-06-01T01:00:00Z', 'Opening post'), comment('m1', '2026-06-01T02:00:00Z', 'Hey @me'), comment('c2', '2026-06-01T03:00:00Z', 'Later reply')];
 
     it('should show only its events with the prompt above them', async () => {
-      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), set_attention_read: () => ({ threads: [], removedThreadIds: [] }) });
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), set_attention_read: () => ({ threads: [], removedRowKeys: [] }) });
       open([makeThread({ attention: [mentionItem] })], 't1:mention');
       render(<ConversationPane />);
 
@@ -619,8 +669,8 @@ describe('ConversationPane', () => {
     });
 
     it.each([{ strict: false }, { strict: true }])('should mark only its events read once per open and leave the thread unread (strict mode: $strict)', async ({ strict }) => {
-      const setRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
-      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      const setRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
+      const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
       installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), set_attention_read: setRead, mark_read: markRead });
       open([makeThread({ unread: true, attention: [mentionItem] })], 't1:mention');
       const pane = <ConversationPane />;
@@ -635,8 +685,8 @@ describe('ConversationPane', () => {
       const user = userEvent.setup();
       const messages: string[] = [];
       setAnnouncer((message) => messages.push(message));
-      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
-      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), set_attention_read: () => ({ threads: [], removedThreadIds: [] }), mark_read: markRead });
+      const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), set_attention_read: () => ({ threads: [], removedRowKeys: [] }), mark_read: markRead });
       open([makeThread({ unread: true, attention: [mentionItem] })], 't1:mention');
       render(<ConversationPane />);
 
@@ -661,8 +711,8 @@ describe('ConversationPane', () => {
 
     it('should offer Show less and mark the thread read once Load more expands the last hidden run', async () => {
       const user = userEvent.setup();
-      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
-      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), set_attention_read: () => ({ threads: [], removedThreadIds: [] }), mark_read: markRead });
+      const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), set_attention_read: () => ({ threads: [], removedRowKeys: [] }), mark_read: markRead });
       open([makeThread({ unread: true, attention: [mentionItem] })], 't1:mention');
       render(<ConversationPane />);
 
@@ -681,8 +731,8 @@ describe('ConversationPane', () => {
       installTauriMocks({
         get_cached_conversation: () => makeConversation({ items }),
         fetch_conversation: () => makeConversation({ items }),
-        set_attention_read: () => ({ threads: [], removedThreadIds: [] }),
-        mark_read: () => ({ threads: [], removedThreadIds: [] }),
+        set_attention_read: () => ({ threads: [], removedRowKeys: [] }),
+        mark_read: () => ({ threads: [], removedRowKeys: [] }),
       });
       open([makeThread({ attention: [mentionItem] }), makeThread({ id: 't2' })], 't1:mention');
       render(<ConversationPane />);
@@ -696,8 +746,8 @@ describe('ConversationPane', () => {
     });
 
     it('should mark the thread read on open when its events are the whole thread', async () => {
-      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
-      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items: [items[1]] }), set_attention_read: () => ({ threads: [], removedThreadIds: [] }), mark_read: markRead });
+      const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items: [items[1]] }), set_attention_read: () => ({ threads: [], removedRowKeys: [] }), mark_read: markRead });
       open([makeThread({ unread: true, attention: [mentionItem] })], 't1:mention');
       render(<ConversationPane />);
 
@@ -707,12 +757,12 @@ describe('ConversationPane', () => {
 
     it('should offer Mark thread as done only once the whole thread shows, and mark the thread done and close the item on it', async () => {
       const user = userEvent.setup();
-      const markDone = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      const markDone = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
       installTauriMocks({
         get_cached_conversation: () => null,
         fetch_conversation: () => makeConversation({ items }),
-        set_attention_read: () => ({ threads: [], removedThreadIds: [] }),
-        mark_read: () => ({ threads: [], removedThreadIds: [] }),
+        set_attention_read: () => ({ threads: [], removedRowKeys: [] }),
+        mark_read: () => ({ threads: [], removedRowKeys: [] }),
         mark_done: markDone,
       });
       open([makeThread({ attention: [mentionItem] })], 't1:mention');
@@ -731,7 +781,7 @@ describe('ConversationPane', () => {
 
     it('should leave Mark thread as done unavailable offline', async () => {
       const user = userEvent.setup();
-      const markDone = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      const markDone = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
       const whole = makeConversation({ items: [items[1]] });
       installTauriMocks({ get_cached_conversation: () => whole, fetch_conversation: () => whole, mark_done: markDone });
       useSyncStore.setState({ syncStatus: offline });
@@ -748,8 +798,8 @@ describe('ConversationPane', () => {
 
     it('should not mark the thread read on Show all while the thread has new updates', async () => {
       const user = userEvent.setup();
-      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
-      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), set_attention_read: () => ({ threads: [], removedThreadIds: [] }), mark_read: markRead });
+      const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), set_attention_read: () => ({ threads: [], removedRowKeys: [] }), mark_read: markRead });
       useInboxStore.setState({ incoming: [makeThread({ unread: true, activityAt: '2026-06-02T12:00:00Z', attention: [mentionItem] })] });
       open([makeThread({ unread: true, attention: [mentionItem] })], 't1:mention');
       render(<ConversationPane />);
@@ -761,7 +811,7 @@ describe('ConversationPane', () => {
     });
 
     it('should show the whole conversation and mark the thread read for an item whose events only the notification shows', async () => {
-      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
       const commitMention = { ...mentionItem, events: [{ id: 'notification:2026-06-01T02:00:00Z', createdAt: '2026-06-01T02:00:00Z' }] };
       installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), mark_read: markRead });
       open([makeThread({ subjectType: 'Commit', unread: true, attention: [commitMention] })], 't1:mention');
@@ -774,7 +824,7 @@ describe('ConversationPane', () => {
     });
 
     it('should show the whole conversation and mark the thread read for a whole-thread item', async () => {
-      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
       const approval = { ...mentionItem, category: 'approval-requested' as const };
       installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), mark_read: markRead });
       open([makeThread({ unread: true, attention: [approval] })], 't1:approval-requested');
@@ -786,7 +836,7 @@ describe('ConversationPane', () => {
     });
 
     it('should mark the thread read for an unread whole-thread item even when GitHub reports the thread read', async () => {
-      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
       const security = { ...mentionItem, category: 'security-alert' as const };
       installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation({ items }), mark_read: markRead });
       open([makeThread({ unread: false, attention: [security] })], 't1:security-alert');
@@ -800,7 +850,7 @@ describe('ConversationPane', () => {
   it('should mark an unread thread read on open without announcing it', async () => {
     const messages: string[] = [];
     setAnnouncer((message) => messages.push(message));
-    const markRead = vi.fn(() => ({ threads: [makeThread({ unread: false })], removedThreadIds: [] }));
+    const markRead = vi.fn(() => ({ threads: [makeThread({ unread: false })], removedRowKeys: [] }));
     const getInbox = vi.fn(() => ({ threads: [], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }));
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), mark_read: markRead, get_inbox: getInbox });
     open([makeThread({ unread: true })]);
@@ -823,7 +873,7 @@ describe('ConversationPane', () => {
     installTauriMocks({
       get_cached_conversation: () => null,
       fetch_conversation: () => makeConversation(),
-      mark_read: () => ({ threads: [], removedThreadIds: [] }),
+      mark_read: () => ({ threads: [], removedRowKeys: [] }),
       get_inbox: () => ({ threads: [makeThread({ unread: false })], sync: idle, rateLimitHold: null, queueFailing: { kinds: [], autoDone: false, retryAt: null } }),
     });
     open([makeThread({ unread: false })]);
@@ -841,7 +891,7 @@ describe('ConversationPane', () => {
     { name: 'a read thread', thread: makeThread({ unread: false }) },
     { name: 'a Done thread', thread: makeThread({ unread: true, isDone: true, bookmarked: true }) },
   ])('should not mark $name read when it opens', async ({ thread }) => {
-    const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), mark_read: markRead });
     open([thread]);
     render(
@@ -858,7 +908,7 @@ describe('ConversationPane', () => {
     const conversation = makeConversation({ items: [comment('c0', '2026-05-30T12:00:00Z', 'Seen'), comment('c1', '2026-06-02T12:00:00Z', 'Fresh')] });
     const markRead = vi.fn(() => {
       useInboxStore.setState({ threads: [makeThread({ unread: false, newSince: '2026-06-03T00:00:00Z' })] });
-      return { threads: [], removedThreadIds: [] };
+      return { threads: [], removedRowKeys: [] };
     });
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => conversation, mark_read: markRead });
     open([makeThread({ unread: true, newSince: '2026-06-01T12:00:00Z' })]);
@@ -874,7 +924,7 @@ describe('ConversationPane', () => {
     const conversation = makeConversation({ items: [comment('c0', '2026-05-30T12:00:00Z', 'Seen'), comment('c1', '2026-06-02T12:00:00Z', 'Fresh')] });
     const markRead = vi.fn(() => {
       useInboxStore.setState({ threads: [makeThread({ unread: false, newSince: null })] });
-      return { threads: [], removedThreadIds: [] };
+      return { threads: [], removedRowKeys: [] };
     });
     const openOnGithub = vi.fn();
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => conversation, mark_read: markRead, open_on_github: openOnGithub });
@@ -895,7 +945,7 @@ describe('ConversationPane', () => {
     it('should show only the new updates banner over a failed refresh, and the error once the fetch after Load fails too', async () => {
       const user = userEvent.setup();
       const fetchConversation = vi.fn(() => Promise.reject({ kind: 'other', message: 'boom' } satisfies ConversationError));
-      installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: fetchConversation, mark_read: () => ({ threads: [], removedThreadIds: [] }) });
+      installTauriMocks({ get_cached_conversation: () => makeConversation(), fetch_conversation: fetchConversation, mark_read: () => ({ threads: [], removedRowKeys: [] }) });
       useInboxStore.setState({ incoming: [loaded] });
       open([makeThread({ unread: true })]);
       render(<ConversationPane />);
@@ -914,7 +964,7 @@ describe('ConversationPane', () => {
 
     it('should leave an unread thread unread on open and mark it read once Load brings in the activity', async () => {
       const user = userEvent.setup();
-      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
       installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => conversation, mark_read: markRead });
       useInboxStore.setState({ incoming: [loaded] });
       open([makeThread({ unread: true })]);
@@ -933,7 +983,7 @@ describe('ConversationPane', () => {
     });
 
     it('should not mark the thread read before Load', async () => {
-      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
       installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => conversation, mark_read: markRead });
       useInboxStore.setState({ incoming: [loaded] });
       open([makeThread({ unread: true })]);
@@ -947,7 +997,7 @@ describe('ConversationPane', () => {
 
     it('should mark the open thread read again when Load brings in activity that arrived while it was open', async () => {
       const user = userEvent.setup();
-      const markRead = vi.fn(() => ({ threads: [makeThread({ unread: false })], removedThreadIds: [] }));
+      const markRead = vi.fn(() => ({ threads: [makeThread({ unread: false })], removedRowKeys: [] }));
       installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => conversation, mark_read: markRead });
       open([makeThread({ unread: true })]);
       render(<ConversationPane />);
@@ -961,7 +1011,7 @@ describe('ConversationPane', () => {
 
     it('should show the new activity divider of the loaded thread', async () => {
       const user = userEvent.setup();
-      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => conversation, mark_read: () => ({ threads: [], removedThreadIds: [] }) });
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => conversation, mark_read: () => ({ threads: [], removedRowKeys: [] }) });
       useInboxStore.setState({ incoming: [loaded] });
       open([makeThread({ unread: false })]);
       render(<ConversationPane />);
@@ -971,6 +1021,45 @@ describe('ConversationPane', () => {
       await user.click(screen.getAllByRole('button', { name: 'Load' })[0]);
 
       expect(await screen.findByRole('separator', { name: 'New since you last read' })).toBeInTheDocument();
+    });
+  });
+
+  describe("when the open pull request's own notification arrives after its workflow run", () => {
+    const run = makeThread({ id: 'run', rowKey: 'acme/web#1', unread: true });
+    const own = makeThread({ id: 'own', rowKey: 'acme/web#1', notificationIds: ['own', 'run'], unread: true, updates: ['commented'], updatedAt: '2026-06-02T12:00:00Z', activityAt: '2026-06-02T12:00:00Z' });
+
+    async function openRun() {
+      const markRead = vi.fn(() => ({ threads: [{ ...run, unread: false }], removedRowKeys: [] }));
+      const fetchConversation = vi.fn(() => makeConversation());
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation, mark_read: markRead });
+      open([run], 'acme/web#1');
+      render(<ConversationPane />);
+      await vi.waitFor(() => expect(useInboxStore.getState().threads[0].unread).toBe(false));
+      expect(markRead).toHaveBeenCalledExactlyOnceWith({ ids: ['run'] });
+      return { markRead, fetchConversation };
+    }
+
+    it('should keep the row open and leave its unseen comment unread', async () => {
+      const { markRead, fetchConversation } = await openRun();
+
+      act(() => useInboxStore.setState({ threads: [own] }));
+
+      await vi.waitFor(() => expect(fetchConversation).toHaveBeenLastCalledWith(expect.objectContaining({ threadId: 'own' })));
+      expect(await screen.findByText('Open')).toBeInTheDocument();
+      expect(markRead).toHaveBeenCalledOnce();
+      expect(useInboxStore.getState().threads[0].unread).toBe(true);
+    });
+
+    it('should mark both notifications read once Load shows the comment', async () => {
+      const user = userEvent.setup();
+      const { markRead } = await openRun();
+
+      act(() => useInboxStore.setState({ incoming: [own] }));
+      const load = await screen.findAllByRole('button', { name: 'Load' });
+      expect(markRead).toHaveBeenCalledOnce();
+      await user.click(load[0]);
+
+      await vi.waitFor(() => expect(markRead).toHaveBeenLastCalledWith({ ids: ['own', 'run'] }));
     });
   });
 
@@ -989,7 +1078,7 @@ describe('ConversationPane', () => {
     // Rust confirms an action with an `inbox-changed` snapshot, which these mocks stand in for.
     const setUnread = (unread: boolean) => () => {
       useInboxStore.setState({ threads: [makeThread({ unread })] });
-      return { threads: [], removedThreadIds: [] };
+      return { threads: [], removedRowKeys: [] };
     };
     const markRead = vi.fn(setUnread(false));
     installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), mark_read: markRead, mark_unread: setUnread(true) });
@@ -1006,7 +1095,7 @@ describe('ConversationPane', () => {
 
   it('should return to the empty state when the open thread is marked done', async () => {
     const user = userEvent.setup();
-    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), mark_done: () => ({ threads: [], removedThreadIds: [] }) });
+    installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: () => makeConversation(), mark_done: () => ({ threads: [], removedRowKeys: [] }) });
     open([makeThread()]);
     render(<ConversationPane />);
 
@@ -1059,7 +1148,7 @@ describe('ConversationPane', () => {
       { view: 'the event view', attention: [{ category: 'mention' as const, events: [{ id: 'm1', createdAt: '2026-06-01T02:00:00Z' }], latestEventAt: '2026-06-01T02:00:00Z', unread: false, teams: [] }], openId: 't1:mention' },
     ])('should ask again for an expired link and show the new image in $view', async ({ attention, openId }) => {
       const fetch = fetchMock(image(`${SIGNED}?jwt=old`), () => withBody(image(`${SIGNED}?jwt=new`)));
-      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetch, set_attention_read: () => ({ threads: [], removedThreadIds: [] }) });
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetch, set_attention_read: () => ({ threads: [], removedRowKeys: [] }) });
       open([makeThread({ attention })], openId);
       render(<ConversationPane />);
 
@@ -1131,7 +1220,7 @@ describe('ConversationPane', () => {
 
     it('should ask again from a saved copy whose refresh failed, and confirm the copy when that works', async () => {
       const fetch = vi.fn(({ imageExpired }: Args) => (imageExpired ? withBody(image(SIGNED)) : Promise.reject({ kind: 'other', message: 'boom' } satisfies ConversationError)));
-      const markRead = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+      const markRead = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
       installTauriMocks({ get_cached_conversation: () => withBody(image(SIGNED)), fetch_conversation: fetch, mark_read: markRead });
       open([makeThread({ unread: true })]);
       render(<ConversationPane />);
@@ -1216,6 +1305,7 @@ describe('ConversationPane', () => {
       mergeConflicts: false,
       totalCount: 1,
       checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
+      conversationOutdated: false,
       checks: [{ name: 'lint', workflowName: 'CI', event: 'pull_request', status: 'completed', conclusion: 'success', startedAt, completedAt: null, url: null, isRequired: false }],
     });
 
@@ -1229,7 +1319,7 @@ describe('ConversationPane', () => {
         get_cached_conversation: () => null,
         fetch_conversation: () => makeConversation({ items: [comment('c0', OLD, 'Seen'), comment('c1', commentAt, 'Hello')] }),
         fetch_pr_checks: () => checkAt(startedAt),
-        mark_read: () => ({ threads: [], removedThreadIds: [] }),
+        mark_read: () => ({ threads: [], removedRowKeys: [] }),
       });
       open([makeThread({ unread: newSince !== null, newSince })]);
       render(<ConversationPane />);
@@ -1244,7 +1334,7 @@ describe('ConversationPane', () => {
         get_cached_conversation: () => null,
         fetch_conversation: () => makeConversation({ items: [comment('c0', OLD, 'Seen'), comment('c1', OLD, 'Hello')] }),
         fetch_pr_checks: () => checkAt(LATER),
-        mark_read: () => ({ threads: [], removedThreadIds: [] }),
+        mark_read: () => ({ threads: [], removedRowKeys: [] }),
       });
       open([makeThread({ unread: true, newSince: ANCHOR })]);
       render(<ConversationPane />);

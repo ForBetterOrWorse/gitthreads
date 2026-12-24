@@ -16,12 +16,13 @@ use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::Instant;
 
 use super::activity_check::{
-    CHECK_VERSION, CheckError, CheckFailures, held_count, next_batch, queued_count, run_checks,
+    CHECK_VERSION, CheckError, CheckFailures, held_check_count, held_count, next_batch,
+    queued_count, run_checks,
 };
 use super::apply::{PageOutcome, SyncContext, apply_done_page, apply_page, finish_reconcile};
 use super::branch_check::{self, run_branch_check};
 use super::check_status::{self, run_check_status};
-use super::ci_links::run_links;
+use super::ci_links::{LinkReport, run_links};
 use crate::actions::{Clock, RecentlyDone, SyncTick};
 use crate::alerts::{self, AlertItem, AlertRules};
 use crate::auth::refresh::{Auth, AuthError, fresh_access_token, refresh_after_unauthorized};
@@ -221,8 +222,8 @@ pub fn stored_status(conn: &Connection) -> SyncStatus {
     SyncStatus::idle(last_success_at, first_sync_left(conn).ok().flatten())
 }
 
-/// The threads the first sync since sign-in still has to check before they show, or `None` once it
-/// finished or without an account.
+/// The threads the first sync since sign-in still has to check or look up before they show, or
+/// `None` once it finished or without an account.
 fn first_sync_left(conn: &Connection) -> rusqlite::Result<Option<u32>> {
     match account::get(conn)? {
         Some(row) if !row.first_sync_done => Ok(Some(held_count(conn)?)),
@@ -519,6 +520,8 @@ struct Syncer {
     /// Consecutive ticks that failed for another reason; picks the next wait.
     other_failures: usize,
     check_failures: CheckFailures,
+    /// Failed pull request lookups of CI threads.
+    link_failures: CheckFailures,
     /// The step that ran last, named in the log when it fails.
     stage: &'static str,
     streak: FailureStreak,
@@ -527,6 +530,9 @@ struct Syncer {
     first_sync_left: Option<u32>,
     /// When the last branch check sent a request. `None` until the first one after launch.
     last_branch_check: Option<Instant>,
+    /// A pull request of the user's was found merged with no branch answer, so the next branch check
+    /// doesn't wait for `CHECK_INTERVAL`. Cleared when a request goes out.
+    branch_check_due: bool,
     /// Set when a sign-in started this session; the first launch attempt takes it. A retry after
     /// a failed first attempt asks `/user` again, so a token revoked or re-dated in the meantime
     /// is still noticed.
@@ -564,11 +570,13 @@ impl Syncer {
             last_success_before_tick: stored.last_success_at.clone(),
             other_failures: 0,
             check_failures: CheckFailures::default(),
+            link_failures: CheckFailures::default(),
             stage: Work::Launch.stage(),
             streak: FailureStreak::default(),
             backlog: CheckBacklog::default(),
             first_sync_left,
             last_branch_check: None,
+            branch_check_due: false,
             user_checked_by_sign_in: false,
             teams_unconfirmed: false,
         }
@@ -683,10 +691,11 @@ impl Syncer {
 
     /// Takes the baseline unless one is held. Every write that can change what `announce_attention`
     /// compares calls this first: listing pages and done pages (`apply`, `apply_done`, and the
-    /// reconcile that follows its own `apply`), the activity checks (`check_activity`), and the
-    /// branch checks (`check_branches`). Other writes of a tick (poll state, token expiry, team
-    /// handles, requeued checks, check statuses, CI links) leave every column an alert reads as it
-    /// is.
+    /// reconcile that follows its own `apply`), the activity checks (`check_activity`), the CI
+    /// links (`link_ci_threads`), and the branch checks (`check_branches`). The check statuses
+    /// take none: their changes raise no alert, and `check_statuses` keeps a held baseline in step
+    /// with them. Other writes of a tick (poll state, token expiry, team handles, requeued checks)
+    /// leave every column an alert reads as it is.
     fn capture_baseline(&mut self) -> Result<(), Failure> {
         if self.baseline.is_some() {
             return Ok(());
@@ -711,9 +720,10 @@ impl Syncer {
 
     /// Alerts for items that became Need attention since the baseline. A baseline whose ticks
     /// flushed no change is not compared, since nothing could have changed an alert. While threads
-    /// are queued for their activity check, a baseline stays: the unchanged one, or the rows and
-    /// events just compared, which stops a second alert, with the old `last_success_at`. The first
-    /// sync after sign-in raises none, including the tick that finishes it.
+    /// are queued for their activity check or CI lookup, a baseline stays: the unchanged one, or
+    /// the rows and events just compared, which stops a second alert, with the old
+    /// `last_success_at`. The first sync after sign-in raises none, including the tick that
+    /// finishes it.
     fn announce_attention(&mut self) {
         // A first-sync baseline is never kept: it would suppress every later alert.
         let Some(baseline) = self
@@ -727,7 +737,7 @@ impl Syncer {
             let Some(row) = account::get(conn)? else {
                 return Ok(None);
             };
-            let queued = queued_count(conn)? > 0;
+            let queued = queued_count(conn)? > 0 || threads::ci_waiting_count(conn)? > 0;
             if !baseline.changed {
                 return Ok(Some((queued.then_some(baseline), None)));
             }
@@ -818,15 +828,19 @@ impl Syncer {
         self.stage = "activity_checks";
         let checked = self.check_activity(token).await;
         self.tolerate_other(checked)?;
-        self.stage = "branch_checks";
-        let branches = self.check_branches(token).await;
-        self.tolerate_other(branches)?;
+        self.stage = "ci_links";
+        let linked = self.link_ci_threads(token).await;
+        self.tolerate_other(linked)?;
+        // After the CI links, so a CI thread that was just tied to its pull request gets that one's
+        // status too.
         self.stage = "check_statuses";
         let statuses = self.check_statuses(token).await;
         self.tolerate_other(statuses)?;
-        self.stage = "ci_links";
-        let linked = self.link_ci_threads(token).await;
-        self.tolerate_other(linked)
+        // Last, so a merge that either of the two just learned of gets its branch answer in the
+        // same sync.
+        self.stage = "branch_checks";
+        let branches = self.check_branches(token).await;
+        self.tolerate_other(branches)
     }
 
     /// A later stage that fails for another reason leaves its work queued for the next tick. The
@@ -875,7 +889,7 @@ impl Syncer {
             match run.stop.filter(|_| left > 0) {
                 Some(stop) => {
                     let held = if self.backlog.is_new() {
-                        self.with_db(|conn| held_count(conn))?
+                        self.with_db(|conn| held_check_count(conn))?
                     } else {
                         0
                     };
@@ -893,12 +907,13 @@ impl Syncer {
     }
 
     /// Asks GitHub whether the head branches of merged pull requests are gone, at most once every
-    /// `CHECK_INTERVAL`. The time is kept from the moment a request goes out, so a failing GitHub
-    /// is not asked every tick.
+    /// `CHECK_INTERVAL`, or at once while `branch_check_due`. The time is kept from the moment a
+    /// request goes out, so a failing GitHub is not asked every tick.
     async fn check_branches(&mut self, token: &SecretString) -> Result<(), Failure> {
-        if self
-            .last_branch_check
-            .is_some_and(|at| at.elapsed() < branch_check::CHECK_INTERVAL)
+        if !self.branch_check_due
+            && self
+                .last_branch_check
+                .is_some_and(|at| at.elapsed() < branch_check::CHECK_INTERVAL)
         {
             return Ok(());
         }
@@ -917,6 +932,7 @@ impl Syncer {
         .await;
         if run.sent {
             self.last_branch_check = Some(Instant::now());
+            self.branch_check_due = false;
         }
         if run.changed {
             self.changes.mark_changed();
@@ -929,8 +945,11 @@ impl Syncer {
         }
     }
 
-    /// Reads the draft flag and check status of the candidate pull requests while the window is in
-    /// view. Neither is an update to its thread and no alert reads them, so this takes no baseline.
+    /// Reads the state, draft flag, and check status of the candidate pull requests while the window
+    /// is in view. A state learned here raises no alert: the notification has no update for it, so
+    /// the user merged or closed the pull request. A held baseline therefore takes the new state too,
+    /// and without one the next baseline starts from it. Anyone else's merge also updates the
+    /// notification, which alerts. A failure these checks settle is read, so it raises no alert.
     async fn check_statuses(&mut self, token: &SecretString) -> Result<(), Failure> {
         if !*self.shared.window_visible.borrow() {
             return Ok(());
@@ -950,6 +969,16 @@ impl Syncer {
         if run.changed {
             self.changes.mark_changed();
         }
+        self.branch_check_due |= run.branch_check_due;
+        if let Some(baseline) = self.baseline.as_mut() {
+            for change in &run.state_changes {
+                for row in &mut baseline.threads {
+                    if row.id == change.thread_id {
+                        row.subject_state = Some(change.state);
+                    }
+                }
+            }
+        }
         match run.error {
             None => Ok(()),
             Some(CheckError::Request(error)) => Err(error.into()),
@@ -961,19 +990,24 @@ impl Syncer {
     /// Looks up the workflow run of new CI threads, within the same tick budget as the activity
     /// checks. A run of the user's pull request moves its thread to Your PRs.
     async fn link_ci_threads(&mut self, token: &SecretString) -> Result<(), Failure> {
-        let mut changed = false;
+        if self.with_db(|conn| threads::ci_waiting_count(conn))? > 0 {
+            self.capture_baseline()?;
+        }
+        let mut report = LinkReport::default();
         let result = run_links(
             &self.shared.github,
             token,
             &self.shared.db,
             &self.stopped,
             self.tick_started + self.poll_wait(),
-            &mut changed,
+            &mut self.link_failures,
+            &mut report,
         )
         .await;
-        if changed {
+        if report.changed {
             self.changes.mark_changed();
         }
+        self.branch_check_due |= report.branch_check_due;
         match result {
             Ok(()) => Ok(()),
             Err(CheckError::Request(error)) => Err(error.into()),
@@ -993,8 +1027,8 @@ impl Syncer {
     /// Local only, so an offline launch still runs it. When the active account's derived thread data
     /// was built by an older `CHECK_VERSION`, every live thread is checked again. Stored update
     /// events, head commits, CI links, and conversations stay. When threads are hidden until that
-    /// check, as after a migration that adds the activity time, the inbox loads again like a first
-    /// sync: it fills in as checks finish, shows its progress, and raises no alerts.
+    /// check or a CI lookup, as after a migration that adds the activity time, the inbox loads
+    /// again like a first sync: it fills in as checks finish, shows its progress, and raises no alerts.
     fn rebuild_outdated_data(&self) -> Result<(), Failure> {
         self.with_db(|conn| {
             let Some(row) = account::get(conn)? else {
@@ -1287,9 +1321,9 @@ impl Syncer {
         }
     }
 
-    /// Ends the first sync after a successful tick once no thread waits for its first check. Until
-    /// then every tick counts as the first sync, so the inbox fills in as the checks finish instead
-    /// of being held, and no alerts are raised.
+    /// Ends the first sync after a successful tick once no thread waits for its first check or CI
+    /// lookup. Until then every tick counts as the first sync, so the inbox fills in as the checks
+    /// finish instead of being held, and no alerts are raised.
     fn finish_first_sync(&mut self) {
         self.refresh_first_sync_left();
         if self.first_sync_left == Some(0)
@@ -1332,8 +1366,9 @@ impl Syncer {
         let changes = std::mem::take(&mut self.changes);
         if !changes.is_empty() {
             // A baseline is held until its alerts are raised, and longer while threads are queued
-            // for their activity check. It is taken before the writes that matter to alerts, so it
-            // is present for every flush except one holding only check statuses.
+            // for their activity check or CI lookup. It is taken before the writes that matter to
+            // alerts, so it is present for every flush except one holding only what a check status run
+            // changed.
             if let Some(baseline) = self.baseline.as_mut() {
                 baseline.changed = true;
             }
@@ -2849,9 +2884,31 @@ mod tests {
         value
     }
 
+    /// Names a fork's pull request on the branch of `ci_notification`, so linking it goes on to
+    /// read the branch's runs.
+    async fn mount_ci_branch_pull_request(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                json!({"operationName": "BranchPullRequestsBatch"}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"t0": {"pullRequests": {"nodes": [{
+                    "number": 1, "title": "Fix login", "isCrossRepository": true,
+                    "headRefName": "feat/login-form", "headRefOid": "abc",
+                    "viewerDidAuthor": false, "author": null, "authorAssociation": "NONE",
+                    "state": "OPEN", "isDraft": false,
+                    "baseRepository": {"viewerPermission": "READ"},
+                }]}}},
+            })))
+            .mount(server)
+            .await;
+    }
+
     #[tokio::test]
     async fn should_walk_once_and_poll_afterwards_when_ci_linking_keeps_failing() {
         let server = start_server().await;
+        mount_ci_branch_pull_request(&server).await;
         mount_signed_in_basics(&server).await;
         Mock::given(method("GET"))
             .and(path("/repos/o/r/actions/runs"))
@@ -2891,7 +2948,8 @@ mod tests {
         }
 
         assert_eq!(requests_to(&server, "/user").await, 1);
-        assert_eq!(requests_to(&server, "/repos/o/r/actions/runs").await, 4);
+        // The third failure gives up on the run, so the fourth tick asks nothing.
+        assert_eq!(requests_to(&server, "/repos/o/r/actions/runs").await, 3);
         let last = harness.recorder.statuses().last().cloned().unwrap();
         assert_eq!(last.state, SyncState::Idle);
         assert!(last.last_updated_at.is_some());
@@ -2900,6 +2958,7 @@ mod tests {
     #[tokio::test]
     async fn should_wake_the_action_queue_when_only_ci_linking_fails() {
         let server = start_server().await;
+        mount_ci_branch_pull_request(&server).await;
         mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
         Mock::given(method("GET"))
             .and(path("/repos/o/r/actions/runs"))
@@ -4426,6 +4485,7 @@ mod tests {
         {
             let db = lock_db(&harness.shared.db);
             let conn = db.as_ref().unwrap();
+            fill_activity(conn);
             conn.execute(
                 "UPDATE thread SET is_author = 1, subject_state = 'merged', head_branch_exists = 1,
                     subject_number = 1, checked_for = updated_at WHERE id = 't1'",
@@ -4542,6 +4602,168 @@ mod tests {
             .query("SELECT COUNT(*) FROM action_queue WHERE thread_id = 't1' AND want_done = 1");
         assert_eq!(queued, 1);
         assert!(woke(&harness.shared.action_wake).await);
+    }
+
+    fn turn_switch_on(harness: &Harness, rule: AutoDoneRule) {
+        let db = lock_db(&harness.shared.db);
+        let enabled_at = BRANCH_ENABLED_AT.parse::<Timestamp>().unwrap();
+        auto_done_rules::set(db.as_ref().unwrap(), rule, true, enabled_at).unwrap();
+    }
+
+    fn queued_done(harness: &Harness) -> Vec<String> {
+        let db = lock_db(&harness.shared.db);
+        db.as_ref()
+            .unwrap()
+            .prepare("SELECT thread_id FROM action_queue WHERE want_done = 1 ORDER BY 1")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    /// The pull request numbers of each branch request.
+    async fn branch_batches(server: &MockServer) -> Vec<Vec<i64>> {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| {
+                serde_json::from_slice::<Value>(&request.body)
+                    .is_ok_and(|body| body["operationName"] == "BranchBatch")
+            })
+            .map(|request| {
+                let mut numbers = batch_numbers(request);
+                numbers.sort_unstable();
+                numbers
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn should_ask_about_the_branch_in_the_sync_that_learns_of_the_users_merge() {
+        for request_fails in [false, true] {
+            let server = start_server().await;
+            let harness = Harness::new(&server.uri());
+            arrange_open_pull_requests(&server, &harness).await;
+            // t1 is merged by the user during this sync. t2 is a regular candidate.
+            harness.execute("DELETE FROM thread WHERE id = 't3'");
+            harness.execute(
+                "UPDATE thread SET subject_state = 'merged', head_branch_exists = 1
+                 WHERE id = 't2'",
+            );
+            turn_switch_on(&harness, AutoDoneRule::YourPrMerged);
+            {
+                let db = lock_db(&harness.shared.db);
+                let conn = db.as_ref().unwrap();
+                alert_rules::set(conn, AlertScope::Group, alert_rules::YOUR_PRS, true).unwrap();
+            }
+            mount_status(&server, "MERGED", "SUCCESS").await;
+            if request_fails {
+                Mock::given(method("POST"))
+                    .and(path("/graphql"))
+                    .and(body_partial_json(json!({"operationName": "BranchBatch"})))
+                    .respond_with(ResponseTemplate::new(500))
+                    .mount(&server)
+                    .await;
+            } else {
+                mount_branch_answer(&server, Value::Null).await;
+            }
+            let mut syncer = harness.syncer();
+            syncer.last_branch_check = Some(Instant::now());
+
+            tick(&mut syncer).await;
+
+            assert_eq!(branch_batches(&server).await, [vec![1, 2]]);
+            if !request_fails {
+                assert_eq!(queued_done(&harness), ["t1", "t2"]);
+                assert!(woke(&harness.shared.action_wake).await);
+            }
+            // The user's own merge alerts nobody, whether or not the row could be marked Done.
+            assert!(
+                harness.recorder.alert_batches().is_empty(),
+                "fails: {request_fails}"
+            );
+            tick(&mut syncer).await;
+            assert_eq!(
+                branch_batches(&server).await.len(),
+                1,
+                "fails: {request_fails}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_keep_the_early_branch_check_until_a_request_goes_out() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        arrange_open_pull_requests(&server, &harness).await;
+        // The check status answer leaves too little budget for the branch check after it.
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                json!({"operationName": "CheckStatusBatch"}),
+            ))
+            .respond_with(BatchResponder {
+                answer: |_| {
+                    AliasAnswer::Value(json!({"issueOrPullRequest": {
+                        "__typename": "PullRequest",
+                        "state": "MERGED",
+                        "isDraft": false,
+                        "commits": {"nodes": [{"commit": {"statusCheckRollup": null}}]},
+                    }}))
+                },
+                remaining: 10,
+            })
+            .mount(&server)
+            .await;
+        mount_branch_answer(&server, Value::Null).await;
+        let mut syncer = harness.syncer();
+        syncer.last_branch_check = Some(Instant::now());
+
+        tick(&mut syncer).await;
+
+        assert_eq!(branch_requests(&server).await, 0);
+        assert!(syncer.branch_check_due);
+    }
+
+    #[tokio::test]
+    async fn should_mark_a_row_of_runs_done_when_a_sync_learns_its_pull_request_ended() {
+        // (the state GitHub answers, the switch On, learned by the lookup of a new run)
+        let cases = [
+            ("CLOSED", AutoDoneRule::YourPrClosed, false),
+            ("CLOSED", AutoDoneRule::YourPrClosed, true),
+            // The run finishes after the merge, with the window hidden.
+            ("MERGED", AutoDoneRule::YourPrMerged, true),
+        ];
+        for (state, rule, by_lookup) in cases {
+            let server = start_server().await;
+            let mut harness;
+            if by_lookup {
+                harness = ci_alert_harness(&server);
+                mount_ci_listing(&server, "failed").await;
+                mount_ci_lookup(&server, state).await;
+                harness.shared.window_visible = watch::Sender::new(false).subscribe();
+            } else {
+                harness = Harness::new(&server.uri());
+                arrange_open_pull_requests(&server, &harness).await;
+                add_failed_run_of_only_pull_request(&harness);
+                harness.execute("DELETE FROM thread WHERE id = 't1'");
+                mount_status(&server, state, "FAILURE").await;
+            }
+            turn_switch_on(&harness, rule);
+            mount_branch_answer(&server, Value::Null).await;
+            let mut syncer = harness.syncer();
+            syncer.last_branch_check = Some(Instant::now());
+
+            tick(&mut syncer).await;
+
+            let id = if by_lookup { "ci" } else { "run" };
+            assert_eq!(queued_done(&harness), [id], "{state}, lookup: {by_lookup}");
+            assert!(woke(&harness.shared.action_wake).await);
+            assert!(harness.recorder.alert_batches().is_empty(), "{state}");
+        }
     }
 
     #[tokio::test]
@@ -5146,6 +5368,7 @@ mod tests {
                     let rollup = (number == 1).then(|| json!({"state": "FAILURE"}));
                     AliasAnswer::Value(json!({"issueOrPullRequest": {
                         "__typename": "PullRequest",
+                        "state": "OPEN",
                         "isDraft": number == 2,
                         "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]},
                     }}))
@@ -5189,6 +5412,192 @@ mod tests {
         );
         assert_eq!(harness.recorder.badges(), [unread.unwrap()]);
         assert!(harness.recorder.alert_batches().is_empty());
+    }
+
+    /// Answers every check status as `state`, with checks combined to `rollup`.
+    async fn mount_status(server: &MockServer, state: &'static str, rollup: &'static str) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                json!({"operationName": "CheckStatusBatch"}),
+            ))
+            .respond_with(BatchResponder {
+                answer: move |_| {
+                    AliasAnswer::Value(json!({"issueOrPullRequest": {
+                        "__typename": "PullRequest",
+                        "state": state,
+                        "isDraft": false,
+                        "commits": {"nodes": [
+                            {"commit": {"statusCheckRollup": {"state": rollup}}}
+                        ]},
+                    }}))
+                },
+                remaining: 4000,
+            })
+            .mount(server)
+            .await;
+    }
+
+    /// Leaves `t1` of `arrange_open_pull_requests` alone in the inbox, with a failed run `run` of it
+    /// that is unread, and turns the alerts of Your PRs on.
+    fn add_failed_run_of_only_pull_request(harness: &Harness) {
+        harness.execute("DELETE FROM thread WHERE id <> 't1'");
+        harness.execute(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, repo_owner_avatar_url, owner_type, subject_type, subject_title,
+                reason, unread_remote, updated_at, activity_at, is_author, subject_state,
+                ci_pr_number, ci_pr_title, ci_pr_checked_for, ci_outcome, ci_from_viewer_pr)
+             SELECT 'run', repo_full_name, repo_owner, repo_name, repo_private, repo_html_url,
+                repo_owner_avatar_url, owner_type, 'CheckSuite',
+                'CI workflow run failed for fix branch', 'ci_activity', 1, updated_at,
+                activity_at, 1, 'open', 1, subject_title, updated_at, 'failure', 1
+             FROM thread WHERE id = 't1'",
+        );
+        let db = lock_db(&harness.shared.db);
+        alert_rules::set(
+            db.as_ref().unwrap(),
+            AlertScope::Group,
+            alert_rules::YOUR_PRS,
+            true,
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn should_read_a_failure_and_update_the_badge_in_the_sync_whose_checks_pass() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        arrange_open_pull_requests(&server, &harness).await;
+        add_failed_run_of_only_pull_request(&harness);
+        harness.execute("UPDATE thread SET unread_remote = id = 'run', check_status = 'passing'");
+        mount_status(&server, "OPEN", "SUCCESS").await;
+
+        tick(&mut harness.syncer()).await;
+
+        assert_eq!(harness.recorder.badges(), [0]);
+        assert_eq!(
+            harness.recorder.inbox_change_sources(),
+            [InboxChangeSource::Sync]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_raise_no_alert_for_a_merge_that_brought_no_notification() {
+        for held in [false, true] {
+            let server = start_server().await;
+            let harness = Harness::new(&server.uri());
+            arrange_open_pull_requests(&server, &harness).await;
+            add_failed_run_of_only_pull_request(&harness);
+            mount_status(&server, "MERGED", "SUCCESS").await;
+            let mut syncer = harness.syncer();
+            if held {
+                syncer.capture_baseline().unwrap();
+            }
+
+            tick(&mut syncer).await;
+            // A later change makes the next sync compare again.
+            syncer.capture_baseline().unwrap();
+            syncer.changes.mark_changed();
+            tick(&mut syncer).await;
+
+            let state: String = harness.query("SELECT subject_state FROM thread WHERE id = 't1'");
+            assert_eq!(state, "merged", "held: {held}");
+            assert!(harness.recorder.alert_batches().is_empty(), "held: {held}");
+        }
+    }
+
+    #[tokio::test]
+    async fn should_alert_for_someone_elses_merge_and_read_the_failures_of_the_pull_request() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        arrange_open_pull_requests(&server, &harness).await;
+        add_failed_run_of_only_pull_request(&harness);
+        // The merge updated the own notification, which the user read on GitHub since. The run's
+        // still says open.
+        harness.execute("UPDATE thread SET checked_for = NULL, unread_remote = 0 WHERE id = 't1'");
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "ActivityBatch"})))
+            .respond_with(BatchResponder {
+                answer: |_| {
+                    AliasAnswer::Value(json!({"issueOrPullRequest": {
+                        "__typename": "PullRequest", "viewerDidAuthor": true, "state": "MERGED",
+                        "stateReason": null, "body": "opening", "isDraft": false,
+                        "createdAt": "2026-11-01T00:00:00Z", "headRef": null,
+                        "timelineItems": {"nodes": []}
+                    }}))
+                },
+                remaining: 4000,
+            })
+            .mount(&server)
+            .await;
+        mount_status(&server, "MERGED", "FAILURE").await;
+
+        tick(&mut harness.syncer()).await;
+
+        assert_eq!(
+            harness.recorder.alert_batches(),
+            [vec![AlertItem {
+                thread_id: "t1".to_owned(),
+                kind: AlertKind::PullRequestMerged,
+                title: "Thread t1".to_owned(),
+            }]]
+        );
+        assert_eq!(harness.recorder.badges().last(), Some(&0));
+    }
+
+    #[tokio::test]
+    async fn should_give_a_new_ci_thread_its_pull_requests_check_status_in_the_same_sync() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        arrange_open_pull_requests(&server, &harness).await;
+        // Without its own notification, the row of pull request 1 is the CI thread alone.
+        harness.execute("DELETE FROM thread WHERE id = 't1'");
+        harness.seed_values(vec![ci_notification("ci", BRANCH_UPDATED_AT)]);
+        mount_check_status_answer(&server).await;
+        let login = account::get(lock_db(&harness.shared.db).as_ref().unwrap())
+            .unwrap()
+            .unwrap()
+            .account
+            .login;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"workflow_runs": [{
+                    "id": 1, "name": "Notification test", "head_branch": "feat/login-form",
+                    "conclusion": "failure", "updated_at": BRANCH_UPDATED_AT, "run_attempt": 1,
+                    "run_number": 1, "triggering_actor": {"login": login},
+                    "html_url": "https://github.com/o/r/actions/runs/1", "head_sha": "abc",
+                    "event": "pull_request",
+                }]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                json!({"operationName": "BranchPullRequestsBatch"}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"t0": {
+                    "pullRequests": {"nodes": [{
+                        "number": 1, "title": "Fix login", "isCrossRepository": false,
+                        "headRefName": "feat/login-form", "headRefOid": "abc",
+                        "viewerDidAuthor": true, "author": null, "authorAssociation": "MEMBER",
+                        "state": "OPEN", "isDraft": false,
+                        "baseRepository": {"viewerPermission": "WRITE"},
+                    }]},
+                }},
+            })))
+            .mount(&server)
+            .await;
+
+        tick(&mut harness.syncer()).await;
+
+        let listed = threads::list_for_ui(lock_db(&harness.shared.db).as_ref().unwrap()).unwrap();
+        let ci = listed.iter().find(|thread| thread.id == "ci").unwrap();
+        assert_eq!(ci.number, Some(1));
+        assert_eq!(ci.check_status, Some(ThreadCheckStatus::Failing));
     }
 
     #[tokio::test]
@@ -5451,5 +5860,283 @@ mod tests {
 
         assert_eq!(harness.unread_item_count(), 2);
         assert_eq!(harness.recorder.badges(), vec![2]);
+    }
+
+    /// A harness after its first sync, with alerts on for Your PRs and organization repos, and a
+    /// successful poll before the CI notifications of these tests.
+    fn ci_alert_harness(server: &MockServer) -> Harness {
+        let harness = Harness::new(&server.uri());
+        harness.mark_first_sync_done();
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e0\"".to_owned()),
+            last_success_at: Some("2026-11-16T05:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+        let db = lock_db(&harness.shared.db);
+        let conn = db.as_ref().unwrap();
+        alert_rules::set(conn, AlertScope::Group, alert_rules::YOUR_PRS, true).unwrap();
+        alert_rules::set(conn, AlertScope::Group, alert_rules::ORGANIZATIONS, true).unwrap();
+        drop(db);
+        harness
+    }
+
+    /// Lists one CI notification titled for a run that ended in `outcome`.
+    async fn mount_ci_listing(server: &MockServer, outcome: &str) {
+        let mut ci = ci_notification("ci", "2026-11-16T06:00:00Z");
+        ci["subject"]["title"] = json!(format!(
+            "Notification test workflow run {outcome} for feat/login-form branch"
+        ));
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .and(header("if-none-match", "\"e1\""))
+            .respond_with(ResponseTemplate::new(304).insert_header("etag", "\"e1\""))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/notifications"))
+            .and(query_param_is_missing("is_done"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(Value::Array(vec![ci]))
+                    .insert_header("etag", "\"e1\""),
+            )
+            .mount(server)
+            .await;
+    }
+
+    /// The lookup finds the user's pull request in `state`.
+    async fn mount_ci_lookup(server: &MockServer, state: &str) {
+        let nodes = json!([{
+            "number": 1, "title": "Fix login", "isCrossRepository": false,
+            "headRefName": "feat/login-form", "headRefOid": "abc",
+            "viewerDidAuthor": true, "author": null, "authorAssociation": "MEMBER",
+            "state": state, "isDraft": false,
+            "baseRepository": {"viewerPermission": "WRITE"},
+        }]);
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                json!({"operationName": "BranchPullRequestsBatch"}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"t0": {"pullRequests": {"nodes": nodes}}},
+            })))
+            .mount(server)
+            .await;
+        // The harness account is `mockuser`, who started the run.
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"workflow_runs": [{
+                    "id": 1, "name": "Notification test", "head_branch": "feat/login-form",
+                    "conclusion": "failure", "updated_at": "2026-11-16T06:00:00Z",
+                    "run_attempt": 1, "run_number": 1,
+                    "triggering_actor": {"login": "mockuser"},
+                    "html_url": "https://github.com/o/r/actions/runs/1", "head_sha": "abc",
+                    "event": "pull_request",
+                }]})),
+            )
+            .mount(server)
+            .await;
+    }
+
+    /// The lookup fails once, then finds the user's pull request or none on the branch.
+    async fn mount_ci_lookup_failing_once(server: &MockServer, has_pull_request: bool) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(502))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(server)
+            .await;
+        let nodes = if has_pull_request {
+            json!([{
+                "number": 1, "title": "Fix login", "isCrossRepository": false,
+                "headRefName": "feat/login-form", "headRefOid": "abc",
+                "viewerDidAuthor": true, "author": null, "authorAssociation": "MEMBER",
+                "state": "OPEN", "isDraft": false,
+                "baseRepository": {"viewerPermission": "READ"},
+            }])
+        } else {
+            json!([])
+        };
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                json!({"operationName": "BranchPullRequestsBatch"}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"t0": {"pullRequests": {"nodes": nodes}}},
+            })))
+            .mount(server)
+            .await;
+        // The harness account is `mockuser`, who started the run.
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"workflow_runs": [{
+                    "id": 1, "name": "Notification test", "head_branch": "feat/login-form",
+                    "conclusion": "failure", "updated_at": "2026-11-16T06:00:00Z",
+                    "run_attempt": 1, "run_number": 1,
+                    "triggering_actor": {"login": "mockuser"},
+                    "html_url": "https://github.com/o/r/actions/runs/1", "head_sha": "abc",
+                    "event": "pull_request",
+                }]})),
+            )
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn should_alert_once_for_a_run_whose_lookup_answers_in_a_later_sync() {
+        // (case, outcome in the title, outcome already shown, has a pull request, alert)
+        let cases = [
+            ("new, no pull request", "failed", None, false, true),
+            ("new, pull request", "failed", None, true, true),
+            ("new and quiet", "succeeded", None, false, false),
+            (
+                "shown as passed, now failed",
+                "failed",
+                Some("success"),
+                false,
+                true,
+            ),
+            (
+                "shown as failed, now passed",
+                "succeeded",
+                Some("failure"),
+                false,
+                false,
+            ),
+        ];
+        for (name, outcome, shown, has_pull_request, alerts) in cases {
+            let server = start_server().await;
+            mount_ci_listing(&server, outcome).await;
+            mount_ci_lookup_failing_once(&server, has_pull_request).await;
+            let harness = ci_alert_harness(&server);
+            if let Some(shown) = shown {
+                harness.seed_values(vec![ci_notification("ci", "2026-11-16T04:00:00Z")]);
+                harness.execute(&format!(
+                    "UPDATE thread SET ci_outcome = '{shown}', ci_pr_checked_for = updated_at"
+                ));
+            }
+            let mut syncer = harness.syncer();
+
+            tick(&mut syncer).await;
+            assert!(harness.recorder.alert_batches().is_empty(), "{name}");
+            tick(&mut syncer).await;
+            tick(&mut syncer).await;
+
+            let kinds: Vec<AlertKind> = harness
+                .recorder
+                .alert_batches()
+                .into_iter()
+                .flatten()
+                .map(|item| item.kind)
+                .collect();
+            let expected = match (alerts, has_pull_request) {
+                (false, _) => vec![],
+                (true, true) => vec![AlertKind::YourPullRequest],
+                (true, false) => vec![AlertKind::Repo("o/r".to_owned())],
+            };
+            assert_eq!(kinds, expected, "{name}");
+        }
+    }
+
+    /// The run is stored and waiting, and no listing write takes the baseline first.
+    #[tokio::test]
+    async fn should_alert_for_a_waiting_run_that_the_sync_does_not_list_again() {
+        let server = start_server().await;
+        mount_ci_listing(&server, "failed").await;
+        mount_ci_lookup_failing_once(&server, false).await;
+        let harness = ci_alert_harness(&server);
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            last_success_at: Some("2026-11-16T05:00:00Z".to_owned()),
+            ..PollState::default()
+        });
+        harness.seed_values(vec![ci_notification("ci", "2026-11-16T06:00:00Z")]);
+        let mut syncer = harness.syncer();
+
+        tick(&mut syncer).await;
+        tick(&mut syncer).await;
+
+        assert_eq!(harness.recorder.alert_batches().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_report_a_change_when_a_lookup_reveals_a_run_without_a_pull_request() {
+        for title in [
+            "Notification test workflow run failed for feat/login-form branch",
+            "Deployment review requested",
+        ] {
+            let server = start_server().await;
+            mount_single_page_inbox(&server, &[], "\"e1\"").await;
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": {"t0": {"pullRequests": {"nodes": []}}},
+                })))
+                .mount(&server)
+                .await;
+            let harness = Harness::new(&server.uri());
+            harness.mark_first_sync_done();
+            harness.put_poll_state(&PollState {
+                etag: Some("\"e1\"".to_owned()),
+                ..PollState::default()
+            });
+            let mut ci = ci_notification("ci", "2026-11-16T06:00:00Z");
+            ci["subject"]["title"] = json!(title);
+            harness.seed_values(vec![ci]);
+            let mut syncer = harness.syncer();
+
+            tick(&mut syncer).await;
+
+            assert_eq!(
+                harness.recorder.inbox_change_sources(),
+                [InboxChangeSource::Sync],
+                "{title}"
+            );
+            assert_eq!(harness.recorder.badges(), [1], "{title}");
+        }
+    }
+
+    #[tokio::test]
+    async fn should_finish_the_first_sync_once_a_failing_run_shows_as_a_workflow_run() {
+        let server = start_server().await;
+        mount_single_page_inbox(&server, &[], "\"e1\"").await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(502))
+            .mount(&server)
+            .await;
+        let harness = Harness::new(&server.uri());
+        harness.put_poll_state(&PollState {
+            etag: Some("\"e1\"".to_owned()),
+            ..PollState::default()
+        });
+        harness.seed_values(vec![ci_notification("ci", "2026-11-16T06:00:00Z")]);
+        let listed =
+            || threads::list_for_ui(lock_db(&harness.shared.db).as_ref().unwrap()).unwrap();
+        let mut syncer = harness.syncer();
+
+        for _ in 0..2 {
+            tick(&mut syncer).await;
+
+            assert!(listed().is_empty());
+            assert!(!harness.first_sync_done());
+            assert_eq!(
+                harness.recorder.statuses().last().unwrap().first_sync_left,
+                Some(1)
+            );
+        }
+        tick(&mut syncer).await;
+
+        assert_eq!(
+            listed()[0].subject_type,
+            crate::dto::SubjectType::CheckSuite
+        );
+        assert!(harness.first_sync_done());
     }
 }

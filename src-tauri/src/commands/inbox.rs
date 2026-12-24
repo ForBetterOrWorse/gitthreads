@@ -369,7 +369,7 @@ mod tests {
         assert!(attention(&db, "t2").iter().all(|(_, unread)| *unread));
         assert_eq!(outcome.threads.len(), 1);
         assert_eq!(outcome.threads[0].id, "t1");
-        assert!(outcome.removed_thread_ids.is_empty());
+        assert!(outcome.removed_row_keys.is_empty());
         let items: Vec<_> = outcome.threads[0]
             .attention
             .iter()

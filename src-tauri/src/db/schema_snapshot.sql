@@ -8,6 +8,8 @@ CREATE INDEX thread_bookmarked_updated ON thread (updated_at DESC) WHERE bookmar
 
 CREATE INDEX thread_done_updated ON thread (is_done, updated_at DESC);
 
+CREATE INDEX thread_row_key ON thread (COALESCE(repo_full_name || '#' || CASE subject_type WHEN 'PullRequest' THEN subject_number WHEN 'CheckSuite' THEN ci_pr_number END, id));
+
 CREATE TABLE account (
     id INTEGER PRIMARY KEY,
     login TEXT NOT NULL,
@@ -73,7 +75,7 @@ CREATE TABLE conversation (
     thread_id TEXT PRIMARY KEY REFERENCES thread (id) ON DELETE CASCADE,
     fetched_for_updated_at TEXT NOT NULL,
     payload_json TEXT NOT NULL
-, format INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER NOT NULL DEFAULT 0);
+, format INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER NOT NULL DEFAULT 0, pull_request_updated_at TEXT);
 
 CREATE TABLE news_post (
     guid TEXT PRIMARY KEY,
@@ -137,7 +139,7 @@ CREATE TABLE thread (
     first_new_fragment TEXT,
     -- The attention anchor the last full activity check used, so a link opens at the first new comment only for the divider that anchor produced.
     first_new_anchor TEXT
-, ci_pr_checked_for TEXT, ci_run_match TEXT, ci_run_id INTEGER, ci_run_number INTEGER, ci_run_html_url TEXT, ci_run_head_sha TEXT, ci_run_commit_headline TEXT, ci_run_started_at TEXT, head_branch_exists INTEGER, head_branch_deletable INTEGER, opened_by_bot INTEGER NOT NULL DEFAULT 0, bot_login TEXT, bot_avatar_url TEXT, opened_at TEXT, has_person_reply INTEGER NOT NULL DEFAULT 0, activity_at TEXT, head_oid TEXT, revive_pending INTEGER NOT NULL DEFAULT 0, author_login TEXT, author_avatar_url TEXT, author_association TEXT, can_write_base INTEGER NOT NULL DEFAULT 0, check_status TEXT, ci_from_viewer_pr INTEGER NOT NULL DEFAULT 0);
+, ci_pr_number INTEGER, ci_pr_checked_for TEXT, ci_run_match TEXT, ci_run_id INTEGER, ci_run_number INTEGER, ci_run_html_url TEXT, ci_run_head_sha TEXT, ci_run_commit_headline TEXT, ci_run_started_at TEXT, head_branch_exists INTEGER, head_branch_deletable INTEGER, opened_by_bot INTEGER NOT NULL DEFAULT 0, bot_login TEXT, bot_avatar_url TEXT, opened_at TEXT, has_person_reply INTEGER NOT NULL DEFAULT 0, activity_at TEXT, head_oid TEXT, revive_pending INTEGER NOT NULL DEFAULT 0, author_login TEXT, author_avatar_url TEXT, author_association TEXT, can_write_base INTEGER NOT NULL DEFAULT 0, check_status TEXT, ci_from_viewer_pr INTEGER NOT NULL DEFAULT 0, ci_pr_title TEXT, ci_outcome TEXT, ci_passed_since INTEGER NOT NULL DEFAULT 0);
 
 CREATE TABLE update_event (
     thread_id TEXT NOT NULL REFERENCES thread (id) ON DELETE CASCADE,

@@ -1,12 +1,14 @@
 import { HttpResponse } from 'msw';
 import { graphql, type GraphQLHandler, type GraphQLVariables } from 'msw/graphql';
 import type { MockBranchChange, MockConversation, MockDiscussionConversation, MockFailureKind, MockFailureOperation, MockInbox, MockIssueConversation, MockPullRequestConversation, MockThread } from '../data/generate-inbox';
+import { pullRequestsOf } from '../data/generate-inbox';
 import type { AccountName } from '../accounts';
 import { type MockState, nextUpdateTime } from '../mock-state';
 import { authenticate, tokenScopes } from './accepted-token';
 import {
   type ActivityRef,
   checkStatusShape,
+  commitPullRequestShape,
   commitShape,
   discussionActivityShape,
   discussionEarlierShape,
@@ -143,8 +145,27 @@ function findCommitThread(inbox: MockInbox, variables: GraphQLVariables): MockTh
   return threadsOf(inbox, repoName(variables)).find((thread) => thread.conversation.kind === 'commit' && thread.conversation.oid === variables.oid) ?? null;
 }
 
+function findPullRequest(inbox: MockInbox, variables: GraphQLVariables): MockPullRequestConversation | null {
+  const repo = repoName(variables);
+  return pullRequestsOf(inbox).find(({ repository, conversation }) => repository.full_name === repo && conversation.number === variables.number)?.conversation ?? null;
+}
+
 function findConversation<K extends MockConversation['kind']>(inbox: MockInbox, variables: GraphQLVariables, kind: K): Extract<MockConversation, { kind: K }> | null {
+  if (kind === 'pullRequest') {
+    return findPullRequest(inbox, variables) as Extract<MockConversation, { kind: K }> | null;
+  }
   return (findThread(inbox, variables, kind)?.conversation as Extract<MockConversation, { kind: K }> | undefined) ?? null;
+}
+
+function pullRequestUpdatedAt(inbox: MockInbox, variables: GraphQLVariables): string | undefined {
+  return findPullRequest(inbox, variables)?.updatedAt ?? findThread(inbox, variables, 'pullRequest')?.notification.updated_at;
+}
+
+/** The `CommitPullRequestFields` of each pull request of a repository whose head branch is `branch`, whatever its state. */
+function pullRequestNodesOfBranch(inbox: MockInbox, repo: string, branch: string) {
+  return pullRequestsOf(inbox)
+    .filter(({ repository, conversation }) => repository.full_name === repo && conversation.headRefName === branch)
+    .map(({ conversation }) => commitPullRequestShape(conversation, inbox.user.login));
 }
 
 function notFound(path: string[], message: string): Outcome {
@@ -179,14 +200,8 @@ function parseSearchQuery(query: unknown): { repo: string; title: string } | nul
   return { repo: match[1], title: match[2].replaceAll('\\"', '"') };
 }
 
-function findPullRequestByRef(inbox: MockInbox, refId: unknown): { thread: MockThread; pullRequest: MockPullRequestConversation } | null {
-  for (const thread of inbox.threads) {
-    const conversation = thread.conversation;
-    if (conversation.kind === 'pullRequest' && conversation.headRef?.id === refId) {
-      return { thread, pullRequest: conversation };
-    }
-  }
-  return null;
+function findPullRequestByRef(inbox: MockInbox, refId: unknown) {
+  return pullRequestsOf(inbox).find(({ conversation }) => conversation.headRef?.id === refId) ?? null;
 }
 
 const repositoryOperations: Operation[] = [
@@ -205,9 +220,10 @@ const repositoryOperations: Operation[] = [
     path: ['repository', 'pullRequest'],
     repoOf: (_inbox, variables) => repoName(variables),
     resolve: (inbox, variables, _changed, query) =>
-      lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) =>
-        pullRequestShape(pullRequest, variables.after as string | null | undefined, query.includes('... on AddedToProjectV2Event'), query.includes('projectEvents: timelineItems'))
-      ),
+      lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => ({
+        ...pullRequestShape(pullRequest, variables.after as string | null | undefined, query.includes('... on AddedToProjectV2Event'), query.includes('projectEvents: timelineItems')),
+        updatedAt: pullRequestUpdatedAt(inbox, variables),
+      })),
     failable: { operation: 'conversation', threadOf: (inbox, variables) => findThread(inbox, variables, 'pullRequest') },
   },
   {
@@ -230,7 +246,7 @@ const repositoryOperations: Operation[] = [
     kind: 'query',
     path: ['repository', 'pullRequest'],
     repoOf: (_inbox, variables) => repoName(variables),
-    resolve: (inbox, variables) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => pullRequestChecksShape(pullRequest)),
+    resolve: (inbox, variables) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => ({ ...pullRequestChecksShape(pullRequest), updatedAt: pullRequestUpdatedAt(inbox, variables) })),
     failable: { operation: 'checks', threadOf: (inbox, variables) => findThread(inbox, variables, 'pullRequest') },
   },
   {
@@ -259,6 +275,22 @@ const repositoryOperations: Operation[] = [
     },
     failable: { operation: 'conversation', threadOf: findCommitThread },
   },
+  {
+    name: 'CommitPullRequests',
+    kind: 'query',
+    path: ['repository'],
+    repoOf: (_inbox, variables) => repoName(variables),
+    resolve: (inbox, variables) => {
+      const missing = repoMissing(inbox, variables);
+      if (missing) {
+        return missing;
+      }
+      const repo = repoName(variables);
+      // The run's branch finds the pull request of a commit that a later push left behind.
+      const branch = inbox.workflowRuns.find((run) => run.repository.full_name === repo && run.head_sha === variables.oid && run.event === 'pull_request')?.head_branch;
+      return { value: { object: { associatedPullRequests: { nodes: branch ? pullRequestNodesOfBranch(inbox, repo, branch) : [] } } } };
+    },
+  },
 ];
 
 const findDiscussion: Operation = {
@@ -285,13 +317,13 @@ const deleteRef: Operation = {
   name: 'DeleteRef',
   kind: 'mutation',
   path: ['deleteRef'],
-  repoOf: (inbox, variables) => findPullRequestByRef(inbox, variables.refId)?.thread.notification.repository.full_name ?? null,
+  repoOf: (inbox, variables) => findPullRequestByRef(inbox, variables.refId)?.repository.full_name ?? null,
   resolve: (inbox, variables, changed) => {
     const found = findPullRequestByRef(inbox, variables.refId);
     if (!found) {
       return notFound(['deleteRef'], `Could not resolve to a node with the global id of '${String(variables.refId)}'.`);
     }
-    found.pullRequest.headRef = null;
+    found.conversation.headRef = null;
     changed();
     return { value: { clientMutationId: null } };
   },
@@ -383,6 +415,30 @@ function batchAnswer(state: MockState, inbox: MockInbox, query: string, variable
       data[alias] = inner.length === 0 ? null : wrap(inner, null);
     } else {
       data[alias] = { [field]: outcome.value };
+    }
+  }
+  return { data, errors };
+}
+
+const BRANCH_ALIAS = /\b(t(\d+))\s*:\s*repository\s*\(\s*owner\s*:\s*\$o\2\s*,\s*name\s*:\s*\$n\2\s*\)\s*\{\s*pullRequests\s*\(\s*headRefName\s*:\s*\$b\2\b/g;
+
+/** Answers every alias of a `BranchPullRequestsBatch` query. An alias whose repository can't be read is null, with its error under the alias. */
+function branchPullRequestsAnswer(state: MockState, inbox: MockInbox, query: string, variables: GraphQLVariables): { data: Record<string, unknown>; errors: GraphqlError[] } {
+  const forbiddenRepo = state.scenario === 'forbidden-repo' ? findForbiddenRepo(inbox) : null;
+  const data: Record<string, unknown> = {};
+  const errors: GraphqlError[] = [];
+  for (const [, alias, index] of query.matchAll(BRANCH_ALIAS)) {
+    const repository = { owner: variables[`o${index}`], name: variables[`n${index}`] };
+    const repo = repoName(repository);
+    const missing = repoMissing(inbox, repository);
+    if (repo === forbiddenRepo) {
+      data[alias] = null;
+      errors.push({ type: 'FORBIDDEN', path: [alias], message: `Resource not accessible by personal access token for ${repo}` });
+    } else if (missing && 'error' in missing) {
+      data[alias] = null;
+      errors.push({ ...missing.error, path: [alias] });
+    } else {
+      data[alias] = { pullRequests: { nodes: pullRequestNodesOfBranch(inbox, repo, String(variables[`b${index}`])) } };
     }
   }
   return { data, errors };
@@ -515,19 +571,24 @@ export function createGraphqlHandlers(state: MockState, { sleep = defaultSleep }
     });
   }
 
-  function registerBatch(name: string, shapes: BatchShapes) {
+  function registerBatch(name: string, answer: (inbox: MockInbox, query: string, variables: GraphQLVariables) => { data: Record<string, unknown>; errors: GraphqlError[] }) {
     return register(name, 'query', (account, query, variables, extra) => {
-      const { data, errors } = batchAnswer(state, state.accounts[account].inbox, query, variables, shapes);
+      const { data, errors } = answer(state.accounts[account].inbox, query, variables);
       return HttpResponse.json(errors.length > 0 ? { data: { ...data, ...extra }, errors } : { data: { ...data, ...extra } });
     });
   }
 
+  function registerActivityBatch(name: string, shapes: BatchShapes) {
+    return registerBatch(name, (inbox, query, variables) => batchAnswer(state, inbox, query, variables, shapes));
+  }
+
   const batches = [
-    registerBatch('ActivityBatch', ACTIVITY_SHAPES),
-    registerBatch('ActivityPages', EARLIER_SHAPES),
-    registerBatch('StateBatch', STATE_SHAPES),
-    registerBatch('BranchBatch', BRANCH_SHAPES),
-    registerBatch('CheckStatusBatch', CHECK_STATUS_SHAPES),
+    registerActivityBatch('ActivityBatch', ACTIVITY_SHAPES),
+    registerActivityBatch('ActivityPages', EARLIER_SHAPES),
+    registerActivityBatch('StateBatch', STATE_SHAPES),
+    registerActivityBatch('BranchBatch', BRANCH_SHAPES),
+    registerActivityBatch('CheckStatusBatch', CHECK_STATUS_SHAPES),
+    registerBatch('BranchPullRequestsBatch', (inbox, query, variables) => branchPullRequestsAnswer(state, inbox, query, variables)),
   ];
 
   return [...[...repositoryOperations, findDiscussion, deleteRef].map(handle), ...batches];

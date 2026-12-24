@@ -33,10 +33,11 @@ pub async fn get_cached_conversation(
     fetch::cached(&app.state::<AppState>().db, &thread_id)
 }
 
-/// The conversation, from GitHub only when the cache is older than the thread's `updated_at`.
+/// The conversation, from GitHub only when the cache is not of the `updated_at` the thread's inbox
+/// row has now.
 /// `held_updated_at` is the `fetchedForUpdatedAt` of the copy the webview shows, if any.
 /// `image_expired` says an uploaded image in that copy failed to load, which can make Rust ask
-/// GitHub for a conversation the thread's `updated_at` says is current.
+/// GitHub for a conversation the row's `updated_at` says is current.
 #[tauri::command]
 pub async fn fetch_conversation(
     app: AppHandle,

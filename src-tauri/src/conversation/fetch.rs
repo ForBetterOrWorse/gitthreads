@@ -29,6 +29,7 @@ use super::normalize::{
     normalize_issue_with_project_events, normalize_pull_request_with_project_events,
     normalize_release,
 };
+use crate::alerts::is_strictly_newer;
 use crate::auth::refresh::{
     Auth, AuthError, fresh_access_token, invalidate_rejected_token, refresh_after_unauthorized,
 };
@@ -70,8 +71,8 @@ const RELEASE_ACCEPT: &str = "application/vnd.github.html+json";
 /// a local database failure. The Try again button sits next to it, so it names no next step.
 pub(super) const REASON_GENERIC: &str = "Something went wrong.";
 
-/// One thread at one `updated_at` for one account: what a fetch answers, and what a remembered
-/// miss applies to.
+/// One thread at one `updated_at` of its inbox row for one account: what a fetch answers, and what a
+/// remembered miss applies to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct FetchKey {
     account_id: i64,
@@ -314,8 +315,8 @@ pub(super) struct Lookup {
     pub(super) include_project_events: bool,
 }
 
-/// The stored conversation of a thread, when it was fetched for the thread's current
-/// `updated_at` and in `CONVERSATION_FORMAT`. Its payload is not parsed.
+/// The stored conversation of a thread, when it is current (`StoredConversation::is_current_for`).
+/// Its payload is not parsed.
 struct CurrentCopy(Option<StoredConversation>);
 
 pub(super) fn lookup(db: &ClosableDb, thread_id: &str) -> Result<Lookup, ConversationError> {
@@ -341,10 +342,7 @@ fn read_lookup(
     let copy = if with_copy {
         conversations::get(conn, thread_id)
             .map_err(storage(DbOp::Read))?
-            .filter(|stored| {
-                stored.fetched_for_updated_at == thread.updated_at
-                    && stored.format == CONVERSATION_FORMAT
-            })
+            .filter(|stored| stored.is_current_for(&thread.row_updated_at))
     } else {
         None
     };
@@ -401,7 +399,7 @@ fn thread_meta(
         thread_id: thread_id.to_owned(),
         repository: format!("{}/{}", thread.repo_owner, thread.repo_name),
         subject_number: number,
-        fetched_for_updated_at: thread.updated_at.clone(),
+        fetched_for_updated_at: thread.row_updated_at.clone(),
         html_url: html_url(&FetchThread {
             subject_number: number,
             ..thread.clone()
@@ -427,7 +425,7 @@ fn none_conversation(
         ci_run: None,
         project_events: None,
         replies_missing: false,
-        fetched_for_updated_at: thread.updated_at.clone(),
+        fetched_for_updated_at: thread.row_updated_at.clone(),
     })
 }
 
@@ -636,13 +634,55 @@ fn with_db<T>(
     log_failure(DbOp::Write, write(db.as_ref()?)).ok()
 }
 
+/// Drops the saved conversation of a pull request that changed since the copy was read: GitHub's
+/// `updatedAt`, as just read, is newer than the copy's. The user's own pushes and comments do that
+/// without a notification. Reports whether it dropped one. A copy that is missing or not current is
+/// left alone, because the fetch that replaces it is running or due.
+pub(super) fn drop_outdated_copy(
+    env: &FetchEnv<'_>,
+    thread_id: &str,
+    pull_request_updated_at: &str,
+) -> bool {
+    with_db(env, |conn| {
+        let Some(thread) = conversations::fetch_thread(conn, thread_id)? else {
+            return Ok(false);
+        };
+        let outdated = conversations::get(conn, thread_id)?
+            .filter(|stored| stored.is_current_for(&thread.row_updated_at))
+            .and_then(|stored| stored.pull_request_updated_at)
+            .is_some_and(|read_at| is_strictly_newer(pull_request_updated_at, &read_at));
+        if outdated {
+            conversations::delete_for_thread(conn, thread_id)?;
+        }
+        Ok(outdated)
+    })
+    .unwrap_or(false)
+}
+
+/// A conversation as read from GitHub.
+struct Fetched {
+    conversation: Conversation,
+    /// GitHub's `updatedAt` of the pull request it holds, read with the first page, so a change
+    /// between two pages counts as newer. `None` for every other subject.
+    pull_request_updated_at: Option<String>,
+}
+
+impl From<Conversation> for Fetched {
+    fn from(conversation: Conversation) -> Self {
+        Self {
+            conversation,
+            pull_request_updated_at: None,
+        }
+    }
+}
+
 async fn fetch_issue_or_pull_request(
     env: &FetchEnv<'_>,
     thread_id: &str,
     thread: &FetchThread,
     token: &SecretString,
     include_project_events: bool,
-) -> Result<Conversation, ConversationError> {
+) -> Result<Fetched, ConversationError> {
     let number = thread.subject_number.ok_or_else(|| other(REASON_GENERIC))?;
     let meta = thread_meta(thread_id, thread, Some(number))?;
     let is_issue = thread.subject_type == SubjectType::Issue;
@@ -673,7 +713,7 @@ async fn fetch_issue_or_pull_request(
             |issue: &mut RawIssue| &mut issue.timeline_items,
         )
         .await?;
-        Ok(normalize_issue_with_project_events(&meta, issue, included))
+        Ok(normalize_issue_with_project_events(&meta, issue, included).into())
     } else {
         let query = pull_request_conversation_query(include_project_events);
         let fallback_query = pull_request_conversation_query(false);
@@ -701,6 +741,7 @@ async fn fetch_issue_or_pull_request(
             |pull_request: &mut RawPullRequest| &mut pull_request.timeline_items,
         )
         .await?;
+        let updated_at = pull_request.updated_at.clone();
         let mut conversation =
             normalize_pull_request_with_project_events(&meta, pull_request, included);
         // Replies come from their own request: as part of the timeline query they would repeat on
@@ -730,7 +771,10 @@ async fn fetch_issue_or_pull_request(
                 Err(_) => conversation.replies_missing = true,
             }
         }
-        Ok(conversation)
+        Ok(Fetched {
+            conversation,
+            pull_request_updated_at: Some(updated_at),
+        })
     }
 }
 
@@ -958,7 +1002,7 @@ async fn fetch_ci_run(
         }),
         project_events: None,
         replies_missing: false,
-        fetched_for_updated_at: thread.updated_at.clone(),
+        fetched_for_updated_at: thread.row_updated_at.clone(),
     })
 }
 
@@ -970,18 +1014,24 @@ async fn fetch_with_token(
     viewer_login: &str,
     source: &Source,
     flight: &Flight<'_>,
-) -> Result<Conversation, ConversationError> {
+) -> Result<Fetched, ConversationError> {
     match source {
         Source::IssueOrPullRequest => {
             let include_project_events = flight.key.include_project_events;
             fetch_issue_or_pull_request(env, thread_id, thread, token, include_project_events).await
         }
-        Source::Discussion => fetch_discussion(env, thread_id, thread, token, flight).await,
-        Source::Commit => fetch_commit(env, thread_id, thread, token).await,
-        Source::Release => fetch_release(env, thread_id, thread, token).await,
-        Source::CiRun(title) => {
-            fetch_ci_run(env, thread_id, thread, viewer_login, title, token).await
-        }
+        Source::Discussion => fetch_discussion(env, thread_id, thread, token, flight)
+            .await
+            .map(Fetched::from),
+        Source::Commit => fetch_commit(env, thread_id, thread, token)
+            .await
+            .map(Fetched::from),
+        Source::Release => fetch_release(env, thread_id, thread, token)
+            .await
+            .map(Fetched::from),
+        Source::CiRun(title) => fetch_ci_run(env, thread_id, thread, viewer_login, title, token)
+            .await
+            .map(Fetched::from),
     }
 }
 
@@ -994,7 +1044,7 @@ async fn fetch_from_github(
     thread: &FetchThread,
     source: &Source,
     flight: &Flight<'_>,
-) -> Result<Conversation, ConversationError> {
+) -> Result<Fetched, ConversationError> {
     with_fresh_token(env, auth_error, is_unauthorized, |token| async move {
         fetch_with_token(env, thread_id, thread, &token, viewer_login, source, flight)
             .await
@@ -1006,7 +1056,7 @@ async fn fetch_from_github(
 /// The conversation for a thread. `held_updated_at` is the `updated_at` the caller's copy was
 /// fetched for, if it has one. When the stored copy is current and equals it, the answer is
 /// `Unchanged` and the payload is never parsed. Otherwise the cache answers when it was fetched
-/// for the thread's current `updated_at`, else GitHub is asked and the answer is stored. Callers
+/// for the row's current `updated_at`, else GitHub is asked and the answer is stored. Callers
 /// that arrive while a fetch for the same thread and `updated_at` runs wait for it and share its
 /// result. `image_expired` says that an uploaded image's link no longer works, so a stored copy
 /// old enough for that is passed over and GitHub is asked.
@@ -1031,7 +1081,7 @@ pub async fn fetch_conversation(
             || Timestamp::now().as_second() - stored.fetched_at <= UPLOAD_LINK_LIFETIME_SECS
     });
     if let Some(stored) = usable {
-        if held_updated_at == Some(thread.updated_at.as_str()) {
+        if held_updated_at == Some(thread.row_updated_at.as_str()) {
             return Ok(ConversationAnswer::Unchanged);
         }
         if let Ok(conversation) = serde_json::from_str(&stored.payload_json) {
@@ -1043,7 +1093,7 @@ pub async fn fetch_conversation(
     let key = FetchKey {
         account_id,
         thread_id: thread_id.to_owned(),
-        updated_at: thread.updated_at.clone(),
+        updated_at: thread.row_updated_at.clone(),
         include_project_events,
     };
     let cell = Arc::clone(locked(&fetches.in_flight).entry(key.clone()).or_default());
@@ -1075,7 +1125,10 @@ async fn fetch_and_store(
     let flight = Flight { fetches, key };
     // Taken before the first request: GitHub signs the links then, and later pages can take a while.
     let fetched_at = Timestamp::now().as_second();
-    let conversation = fetch_from_github(
+    let Fetched {
+        conversation,
+        pull_request_updated_at,
+    } = fetch_from_github(
         env,
         key.account_id,
         viewer_login,
@@ -1097,13 +1150,14 @@ async fn fetch_and_store(
                 .is_ok_and(|enabled| matches_project_mode(&conversation, enabled));
             if mode_still_matches {
                 // The thread may have gone since the lookup. The caller still gets the conversation.
-                let saved = conversations::put(
+                let saved = conversations::put_fetched(
                     conn,
                     thread_id,
                     &conversation.fetched_for_updated_at,
                     CONVERSATION_FORMAT,
                     &payload,
                     fetched_at,
+                    pull_request_updated_at.as_deref(),
                 );
                 if !saved.as_ref().is_err_and(is_missing_thread) {
                     let _ = log_failure(DbOp::Write, saved);
@@ -1134,7 +1188,7 @@ mod tests {
     use crate::db::test_support::temp_db;
     use crate::diagnostics::test_log::lines_on_this_thread;
     use crate::dto::{Account, CiConclusion, CiRunOutcome, ConversationItem, SessionStatus};
-    use crate::github::test_support::mock_client;
+    use crate::github::test_support::{linked_pull_request, mock_client};
     use crate::sync::poller::{SleepFuture, TokioSleeper};
     use std::sync::Arc;
 
@@ -2112,7 +2166,7 @@ mod tests {
             json!({"data": {"repository": {"pullRequest": {
                 "id": "PR_1", "title": "Fix", "number": 7, "state": "MERGED", "isDraft": false, "merged": true,
                 "url": "https://github.com/o/r/pull/7", "bodyHTML": "<p>x</p>",
-                "createdAt": "2026-11-14T09:00:00Z",
+                "createdAt": "2026-11-14T09:00:00Z", "updatedAt": "2026-11-15T10:05:00Z",
                 "author": {"login": "carol", "avatarUrl": "https://a/carol"},
                 "headRefName": "fix", "headRefOid": "abc",
                 "headRef": {"id": "REF_1", "name": "fix", "target": {"oid": "abc"}},
@@ -2193,7 +2247,7 @@ mod tests {
                 json!({"data": {"repository": {"pullRequest": {
                     "id": "PR_1", "title": "Fix", "number": 7, "state": "OPEN", "isDraft": false, "merged": false,
                     "url": "https://github.com/o/r/pull/7", "bodyHTML": "<p>x</p>",
-                    "createdAt": "2026-11-14T09:00:00Z",
+                    "createdAt": "2026-11-14T09:00:00Z", "updatedAt": "2026-11-15T10:05:00Z",
                     "author": {"login": "carol", "avatarUrl": "https://a/carol"},
                     "headRefName": "fix", "headRefOid": "abc",
                     "headRef": {"id": "REF_1", "name": "fix", "target": {"oid": "abc"}},
@@ -2685,11 +2739,207 @@ mod tests {
         threads::store_ci_link(
             lock_db(db).as_ref().unwrap(),
             "t1",
+            Some(CiRunOutcome::Failure),
             ci_match,
             false,
+            None,
             checked_for,
         )
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn should_fetch_the_pull_request_of_a_ci_thread_once_while_nothing_changes() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({
+                "operationName": "PullRequestConversation",
+                "variables": {"owner": "o", "name": "r", "number": 7},
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"repository": {"pullRequest": {
+                    "id": "PR_1", "title": "Fix", "number": 7, "state": "OPEN", "isDraft": false,
+                    "merged": false, "url": "https://github.com/o/r/pull/7", "bodyHTML": "",
+                    "projectEvents": {"totalCount": 0},
+                    "createdAt": "2026-12-04T10:00:00Z", "updatedAt": "2026-12-04T12:00:00Z",
+                    "author": null, "headRefName": "fix",
+                    "headRefOid": "abc", "headRef": null, "headRepository": null,
+                    "timelineItems": {
+                        "pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": [],
+                    },
+                }}},
+            })))
+            .mount(&server)
+            .await;
+        let (_dir, db) = ci_thread(CI_TITLE);
+        threads::store_ci_link(
+            lock_db(&db).as_ref().unwrap(),
+            "t1",
+            Some(CiRunOutcome::Failure),
+            Some(&stored_run()),
+            true,
+            Some(&linked_pull_request(7, "Fix")),
+            CI_NOTIFIED,
+        )
+        .unwrap();
+
+        for _ in 1..=2 {
+            let conversation = run(&server, &db).await.unwrap();
+
+            assert_eq!(conversation.kind, ConversationKind::PullRequest);
+            assert_eq!(conversation.html_url, "https://github.com/o/r/pull/7");
+            assert_eq!(request_count(&server).await, 1);
+        }
+    }
+
+    /// GitHub's answer for pull request 7, changed last at `updated_at`, with the fields that both
+    /// the conversation and the checks query read.
+    fn pull_request_body(updated_at: &str, next: Option<&str>) -> Value {
+        json!({"data": {"repository": {"pullRequest": {
+            "id": "PR_1", "title": "Fix", "number": 7, "state": "OPEN", "isDraft": false,
+            "merged": false, "mergeable": "MERGEABLE", "statusCheckRollup": null,
+            "url": "https://github.com/o/r/pull/7", "bodyHTML": "", "author": null,
+            "projectEvents": {"totalCount": 0}, "createdAt": "2026-11-14T09:00:00Z",
+            "updatedAt": updated_at, "headRefName": "fix", "headRefOid": "abc",
+            "headRef": null, "headRepository": null,
+            "timelineItems": {
+                "pageInfo": {"hasNextPage": next.is_some(), "endCursor": next}, "nodes": [],
+            },
+        }}}})
+    }
+
+    /// A pull request that GitHub changed last at the time in `updated_at`.
+    async fn mount_pull_request(server: &MockServer, updated_at: Arc<Mutex<&'static str>>) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(move |_: &wiremock::Request| {
+                ResponseTemplate::new(200)
+                    .set_body_json(pull_request_body(*updated_at.lock().unwrap(), None))
+            })
+            .mount(server)
+            .await;
+    }
+
+    const RUN_FAILED: &str = "2026-11-16T07:00:00Z";
+
+    /// The user's pull request `t1`, updated at `UPDATED`, whose row a failed run moved to
+    /// `RUN_FAILED`.
+    fn db_with_pull_request_row() -> (tempfile::TempDir, ClosableDb) {
+        let (dir, db) = db_with_thread("PullRequest", UPDATED);
+        lock_db(&db)
+            .as_ref()
+            .unwrap()
+            .execute_batch(&format!(
+                "UPDATE thread SET activity_at = updated_at;
+                 INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                    repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at,
+                    activity_at, ci_pr_number, ci_pr_checked_for, ci_outcome)
+                 VALUES ('run', 'o/r', 'o', 'r', 0, 'https://github.com/o/r', 'CheckSuite',
+                    'CI workflow run failed for fix branch', 'ci_activity', 1, '{RUN_FAILED}',
+                    '{RUN_FAILED}', 7, '{RUN_FAILED}', 'failure');"
+            ))
+            .unwrap();
+        (dir, db)
+    }
+
+    async fn run_checks(server: &MockServer, db: &ClosableDb) -> bool {
+        let github = mock_client(&server.uri());
+        let env = FetchEnv {
+            github: &github,
+            auth: &auth(Arc::new(FixedToken)),
+            db,
+            sleeper: &RecordingSleeper::default(),
+        };
+        crate::conversation::checks::fetch_pr_checks(&env, "t1")
+            .await
+            .unwrap()
+            .conversation_outdated
+    }
+
+    async fn conversation_requests(server: &MockServer) -> usize {
+        requests_to(server, "/graphql")
+            .await
+            .iter()
+            .filter(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                body["operationName"] == "PullRequestConversation"
+            })
+            .count()
+    }
+
+    #[tokio::test]
+    async fn should_load_a_pull_request_again_once_after_a_change_that_brought_no_notification() {
+        let server = MockServer::start().await;
+        let changed_at = Arc::new(Mutex::new(UPDATED));
+        mount_pull_request(&server, Arc::clone(&changed_at)).await;
+        let (_dir, db) = db_with_pull_request_row();
+
+        for open in 1..=2 {
+            let conversation = run(&server, &db).await.unwrap();
+            assert_eq!(conversation.fetched_for_updated_at, RUN_FAILED);
+            assert!(!run_checks(&server, &db).await, "open {open}");
+            assert_eq!(conversation_requests(&server).await, 1, "open {open}");
+        }
+
+        *changed_at.lock().unwrap() = "2026-11-16T08:00:00Z";
+        run(&server, &db).await.unwrap();
+        assert_eq!(conversation_requests(&server).await, 1);
+        assert!(run_checks(&server, &db).await);
+        for _ in 1..=2 {
+            run(&server, &db).await.unwrap();
+            assert!(!run_checks(&server, &db).await);
+        }
+        assert_eq!(conversation_requests(&server).await, 2);
+    }
+
+    #[tokio::test]
+    async fn should_not_call_a_conversation_outdated_while_no_current_copy_is_saved() {
+        let server = MockServer::start().await;
+        mount_pull_request(&server, Arc::new(Mutex::new("2026-11-16T08:00:00Z"))).await;
+        let (_dir, db) = db_with_pull_request_row();
+
+        assert!(!run_checks(&server, &db).await, "nothing saved");
+
+        conversations::put_fetched(
+            lock_db(&db).as_ref().unwrap(),
+            "t1",
+            UPDATED,
+            CONVERSATION_FORMAT,
+            "{}",
+            0,
+            Some(UPDATED),
+        )
+        .unwrap();
+        assert!(
+            !run_checks(&server, &db).await,
+            "saved before the row moved"
+        );
+    }
+
+    #[tokio::test]
+    async fn should_date_a_paged_pull_request_by_its_first_page() {
+        let server = MockServer::start().await;
+        for (after, updated_at, next) in [
+            (Value::Null, UPDATED, Some("c1")),
+            (json!("c1"), "2026-11-16T08:00:00Z", None),
+        ] {
+            mount_page(
+                &server,
+                "PullRequestConversation",
+                after,
+                pull_request_body(updated_at, next),
+            )
+            .await;
+        }
+        let (_dir, db) = db_with_pull_request_row();
+
+        run(&server, &db).await.unwrap();
+
+        let stored = conversations::get(lock_db(&db).as_ref().unwrap(), "t1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.pull_request_updated_at.as_deref(), Some(UPDATED));
     }
 
     fn stored_run() -> CiMatch {

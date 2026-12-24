@@ -1,4 +1,4 @@
-import type { MockThread } from './data/generate-inbox';
+import { CI_ONLY_BRANCH, CI_PULL_REQUEST_BRANCH, pullRequestsOf, type MockThread } from './data/generate-inbox';
 import { startMockServer, type RunningMockServer } from './server';
 
 const running: RunningMockServer[] = [];
@@ -488,6 +488,145 @@ describe('draft tick', () => {
     expect(second).toBe(!first);
     expect(after.headers.get('etag')).toBe(before.headers.get('etag'));
     expect(await after.json()).toEqual(listed);
+  });
+});
+
+describe('CI ticks', () => {
+  function pullRequestOn({ state }: RunningMockServer, branch: string) {
+    const found = pullRequestsOf(state.accounts.mainuser.inbox).find(({ conversation }) => conversation.headRefName === branch);
+    if (!found) {
+      throw new Error(`No pull request on ${branch}`);
+    }
+    const [owner, name] = found.repository.full_name.split('/');
+    return { owner, name, number: found.conversation.number };
+  }
+
+  /** What the API says about the pull request on `branch`. */
+  async function read(instance: RunningMockServer, branch: string) {
+    const query = 'query PullRequestHead($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { merged } } }';
+    const variables = pullRequestOn(instance, branch);
+    const head = (await graphql(instance.url, 'PullRequestHead', query, variables)).data.repository.pullRequest;
+    const checks = (await graphql(instance.url, 'PullRequestChecks', query.replace('PullRequestHead', 'PullRequestChecks'), variables)).data.repository.pullRequest;
+    return { merged: head.merged, headRef: head.headRef, headRefOid: head.headRefOid, updatedAt: checks.updatedAt, checks: checks.statusCheckRollup?.state };
+  }
+
+  const tick = (instance: RunningMockServer, kind: string) => post(instance.url, '/__mock/tick', { kind, account: 'mainuser' });
+
+  async function listing(url: string) {
+    const response = await fetch(`${url}/notifications?all=true&per_page=50`, { headers: auth });
+    return { etag: response.headers.get('etag'), body: (await response.json()) as ListedThread[] };
+  }
+
+  /** The newest notification after a run tick, and the runs that the app's title match accepts for it. */
+  async function notifiedRuns(instance: RunningMockServer) {
+    const [notification] = (await listAll(instance.url)) as (ListedThread & { subject: { title: string }; repository: { full_name: string } })[];
+    const [, workflow, outcome, branch] = /^(.+) workflow run (succeeded|failed) for (.+) branch$/.exec(notification.subject.title) ?? [];
+    const response = await fetch(`${instance.url}/repos/${notification.repository.full_name}/actions/runs?branch=${branch}&status=completed`, { headers: auth });
+    const { workflow_runs } = (await response.json()) as { workflow_runs: { id: number; name: string; conclusion: string; event: string; run_attempt: number; head_sha: string; updated_at: string; triggering_actor: { login: string } }[] };
+    const notifiedMs = Date.parse(notification.updated_at);
+    const runs = workflow_runs.filter(
+      (run) =>
+        run.name === workflow &&
+        run.conclusion === (outcome === 'failed' ? 'failure' : 'success') &&
+        run.event === 'pull_request' &&
+        run.run_attempt === 1 &&
+        run.triggering_actor.login === 'mainuser' &&
+        Date.parse(run.updated_at) >= notifiedMs - 2 * 60_000 &&
+        Date.parse(run.updated_at) <= notifiedMs + 60_000
+    );
+    return { notification, workflow, outcome, branch, runs };
+  }
+
+  it('should list a CI notification but no pull request notification for the branch with only a CI one', async () => {
+    const instance = await start();
+    const { owner, name, number } = pullRequestOn(instance, CI_ONLY_BRANCH);
+    const listed = JSON.stringify(await listAll(instance.url));
+
+    expect(listed).toContain(` for ${CI_ONLY_BRANCH} branch`);
+    expect(listed).not.toContain(`/repos/${owner}/${name}/pulls/${number}"`);
+  });
+
+  it('should answer ci-failed with a failing pull request and a run of its head commit that matches the new unread notification', async () => {
+    const instance = await start();
+    await tick(instance, 'ci-passed');
+
+    await tick(instance, 'ci-failed');
+    const { notification, outcome, branch, runs } = await notifiedRuns(instance);
+    const { headRefOid, checks } = await read(instance, CI_PULL_REQUEST_BRANCH);
+
+    expect(notification.unread).toBe(true);
+    expect([outcome, branch]).toEqual(['failed', CI_PULL_REQUEST_BRANCH]);
+    expect(runs.map((run) => run.head_sha)).toEqual([headRefOid]);
+    expect(checks).toBe('FAILURE');
+    const jobs = await fetch(`${instance.url}/repos/mainuser/notes/actions/runs/${runs[0].id}/attempts/1/jobs`, { headers: auth });
+    expect(((await jobs.json()) as { total_count: number }).total_count).toBeGreaterThan(0);
+  });
+
+  it('should keep runs on the head commit after two quick ci-failed ticks, and after the branch is merged and deleted', async () => {
+    const instance = await start();
+    const { headRefOid } = await read(instance, CI_PULL_REQUEST_BRANCH);
+
+    await tick(instance, 'ci-failed');
+    await tick(instance, 'ci-failed');
+    await tick(instance, 'own-merge');
+    await tick(instance, 'ci-succeeded');
+    const succeeded = await notifiedRuns(instance);
+    await tick(instance, 'ci-failed');
+    const failed = await notifiedRuns(instance);
+
+    expect(succeeded.outcome).toBe('succeeded');
+    expect(failed.runs.length).toBeGreaterThan(1);
+    expect(new Set([...succeeded.runs, ...failed.runs].map((run) => run.head_sha))).toEqual(new Set([headRefOid]));
+  });
+
+  it('should leave the checks alone on ci-succeeded', async () => {
+    const instance = await start();
+    await tick(instance, 'ci-passed');
+
+    await tick(instance, 'ci-succeeded');
+
+    expect((await read(instance, CI_PULL_REQUEST_BRANCH)).checks).toBe('SUCCESS');
+  });
+
+  it.each([
+    ['ci-passed', CI_PULL_REQUEST_BRANCH, { checks: 'SUCCESS', merged: false }],
+    ['ci-merged', CI_ONLY_BRANCH, { merged: true, headRef: expect.objectContaining({}) }],
+    ['own-merge', CI_PULL_REQUEST_BRANCH, { merged: true, headRef: null }],
+  ] as const)('should change the pull request on %s and leave the notifications listing as it was', async (kind, branch, expected) => {
+    const instance = await start();
+    const before = await listing(instance.url);
+    const { updatedAt } = await read(instance, branch);
+
+    const response = await tick(instance, kind);
+    const after = await read(instance, branch);
+
+    expect(response.status).toBe(200);
+    expect(after).toMatchObject(expected);
+    // Only a merge moves the pull request's own update time.
+    expect(after.updatedAt > updatedAt).toBe(expected.merged);
+    expect(await listing(instance.url)).toEqual(before);
+  });
+
+  it.each(['ci-merged', 'own-merge'])('should answer a second %s with a conflict', async (kind) => {
+    const instance = await start();
+    await tick(instance, kind);
+
+    expect((await tick(instance, kind)).status).toBe(409);
+  });
+
+  it("should move a pull request's updatedAt when a tick updates its notification", async () => {
+    const instance = await start();
+    const threadId = await threadIdOf(await tick(instance, 'new-pr'));
+    const { conversation, notification } = findThread(instance, threadId);
+    if (conversation.kind !== 'pullRequest') {
+      throw new Error('new-pr opened no pull request');
+    }
+    conversation.updatedAt = '2000-01-01T00:00:00Z';
+
+    await tick(instance, 'comment');
+
+    expect(conversation.updatedAt).toBe(findThread(instance, threadId).notification.updated_at);
+    expect(conversation.updatedAt > notification.updated_at).toBe(true);
   });
 });
 

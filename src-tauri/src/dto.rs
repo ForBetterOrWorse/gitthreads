@@ -159,7 +159,8 @@ impl FromStr for AttentionCategory {
 }
 
 /// What kind of real update one event of a thread was. Housekeeping (labels, edits, cross-references,
-/// review requests for someone else) has no kind.
+/// review requests for someone else) has no kind. `WorkflowFailed` is no event's kind: it is derived
+/// for a CI thread when rows are read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
@@ -175,10 +176,11 @@ pub enum UpdateKind {
     Reopened,
     ReviewRequested,
     Assigned,
+    WorkflowFailed,
 }
 
 impl UpdateKind {
-    pub const ALL: [UpdateKind; 11] = [
+    pub const ALL: [UpdateKind; 12] = [
         UpdateKind::Opened,
         UpdateKind::Commented,
         UpdateKind::Reviewed,
@@ -190,6 +192,7 @@ impl UpdateKind {
         UpdateKind::Reopened,
         UpdateKind::ReviewRequested,
         UpdateKind::Assigned,
+        UpdateKind::WorkflowFailed,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -205,6 +208,7 @@ impl UpdateKind {
             UpdateKind::Reopened => "reopened",
             UpdateKind::ReviewRequested => "review-requested",
             UpdateKind::Assigned => "assigned",
+            UpdateKind::WorkflowFailed => "workflow-failed",
         }
     }
 }
@@ -564,6 +568,8 @@ pub enum SubjectType {
     WorkflowRun,
     RepositoryVulnerabilityAlert,
     RepositoryDependabotAlertsThread,
+    /// A security advisory, such as a privately reported vulnerability.
+    RepositoryAdvisory,
     RepositoryInvitation,
     Other,
 }
@@ -580,6 +586,7 @@ impl SubjectType {
             "WorkflowRun" => SubjectType::WorkflowRun,
             "RepositoryVulnerabilityAlert" => SubjectType::RepositoryVulnerabilityAlert,
             "RepositoryDependabotAlertsThread" => SubjectType::RepositoryDependabotAlertsThread,
+            "RepositoryAdvisory" => SubjectType::RepositoryAdvisory,
             "RepositoryInvitation" => SubjectType::RepositoryInvitation,
             _ => SubjectType::Other,
         }
@@ -596,6 +603,7 @@ impl SubjectType {
             SubjectType::WorkflowRun => "WorkflowRun",
             SubjectType::RepositoryVulnerabilityAlert => "RepositoryVulnerabilityAlert",
             SubjectType::RepositoryDependabotAlertsThread => "RepositoryDependabotAlertsThread",
+            SubjectType::RepositoryAdvisory => "RepositoryAdvisory",
             SubjectType::RepositoryInvitation => "RepositoryInvitation",
             SubjectType::Other => "Other",
         }
@@ -606,7 +614,19 @@ impl SubjectType {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct Thread {
+    /// The notification that stands for the row: a pull request's own, else its oldest CI one.
     pub id: String,
+    /// What stays the same while the row's notifications change: `owner/repo#number` for a pull
+    /// request, else `id`.
+    pub row_key: String,
+    /// The notifications the row is made of: each one in the inbox, and each bookmarked Done one.
+    pub notification_ids: Vec<String>,
+    /// Whether the row has a notification whose subscription can change. A pull request row has one
+    /// only while its own notification is in the inbox.
+    pub can_unsubscribe: bool,
+    /// The workflows with a failure that still needs attention, newest first. Only a pull request
+    /// row has any.
+    pub failed_workflows: Vec<String>,
     pub repo_full_name: String,
     pub org_login: String,
     /// Empty when no sync has seen the thread since the avatar column was added.
@@ -623,8 +643,12 @@ pub struct Thread {
     pub attention: Vec<ThreadAttention>,
     /// Whether the signed-in user opened the issue, pull request, or discussion.
     pub is_author: bool,
-    /// Whether this is a CI notification for a pull request the signed-in user is working on.
+    /// Whether this is a CI notification for a pull request the signed-in user opened, or, when the
+    /// pull request is unknown, for one they are working on.
     pub is_from_viewer_pr: bool,
+    /// How the workflow run of a CI notification with no pull request ended. `None` for every other
+    /// row, and for a title the app can't read.
+    pub ci_outcome: Option<CiRunOutcome>,
     /// Whether a bot (a GitHub App account) opened it.
     pub opened_by_bot: bool,
     /// `None` until an activity check reads it, and always for subject types other than issues and pull requests.
@@ -870,14 +894,15 @@ pub enum TriageKind {
 }
 
 /// What a triage command returns: the rows of the ids it was given as they list now, with the
-/// queued changes applied. A thread that no longer lists (queued as done, or removed by a sync)
-/// is named in `removed_thread_ids` instead.
+/// queued changes applied. A row that no longer lists (queued as done, or removed by a sync) is
+/// named by its key in `removed_row_keys` instead, or by the given id when its thread is no longer
+/// stored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct ActionOutcome {
     pub threads: Vec<Thread>,
-    pub removed_thread_ids: Vec<String>,
+    pub removed_row_keys: Vec<String>,
 }
 
 /// What a clicked desktop alert pointed at. A thread alert names its thread; every other click
@@ -2012,6 +2037,9 @@ pub struct PullRequestChecks {
     pub total_count: i64,
     /// The pull request's checks page on github.com.
     pub checks_url: String,
+    /// Whether the pull request changed after its saved conversation was read. The saved copy is
+    /// dropped then, so the next conversation fetch asks GitHub.
+    pub conversation_outdated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, TS)]
@@ -2187,7 +2215,8 @@ impl std::error::Error for ParseEnumError {}
 mod tests {
     use super::*;
 
-    const SUBJECT_TYPES: [SubjectType; 11] = [
+    const SUBJECT_TYPES: [SubjectType; 12] = [
+        SubjectType::RepositoryAdvisory,
         SubjectType::Issue,
         SubjectType::PullRequest,
         SubjectType::Discussion,

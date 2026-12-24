@@ -14,7 +14,9 @@ import {
   IssueOpenedIcon,
   MailIcon,
   RocketIcon,
+  ShieldIcon,
   SkipIcon,
+  StopIcon,
   TagIcon,
   WorkflowIcon,
   XIcon,
@@ -25,6 +27,7 @@ import { memo, type KeyboardEvent } from 'react';
 import { ATTENTION_LABELS, ATTENTION_ORDER } from '../../inbox/build-nav-tree';
 import { shownCheckStatus } from '../../inbox/check-status';
 import { isItemUnread, type ListItem } from '../../inbox/select-items';
+import type { CiRunOutcome } from '../../ipc/bindings/CiRunOutcome';
 import type { SubjectType } from '../../ipc/bindings/SubjectType';
 import type { Thread } from '../../ipc/bindings/Thread';
 import type { ThreadCheckStatus } from '../../ipc/bindings/ThreadCheckStatus';
@@ -48,6 +51,7 @@ const SUBJECT_ICONS: Record<SubjectType, Icon> = {
   WorkflowRun: RocketIcon,
   RepositoryVulnerabilityAlert: AlertIcon,
   RepositoryDependabotAlertsThread: AlertIcon,
+  RepositoryAdvisory: ShieldIcon,
   RepositoryInvitation: MailIcon,
   Other: BellIcon,
 };
@@ -58,10 +62,22 @@ const CHECK_VISUALS: Record<ThreadCheckStatus, { icon: Icon; tone: 'success' | '
   running: { icon: DotFillIcon, tone: 'attention', label: 'Checks running' },
 };
 
-type SubjectVisual = { icon: Icon; tone: 'muted' | 'open' | 'done' | 'closed'; state: string | null };
+type SubjectVisual = { icon: Icon; tone: 'muted' | 'open' | 'done' | 'closed' | 'success' | 'danger'; state: string | null };
 
-/** Pull requests and issues use GitHub's state icons and colors: green for an open pull request or issue, gray with its own icon for a draft, purple for merged and completed, red for a closed pull request, gray for every other closed issue. Everything else keeps its subject icon. */
+/** The title of a CI notification says the outcome in words, so the icon adds no state to the row's name. */
+const CI_OUTCOME_VISUALS: Record<CiRunOutcome, SubjectVisual> = {
+  success: { icon: CheckIcon, tone: 'success', state: null },
+  failure: { icon: XIcon, tone: 'danger', state: null },
+  startupFailure: { icon: XIcon, tone: 'danger', state: null },
+  cancelled: { icon: StopIcon, tone: 'muted', state: null },
+  skipped: { icon: SkipIcon, tone: 'muted', state: null },
+};
+
+/** Pull requests and issues use GitHub's state icons and colors: green for an open pull request or issue, gray with its own icon for a draft, purple for merged and completed, red for a closed pull request, gray for every other closed issue. A CI notification without a pull request shows its run's outcome. Everything else keeps its subject icon. */
 function subjectVisual(thread: Thread): SubjectVisual {
+  if (thread.subjectType === 'CheckSuite' && thread.ciOutcome !== null) {
+    return CI_OUTCOME_VISUALS[thread.ciOutcome];
+  }
   if (thread.subjectType === 'PullRequest' && thread.isDraft) {
     return { icon: GitPullRequestDraftIcon, tone: 'muted', state: 'Draft' };
   }
@@ -170,14 +186,14 @@ export const ThreadRow = memo(function ThreadRow({
   const { icon: SubjectIcon, tone, state } = subjectVisual(thread);
   // An attention item has its own read state, so a read item shows no updates even while the thread has some.
   const updates = unread ? thread.updates : [];
-  const updateKinds = updates.map((kind) => UPDATE_LABELS[kind]);
+  const updateNames = updates.map((kind) => UPDATE_LABELS[kind]);
   const { authorLogin, authorAssociation } = thread;
   // As GitHub's lists write it. The stored login is the bare name.
   const authorName = authorLogin !== null && thread.openedByBot ? `${authorLogin}[bot]` : authorLogin;
   const status = authorLogin === null ? null : shownCheckStatus(thread);
   const check = status === null ? null : CHECK_VISUALS[status];
   // Without the repository line the author line is line 2, and its tag is pill-height.
-  const layout: RowLayout = showRepoName ? (badges.length === 0 ? 'meta' : 'labeledMeta') : authorLogin !== null ? 'labeledMeta' : updates.length === 0 ? 'title' : 'updateLine';
+  const layout: RowLayout = showRepoName ? (badges.length === 0 ? 'meta' : 'labeledMeta') : authorLogin !== null ? 'labeledMeta' : updateNames.length === 0 ? 'title' : 'updateLine';
   const label = [
     unread ? 'Unread' : null,
     state,
@@ -189,7 +205,7 @@ export const ThreadRow = memo(function ThreadRow({
     authorLogin === null || authorAssociation === null ? null : AUTHOR_TAG_LABELS[authorAssociation],
     check?.label,
     formatRelative(time),
-    ...updateKinds,
+    ...updateNames,
   ]
     .filter(Boolean)
     .join(', ');

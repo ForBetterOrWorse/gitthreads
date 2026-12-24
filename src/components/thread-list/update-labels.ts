@@ -16,6 +16,7 @@ export const UPDATE_LABELS: Record<UpdateKind, string> = {
   reopened: 'Reopened',
   'review-requested': 'Review requested',
   assigned: 'Assigned to you',
+  'workflow-failed': 'Workflow failed',
 };
 
 /** The newest kind, then a count of the other kinds: "Commented +2". `updates` comes distinct and newest first. */

@@ -9,10 +9,11 @@ describe('openItemOnGithub', () => {
   it('should open the thread page', async () => {
     const openOnGithub = vi.fn();
     installTauriMocks({ open_on_github: openOnGithub });
+    useInboxStore.setState({ threads: [makeThread({ id: 'own', rowKey: 'acme/web#1' })], pending: new Map() });
 
-    openItemOnGithub('t1');
+    openItemOnGithub('acme/web#1');
 
-    await vi.waitFor(() => expect(openOnGithub).toHaveBeenCalledWith({ threadId: 't1', target: { kind: 'thread', newSince: null } }));
+    await vi.waitFor(() => expect(openOnGithub).toHaveBeenCalledWith({ threadId: 'own', target: { kind: 'thread', newSince: null } }));
   });
 });
 
@@ -34,14 +35,14 @@ describe('the anchor sent with the link', () => {
 
   it('should send the captured anchor of the open thread after it is marked read', async () => {
     useInboxStore.setState({ threads: [makeThread({ id: 't1', unread: false, newSince: since })] });
-    useViewStore.setState({ dividerSince: { threadId: 't1', since } });
+    useViewStore.setState({ dividerSince: { rowKey: 't1', since } });
 
     expect(await openedWith('t1')).toHaveBeenCalledWith({ threadId: 't1', target: { kind: 'thread', newSince: since } });
   });
 
   it('should send its own anchor for another unread thread', async () => {
     useInboxStore.setState({ threads: [makeThread({ id: 't2', unread: true, newSince: since })] });
-    useViewStore.setState({ dividerSince: { threadId: 't1', since: '2026-05-01T00:00:00Z' } });
+    useViewStore.setState({ dividerSince: { rowKey: 't1', since: '2026-05-01T00:00:00Z' } });
 
     expect(await openedWith('t2')).toHaveBeenCalledWith({ threadId: 't2', target: { kind: 'thread', newSince: since } });
   });
@@ -74,7 +75,7 @@ describe('the anchor sent with the link', () => {
 describe('openItemsOnGithub', () => {
   beforeEach(() => {
     useViewStore.setState({ dividerSince: null });
-    useInboxStore.setState({ threads: [], pending: new Map() });
+    useInboxStore.setState({ threads: [makeThread({ id: 't1' }), makeThread({ id: 't2' })], pending: new Map() });
   });
 
   it('should open each item once', async () => {

@@ -215,6 +215,32 @@ fn is_triggered_by(run: &RawRun, login: &str) -> bool {
         .is_some_and(|actor| actor.login == login)
 }
 
+/// The commit a notification's run was for.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RunCommit<'a> {
+    pub sha: &'a str,
+    /// Whether a pull request started a run of this commit in this repository.
+    pub from_pull_request: bool,
+}
+
+/// The commit of the runs that fit a notification. `None` when no run fits, or the fitting runs are
+/// for different commits.
+pub fn run_commit<'a>(
+    title: &CiTitle,
+    viewer_login: &str,
+    notified_at: Timestamp,
+    runs: &'a [RawRun],
+) -> Option<RunCommit<'a>> {
+    let mut fitting = fitting_runs(title, viewer_login, notified_at, runs);
+    let sha = fitting.next()?.head_sha.as_str();
+    fitting.all(|run| run.head_sha == sha).then(|| RunCommit {
+        sha,
+        from_pull_request: runs
+            .iter()
+            .any(|run| run.head_sha == sha && PULL_REQUEST_EVENTS.contains(&run.event.as_str())),
+    })
+}
+
 /// Whether a notification is about a pull request the viewer is working on: a run that fits it has
 /// the same commit as a run the viewer triggered through a pull request. The commit ties in
 /// workflows that start on `push`. It also settles a notification that several runs fit, because

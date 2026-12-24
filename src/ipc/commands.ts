@@ -323,7 +323,7 @@ export function copyLink(url: string): Promise<void> {
 
 /**
  * Each triage wrapper resolves with the rows of the ids it was given as they list now, with queued changes applied;
- * a thread that no longer lists is in `removedThreadIds`. It rejects with the error message string, for example when signed out.
+ * the key of a row that no longer lists is in `removedRowKeys`, or the given id when its thread is no longer stored. It rejects with the error message string, for example when signed out.
  */
 export function markRead(ids: string[]): Promise<ActionOutcome> {
   return call('mark_read', { ids });

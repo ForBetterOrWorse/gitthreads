@@ -45,7 +45,7 @@ export function AttentionPrompt({ thread, category, expansion, unavailableReason
 
   function markThreadDone() {
     if (!unavailable) {
-      runTriageAction('done', [thread.id]);
+      runTriageAction('done', [thread.rowKey]);
     }
   }
 

@@ -30,6 +30,11 @@ function thread(id: string, overrides: Partial<Thread> = {}): Thread {
     attention: [],
     isAuthor: false,
     isFromViewerPr: false,
+    ciOutcome: null,
+    rowKey: id,
+    notificationIds: [id],
+    canUnsubscribe: true,
+    failedWorkflows: [],
     openedByBot: false,
     subjectState: null,
     isDraft: false,
@@ -80,6 +85,15 @@ describe('handleAlertClick', () => {
     expect(view.nav).toEqual({ kind: 'repo', repo: 'acme/web' });
     expect(view.openId).toBe('t1');
     expect(view.focusedId).toBe('t1');
+  });
+
+  it('should open the row of the pull request when the alert of one of its workflow runs is clicked', () => {
+    useInboxStore.setState({ threads: [thread('own', { rowKey: 'acme/web#1', notificationIds: ['own', 'run'] })] });
+
+    handleAlertClick({ target: { kind: 'thread', threadId: 'run', category: null } });
+
+    expect(useViewStore.getState().openId).toBe('acme/web#1');
+    expect(useViewStore.getState().focusedId).toBe('acme/web#1');
   });
 
   it('should show Inbox when the thread of the desktop alert is unknown', () => {

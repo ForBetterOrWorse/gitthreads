@@ -9,7 +9,7 @@ import { runTriageAction } from './run-triage-action';
 
 const item = (category: AttentionCategory) => ({ category, events: [{ id: 'e', createdAt: '2026-06-02T00:00:00Z' }], latestEventAt: '2026-06-02T00:00:00Z', unread: true, teams: [] });
 
-const ok = { threads: [], removedThreadIds: [] };
+const ok = { threads: [], removedRowKeys: [] };
 
 describe('runTriageAction', () => {
   beforeEach(() => {
@@ -45,6 +45,22 @@ describe('runTriageAction', () => {
 
       expect(useInboxStore.getState().applyAction).toHaveBeenCalledTimes(applied ? 1 : 0);
     });
+  });
+
+  it('should unsubscribe only from the targets that have a subscription to change', () => {
+    const unsubscribe = vi.fn(() => ok);
+    installTauriMocks({ unsubscribe });
+    useInboxStore.setState({ threads: [makeThread({ id: 'own', rowKey: 'acme/web#1', notificationIds: ['own', 'run'] }), makeThread({ id: 'run-2', rowKey: 'acme/web#2', canUnsubscribe: false })] });
+
+    runTriageAction('unsubscribe', ['acme/web#1', 'acme/web#2']);
+
+    expect(unsubscribe).toHaveBeenCalledExactlyOnceWith({ ids: ['own'] });
+    expect(
+      useInboxStore
+        .getState()
+        .visibleThreads()
+        .map((thread) => thread.unsubscribed)
+    ).toEqual([true, false]);
   });
 
   it('should close the open item and drop it from the selection when Done clears it, and keep the other item of the thread', () => {
@@ -120,7 +136,7 @@ describe('runTriageAction', () => {
 
       runTriageAction(kind, [...keys]);
 
-      expect(useViewStore.getState().newUpdatesRefusal).toMatchObject({ threadId: 'a', holdId: useInboxStore.getState().holdId });
+      expect(useViewStore.getState().newUpdatesRefusal).toMatchObject({ rowKey: 'a', holdId: useInboxStore.getState().holdId });
       expect(useViewStore.getState().failure).toBeNull();
     });
 
@@ -153,6 +169,18 @@ describe('runTriageAction', () => {
       expect(useInboxStore.getState().incoming).toBeNull();
       expect(useInboxStore.getState().threads[0].activityAt).toBe('2026-06-03T00:00:00Z');
       expect(useViewStore.getState().nav).toEqual({ kind: 'inbox' });
+    });
+
+    it('should refuse Done on a pull request row while a failed run is held, even one older than the newest activity shown', () => {
+      const shown = makeThread({ id: 'own', rowKey: 'acme/web#1', activityAt: '2026-06-03T00:00:00Z' });
+      useInboxStore.setState({ threads: [shown], incoming: [{ ...shown, notificationIds: ['own', 'run'], unread: true, updates: ['workflow-failed'], failedWorkflows: ['CI'] }] });
+      const mocks = commands();
+      installTauriMocks(mocks);
+
+      runTriageAction('done', ['acme/web#1']);
+
+      expect(mocks.mark_done).not.toHaveBeenCalled();
+      expect(useViewStore.getState().failure).toMatchObject({ message: "Can't mark as done because this thread has new updates." });
     });
 
     it('should let Done go through on a thread whose held update is already read', () => {

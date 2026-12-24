@@ -64,7 +64,7 @@ describe('ConversationHeader', () => {
 
   it('should offer Subscribe instead of Unsubscribe on an unsubscribed thread and run it', async () => {
     const user = userEvent.setup();
-    const subscribe = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    const subscribe = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
     installTauriMocks({ subscribe });
     const thread = makeThread({ unsubscribed: true });
     useInboxStore.setState({ threads: [thread] });
@@ -78,7 +78,7 @@ describe('ConversationHeader', () => {
 
   it('should make the actions that need GitHub unavailable with the reason, and keep Mark as unread and Bookmark usable, when offline', async () => {
     const user = userEvent.setup();
-    const command = vi.fn(() => ({ threads: [], removedThreadIds: [] }));
+    const command = vi.fn(() => ({ threads: [], removedRowKeys: [] }));
     installTauriMocks({ mark_done: command, mark_read: command, mark_unread: command, set_bookmarked: command, unsubscribe: command });
     const thread = makeThread();
     useInboxStore.setState({ threads: [thread] });
@@ -104,7 +104,9 @@ describe('ConversationHeader', () => {
     const openOnGithub = vi.fn();
     installTauriMocks({ open_on_github: openOnGithub });
     const attention: ThreadAttention = { category: 'mention', events: [], latestEventAt: '2026-06-01T10:00:00Z', unread: true, teams: [] };
-    render(<ConversationHeader thread={makeThread()} attention={attention} conversation={null} unavailableReason={null} />);
+    const thread = makeThread();
+    useInboxStore.setState({ threads: [thread] });
+    render(<ConversationHeader thread={thread} attention={attention} conversation={null} unavailableReason={null} />);
 
     await user.click(screen.getByRole('button', { name: 'Open on GitHub' }));
 

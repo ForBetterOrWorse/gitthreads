@@ -1,4 +1,4 @@
-import { ERROR_CASE_CI_BRANCH, ERROR_CASES_REPO, generateInbox, subjectTypes, type GenerateInboxOptions, type MockPullRequestConversation, type MockInbox, type MockThread, showsCheckStatus } from './generate-inbox';
+import { ERROR_CASE_CI_BRANCH, ERROR_CASES_REPO, generateInbox, nextNumberIn, subjectTypes, type GenerateInboxOptions, type MockPullRequestConversation, type MockInbox, type MockThread, showsCheckStatus } from './generate-inbox';
 import { authorAssociationOf } from './repo-roles';
 
 const classifyReasons = ['assign', 'review_requested', 'author', 'mention', 'team_mention', 'approval_requested', 'security_alert'];
@@ -122,8 +122,8 @@ describe('generateInbox', () => {
   });
 
   it('should return the requested number of threads', () => {
-    // The 1000 generated threads plus the 5 bot threads appended to a non-empty inbox.
-    expect(inboxFor({ threadCount: 1000 }).threads).toHaveLength(1005);
+    // The 1000 generated threads, plus the 5 bot threads and the CI-only notification appended to a non-empty inbox.
+    expect(inboxFor({ threadCount: 1000 }).threads).toHaveLength(1006);
   });
 
   it('should give every thread a unique id used by exactly one notification', () => {
@@ -475,6 +475,15 @@ describe('generateInbox', () => {
     expect(reviews.filter((review) => review.minimized !== undefined).length).toBeGreaterThan(0);
     expect(new Set(comments.flatMap((comment) => (comment.minimized?.reason ? [comment.minimized.reason] : []))).size).toBeGreaterThan(2);
     expect(comments.filter((comment) => comment.minimized === undefined).length).toBeGreaterThan(comments.length / 2);
+  });
+});
+
+describe('nextNumberIn', () => {
+  it('should number past a pull request that has no notification', () => {
+    const inbox = inboxFor();
+    const [{ repository, conversation }] = inbox.unlistedPullRequests;
+
+    expect(nextNumberIn(inbox, repository.full_name)).toBeGreaterThan(conversation.number);
   });
 });
 

@@ -1,5 +1,6 @@
 import { getResponse } from 'msw';
-import { generateInbox, type MockConversation, type MockConversationOnlyItem, type MockInbox, type MockThread } from '../data/generate-inbox';
+import { applyTick } from '../control';
+import { CI_ONLY_BRANCH, CI_PULL_REQUEST_BRANCH, generateInbox, pullRequestsOf, type MockConversation, type MockConversationOnlyItem, type MockInbox, type MockThread } from '../data/generate-inbox';
 import { createMockState, type MockState, type Scenario } from '../mock-state';
 import { createGraphqlHandlers, findForbiddenRepo, FIRST_ANSWER_GRACE_MS, SLOW_DELAY_MS } from './graphql';
 import { createRestHandlers } from './rest';
@@ -15,6 +16,10 @@ const queries: Record<string, string> = {
   PullRequestChecks: 'query PullRequestChecks($owner: String!, $name: String!, $number: Int!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequest(number: $number) { state mergeable statusCheckRollup { state } } } }',
   DiscussionConversation: 'query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { discussion(number: $number) { title } } }',
   CommitConversation: 'query CommitConversation($owner: String!, $name: String!, $oid: GitObjectID!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { object(oid: $oid) { oid } } }',
+  CommitPullRequests:
+    'query CommitPullRequests($owner: String!, $name: String!, $oid: GitObjectID!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { object(oid: $oid) { ... on Commit { associatedPullRequests(first: 10) { nodes { number } } } } } }',
+  BranchPullRequestsBatch:
+    'query BranchPullRequestsBatch($o0: String!, $n0: String!, $b0: String!, $o1: String!, $n1: String!, $b1: String!) { rateLimit { cost remaining } t0: repository(owner: $o0, name: $n0) { pullRequests(headRefName: $b0, first: 10, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { number } } } t1: repository(owner: $o1, name: $n1) { pullRequests(headRefName: $b1, first: 10, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { number } } } }',
   FindDiscussion: 'query FindDiscussion($query: String!) { rateLimit { cost remaining } search(type: DISCUSSION, first: 5, query: $query) { nodes { ... on Discussion { number } } } }',
   DeleteRef: 'mutation DeleteRef($refId: ID!) { deleteRef(input: { refId: $refId }) { clientMutationId } }',
 };
@@ -252,6 +257,96 @@ describe('project scope', () => {
 
     expect(body.errors).toBeUndefined();
     expect(body.data?.repository.issue).toBeTruthy();
+  });
+});
+
+describe('CommitPullRequests', () => {
+  it.each(['mainuser', 'otheruser'] as const)('should give the failed run of a pull request an open pull request that %s opened', async (account) => {
+    const state = createState();
+    const workflowRun = state.accounts[account].inbox.workflowRuns.find((candidate) => candidate.event === 'pull_request');
+    if (!workflowRun) {
+      throw new Error('No pull request run in the seeded inbox');
+    }
+    const token = account === 'mainuser' ? 'ghp_mainuser' : 'ghp_otheruser';
+
+    const { body } = await run(state, 'CommitPullRequests', { ...split(workflowRun.repository.full_name), oid: workflowRun.head_sha }, { token });
+
+    const [found] = body.data?.repository.object.associatedPullRequests.nodes ?? [];
+    const { conversation } = threadOfKind(state.accounts[account].inbox, 'pullRequest', ({ htmlUrl }) => htmlUrl.endsWith(`${workflowRun.repository.full_name}/pull/${found.number}`));
+    expect(conversation.checks?.state).toBe('FAILURE');
+    expect(body.data?.repository.object.associatedPullRequests.nodes).toEqual([expect.objectContaining({ viewerDidAuthor: true, state: 'OPEN', headRefName: workflowRun.head_branch, headRefOid: workflowRun.head_sha })]);
+  });
+});
+
+describe('BranchPullRequestsBatch', () => {
+  it("should answer each branch with the pull request of its run, whose newest commit is the run's, and a missing repository with its own error", async () => {
+    const state = createState();
+    const workflowRun = state.accounts.mainuser.inbox.workflowRuns.find((candidate) => candidate.event === 'pull_request');
+    if (!workflowRun) {
+      throw new Error('No pull request run in the seeded inbox');
+    }
+    const { owner, name } = split(workflowRun.repository.full_name);
+
+    const { body } = await run(state, 'BranchPullRequestsBatch', { o0: owner, n0: name, b0: workflowRun.head_branch, o1: owner, n1: 'no-such-repository', b1: 'main' });
+
+    expect(body.data?.t0.pullRequests.nodes).toEqual([expect.objectContaining({ headRefName: workflowRun.head_branch, headRefOid: workflowRun.head_sha })]);
+    expect(body.data?.t1).toBeNull();
+    expect(body.errors).toEqual([expect.objectContaining({ type: 'NOT_FOUND', path: ['t1'] })]);
+  });
+});
+
+describe('CI pull requests', () => {
+  function onBranch(state: MockState, branch: string) {
+    const { inbox } = state.accounts.mainuser;
+    const found = pullRequestsOf(inbox).find(({ conversation }) => conversation.headRefName === branch);
+    const failedRun = inbox.workflowRuns.find(
+      (candidate) => candidate.head_branch === branch && candidate.conclusion === 'failure' && candidate.repository.full_name === found?.repository.full_name && candidate.triggering_actor?.login === 'mainuser'
+    );
+    if (!found || !failedRun) {
+      throw new Error(`No pull request with a failed run on ${branch}`);
+    }
+    return { ...split(found.repository.full_name), number: found.conversation.number, sha: failedRun.head_sha };
+  }
+
+  it.each([
+    [CI_PULL_REQUEST_BRANCH, 'own-merge'],
+    [CI_ONLY_BRANCH, 'ci-merged'],
+  ] as const)('should find the pull request of %s by branch and by its run commit, also after %s', async (branch, mergeTick) => {
+    const state = createState();
+    const { owner, name, number, sha } = onBranch(state, branch);
+    const byBranch = async () => (await run(state, 'BranchPullRequestsBatch', { o0: owner, n0: name, b0: branch, o1: owner, n1: name, b1: 'no-such-branch' })).body.data?.t0.pullRequests.nodes;
+    const byCommit = async () => (await run(state, 'CommitPullRequests', { owner, name, oid: sha })).body.data?.repository.object.associatedPullRequests.nodes;
+    const expected = (prState: string) => [expect.objectContaining({ number, state: prState, headRefName: branch, headRefOid: sha, viewerDidAuthor: true })];
+
+    expect(await byBranch()).toEqual(expected('OPEN'));
+    expect(await byCommit()).toEqual(expected('OPEN'));
+
+    applyTick(state, 'mainuser', mergeTick);
+
+    expect(await byBranch()).toEqual(expected('MERGED'));
+    expect(await byCommit()).toEqual(expected('MERGED'));
+  });
+
+  it('should answer every pull request query about the one with no notification', async () => {
+    const state = createState();
+    const { owner, name, number } = onBranch(state, CI_ONLY_BRANCH);
+    const target = { owner, name, number };
+    const batch = async (operation: string) => (await runBatch(state, [{ ...target, field: 'issueOrPullRequest' }], operation)).body.data?.t0.issueOrPullRequest;
+
+    for (const operation of ['PullRequestConversation', 'PullRequestReviewThreads', 'PullRequestHead', 'PullRequestChecks']) {
+      const { body } = await run(state, operation, target, { query: queries[operation] ?? queries.PullRequestHead.replace('PullRequestHead', operation) });
+      expect(body.errors).toBeUndefined();
+      expect(body.data?.repository.pullRequest).not.toBeNull();
+    }
+    expect((await run(state, 'PullRequestChecks', target)).body.data?.repository.pullRequest.updatedAt).toEqual(expect.any(String));
+    expect((await batch('CheckStatusBatch')).commits.nodes[0].commit.statusCheckRollup).toEqual({ state: 'FAILURE' });
+    expect((await batch('BranchBatch')).headRef).not.toBeNull();
+
+    const { id } = (await run(state, 'PullRequestHead', target)).body.data?.repository.pullRequest.headRef ?? {};
+    const deleted = await run(state, 'DeleteRef', { refId: id });
+
+    expect(deleted.body.errors).toBeUndefined();
+    expect((await batch('BranchBatch')).headRef).toBeNull();
   });
 });
 

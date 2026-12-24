@@ -7,8 +7,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::fetch::{
-    FetchEnv, REASON_GENERIC, auth_error, forbidden_unless_oauth, html_url, is_unauthorized,
-    lookup, map_error, other, with_fresh_token,
+    FetchEnv, REASON_GENERIC, auth_error, drop_outdated_copy, forbidden_unless_oauth, html_url,
+    is_unauthorized, lookup, map_error, other, with_fresh_token,
 };
 use crate::db::conversations::FetchThread;
 use crate::dto::{
@@ -35,6 +35,8 @@ struct RawChecksPullRequest {
     mergeable: String,
     #[serde(rename = "headRefOid")]
     head_ref_oid: String,
+    #[serde(rename = "updatedAt")]
+    updated_at: String,
     #[serde(rename = "statusCheckRollup")]
     status_check_rollup: Option<RawRollup>,
 }
@@ -187,22 +189,29 @@ fn parse_status_context(status: RawStatusContext) -> Check {
     }
 }
 
-fn parse(data: ChecksData, checks_url: String) -> Result<PullRequestChecks, ConversationError> {
-    let pull_request = data
-        .repository
+fn pull_request(data: ChecksData) -> Result<RawChecksPullRequest, ConversationError> {
+    data.repository
         .and_then(|repository| repository.pull_request)
-        .ok_or(ConversationError::NotFound)?;
+        .ok_or(ConversationError::NotFound)
+}
+
+fn parse(
+    pull_request: RawChecksPullRequest,
+    checks_url: String,
+    conversation_outdated: bool,
+) -> PullRequestChecks {
     // GitHub keeps computing mergeability after a pull request closes, but shows conflicts only while it is open.
     let merge_conflicts = pull_request.state == "OPEN" && pull_request.mergeable == "CONFLICTING";
     let Some(rollup) = pull_request.status_check_rollup else {
-        return Ok(PullRequestChecks {
+        return PullRequestChecks {
             state: None,
             head_ref_oid: pull_request.head_ref_oid,
             merge_conflicts,
             checks: Vec::new(),
             total_count: 0,
             checks_url,
-        });
+            conversation_outdated,
+        };
     };
     let checks = rollup
         .contexts
@@ -216,23 +225,23 @@ fn parse(data: ChecksData, checks_url: String) -> Result<PullRequestChecks, Conv
             RawContext::Other => None,
         })
         .collect();
-    Ok(PullRequestChecks {
+    PullRequestChecks {
         state: Some(rollup_state(&rollup.state)),
         head_ref_oid: pull_request.head_ref_oid,
         merge_conflicts,
         checks,
         total_count: rollup.contexts.total_count,
         checks_url,
-    })
+        conversation_outdated,
+    }
 }
 
 async fn fetch_with_token(
     env: &FetchEnv<'_>,
     thread: &FetchThread,
     number: i64,
-    checks_url: &str,
     token: &SecretString,
-) -> Result<PullRequestChecks, ConversationError> {
+) -> Result<RawChecksPullRequest, ConversationError> {
     let data: ChecksData = env
         .github
         .graphql(
@@ -247,11 +256,12 @@ async fn fetch_with_token(
         )
         .await
         .map_err(map_error)?;
-    parse(data, checks_url.to_owned())
+    pull_request(data)
 }
 
 /// The current checks of a pull request thread, always from GitHub. A `401` refreshes an OAuth
-/// token once and asks again. The read is safe to repeat.
+/// token once and asks again. The read is safe to repeat. The answer also tells whether the saved
+/// conversation is out of date (`drop_outdated_copy`).
 pub async fn fetch_pr_checks(
     env: &FetchEnv<'_>,
     thread_id: &str,
@@ -263,15 +273,17 @@ pub async fn fetch_pr_checks(
     }
     let number = thread.subject_number.ok_or_else(|| other(REASON_GENERIC))?;
     let checks_url = format!("{}/checks", html_url(&thread)?);
-    with_fresh_token(env, auth_error, is_unauthorized, |token| {
-        let (thread, checks_url) = (&thread, &checks_url);
+    let pull_request = with_fresh_token(env, auth_error, is_unauthorized, |token| {
+        let thread = &thread;
         async move {
-            fetch_with_token(env, thread, number, checks_url, &token)
+            fetch_with_token(env, thread, number, &token)
                 .await
                 .map_err(|error| forbidden_unless_oauth(error, env.auth, found.account_id))
         }
     })
-    .await
+    .await?;
+    let conversation_outdated = drop_outdated_copy(env, thread_id, &pull_request.updated_at);
+    Ok(parse(pull_request, checks_url, conversation_outdated))
 }
 
 #[cfg(test)]
@@ -281,11 +293,12 @@ mod tests {
     use super::*;
 
     const CHECKS_URL: &str = "https://github.com/o/r/pull/7/checks";
+    const UPDATED_AT: &str = "2026-12-05T10:00:00Z";
     const HEAD_OID: &str = "1a2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d";
 
     fn parsed(data: &Value) -> PullRequestChecks {
         let data: ChecksData = serde_json::from_value(data.clone()).unwrap();
-        parse(data, CHECKS_URL.to_owned()).unwrap()
+        parse(pull_request(data).unwrap(), CHECKS_URL.to_owned(), false)
     }
 
     fn rollup(state: &str, total: i64, nodes: Value) -> Value {
@@ -295,6 +308,7 @@ mod tests {
                     "state": "OPEN",
                     "mergeable": "MERGEABLE",
                     "headRefOid": HEAD_OID,
+                    "updatedAt": UPDATED_AT,
                     "statusCheckRollup": {
                         "state": state,
                         "contexts": {"totalCount": total, "nodes": nodes},
@@ -501,6 +515,7 @@ mod tests {
             "state": "OPEN",
             "mergeable": "MERGEABLE",
             "headRefOid": HEAD_OID,
+            "updatedAt": UPDATED_AT,
             "statusCheckRollup": null
         }}});
 
@@ -518,9 +533,6 @@ mod tests {
         let data: ChecksData =
             serde_json::from_value(json!({"repository": {"pullRequest": null}})).unwrap();
 
-        assert_eq!(
-            parse(data, CHECKS_URL.to_owned()),
-            Err(ConversationError::NotFound)
-        );
+        assert_eq!(pull_request(data).unwrap_err(), ConversationError::NotFound);
     }
 }

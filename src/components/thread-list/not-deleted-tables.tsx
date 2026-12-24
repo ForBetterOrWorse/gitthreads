@@ -3,7 +3,7 @@ import { DataTable, Table } from '@primer/react/experimental';
 import { useId } from 'react';
 import type { RefusedBranch } from '../../ipc/bindings/RefusedBranch';
 import { describeBranchRefusal } from '../feedback/github-errors';
-import { openItemOnGithub } from '../conversation/open-on-github';
+import { openThreadOnGithub } from '../conversation/open-on-github';
 import { OPENS_BROWSER_ICON } from '../external-button';
 import { COLUMN_ACTIONS, COLUMN_BRANCH, COLUMN_PULL_REQUEST, COLUMN_REASON, OPEN_ON_GITHUB } from './delete-merged-branches-copy';
 import styles from './delete-merged-branches.module.css';
@@ -49,7 +49,7 @@ function OwnerTable({ owner, rows }: OwnerTableProps) {
             header: () => <VisuallyHidden>{COLUMN_ACTIONS}</VisuallyHidden>,
             id: 'actions',
             width: 'auto',
-            renderCell: (row) => <IconButton size="small" variant="invisible" icon={OPENS_BROWSER_ICON} aria-label={OPEN_ON_GITHUB} aria-describedby={pullRequestId(row.id)} onClick={() => openItemOnGithub(row.id)} />,
+            renderCell: (row) => <IconButton size="small" variant="invisible" icon={OPENS_BROWSER_ICON} aria-label={OPEN_ON_GITHUB} aria-describedby={pullRequestId(row.id)} onClick={() => openThreadOnGithub(row.id)} />,
           },
         ]}
       />

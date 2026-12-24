@@ -7,6 +7,7 @@ pub mod auto_done_rules;
 pub mod conversations;
 pub mod news;
 pub mod permissions;
+pub mod rows;
 pub mod threads;
 pub mod update_events;
 
@@ -18,7 +19,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::diagnostics::event::{DbFailureKind, DbOp};
 use crate::diagnostics::{self, DiagEvent};
 
-pub const SCHEMA_VERSION: i32 = 16;
+pub const SCHEMA_VERSION: i32 = 15;
 
 const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0001_initial.sql"),
@@ -36,7 +37,6 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("migrations/0013_attention_event_teams.sql"),
     include_str!("migrations/0014_project_permissions.sql"),
     include_str!("migrations/0015_thread_author_and_checks.sql"),
-    include_str!("migrations/0016_done_activity_and_fetch_time.sql"),
 ];
 
 /// Why opening the app's database failed.
@@ -488,12 +488,12 @@ mod tests {
     }
 
     #[test]
-    fn should_look_up_checked_ci_threads_again_after_migrating_to_the_pull_request_flag() {
+    fn should_look_up_checked_ci_threads_again_after_migrating_from_schema_14() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v15.sqlite3");
+        let path = dir.path().join("v14.sqlite3");
         {
             let conn = Connection::open(&path).unwrap();
-            for sql in &MIGRATIONS[..15] {
+            for sql in &MIGRATIONS[..14] {
                 conn.execute_batch(sql).unwrap();
             }
             conn.execute_batch(
@@ -504,19 +504,20 @@ mod tests {
                     1, '2026-11-01T00:00:00Z', 7, '2026-11-01T00:00:00Z');",
             )
             .unwrap();
-            conn.pragma_update(None, "user_version", 15).unwrap();
+            conn.pragma_update(None, "user_version", 14).unwrap();
         }
 
         let conn = open(&path).unwrap();
 
-        let (from_viewer_pr, checked_for): (bool, Option<String>) = conn
+        let (from_viewer_pr, number, checked_for): (bool, Option<i64>, Option<String>) = conn
             .query_row(
-                "SELECT ci_from_viewer_pr, ci_pr_checked_for FROM thread WHERE id = 't1'",
+                "SELECT ci_from_viewer_pr, ci_pr_number, ci_pr_checked_for FROM thread
+                 WHERE id = 't1'",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .unwrap();
-        assert_eq!((from_viewer_pr, checked_for), (false, None));
+        assert_eq!((from_viewer_pr, number, checked_for), (false, None, None));
     }
 
     #[test]

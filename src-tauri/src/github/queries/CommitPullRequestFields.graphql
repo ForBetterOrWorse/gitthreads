@@ -1,0 +1,19 @@
+fragment CommitPullRequestFields on PullRequest {
+  number
+  title
+  isCrossRepository
+  headRefName
+  headRefOid
+  viewerDidAuthor
+  author {
+    __typename
+    login
+    avatarUrl
+  }
+  authorAssociation
+  state
+  isDraft
+  baseRepository {
+    viewerPermission
+  }
+}

@@ -97,6 +97,7 @@ pub fn thread_html_url(
         SubjectType::WorkflowRun => format!("{repo}/actions?query=is%3Awaiting"),
         SubjectType::RepositoryVulnerabilityAlert
         | SubjectType::RepositoryDependabotAlertsThread => format!("{repo}/security/dependabot"),
+        SubjectType::RepositoryAdvisory => format!("{repo}/security/advisories"),
         SubjectType::RepositoryInvitation | SubjectType::Other => repo.to_owned(),
     };
     require_github(url)
@@ -265,7 +266,7 @@ mod tests {
 
     #[test]
     fn should_map_each_subject_type_to_its_github_page() {
-        let cases: [(SubjectType, Option<String>, Option<i64>, &str); 18] = [
+        let cases: [(SubjectType, Option<String>, Option<i64>, &str); 19] = [
             (
                 SubjectType::Issue,
                 Some(format!("{API}/issues/12")),
@@ -338,6 +339,12 @@ mod tests {
                 None,
                 None,
                 "https://github.com/o/r/security/dependabot",
+            ),
+            (
+                SubjectType::RepositoryAdvisory,
+                None,
+                None,
+                "https://github.com/o/r/security/advisories",
             ),
             (SubjectType::RepositoryInvitation, None, None, REPO),
             (SubjectType::Other, None, None, REPO),

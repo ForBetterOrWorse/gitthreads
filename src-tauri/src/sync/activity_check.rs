@@ -67,8 +67,20 @@ impl ThreadRef {
     }
 }
 
-/// Live checkable threads still waiting for their first check, which keeps them out of the inbox.
+/// Live threads still waiting for the first check or lookup that lets them show: checkable ones
+/// without an activity check, and CI threads without a pull request lookup.
 pub fn held_count(conn: &Connection) -> rusqlite::Result<u32> {
+    let unlinked: u32 = conn.query_row(
+        "SELECT COUNT(*) FROM thread
+         WHERE is_done = 0 AND subject_type = ?1 AND ci_pr_checked_for IS NULL",
+        params![SubjectType::CheckSuite.as_str()],
+        |row| row.get(0),
+    )?;
+    Ok(held_check_count(conn)? + unlinked)
+}
+
+/// Live checkable threads still waiting for their first activity check.
+pub fn held_check_count(conn: &Connection) -> rusqlite::Result<u32> {
     conn.query_row(
         "SELECT COUNT(*) FROM thread
          WHERE is_done = 0 AND activity_at IS NULL AND subject_type IN (?1, ?2, ?3)",
@@ -239,7 +251,7 @@ pub(super) fn is_thread_scoped(error: &RequestError) -> bool {
 /// A request that failed as a whole on GitHub's side: a server error, or an untyped GraphQL error,
 /// which is how GitHub reports a query that timed out. The failure says nothing about any one
 /// thread, so the request is sent again in smaller pieces.
-fn splits_request(error: &RequestError) -> bool {
+pub(super) fn splits_request(error: &RequestError) -> bool {
     match error {
         RequestError::Http { status, .. } => *status >= 500,
         RequestError::GraphQl { .. } => true,
@@ -250,7 +262,7 @@ fn splits_request(error: &RequestError) -> bool {
 /// The size of the pieces a failed request of `len` threads is sent in again: 100 goes to 10, 10 to
 /// 5, and 5 to 1. A failing run sends at most four requests before a single thread fails and the
 /// run ends.
-fn split_size(len: usize) -> usize {
+pub(super) fn split_size(len: usize) -> usize {
     if len > QUERY_CHUNK {
         QUERY_CHUNK
     } else if len > 5 {
@@ -262,17 +274,18 @@ fn split_size(len: usize) -> usize {
 
 /// Failures of a thread's request on its own after which the thread is marked checked, like a
 /// failure tied to the thread.
-const MAX_SINGLE_FAILURES: u32 = 3;
+pub(super) const MAX_SINGLE_FAILURES: u32 = 3;
 
-/// Failures of single-thread requests, by thread and the `updated_at` it was checked at. The
-/// poller keeps one per sync session, so a restart or an account switch tries the thread again.
+/// Failures of requests about one thread alone, by thread and the `updated_at` it was asked about
+/// at. The poller keeps one for the activity checks and one for the CI lookups, both per sync
+/// session, so a restart or an account switch tries the thread again.
 #[derive(Debug, Default)]
 pub struct CheckFailures(BTreeMap<(String, String), u32>);
 
 impl CheckFailures {
     /// Counts one more failure of the thread's own request and returns the total.
-    fn record(&mut self, thread: &ThreadRef) -> u32 {
-        let key = (thread.id.clone(), thread.updated_at.clone());
+    pub(super) fn record(&mut self, id: &str, updated_at: &str) -> u32 {
+        let key = (id.to_owned(), updated_at.to_owned());
         let total = self.0.get(&key).copied().unwrap_or(0) + 1;
         if total >= MAX_SINGLE_FAILURES {
             self.0.remove(&key);
@@ -282,9 +295,8 @@ impl CheckFailures {
         total
     }
 
-    fn forget(&mut self, thread: &ThreadRef) {
-        self.0
-            .remove(&(thread.id.clone(), thread.updated_at.clone()));
+    pub(super) fn forget(&mut self, id: &str, updated_at: &str) {
+        self.0.remove(&(id.to_owned(), updated_at.to_owned()));
     }
 }
 
@@ -693,7 +705,9 @@ impl Drain<'_> {
                 Err(error) if splits_request(&error) => {
                     if piece.len() > 1 {
                         pending.extend(piece.chunks(split_size(piece.len())).rev());
-                    } else if self.failures.record(&piece[0].0) >= MAX_SINGLE_FAILURES {
+                    } else if self.failures.record(&piece[0].0.id, &piece[0].0.updated_at)
+                        >= MAX_SINGLE_FAILURES
+                    {
                         self.give_up_on(&piece[0].0)?;
                     } else {
                         return Ok(false);
@@ -759,7 +773,7 @@ impl Drain<'_> {
             for ((thread, _), outcome) in piece.iter().zip(outcomes) {
                 changed |= match outcome {
                     Ok(Found::Full(facts)) => {
-                        failures.forget(thread);
+                        failures.forget(&thread.id, &thread.updated_at);
                         let stored = store_facts(&tx, ctx, thread, &facts)?;
                         tally.add(stored.tally);
                         // Runs after the events are stored, so a mention found by this
@@ -775,7 +789,7 @@ impl Drain<'_> {
                         stored.changed || queued
                     }
                     Ok(Found::State(facts)) => {
-                        failures.forget(thread);
+                        failures.forget(&thread.id, &thread.updated_at);
                         let write = store_state(&tx, thread, &facts)?;
                         tally.add(CheckTally::state(write));
                         write.changed

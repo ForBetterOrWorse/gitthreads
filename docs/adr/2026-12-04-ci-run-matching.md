@@ -6,6 +6,7 @@ amends:
 amended-by:
   - 2026-12-04-ci-title-forms.md
   - 2026-12-07-stored-ci-run-match.md
+  - 2026-12-24-ci-pull-request-lookup.md
 ---
 
 # ADR: CI run matching

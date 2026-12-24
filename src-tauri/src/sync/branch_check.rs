@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -7,7 +8,7 @@ use secrecy::SecretString;
 
 use super::activity_check::{CheckError, MIN_BUDGET, STATE_CHUNK, record_run_failure, with_db};
 use super::auto_done;
-use crate::db::auto_done_rules;
+use crate::db::{auto_done_rules, threads};
 use crate::diagnostics::event::CheckKind;
 use crate::dto::AutoDoneRule;
 use crate::github::GitHubClient;
@@ -18,61 +19,108 @@ use crate::state::ClosableDb;
 /// deleted, so the check asks about the branches that may still go away.
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
-/// A merged pull request of the user's whose head branch was last seen on GitHub.
+/// A merged pull request of the user's that a branch check asks about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
-    pub thread_id: String,
+    /// Its notifications that are in the inbox, newest first. Each gets the answer.
+    pub thread_ids: Vec<String>,
     pub repo_owner: String,
     pub repo_name: String,
     pub number: i64,
 }
 
-/// The pull requests a branch check asks about: the user's own merged pull requests that are not
-/// Done or queued as Done and whose head branch was last seen. Empty while the "Yours, Pull
-/// requests merged" switch is off, because nothing then acts on the answer.
+/// The pull requests a branch check asks about, each once, newest first: the user's own merged pull
+/// requests in the inbox that have no branch answer yet, which "Delete merged branches" needs, and,
+/// while the "Yours, Pull requests merged" switch is on, those whose head branch was last seen,
+/// because it may be gone by now.
 pub fn candidates(conn: &Connection) -> rusqlite::Result<Vec<Candidate>> {
     let switch_on = auto_done_rules::list(conn)?
         .iter()
         .any(|row| row.rule == AutoDoneRule::YourPrMerged);
-    if !switch_on {
-        return Ok(Vec::new());
+    #[derive(Default)]
+    struct Facts {
+        is_author: bool,
+        is_merged: bool,
+        /// False once any notification says the branch is gone.
+        head_branch_exists: Option<bool>,
     }
-    let mut stmt = conn.prepare(
-        "SELECT id, repo_owner, repo_name, subject_number
-         FROM thread t
-         WHERE is_author = 1
-           AND subject_state = 'merged'
-           AND head_branch_exists = 1
-           AND is_done = 0
-           AND subject_number IS NOT NULL
-           AND NOT EXISTS (SELECT 1 FROM action_queue q
-                           WHERE q.thread_id = t.id AND q.want_done = 1)
-         ORDER BY updated_at DESC, id",
-    )?;
-    stmt.query_map(params![], |row| {
-        Ok(Candidate {
-            thread_id: row.get(0)?,
-            repo_owner: row.get(1)?,
-            repo_name: row.get(2)?,
-            number: row.get(3)?,
+    let mut found: Vec<(Candidate, Facts)> = Vec::new();
+    let mut places: HashMap<String, usize> = HashMap::new();
+    for notification in threads::live_pull_request_notifications(conn)? {
+        let place = *places.entry(notification.row_key).or_insert_with(|| {
+            let candidate = Candidate {
+                thread_ids: Vec::new(),
+                repo_owner: notification.repo_owner,
+                repo_name: notification.repo_name,
+                number: notification.number,
+            };
+            found.push((candidate, Facts::default()));
+            found.len() - 1
+        });
+        let (candidate, facts) = &mut found[place];
+        candidate.thread_ids.push(notification.id);
+        facts.is_author |= notification.is_author;
+        facts.is_merged |= notification.is_merged;
+        facts.head_branch_exists = [facts.head_branch_exists, notification.head_branch_exists]
+            .into_iter()
+            .flatten()
+            .min();
+    }
+    Ok(found
+        .into_iter()
+        .filter(|(_, facts)| {
+            facts.is_author
+                && facts.is_merged
+                && match facts.head_branch_exists {
+                    None => true,
+                    Some(exists) => exists && switch_on,
+                }
         })
-    })?
-    .collect()
+        .map(|(candidate, _)| candidate)
+        .collect())
+}
+
+/// Whether the row of `thread_id` is a merged pull request of the user's with no branch answer on
+/// any notification in the inbox.
+pub fn answer_is_missing(conn: &Connection, thread_id: &str) -> rusqlite::Result<bool> {
+    let mut is_author = false;
+    let mut is_merged = false;
+    for id in threads::live_row_ids(conn, thread_id)? {
+        let (author, merged, answered) = conn.query_row(
+            "SELECT is_author, subject_state IS 'merged', head_branch_exists IS NOT NULL
+             FROM thread WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok((
+                    row.get::<_, bool>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            },
+        )?;
+        if answered {
+            return Ok(false);
+        }
+        is_author |= author;
+        is_merged |= merged;
+    }
+    Ok(is_author && is_merged)
 }
 
 #[derive(Debug, Default)]
 pub struct BranchRun {
     /// Whether any request went out, even one that failed.
     pub sent: bool,
-    /// Whether a pull request was queued as Done.
+    /// Whether a pull request was queued as Done, or a branch became or stopped being one the user
+    /// may delete.
     pub changed: bool,
     pub error: Option<CheckError>,
 }
 
 /// Asks GitHub whether each candidate's head branch still exists, in requests of up to
-/// `STATE_CHUNK` pull requests. For a pull request whose branch is gone, it stores that and lets
-/// auto-done decide, in one transaction per response. A pull request GitHub cannot read and one
-/// whose branch exists stay as they are. The run ends when the GraphQL budget is below
+/// `STATE_CHUNK` pull requests, and stores each answer on all the candidate's notifications. For a
+/// pull request whose branch is gone, auto-done then decides, in one transaction per response. A
+/// pull request GitHub cannot read keeps what is stored. The run ends when the GraphQL budget is below
 /// `MIN_BUDGET` or a request fails.
 pub async fn run_branch_check(
     client: &GitHubClient,
@@ -113,7 +161,7 @@ pub async fn run_branch_check(
             .filter_map(|(candidate, outcome)| Some((candidate, outcome.ok()?)))
             .collect();
         match store_answers(db, stopped, &answered) {
-            Ok(queued) => run.changed |= queued,
+            Ok(changed) => run.changed |= changed,
             Err(error) => {
                 run.error = Some(error);
                 break;
@@ -124,8 +172,8 @@ pub async fn run_branch_check(
     run
 }
 
-/// Stores whether each branch may be deleted, and for a gone branch that it is gone, and queues
-/// the pull requests auto-done covers. Returns whether any was queued.
+/// Stores whether each branch exists and may be deleted, and queues the pull requests auto-done
+/// covers. Returns `BranchRun::changed` for them.
 fn store_answers(
     db: &ClosableDb,
     stopped: &AtomicBool,
@@ -137,26 +185,34 @@ fn store_answers(
     with_db(db, stopped, |conn| {
         let tx = conn.transaction()?;
         let switches = auto_done::AutoDoneSwitches::load(&tx)?;
-        let mut queued = false;
+        let mut changed = false;
         for (candidate, facts) in answered {
-            tx.execute(
-                "UPDATE thread SET head_branch_exists = ?2, head_branch_deletable = ?3
-                 WHERE id = ?1",
-                params![candidate.thread_id, facts.exists, facts.deletable],
-            )?;
+            for thread_id in &candidate.thread_ids {
+                changed |= tx.query_row(
+                    "SELECT COALESCE(head_branch_deletable, 0) IS NOT COALESCE(?2, 0)
+                     FROM thread WHERE id = ?1",
+                    params![thread_id, facts.deletable],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                tx.execute(
+                    "UPDATE thread SET head_branch_exists = ?2, head_branch_deletable = ?3
+                     WHERE id = ?1",
+                    params![thread_id, facts.exists, facts.deletable],
+                )?;
+            }
             if facts.exists {
                 continue;
             }
-            queued |= auto_done::apply(
+            changed |= auto_done::apply(
                 &tx,
-                &candidate.thread_id,
+                &candidate.thread_ids[0],
                 &switches,
                 auto_done::Trigger::Sync,
                 Timestamp::now(),
             )?;
         }
         tx.commit()?;
-        Ok(queued)
+        Ok(changed)
     })
 }
 
@@ -186,9 +242,9 @@ mod tests {
         conn.execute(
             "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
                 repo_html_url, subject_type, subject_title, subject_number, reason, unread_remote,
-                updated_at, is_author, subject_state, head_branch_exists)
+                updated_at, activity_at, is_author, subject_state, head_branch_exists)
              VALUES (?1, ?2, 'o', ?3, 0, 'https://github.com/o/r', 'PullRequest', 'Title', ?4,
-                'author', 0, ?5, 1, 'merged', 1)",
+                'author', 0, ?5, ?5, 1, 'merged', 1)",
             params![id, format!("o/{repo}"), repo, number, UPDATED_AT],
         )
         .unwrap();
@@ -276,9 +332,9 @@ mod tests {
     }
 
     #[test]
-    fn should_select_only_the_users_merged_pull_requests_whose_branch_was_seen() {
+    fn should_select_the_users_merged_pull_requests_whose_branch_may_still_change() {
         let (_dir, conn) = temp_db();
-        for id in [
+        for (number, id) in (1..).zip([
             "match",
             "other_author",
             "not_merged",
@@ -286,8 +342,8 @@ mod tests {
             "unchecked",
             "done",
             "queued",
-        ] {
-            insert_pr(&conn, id, "r", 1);
+        ]) {
+            insert_pr(&conn, id, "r", number);
         }
         conn.execute(
             "UPDATE thread SET is_author = 0 WHERE id = 'other_author'",
@@ -320,17 +376,99 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(candidates(&conn).unwrap(), vec![]);
+        let candidate = |id: &str, number| Candidate {
+            thread_ids: vec![id.to_owned()],
+            repo_owner: "o".to_owned(),
+            repo_name: "r".to_owned(),
+            number,
+        };
+        assert_eq!(candidates(&conn).unwrap(), [candidate("unchecked", 5)]);
         switch_on(&conn);
         assert_eq!(
             candidates(&conn).unwrap(),
-            vec![Candidate {
-                thread_id: "match".to_owned(),
-                repo_owner: "o".to_owned(),
-                repo_name: "r".to_owned(),
-                number: 1,
-            }]
+            [candidate("match", 1), candidate("unchecked", 5)]
         );
+    }
+
+    /// Turns `id` into a CI notification of pull request `number`, after its lookup.
+    fn as_run(conn: &Connection, id: &str) {
+        conn.execute(
+            "UPDATE thread SET subject_type = 'CheckSuite', ci_pr_number = subject_number,
+                subject_number = NULL, ci_pr_checked_for = updated_at WHERE id = ?1",
+            params![id],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn should_ask_once_per_row_unless_one_of_its_notifications_has_the_answer() {
+        // The `head_branch_exists` of two runs of one pull request, and whether it is asked about
+        // with the switch Off and On.
+        let cases = [
+            (None, None, true, true),
+            (Some(true), None, false, true),
+            (None, Some(false), false, false),
+            (Some(true), Some(false), false, false),
+        ];
+        for (first, second, asked_off, asked_on) in cases {
+            let (_dir, conn) = temp_db();
+            for (id, exists) in [("a", first), ("b", second)] {
+                insert_pr(&conn, id, "r", 7);
+                as_run(&conn, id);
+                conn.execute(
+                    "UPDATE thread SET head_branch_exists = ?2 WHERE id = ?1",
+                    params![id, exists],
+                )
+                .unwrap();
+            }
+            let expected = |asked: bool| {
+                asked
+                    .then(|| Candidate {
+                        thread_ids: vec!["a".to_owned(), "b".to_owned()],
+                        repo_owner: "o".to_owned(),
+                        repo_name: "r".to_owned(),
+                        number: 7,
+                    })
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            };
+
+            assert_eq!(
+                candidates(&conn).unwrap(),
+                expected(asked_off),
+                "{first:?} {second:?}"
+            );
+            switch_on(&conn);
+            assert_eq!(
+                candidates(&conn).unwrap(),
+                expected(asked_on),
+                "{first:?} {second:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_offer_to_delete_a_branch_that_exists_while_the_switch_is_off() {
+        let server = MockServer::start().await;
+        mount_branch_batch(&server, |_| head_ref(true), 4000).await;
+        let (_dir, conn) = temp_db();
+        for id in ["own", "ci"] {
+            insert_pr(&conn, id, "r", 7);
+        }
+        as_run(&conn, "ci");
+        conn.execute("UPDATE thread SET head_branch_exists = NULL", [])
+            .unwrap();
+        let db = Mutex::new(Some(conn));
+
+        let run = run(&server, &db).await;
+
+        assert!(run.changed);
+        for id in ["own", "ci"] {
+            assert_eq!(column(&db, id, "head_branch_exists"), Some(1), "{id}");
+            assert_eq!(column(&db, id, "head_branch_deletable"), Some(1), "{id}");
+        }
+        let rows = threads::list_for_ui(lock_db(&db).as_ref().unwrap()).unwrap();
+        assert!(rows[0].branch_deletable);
     }
 
     #[tokio::test]

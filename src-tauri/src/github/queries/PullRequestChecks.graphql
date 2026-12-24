@@ -8,6 +8,7 @@ query PullRequestChecks($owner: String!, $name: String!, $number: Int!) {
       state
       mergeable
       headRefOid
+      updatedAt
       statusCheckRollup {
         state
         contexts(first: 100) {

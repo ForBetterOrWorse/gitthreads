@@ -29,6 +29,11 @@ function thread(overrides: Partial<Thread>): Thread {
     attention: [],
     isAuthor: false,
     isFromViewerPr: false,
+    ciOutcome: null,
+    rowKey: overrides.id ?? 't',
+    notificationIds: [overrides.id ?? 't'],
+    canUnsubscribe: true,
+    failedWorkflows: [],
     openedByBot: false,
     subjectState: null,
     isDraft: false,
@@ -790,7 +795,7 @@ describe('ThreadList', () => {
 
     it('should keep the thread in its repo after Done on an event item', async () => {
       const user = userEvent.setup();
-      const clear = vi.fn(() => ({ threads: [thread({ id: 'both', title: 'Both', bookmarked: false, attention: [item('review-requested', false, '2026-06-03T00:00:00Z')] })], removedThreadIds: [] }));
+      const clear = vi.fn(() => ({ threads: [thread({ id: 'both', title: 'Both', bookmarked: false, attention: [item('review-requested', false, '2026-06-03T00:00:00Z')] })], removedRowKeys: [] }));
       installTauriMocks({ clear_attention: clear });
       useViewStore.setState({ nav: { kind: 'attention' } });
       render(<ThreadList />);
@@ -806,7 +811,7 @@ describe('ThreadList', () => {
 
   describe('triage actions', () => {
     const org: NavKey = { kind: 'repo', repo: 'acme/frontend' };
-    const ok = { threads: [], removedThreadIds: [] };
+    const ok = { threads: [], removedRowKeys: [] };
     const sync = { state: 'idle', lastUpdatedAt: null, firstSyncLeft: null } as const;
     // Threads that are not bookmarked, so Done removes them from the view.
     const plain = (count: number) => makeThreads(count).map((item) => ({ ...item, bookmarked: false }));
@@ -997,7 +1002,7 @@ describe('ThreadList', () => {
       installTauriMocks({
         get_cached_conversation: () => null,
         fetch_conversation: () => new Promise(() => undefined),
-        mark_done: ({ ids }) => ({ threads: [], removedThreadIds: ids }),
+        mark_done: ({ ids }) => ({ threads: [], removedRowKeys: ids }),
       });
     });
 
