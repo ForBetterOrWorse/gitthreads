@@ -35,7 +35,7 @@ export type Failure = { message: string; blocked?: true; action?: { label: strin
  * Done or Read on the open thread alone, refused because it has new updates. The pane's new-updates banner says it in place of its usual text.
  * `holdId` is the inbox store's hold it was refused in, so updates held after those were shown start without it.
  */
-export type NewUpdatesRefusal = { threadId: string; holdId: number; message: string };
+export type NewUpdatesRefusal = { rowKey: string; holdId: number; message: string };
 
 /** The Desktop alerts and Sidebar settings pages, one per part of the inbox sidebar. Inbox has none, because it always shows and has no alert of its own. */
 export type AlertPage = 'bookmarked' | 'priority' | 'viewer' | 'organizations' | 'people';
@@ -76,7 +76,7 @@ type ViewState = {
   failure: Failure | null;
   newUpdatesRefusal: NewUpdatesRefusal | null;
   /** The open thread's unread anchor, captured when it opened and before marking it read. `since` is `null` when the thread had nothing new. Open on GitHub sends it so the page opens at the first new event. */
-  dividerSince: { threadId: string; since: string | null } | null;
+  dividerSince: { rowKey: string; since: string | null } | null;
   /** Shows the Settings page. Without a section it keeps the one last shown. */
   openSettings: (section?: SettingsSection) => void;
   closeSettings: () => void;
@@ -109,7 +109,7 @@ type ViewState = {
   setOpenId: (openId: string | null) => void;
   setFailure: (failure: Failure | null) => void;
   setNewUpdatesRefusal: (refusal: NewUpdatesRefusal | null) => void;
-  setDividerSince: (dividerSince: { threadId: string; since: string | null } | null) => void;
+  setDividerSince: (dividerSince: { rowKey: string; since: string | null } | null) => void;
 };
 
 const INITIAL_NEWS_VIEW: NewsView = { scope: null, query: '', filters: { sources: [], readStates: [], labels: [] }, selection: new Set(), focusedId: null, openId: null };

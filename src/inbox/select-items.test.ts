@@ -26,8 +26,8 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     isAuthor: false,
     isFromViewerPr: false,
     ciOutcome: null,
-    rowKey: `t${nextId}`,
-    notificationIds: [`t${nextId}`],
+    rowKey: overrides.id ?? `t${nextId}`,
+    notificationIds: [overrides.id ?? `t${nextId}`],
     canUnsubscribe: true,
     failedWorkflows: [],
     openedByBot: false,
@@ -405,10 +405,10 @@ describe('selectItems', () => {
 
 describe('list item keys', () => {
   it('should build and parse thread keys and attention item keys', () => {
-    expect(itemKey('12', null)).toBe('12');
-    expect(itemKey('12', 'team-mention')).toBe('12:team-mention');
-    expect(parseItemKey('12')).toEqual({ threadId: '12', category: null });
-    expect(parseItemKey('12:team-mention')).toEqual({ threadId: '12', category: 'team-mention' });
+    expect(itemKey({ rowKey: '12' }, null)).toBe('12');
+    expect(itemKey({ rowKey: '12' }, 'team-mention')).toBe('12:team-mention');
+    expect(parseItemKey('12')).toEqual({ rowKey: '12', category: null });
+    expect(parseItemKey('12:team-mention')).toEqual({ rowKey: '12', category: 'team-mention' });
   });
 
   it('should fail on an unknown category', () => {

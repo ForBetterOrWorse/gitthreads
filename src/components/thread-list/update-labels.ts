@@ -1,4 +1,3 @@
-import type { CiRunOutcome } from '../../ipc/bindings/CiRunOutcome';
 import type { UpdateKind } from '../../ipc/bindings/UpdateKind';
 
 /**
@@ -20,15 +19,6 @@ export const UPDATE_LABELS: Record<UpdateKind, string> = {
   'workflow-failed': 'Workflow failed',
 };
 
-/** What a CI notification reports, on a row that shows its pull request. */
-export const CI_OUTCOME_LABELS: Record<CiRunOutcome, string> = {
-  success: 'Workflow succeeded',
-  failure: 'Workflow failed',
-  startupFailure: 'Workflow failed at startup',
-  cancelled: 'Workflow cancelled',
-  skipped: 'Workflow skipped',
-};
-
 /** The newest kind, then a count of the other kinds: "Commented +2". `updates` comes distinct and newest first. */
 export function updateSummary(updates: readonly UpdateKind[]): string | null {
   if (updates.length === 0) {
@@ -36,4 +26,12 @@ export function updateSummary(updates: readonly UpdateKind[]): string | null {
   }
   const newest = UPDATE_LABELS[updates[0]];
   return updates.length === 1 ? newest : `${newest} +${updates.length - 1}`;
+}
+
+/** Names the workflows whose failure still needs attention: "Failed workflows: CI, Lint". */
+export function failedWorkflowsLabel(names: readonly string[]): string | null {
+  if (names.length === 0) {
+    return null;
+  }
+  return `${names.length === 1 ? 'Failed workflow' : 'Failed workflows'}: ${names.join(', ')}`;
 }

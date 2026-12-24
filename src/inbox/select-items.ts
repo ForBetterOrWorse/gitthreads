@@ -8,33 +8,34 @@ import { homeOf, isThreadUnread } from './home-of';
 
 /**
  * One entry in a list. An attention item (`attention` set) is one thread's uncleared events of one category;
- * every other item is a whole thread. `key` is `<threadId>:<category>` for the first and the thread id for the second.
+ * every other item is a whole thread. `key` is `<rowKey>:<category>` for the first and the thread's `rowKey` for the second, which
+ * stays the same when the notifications behind the row change.
  */
 export type ListItem = { key: string; thread: Thread; attention: ThreadAttention | null };
 
 type SelectOptions = { nav: NavKey; filters: ListFilters; query: string; scope: 'view' | 'all' };
 
-export function itemKey(threadId: string, category: AttentionCategory | null | undefined): string {
-  return category ? `${threadId}:${category}` : threadId;
+export function itemKey({ rowKey }: Pick<Thread, 'rowKey'>, category: AttentionCategory | null | undefined): string {
+  return category ? `${rowKey}:${category}` : rowKey;
 }
 
 /** Splits a list item key. Fails on a key with an unknown category, since only `itemKey` builds keys. */
-export function parseItemKey(key: string): { threadId: string; category: AttentionCategory | null } {
+export function parseItemKey(key: string): { rowKey: string; category: AttentionCategory | null } {
   const separator = key.indexOf(':');
   if (separator < 0) {
-    return { threadId: key, category: null };
+    return { rowKey: key, category: null };
   }
   const category = key.slice(separator + 1);
   if (!(ATTENTION_ORDER as string[]).includes(category)) {
     throw new Error(`Unknown attention category in list item key ${key}`);
   }
-  return { threadId: key.slice(0, separator), category: category as AttentionCategory };
+  return { rowKey: key.slice(0, separator), category: category as AttentionCategory };
 }
 
 /** The item a key names, looked up in every thread rather than one list. `null` when the thread or the attention item is gone. */
 export function resolveItem(threads: Thread[], key: string): ListItem | null {
-  const { threadId, category } = parseItemKey(key);
-  const thread = threads.find((candidate) => candidate.id === threadId);
+  const { rowKey, category } = parseItemKey(key);
+  const thread = threads.find((candidate) => candidate.rowKey === rowKey);
   if (thread === undefined) {
     return null;
   }
@@ -172,7 +173,7 @@ function attentionItems(threads: Thread[], category: AttentionCategory | undefin
     }
     for (const attention of thread.attention) {
       if ((category === undefined || attention.category === category) && matchesReadState(attention.unread, filters.readStates) && matchesTeams(attention, filters.teams)) {
-        items.push({ key: itemKey(thread.id, attention.category), thread, attention });
+        items.push({ key: itemKey(thread, attention.category), thread, attention });
       }
     }
   }
@@ -185,7 +186,9 @@ export function isItemUnread(item: ListItem): boolean {
 }
 
 function threadItems(threads: Thread[], matches: (thread: Thread) => boolean, filters: ListFilters, terms: string[]): ListItem[] {
-  return threads.filter((thread) => matches(thread) && matchesReadState(isThreadUnread(thread), filters.readStates) && matchesFilters(thread, filters) && matchesQuery(thread, terms)).map((thread) => ({ key: thread.id, thread, attention: null }));
+  return threads
+    .filter((thread) => matches(thread) && matchesReadState(isThreadUnread(thread), filters.readStates) && matchesFilters(thread, filters) && matchesQuery(thread, terms))
+    .map((thread) => ({ key: itemKey(thread, null), thread, attention: null }));
 }
 
 /** An attention item is as new as its latest event, a thread item as its thread's last real update (`activityAt`, which housekeeping does not move). */

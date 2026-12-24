@@ -20,14 +20,14 @@ import { onInboxChanged } from '../ipc/events';
 
 export type ThreadPatch = Partial<Thread>;
 
-/** Layers optimistic edits over the snapshot. Components memoize it on `threads` and `pending`. */
+/** Layers optimistic edits, by row key, over the snapshot. Components memoize it on `threads` and `pending`. */
 export function applyPending(threads: Thread[], pending: Map<string, ThreadPatch | 'removed'>): Thread[] {
   if (pending.size === 0) {
     return threads;
   }
   const visible: Thread[] = [];
   for (const thread of threads) {
-    const change = pending.get(thread.id);
+    const change = pending.get(thread.rowKey);
     if (change === 'removed') {
       continue;
     }
@@ -65,7 +65,7 @@ export type TriageOptions = {
 };
 
 /** What a list item key names: a whole thread, or one of its attention items. */
-type Target = { key: string; threadId: string; category: AttentionCategory | null };
+type Target = { key: string; rowKey: string; category: AttentionCategory | null };
 
 type ItemTarget = Target & { category: AttentionCategory };
 
@@ -133,17 +133,34 @@ function patchFor(kind: TriageKind, thread: Thread, targets: Target[]): ThreadPa
   return merged;
 }
 
+/** Every key an action receives comes from a row of the snapshot, so a missing row is a bug. */
+function shownRow(threads: Thread[], rowKey: string): Thread {
+  const row = threads.find((thread) => thread.rowKey === rowKey);
+  if (row === undefined) {
+    throw new Error(`No row ${rowKey} in the inbox snapshot`);
+  }
+  return row;
+}
+
 /** The ids of the events the list shows for one item, so the command touches only those. */
-function shownEventIds(threads: Thread[], target: ItemTarget): string[] {
-  const item = threads.find((thread) => thread.id === target.threadId)?.attention.find((candidate) => candidate.category === target.category);
-  return item?.events.map((event) => event.id) ?? [];
+function shownEventIds(row: Thread, category: AttentionCategory): string[] {
+  return row.attention.find((candidate) => candidate.category === category)?.events.map((event) => event.id) ?? [];
+}
+
+/**
+ * The notifications a thread command gets: every one the shown row is made of, and never one that only a held sync knows, because
+ * the user has not seen it. Only the notification that stands for the row has a subscription.
+ */
+function sentNotificationIds(kind: TriageKind, row: Thread): string[] {
+  return kind === 'subscribe' || kind === 'unsubscribe' ? [row.id] : row.notificationIds;
 }
 
 /**
  * Copies the fields the action owns from a returned row onto the row the screen shows, and leaves everything else (title, `updatedAt`,
  * events, and the fields other actions own) as shown, so a returned row never reveals synced data the screen has not shown yet: the
  * returned row's read state may count held changes, so Bookmark or Unsubscribe must not copy it. An attention item is present
- * when the returned row has its category.
+ * when the returned row has its category. The shown `id` and `notificationIds` stay too, so the next action still reaches only what
+ * the screen shows.
  */
 function takeOwnFields(shown: Thread, returned: Thread, source: TriageKind): Thread {
   switch (source) {
@@ -165,6 +182,24 @@ function takeOwnFields(shown: Thread, returned: Thread, source: TriageKind): Thr
   }
 }
 
+/**
+ * The row after an action, or `null` when it leaves the list. A returned row can include a notification the row lacks: one that
+ * came with a sync the screen has not shown. Its read and Done state then covers that notification too, so the row takes the change
+ * the user asked for instead. A row that is back after Done, through a notification it already knew, is only what is left of it.
+ */
+function rowAfter(row: Thread, returned: Thread, source: TriageKind): Thread | null {
+  if (source === 'done' || source === 'read' || source === 'unread') {
+    if (returned.notificationIds.some((id) => !row.notificationIds.includes(id))) {
+      const change = optimisticChange(source, row, null);
+      return change === 'removed' ? null : { ...row, ...change };
+    }
+    if (source === 'done' && !returned.isDone) {
+      return returned;
+    }
+  }
+  return takeOwnFields(row, returned, source);
+}
+
 function applyOutcome(threads: Thread[], outcome: ActionOutcome, source: TriageKind): Thread[] {
   const removed = new Set(outcome.removedRowKeys);
   const returnedByKey = new Map(outcome.threads.map((returned) => [returned.rowKey, returned]));
@@ -172,9 +207,12 @@ function applyOutcome(threads: Thread[], outcome: ActionOutcome, source: TriageK
   for (const thread of threads) {
     const returned = returnedByKey.get(thread.rowKey);
     if (returned) {
-      next.push(takeOwnFields(thread, returned, source));
-    } else if (!removed.has(thread.rowKey) && !removed.has(thread.id)) {
-      // A thread a sync deleted is named by its id, not by its row's key.
+      const row = rowAfter(thread, returned, source);
+      if (row !== null) {
+        next.push(row);
+      }
+    } else if (!removed.has(thread.rowKey) && !thread.notificationIds.every((id) => removed.has(id))) {
+      // A notification a sync deleted is named by its id, not by its row's key.
       next.push(thread);
     }
   }
@@ -186,10 +224,10 @@ function applyOutcome(threads: Thread[], outcome: ActionOutcome, source: TriageK
  * open pull request or issue, so a held close or merge keeps its previous status until that update is shown.
  */
 function takeLiveStatuses(shown: Thread[], incoming: Thread[]): Thread[] {
-  const incomingById = new Map(incoming.map((thread) => [thread.id, thread]));
+  const incomingByKey = new Map(incoming.map((thread) => [thread.rowKey, thread]));
   let changed = false;
   const next = shown.map((thread) => {
-    const held = incomingById.get(thread.id);
+    const held = incomingByKey.get(thread.rowKey);
     if (held === undefined) {
       return thread;
     }
@@ -204,7 +242,7 @@ function takeLiveStatuses(shown: Thread[], incoming: Thread[]): Thread[] {
 }
 
 /** The events an item-scoped command was given. */
-type SentEvents = { threadId: string; category: AttentionCategory; eventIds: string[] };
+type SentEvents = { rowKey: string; category: AttentionCategory; eventIds: string[] };
 
 /**
  * Applies the outcome of an item-scoped command to the one item it targeted. The returned row lists every uncleared event of the
@@ -213,10 +251,10 @@ type SentEvents = { threadId: string; category: AttentionCategory; eventIds: str
  * then also covers the events not sent. Thread fields stay as shown, since item commands do not change them.
  */
 function applyItemOutcome(threads: Thread[], kind: TriageKind, sent: SentEvents, outcome: ActionOutcome): Thread[] {
-  const returned = outcome.threads.find((thread) => thread.id === sent.threadId)?.attention.find((item) => item.category === sent.category);
+  const returned = outcome.threads.find((thread) => thread.rowKey === sent.rowKey)?.attention.find((item) => item.category === sent.category);
   const sentIds = new Set(sent.eventIds);
   return threads.map((thread) => {
-    if (thread.id !== sent.threadId) {
+    if (thread.rowKey !== sent.rowKey) {
       return thread;
     }
     const attention = thread.attention.flatMap((item) => {
@@ -245,9 +283,10 @@ async function execute(kind: TriageKind, targets: Target[], threads: Thread[]): 
   const itemTargets = targets.filter((target): target is ItemTarget => isItemScoped(kind, target));
   const threadTargets = targets.filter((target) => !isItemScoped(kind, target));
   const itemCalls = itemTargets.map(async (target) => {
+    const row = shownRow(threads, target.rowKey);
     try {
-      const sent: SentEvents = { threadId: target.threadId, category: target.category, eventIds: shownEventIds(threads, target) };
-      const outcome = await (kind === 'done' ? clearAttention(sent.threadId, sent.category, sent.eventIds) : setAttentionRead(sent.threadId, sent.category, kind === 'read', sent.eventIds));
+      const sent: SentEvents = { rowKey: target.rowKey, category: target.category, eventIds: shownEventIds(row, target.category) };
+      const outcome = await (kind === 'done' ? clearAttention(row.id, sent.category, sent.eventIds) : setAttentionRead(row.id, sent.category, kind === 'read', sent.eventIds));
       resolved.push({ outcome, sent });
     } catch {
       failed.add(target.key);
@@ -257,8 +296,9 @@ async function execute(kind: TriageKind, targets: Target[], threads: Thread[]): 
     if (threadTargets.length === 0) {
       return;
     }
+    const ids = [...new Set(threadTargets.map((target) => target.rowKey))].flatMap((rowKey) => sentNotificationIds(kind, shownRow(threads, rowKey)));
     try {
-      resolved.push({ outcome: await COMMANDS[kind]([...new Set(threadTargets.map((target) => target.threadId))]), sent: null });
+      resolved.push({ outcome: await COMMANDS[kind](ids), sent: null });
     } catch {
       for (const target of threadTargets) {
         failed.add(target.key);
@@ -267,15 +307,6 @@ async function execute(kind: TriageKind, targets: Target[], threads: Thread[]): 
   };
   await Promise.all([...itemCalls, threadCall()]);
   return { failed, resolved };
-}
-
-/** Every key an action receives comes from a row of the snapshot, so a missing title is a bug. */
-function threadTitle(titles: Map<string, string>, id: string): string {
-  const title = titles.get(id);
-  if (title === undefined) {
-    throw new Error(`No thread ${id} in the inbox snapshot`);
-  }
-  return title;
 }
 
 function inboxItems(threads: Thread[]): ListItem[] {
@@ -292,13 +323,16 @@ function itemVersion(item: ListItem): string {
   return `${item.thread.activityAt}:${attentionEventIds(item.thread).join(',')}:${item.thread.updates.join(',')}`;
 }
 
-/** True when `item` of the newest snapshot has activity that `shown`, the same thread on screen (if any), lacks. */
+/**
+ * True when `item` of the newest snapshot has activity that `shown`, the same thread on screen (if any), lacks. A failed run can be
+ * older than the row's newest activity, because its lookup can finish late, so a workflow that newly failed counts whatever its time.
+ */
 function hasNewerActivity(item: ListItem, shown: ListItem | undefined): boolean {
   if (shown === undefined || item.thread.activityAt > shown.thread.activityAt) {
     return true;
   }
-  const shownEventIds = new Set(attentionEventIds(shown.thread));
-  return attentionEventIds(item.thread).some((id) => !shownEventIds.has(id));
+  const shownEvents = new Set(attentionEventIds(shown.thread));
+  return attentionEventIds(item.thread).some((id) => !shownEvents.has(id)) || item.thread.failedWorkflows.some((name) => !shown.thread.failedWorkflows.includes(name));
 }
 
 /**
@@ -317,14 +351,14 @@ function newItems(shown: Thread[], incoming: Thread[]): Map<string, string> {
   return found;
 }
 
-type HeldNewItems = { /** `<key>@<version>` by key, in Inbox order. */ versions: Map<string, string>; threadIds: Set<string> };
+type HeldNewItems = { /** `<key>@<version>` by key, in Inbox order. */ versions: Map<string, string>; rowKeys: Set<string> };
 
-const NO_HELD_NEW_ITEMS: HeldNewItems = { versions: new Map(), threadIds: new Set() };
+const NO_HELD_NEW_ITEMS: HeldNewItems = { versions: new Map(), rowKeys: new Set() };
 
 let heldCache: { threads: Thread[]; incoming: Thread[] | null; held: HeldNewItems } | null = null;
 
 /**
- * The new items of the held snapshot and the ids of their threads. Computed once per `threads` and `incoming` pair: the pair is
+ * The new items of the held snapshot and the row keys of their threads. Computed once per `threads` and `incoming` pair: the pair is
  * compared by identity, so any change to either, however it is written, recomputes it, and reads in between share the result.
  */
 function heldNewItems(threads: Thread[], incoming: Thread[] | null): HeldNewItems {
@@ -333,7 +367,7 @@ function heldNewItems(threads: Thread[], incoming: Thread[] | null): HeldNewItem
   }
   if (heldCache === null || heldCache.threads !== threads || heldCache.incoming !== incoming) {
     const versions = newItems(threads, incoming);
-    heldCache = { threads, incoming, held: { versions, threadIds: new Set([...versions.keys()].map((key) => parseItemKey(key).threadId)) } };
+    heldCache = { threads, incoming, held: { versions, rowKeys: new Set([...versions.keys()].map((key) => parseItemKey(key).rowKey)) } };
   }
   return heldCache.held;
 }
@@ -358,14 +392,14 @@ type InboxState = {
   newItemKeys: () => string[];
   newItemCount: () => number;
   /** True when the thread has at least one new notification held: an update the user has not read. */
-  hasNewUpdates: (threadId: string) => boolean;
+  hasNewUpdates: (rowKey: string) => boolean;
   /** Shows the held snapshot, new notifications and read updates alike. Leaves navigation and focus to the caller. */
   showHeld: () => void;
-  /** Optimistic edits layered over `threads` until the matching `inbox-changed` arrives. */
+  /** Optimistic edits by row key, layered over `threads` until the matching `inbox-changed` arrives. */
   pending: Map<string, ThreadPatch | 'removed'>;
   visibleThreads: () => Thread[];
-  setPending: (id: string, change: ThreadPatch | 'removed') => void;
-  clearPending: (id: string) => void;
+  setPending: (rowKey: string, change: ThreadPatch | 'removed') => void;
+  clearPending: (rowKey: string) => void;
   /**
    * Takes list item keys (see `ListItem`). Shows the change at once, calls Rust, and rolls back the items that failed
    * (or every item when a call rejects), with a failure message in the view store. For the items that succeeded, applies the fields
@@ -404,20 +438,20 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
     const { threads, incoming } = get();
     return heldNewItems(threads, incoming).versions.size;
   },
-  hasNewUpdates: (threadId) => {
+  hasNewUpdates: (rowKey) => {
     const { threads, incoming } = get();
-    return heldNewItems(threads, incoming).threadIds.has(threadId);
+    return heldNewItems(threads, incoming).rowKeys.has(rowKey);
   },
   showHeld: () => {
     set((state) => ({ threads: state.incoming ?? state.threads, incoming: null, announcedNew: new Set() }));
   },
   pending: new Map(),
   visibleThreads: () => applyPending(get().threads, get().pending),
-  setPending: (id, change) => set((state) => ({ pending: new Map(state.pending).set(id, change) })),
-  clearPending: (id) =>
+  setPending: (rowKey, change) => set((state) => ({ pending: new Map(state.pending).set(rowKey, change) })),
+  clearPending: (rowKey) =>
     set((state) => {
       const pending = new Map(state.pending);
-      pending.delete(id);
+      pending.delete(rowKey);
       return { pending };
     }),
   applyAction: async (kind, keys, { announce: announceResult = true } = {}) => {
@@ -427,25 +461,25 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
     const targets: Target[] = keys.map((key) => ({ key, ...parseItemKey(key) }));
     const noun: Noun = targets.some((target) => target.category !== null) ? 'items' : 'threads';
     // Read from the snapshot, which still holds a thread an earlier optimistic edit hid.
-    const titles = new Map(get().threads.map((thread) => [thread.id, thread.title]));
-    const byId = new Map(
+    const shown = get().threads;
+    const visibleByKey = new Map(
       get()
         .visibleThreads()
-        .map((thread) => [thread.id, thread])
+        .map((thread) => [thread.rowKey, thread])
     );
     const written = new Map<string, ThreadPatch | 'removed'>();
-    for (const threadId of new Set(targets.map((target) => target.threadId))) {
-      const thread = byId.get(threadId);
+    for (const rowKey of new Set(targets.map((target) => target.rowKey))) {
+      const thread = visibleByKey.get(rowKey);
       const change =
         thread === undefined
           ? null
           : patchFor(
               kind,
               thread,
-              targets.filter((target) => target.threadId === threadId)
+              targets.filter((target) => target.rowKey === rowKey)
             );
       if (change !== null) {
-        written.set(threadId, change);
+        written.set(rowKey, change);
       }
     }
     if (written.size > 0) {
@@ -453,21 +487,21 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
     }
 
     // Clears an entry only while it is still the one this call wrote, so a newer action on the same thread keeps its own.
-    const settle = (threadIds: string[]) =>
+    const settle = (rowKeys: string[]) =>
       set((state) => {
         const pending = new Map(state.pending);
-        for (const id of threadIds) {
-          if (pending.get(id) === written.get(id)) {
-            pending.delete(id);
+        for (const rowKey of rowKeys) {
+          if (pending.get(rowKey) === written.get(rowKey)) {
+            pending.delete(rowKey);
           }
         }
         return { pending };
       });
 
-    const { failed: failedKeys, resolved } = await execute(kind, targets, get().threads);
+    const { failed: failedKeys, resolved } = await execute(kind, targets, shown);
     const failedTargets = targets.filter((target) => failedKeys.has(target.key));
     if (failedTargets.length > 0) {
-      settle(failedTargets.map((target) => target.threadId));
+      settle(failedTargets.map((target) => target.rowKey));
       useViewStore.getState().setFailure({ message: describeLocalFailure(kind, noun) });
     }
 
@@ -477,9 +511,9 @@ export const useInboxStore = create<InboxState>()((set, get) => ({
     }
     const applyOutcomes = (threads: Thread[]) => resolved.reduce((next, { outcome, sent }) => (sent === null ? applyOutcome(next, outcome, kind) : applyItemOutcome(next, kind, sent, outcome)), threads);
     set((state) => ({ threads: applyOutcomes(state.threads), incoming: state.incoming && applyOutcomes(state.incoming) }));
-    settle(succeeded.map((target) => target.threadId));
+    settle(succeeded.map((target) => target.rowKey));
     if (announceResult) {
-      announce(SUCCESS_MESSAGES[kind](succeeded.length === 1 ? threadTitle(titles, succeeded[0].threadId) : `${succeeded.length} ${noun}`));
+      announce(SUCCESS_MESSAGES[kind](succeeded.length === 1 ? shownRow(shown, succeeded[0].rowKey).title : `${succeeded.length} ${noun}`));
     }
   },
   load: async () => {

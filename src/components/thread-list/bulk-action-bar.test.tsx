@@ -40,6 +40,15 @@ describe('BulkActionBar', () => {
     expect(onAction).not.toHaveBeenCalled();
   });
 
+  it('should offer neither Subscribe nor Unsubscribe when no selected thread has a subscription to change', async () => {
+    const user = userEvent.setup();
+    render(<BulkActionBar onAction={vi.fn()} onOpen={vi.fn()} canUnsubscribe={false} />);
+
+    expect(screen.queryByRole('button', { name: 'Unsubscribe' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'More bulk actions' }));
+    expect(screen.queryByRole('menuitem', { name: /Subscribe/ })).not.toBeInTheDocument();
+  });
+
   it('should ignore Subscribe but run Mark as unread and Bookmark from the menu while GitHub is unavailable', async () => {
     const user = userEvent.setup();
     const onAction = vi.fn();

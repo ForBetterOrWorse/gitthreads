@@ -59,7 +59,7 @@ export function ConversationHeader({ thread, attention = null, conversation, una
   const number = thread.number ?? conversation?.number ?? null;
   const state = conversation ? currentState(thread, conversation) : null;
   const status = conversation ? stateStatus(conversation, state) : null;
-  const key = itemKey(thread.id, attention?.category);
+  const key = itemKey(thread, attention?.category);
   const { main, secondary } = actionsFor(thread, attention);
 
   function renderAction({ kind, label, icon }: RowAction) {

@@ -22,13 +22,13 @@ describe('NewUpdatesBanner', () => {
   });
 
   it('should show nothing while the thread has no new updates', () => {
-    render(<NewUpdatesBanner threadId="t1" shown={false} />);
+    render(<NewUpdatesBanner rowKey="t1" shown={false} />);
 
     expect(screen.queryByRole('region')).not.toBeInTheDocument();
   });
 
   it('should show and announce that the thread has new activity', () => {
-    render(<NewUpdatesBanner threadId="t1" shown />);
+    render(<NewUpdatesBanner rowKey="t1" shown />);
 
     expect(screen.getByRole('region', { name: 'This thread has new updates' })).toBeInTheDocument();
     expect(messages).toEqual(['This thread has new updates']);
@@ -43,8 +43,8 @@ describe('NewUpdatesBanner', () => {
     });
 
     it('should turn into the warning with Load and announce it', () => {
-      useViewStore.setState({ newUpdatesRefusal: { threadId: 't1', holdId: 2, message: REFUSED } });
-      render(<NewUpdatesBanner threadId="t1" shown />);
+      useViewStore.setState({ newUpdatesRefusal: { rowKey: 't1', holdId: 2, message: REFUSED } });
+      render(<NewUpdatesBanner rowKey="t1" shown />);
 
       expect(screen.getByRole('region', { name: 'Action not available' })).toBeInTheDocument();
       expect(screen.getByText(REFUSED, { selector: ':not([aria-live])' })).toBeInTheDocument();
@@ -54,8 +54,8 @@ describe('NewUpdatesBanner', () => {
     });
 
     it('should stay yellow when an action rebuilds the held changes', () => {
-      useViewStore.setState({ newUpdatesRefusal: { threadId: 't1', holdId: 2, message: REFUSED } });
-      render(<NewUpdatesBanner threadId="t1" shown />);
+      useViewStore.setState({ newUpdatesRefusal: { rowKey: 't1', holdId: 2, message: REFUSED } });
+      render(<NewUpdatesBanner rowKey="t1" shown />);
 
       act(() => useInboxStore.setState({ incoming: [makeThread({ unread: true, bookmarked: true })] }));
 
@@ -63,8 +63,8 @@ describe('NewUpdatesBanner', () => {
     });
 
     it('should stay blue for updates held after the refused ones were shown', () => {
-      useViewStore.setState({ newUpdatesRefusal: { threadId: 't1', holdId: 1, message: REFUSED } });
-      render(<NewUpdatesBanner threadId="t1" shown />);
+      useViewStore.setState({ newUpdatesRefusal: { rowKey: 't1', holdId: 1, message: REFUSED } });
+      render(<NewUpdatesBanner rowKey="t1" shown />);
 
       expect(screen.getByRole('region', { name: 'This thread has new updates' })).toBeInTheDocument();
     });
@@ -76,7 +76,7 @@ describe('NewUpdatesBanner', () => {
     useInboxStore.setState({ threads: [makeThread()], incoming: [loaded] });
     render(
       <section id="conversation-pane" data-pane="content" tabIndex={-1} aria-label="Conversation">
-        <NewUpdatesBanner threadId="t1" shown />
+        <NewUpdatesBanner rowKey="t1" shown />
       </section>
     );
 

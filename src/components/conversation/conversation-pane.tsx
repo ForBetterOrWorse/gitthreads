@@ -55,7 +55,10 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const authMethod = useSessionStore((state) => state.session?.authMethod ?? null);
   const item = useMemo(() => (openId === null ? null : resolveItem(applyPending(threads, pending), openId)), [threads, pending, openId]);
   const thread = item?.thread ?? null;
+  // Requests, and the errors and results they bring, go by the notification that stands for the row. What the reader opened goes by
+  // the row's key, which stays the same when that notification changes.
   const threadId = thread?.id ?? null;
+  const rowKey = thread?.rowKey ?? null;
   const [prChecksError, setPrChecksError] = useState<{ threadId: string; error: FetchError } | null>(null);
   const reportPullRequestError = useCallback((error: FetchError | null) => setPrChecksError(error === null || threadId === null ? null : { threadId, error }), [threadId]);
   const [liveHead, setLiveHead] = useState<{ threadId: string; headCommit: HeadCommit } | null>(null);
@@ -76,7 +79,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const titleId = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
   const missingRef = useRef<HTMLDivElement>(null);
-  const hasNewUpdates = useInboxStore((state) => threadId !== null && state.hasNewUpdates(threadId));
+  const hasNewUpdates = useInboxStore((state) => rowKey !== null && state.hasNewUpdates(rowKey));
   const loadedItems = conversation === null || conversation.kind === 'none' ? null : conversation.items;
   const expansion = useAttentionExpansion(item?.key ?? null, eventCategory === null ? null : loadedItems, eventCategory === null ? null : (attention?.events ?? null));
   const collapse = useMemo(() => (attention !== null && eventCategory !== null ? { events: attention.events, expanded: expansion.expanded, onExpand: expansion.expand } : undefined), [attention, eventCategory, expansion.expanded, expansion.expand]);
@@ -141,13 +144,13 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   // Captured once per opened thread, before the mark-read effect below changes the thread. Declared first so it runs first.
   // A thread opened with new updates is not marked read, so loading them captures again from the loaded thread.
   useEffect(() => {
-    if (threadId === null) {
+    if (rowKey === null) {
       setDividerSince(null);
-    } else if (useViewStore.getState().dividerSince?.threadId !== threadId || capturedWhileHeld.current) {
-      setDividerSince({ threadId, since: thread?.unread ? thread.newSince : null });
+    } else if (useViewStore.getState().dividerSince?.rowKey !== rowKey || capturedWhileHeld.current) {
+      setDividerSince({ rowKey, since: thread?.unread ? thread.newSince : null });
     }
     capturedWhileHeld.current = hasNewUpdates;
-  }, [threadId, thread, hasNewUpdates, setDividerSince]);
+  }, [rowKey, thread, hasNewUpdates, setDividerSince]);
 
   // The ref outlives StrictMode's simulated remount, so each open marks read once. An event item that shows only its events marks
   // only them read; anything that shows the whole thread marks the thread read, which marks all its events read too. An event item
@@ -186,7 +189,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
         runTriageAction('read', [item.key], { announce: false });
       }
     } else if (isThreadUnread(item.thread) && !item.thread.isDone) {
-      runTriageAction('read', [item.thread.id], { announce: false });
+      runTriageAction('read', [item.thread.rowKey], { announce: false });
     }
   }, [item, attention, showsWholeThread, hasNewUpdates, unavailableReason, lastGoodSync, confirmed]);
 
@@ -200,7 +203,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
     );
   }
 
-  const openThreadId = thread.id;
+  const openKey = itemKey(thread, attention?.category);
 
   function messageFor(shown: ErrorEntry): Message {
     const { action, ...rest } = shown;
@@ -218,7 +221,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
           },
         };
       case 'openOnGithub':
-        return { label: 'Open on GitHub', link: { itemKey: itemKey(openThreadId, attention?.category) } };
+        return { label: 'Open on GitHub', link: { itemKey: openKey } };
       case 'useToken':
         if (onUseToken === undefined) {
           throw new Error('The catalog offers Use a token only when the pane can open the token panel.');
@@ -242,14 +245,14 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
 
   let body;
   if (conversation?.kind === 'none') {
-    body = <MissingContent headingLevel="h3" title="Details for this notification aren't available" action={{ label: 'Open on GitHub', link: { itemKey: itemKey(thread.id, attention?.category) } }} />;
+    body = <MissingContent headingLevel="h3" title="Details for this notification aren't available" action={{ label: 'Open on GitHub', link: { itemKey: openKey } }} />;
   } else if (conversation?.kind === 'ciRun') {
     if (conversation.ciRun === null) {
       throw new Error('A ciRun conversation has no ciRun.');
     }
     body = <CiRunView ciRun={conversation.ciRun} />;
   } else if (conversation) {
-    const newSince = dividerSince?.threadId === threadId ? dividerSince.since : null;
+    const newSince = dividerSince?.rowKey === rowKey ? dividerSince.since : null;
     body =
       collapse !== undefined ? (
         <ConversationTimeline key={item?.key} conversation={conversation} collapse={collapse} />
@@ -292,7 +295,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
 
   return (
     <div className={styles.pane}>
-      <NewUpdatesBanner threadId={thread.id} shown={hasNewUpdates} />
+      <NewUpdatesBanner rowKey={thread.rowKey} shown={hasNewUpdates} />
       <ConversationHeader thread={thread} attention={item?.attention} conversation={conversation} unavailableReason={unavailableReason} titleId={titleId} />
       <div className={styles.bodyFrame}>
         {/* eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a scrollable region must be focusable (WCAG 2.1.1). */}

@@ -16,13 +16,13 @@ export function handleAlertClick({ target }: AlertClicked) {
     return;
   }
   const { threads } = useInboxStore.getState();
-  const thread = threads.find((candidate) => candidate.id === target.threadId);
+  const thread = threads.find((candidate) => candidate.notificationIds.includes(target.threadId));
   if (thread === undefined) {
     view.setNav({ kind: 'inbox' });
     return;
   }
   const nav: NavKey = target.category === null ? homeNav(thread) : { kind: 'attention', category: target.category };
-  const key = itemKey(thread.id, target.category);
+  const key = itemKey(thread, target.category);
   const listed = selectItems(threads, { nav, filters: NO_FILTERS, query: '', scope: 'view' }).some((item) => item.key === key);
   if (!listed) {
     view.setNav({ kind: 'inbox' });

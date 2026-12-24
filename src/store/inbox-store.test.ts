@@ -156,7 +156,7 @@ describe('inbox store', () => {
       await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual(incoming));
       expect(useInboxStore.getState().threads).toEqual(shown);
       expect(useInboxStore.getState().newItemCount()).toBe(5);
-      expect(parseItemKey(useInboxStore.getState().newItemKeys()[0]).threadId).toBe('a');
+      expect(parseItemKey(useInboxStore.getState().newItemKeys()[0]).rowKey).toBe('a');
       expect(useInboxStore.getState().hasNewUpdates('c')).toBe(true);
       expect(useInboxStore.getState().hasNewUpdates('b')).toBe(false);
     });
@@ -234,8 +234,22 @@ describe('inbox store', () => {
       expect(useInboxStore.getState().threads.map((thread) => thread.id)).toEqual(['a', 'b', 'c']);
     });
 
+    it("should match a row to its held one when the pull request's own notification arrives first in the sync", async () => {
+      const run = makeThread('run', { rowKey: 'acme/web#1', subjectType: 'PullRequest', checkStatus: 'running' });
+      const own = { ...run, id: 'own', notificationIds: ['own', 'run'], checkStatus: 'failing' as const, activityAt: '2026-02-01T00:00:00Z' };
+      await start(() => [own]);
+      useInboxStore.setState({ threads: [run] });
+
+      await emitSync();
+
+      await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual([own]));
+      expect(useInboxStore.getState().threads).toEqual([{ ...run, checkStatus: 'failing' }]);
+      expect(useInboxStore.getState().newItemKeys()).toEqual(['acme/web#1']);
+    });
+
     it.each([
       ['a thread the user already read on GitHub', [makeThread('a', { unread: false, activityAt: '2026-02-01T00:00:00Z' }), makeThread('b')]],
+      ['a run that did not fail joining an unread row', [makeThread('a', { notificationIds: ['a', 'run'] }), makeThread('b')]],
       ['a new thread that arrives read', [...shown, makeThread('c', { unread: false })]],
       ['a thread only housekeeping touched, such as a label change', [makeThread('a', { updatedAt: '2026-02-01T00:00:00Z' }), makeThread('b')]],
       ['a thread whose update time did not move forward', [makeThread('a', { activityAt: '2025-12-01T00:00:00Z' }), makeThread('b')]],
@@ -412,7 +426,7 @@ describe('inbox store', () => {
       installTauriMocks({ mark_done: () => ({ threads: [], removedRowKeys: ['acme/web#1'] }) });
       useInboxStore.setState({ threads: [makeThread('a', { rowKey: 'acme/web#1' }), makeThread('b')] });
 
-      await useInboxStore.getState().applyAction('done', ['a']);
+      await useInboxStore.getState().applyAction('done', ['acme/web#1']);
 
       expect(useInboxStore.getState().threads.map((thread) => thread.id)).toEqual(['b']);
     });
@@ -421,9 +435,64 @@ describe('inbox store', () => {
       installTauriMocks({ mark_read: () => ({ threads: [makeThread('run', { rowKey: 'acme/web#1', unread: false })], removedRowKeys: ['a'] }) });
       useInboxStore.setState({ threads: [makeThread('a', { rowKey: 'acme/web#1' })] });
 
-      await useInboxStore.getState().applyAction('read', ['a']);
+      await useInboxStore.getState().applyAction('read', ['acme/web#1']);
 
       expect(useInboxStore.getState().threads.map((thread) => [thread.id, thread.unread])).toEqual([['a', false]]);
+    });
+
+    describe('on a pull request row while the screen lacks its newest notification', () => {
+      const pullRequest = (notificationIds: string[], overrides: Partial<Thread> = {}) => makeThread(notificationIds[0], { rowKey: 'acme/web#1', notificationIds, ...overrides });
+      const failure: Partial<Thread> = { updates: ['workflow-failed'], failedWorkflows: ['CI'] };
+
+      it.each<[TriageKind, string, string[]]>([
+        ['done', 'mark_done', ['own', 'run']],
+        ['read', 'mark_read', ['own', 'run']],
+        ['unread', 'mark_unread', ['own', 'run']],
+        ['bookmark', 'set_bookmarked', ['own', 'run']],
+        ['unbookmark', 'set_bookmarked', ['own', 'run']],
+        ['subscribe', 'subscribe', ['own']],
+        ['unsubscribe', 'unsubscribe', ['own']],
+      ])('should send %s for the notifications the screen shows and no other', async (kind, command, ids) => {
+        const handler = vi.fn(() => ok);
+        installTauriMocks({ [command]: handler });
+        useInboxStore.setState({ threads: [pullRequest(['own', 'run'])], incoming: [pullRequest(['own', 'run', 'run-2'], failure)] });
+
+        await useInboxStore.getState().applyAction(kind, ['acme/web#1']);
+
+        expect(handler).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ids }));
+      });
+
+      it('should remove the row on Done and hold what is left of it', async () => {
+        const left = pullRequest(['run'], failure);
+        installTauriMocks({ mark_done: () => ({ threads: [left], removedRowKeys: [] }) });
+        useInboxStore.setState({ threads: [pullRequest(['own'])], incoming: [pullRequest(['own', 'run'], failure)] });
+
+        await useInboxStore.getState().applyAction('done', ['acme/web#1']);
+
+        expect(useInboxStore.getState().threads).toEqual([]);
+        expect(useInboxStore.getState().incoming).toEqual([left]);
+      });
+
+      it('should keep a bookmarked row Done', async () => {
+        installTauriMocks({ mark_done: () => ({ threads: [pullRequest(['run', 'own'], { ...failure, bookmarked: true })], removedRowKeys: [] }) });
+        useInboxStore.setState({ threads: [pullRequest(['own'], { bookmarked: true })] });
+
+        await useInboxStore.getState().applyAction('done', ['acme/web#1']);
+
+        expect(useInboxStore.getState().threads).toMatchObject([{ notificationIds: ['own'], isDone: true }]);
+      });
+
+      it('should show the row read on Read and keep the other notification held as unread', async () => {
+        const held = pullRequest(['own', 'run'], failure);
+        installTauriMocks({ mark_read: () => ({ threads: [held], removedRowKeys: [] }) });
+        useInboxStore.setState({ threads: [pullRequest(['own'], { updates: ['commented'] })], incoming: [held] });
+
+        await useInboxStore.getState().applyAction('read', ['acme/web#1']);
+
+        expect(useInboxStore.getState().threads).toMatchObject([{ notificationIds: ['own'], unread: false, updates: [] }]);
+        expect(useInboxStore.getState().incoming).toMatchObject([{ unread: true, updates: ['workflow-failed'] }]);
+        expect(useInboxStore.getState().hasNewUpdates('acme/web#1')).toBe(true);
+      });
     });
 
     it('should make no get_inbox call when an action succeeds', async () => {

@@ -87,6 +87,15 @@ describe('handleAlertClick', () => {
     expect(view.focusedId).toBe('t1');
   });
 
+  it('should open the row of the pull request when the alert of one of its workflow runs is clicked', () => {
+    useInboxStore.setState({ threads: [thread('own', { rowKey: 'acme/web#1', notificationIds: ['own', 'run'] })] });
+
+    handleAlertClick({ target: { kind: 'thread', threadId: 'run', category: null } });
+
+    expect(useViewStore.getState().openId).toBe('acme/web#1');
+    expect(useViewStore.getState().focusedId).toBe('acme/web#1');
+  });
+
   it('should show Inbox when the thread of the desktop alert is unknown', () => {
     useViewStore.setState({ nav: { kind: 'bookmarked' } });
 

@@ -9,7 +9,7 @@ const TITLE = 'This thread has new updates';
 
 type NewUpdatesBannerProps = {
   /** The open thread, keyed so opening another thread with new updates announces again. */
-  threadId: string;
+  rowKey: string;
   /** True while the open thread has new updates: an unread change a held sync brought. */
   shown: boolean;
 };
@@ -18,11 +18,11 @@ type NewUpdatesBannerProps = {
  * Offers to load the open thread's new updates. Loading keeps the thread open. When the user's Done or Read on this thread was refused
  * because of these updates, the banner turns into that warning, so the pane still shows one message about them.
  */
-export function NewUpdatesBanner({ threadId, shown }: NewUpdatesBannerProps) {
+export function NewUpdatesBanner({ rowKey, shown }: NewUpdatesBannerProps) {
   const holdId = useInboxStore((state) => state.holdId);
   const refusal = useViewStore((state) => state.newUpdatesRefusal);
-  const refused = shown && refusal !== null && refusal.threadId === threadId && refusal.holdId === holdId ? refusal : null;
-  useAnnounceOnShow(shown ? TITLE : null, { key: threadId });
+  const refused = shown && refusal !== null && refusal.rowKey === rowKey && refusal.holdId === holdId ? refusal : null;
+  useAnnounceOnShow(shown ? TITLE : null, { key: rowKey });
   // Each refusal is a new object, so pressing Done again announces again.
   useAnnounceOnShow(refused?.message ?? null, { key: refused });
 

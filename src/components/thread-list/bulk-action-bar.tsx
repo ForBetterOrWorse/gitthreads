@@ -30,13 +30,16 @@ type BulkActionBarProps = {
   onOpen: () => void;
   /** Why GitHub is unavailable (offline or a rate limit), or `null`. Only the actions that need GitHub become unavailable. */
   unavailableReason?: string | null;
+  /** Whether any selected thread has a subscription to change. Without one, Subscribe and Unsubscribe are not offered. */
+  canUnsubscribe?: boolean;
 };
 
-export function BulkActionBar({ onAction, onOpen, unavailableReason = null }: BulkActionBarProps) {
+export function BulkActionBar({ onAction, onOpen, unavailableReason = null, canUnsubscribe = true }: BulkActionBarProps) {
+  const isOffered = ({ kind }: BulkAction) => canUnsubscribe || (kind !== 'subscribe' && kind !== 'unsubscribe');
   return (
     <Stack direction="horizontal" align="center" gap="condensed">
       <ActionBar aria-label="Bulk actions" size="small" flush className={styles.bar}>
-        {BAR_ACTIONS.map(({ kind, label, icon }) => {
+        {BAR_ACTIONS.filter(isOffered).map(({ kind, label, icon }) => {
           const reason = reasonFor(kind, unavailableReason);
           return (
             <ShortcutIconButton
@@ -62,7 +65,7 @@ export function BulkActionBar({ onAction, onOpen, unavailableReason = null }: Bu
         </ActionMenu.Anchor>
         <ActionMenu.Overlay align="end" width="small">
           <ActionList>
-            {MENU_ACTIONS.map(({ kind, label, icon }) => (
+            {MENU_ACTIONS.filter(isOffered).map(({ kind, label, icon }) => (
               <ActionMenuItem key={kind} label={label} icon={icon} shortcut={SHORTCUT_KEYS[kind]} reason={reasonFor(kind, unavailableReason)} onSelect={() => onAction(kind)} />
             ))}
             <OpenOnGithubMenuItem onSelect={onOpen} />

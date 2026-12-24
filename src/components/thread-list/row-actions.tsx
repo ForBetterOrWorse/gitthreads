@@ -35,15 +35,16 @@ export const SHORTCUT_KEYS: Record<TriageKind, string> = {
   subscribe: 'Shift+M',
 };
 
-/** The triage actions an item offers: `main` goes before Open on GitHub, and `secondary`, used less often, after it. Done bookmarked threads offer only the bookmark toggle. An attention item toggles its own read state. */
+/** The triage actions an item offers: `main` goes before Open on GitHub, and `secondary`, used less often, after it. Done bookmarked threads offer only the bookmark toggle. A thread with no subscription to change offers neither Subscribe nor Unsubscribe. An attention item toggles its own read state. */
 export function actionsFor(thread: Thread, attention: ThreadAttention | null = null): { main: RowAction[]; secondary: RowAction[] } {
   const bookmark: RowAction = thread.bookmarked ? { kind: 'unbookmark', label: 'Remove bookmark', icon: BookmarkFillIcon } : { kind: 'bookmark', label: 'Bookmark', icon: BookmarkIcon };
   if (thread.isDone) {
     return { main: [], secondary: [bookmark] };
   }
+  const subscription: RowAction[] = thread.canUnsubscribe ? [thread.unsubscribed ? { kind: 'subscribe', label: 'Subscribe', icon: BellIcon } : { kind: 'unsubscribe', label: 'Unsubscribe', icon: BellSlashIcon }] : [];
   return {
     main: [{ kind: 'done', label: 'Mark as done', icon: CheckIcon }, (attention ? attention.unread : isThreadUnread(thread)) ? { kind: 'read', label: 'Mark as read', icon: ReadIcon } : { kind: 'unread', label: 'Mark as unread', icon: DotFillIcon }],
-    secondary: [thread.unsubscribed ? { kind: 'subscribe', label: 'Subscribe', icon: BellIcon } : { kind: 'unsubscribe', label: 'Unsubscribe', icon: BellSlashIcon }, bookmark],
+    secondary: [...subscription, bookmark],
   };
 }
 
@@ -60,7 +61,7 @@ const MoreActionsButton = forwardRef<HTMLButtonElement, Omit<IconButtonProps, 'i
  * A done thread's only triage action is its bookmark toggle, which is a button because there is room for it.
  */
 export function RowActions({ thread, attention = null, unavailableReason, onAction }: RowActionsProps) {
-  const key = itemKey(thread.id, attention?.category);
+  const key = itemKey(thread, attention?.category);
   const { main, secondary } = actionsFor(thread, attention);
 
   function run(kind: TriageKind, reason: string | null) {

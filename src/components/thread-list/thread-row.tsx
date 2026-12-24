@@ -37,7 +37,7 @@ import { sizedAvatarUrl } from '../sized-avatar-url';
 import { ListRow, type RowLayout } from './list-row';
 import { formatRelative, ROW_HEIGHT, rowHeight } from './list-metrics';
 import { RowActions } from './row-actions';
-import { CI_OUTCOME_LABELS, UPDATE_LABELS, updateSummary } from './update-labels';
+import { failedWorkflowsLabel, UPDATE_LABELS, updateSummary } from './update-labels';
 import styles from './list-row.module.css';
 
 const SUBJECT_ICONS: Record<SubjectType, Icon> = {
@@ -186,9 +186,8 @@ export const ThreadRow = memo(function ThreadRow({
   const { icon: SubjectIcon, tone, state } = subjectVisual(thread);
   // An attention item has its own read state, so a read item shows no updates even while the thread has some.
   const updates = unread ? thread.updates : [];
-  // A CI notification shown as its pull request always says what it reports, read or not, because nothing else sets it apart from the pull request's own row.
-  const ciUpdate = thread.subjectType === 'PullRequest' && thread.ciOutcome !== null ? CI_OUTCOME_LABELS[thread.ciOutcome] : null;
-  const updateNames = ciUpdate === null ? updates.map((kind) => UPDATE_LABELS[kind]) : [ciUpdate];
+  const updateNames = updates.map((kind) => UPDATE_LABELS[kind]);
+  const failedWorkflows = failedWorkflowsLabel(thread.failedWorkflows);
   const { authorLogin, authorAssociation } = thread;
   // As GitHub's lists write it. The stored login is the bare name.
   const authorName = authorLogin !== null && thread.openedByBot ? `${authorLogin}[bot]` : authorLogin;
@@ -208,6 +207,7 @@ export const ThreadRow = memo(function ThreadRow({
     check?.label,
     formatRelative(time),
     ...updateNames,
+    failedWorkflows,
   ]
     .filter(Boolean)
     .join(', ');
@@ -221,7 +221,7 @@ export const ThreadRow = memo(function ThreadRow({
       title={thread.title}
       unread={unread}
       time={time}
-      update={ciUpdate ?? updateSummary(updates)}
+      update={updateSummary(updates)}
       layout={layout}
       tall={rowHeight(thread, showRepoName) > ROW_HEIGHT}
       open={open}
@@ -239,7 +239,7 @@ export const ThreadRow = memo(function ThreadRow({
       exiting={exiting}
     >
       <div className={styles.titleLine}>
-        <div title={thread.title} className={styles.title}>
+        <div title={failedWorkflows === null ? thread.title : `${thread.title}\n${failedWorkflows}`} className={styles.title}>
           {thread.title}
         </div>
         {thread.number === null ? null : <span className={styles.number}>{`#${thread.number}`}</span>}

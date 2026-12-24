@@ -322,7 +322,7 @@ describe('ConversationPane', () => {
       const fetchConversation = vi.fn(({ threadId }: { threadId: string }) => makeConversation({ threadId }));
       const fetchChecks = vi.fn(({ threadId }: { threadId: string }) => (threadId === 't1' ? late.promise : checks(false)));
       installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation, fetch_pr_checks: fetchChecks });
-      open([makeThread(), makeThread({ id: 't2', rowKey: 't2', notificationIds: ['t2'] })]);
+      open([makeThread(), makeThread({ id: 't2' })]);
       render(<ConversationPane />);
       await waitFor(() => expect(fetchChecks).toHaveBeenCalledTimes(1));
 
@@ -1021,6 +1021,45 @@ describe('ConversationPane', () => {
       await user.click(screen.getAllByRole('button', { name: 'Load' })[0]);
 
       expect(await screen.findByRole('separator', { name: 'New since you last read' })).toBeInTheDocument();
+    });
+  });
+
+  describe("when the open pull request's own notification arrives after its workflow run", () => {
+    const run = makeThread({ id: 'run', rowKey: 'acme/web#1', unread: true });
+    const own = makeThread({ id: 'own', rowKey: 'acme/web#1', notificationIds: ['own', 'run'], unread: true, updates: ['commented'], updatedAt: '2026-06-02T12:00:00Z', activityAt: '2026-06-02T12:00:00Z' });
+
+    async function openRun() {
+      const markRead = vi.fn(() => ({ threads: [{ ...run, unread: false }], removedRowKeys: [] }));
+      const fetchConversation = vi.fn(() => makeConversation());
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation, mark_read: markRead });
+      open([run], 'acme/web#1');
+      render(<ConversationPane />);
+      await vi.waitFor(() => expect(useInboxStore.getState().threads[0].unread).toBe(false));
+      expect(markRead).toHaveBeenCalledExactlyOnceWith({ ids: ['run'] });
+      return { markRead, fetchConversation };
+    }
+
+    it('should keep the row open and leave its unseen comment unread', async () => {
+      const { markRead, fetchConversation } = await openRun();
+
+      act(() => useInboxStore.setState({ threads: [own] }));
+
+      await vi.waitFor(() => expect(fetchConversation).toHaveBeenLastCalledWith(expect.objectContaining({ threadId: 'own' })));
+      expect(await screen.findByText('Open')).toBeInTheDocument();
+      expect(markRead).toHaveBeenCalledOnce();
+      expect(useInboxStore.getState().threads[0].unread).toBe(true);
+    });
+
+    it('should mark both notifications read once Load shows the comment', async () => {
+      const user = userEvent.setup();
+      const { markRead } = await openRun();
+
+      act(() => useInboxStore.setState({ incoming: [own] }));
+      const load = await screen.findAllByRole('button', { name: 'Load' });
+      expect(markRead).toHaveBeenCalledOnce();
+      await user.click(load[0]);
+
+      await vi.waitFor(() => expect(markRead).toHaveBeenLastCalledWith({ ids: ['own', 'run'] }));
     });
   });
 

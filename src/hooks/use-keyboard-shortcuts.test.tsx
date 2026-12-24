@@ -36,8 +36,8 @@ function thread(overrides: Partial<Thread>): Thread {
     isAuthor: false,
     isFromViewerPr: false,
     ciOutcome: null,
-    rowKey: 't',
-    notificationIds: ['t'],
+    rowKey: overrides.id ?? 't',
+    notificationIds: [overrides.id ?? 't'],
     canUnsubscribe: true,
     failedWorkflows: [],
     openedByBot: false,
@@ -492,6 +492,20 @@ describe('useKeyboardShortcuts', () => {
 
     expect(applyAction).not.toHaveBeenCalled();
     expect(messages).toEqual(["Can't mark as done while GitHub's rate limit is reached."]);
+  });
+
+  it('should say why Unsubscribe does nothing on a row made only of workflow runs', async () => {
+    const user = userEvent.setup();
+    const messages: string[] = [];
+    setAnnouncer((message) => messages.push(message));
+    useInboxStore.setState({ threads: [thread({ id: 'a', title: 'Alpha', canUnsubscribe: false })] });
+    render(<Harness />);
+    focusRow('Alpha');
+
+    await user.keyboard('m');
+
+    expect(messages).toContain("Can't unsubscribe from workflow updates.");
+    expect(applyAction).not.toHaveBeenCalled();
   });
 
   it.each(['{Shift>}R{/Shift}', 'b', '{Shift>}B{/Shift}'])('should still run %s while offline', async (key) => {

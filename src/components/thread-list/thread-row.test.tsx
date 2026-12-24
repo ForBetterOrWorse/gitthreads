@@ -44,6 +44,14 @@ describe('ThreadRow', () => {
     expect(screen.getByRole('row')).toHaveAccessibleName(/Commented, Pushed$/);
   });
 
+  it('should name the failed workflows in the tooltip and to a screen reader, also once the row is read', () => {
+    const thread = makeThread({ title: 'Fix login', unread: false, failedWorkflows: ['CI', 'Lint'] });
+    setupRow({ key: 't1', thread, attention: null });
+
+    expect(screen.getByText('Fix login')).toHaveAttribute('title', 'Fix login\nFailed workflows: CI, Lint');
+    expect(screen.getByRole('row')).toHaveAccessibleName(/Failed workflows: CI, Lint$/);
+  });
+
   it('should show no update on a read attention item while its thread has updates', () => {
     const thread = makeThread({ id: 't1', unread: true, updates: ['commented'] });
     setupRow({ key: 't1:review-requested', thread, attention: { ...attention, unread: false } });

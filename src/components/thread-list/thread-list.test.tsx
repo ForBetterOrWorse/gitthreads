@@ -30,8 +30,8 @@ function thread(overrides: Partial<Thread>): Thread {
     isAuthor: false,
     isFromViewerPr: false,
     ciOutcome: null,
-    rowKey: 't',
-    notificationIds: ['t'],
+    rowKey: overrides.id ?? 't',
+    notificationIds: [overrides.id ?? 't'],
     canUnsubscribe: true,
     failedWorkflows: [],
     openedByBot: false,
@@ -337,13 +337,6 @@ describe('ThreadList', () => {
 
     expect(useViewStore.getState().filters.readStates).toEqual([]);
     expect(screen.getByRole('row', { name: /A thread/ })).toBeInTheDocument();
-  });
-
-  it.each([true, false])('should say a workflow failed on the row of its pull request, with unread %s', (unread) => {
-    useInboxStore.setState({ threads: [thread({ title: 'Fix login', number: 7, reason: 'ci_activity', ciOutcome: 'failure', unread })] });
-    render(<ThreadList />);
-
-    expect(screen.getByRole('row', { name: /Fix login #7.*Workflow failed/ })).toBeInTheDocument();
   });
 
   it('should show only unread threads after picking Unread in the filter menu', async () => {

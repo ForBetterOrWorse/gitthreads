@@ -104,7 +104,9 @@ describe('ConversationHeader', () => {
     const openOnGithub = vi.fn();
     installTauriMocks({ open_on_github: openOnGithub });
     const attention: ThreadAttention = { category: 'mention', events: [], latestEventAt: '2026-06-01T10:00:00Z', unread: true, teams: [] };
-    render(<ConversationHeader thread={makeThread()} attention={attention} conversation={null} unavailableReason={null} />);
+    const thread = makeThread();
+    useInboxStore.setState({ threads: [thread] });
+    render(<ConversationHeader thread={thread} attention={attention} conversation={null} unavailableReason={null} />);
 
     await user.click(screen.getByRole('button', { name: 'Open on GitHub' }));
 

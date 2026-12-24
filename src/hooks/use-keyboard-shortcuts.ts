@@ -1,11 +1,11 @@
 import { platform } from '@tauri-apps/plugin-os';
 import { useEffect } from 'react';
-import { describeBlockedShortcut } from '../components/feedback/github-errors';
+import { describeBlockedShortcut, describeNoSubscription } from '../components/feedback/github-errors';
 import { readOfflineCause } from './use-offline-cause';
 import { announce } from '../components/live-region/announce';
 import { unavailableReasonNow } from '../inbox/github-availability';
 import { loadHeldItems } from '../inbox/load-held-items';
-import { runTriageAction } from '../inbox/run-triage-action';
+import { keysOffering, runTriageAction } from '../inbox/run-triage-action';
 import { copyLink, openLink } from '../ipc/commands';
 import { loadHeldPosts } from '../news/load-held-posts';
 import { copyItemLink, openItemsOnGithub } from '../components/conversation/open-on-github';
@@ -291,6 +291,8 @@ export function useKeyboardShortcuts({ onShowShortcuts }: UseKeyboardShortcutsOp
         const kind = triageKind(key, event.shiftKey);
         if (unavailableReasonNow(kind) !== null) {
           announce(describeBlockedShortcut(kind, useSyncStore.getState().syncStatus?.state === 'offline' ? readOfflineCause() : null));
+        } else if ((kind === 'subscribe' || kind === 'unsubscribe') && keysOffering(kind, keys).length === 0) {
+          announce(describeNoSubscription(kind));
         } else {
           runTriageAction(kind, keys);
         }

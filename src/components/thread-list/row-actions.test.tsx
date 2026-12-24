@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Thread } from '../../ipc/bindings/Thread';
-import type { TriageKind } from '../../store/inbox-store';
+import { useInboxStore, type TriageKind } from '../../store/inbox-store';
 import { usePreferencesStore } from '../../store/preferences-store';
 import { installTauriMocks } from '../../test/tauri-mocks';
 import { RowActions } from './row-actions';
@@ -24,8 +24,8 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     isAuthor: false,
     isFromViewerPr: false,
     ciOutcome: null,
-    rowKey: 't1',
-    notificationIds: ['t1'],
+    rowKey: overrides.id ?? 't1',
+    notificationIds: [overrides.id ?? 't1'],
     canUnsubscribe: true,
     failedWorkflows: [],
     openedByBot: false,
@@ -105,7 +105,9 @@ describe('RowActions', () => {
     const user = userEvent.setup();
     const openOnGithub = vi.fn();
     installTauriMocks({ open_on_github: openOnGithub });
-    renderActions(makeThread({ unread: false }), { unavailableReason });
+    const thread = makeThread({ unread: false });
+    useInboxStore.setState({ threads: [thread], pending: new Map() });
+    renderActions(thread, { unavailableReason });
 
     await user.click(screen.getByRole('button', { name: 'Open on GitHub' }));
 
@@ -113,6 +115,16 @@ describe('RowActions', () => {
   });
 
   describe('More actions menu', () => {
+    it('should offer neither Subscribe nor Unsubscribe on a row with no subscription to change', async () => {
+      const user = userEvent.setup();
+      renderActions(makeThread({ canUnsubscribe: false }));
+
+      await user.click(screen.getByRole('button', { name: 'More actions' }));
+
+      expect(screen.getByRole('menuitem', { name: /Bookmark/ })).toBeInTheDocument();
+      expect(screen.queryByRole('menuitem', { name: /subscribe/i })).not.toBeInTheDocument();
+    });
+
     it.each<[string, TriageKind, Partial<Thread>]>([
       ['Unsubscribe', 'unsubscribe', {}],
       ['Subscribe', 'subscribe', { unsubscribed: true }],
