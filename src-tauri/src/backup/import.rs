@@ -4,13 +4,18 @@ use serde_json::{Value, error::Category};
 
 use super::format::{
     BACKUP_FORMAT, BACKUP_VERSION, Backup, BackupAccount, BackupError, BackupPreferences,
-    BackupThread, ImportSummary,
+    BackupThread, ImportSummary, OldSwitch,
 };
 use crate::classify::is_checkable;
 use crate::db::threads::is_newer;
-use crate::db::{account, alert_rules, auto_done_bots, auto_done_rules, permissions};
+use crate::db::{account, alert_rules, auto_done_filters, permissions};
 use crate::diagnostics::event::ImportRefusal;
-use crate::dto::{OwnerType, validate_bot_login};
+use crate::dto::{
+    AutoDoneFilterAnyOp, AutoDoneFilterAuthor, AutoDoneFilterAuthorName, AutoDoneFilterAuthorValue,
+    AutoDoneFilterCondition, AutoDoneFilterConditions, AutoDoneFilterGroup, AutoDoneFilterMatch,
+    AutoDoneFilterStatus, AutoDoneFilterType, CanonicalAutoDoneFilter, OwnerType,
+    validate_bot_login,
+};
 use crate::links::{is_github_url, is_safe_segment};
 
 const AVATAR_PREFIX: &str = "https://avatars.githubusercontent.com/";
@@ -108,10 +113,20 @@ fn check_account(account: &BackupAccount, rules: &UrlRules) -> Result<(), Import
     // Export writes the normalized form, so any other spelling did not come from the app.
     let bots_ok = account.auto_done_bots.iter().all(|bot| {
         validate_bot_login(&bot.login).is_ok_and(|login| login == bot.login)
-            && bot.rules.iter().all(|rule| rule.is_bot_rule())
+            && bot
+                .rules
+                .iter()
+                .all(|&switch| switch_facts(switch).0 == AutoDoneFilterGroup::Bots)
     });
     if !bots_ok {
         return Err(ImportFailure::damaged(ImportRefusal::Bot));
+    }
+    let filters_ok = account
+        .auto_done_filters
+        .iter()
+        .all(|filter| CanonicalAutoDoneFilter::new(filter.conditions.clone()).is_ok());
+    if !filters_ok {
+        return Err(ImportFailure::damaged(ImportRefusal::AutoDoneRule));
     }
     let alert_rules_ok = account
         .alert_rules
@@ -150,6 +165,107 @@ fn check_thread(thread: &BackupThread, rules: &UrlRules) -> Result<(), ImportFai
 fn avatar_allowed(url: &str, rules: &UrlRules) -> bool {
     url.starts_with(AVATAR_PREFIX)
         || (rules.allow_data_svg_avatars && url.starts_with(SVG_AVATAR_PREFIX))
+}
+
+/// Whose threads a switch covers, which subject type, and what happened to the thread.
+fn switch_facts(
+    switch: OldSwitch,
+) -> (
+    AutoDoneFilterGroup,
+    AutoDoneFilterType,
+    AutoDoneFilterStatus,
+) {
+    use AutoDoneFilterGroup::{Bots, People, You};
+    use AutoDoneFilterStatus::{Closed, Merged, New};
+    use AutoDoneFilterType::{Issue, PullRequest};
+    match switch {
+        OldSwitch::YourPrMerged => (You, PullRequest, Merged),
+        OldSwitch::YourPrClosed => (You, PullRequest, Closed),
+        OldSwitch::YourIssueClosed => (You, Issue, Closed),
+        OldSwitch::OtherPrOpened => (People, PullRequest, New),
+        OldSwitch::OtherPrMerged => (People, PullRequest, Merged),
+        OldSwitch::OtherPrClosed => (People, PullRequest, Closed),
+        OldSwitch::OtherIssueOpened => (People, Issue, New),
+        OldSwitch::OtherIssueClosed => (People, Issue, Closed),
+        OldSwitch::BotPrOpened => (Bots, PullRequest, New),
+        OldSwitch::BotPrMerged => (Bots, PullRequest, Merged),
+        OldSwitch::BotPrClosed => (Bots, PullRequest, Closed),
+        OldSwitch::BotIssueOpened => (Bots, Issue, New),
+        OldSwitch::BotIssueClosed => (Bots, Issue, Closed),
+    }
+}
+
+/// The rule that covers what a switch covered, for the authors given.
+fn switch_rule(
+    switch: OldSwitch,
+    author: AutoDoneFilterAuthorValue,
+    except: &[AutoDoneFilterAuthorName],
+) -> CanonicalAutoDoneFilter {
+    let (_, subject_type, status) = switch_facts(switch);
+    let mut conditions = vec![
+        AutoDoneFilterCondition::Author(AutoDoneFilterAuthor::Any {
+            values: vec![author],
+        }),
+        AutoDoneFilterCondition::Type {
+            op: AutoDoneFilterAnyOp::Any,
+            values: vec![subject_type],
+        },
+        AutoDoneFilterCondition::Status {
+            op: AutoDoneFilterAnyOp::Any,
+            values: vec![status],
+        },
+    ];
+    if !except.is_empty() {
+        conditions.push(AutoDoneFilterCondition::Author(
+            AutoDoneFilterAuthor::None {
+                values: except.to_vec(),
+            },
+        ));
+    }
+    CanonicalAutoDoneFilter::new(AutoDoneFilterConditions {
+        matching: AutoDoneFilterMatch::All,
+        conditions,
+    })
+    .expect("a switch names one subject type, and validate() accepted every bot login")
+}
+
+/// The switches of a backup made before version 5, as rules. The Bots switches leave out the bots
+/// that have their own.
+fn merge_switches(
+    tx: &Transaction,
+    account: &BackupAccount,
+    now: Timestamp,
+) -> rusqlite::Result<()> {
+    let listed: Vec<AutoDoneFilterAuthorName> = account
+        .auto_done_bots
+        .iter()
+        .map(|bot| AutoDoneFilterAuthorName::Bot(bot.login.clone()))
+        .collect();
+    for setting in &account.auto_done_rules {
+        let group = switch_facts(setting.rule).0;
+        let except: &[_] = if group == AutoDoneFilterGroup::Bots {
+            &listed
+        } else {
+            &[]
+        };
+        let filter = switch_rule(
+            setting.rule,
+            AutoDoneFilterAuthorValue::Group(group),
+            except,
+        );
+        if setting.enabled {
+            auto_done_filters::upsert(tx, &filter, true, now)?;
+        } else {
+            auto_done_filters::turn_off_equal(tx, &filter)?;
+        }
+    }
+    for bot in &account.auto_done_bots {
+        for &switch in &bot.rules {
+            let author = AutoDoneFilterAuthorValue::Bot(bot.login.clone());
+            auto_done_filters::upsert(tx, &switch_rule(switch, author, &[]), true, now)?;
+        }
+    }
+    Ok(())
 }
 
 fn earlier(a: Option<String>, b: Option<&String>) -> Option<String> {
@@ -208,15 +324,12 @@ fn merge_account(
     for rule in &account.alert_rules {
         alert_rules::set(tx, rule.scope, &rule.key, rule.enabled)?;
     }
-    for rule in &account.auto_done_rules {
-        auto_done_rules::set(tx, rule.rule, rule.enabled, now)?;
+    for filter in &account.auto_done_filters {
+        let canonical = CanonicalAutoDoneFilter::new(filter.conditions.clone())
+            .expect("validate() accepted every rule");
+        auto_done_filters::upsert(tx, &canonical, filter.enabled, now)?;
     }
-    for bot in &account.auto_done_bots {
-        auto_done_bots::insert(tx, &bot.login, now)?;
-        for rule in &bot.rules {
-            auto_done_bots::set(tx, &bot.login, *rule, true, now)?;
-        }
-    }
+    merge_switches(tx, account, now)?;
     for thread in &account.threads {
         merge_thread(tx, thread)?;
     }
@@ -332,7 +445,7 @@ mod tests {
     use crate::backup::format::ColorMode;
     use crate::db::test_support::temp_db;
     use crate::db::threads;
-    use crate::dto::{Account, AutoDoneRule, ProjectScopeStatus};
+    use crate::dto::{Account, ProjectScopeStatus};
 
     const RULES: UrlRules = UrlRules {
         allow_data_svg_avatars: false,
@@ -397,8 +510,8 @@ mod tests {
             .unwrap();
         alert_rules::set(&conn, crate::dto::AlertScope::Group, "your-prs", true).unwrap();
         alert_rules::set(&conn, crate::dto::AlertScope::Repo, "octo/repo", false).unwrap();
-        auto_done_rules::set(&conn, AutoDoneRule::YourPrMerged, true, now()).unwrap();
-        auto_done_rules::set(&conn, AutoDoneRule::OtherIssueClosed, true, now()).unwrap();
+        add_filter(&conn, &narrowed_filter("stale"), true, now());
+        add_filter(&conn, &narrowed_filter("wontfix"), false, now());
         (dir, conn)
     }
 
@@ -406,12 +519,63 @@ mod tests {
         "2026-02-03T04:05:06Z".parse().unwrap()
     }
 
-    fn rules_on(conn: &Connection) -> Vec<AutoDoneRule> {
-        auto_done_rules::list(conn)
+    fn filter(conditions: Value) -> CanonicalAutoDoneFilter {
+        let document = json!({ "match": "all", "conditions": conditions });
+        CanonicalAutoDoneFilter::new(serde_json::from_value(document).unwrap()).unwrap()
+    }
+
+    fn narrowed_filter(label: &str) -> CanonicalAutoDoneFilter {
+        filter(json!([
+            { "field": "author", "op": "any", "values": [{ "person": "hubot-fan" }] },
+            { "field": "label", "op": "any", "values": [label] },
+            { "field": "repository", "op": "any", "values": [{ "repo": "octo/repo" }] },
+        ]))
+    }
+
+    fn add_filter(
+        conn: &Connection,
+        filter: &CanonicalAutoDoneFilter,
+        enabled: bool,
+        at: Timestamp,
+    ) {
+        auto_done_filters::upsert(conn, filter, enabled, at).unwrap();
+    }
+
+    /// Each stored rule's conditions as written, its state, and its start time.
+    fn stored_filters(conn: &Connection) -> Vec<(String, bool, String)> {
+        conn.prepare("SELECT conditions, enabled, active_since FROM auto_done_filter ORDER BY id")
             .unwrap()
-            .into_iter()
-            .map(|row| row.rule)
-            .collect()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn stored(filter: &CanonicalAutoDoneFilter, enabled: bool, at: &str) -> (String, bool, String) {
+        (filter.to_json(), enabled, at.to_owned())
+    }
+
+    /// A backup file as an app older than version 5 wrote it, with no threads.
+    fn old_file(version: u32, account_fields: Value) -> Value {
+        let mut account = json!({
+            "id": 1,
+            "login": "octo",
+            "avatarUrl": "https://avatars.githubusercontent.com/u/1",
+            "alertRules": [],
+            "threads": [],
+            "attentionEvents": [],
+        });
+        account
+            .as_object_mut()
+            .unwrap()
+            .extend(account_fields.as_object().unwrap().clone());
+        json!({
+            "format": "gitthreads-backup",
+            "version": version,
+            "exportedAt": "2026-01-01T00:00:00Z",
+            "preferences": { "colorMode": "auto", "singleKeyShortcuts": true },
+            "accounts": [account],
+        })
     }
 
     fn export_bytes(conn: &Connection, prefs: BackupPreferences) -> Vec<u8> {
@@ -635,188 +799,183 @@ mod tests {
     }
 
     #[test]
-    fn should_round_trip_auto_done_rules_including_turning_one_off() {
-        let (_a, source) = populated();
-        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
-        assert_eq!(
-            backup.accounts[0].auto_done_rules.len(),
-            AutoDoneRule::ALL.len()
-        );
-        let (_b, mut target) = temp_db();
-        add_account(&target, 1, "octo");
-        auto_done_rules::set(&target, AutoDoneRule::YourPrMerged, false, now()).unwrap();
-        auto_done_rules::set(&target, AutoDoneRule::OtherPrClosed, true, now()).unwrap();
-
-        merge_into(&mut target, &backup).unwrap();
-
-        // Listed in rule-name order.
-        assert_eq!(
-            rules_on(&target),
-            [AutoDoneRule::OtherIssueClosed, AutoDoneRule::YourPrMerged]
-        );
-    }
-
-    #[test]
-    fn should_start_an_imported_rule_at_the_import_time_and_keep_a_local_one() {
+    fn should_round_trip_auto_done_rules_in_order_with_their_state() {
         let (_a, source) = populated();
         let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
-        let earlier: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
-        auto_done_rules::set(&target, AutoDoneRule::YourPrMerged, true, earlier).unwrap();
 
         merge_into(&mut target, &backup).unwrap();
 
-        let rows = auto_done_rules::list(&target).unwrap();
-        let enabled_at = |rule| {
-            rows.iter()
-                .find(|r| r.rule == rule)
-                .unwrap()
-                .enabled_at
-                .clone()
-        };
         assert_eq!(
-            enabled_at(AutoDoneRule::YourPrMerged),
-            "2026-01-01T00:00:00Z"
-        );
-        assert_eq!(
-            enabled_at(AutoDoneRule::OtherIssueClosed),
-            "2026-02-03T04:05:06Z"
+            stored_filters(&target),
+            [
+                stored(&narrowed_filter("stale"), true, "2026-02-03T04:05:06Z"),
+                stored(&narrowed_filter("wontfix"), false, "2026-02-03T04:05:06Z"),
+            ]
         );
     }
 
     #[test]
-    fn should_keep_local_auto_done_rules_when_the_backup_has_none() {
-        let (_a, source) = populated();
+    fn should_take_the_files_state_and_restart_only_rules_it_adds_or_turns_on() {
+        let (_a, source) = temp_db();
+        add_account(&source, 1, "octo");
+        add_filter(&source, &narrowed_filter("on-both"), true, now());
+        add_filter(&source, &narrowed_filter("turned-on"), true, now());
+        add_filter(&source, &narrowed_filter("turned-off"), false, now());
+        add_filter(&source, &narrowed_filter("added"), true, now());
         let mut value = value_of(&source);
-        value["accounts"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("autoDoneRules")
-            .unwrap();
+        // A hand-edited file spells a name differently from the stored rule.
+        value["accounts"][0]["autoDoneFilters"][0]["conditions"]["conditions"][1]["values"] =
+            json!(["On-Both"]);
         let backup = validate_value(&value).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
-        auto_done_rules::set(&target, AutoDoneRule::OtherPrMerged, true, now()).unwrap();
+        let before: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+        add_filter(&target, &narrowed_filter("local-only"), true, before);
+        add_filter(&target, &narrowed_filter("on-both"), true, before);
+        add_filter(&target, &narrowed_filter("turned-on"), false, before);
+        add_filter(&target, &narrowed_filter("turned-off"), true, before);
 
         merge_into(&mut target, &backup).unwrap();
 
-        assert_eq!(rules_on(&target), [AutoDoneRule::OtherPrMerged]);
-    }
-
-    fn bots_on(conn: &Connection) -> Vec<(String, Vec<AutoDoneRule>)> {
-        auto_done_bots::list(conn)
-            .unwrap()
-            .into_iter()
-            .map(|bot| (bot.login, bot.rules.into_iter().map(|(r, _)| r).collect()))
-            .collect()
-    }
-
-    #[test]
-    fn should_round_trip_a_bot_with_its_on_switches_and_a_bot_with_none() {
-        let (_a, source) = populated();
-        auto_done_bots::insert(&source, "dependabot", now()).unwrap();
-        auto_done_bots::set(
-            &source,
-            "dependabot",
-            AutoDoneRule::BotPrMerged,
-            true,
-            now(),
-        )
-        .unwrap();
-        auto_done_bots::set(
-            &source,
-            "dependabot",
-            AutoDoneRule::BotPrClosed,
-            true,
-            now(),
-        )
-        .unwrap();
-        auto_done_bots::insert(&source, "renovate", now()).unwrap();
-        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
-        let (_b, mut target) = temp_db();
-        add_account(&target, 1, "octo");
-
-        merge_into(&mut target, &backup).unwrap();
-
+        let (kept, imported) = ("2026-01-01T00:00:00Z", "2026-02-03T04:05:06Z");
         assert_eq!(
-            bots_on(&target),
+            stored_filters(&target),
             [
-                (
-                    "dependabot".to_owned(),
-                    vec![AutoDoneRule::BotPrClosed, AutoDoneRule::BotPrMerged]
-                ),
-                ("renovate".to_owned(), vec![])
-            ]
-        );
-        let rows = auto_done_bots::list(&target).unwrap();
-        assert_eq!(rows[0].rules[0].1, "2026-02-03T04:05:06Z");
-    }
-
-    #[test]
-    fn should_add_the_backups_on_switches_to_a_bot_listed_on_both_sides() {
-        let (_a, source) = populated();
-        auto_done_bots::insert(&source, "dependabot", now()).unwrap();
-        auto_done_bots::set(
-            &source,
-            "dependabot",
-            AutoDoneRule::BotPrMerged,
-            true,
-            now(),
-        )
-        .unwrap();
-        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
-        let (_b, mut target) = temp_db();
-        add_account(&target, 1, "octo");
-        let earlier: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
-        auto_done_bots::insert(&target, "dependabot", earlier).unwrap();
-        auto_done_bots::set(
-            &target,
-            "dependabot",
-            AutoDoneRule::BotPrClosed,
-            true,
-            earlier,
-        )
-        .unwrap();
-        auto_done_bots::insert(&target, "local-bot", earlier).unwrap();
-
-        merge_into(&mut target, &backup).unwrap();
-
-        assert_eq!(
-            bots_on(&target),
-            [
-                (
-                    "dependabot".to_owned(),
-                    vec![AutoDoneRule::BotPrClosed, AutoDoneRule::BotPrMerged]
-                ),
-                ("local-bot".to_owned(), vec![])
+                stored(&narrowed_filter("local-only"), true, kept),
+                stored(&narrowed_filter("on-both"), true, kept),
+                stored(&narrowed_filter("turned-on"), true, imported),
+                stored(&narrowed_filter("turned-off"), false, kept),
+                stored(&narrowed_filter("added"), true, imported),
             ]
         );
     }
 
     #[test]
-    fn should_leave_a_local_switch_on_when_the_backup_has_it_off() {
-        let (_a, source) = populated();
-        auto_done_bots::insert(&source, "dependabot", now()).unwrap();
-        let backup = validate(&export_bytes(&source, prefs()), &RULES).unwrap();
+    fn should_convert_the_switches_of_a_version_4_backup() {
+        let on = ["your-pr-merged", "other-issue-opened", "bot-issue-closed"];
+        let switches: Vec<Value> = [
+            "your-pr-merged",
+            "your-pr-closed",
+            "your-issue-closed",
+            "other-pr-opened",
+            "other-pr-merged",
+            "other-pr-closed",
+            "other-issue-opened",
+            "other-issue-closed",
+            "bot-pr-opened",
+            "bot-pr-merged",
+            "bot-pr-closed",
+            "bot-issue-opened",
+            "bot-issue-closed",
+        ]
+        .into_iter()
+        .map(|rule| json!({ "rule": rule, "enabled": on.contains(&rule) }))
+        .collect();
+        let value = old_file(
+            4,
+            json!({
+                "autoDoneRules": switches,
+                "autoDoneBots": [
+                    { "login": "renovate", "rules": ["bot-pr-merged"] },
+                    { "login": "dependabot", "rules": [] },
+                ],
+            }),
+        );
+        let backup = validate_value(&value).unwrap();
         let (_b, mut target) = temp_db();
         add_account(&target, 1, "octo");
-        auto_done_bots::insert(&target, "dependabot", now()).unwrap();
-        auto_done_bots::set(
-            &target,
-            "dependabot",
-            AutoDoneRule::BotPrClosed,
-            true,
-            now(),
-        )
-        .unwrap();
+        let before: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+        // Equal to the file's Off switch `your-pr-closed`.
+        let your_closed = filter(json!([
+            { "field": "author", "op": "any", "values": [{ "group": "you" }] },
+            { "field": "type", "op": "any", "values": ["pull-request"] },
+            { "field": "status", "op": "any", "values": ["closed"] },
+        ]));
+        add_filter(&target, &your_closed, true, before);
+        // The file's listed bot has this switch Off.
+        let renovate_closed = filter(json!([
+            { "field": "author", "op": "any", "values": [{ "bot": "renovate" }] },
+            { "field": "type", "op": "any", "values": ["pull-request"] },
+            { "field": "status", "op": "any", "values": ["closed"] },
+        ]));
+        add_filter(&target, &renovate_closed, true, before);
 
         merge_into(&mut target, &backup).unwrap();
 
+        let imported = |conditions: &str| {
+            (
+                format!(r#"{{"match":"all","conditions":[{conditions}]}}"#),
+                true,
+                "2026-02-03T04:05:06Z".to_owned(),
+            )
+        };
         assert_eq!(
-            bots_on(&target),
-            [("dependabot".to_owned(), vec![AutoDoneRule::BotPrClosed])]
+            stored_filters(&target),
+            [
+                stored(&your_closed, false, "2026-01-01T00:00:00Z"),
+                stored(&renovate_closed, true, "2026-01-01T00:00:00Z"),
+                imported(
+                    r#"{"field":"author","op":"any","values":[{"group":"you"}]},{"field":"type","op":"any","values":["pull-request"]},{"field":"status","op":"any","values":["merged"]}"#
+                ),
+                imported(
+                    r#"{"field":"author","op":"any","values":[{"group":"people"}]},{"field":"type","op":"any","values":["issue"]},{"field":"status","op":"any","values":["new"]}"#
+                ),
+                imported(
+                    r#"{"field":"author","op":"any","values":[{"group":"bots"}]},{"field":"author","op":"none","values":[{"bot":"dependabot"},{"bot":"renovate"}]},{"field":"type","op":"any","values":["issue"]},{"field":"status","op":"any","values":["closed"]}"#
+                ),
+                imported(
+                    r#"{"field":"author","op":"any","values":[{"bot":"renovate"}]},{"field":"type","op":"any","values":["pull-request"]},{"field":"status","op":"any","values":["merged"]}"#
+                ),
+            ]
         );
+    }
+
+    #[test]
+    fn should_import_a_version_2_backup_with_no_bots() {
+        let value = old_file(
+            2,
+            json!({ "autoDoneRules": [{ "rule": "bot-pr-opened", "enabled": true }] }),
+        );
+        let backup = validate_value(&value).unwrap();
+        let (_b, mut target) = temp_db();
+        add_account(&target, 1, "octo");
+
+        merge_into(&mut target, &backup).unwrap();
+
+        let bots_opened = filter(json!([
+            { "field": "author", "op": "any", "values": [{ "group": "bots" }] },
+            { "field": "type", "op": "any", "values": ["pull-request"] },
+            { "field": "status", "op": "any", "values": ["new"] },
+        ]));
+        assert_eq!(
+            stored_filters(&target),
+            [stored(&bots_opened, true, "2026-02-03T04:05:06Z")]
+        );
+    }
+
+    #[test]
+    fn should_refuse_an_invalid_auto_done_rule() {
+        let (_a, conn) = populated();
+        let invalid = [
+            // Nothing narrows it.
+            json!([{ "field": "author", "op": "any", "values": [{ "group": "you" }] }]),
+            json!([
+                { "field": "author", "op": "any", "values": [{ "person": "bad name" }] },
+                { "field": "label", "op": "any", "values": ["stale"] },
+            ]),
+        ];
+        for conditions in invalid {
+            let mut value = value_of(&conn);
+            value["accounts"][0]["autoDoneFilters"][0]["conditions"]["conditions"] =
+                conditions.clone();
+            assert_eq!(
+                validate_value(&value),
+                Err(damaged(ImportRefusal::AutoDoneRule)),
+                "{conditions}"
+            );
+        }
     }
 
     #[test]
@@ -837,26 +996,6 @@ mod tests {
                 "{bot}"
             );
         }
-    }
-
-    #[test]
-    fn should_import_a_version_2_backup_with_no_bots() {
-        let (_a, source) = populated();
-        let mut value = value_of(&source);
-        value["version"] = json!(2);
-        value["accounts"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("autoDoneBots")
-            .unwrap();
-        let backup = validate_value(&value).unwrap();
-        let (_b, mut target) = temp_db();
-        add_account(&target, 1, "octo");
-        auto_done_bots::insert(&target, "local-bot", now()).unwrap();
-
-        merge_into(&mut target, &backup).unwrap();
-
-        assert_eq!(bots_on(&target), [("local-bot".to_owned(), vec![])]);
     }
 
     #[test]

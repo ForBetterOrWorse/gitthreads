@@ -104,6 +104,34 @@ pub fn set_enabled(
     Ok(())
 }
 
+/// Adds a rule, or sets the state of the rule with equal conditions. A rule that is added or turns
+/// On is active since `now`, and one already On keeps its time.
+pub fn upsert(
+    conn: &Connection,
+    filter: &CanonicalAutoDoneFilter,
+    enabled: bool,
+    now: Timestamp,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO auto_done_filter (conditions, enabled, active_since) VALUES (?1, ?2, ?3)
+         ON CONFLICT (conditions) DO UPDATE SET
+             active_since = CASE WHEN excluded.enabled AND NOT enabled THEN excluded.active_since
+                 ELSE active_since END,
+             enabled = excluded.enabled",
+        params![filter.to_json(), enabled, rfc3339_secs(now)],
+    )?;
+    Ok(())
+}
+
+/// Turns Off the rule with these conditions, if there is one.
+pub fn turn_off_equal(conn: &Connection, filter: &CanonicalAutoDoneFilter) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE auto_done_filter SET enabled = 0 WHERE conditions = ?1",
+        params![filter.to_json()],
+    )?;
+    Ok(())
+}
+
 pub fn remove(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     let removed = conn.execute("DELETE FROM auto_done_filter WHERE id = ?1", params![id])?;
     assert_eq!(removed, 1, "no Auto-done rule has id {id}");

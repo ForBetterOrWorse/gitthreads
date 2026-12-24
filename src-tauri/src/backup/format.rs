@@ -5,11 +5,11 @@ use thiserror::Error;
 use ts_rs::TS;
 
 use crate::dto::{
-    AlertScope, AttentionCategory, AutoDoneRule, CloseReason, SubjectState, SubjectType,
+    AlertScope, AttentionCategory, AutoDoneFilterConditions, CloseReason, SubjectState, SubjectType,
 };
 
 pub const BACKUP_FORMAT: &str = "gitthreads-backup";
-pub const BACKUP_VERSION: u32 = 4;
+pub const BACKUP_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,13 +62,16 @@ pub struct BackupAccount {
     pub login: String,
     pub avatar_url: String,
     pub alert_rules: Vec<BackupAlertRule>,
-    /// Export writes all 13 rules. A backup without the field leaves the local rules alone.
+    /// Every Auto-done rule, oldest first. Backups made before version 5 have switches instead. Import
+    /// never removes a rule.
     #[serde(default)]
-    pub auto_done_rules: Vec<BackupAutoDoneRule>,
-    /// Every listed bot with its On switches. A backup without the field (version 2) lists no
-    /// bots, and import never removes a bot.
-    #[serde(default)]
-    pub auto_done_bots: Vec<BackupAutoDoneBot>,
+    pub auto_done_filters: Vec<BackupAutoDoneFilter>,
+    /// The Auto-done switches of backups made before version 5.
+    #[serde(default, skip_serializing)]
+    pub(super) auto_done_rules: Vec<BackupAutoDoneRule>,
+    /// The bots with their own switches in backups made before version 5. Version 2 has none.
+    #[serde(default, skip_serializing)]
+    pub(super) auto_done_bots: Vec<BackupAutoDoneBot>,
     /// The Read project changes setting, and whether the app turned it off after losing its scope.
     /// Missing in backups made before version 4, and then import keeps the current setting.
     #[serde(default)]
@@ -87,18 +90,44 @@ pub struct BackupAlertRule {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct BackupAutoDoneRule {
-    pub rule: AutoDoneRule,
+pub struct BackupAutoDoneFilter {
+    pub conditions: AutoDoneFilterConditions,
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One Auto-done switch of a backup made before version 5.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum OldSwitch {
+    YourPrMerged,
+    YourPrClosed,
+    YourIssueClosed,
+    OtherPrOpened,
+    OtherPrMerged,
+    OtherPrClosed,
+    OtherIssueOpened,
+    OtherIssueClosed,
+    BotPrOpened,
+    BotPrMerged,
+    BotPrClosed,
+    BotIssueOpened,
+    BotIssueClosed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct BackupAutoDoneBot {
+pub(super) struct BackupAutoDoneRule {
+    pub(super) rule: OldSwitch,
+    pub(super) enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct BackupAutoDoneBot {
     /// Normalized login, such as `dependabot`.
-    pub login: String,
-    /// The Bots switches that are On. Only `is_bot_rule()` rules are valid.
-    pub rules: Vec<AutoDoneRule>,
+    pub(super) login: String,
+    /// The bot's On switches. Only the `bot-*` ones are valid.
+    pub(super) rules: Vec<OldSwitch>,
 }
 
 /// The `thread` columns a backup carries: what only the user has, and what a row needs to show before
