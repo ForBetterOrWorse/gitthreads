@@ -12,6 +12,7 @@ import {
   IssueClosedIcon,
   IssueOpenedIcon,
   MailIcon,
+  RocketIcon,
   SkipIcon,
   TagIcon,
   WorkflowIcon,
@@ -42,7 +43,8 @@ const SUBJECT_ICONS: Record<SubjectType, Icon> = {
   Release: TagIcon,
   Commit: GitCommitIcon,
   CheckSuite: WorkflowIcon,
-  WorkflowRun: WorkflowIcon,
+  // GitHub sends this type for a deployment waiting on review.
+  WorkflowRun: RocketIcon,
   RepositoryVulnerabilityAlert: AlertIcon,
   RepositoryDependabotAlertsThread: AlertIcon,
   RepositoryInvitation: MailIcon,

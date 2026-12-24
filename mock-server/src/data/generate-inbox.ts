@@ -817,10 +817,7 @@ const typeWeightsByReason: Record<string, readonly WeightedEntry<SubjectType>[]>
     ['Issue', 50],
     ['PullRequest', 50],
   ],
-  ci_activity: [
-    ['CheckSuite', 1],
-    ['WorkflowRun', 1],
-  ],
+  ci_activity: [['CheckSuite', 1]],
   security_alert: [
     ['RepositoryVulnerabilityAlert', 1],
     ['RepositoryDependabotAlertsThread', 1],
@@ -853,7 +850,6 @@ const coveragePlans: readonly ThreadPlan[] = [
   { reason: 'security_alert', type: 'RepositoryVulnerabilityAlert' },
   { reason: 'security_alert', type: 'RepositoryDependabotAlertsThread' },
   { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'one' },
-  { reason: 'ci_activity', type: 'WorkflowRun' },
   { reason: 'invitation', type: 'RepositoryInvitation' },
   { reason: 'subscribed', type: 'Other' },
   { reason: 'subscribed', type: 'Release' },
@@ -1664,6 +1660,10 @@ function buildRelease(ctx: Context, repo: Repository, updatedMs: number): Built 
   };
 }
 
+export function deployReviewTitle(requester: string): string {
+  return `${requester} requested your review to deploy to an environment`;
+}
+
 function buildOther(ctx: Context, plan: ThreadPlan, repo: Repository): Built {
   const { r } = ctx;
   let title = 'Repository activity';
@@ -1681,7 +1681,7 @@ function buildOther(ctx: Context, plan: ThreadPlan, repo: Repository): Built {
       break;
     }
     case 'WorkflowRun':
-      title = plan.reason === 'approval_requested' ? 'deploy-production workflow run is waiting for approval' : 'CI workflow run succeeded';
+      title = deployReviewTitle(otherUserLogins.find((name) => name !== ctx.login) ?? otherUserLogins[0]);
       break;
     case 'RepositoryVulnerabilityAlert':
       title = 'Potential security vulnerability found in a dependency';
