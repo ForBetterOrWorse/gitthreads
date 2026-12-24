@@ -202,6 +202,36 @@ describe('inbox store', () => {
       expect(useInboxStore.getState().newItemCount()).toBe(1);
     });
 
+    describe('with a failed run on the shown row', () => {
+      const failed = makeThread('a', { subjectType: 'PullRequest', subjectState: 'open', checkStatus: 'failing', updates: ['workflow-failed'], failedWorkflows: ['CI'], newSince: '2025-12-31T00:00:00Z' });
+      const settled: Partial<Thread> = { checkStatus: 'passing', unread: false, updates: [], failedWorkflows: [], newSince: null };
+
+      async function rowAfterSync(incoming: Thread): Promise<Thread> {
+        await start(() => [incoming]);
+        useInboxStore.setState({ threads: [failed] });
+        await emitSync();
+        await vi.waitFor(() => expect(useInboxStore.getState().incoming).toEqual([incoming]));
+        return useInboxStore.getState().threads[0];
+      }
+
+      it('should show the row read and without the failure once its checks pass', async () => {
+        expect(await rowAfterSync({ ...failed, ...settled })).toEqual({ ...failed, ...settled });
+      });
+
+      it("should show the user's own merge, which brings no new activity", async () => {
+        const merged = { ...failed, ...settled, checkStatus: null, subjectState: 'merged' as const, branchDeletable: true };
+
+        expect(await rowAfterSync(merged)).toEqual(merged);
+      });
+
+      it('should change only the check status while a new comment is held', async () => {
+        const commented = { ...failed, ...settled, unread: true, updates: ['commented' as const], activityAt: '2026-02-01T00:00:00Z' };
+
+        expect(await rowAfterSync(commented)).toEqual({ ...failed, checkStatus: 'passing' });
+        expect(useInboxStore.getState().newItemCount()).toBe(1);
+      });
+    });
+
     it('should keep one hold id while later syncs replace the held changes, and start another after they are shown', async () => {
       let next = [makeThread('a', { activityAt: '2026-02-01T00:00:00Z' }), makeThread('b')];
       await start(() => next);

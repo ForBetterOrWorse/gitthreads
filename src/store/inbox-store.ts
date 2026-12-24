@@ -220,8 +220,9 @@ function applyOutcome(threads: Thread[], outcome: ActionOutcome, source: TriageK
 }
 
 /**
- * Keeps check and draft status current without applying held activity. Draft status belongs to an
- * open pull request or issue, so a held close or merge keeps its previous status until that update is shown.
+ * Keeps what a row says about its subject true without applying held activity. The check status is always taken, and the draft
+ * status while the subject stays open. A failed run that settled, and a merge or close, are taken only when nothing newer is held
+ * for the row: they bring nothing new to read, so no button would offer to load them. With newer activity they wait for it.
  */
 function takeLiveStatuses(shown: Thread[], incoming: Thread[]): Thread[] {
   const incomingByKey = new Map(incoming.map((thread) => [thread.rowKey, thread]));
@@ -231,12 +232,26 @@ function takeLiveStatuses(shown: Thread[], incoming: Thread[]): Thread[] {
     if (held === undefined) {
       return thread;
     }
-    const isDraft = thread.subjectState === 'open' && held.subjectState === 'open' ? held.isDraft : thread.isDraft;
-    if (held.checkStatus === thread.checkStatus && isDraft === thread.isDraft) {
+    const patch: ThreadPatch = {};
+    if (held.checkStatus !== thread.checkStatus) {
+      patch.checkStatus = held.checkStatus;
+    }
+    if (thread.subjectState === 'open' && held.subjectState === 'open' && held.isDraft !== thread.isDraft) {
+      patch.isDraft = held.isDraft;
+    }
+    if (!hasNewerActivity(held, thread)) {
+      if (held.subjectState !== thread.subjectState) {
+        Object.assign(patch, { subjectState: held.subjectState, closeReason: held.closeReason, isDraft: held.isDraft, branchDeletable: held.branchDeletable } satisfies ThreadPatch);
+      }
+      if (thread.failedWorkflows.some((name) => !held.failedWorkflows.includes(name))) {
+        Object.assign(patch, { failedWorkflows: held.failedWorkflows, updates: held.updates, unread: thread.unread && held.unread, newSince: held.newSince } satisfies ThreadPatch);
+      }
+    }
+    if (Object.keys(patch).length === 0) {
       return thread;
     }
     changed = true;
-    return { ...thread, checkStatus: held.checkStatus, isDraft };
+    return { ...thread, ...patch };
   });
   return changed ? next : shown;
 }
@@ -324,15 +339,15 @@ function itemVersion(item: ListItem): string {
 }
 
 /**
- * True when `item` of the newest snapshot has activity that `shown`, the same thread on screen (if any), lacks. A failed run can be
+ * True when `thread` of the newest snapshot has activity that `shown`, the same thread on screen (if any), lacks. A failed run can be
  * older than the row's newest activity, because its lookup can finish late, so a workflow that newly failed counts whatever its time.
  */
-function hasNewerActivity(item: ListItem, shown: ListItem | undefined): boolean {
-  if (shown === undefined || item.thread.activityAt > shown.thread.activityAt) {
+function hasNewerActivity(thread: Thread, shown: Thread | undefined): boolean {
+  if (shown === undefined || thread.activityAt > shown.activityAt) {
     return true;
   }
-  const shownEvents = new Set(attentionEventIds(shown.thread));
-  return attentionEventIds(item.thread).some((id) => !shownEvents.has(id)) || item.thread.failedWorkflows.some((name) => !shown.thread.failedWorkflows.includes(name));
+  const shownEvents = new Set(attentionEventIds(shown));
+  return attentionEventIds(thread).some((id) => !shownEvents.has(id)) || thread.failedWorkflows.some((name) => !shown.failedWorkflows.includes(name));
 }
 
 /**
@@ -344,7 +359,7 @@ function newItems(shown: Thread[], incoming: Thread[]): Map<string, string> {
   const shownItems = new Map(inboxItems(shown).map((item) => [item.key, item]));
   const found = new Map<string, string>();
   for (const item of inboxItems(incoming)) {
-    if (isItemUnread(item) && hasNewerActivity(item, shownItems.get(item.key))) {
+    if (isItemUnread(item) && hasNewerActivity(item.thread, shownItems.get(item.key)?.thread)) {
       found.set(item.key, `${item.key}@${itemVersion(item)}`);
     }
   }

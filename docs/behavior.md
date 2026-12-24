@@ -128,6 +128,7 @@ A row for an issue, pull request, or discussion shows who opened it, so the user
 - **The app asks on every poll while the window shows,** because a check finishes without moving the thread's update time (`docs/adr/2026-12-21-check-status-every-poll.md`).
 - **The same request brings merges and closes,** because no notification updates when the user merges their own pull request. It covers every pull request with a check status, those known only from CI notifications included.
 - **The same request keeps the draft icon current** on the pull requests that have a check status. A draft change is metadata too, so it stays as quiet as a check status. No request is sent only for a draft icon (`docs/adr/2026-12-24-draft-flag-with-checks.md`).
+- **Known gap: right after a hidden window shows, check icons and failure labels can be out of date** until the next good poll, normally within about a minute. Asking at once would cost a request each time the window shows.
 - **Known gap: a draft icon can be out of date** on an issue, and on a pull request without a check status, such as one the user can only read. It updates with the thread, so if GitHub doesn't move the thread's update time on a draft change, the row and the conversation header keep the old icon until the next update.
 
 ## Need attention
@@ -196,6 +197,7 @@ Known gaps:
 
 - The section needs a connection. Offline, a cached conversation shows without it.
 - The app reads only the first page of checks. A pull request with more shows a link to the rest on GitHub.
+- The section loads when the pull request opens and when its thread updates. A check that finishes while the pull request stays open does neither, so the row's icon can be newer than the section. Opening the pull request again refreshes it. Following the icon would cost a request for each change.
 - The check marks on older commits in the timeline come from the saved conversation and can be out of date. So can the newest one in a view that shows only an item's events, which has no PR checks section.
 
 ## CI notifications
@@ -306,6 +308,7 @@ While the window is focused, a sync doesn't move what the user is reading. The a
 
 - **Mark as read and Mark as done on a whole thread with held updates are blocked,** because GitHub would apply them to activity the user hasn't seen. Opening such a thread doesn't mark it read until the user loads the updates. A held failed run blocks them too.
 - **A check status and a draft change are never held,** because the row would show something that is no longer true. A row can enter or leave a list filtered by status or checks when one changes.
+- **A settled failure, and a merge or close that brings no new activity, update the row in place.** Neither gives the user anything to read, so no button would offer to load them, and the row would keep saying something that is no longer true. When the row also has new activity held, they wait and load with it.
 - **Updates skip the hold when they can't disturb the user:** while the window is unfocused or another screen shows, after a Refresh click or an import, and during the first sync after sign-in.
 - **The dock badge and desktop alerts are never held.**
 - **N loads held changes from any pane.** A single key fits because loading is frequent and harmless. The period key, which loads new posts on some social sites, opens the web editor on GitHub.
