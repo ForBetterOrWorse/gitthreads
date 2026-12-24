@@ -414,7 +414,33 @@ pub(crate) fn body_message(body: &str) -> String {
 
 #[cfg(test)]
 pub(crate) mod test_support {
+    use super::graphql::{LinkedPullRequest, StateFacts, ThreadAuthor};
     use super::*;
+    use crate::dto::SubjectState;
+
+    /// The user's own open pull request, as the lookup of a CI notification's commit answers it.
+    pub fn linked_pull_request(number: i64, title: &str) -> LinkedPullRequest {
+        LinkedPullRequest {
+            number,
+            title: title.to_owned(),
+            facts: StateFacts {
+                is_author: true,
+                bot: None,
+                author: Some(ThreadAuthor {
+                    login: "mockuser".to_owned(),
+                    avatar_url: "https://avatars.githubusercontent.com/u/1?v=4".to_owned(),
+                    association: None,
+                }),
+                can_write_base: true,
+                state: Some(SubjectState::Open),
+                close_reason: None,
+                is_draft: false,
+                head_branch_exists: None,
+                head_branch_deletable: None,
+                head_oid: None,
+            },
+        }
+    }
 
     /// A head branch that can be deleted: it points at the pull request's head commit, which the
     /// pull request from `set_head_branch` also names, and no rule protects it.

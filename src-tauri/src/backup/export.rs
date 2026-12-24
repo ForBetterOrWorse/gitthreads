@@ -191,6 +191,8 @@ mod tests {
         "checked_for",
         "ci_from_viewer_pr",
         "ci_pr_checked_for",
+        "ci_pr_number",
+        "ci_pr_title",
         "ci_run_commit_headline",
         "ci_run_head_sha",
         "ci_run_html_url",

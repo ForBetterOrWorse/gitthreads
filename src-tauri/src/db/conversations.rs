@@ -1,6 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::conversation::ci_run::{CiMatch, MatchedRun};
+use crate::db::threads::{SHOWN_NUMBER_SQL, SHOWN_TITLE_SQL, SHOWN_TYPE_SQL};
 use crate::dto::SubjectType;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,9 +32,11 @@ pub fn get(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option<Stored
     .optional()
 }
 
-/// The thread fields a conversation fetch needs.
+/// The thread fields a conversation fetch needs. A CI thread tied to a pull request reads as that
+/// pull request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchThread {
+    pub is_ci_pull_request: bool,
     pub repo_owner: String,
     pub repo_name: String,
     pub repo_html_url: String,
@@ -82,11 +85,14 @@ fn stored_ci_match(row: &rusqlite::Row, first: usize) -> rusqlite::Result<Option
 
 pub fn fetch_thread(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option<FetchThread>> {
     conn.query_row(
-        "SELECT repo_owner, repo_name, repo_html_url, subject_type, subject_title, subject_url,
-                subject_number, updated_at, subject_html_url, updated_at, ci_pr_checked_for,
-                ci_run_match, ci_run_id, ci_run_number, ci_run_html_url, ci_run_head_sha,
-                ci_run_commit_headline, ci_run_started_at
-         FROM thread WHERE id = ?1",
+        &format!(
+            "SELECT repo_owner, repo_name, repo_html_url, {SHOWN_TYPE_SQL}, {SHOWN_TITLE_SQL},
+                subject_url, {SHOWN_NUMBER_SQL}, updated_at, subject_html_url, updated_at,
+                ci_pr_checked_for, ci_run_match, ci_run_id, ci_run_number, ci_run_html_url,
+                ci_run_head_sha, ci_run_commit_headline, ci_run_started_at,
+                ci_pr_number IS NOT NULL
+             FROM thread t WHERE id = ?1"
+        ),
         params![thread_id],
         |row| {
             Ok(FetchThread {
@@ -100,6 +106,7 @@ pub fn fetch_thread(conn: &Connection, thread_id: &str) -> rusqlite::Result<Opti
                 updated_at: row.get(7)?,
                 subject_html_url: row.get(8)?,
                 ci_match: stored_ci_match(row, 9)?,
+                is_ci_pull_request: row.get(18)?,
             })
         },
     )
@@ -139,7 +146,8 @@ pub fn put(
 pub fn delete_issues_and_pull_requests(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
         "DELETE FROM conversation WHERE thread_id IN (
-            SELECT id FROM thread WHERE subject_type IN ('Issue', 'PullRequest')
+            SELECT id FROM thread
+            WHERE subject_type IN ('Issue', 'PullRequest') OR ci_pr_number IS NOT NULL
          )",
         [],
     )?;

@@ -7,6 +7,7 @@ import { authenticate, tokenScopes } from './accepted-token';
 import {
   type ActivityRef,
   checkStatusShape,
+  commitPullRequestShape,
   commitShape,
   discussionActivityShape,
   discussionEarlierShape,
@@ -147,6 +148,16 @@ function findConversation<K extends MockConversation['kind']>(inbox: MockInbox, 
   return (findThread(inbox, variables, kind)?.conversation as Extract<MockConversation, { kind: K }> | undefined) ?? null;
 }
 
+/** The pull request a mock workflow run belongs to: for a run that a pull request started, an open one of the user's own in that repository, else any there. */
+function pullRequestOfRun(inbox: MockInbox, variables: GraphQLVariables): MockPullRequestConversation | null {
+  const repo = repoName(variables);
+  if (!inbox.workflowRuns.some((run) => run.repository.full_name === repo && run.head_sha === variables.oid && run.event === 'pull_request')) {
+    return null;
+  }
+  const pullRequests = threadsOf(inbox, repo).flatMap(({ conversation }) => (conversation.kind === 'pullRequest' ? [conversation] : []));
+  return pullRequests.find((pullRequest) => pullRequest.author.login === inbox.user.login && pullRequest.state === 'OPEN') ?? pullRequests[0] ?? null;
+}
+
 function notFound(path: string[], message: string): Outcome {
   return { error: { type: 'NOT_FOUND', path, message } };
 }
@@ -258,6 +269,21 @@ const repositoryOperations: Operation[] = [
       return { value: commitShape(commit) };
     },
     failable: { operation: 'conversation', threadOf: findCommitThread },
+  },
+  {
+    name: 'CommitPullRequests',
+    kind: 'query',
+    path: ['repository'],
+    repoOf: (_inbox, variables) => repoName(variables),
+    resolve: (inbox, variables) => {
+      const missing = repoMissing(inbox, variables);
+      if (missing) {
+        return missing;
+      }
+      const pullRequest = pullRequestOfRun(inbox, variables);
+      const nodes = pullRequest === null ? [] : [commitPullRequestShape(pullRequest, inbox.user.login, String(variables.branch), String(variables.oid))];
+      return { value: { pullRequests: { nodes }, object: { associatedPullRequests: { nodes } } } };
+    },
   },
 ];
 

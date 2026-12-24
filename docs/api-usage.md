@@ -31,14 +31,14 @@ The example user keeps the window visible for the whole hour. The inbox lists 50
 | The branch check runs 4 times for 5 merged pull requests                                                               | 0             | 4              |
 | 30 threads get activity the user hasn't read, spread over 15 polls. Each poll sends 1 full check                       | 0             | 15             |
 | 5 other threads update, each in its own poll. Each gets a state check                                                  | 0             | 5              |
-| 4 CI threads arrive, each on its own branch                                                                            | 4             | 0              |
+| 4 CI threads arrive, each on its own branch                                                                            | 4             | 4              |
 | The user opens 12 pull requests, 8 of them new or changed: 8 conversations with their review threads, and 12 PR checks | 0             | 28             |
 | The user opens 8 issues and discussions, 5 of them new or changed                                                      | 0             | 5              |
 | The user opens 1 release and 1 CI thread                                                                               | 2             | 0              |
 | An open pull request updates twice: 2 conversations with their review threads, and 2 PR checks                         | 0             | 6              |
 | An expired image reloads 1 pull request conversation with its review threads                                           | 0             | 2              |
 | 40 threads are marked read or Done, including those marked read on open                                                | 40            | 0              |
-| **Total**                                                                                                              | **93**        | **125**        |
+| **Total**                                                                                                              | **93**        | **129**        |
 
 - **The largest cost is check status.** With the window hidden for the whole hour, GraphQL use drops by 60 points.
 - **Listing pages that did not change count as 0.** That is measured for the main listing. For the done listing it is GitHub's documented rule. If GitHub did charge for those, the hour would use about 50 more REST requests.
@@ -67,12 +67,13 @@ A launch sends `GET /user` (1 request) and reads the user's teams (1 request per
 | `StateBatch` (state check)            | State, draft flag, and author of any other updated thread                                                          | 1 point per 100 threads                       | Background, after the poll that saw the update                         |
 | `FindDiscussion`                      | The number of a discussion, which its notification doesn't carry                                                   | 1 point per search, until the number is found | Background, before its first check. User, when opened without a number |
 | `BranchBatch`                         | Merged pull requests whose branch was deleted on GitHub, for auto-done                                             | 1 point per 100 pull requests                 | Background, every 15 minutes, only while the auto-done switch is on    |
-| `CheckStatusBatch`                    | The check mark and draft icon on rows                                                                              | 1 point per 100 pull requests                 | Background, every poll while the window is visible                     |
-| `GET .../actions/runs`                | The run a new CI thread is about, and whether it belongs to the user's pull request                                | 1 request per branch with CI thread updates   | Background, after a poll                                               |
+| `CheckStatusBatch`                    | The check mark and draft icon on rows, and the state of a CI thread's pull request                                 | 1 point per 100 pull requests                 | Background, every poll while the window is visible                     |
+| `GET .../actions/runs`                | The run a new CI thread is about                                                                                   | 1 request per branch with CI thread updates   | Background, after a poll                                               |
+| `CommitPullRequests`                  | The pull request a new CI thread's run belongs to                                                                  | 1 point per commit                            | Background, right after the runs request                               |
 
 ### Opening a thread
 
-A saved conversation that is current for the thread's last update costs no conversation request. The exception is an uploaded image whose link has expired ("Image reload").
+A saved conversation that is current for the thread's last update costs no conversation request. A CI thread that shows as a pull request loads its conversation on every open. The exception is an uploaded image whose link has expired ("Image reload").
 
 | Request                     | What it is for                                                 | Uses                           | Runs                                                                                                            |
 | --------------------------- | -------------------------------------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
@@ -115,7 +116,8 @@ Per hour, with the constant that sets each number:
 - **Earlier pages, GraphQL:** up to `MAX_EARLIER_PAGES` more requests per batch, of `EARLIER_PAGE_ITEMS` items per thread, for busy or never-read threads.
 - **State checks, GraphQL:** 1 point per request of up to `STATE_CHUNK` threads. Full and state checks are separate requests, so a poll with both costs at least 2 points.
 - **CI threads, REST:** 1 per branch with new CI thread updates, looking up at most `LINK_LIMIT` threads per poll. Threads on one branch share a request only when the same poll looks them up.
-- **Opening, GraphQL:** conversation pages, plus 1 for PR checks on a pull request. A pull request with inline review comments adds 1 point per started 30 review threads each time its conversation loads. Page sizes are in `src-tauri/src/github/queries/`.
+- **CI threads, GraphQL:** 1 point per commit whose run was found, for its pull request. Threads on one branch and commit share a request only when the same poll looks them up.
+- **Opening, GraphQL:** conversation pages, plus 1 for PR checks on a pull request. A CI thread that shows as a pull request loads its conversation on every open. A pull request with inline review comments adds 1 point per started 30 review threads each time its conversation loads. Page sizes are in `src-tauri/src/github/queries/`.
 
 The largest GraphQL bursts are the first sync after sign-in, and the first launch after `CHECK_VERSION` changes. Each checks every listed issue, pull request, and discussion that is not Done. A sync's activity checks stop after `RUN_POINT_CEILING` points, or when fewer than `MIN_BUDGET` points are left, and the rest wait.
 

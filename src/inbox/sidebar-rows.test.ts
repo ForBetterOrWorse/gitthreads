@@ -19,6 +19,7 @@ function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
     attention: [{ category: 'mention', events: [{ id: 'e', createdAt: '2026-01-01T00:00:00Z' }], latestEventAt: '2026-01-01T00:00:00Z', unread: true, teams: [] }],
     isAuthor: false,
     isFromViewerPr: false,
+    ciOutcome: null,
     openedByBot: false,
     subjectState: null,
     isDraft: false,

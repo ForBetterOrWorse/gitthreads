@@ -564,6 +564,8 @@ pub enum SubjectType {
     WorkflowRun,
     RepositoryVulnerabilityAlert,
     RepositoryDependabotAlertsThread,
+    /// A security advisory, such as a privately reported vulnerability.
+    RepositoryAdvisory,
     RepositoryInvitation,
     Other,
 }
@@ -580,6 +582,7 @@ impl SubjectType {
             "WorkflowRun" => SubjectType::WorkflowRun,
             "RepositoryVulnerabilityAlert" => SubjectType::RepositoryVulnerabilityAlert,
             "RepositoryDependabotAlertsThread" => SubjectType::RepositoryDependabotAlertsThread,
+            "RepositoryAdvisory" => SubjectType::RepositoryAdvisory,
             "RepositoryInvitation" => SubjectType::RepositoryInvitation,
             _ => SubjectType::Other,
         }
@@ -596,6 +599,7 @@ impl SubjectType {
             SubjectType::WorkflowRun => "WorkflowRun",
             SubjectType::RepositoryVulnerabilityAlert => "RepositoryVulnerabilityAlert",
             SubjectType::RepositoryDependabotAlertsThread => "RepositoryDependabotAlertsThread",
+            SubjectType::RepositoryAdvisory => "RepositoryAdvisory",
             SubjectType::RepositoryInvitation => "RepositoryInvitation",
             SubjectType::Other => "Other",
         }
@@ -623,8 +627,13 @@ pub struct Thread {
     pub attention: Vec<ThreadAttention>,
     /// Whether the signed-in user opened the issue, pull request, or discussion.
     pub is_author: bool,
-    /// Whether this is a CI notification for a pull request the signed-in user is working on.
+    /// Whether this is a CI notification for a pull request the signed-in user opened, or, when the
+    /// pull request is unknown, for one they are working on.
     pub is_from_viewer_pr: bool,
+    /// How the workflow run of a CI notification ended. `None` for every other thread, and for a
+    /// title the app can't read. A CI notification tied to a pull request has that pull request's
+    /// `subject_type`, `title`, `number`, author, and state.
+    pub ci_outcome: Option<CiRunOutcome>,
     /// Whether a bot (a GitHub App account) opened it.
     pub opened_by_bot: bool,
     /// `None` until an activity check reads it, and always for subject types other than issues and pull requests.
@@ -2187,7 +2196,8 @@ impl std::error::Error for ParseEnumError {}
 mod tests {
     use super::*;
 
-    const SUBJECT_TYPES: [SubjectType; 11] = [
+    const SUBJECT_TYPES: [SubjectType; 12] = [
+        SubjectType::RepositoryAdvisory,
         SubjectType::Issue,
         SubjectType::PullRequest,
         SubjectType::Discussion,

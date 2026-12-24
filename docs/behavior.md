@@ -36,9 +36,9 @@ Each Need attention category, and the rule that gives a thread that category:
 | Requested your team's review | `review_requested`    | A review request names one of the user's teams and not the user.                          |
 | Assigned                     | `assign`              | Someone assigned the user.                                                                |
 | Approval requests            | `approval_requested`  | GitHub's reason is `approval_requested`.                                                  |
-| Security alerts              | `security_alert`      | GitHub's reason is `security_alert`.                                                      |
+| Security alerts              | `security_alert`      | GitHub's reason is `security_alert`, or the thread is a security advisory.                |
 
-Approval requests, Security alerts, and mentions on commits and releases come from GitHub's `reason`. Every other category comes from the thread's events since the user last read it, and ignores `reason`, so a thread whose reason is `assign` can still have a Mentioned you item. A thread with any other reason and no such event has no category.
+Approval requests, Security alerts, and mentions on commits and releases come from GitHub's `reason`. A security advisory, such as a privately reported vulnerability, is a Security alert whatever its reason, because GitHub gives it the reason of an ordinary thread, such as `comment`. Every other category comes from the thread's events since the user last read it, and ignores `reason`, so a thread whose reason is `assign` can still have a Mentioned you item. A thread with any other reason and no such event has no category.
 
 - **Requested your team's review is apart from Requested your review, and quiet.** GitHub usually adds team requests from code owner rules. In a large org they arrive on most pull requests and rarely ask anything of the user, so mixing them in would bury the requests that name the user. The category keeps its list, but never marks a thread unread, counts in the badge or in Need attention's count, or alerts, and its sidebar row starts Off. Users who review for their team turn the row on.
 - **Each team category is one list, not one per team.** A user in a large org can belong to dozens of teams, and a row per team would push the repositories out of view. Each item names its teams instead.
@@ -122,6 +122,7 @@ A row for an issue, pull request, or discussion shows who opened it, so the user
 - **Check status covers the pull requests the user can act on:** open ones, drafts included, that are not Done and that the user opened or can write to. Write access means access to the repository the pull request merges into, not to the fork it comes from.
 - **A check status is metadata, not an update.** A change never marks the thread unread, moves it, adds an update type, counts in the dock badge, or alerts.
 - **The app asks on every poll while the window shows,** because a check finishes without moving the thread's update time (`docs/adr/2026-12-21-check-status-every-poll.md`).
+- **A CI notification that shows as a pull request follows the same rule,** and the same request keeps its state current, because the notification doesn't update when the pull request is merged or closed.
 - **The same request keeps the draft icon current** on the pull requests that have a check status. A draft change is metadata too, so it stays as quiet as a check status. No request is sent only for a draft icon (`docs/adr/2026-12-24-draft-flag-with-checks.md`).
 - **Known gap: a draft icon can be out of date** on an issue, and on a pull request without a check status, such as one the user can only read. It updates with the thread, so if GitHub doesn't move the thread's update time on a draft change, the row and the conversation header keep the old icon until the next update.
 
@@ -192,19 +193,21 @@ Known gaps:
 
 ## CI notifications
 
-A CI notification (GitHub's `CheckSuite` subject) shows the workflow run it was about: the run's outcome, its jobs, and a way to open the run on GitHub. GitHub's notification carries no run id, so the app finds the run from the notification's title, the signed-in user, and a narrow time window. It shows a run only when exactly one fits. Otherwise the pane says the details aren't available and links to the branch's runs. The app never guesses, because a wrong run is worse than none (`docs/adr/2026-12-04-ci-run-matching.md`, `docs/adr/2026-12-04-ci-title-forms.md`, `docs/adr/2026-12-07-stored-ci-run-match.md`).
+A CI notification (GitHub's `CheckSuite` subject) for a pull request shows as that pull request, because the user knows their pull requests, not their workflow names. Its row has the pull request's title, author, state, and checks, and says how the run ended where other rows name their update. It opens the pull request, in the app and on GitHub. Each notification keeps its own row, next to the pull request's own thread if there is one, because GitHub tracks read and Done for each. An alert keeps GitHub's title, which names the workflow.
+
+The notification names no pull request, so the app asks GitHub which one the run's commit belongs to, and uses the answer only when exactly one fits (`docs/adr/2026-12-24-ci-pull-request-lookup.md`).
+
+Any other CI notification, such as one for a release or scheduled run, shows the workflow run it was about: the run's outcome, its jobs, and a way to open the run on GitHub. GitHub's notification carries no run id, so the app finds the run from the notification's title, the signed-in user, and a narrow time window. It shows a run only when exactly one fits. Otherwise the pane says the details aren't available and links to the branch's runs. The app never guesses, because a wrong run is worse than none (`docs/adr/2026-12-04-ci-run-matching.md`, `docs/adr/2026-12-04-ci-title-forms.md`, `docs/adr/2026-12-07-stored-ci-run-match.md`).
 
 A CI notification lives in Your PRs when the run is part of a pull request the user is working on, because a failed run there is work left on that pull request. Every other one, such as a failed release or scheduled run, lives under its repository. None is in Need attention, which is for events where someone asks something of the user.
 
-- **The app decides by commit.** The notification names no pull request. It counts as the user's when a run that fits it has the same commit as a run the user triggered through a pull request. This covers a workflow that starts on `push`, and a notification that several runs fit.
-- **It needs no request of its own.** The answer comes from the runs the sync already reads to find the run.
+- **The pull request's author decides.** When the app can't tell which pull request a run belongs to, it decides by commit: the notification counts as the user's when a run that fits it has the same commit as a run the user triggered through a pull request. This covers a workflow that starts on `push`, and a notification that several runs fit.
 
 Known gaps:
 
-- A run the user triggers on someone else's pull request, such as a re-run, also lands in Your PRs, because the runs don't say who opened the pull request.
-- In a repository whose workflows start only on `push`, a pull request's CI notifications stay under the repository.
+- A pull request's notification still shows as a workflow run when more than one pull request fits it, or when the runs that fit it are for different commits.
 - CI notifications reach the app only when the user has "On GitHub" turned on for Actions in GitHub's notification settings.
-- Open on GitHub for a CI notification opens the repository's Actions page, not the matched run, because the link is built from the notification, which names no run. The button in the pane opens the run.
+- Open on GitHub for a CI notification that shows a workflow run opens the repository's Actions page, not the matched run, because the link is built from the notification, which names no run. The button in the pane opens the run.
 - A re-run after the notification, a notification delivered late, a renamed workflow, a scheduled run triggered by someone else, or a title in an unknown form shows no details.
 
 ## Bookmarks

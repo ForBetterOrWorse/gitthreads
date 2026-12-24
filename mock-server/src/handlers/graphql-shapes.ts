@@ -924,10 +924,26 @@ export function issueBranchShape(conversation: MockIssueConversation | MockPullR
   };
 }
 
+/** A pull request in a `CommitPullRequests` answer, as if `headRefName` were its branch and `headRefOid` that branch's newest commit. */
+export function commitPullRequestShape(pullRequest: MockPullRequestConversation, login: string, headRefName: string, headRefOid: string) {
+  return {
+    number: pullRequest.number,
+    title: pullRequest.title,
+    isCrossRepository: false,
+    headRefName,
+    headRefOid,
+    viewerDidAuthor: pullRequest.author.login === login,
+    ...authored(pullRequest.author, repoOfUrl(pullRequest.htmlUrl)),
+    state: pullRequest.state,
+    isDraft: pullRequest.isDraft,
+    baseRepository: baseRepositoryShape(pullRequest, login),
+  };
+}
+
 /** `issueOrPullRequest` for a `CheckStatusBatch` alias: the fields of `PullRequestCheckStatusFields`. Its state is the one `PullRequestChecks` reports. */
 export function checkStatusShape(pullRequest: MockPullRequestConversation) {
   const { checks, isDraft } = pullRequest;
-  return { __typename: 'PullRequest', isDraft, commits: { nodes: [{ commit: { statusCheckRollup: checks ? { state: checks.state } : null } }] } };
+  return { __typename: 'PullRequest', state: pullRequest.state, isDraft, commits: { nodes: [{ commit: { statusCheckRollup: checks ? { state: checks.state } : null } }] } };
 }
 
 /** `discussion` for a `StateBatch` alias. */

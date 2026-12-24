@@ -30,6 +30,7 @@ function thread(id: string, overrides: Partial<Thread> = {}): Thread {
     attention: [],
     isAuthor: false,
     isFromViewerPr: false,
+    ciOutcome: null,
     openedByBot: false,
     subjectState: null,
     isDraft: false,

@@ -131,6 +131,12 @@ Who is notified, from [Notifications for workflow runs](https://docs.github.com/
 
 A run's `event` names what started it, such as `push`, `pull_request`, or `schedule`. `head_sha` is the head commit of the pull request on a `pull_request` run, so a `push` run and a `pull_request` run of one push share it. Its `pull_requests` array is not a reliable link: on a public repository, `schedule` and `issues` runs each listed 27 pull requests (checked 2026-12-24).
 
+GraphQL answers which pull request a commit belongs to. `Commit.associatedPullRequests` returns the merged pull request that brought the commit to the default branch, and open pull requests when the commit is not on the default branch (GitHub's GraphQL reference for `Commit`, checked 2026-12-24). `Repository.pullRequests(headRefName:)` finds the ones on a branch.
+
+### Security advisories (`RepositoryAdvisory`)
+
+A repository security advisory, such as a privately reported vulnerability, has its own subject type. GitHub's inbox filters list it as `is:repository-advisory` (checked 2026-12-24). `subject.url` is `null`, and the reason is that of an ordinary thread, such as `comment` or `state_change`, not `security_alert`. The app opens the repository's advisory list, because the notification doesn't name the advisory's id.
+
 ## 4. Release notes over REST
 
 `GET /repos/{owner}/{repo}/releases/{id}` (probed with `releases/latest` on a public repo) with `Accept: application/vnd.github.html+json`:
@@ -437,6 +443,7 @@ The "Basis" column says where a price comes from:
 | `StateBatch`, up to 100 threads                                               | 1 point                                                                                                                                                                                                                         | Formula  |
 | `BranchBatch`, up to 100 pull requests                                        | 1 point                                                                                                                                                                                                                         | Formula  |
 | `CheckStatusBatch`, up to 100 pull requests                                   | 1 point                                                                                                                                                                                                                         | Formula  |
+| `CommitPullRequests`                                                          | 1 point                                                                                                                                                                                                                         | Formula  |
 | `DeleteRef`                                                                   | Unknown: the mutation does not ask for `rateLimit`                                                                                                                                                                              | Unknown  |
 | OAuth device code, token poll, and token refresh                              | Nothing from the user's allowance. OAuth token requests have a limit of their own, for the whole OAuth app ([REST limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), checked 2026-12-23) | Formula  |
 
@@ -457,6 +464,6 @@ GitHub prices a query by the number of requests needed to fill its connections, 
 | `BranchBatch`              | `rules`, per pull request                                                                                                                                     | Up to 100         | 1      |
 | `CheckStatusBatch`         | `commits`, per pull request                                                                                                                                   | Up to 100         | 1      |
 
-`CommitConversation`, `PullRequestChecks`, `PullRequestHead`, and `FindDiscussion` read one connection each.
+`CommitPullRequests` reads two connections. `CommitConversation`, `PullRequestChecks`, `PullRequestHead`, and `FindDiscussion` read one connection each.
 
 A batch query sends both the issue and the pull request selection for each thread, because it cannot tell which one a number is. So an issue may be priced like a pull request, and the pull request count is the figure to plan with.

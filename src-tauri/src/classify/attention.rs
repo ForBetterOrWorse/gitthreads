@@ -385,8 +385,13 @@ pub fn teams_named(
 }
 
 /// The category of a notification that has no event to read: approval requests, security alerts, and
-/// mentions on subjects the activity check cannot read (commits, releases).
+/// mentions on subjects the activity check cannot read (commits, releases). A security advisory is a
+/// security alert whatever its reason, because GitHub gives it the reason of an ordinary thread, such
+/// as `comment` or `state_change`.
 pub fn notification_category(reason: &str, subject_type: SubjectType) -> Option<AttentionCategory> {
+    if subject_type == SubjectType::RepositoryAdvisory {
+        return Some(AttentionCategory::SecurityAlert);
+    }
     match reason {
         "approval_requested" => Some(AttentionCategory::ApprovalRequested),
         "security_alert" => Some(AttentionCategory::SecurityAlert),
@@ -645,6 +650,13 @@ mod tests {
             notification_category("security_alert", SubjectType::RepositoryVulnerabilityAlert),
             Some(AttentionCategory::SecurityAlert)
         );
+        for reason in ["comment", "state_change", "subscribed"] {
+            assert_eq!(
+                notification_category(reason, SubjectType::RepositoryAdvisory),
+                Some(AttentionCategory::SecurityAlert),
+                "{reason}"
+            );
+        }
         for subject_type in [SubjectType::Commit, SubjectType::Release] {
             assert_eq!(
                 notification_category("mention", subject_type),

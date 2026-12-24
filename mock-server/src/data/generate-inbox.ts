@@ -11,7 +11,7 @@ type SimpleUser = components['schemas']['simple-user'];
 type WorkflowRunSchema = components['schemas']['workflow-run'];
 type JobSchema = components['schemas']['job'];
 
-export const subjectTypes = ['Issue', 'PullRequest', 'Discussion', 'Release', 'Commit', 'CheckSuite', 'WorkflowRun', 'RepositoryVulnerabilityAlert', 'RepositoryDependabotAlertsThread', 'RepositoryInvitation', 'Other'] as const;
+export const subjectTypes = ['Issue', 'PullRequest', 'Discussion', 'Release', 'Commit', 'CheckSuite', 'WorkflowRun', 'RepositoryVulnerabilityAlert', 'RepositoryDependabotAlertsThread', 'RepositoryAdvisory', 'RepositoryInvitation', 'Other'] as const;
 
 export type SubjectType = (typeof subjectTypes)[number];
 
@@ -682,6 +682,8 @@ interface ThreadPlan {
   readAfterMention?: boolean;
   /** Puts the thread in a repository of the signed-in user (`self`) or of another person (`person`). */
   owner?: 'self' | 'person';
+  /** Puts every thread that has it in one repository of the user's own, so a CI thread has an open pull request of theirs to belong to. */
+  ownProject?: boolean;
   /** Two mentions with other comments between them, and a plain comment last. */
   separatedMentions?: boolean;
   /** Puts the mention in the middle of a long review of many comment threads, so opening the mention hides the rest. Needs `mentionFollowup`. */
@@ -853,7 +855,8 @@ const coveragePlans: readonly ThreadPlan[] = [
   { reason: 'approval_requested', type: 'WorkflowRun' },
   { reason: 'security_alert', type: 'RepositoryVulnerabilityAlert' },
   { reason: 'security_alert', type: 'RepositoryDependabotAlertsThread' },
-  { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'one' },
+  { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'one', owner: 'self', ownProject: true, neverRead: true },
+  { reason: 'comment', type: 'RepositoryAdvisory', neverRead: true },
   { reason: 'invitation', type: 'RepositoryInvitation' },
   { reason: 'subscribed', type: 'Other' },
   { reason: 'subscribed', type: 'Release' },
@@ -878,7 +881,7 @@ const coveragePlans: readonly ThreadPlan[] = [
   { reason: 'author', type: 'Issue', issueClose: 'COMPLETED', neverRead: true },
   { reason: 'author', type: 'Issue', issueClose: 'NOT_PLANNED', neverRead: true },
   { reason: 'author', type: 'Issue', issueClose: 'DUPLICATE', neverRead: true },
-  { reason: 'author', type: 'PullRequest', outcome: 'open', owner: 'self', neverRead: true },
+  { reason: 'author', type: 'PullRequest', outcome: 'open', owner: 'self', ownProject: true, neverRead: true },
   { reason: 'author', type: 'PullRequest', outcome: 'draft', neverRead: true },
   { reason: 'subscribed', type: 'Issue', owner: 'person' },
   { reason: 'mention', type: 'PullRequest', owner: 'person', neverRead: true },
@@ -1695,6 +1698,9 @@ function buildOther(ctx: Context, plan: ThreadPlan, repo: Repository): Built {
     case 'RepositoryDependabotAlertsThread':
       title = 'Your repository has new Dependabot alerts';
       break;
+    case 'RepositoryAdvisory':
+      title = 'Example security advisory';
+      break;
     case 'RepositoryInvitation':
       title = `Invitation to join ${repo.full_name}`;
       subjectUrl = `https://api.github.com/user/repository_invitations/${r.int(100_000_000, 999_999_999)}`;
@@ -1766,7 +1772,8 @@ function pickRepository(ctx: Context, plan: ThreadPlan): Repository {
     return ctx.r.pick(ctx.repos);
   }
   const pool = ctx.repos.filter((repo) => repo.owner.type === 'User' && (repo.owner.login === ctx.login) === (owner === 'self'));
-  return ctx.r.pick(pool);
+  const picked = ctx.r.pick(pool);
+  return plan.ownProject ? pool[0] : picked;
 }
 
 /** A read time between the mention and the plain comment after it, so only the plain comment is new. */
@@ -2679,8 +2686,8 @@ const PULL_REQUEST_CHECKS_SEED_OFFSET = 190_457_311;
 const WORKFLOW_RUN_ID_BASE = 32_000_000_000;
 
 /**
- * Gives the pull requests their head commit's checks, as GitHub's checks list shows them. One open pull request, in the
- * repository of the seeded CI notification when it has one, fails with a mix of every state: a failing and a cancelled
+ * Gives the pull requests their head commit's checks, as GitHub's checks list shows them. One open pull request, the one
+ * the seeded CI notification belongs to when there is one, fails with a mix of every state: a failing and a cancelled
  * required check, successful and skipped ones, a running one, a third-party app, and a commit status. One pull request has no
  * checks at all. One unread open pull request is read after its last timeline item, so its checks are the only thing new. Of the
  * open pull requests whose row shows a status, one is still running and one has no checks. The rest pass. It draws from its own random stream, so every other part of the inbox stays the same for a seed.
@@ -2689,7 +2696,8 @@ function addPullRequestChecks(r: Random, ctx: Context, threads: MockThread[]) {
   const pullRequests = threads.flatMap((thread) => (thread.conversation.kind === 'pullRequest' ? [{ thread, conversation: thread.conversation }] : []));
   const open = pullRequests.filter(({ conversation }) => conversation.state === 'OPEN');
   const ciRepo = ctx.ciThreads.find((ci) => ci.seeded && !ci.form && ci.outcome === 'one')?.repo.full_name;
-  const failing = open.find(({ thread }) => thread.notification.repository.full_name === ciRepo) ?? open[0];
+  const inCiRepo = open.filter(({ thread }) => thread.notification.repository.full_name === ciRepo);
+  const failing = inCiRepo.find(({ conversation }) => conversation.author.login === ctx.login) ?? inCiRepo[0] ?? open[0];
   const unchecked = pullRequests.find((pullRequest) => pullRequest !== failing && pullRequest.conversation.state === 'CLOSED') ?? pullRequests.find((pullRequest) => pullRequest !== failing);
   if (failing) {
     failing.conversation.mergeConflicts = true;

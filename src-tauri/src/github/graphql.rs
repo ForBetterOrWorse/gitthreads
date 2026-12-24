@@ -52,6 +52,7 @@ const DISCUSSION_STATE_FIELDS: &str = include_str!("queries/DiscussionStateField
 const ISSUE_BRANCH_FIELDS: &str = include_str!("queries/IssueBranchFields.graphql");
 const PULL_REQUEST_CHECK_STATUS_FIELDS: &str =
     include_str!("queries/PullRequestCheckStatusFields.graphql");
+const COMMIT_PULL_REQUESTS: &str = include_str!("queries/CommitPullRequests.graphql");
 const FIND_DISCUSSION: &str = include_str!("queries/FindDiscussion.graphql");
 const ISSUE_CONVERSATION: &str = include_str!("queries/IssueConversation.graphql");
 const PULL_REQUEST_CONVERSATION: &str = include_str!("queries/PullRequestConversation.graphql");
@@ -492,7 +493,7 @@ fn alias_branch(
     })
 }
 
-/// The draft flag and combined check status of one alias's value of a `CheckStatusBatch` answer.
+/// The state, draft flag, and combined check status of one alias's value of a `CheckStatusBatch` answer.
 fn alias_check_status(
     op: &'static str,
     kind: ActivityKind,
@@ -516,7 +517,9 @@ fn alias_check_status(
             RollupState::Failure | RollupState::Error => ThreadCheckStatus::Failing,
             RollupState::Pending | RollupState::Expected => ThreadCheckStatus::Running,
         });
+    let (state, _, _) = issue_state(&node.state, None, node.is_draft);
     Ok(PullRequestStatus {
+        state,
         is_draft: node.is_draft,
         checks,
     })
@@ -784,8 +787,58 @@ impl GitHubClient {
         split_batch("BranchBatch", items, response, alias_branch)
     }
 
-    /// Reads the draft flag of every pull request and the combined check status of its head commit,
-    /// in one query. Errors split as in `activity_batch`.
+    /// Finds the pull request a workflow run of commit `oid` on `branch` belongs to: one whose head
+    /// is the commit, or that contains it, with `branch` as its head branch. The branch check drops
+    /// the merged pull request GitHub names for a commit on the default branch. A pull request from a
+    /// fork counts only when a pull request started a run of the commit (`from_pull_request`),
+    /// because a fork's branch can share its name with a branch of this repository. `None` unless
+    /// exactly one fits.
+    pub async fn commit_pull_request(
+        &self,
+        token: &SecretString,
+        owner: &str,
+        name: &str,
+        branch: &str,
+        oid: &str,
+        from_pull_request: bool,
+    ) -> Result<Option<LinkedPullRequest>, RequestError> {
+        let data: CommitPullRequestsData = self
+            .graphql(
+                "CommitPullRequests",
+                COMMIT_PULL_REQUESTS,
+                json!({"owner": owner, "name": name, "branch": branch, "oid": oid}),
+                token,
+            )
+            .await?;
+        let repository = data.repository.ok_or(RequestError::NotFound)?;
+        let with_head = repository
+            .pull_requests
+            .into_items()
+            .into_iter()
+            .filter(|node| node.state.head.head_ref_oid.as_deref() == Some(oid));
+        let with_commit = items(
+            repository
+                .object
+                .and_then(|object| object.associated_pull_requests),
+        );
+        let mut found: Vec<CommitPullRequest> = with_head
+            .chain(with_commit)
+            .filter(|node| {
+                node.head_ref_name == branch && (from_pull_request || !node.is_cross_repository)
+            })
+            .collect();
+        found.sort_by_key(|node| node.number);
+        found.dedup_by_key(|node| node.number);
+        let only = if found.len() == 1 { found.pop() } else { None };
+        Ok(only.map(|node| LinkedPullRequest {
+            number: node.number,
+            title: node.title,
+            facts: node.state.into_facts(),
+        }))
+    }
+
+    /// Reads the state and draft flag of every pull request and the combined check status of its
+    /// head commit, in one query. Errors split as in `activity_batch`.
     pub async fn check_status_batch(
         &self,
         token: &SecretString,
@@ -802,6 +855,7 @@ impl GitHubClient {
 /// What can change on an open pull request without a new notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PullRequestStatus {
+    pub state: Option<SubjectState>,
     pub is_draft: bool,
     /// `None` when the head commit has no checks.
     pub checks: Option<ThreadCheckStatus>,
@@ -829,6 +883,44 @@ pub struct StateFacts {
     pub head_oid: Option<String>,
 }
 
+/// The pull request a CI notification's run belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedPullRequest {
+    pub number: i64,
+    pub title: String,
+    pub facts: StateFacts,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommitPullRequestsData {
+    repository: Option<CommitPullRequestsRepository>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommitPullRequestsRepository {
+    pull_requests: Nodes<CommitPullRequest>,
+    /// `null` when the repository doesn't have the commit.
+    object: Option<CommitObject>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommitObject {
+    associated_pull_requests: Option<Nodes<CommitPullRequest>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommitPullRequest {
+    number: i64,
+    title: String,
+    is_cross_repository: bool,
+    head_ref_name: String,
+    #[serde(flatten)]
+    state: IssueState,
+}
+
 #[derive(Debug, Deserialize)]
 struct BranchRepository {
     #[serde(rename = "issueOrPullRequest")]
@@ -850,6 +942,7 @@ struct CheckStatusRepository {
 
 #[derive(Debug, Deserialize)]
 struct CheckStatusNode {
+    state: String,
     #[serde(rename = "isDraft")]
     is_draft: bool,
     commits: CheckStatusCommits,
@@ -2803,6 +2896,7 @@ mod tests {
                 format!("t{index}"),
                 json!({"issueOrPullRequest": {
                     "__typename": "PullRequest",
+                    "state": "OPEN",
                     "isDraft": is_draft,
                     "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]},
                 }}),
@@ -2824,8 +2918,91 @@ mod tests {
             .unwrap();
 
         for ((state, is_draft, checks), outcome) in cases.into_iter().zip(outcomes) {
-            let expected = PullRequestStatus { is_draft, checks };
+            let expected = PullRequestStatus {
+                state: Some(SubjectState::Open),
+                is_draft,
+                checks,
+            };
             assert_eq!(outcome, Ok(expected), "{state:?}");
+        }
+    }
+
+    /// A pull request of the repository, on `branch` with `head` as its newest commit.
+    fn commit_pull_request_json(number: i64, branch: &str, head: &str, is_fork: bool) -> Value {
+        json!({
+            "number": number, "title": "Fix login", "isCrossRepository": is_fork,
+            "headRefName": branch, "headRefOid": head, "viewerDidAuthor": true,
+            "author": {"__typename": "User", "login": "mockuser", "avatarUrl": "https://a/m"},
+            "authorAssociation": "MEMBER", "state": "OPEN", "isDraft": false,
+            "baseRepository": {"viewerPermission": "WRITE"},
+        })
+    }
+
+    #[tokio::test]
+    async fn should_name_the_pull_request_of_a_commit_only_when_exactly_one_fits() {
+        let own = |number| commit_pull_request_json(number, "fix", "abc", false);
+        let fork = || commit_pull_request_json(7, "fix", "abc", true);
+        let moved_on = || commit_pull_request_json(7, "fix", "newer", false);
+        // Each case: pull requests with the branch, pull requests with the commit, whether a pull
+        // request started a run of the commit, and the expected number.
+        let cases = [
+            ("named twice", vec![own(7)], vec![own(7)], false, Some(7)),
+            ("head commit alone", vec![own(7)], vec![], false, Some(7)),
+            (
+                "newer commits since",
+                vec![moved_on()],
+                vec![moved_on()],
+                false,
+                Some(7),
+            ),
+            ("reused branch name", vec![moved_on()], vec![], false, None),
+            (
+                "merged into the branch the run was on",
+                vec![],
+                vec![commit_pull_request_json(7, "other", "abc", false)],
+                false,
+                None,
+            ),
+            ("two fit", vec![own(7), own(8)], vec![], false, None),
+            ("fork, push run", vec![fork()], vec![], false, None),
+            (
+                "fork, pull request run",
+                vec![fork()],
+                vec![],
+                true,
+                Some(7),
+            ),
+        ];
+        for (name, with_branch, with_commit, from_pull_request, expected) in cases {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .and(body_partial_json(json!({
+                    "operationName": "CommitPullRequests",
+                    "variables": {"owner": "o", "name": "r", "branch": "fix", "oid": "abc"},
+                })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": {"repository": {
+                        "pullRequests": {"nodes": with_branch},
+                        "object": {"associatedPullRequests": {"nodes": with_commit}},
+                    }},
+                })))
+                .mount(&server)
+                .await;
+
+            let found = mock_client(&server.uri())
+                .commit_pull_request(
+                    &SecretString::from("ghp_mock"),
+                    "o",
+                    "r",
+                    "fix",
+                    "abc",
+                    from_pull_request,
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(found.map(|found| found.number), expected, "{name}");
         }
     }
 

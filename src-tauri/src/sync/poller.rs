@@ -821,12 +821,13 @@ impl Syncer {
         self.stage = "branch_checks";
         let branches = self.check_branches(token).await;
         self.tolerate_other(branches)?;
-        self.stage = "check_statuses";
-        let statuses = self.check_statuses(token).await;
-        self.tolerate_other(statuses)?;
         self.stage = "ci_links";
         let linked = self.link_ci_threads(token).await;
-        self.tolerate_other(linked)
+        self.tolerate_other(linked)?;
+        // Last, so a CI thread that was just tied to its pull request gets that one's status too.
+        self.stage = "check_statuses";
+        let statuses = self.check_statuses(token).await;
+        self.tolerate_other(statuses)
     }
 
     /// A later stage that fails for another reason leaves its work queued for the next tick. The
@@ -5146,6 +5147,7 @@ mod tests {
                     let rollup = (number == 1).then(|| json!({"state": "FAILURE"}));
                     AliasAnswer::Value(json!({"issueOrPullRequest": {
                         "__typename": "PullRequest",
+                        "state": "OPEN",
                         "isDraft": number == 2,
                         "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]},
                     }}))
@@ -5189,6 +5191,59 @@ mod tests {
         );
         assert_eq!(harness.recorder.badges(), [unread.unwrap()]);
         assert!(harness.recorder.alert_batches().is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_give_a_new_ci_thread_its_pull_requests_check_status_in_the_same_sync() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        arrange_open_pull_requests(&server, &harness).await;
+        harness.seed_values(vec![ci_notification("ci", BRANCH_UPDATED_AT)]);
+        mount_check_status_answer(&server).await;
+        let login = account::get(lock_db(&harness.shared.db).as_ref().unwrap())
+            .unwrap()
+            .unwrap()
+            .account
+            .login;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"workflow_runs": [{
+                    "id": 1, "name": "Notification test", "head_branch": "feat/login-form",
+                    "conclusion": "failure", "updated_at": BRANCH_UPDATED_AT, "run_attempt": 1,
+                    "run_number": 1, "triggering_actor": {"login": login},
+                    "html_url": "https://github.com/o/r/actions/runs/1", "head_sha": "abc",
+                    "event": "pull_request",
+                }]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                json!({"operationName": "CommitPullRequests"}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"repository": {
+                    "pullRequests": {"nodes": [{
+                        "number": 1, "title": "Fix login", "isCrossRepository": false,
+                        "headRefName": "feat/login-form", "headRefOid": "abc",
+                        "viewerDidAuthor": true, "author": null, "authorAssociation": "MEMBER",
+                        "state": "OPEN", "isDraft": false,
+                        "baseRepository": {"viewerPermission": "WRITE"},
+                    }]},
+                    "object": null,
+                }},
+            })))
+            .mount(&server)
+            .await;
+
+        tick(&mut harness.syncer()).await;
+
+        let listed = threads::list_for_ui(lock_db(&harness.shared.db).as_ref().unwrap()).unwrap();
+        let ci = listed.iter().find(|thread| thread.id == "ci").unwrap();
+        assert_eq!(ci.number, Some(1));
+        assert_eq!(ci.check_status, Some(ThreadCheckStatus::Failing));
     }
 
     #[tokio::test]

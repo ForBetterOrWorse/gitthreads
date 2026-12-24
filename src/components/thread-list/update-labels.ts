@@ -1,3 +1,4 @@
+import type { CiRunOutcome } from '../../ipc/bindings/CiRunOutcome';
 import type { UpdateKind } from '../../ipc/bindings/UpdateKind';
 
 /**
@@ -16,6 +17,15 @@ export const UPDATE_LABELS: Record<UpdateKind, string> = {
   reopened: 'Reopened',
   'review-requested': 'Review requested',
   assigned: 'Assigned to you',
+};
+
+/** What a CI notification reports, on a row that shows its pull request. */
+export const CI_OUTCOME_LABELS: Record<CiRunOutcome, string> = {
+  success: 'Workflow succeeded',
+  failure: 'Workflow failed',
+  startupFailure: 'Workflow failed at startup',
+  cancelled: 'Workflow cancelled',
+  skipped: 'Workflow skipped',
 };
 
 /** The newest kind, then a count of the other kinds: "Commented +2". `updates` comes distinct and newest first. */

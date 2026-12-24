@@ -2,6 +2,7 @@
 date: 2026-12-07
 status: accepted
 amends: [2026-12-04-ci-run-matching.md]
+amended-by: [2026-12-24-ci-pull-request-lookup.md]
 ---
 
 # ADR: Stored CI run match

@@ -342,7 +342,10 @@ fn read_lookup(
         conversations::get(conn, thread_id)
             .map_err(storage(DbOp::Read))?
             .filter(|stored| {
-                stored.fetched_for_updated_at == thread.updated_at
+                // New comments on the pull request don't move a CI notification's `updated_at`, so
+                // its copy never counts as current.
+                !thread.is_ci_pull_request
+                    && stored.fetched_for_updated_at == thread.updated_at
                     && stored.format == CONVERSATION_FORMAT
             })
     } else {
@@ -1134,7 +1137,7 @@ mod tests {
     use crate::db::test_support::temp_db;
     use crate::diagnostics::test_log::lines_on_this_thread;
     use crate::dto::{Account, CiConclusion, CiRunOutcome, ConversationItem, SessionStatus};
-    use crate::github::test_support::mock_client;
+    use crate::github::test_support::{linked_pull_request, mock_client};
     use crate::sync::poller::{SleepFuture, TokioSleeper};
     use std::sync::Arc;
 
@@ -2687,9 +2690,53 @@ mod tests {
             "t1",
             ci_match,
             false,
+            None,
             checked_for,
         )
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn should_fetch_the_pull_request_on_every_open_of_a_ci_thread_tied_to_one() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({
+                "operationName": "PullRequestConversation",
+                "variables": {"owner": "o", "name": "r", "number": 7},
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"repository": {"pullRequest": {
+                    "id": "PR_1", "title": "Fix", "number": 7, "state": "OPEN", "isDraft": false,
+                    "merged": false, "url": "https://github.com/o/r/pull/7", "bodyHTML": "",
+                    "projectEvents": {"totalCount": 0},
+                    "createdAt": "2026-12-04T10:00:00Z", "author": null, "headRefName": "fix",
+                    "headRefOid": "abc", "headRef": null, "headRepository": null,
+                    "timelineItems": {
+                        "pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": [],
+                    },
+                }}},
+            })))
+            .mount(&server)
+            .await;
+        let (_dir, db) = ci_thread(CI_TITLE);
+        threads::store_ci_link(
+            lock_db(&db).as_ref().unwrap(),
+            "t1",
+            Some(&stored_run()),
+            true,
+            Some(&linked_pull_request(7, "Fix")),
+            CI_NOTIFIED,
+        )
+        .unwrap();
+
+        for opens in 1..=2 {
+            let conversation = run(&server, &db).await.unwrap();
+
+            assert_eq!(conversation.kind, ConversationKind::PullRequest);
+            assert_eq!(conversation.html_url, "https://github.com/o/r/pull/7");
+            assert_eq!(request_count(&server).await, opens);
+        }
     }
 
     fn stored_run() -> CiMatch {

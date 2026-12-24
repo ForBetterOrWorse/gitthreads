@@ -32,6 +32,7 @@ function pr(id: string, overrides: Partial<Thread> = {}): Thread {
     attention: [],
     isAuthor: true,
     isFromViewerPr: false,
+    ciOutcome: null,
     openedByBot: false,
     subjectState: 'merged',
     isDraft: false,

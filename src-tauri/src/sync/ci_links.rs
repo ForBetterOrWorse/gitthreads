@@ -8,13 +8,15 @@ use tokio::time::Instant;
 
 use super::activity_check::{CheckError, record_run_failure, with_db};
 use crate::conversation::ci_run::{
-    RawRun, RawRunsResponse, is_from_viewer_pr, resolve_match, runs_request_path,
+    RawRun, RawRunsResponse, RunCommit, is_from_viewer_pr, resolve_match, run_commit,
+    runs_request_path,
 };
 use crate::db::account;
-use crate::db::threads;
+use crate::db::threads::{self, CiLinkThread};
 use crate::diagnostics::event::Api;
 use crate::diagnostics::event::CheckKind;
 use crate::github::api_path::ApiPath;
+use crate::github::graphql::LinkedPullRequest;
 use crate::github::limits::RequestError;
 use crate::github::{GitHubClient, record_failure};
 use crate::state::ClosableDb;
@@ -50,12 +52,38 @@ fn is_branch_scoped(error: &RequestError) -> bool {
     }
 }
 
+/// The pull request the runs of `commit` belong to, or `None` when GitHub names none or refuses the
+/// question for this commit, so the thread shows as a workflow run.
+async fn fetch_pull_request(
+    client: &GitHubClient,
+    token: &SecretString,
+    thread: &CiLinkThread,
+    commit: &RunCommit<'_>,
+) -> Result<Option<LinkedPullRequest>, RequestError> {
+    let found = client
+        .commit_pull_request(
+            token,
+            &thread.repo_owner,
+            &thread.repo_name,
+            &thread.title.branch,
+            commit.sha,
+            commit.from_pull_request,
+        )
+        .await;
+    match found {
+        Err(error @ RequestError::GraphQl { .. }) if !error.is_transient() => Ok(None),
+        Err(error) if is_branch_scoped(&error) => Ok(None),
+        found => found,
+    }
+}
+
 /// Looks up the workflow run of up to `LINK_LIMIT` CI threads whose `updated_at` was not looked up
-/// yet, one thread at a time. Threads on the same branch share one request. The run ends early when
-/// the app is stopping or `deadline` has passed (not checked before the first request). `Offline`,
+/// yet, and the pull request the run belongs to, one thread at a time. Threads on the same branch
+/// share one runs request, and those on the same commit of it share one pull request lookup. The
+/// run ends early when the app is stopping or `deadline` has passed (not checked before the first request). `Offline`,
 /// `RateLimited`, and `Unauthorized` end the run and leave the thread queued; a failure tied to one
 /// branch (not found, forbidden, an unreadable body, a 4xx, a refused path) marks its threads
-/// looked up with no match. `changed` is set when a thread moved to or from Your PRs, even when the
+/// looked up with no match. `changed` is set when a thread may list differently, even when the
 /// run ends in an error.
 pub async fn run_links(
     client: &GitHubClient,
@@ -90,6 +118,8 @@ async fn link_threads(
         return Ok(());
     };
     let mut runs_by_path: HashMap<ApiPath, Option<Vec<RawRun>>> = HashMap::new();
+    let mut pull_requests: HashMap<(&str, &str, &str, String), Option<LinkedPullRequest>> =
+        HashMap::new();
     for (index, thread) in queue.iter().enumerate() {
         if index > 0 && Instant::now() >= deadline {
             return Ok(());
@@ -117,15 +147,41 @@ async fn link_threads(
         let ci_match = found.and_then(|(runs, notified_at)| {
             resolve_match(&thread.title, &login, notified_at, runs).ok()
         });
-        let from_viewer_pr = found.is_some_and(|(runs, notified_at)| {
-            is_from_viewer_pr(&thread.title, &login, notified_at, runs)
-        });
+        let commit = found
+            .and_then(|(runs, notified_at)| run_commit(&thread.title, &login, notified_at, runs));
+        let pull_request = match &commit {
+            None => None,
+            Some(commit) => {
+                let key = (
+                    thread.repo_owner.as_str(),
+                    thread.repo_name.as_str(),
+                    thread.title.branch.as_str(),
+                    commit.sha.to_owned(),
+                );
+                match pull_requests.entry(key) {
+                    Entry::Occupied(entry) => entry.into_mut().as_ref(),
+                    Entry::Vacant(entry) => {
+                        let pull_request = fetch_pull_request(client, token, thread, commit)
+                            .await
+                            .map_err(CheckError::Request)?;
+                        entry.insert(pull_request).as_ref()
+                    }
+                }
+            }
+        };
+        let from_viewer_pr = match pull_request {
+            Some(pull_request) => pull_request.facts.is_author,
+            None => found.is_some_and(|(runs, notified_at)| {
+                is_from_viewer_pr(&thread.title, &login, notified_at, runs)
+            }),
+        };
         *changed |= with_db(db, stopped, |conn| {
             threads::store_ci_link(
                 conn,
                 &thread.id,
                 ci_match.as_ref(),
                 from_viewer_pr,
+                pull_request,
                 &thread.updated_at,
             )
         })?;
@@ -140,7 +196,7 @@ mod tests {
     use rusqlite::{Connection, params};
     use serde_json::{Value, json};
     use tempfile::TempDir;
-    use wiremock::matchers::{method, path, query_param};
+    use wiremock::matchers::{body_partial_json, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -329,6 +385,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_put_a_run_in_your_prs_by_the_author_of_its_pull_request() {
+        // The user triggered each run: a push run of their own pull request, and a run they started
+        // again on someone else's.
+        for (event, is_author, stored) in [("push", true, "1"), ("pull_request", false, "0")] {
+            let server = MockServer::start().await;
+            let mut started = run_json();
+            started["event"] = json!(event);
+            mount_runs(&server, runs_of(started)).await;
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .and(body_partial_json(
+                    json!({"operationName": "CommitPullRequests"}),
+                ))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": {"repository": {
+                        "pullRequests": {"nodes": [{
+                            "number": 7, "title": "Fix login", "isCrossRepository": false,
+                            "headRefName": BRANCH, "headRefOid": "abc",
+                            "viewerDidAuthor": is_author, "author": null,
+                            "authorAssociation": "MEMBER", "state": "OPEN", "isDraft": false,
+                            "baseRepository": {"viewerPermission": "WRITE"},
+                        }]},
+                        "object": null,
+                    }},
+                })))
+                .mount(&server)
+                .await;
+            let (_dir, db) = db_with(&[("1", &title(), UPDATED_AT)]);
+
+            run(&server, &db).await.unwrap();
+
+            assert_eq!(column(&db, "1", "ci_pr_number").as_deref(), Some("7"));
+            assert_eq!(
+                column(&db, "1", "ci_from_viewer_pr").as_deref(),
+                Some(stored),
+                "{event}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_find_each_branch_its_own_pull_request_when_both_have_the_same_commit() {
+        let server = MockServer::start().await;
+        for (branch, number) in [("one", 1), ("two", 2)] {
+            let mut run = run_json();
+            run["head_branch"] = json!(branch);
+            Mock::given(method("GET"))
+                .and(path("/repos/o/r/actions/runs"))
+                .and(query_param("branch", branch))
+                .respond_with(runs_of(run))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .and(body_partial_json(json!({"variables": {"branch": branch}})))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": {"repository": {
+                        "pullRequests": {"nodes": [{
+                            "number": number, "title": "Fix login", "isCrossRepository": false,
+                            "headRefName": branch, "headRefOid": "abc",
+                            "viewerDidAuthor": true, "author": null,
+                            "authorAssociation": "MEMBER", "state": "OPEN", "isDraft": false,
+                            "baseRepository": {"viewerPermission": "WRITE"},
+                        }]},
+                        "object": null,
+                    }},
+                })))
+                .mount(&server)
+                .await;
+        }
+        let (_dir, db) = db_with(&[
+            ("1", &title_on("one"), UPDATED_AT),
+            ("2", &title_on("two"), UPDATED_AT),
+        ]);
+
+        run(&server, &db).await.unwrap();
+
+        for id in ["1", "2"] {
+            assert_eq!(column(&db, id, "ci_pr_number").as_deref(), Some(id));
+        }
+    }
+
+    #[tokio::test]
     async fn should_store_no_match_when_the_matched_run_links_off_github() {
         let server = MockServer::start().await;
         let mut foreign = run_json();
@@ -346,7 +485,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_send_one_request_for_threads_on_one_branch_and_store_each_its_own_match() {
+    async fn should_share_lookups_for_threads_on_one_branch_and_store_each_its_own_match() {
         let server = MockServer::start().await;
         let mut lint = run_json();
         lint["id"] = json!(2);
@@ -365,7 +504,8 @@ mod tests {
         let result = run(&server, &db).await;
 
         assert!(result.is_ok());
-        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        // The branch's runs, and the pull request of the commit both runs share.
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
         assert_eq!(column(&db, "test", "ci_run_id").as_deref(), Some("1"));
         assert_eq!(column(&db, "lint", "ci_run_id").as_deref(), Some("2"));
     }
@@ -508,7 +648,11 @@ mod tests {
         let result = run(&server, &db).await;
 
         assert!(result.is_ok());
-        assert_eq!(server.received_requests().await.unwrap().len(), 10);
+        let requests = server.received_requests().await.unwrap();
+        let runs_requests = requests
+            .iter()
+            .filter(|request| request.url.path() == "/repos/o/r/actions/runs");
+        assert_eq!(runs_requests.count(), 10);
         // The newest ten are looked up; the oldest waits for the next run.
         assert_eq!(column(&db, "t01", "ci_pr_checked_for"), None);
         assert!(column(&db, "t02", "ci_pr_checked_for").is_some());

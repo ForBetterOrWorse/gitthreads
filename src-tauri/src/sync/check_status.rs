@@ -22,7 +22,7 @@ pub struct Candidate {
 /// The pull requests a check status run asks about, newest first.
 pub fn candidates(conn: &Connection) -> rusqlite::Result<Vec<Candidate>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT t.id, t.repo_owner, t.repo_name, t.subject_number
+        "SELECT t.id, t.repo_owner, t.repo_name, COALESCE(t.ci_pr_number, t.subject_number)
          FROM thread t
          WHERE {HAS_CHECK_STATUS_SQL}
          ORDER BY t.updated_at DESC, t.id"
@@ -127,6 +127,12 @@ mod tests {
                 true,
             ),
             ("draft", "is_draft = 1", true, true),
+            (
+                "ci_of_pull_request",
+                "subject_type = 'CheckSuite', subject_number = NULL, ci_pr_number = 90",
+                true,
+                true,
+            ),
             ("neither", "is_author = 0", false, false),
             ("closed", "subject_state = 'closed'", false, false),
             ("merged", "subject_state = 'merged'", false, false),
