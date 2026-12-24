@@ -1007,6 +1007,9 @@ const seededCi = {
   none: { workflow: 'Tests', branch: 'fix/flaky-sync' },
 } as const;
 
+/** Branches whose runs a pull request starts, so the app lists their threads in Your PRs. */
+const PULL_REQUEST_CI_BRANCHES: ReadonlySet<string> = new Set([seededCi.one.branch]);
+
 /** One workflow and branch per seeded title form, keyed by `<outcome>#<attempt>`. */
 const seededCiForms: Record<string, { workflow: string; branch: string }> = {
   'succeeded#1': { workflow: 'Release', branch: 'release/2.0' },
@@ -2764,6 +2767,7 @@ interface RunSpec {
   conclusion: RunConclusion;
   attempt: number;
   actor: string;
+  event: 'push' | 'pull_request';
   /** When the run finished, as a time before its notification. */
   finishedMs: number;
 }
@@ -2837,7 +2841,7 @@ function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { wo
   };
   const otherActor = otherUserLogins.find((name) => name !== ctx.login) ?? otherUserLogins[0];
 
-  const addRun = ({ repo, workflow, branch, conclusion, attempt, actor, finishedMs }: RunSpec) => {
+  const addRun = ({ repo, workflow, branch, conclusion, attempt, actor, event, finishedMs }: RunSpec) => {
     runCounter += 1;
     const id = 30_000_000_000 + runCounter;
     const numberKey = `${repo.full_name}/${workflow}`;
@@ -2853,7 +2857,7 @@ function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { wo
       head_sha: headSha,
       head_commit: { id: headSha, message: r.pick(commitMessages) },
       run_number: runNumber,
-      event: 'push',
+      event,
       status: 'completed',
       conclusion,
       run_attempt: attempt,
@@ -2875,7 +2879,8 @@ function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { wo
     if (notifiedMs === undefined) {
       throw new Error(`No thread ${threadId} for its CI runs`);
     }
-    const failed = (offsetSeconds: number, actor = ctx.login): RunSpec => ({ repo, workflow, branch, conclusion, attempt, actor, finishedMs: notifiedMs - offsetSeconds * SECOND_MS });
+    const event = PULL_REQUEST_CI_BRANCHES.has(branch) ? 'pull_request' : 'push';
+    const failed = (offsetSeconds: number, actor = ctx.login): RunSpec => ({ repo, workflow, branch, conclusion, attempt, actor, event, finishedMs: notifiedMs - offsetSeconds * SECOND_MS });
     if (outcome === 'none') {
       addRun(failed(10 * 60));
       continue;

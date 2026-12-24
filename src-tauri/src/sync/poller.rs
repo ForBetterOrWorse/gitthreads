@@ -959,16 +959,21 @@ impl Syncer {
     }
 
     /// Looks up the workflow run of new CI threads, within the same tick budget as the activity
-    /// checks. No list shows the run, so there is no change to announce.
+    /// checks. A run of the user's pull request moves its thread to Your PRs.
     async fn link_ci_threads(&mut self, token: &SecretString) -> Result<(), Failure> {
+        let mut changed = false;
         let result = run_links(
             &self.shared.github,
             token,
             &self.shared.db,
             &self.stopped,
             self.tick_started + self.poll_wait(),
+            &mut changed,
         )
         .await;
+        if changed {
+            self.changes.mark_changed();
+        }
         match result {
             Ok(()) => Ok(()),
             Err(CheckError::Request(error)) => Err(error.into()),

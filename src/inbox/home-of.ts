@@ -39,7 +39,7 @@ export function homeOf(thread: Thread): Home {
   if (thread.attention.some((item) => isWholeThread(item.category))) {
     return 'attention';
   }
-  if (thread.isAuthor && thread.subjectType === 'PullRequest') {
+  if ((thread.isAuthor && thread.subjectType === 'PullRequest') || thread.isFromViewerPr) {
     return 'your-prs';
   }
   if (thread.isAuthor && thread.subjectType === 'Issue') {

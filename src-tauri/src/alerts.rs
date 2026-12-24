@@ -27,7 +27,7 @@ pub enum AlertKind {
     PullRequestMerged,
     PullRequestClosed,
     IssueClosed,
-    /// New activity in an unread authored pull request.
+    /// New activity in an unread authored pull request, or a workflow run of one.
     YourPullRequest,
     /// New activity in an unread authored issue.
     YourIssue,
@@ -123,7 +123,9 @@ pub enum Home {
 pub fn home_of(row: &AlertRow, has_whole_thread_event: bool) -> Home {
     if has_whole_thread_event {
         Home::Attention
-    } else if row.is_author && row.subject_type == SubjectType::PullRequest {
+    } else if (row.is_author && row.subject_type == SubjectType::PullRequest)
+        || row.is_from_viewer_pr
+    {
         Home::YourPrs
     } else if row.is_author && row.subject_type == SubjectType::Issue {
         Home::YourIssues
@@ -170,12 +172,12 @@ impl AlertRules {
             && self.fixed(AlertScope::Category, category.as_str())
     }
 
-    /// Only issues and pull requests are authored lists.
-    pub fn resolve_authored(&self, subject_type: SubjectType) -> bool {
-        let key = match subject_type {
-            SubjectType::PullRequest => YOUR_PRS,
-            SubjectType::Issue => YOUR_ISSUES,
-            _ => return false,
+    /// Only Your PRs and Your issues are authored lists.
+    pub fn resolve_authored(&self, home: Home) -> bool {
+        let key = match home {
+            Home::YourPrs => YOUR_PRS,
+            Home::YourIssues => YOUR_ISSUES,
+            Home::Attention | Home::Repo => return false,
         };
         self.fixed(AlertScope::Group, key)
     }
@@ -191,15 +193,12 @@ impl AlertRules {
     }
 }
 
-/// What new activity in an authored subject alerts as. `None` unless it is a pull request or an issue.
-fn authored_kind(row: &AlertRow) -> Option<AlertKind> {
-    if !row.is_author {
-        return None;
-    }
-    match row.subject_type {
-        SubjectType::PullRequest => Some(AlertKind::YourPullRequest),
-        SubjectType::Issue => Some(AlertKind::YourIssue),
-        _ => None,
+/// What new activity in a thread of an authored list alerts as.
+fn authored_kind(home: Home) -> Option<AlertKind> {
+    match home {
+        Home::YourPrs => Some(AlertKind::YourPullRequest),
+        Home::YourIssues => Some(AlertKind::YourIssue),
+        Home::Attention | Home::Repo => None,
     }
 }
 
@@ -226,7 +225,8 @@ fn closed_kind(row: &AlertRow, previous: Option<&AlertRow>) -> Option<AlertKind>
 ///    has no alert rule and never alerts.
 /// 2. Your PRs and Your issues: an authored pull request or issue that was open before and is now
 ///    merged or closed, or that has new activity while unread, when its group resolves On. A state
-///    that was unknown before is no event.
+///    that was unknown before is no event. A workflow run of the user's pull request counts as new
+///    activity in Your PRs.
 /// 3. Bookmarked: new activity in an unread bookmarked thread, when Bookmarked is On.
 /// 4. Owner or repo: new activity in an unread thread whose home is its repo, when its group,
 ///    owner, and repo rules are all On. A thread lifted to another list alerts through that list.
@@ -287,9 +287,11 @@ pub fn new_alert_items(
                     .map(|category| AlertKind::NeedAttention(*category))
             };
             let authored = || {
+                // An approval request or security alert on the thread does not mute its list.
+                let list = home_of(row, false);
                 closed_kind(row, previous)
-                    .or_else(|| authored_kind(row).filter(|_| is_new_activity))
-                    .filter(|_| rules.resolve_authored(row.subject_type))
+                    .or_else(|| authored_kind(list).filter(|_| is_new_activity))
+                    .filter(|_| rules.resolve_authored(list))
             };
             let bookmarked = || {
                 (row.bookmarked && is_new_activity && rules.resolve_bookmarked())
@@ -458,6 +460,7 @@ mod tests {
             unread: true,
             bookmarked: false,
             is_author: false,
+            is_from_viewer_pr: false,
             subject_type: SubjectType::Issue,
             subject_state: Some(SubjectState::Open),
             repo_full_name: "acme/web".to_owned(),
@@ -567,11 +570,29 @@ mod tests {
     #[test]
     fn should_resolve_authored_subjects_through_their_group() {
         let prs = rules(&[group_on(YOUR_PRS)]);
-        assert!(prs.resolve_authored(SubjectType::PullRequest));
-        assert!(!prs.resolve_authored(SubjectType::Issue));
+        assert!(prs.resolve_authored(Home::YourPrs));
+        assert!(!prs.resolve_authored(Home::YourIssues));
         let issues = rules(&[group_on(YOUR_ISSUES)]);
-        assert!(issues.resolve_authored(SubjectType::Issue));
-        assert!(!issues.resolve_authored(SubjectType::Discussion));
+        assert!(issues.resolve_authored(Home::YourIssues));
+        assert!(!issues.resolve_authored(Home::Repo));
+    }
+
+    #[test]
+    fn should_alert_for_a_workflow_run_of_the_users_pull_request_through_your_prs() {
+        let run = AlertRow {
+            is_from_viewer_pr: true,
+            subject_type: SubjectType::CheckSuite,
+            subject_state: None,
+            activity_at: NEW.to_owned(),
+            ..row("1")
+        };
+        let after = [run];
+
+        assert_eq!(
+            alerts_with(&[], &after, &rules(&[group_on(YOUR_PRS)])),
+            vec![item("1", AlertKind::YourPullRequest)]
+        );
+        assert!(alerts_with(&[], &after, &rules(&[group_on(ORGANIZATIONS)])).is_empty());
     }
 
     #[test]

@@ -488,12 +488,12 @@ mod tests {
     }
 
     #[test]
-    fn should_look_up_linked_ci_threads_again_after_migrating_to_the_run_match() {
+    fn should_look_up_checked_ci_threads_again_after_migrating_to_the_pull_request_flag() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v4.sqlite3");
+        let path = dir.path().join("v15.sqlite3");
         {
             let conn = Connection::open(&path).unwrap();
-            for sql in &MIGRATIONS[..4] {
+            for sql in &MIGRATIONS[..15] {
                 conn.execute_batch(sql).unwrap();
             }
             conn.execute_batch(
@@ -504,19 +504,19 @@ mod tests {
                     1, '2026-11-01T00:00:00Z', 7, '2026-11-01T00:00:00Z');",
             )
             .unwrap();
-            conn.pragma_update(None, "user_version", 4).unwrap();
+            conn.pragma_update(None, "user_version", 15).unwrap();
         }
 
         let conn = open(&path).unwrap();
 
-        let (pr, checked_for, matched): (Option<i64>, Option<String>, Option<String>) = conn
+        let (from_viewer_pr, checked_for): (bool, Option<String>) = conn
             .query_row(
-                "SELECT ci_pr_number, ci_pr_checked_for, ci_run_match FROM thread WHERE id = 't1'",
+                "SELECT ci_from_viewer_pr, ci_pr_checked_for FROM thread WHERE id = 't1'",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        assert_eq!((pr, checked_for, matched), (Some(7), None, None));
+        assert_eq!((from_viewer_pr, checked_for), (false, None));
     }
 
     #[test]

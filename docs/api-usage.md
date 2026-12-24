@@ -68,7 +68,7 @@ A launch sends `GET /user` (1 request) and reads the user's teams (1 request per
 | `FindDiscussion`                      | The number of a discussion, which its notification doesn't carry                                                   | 1 point per search, until the number is found | Background, before its first check. User, when opened without a number |
 | `BranchBatch`                         | Merged pull requests whose branch was deleted on GitHub, for auto-done                                             | 1 point per 100 pull requests                 | Background, every 15 minutes, only while the auto-done switch is on    |
 | `CheckStatusBatch`                    | The check mark and draft icon on rows                                                                              | 1 point per 100 pull requests                 | Background, every poll while the window is visible                     |
-| `GET .../actions/runs`                | The run a new CI thread is about                                                                                   | 1 request per branch with CI thread updates   | Background, after a poll                                               |
+| `GET .../actions/runs`                | The run a new CI thread is about, and whether it belongs to the user's pull request                                | 1 request per branch with CI thread updates   | Background, after a poll                                               |
 
 ### Opening a thread
 

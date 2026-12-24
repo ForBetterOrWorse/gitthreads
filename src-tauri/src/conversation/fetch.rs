@@ -2451,7 +2451,7 @@ mod tests {
             "triggering_actor": {"login": "octo"}, "run_number": 142, "html_url": html_url,
             "head_sha": "a1b2c3d",
             "head_commit": {"message": "fix: handle empty list\n\nlong body"},
-            "run_started_at": "2026-12-04T12:59:26Z",
+            "run_started_at": "2026-12-04T12:59:26Z", "event": "push",
         })
     }
 
@@ -2517,7 +2517,8 @@ mod tests {
                 json!({"id": 5, "name": "CI", "head_branch": "feat/login-form",
                     "conclusion": "failure", "updated_at": "2026-12-04T12:59:52Z", "run_attempt": 1,
                     "triggering_actor": {"login": "other"}, "run_number": 1,
-                    "html_url": "https://github.com/o/r/actions/runs/5", "head_sha": "x"}),
+                    "html_url": "https://github.com/o/r/actions/runs/5", "head_sha": "x",
+                    "event": "push"}),
             ],
         )
         .await;
@@ -2681,7 +2682,14 @@ mod tests {
 
     /// Stores what the link step stores for a CI thread looked up at `checked_for`.
     fn store_link(db: &ClosableDb, ci_match: Option<&CiMatch>, checked_for: &str) {
-        threads::store_ci_link(lock_db(db).as_ref().unwrap(), "t1", ci_match, checked_for).unwrap();
+        threads::store_ci_link(
+            lock_db(db).as_ref().unwrap(),
+            "t1",
+            ci_match,
+            false,
+            checked_for,
+        )
+        .unwrap();
     }
 
     fn stored_run() -> CiMatch {

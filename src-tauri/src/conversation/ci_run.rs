@@ -71,6 +71,8 @@ pub struct RawRun {
     pub head_sha: String,
     pub head_commit: Option<RawRunCommit>,
     pub run_started_at: Option<String>,
+    /// What started the run, such as `push`. A string because GitHub may add values.
+    pub event: String,
 }
 
 /// The Actions runs response.
@@ -178,27 +180,58 @@ pub fn match_runs<'a>(
     notified_at: Timestamp,
     runs: &'a [RawRun],
 ) -> RunMatch<'a> {
-    let earliest = notified_at - WINDOW_BEFORE;
-    let latest = notified_at + WINDOW_AFTER;
-    let mut fitting = runs.iter().filter(|run| {
-        run.name.as_deref() == Some(title.workflow_name.as_str())
-            && run.head_branch.as_deref() == Some(title.branch.as_str())
-            && run.conclusion.as_deref() == Some(title.outcome.github_value())
-            && run.run_attempt == Some(title.attempt)
-            && run
-                .triggering_actor
-                .as_ref()
-                .is_some_and(|actor| actor.login == viewer_login)
-            && run
-                .updated_at
-                .parse::<Timestamp>()
-                .is_ok_and(|at| (earliest..=latest).contains(&at))
-    });
+    let mut fitting = fitting_runs(title, viewer_login, notified_at, runs);
     match (fitting.next(), fitting.next()) {
         (None, _) => RunMatch::None,
         (Some(run), None) => RunMatch::One(run),
         (Some(_), Some(_)) => RunMatch::Many,
     }
+}
+
+fn fitting_runs<'a>(
+    title: &CiTitle,
+    viewer_login: &str,
+    notified_at: Timestamp,
+    runs: &'a [RawRun],
+) -> impl Iterator<Item = &'a RawRun> {
+    let earliest = notified_at - WINDOW_BEFORE;
+    let latest = notified_at + WINDOW_AFTER;
+    runs.iter().filter(move |run| {
+        run.name.as_deref() == Some(title.workflow_name.as_str())
+            && run.head_branch.as_deref() == Some(title.branch.as_str())
+            && run.conclusion.as_deref() == Some(title.outcome.github_value())
+            && run.run_attempt == Some(title.attempt)
+            && is_triggered_by(run, viewer_login)
+            && run
+                .updated_at
+                .parse::<Timestamp>()
+                .is_ok_and(|at| (earliest..=latest).contains(&at))
+    })
+}
+
+fn is_triggered_by(run: &RawRun, login: &str) -> bool {
+    run.triggering_actor
+        .as_ref()
+        .is_some_and(|actor| actor.login == login)
+}
+
+/// Whether a notification is about a pull request the viewer is working on: a run that fits it has
+/// the same commit as a run the viewer triggered through a pull request. The commit ties in
+/// workflows that start on `push`. It also settles a notification that several runs fit, because
+/// `push` and `pull_request` runs of one workflow often finish together.
+pub fn is_from_viewer_pr(
+    title: &CiTitle,
+    viewer_login: &str,
+    notified_at: Timestamp,
+    runs: &[RawRun],
+) -> bool {
+    fitting_runs(title, viewer_login, notified_at, runs).any(|fitting| {
+        runs.iter().any(|run| {
+            PULL_REQUEST_EVENTS.contains(&run.event.as_str())
+                && run.head_sha == fitting.head_sha
+                && is_triggered_by(run, viewer_login)
+        })
+    })
 }
 
 /// The fields of a matched run that the conversation pane shows. `html_url` is on github.com.
@@ -248,6 +281,9 @@ pub fn resolve_match(
     })
 }
 
+/// The run events that a pull request starts.
+const PULL_REQUEST_EVENTS: [&str; 2] = ["pull_request", "pull_request_target"];
+
 const CI_RUNS_PER_PAGE: &str = "30";
 
 /// The request for the completed runs on `branch`. The conversation pane and the sync's
@@ -292,6 +328,63 @@ mod tests {
             head_sha: "abc".to_string(),
             head_commit: None,
             run_started_at: None,
+            event: "push".to_string(),
+        }
+    }
+
+    #[test]
+    fn should_tie_a_notification_to_the_viewers_pull_request_by_commit() {
+        let push = || run(1, "2026-12-04T12:59:52Z");
+        let pull_request = |id: i64, updated_at: &str| RawRun {
+            event: "pull_request".to_string(),
+            ..run(id, updated_at)
+        };
+        let earlier = "2026-12-04T12:50:00Z";
+        let other_commit = RawRun {
+            head_sha: "def".to_string(),
+            ..pull_request(2, earlier)
+        };
+        let other_actor = RawRun {
+            triggering_actor: Some(RawRunActor {
+                login: "someone-else".to_string(),
+            }),
+            ..pull_request(2, earlier)
+        };
+        let cases = [
+            (
+                "pull request run",
+                vec![pull_request(1, "2026-12-04T12:59:52Z")],
+                true,
+            ),
+            ("push run alone", vec![push()], false),
+            (
+                "push run on the pull request's commit",
+                vec![push(), pull_request(2, earlier)],
+                true,
+            ),
+            (
+                "push and pull request runs that both fit",
+                vec![push(), pull_request(2, "2026-12-04T12:59:50Z")],
+                true,
+            ),
+            (
+                "pull request run on another commit",
+                vec![push(), other_commit],
+                false,
+            ),
+            (
+                "pull request run by another person",
+                vec![push(), other_actor],
+                false,
+            ),
+            ("no fitting run", vec![pull_request(1, earlier)], false),
+        ];
+        for (name, runs, expected) in cases {
+            assert_eq!(
+                is_from_viewer_pr(&title(), "octocat", at(NOTIFIED), &runs),
+                expected,
+                "{name}"
+            );
         }
     }
 
