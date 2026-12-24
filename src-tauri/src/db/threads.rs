@@ -520,8 +520,8 @@ pub struct CiLinkThread {
 }
 
 /// CI threads not Done whose workflow run was not looked up at their current `updated_at`, newest
-/// first. A thread whose title is not a CI title is skipped, and does not count toward `limit`.
-pub fn ci_link_queue(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<CiLinkThread>> {
+/// first. A thread whose title is not a CI title is skipped.
+pub fn ci_link_queue(conn: &Connection) -> rusqlite::Result<Vec<CiLinkThread>> {
     let mut stmt = conn.prepare(
         "SELECT id, repo_owner, repo_name, updated_at, subject_title
          FROM thread
@@ -539,7 +539,7 @@ pub fn ci_link_queue(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Ci
             row.get::<_, String>(4)?,
         ))
     })?;
-    let mut queue = Vec::with_capacity(limit);
+    let mut queue = Vec::new();
     for row in rows {
         let (id, repo_owner, repo_name, updated_at, title) = row?;
         let Some(title) = parse_title(&title) else {
@@ -552,11 +552,42 @@ pub fn ci_link_queue(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Ci
             updated_at,
             title,
         });
-        if queue.len() == limit {
-            break;
-        }
     }
     Ok(queue)
+}
+
+/// The numbers of the pull requests that stored CI threads name for a run of commit `head_sha` on
+/// `branch`, Done threads included.
+pub fn ci_pull_request_numbers(
+    conn: &Connection,
+    repo_owner: &str,
+    repo_name: &str,
+    branch: &str,
+    head_sha: &str,
+) -> rusqlite::Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT ci_pr_number, subject_title
+         FROM thread
+         WHERE subject_type = ?1 AND repo_owner = ?2 AND repo_name = ?3 AND ci_run_head_sha = ?4
+           AND ci_pr_number IS NOT NULL",
+    )?;
+    let rows = stmt.query_map(
+        params![
+            SubjectType::CheckSuite.as_str(),
+            repo_owner,
+            repo_name,
+            head_sha
+        ],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+    )?;
+    let mut numbers = Vec::new();
+    for row in rows {
+        let (number, title) = row?;
+        if parse_title(&title).is_some_and(|title| title.branch == branch) {
+            numbers.push(number);
+        }
+    }
+    Ok(numbers)
 }
 
 /// Stores how the run of a CI thread's notification ended, the run it was about (`None` when the
@@ -622,10 +653,12 @@ fn store_ci_pull_request(
 ) -> rusqlite::Result<()> {
     let facts = pull_request.map(|pull_request| &pull_request.facts);
     let author = facts.and_then(|facts| facts.author.as_ref());
+    let bot = facts.and_then(|facts| facts.bot.as_ref());
     conn.execute(
         "UPDATE thread SET ci_pr_number = ?2, ci_pr_title = ?3, is_author = ?4,
             subject_state = ?5, is_draft = ?6, opened_by_bot = ?7, author_login = ?8,
-            author_avatar_url = ?9, author_association = ?10, can_write_base = ?11
+            author_avatar_url = ?9, author_association = ?10, can_write_base = ?11,
+            bot_login = ?12, bot_avatar_url = ?13
          WHERE id = ?1",
         params![
             id,
@@ -636,13 +669,15 @@ fn store_ci_pull_request(
                 .and_then(|facts| facts.state)
                 .map(SubjectState::as_str),
             facts.is_some_and(|facts| facts.is_draft),
-            facts.is_some_and(|facts| facts.bot.is_some()),
+            bot.is_some(),
             author.map(|author| author.login.as_str()),
             author.map(|author| author.avatar_url.as_str()),
             author
                 .and_then(|author| author.association)
                 .map(AuthorAssociation::as_str),
             facts.is_some_and(|facts| facts.can_write_base),
+            bot.map(|bot| bot.login.as_str()),
+            bot.map(|bot| bot.avatar_url.as_str()),
         ],
     )?;
     Ok(())
@@ -2718,6 +2753,37 @@ mod tests {
 
     fn listed_ci_thread(conn: &Connection) -> Thread {
         list_for_ui(conn).unwrap().pop().unwrap()
+    }
+
+    #[test]
+    fn should_store_the_bot_of_a_ci_threads_pull_request_and_clear_it_with_the_link() {
+        let (_dir, conn) = temp_db();
+        insert_ci_thread(&conn);
+        let mut pull_request = linked_pull_request(7, "Bump serde");
+        pull_request.facts.bot = Some(BotAuthor {
+            login: "dependabot".to_owned(),
+            avatar_url: "https://avatars.githubusercontent.com/in/29110".to_owned(),
+        });
+        let stored = |conn: &Connection| {
+            (
+                column::<Option<String>>(conn, "ci", "bot_login"),
+                column::<Option<String>>(conn, "ci", "bot_avatar_url"),
+            )
+        };
+
+        link_ci_thread(&conn, Some(&pull_request));
+
+        assert_eq!(
+            stored(&conn),
+            (
+                Some("dependabot".to_owned()),
+                Some("https://avatars.githubusercontent.com/in/29110".to_owned())
+            )
+        );
+
+        link_ci_thread(&conn, None);
+
+        assert_eq!(stored(&conn), (None, None));
     }
 
     #[test]

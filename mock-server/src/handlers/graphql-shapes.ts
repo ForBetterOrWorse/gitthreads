@@ -924,7 +924,7 @@ export function issueBranchShape(conversation: MockIssueConversation | MockPullR
   };
 }
 
-/** A pull request in a `CommitPullRequests` answer, as if `headRefName` were its branch and `headRefOid` that branch's newest commit. */
+/** A pull request in a `CommitPullRequests` or `BranchPullRequestsBatch` answer, as if `headRefName` were its branch and `headRefOid` that branch's newest commit. */
 export function commitPullRequestShape(pullRequest: MockPullRequestConversation, login: string, headRefName: string, headRefOid: string) {
   return {
     number: pullRequest.number,

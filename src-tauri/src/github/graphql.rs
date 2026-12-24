@@ -52,7 +52,14 @@ const DISCUSSION_STATE_FIELDS: &str = include_str!("queries/DiscussionStateField
 const ISSUE_BRANCH_FIELDS: &str = include_str!("queries/IssueBranchFields.graphql");
 const PULL_REQUEST_CHECK_STATUS_FIELDS: &str =
     include_str!("queries/PullRequestCheckStatusFields.graphql");
-const COMMIT_PULL_REQUESTS: &str = include_str!("queries/CommitPullRequests.graphql");
+const COMMIT_PULL_REQUEST_FIELDS: &str = include_str!("queries/CommitPullRequestFields.graphql");
+const COMMIT_PULL_REQUESTS: &str = concat!(
+    include_str!("queries/CommitPullRequests.graphql"),
+    "\n",
+    include_str!("queries/CommitPullRequestFields.graphql"),
+);
+/// The most pull requests `BranchPullRequestsBatch` reads per branch.
+const BRANCH_PAGE: usize = 10;
 const FIND_DISCUSSION: &str = include_str!("queries/FindDiscussion.graphql");
 const ISSUE_CONVERSATION: &str = include_str!("queries/IssueConversation.graphql");
 const PULL_REQUEST_CONVERSATION: &str = include_str!("queries/PullRequestConversation.graphql");
@@ -325,6 +332,14 @@ pub struct ActivityRead<'a> {
     pub anchor: Option<&'a str>,
 }
 
+/// One branch of a repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BranchRef<'a> {
+    pub owner: &'a str,
+    pub name: &'a str,
+    pub branch: &'a str,
+}
+
 fn alias(index: usize) -> String {
     format!("t{index}")
 }
@@ -386,17 +401,80 @@ fn batch_query(
         variables.insert(format!("n{index}"), json!(item.name));
         variables.insert(format!("k{index}"), json!(item.number));
     }
+    let fragments = ActivityKind::ALL
+        .into_iter()
+        .filter(|kind| items.iter().any(|item| item.kind == *kind))
+        .map(|kind| kind.fragment(shape));
+    let query = batch_document(operation, &params, &fields, fragments);
+    (query, Value::Object(variables))
+}
+
+/// The text of a batch query: its variables, the aliased fields, and the fragments they use.
+fn batch_document(
+    operation: &str,
+    params: &[String],
+    fields: &str,
+    fragments: impl IntoIterator<Item = &'static str>,
+) -> String {
     let mut query = format!(
         "query {operation}({}) {{\n  rateLimit {{ cost remaining }}\n{fields}}}\n",
         params.join(", ")
     );
-    for kind in ActivityKind::ALL {
-        if items.iter().any(|item| item.kind == kind) {
-            query.push('\n');
-            query.push_str(kind.fragment(shape));
-        }
+    for fragment in fragments {
+        query.push('\n');
+        query.push_str(fragment);
     }
+    query
+}
+
+/// The `BranchPullRequestsBatch` query and its variables: one aliased `repository` field per
+/// branch. Owner, name, and branch travel only as variables.
+fn branch_pull_requests_batch_query(branches: &[BranchRef<'_>]) -> (String, Value) {
+    assert!(!branches.is_empty(), "a batch needs at least one branch");
+    let mut params = Vec::with_capacity(branches.len());
+    let mut fields = String::new();
+    let mut variables = serde_json::Map::new();
+    for (index, branch) in branches.iter().enumerate() {
+        params.push(format!(
+            "$o{index}: String!, $n{index}: String!, $b{index}: String!"
+        ));
+        fields.push_str(&format!(
+            "  {alias}: repository(owner: $o{index}, name: $n{index}) {{ pullRequests(headRefName: $b{index}, first: {BRANCH_PAGE}, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{ nodes {{ ...CommitPullRequestFields }} }} }}\n",
+            alias = alias(index),
+        ));
+        variables.insert(format!("o{index}"), json!(branch.owner));
+        variables.insert(format!("n{index}"), json!(branch.name));
+        variables.insert(format!("b{index}"), json!(branch.branch));
+    }
+    let query = batch_document(
+        "BranchPullRequestsBatch",
+        &params,
+        &fields,
+        [COMMIT_PULL_REQUEST_FIELDS],
+    );
     (query, Value::Object(variables))
+}
+
+/// The pull requests of one alias's value of a `BranchPullRequestsBatch` answer.
+fn alias_branch_pull_requests(
+    op: &'static str,
+    value: Value,
+) -> Result<BranchPullRequests, RequestError> {
+    let nodes = read_alias(op, value, |repository: BranchPullRequestsRepository| {
+        Some(repository.pull_requests)
+    })?;
+    let full_page = nodes
+        .nodes
+        .as_ref()
+        .is_some_and(|nodes| nodes.len() >= BRANCH_PAGE);
+    Ok(BranchPullRequests {
+        pull_requests: nodes
+            .into_items()
+            .into_iter()
+            .map(BranchPullRequest::from)
+            .collect(),
+        full_page,
+    })
 }
 
 /// The node of one alias's value, read as the repository `R` holds it. A null repository or node is
@@ -526,15 +604,28 @@ fn alias_check_status(
 }
 
 /// Splits a batch response into one result per item, converting each alias's value with `convert`.
-/// Errors under an alias belong to that item. Errors under no alias end the whole batch only when
-/// `data` is null.
+/// Errors split as in `split_aliases`.
 fn split_batch<T>(
     op: &'static str,
     items: &[ActivityItem<'_>],
     response: GraphQlResponse,
     convert: fn(&'static str, ActivityKind, Value) -> Result<T, RequestError>,
 ) -> Result<Vec<Result<T, RequestError>>, RequestError> {
-    let aliases: Vec<String> = (0..items.len()).map(alias).collect();
+    let values = split_aliases(items.len(), response)?;
+    Ok(items
+        .iter()
+        .zip(values)
+        .map(|(item, value)| convert(op, item.kind, value?))
+        .collect())
+}
+
+/// Splits a batch response of `count` aliases into the value of each. Errors under an alias belong
+/// to that alias. Errors under no alias end the whole batch only when `data` is null.
+fn split_aliases(
+    count: usize,
+    response: GraphQlResponse,
+) -> Result<Vec<Result<Value, RequestError>>, RequestError> {
+    let aliases: Vec<String> = (0..count).map(alias).collect();
     let (scoped, unscoped): (Vec<GraphQlError>, Vec<GraphQlError>) =
         response.errors.into_iter().partition(|error| {
             error
@@ -555,10 +646,9 @@ fn split_batch<T>(
         Some(_) => return Err(unexpected_body()),
     };
     let mut scoped: Vec<Option<GraphQlError>> = scoped.into_iter().map(Some).collect();
-    Ok(items
+    Ok(aliases
         .iter()
-        .zip(&aliases)
-        .map(|(item, alias)| {
+        .map(|alias| {
             let errors: Vec<GraphQlError> = scoped
                 .iter_mut()
                 .filter(|error| error.as_ref().and_then(GraphQlError::root_key) == Some(alias))
@@ -567,8 +657,7 @@ fn split_batch<T>(
             if !errors.is_empty() {
                 return Err(map_errors(errors));
             }
-            let value = data.remove(alias).ok_or_else(unexpected_body)?;
-            convert(op, item.kind, value)
+            data.remove(alias).ok_or_else(unexpected_body)
         })
         .collect())
 }
@@ -787,54 +876,61 @@ impl GitHubClient {
         split_batch("BranchBatch", items, response, alias_branch)
     }
 
-    /// Finds the pull request a workflow run of commit `oid` on `branch` belongs to: one whose head
-    /// is the commit, or that contains it, with `branch` as its head branch. The branch check drops
-    /// the merged pull request GitHub names for a commit on the default branch. A pull request from a
-    /// fork counts only when a pull request started a run of the commit (`from_pull_request`),
-    /// because a fork's branch can share its name with a branch of this repository. `None` unless
-    /// exactly one fits.
+    /// Reads the pull requests that use each branch as their head branch, up to `BRANCH_PAGE` per
+    /// branch, the most recently updated first, in one query. Errors split as in `activity_batch`.
+    pub async fn branch_pull_requests_batch(
+        &self,
+        token: &SecretString,
+        branches: &[BranchRef<'_>],
+    ) -> Result<Vec<Result<BranchPullRequests, RequestError>>, RequestError> {
+        const OPERATION: &str = "BranchPullRequestsBatch";
+        let (query, variables) = branch_pull_requests_batch_query(branches);
+        let response = self
+            .send_graphql(OPERATION, &query, variables, token)
+            .await?;
+        Ok(split_aliases(branches.len(), response)?
+            .into_iter()
+            .map(|value| alias_branch_pull_requests(OPERATION, value?))
+            .collect())
+    }
+
+    /// Finds the pull request a workflow run of commit `oid` on `branch` belongs to, among those
+    /// GitHub names for the commit and those of `with_branch`, the pull requests using the branch,
+    /// whose head is the commit. Only one that `fits` counts, which drops the merged pull request
+    /// GitHub names for a commit on the default branch. `None` unless exactly one fits.
     pub async fn commit_pull_request(
         &self,
         token: &SecretString,
-        owner: &str,
-        name: &str,
-        branch: &str,
+        branch: BranchRef<'_>,
         oid: &str,
         from_pull_request: bool,
+        with_branch: &[BranchPullRequest],
     ) -> Result<Option<LinkedPullRequest>, RequestError> {
         let data: CommitPullRequestsData = self
             .graphql(
                 "CommitPullRequests",
                 COMMIT_PULL_REQUESTS,
-                json!({"owner": owner, "name": name, "branch": branch, "oid": oid}),
+                json!({"owner": branch.owner, "name": branch.name, "oid": oid}),
                 token,
             )
             .await?;
         let repository = data.repository.ok_or(RequestError::NotFound)?;
-        let with_head = repository
-            .pull_requests
-            .into_items()
-            .into_iter()
-            .filter(|node| node.state.head.head_ref_oid.as_deref() == Some(oid));
         let with_commit = items(
             repository
                 .object
                 .and_then(|object| object.associated_pull_requests),
         );
-        let mut found: Vec<CommitPullRequest> = with_head
-            .chain(with_commit)
-            .filter(|node| {
-                node.head_ref_name == branch && (from_pull_request || !node.is_cross_repository)
-            })
+        let mut found: Vec<BranchPullRequest> = with_branch
+            .iter()
+            .filter(|found| found.has_head(oid))
+            .cloned()
+            .chain(with_commit.into_iter().map(BranchPullRequest::from))
+            .filter(|found| found.fits(branch.branch, from_pull_request))
             .collect();
-        found.sort_by_key(|node| node.number);
-        found.dedup_by_key(|node| node.number);
+        found.sort_by_key(|found| found.pull_request.number);
+        found.dedup_by_key(|found| found.pull_request.number);
         let only = if found.len() == 1 { found.pop() } else { None };
-        Ok(only.map(|node| LinkedPullRequest {
-            number: node.number,
-            title: node.title,
-            facts: node.state.into_facts(),
-        }))
+        Ok(only.map(|found| found.pull_request))
     }
 
     /// Reads the state and draft flag of every pull request and the combined check status of its
@@ -891,6 +987,57 @@ pub struct LinkedPullRequest {
     pub facts: StateFacts,
 }
 
+/// The pull requests that use one branch as their head branch.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BranchPullRequests {
+    pub pull_requests: Vec<BranchPullRequest>,
+    /// Whether GitHub may have more than it listed.
+    pub full_page: bool,
+}
+
+/// A pull request with what decides whether a run on a branch can be its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchPullRequest {
+    pub pull_request: LinkedPullRequest,
+    head_branch: String,
+    /// Whether its head branch is in a fork.
+    is_fork: bool,
+}
+
+impl BranchPullRequest {
+    /// Whether a run on `branch` can belong to it: `branch` is its head branch, and for a fork a
+    /// pull request started a run of the commit (`from_pull_request`), because a fork's branch can
+    /// share its name with a branch of this repository.
+    pub fn fits(&self, branch: &str, from_pull_request: bool) -> bool {
+        self.head_branch == branch && (from_pull_request || !self.is_fork)
+    }
+
+    /// Whether `oid` is its newest commit.
+    pub fn has_head(&self, oid: &str) -> bool {
+        self.pull_request.facts.head_oid.as_deref() == Some(oid)
+    }
+}
+
+impl From<CommitPullRequest> for BranchPullRequest {
+    fn from(node: CommitPullRequest) -> Self {
+        Self {
+            pull_request: LinkedPullRequest {
+                number: node.number,
+                title: node.title,
+                facts: node.state.into_facts(),
+            },
+            head_branch: node.head_ref_name,
+            is_fork: node.is_cross_repository,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BranchPullRequestsRepository {
+    pull_requests: Nodes<CommitPullRequest>,
+}
+
 #[derive(Debug, Deserialize)]
 struct CommitPullRequestsData {
     repository: Option<CommitPullRequestsRepository>,
@@ -899,7 +1046,6 @@ struct CommitPullRequestsData {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CommitPullRequestsRepository {
-    pull_requests: Nodes<CommitPullRequest>,
     /// `null` when the repository doesn't have the commit.
     object: Option<CommitObject>,
 }
@@ -2281,6 +2427,43 @@ mod tests {
     }
 
     #[test]
+    fn should_ask_about_one_alias_per_branch_with_owner_name_and_branch_as_variables() {
+        let branch = |owner, branch| BranchRef {
+            owner,
+            name: "r",
+            branch,
+        };
+
+        let (query, variables) =
+            branch_pull_requests_batch_query(&[branch("o", "fix"), branch("p", "x\") { evil }")]);
+
+        let compacted = compact(&query);
+        assert!(query.starts_with(
+            "query BranchPullRequestsBatch($o0: String!, $n0: String!, $b0: String!, $o1: String!, $n1: String!, $b1: String!) {"
+        ));
+        assert!(compacted.contains("rateLimit{costremaining}"));
+        for index in 0..2 {
+            assert!(compacted.contains(&format!(
+                "t{index}:repository(owner:$o{index},name:$n{index}){{pullRequests(headRefName:$b{index},first:10,orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{...CommitPullRequestFields}}}}}}"
+            )));
+        }
+        assert_eq!(
+            query
+                .matches("fragment CommitPullRequestFields on PullRequest")
+                .count(),
+            1
+        );
+        assert!(!query.contains("evil"));
+        assert_eq!(
+            variables,
+            json!({
+                "o0": "o", "n0": "r", "b0": "fix",
+                "o1": "p", "n1": "r", "b1": "x\") { evil }",
+            })
+        );
+    }
+
+    #[test]
     fn should_leave_out_the_fragment_of_a_kind_the_batch_does_not_use() {
         let (issues, _) = activity_batch_query(&[item("o", 1, ActivityKind::IssueOrPullRequest)]);
         let (discussions, _) = activity_batch_query(&[item("o", 1, ActivityKind::Discussion)]);
@@ -2979,25 +3162,36 @@ mod tests {
                 .and(path("/graphql"))
                 .and(body_partial_json(json!({
                     "operationName": "CommitPullRequests",
-                    "variables": {"owner": "o", "name": "r", "branch": "fix", "oid": "abc"},
+                    "variables": {"owner": "o", "name": "r", "oid": "abc"},
                 })))
                 .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                     "data": {"repository": {
-                        "pullRequests": {"nodes": with_branch},
                         "object": {"associatedPullRequests": {"nodes": with_commit}},
                     }},
                 })))
                 .mount(&server)
                 .await;
 
+            let with_branch: Vec<BranchPullRequest> = with_branch
+                .into_iter()
+                .map(|node| {
+                    serde_json::from_value::<CommitPullRequest>(node)
+                        .unwrap()
+                        .into()
+                })
+                .collect();
+
             let found = mock_client(&server.uri())
                 .commit_pull_request(
                     &SecretString::from("ghp_mock"),
-                    "o",
-                    "r",
-                    "fix",
+                    BranchRef {
+                        owner: "o",
+                        name: "r",
+                        branch: "fix",
+                    },
                     "abc",
                     from_pull_request,
+                    &with_branch,
                 )
                 .await
                 .unwrap();

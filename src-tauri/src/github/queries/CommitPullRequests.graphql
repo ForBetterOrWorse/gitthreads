@@ -1,14 +1,9 @@
-query CommitPullRequests($owner: String!, $name: String!, $branch: String!, $oid: GitObjectID!) {
+query CommitPullRequests($owner: String!, $name: String!, $oid: GitObjectID!) {
   rateLimit {
     cost
     remaining
   }
   repository(owner: $owner, name: $name) {
-    pullRequests(headRefName: $branch, first: 10, orderBy: { field: UPDATED_AT, direction: DESC }) {
-      nodes {
-        ...CommitPullRequestFields
-      }
-    }
     object(oid: $oid) {
       ... on Commit {
         associatedPullRequests(first: 10) {
@@ -18,25 +13,5 @@ query CommitPullRequests($owner: String!, $name: String!, $branch: String!, $oid
         }
       }
     }
-  }
-}
-
-fragment CommitPullRequestFields on PullRequest {
-  number
-  title
-  isCrossRepository
-  headRefName
-  headRefOid
-  viewerDidAuthor
-  author {
-    __typename
-    login
-    avatarUrl
-  }
-  authorAssociation
-  state
-  isDraft
-  baseRepository {
-    viewerPermission
   }
 }

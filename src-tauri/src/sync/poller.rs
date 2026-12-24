@@ -2850,9 +2850,31 @@ mod tests {
         value
     }
 
+    /// Names a fork's pull request on the branch of `ci_notification`, so linking it goes on to
+    /// read the branch's runs.
+    async fn mount_ci_branch_pull_request(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                json!({"operationName": "BranchPullRequestsBatch"}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"t0": {"pullRequests": {"nodes": [{
+                    "number": 1, "title": "Fix login", "isCrossRepository": true,
+                    "headRefName": "feat/login-form", "headRefOid": "abc",
+                    "viewerDidAuthor": false, "author": null, "authorAssociation": "NONE",
+                    "state": "OPEN", "isDraft": false,
+                    "baseRepository": {"viewerPermission": "READ"},
+                }]}}},
+            })))
+            .mount(server)
+            .await;
+    }
+
     #[tokio::test]
     async fn should_walk_once_and_poll_afterwards_when_ci_linking_keeps_failing() {
         let server = start_server().await;
+        mount_ci_branch_pull_request(&server).await;
         mount_signed_in_basics(&server).await;
         Mock::given(method("GET"))
             .and(path("/repos/o/r/actions/runs"))
@@ -2901,6 +2923,7 @@ mod tests {
     #[tokio::test]
     async fn should_wake_the_action_queue_when_only_ci_linking_fails() {
         let server = start_server().await;
+        mount_ci_branch_pull_request(&server).await;
         mount_single_page_inbox(&server, &[("1", "2026-11-16T06:00:00Z")], "\"e1\"").await;
         Mock::given(method("GET"))
             .and(path("/repos/o/r/actions/runs"))
@@ -5221,10 +5244,10 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/graphql"))
             .and(body_partial_json(
-                json!({"operationName": "CommitPullRequests"}),
+                json!({"operationName": "BranchPullRequestsBatch"}),
             ))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": {"repository": {
+                "data": {"t0": {
                     "pullRequests": {"nodes": [{
                         "number": 1, "title": "Fix login", "isCrossRepository": false,
                         "headRefName": "feat/login-form", "headRefOid": "abc",
@@ -5232,7 +5255,6 @@ mod tests {
                         "state": "OPEN", "isDraft": false,
                         "baseRepository": {"viewerPermission": "WRITE"},
                     }]},
-                    "object": null,
                 }},
             })))
             .mount(&server)

@@ -16,7 +16,9 @@ const queries: Record<string, string> = {
   DiscussionConversation: 'query DiscussionConversation($owner: String!, $name: String!, $number: Int!, $after: String) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { discussion(number: $number) { title } } }',
   CommitConversation: 'query CommitConversation($owner: String!, $name: String!, $oid: GitObjectID!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { object(oid: $oid) { oid } } }',
   CommitPullRequests:
-    'query CommitPullRequests($owner: String!, $name: String!, $branch: String!, $oid: GitObjectID!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { pullRequests(headRefName: $branch, first: 10) { nodes { number } } } }',
+    'query CommitPullRequests($owner: String!, $name: String!, $oid: GitObjectID!) { rateLimit { cost remaining } repository(owner: $owner, name: $name) { object(oid: $oid) { ... on Commit { associatedPullRequests(first: 10) { nodes { number } } } } } }',
+  BranchPullRequestsBatch:
+    'query BranchPullRequestsBatch($o0: String!, $n0: String!, $b0: String!, $o1: String!, $n1: String!, $b1: String!) { rateLimit { cost remaining } t0: repository(owner: $o0, name: $n0) { pullRequests(headRefName: $b0, first: 10, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { number } } } t1: repository(owner: $o1, name: $n1) { pullRequests(headRefName: $b1, first: 10, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { number } } } }',
   FindDiscussion: 'query FindDiscussion($query: String!) { rateLimit { cost remaining } search(type: DISCUSSION, first: 5, query: $query) { nodes { ... on Discussion { number } } } }',
   DeleteRef: 'mutation DeleteRef($refId: ID!) { deleteRef(input: { refId: $refId }) { clientMutationId } }',
 };
@@ -266,12 +268,29 @@ describe('CommitPullRequests', () => {
     }
     const token = account === 'mainuser' ? 'ghp_mainuser' : 'ghp_otheruser';
 
-    const { body } = await run(state, 'CommitPullRequests', { ...split(workflowRun.repository.full_name), branch: workflowRun.head_branch, oid: workflowRun.head_sha }, { token });
+    const { body } = await run(state, 'CommitPullRequests', { ...split(workflowRun.repository.full_name), oid: workflowRun.head_sha }, { token });
 
-    const [found] = body.data?.repository.pullRequests.nodes ?? [];
+    const [found] = body.data?.repository.object.associatedPullRequests.nodes ?? [];
     const { conversation } = threadOfKind(state.accounts[account].inbox, 'pullRequest', ({ htmlUrl }) => htmlUrl.endsWith(`${workflowRun.repository.full_name}/pull/${found.number}`));
     expect(conversation.checks?.state).toBe('FAILURE');
-    expect(body.data?.repository.pullRequests.nodes).toEqual([expect.objectContaining({ viewerDidAuthor: true, state: 'OPEN', headRefName: workflowRun.head_branch, headRefOid: workflowRun.head_sha })]);
+    expect(body.data?.repository.object.associatedPullRequests.nodes).toEqual([expect.objectContaining({ viewerDidAuthor: true, state: 'OPEN', headRefName: workflowRun.head_branch, headRefOid: workflowRun.head_sha })]);
+  });
+});
+
+describe('BranchPullRequestsBatch', () => {
+  it("should answer each branch with the pull request of its run, whose newest commit is the run's, and a missing repository with its own error", async () => {
+    const state = createState();
+    const workflowRun = state.accounts.mainuser.inbox.workflowRuns.find((candidate) => candidate.event === 'pull_request');
+    if (!workflowRun) {
+      throw new Error('No pull request run in the seeded inbox');
+    }
+    const { owner, name } = split(workflowRun.repository.full_name);
+
+    const { body } = await run(state, 'BranchPullRequestsBatch', { o0: owner, n0: name, b0: workflowRun.head_branch, o1: owner, n1: 'no-such-repository', b1: 'main' });
+
+    expect(body.data?.t0.pullRequests.nodes).toEqual([expect.objectContaining({ headRefName: workflowRun.head_branch, headRefOid: workflowRun.head_sha })]);
+    expect(body.data?.t1).toBeNull();
+    expect(body.errors).toEqual([expect.objectContaining({ type: 'NOT_FOUND', path: ['t1'] })]);
   });
 });
 
