@@ -315,7 +315,7 @@ Zustand stores in `src/store/` hold the UI's state, and components read them thr
 
 ### Held changes
 
-The list must not move while the user reads it, so `inbox-store` keeps two snapshots: what the screen shows and the newest data. A held sync copies only check statuses and draft flags onto the shown snapshot. Why the app holds changes, and what it blocks, is in `docs/behavior.md`, "New notifications and posts".
+The list must not move while the user reads it, so `inbox-store` keeps two snapshots: what the screen shows and the newest data. A held sync copies onto the shown snapshot only what brings nothing new to read, such as a check status or a row that left the inbox (`takeSilentChanges`). Why the app holds changes, and what it blocks, is in `docs/behavior.md`, "New notifications and posts".
 
 ### Optimistic actions
 
