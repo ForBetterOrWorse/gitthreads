@@ -438,6 +438,7 @@ pub(crate) mod test_support {
                 head_branch_exists: None,
                 head_branch_deletable: None,
                 head_oid: None,
+                labels: None,
             },
         }
     }

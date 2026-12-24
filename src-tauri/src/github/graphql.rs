@@ -538,6 +538,7 @@ fn alias_state(
                 head_branch_exists: None,
                 head_branch_deletable: None,
                 head_oid: None,
+                labels: None,
             })
         }
     }
@@ -977,6 +978,9 @@ pub struct StateFacts {
     pub head_branch_deletable: Option<bool>,
     /// The pull request's head commit id. `None` for an issue or a discussion.
     pub head_oid: Option<String>,
+    /// The label names. `None` when unknown: a discussion, or a pull request read by a query that
+    /// doesn't ask for them.
+    pub labels: Option<Vec<String>>,
 }
 
 /// The pull request a CI notification's run belongs to.
@@ -1153,6 +1157,22 @@ struct IssueState {
     /// Only a pull request has any of it.
     #[serde(flatten)]
     head: HeadBranchFields,
+    labels: Option<Nodes<Label>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Label {
+    name: String,
+}
+
+fn label_names(labels: Option<Nodes<Label>>) -> Option<Vec<String>> {
+    labels.map(|labels| {
+        labels
+            .into_items()
+            .into_iter()
+            .map(|label| label.name)
+            .collect()
+    })
 }
 
 impl IssueState {
@@ -1173,6 +1193,7 @@ impl IssueState {
             head_branch_exists: head_branch_exists(state, self.head.head_ref.is_some()),
             head_branch_deletable: head_branch_deletable(state, &self.head),
             head_oid: self.head.head_ref_oid,
+            labels: label_names(self.labels),
         }
     }
 }
@@ -1550,6 +1571,7 @@ struct IssueOrPullRequest {
     /// Only a pull request has any of it.
     #[serde(flatten)]
     head: HeadBranchFields,
+    labels: Option<Nodes<Label>>,
     body: String,
     #[serde(rename = "createdAt")]
     created_at: String,
@@ -1692,6 +1714,7 @@ fn facts(
         head_branch_deletable: None,
         head_oid: None,
         head_commit: None,
+        labels: None,
         latest_comment_body: newest_comment_body(&events),
         events,
         window_start,
@@ -1853,6 +1876,7 @@ impl IssueOrPullRequest {
                 head_branch_deletable,
                 head_oid: subject.head.head_ref_oid,
                 head_commit,
+                labels: label_names(subject.labels),
                 can_write_base: can_write_base(subject.base_repository.as_ref()),
                 ..facts(
                     subject.viewer_did_author,
@@ -3121,6 +3145,17 @@ mod tests {
         })
     }
 
+    #[test]
+    fn should_leave_the_labels_unknown_for_a_pull_request_read_without_them() {
+        let node = commit_pull_request_json(7, "fix", "abc", false);
+
+        let found: BranchPullRequest = serde_json::from_value::<CommitPullRequest>(node)
+            .unwrap()
+            .into();
+
+        assert_eq!(found.pull_request.facts.labels, None);
+    }
+
     #[tokio::test]
     async fn should_name_the_pull_request_of_a_commit_only_when_exactly_one_fits() {
         let own = |number| commit_pull_request_json(number, "fix", "abc", false);
@@ -3234,6 +3269,7 @@ mod tests {
             head_branch_exists: (state == SubjectState::Merged).then_some(false),
             head_branch_deletable: (state == SubjectState::Merged).then_some(false),
             head_oid: None,
+            labels: None,
         }
     }
 
@@ -3604,6 +3640,7 @@ mod tests {
                 head_branch_exists: None,
                 head_branch_deletable: None,
                 head_oid: None,
+                labels: None,
             })
         );
         assert!(matches!(outcomes[6], Err(RequestError::NotFound)));

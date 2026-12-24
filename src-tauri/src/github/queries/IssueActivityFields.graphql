@@ -8,6 +8,11 @@ fragment IssueActivityFields on IssueOrPullRequest {
       avatarUrl
     }
     authorAssociation
+    labels(first: 100) {
+      nodes {
+        name
+      }
+    }
     state
     stateReason
     status {
@@ -27,6 +32,11 @@ fragment IssueActivityFields on IssueOrPullRequest {
       avatarUrl
     }
     authorAssociation
+    labels(first: 100) {
+      nodes {
+        name
+      }
+    }
     state
     isDraft
     headRefOid

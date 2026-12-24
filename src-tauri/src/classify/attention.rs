@@ -217,6 +217,8 @@ pub struct ActivityFacts {
     pub head_oid: Option<String>,
     /// The pull request's newest commit. `None` for an issue or a discussion.
     pub head_commit: Option<HeadCommit>,
+    /// The label names. `None` for a discussion.
+    pub labels: Option<Vec<String>>,
     pub events: Vec<ActivityEvent>,
     /// Set only when GitHub has top-level items older than the ones fetched: the `created_at` of the
     /// oldest top-level item fetched. Events before it are unknown.
@@ -806,6 +808,7 @@ mod tests {
             head_branch_exists: None,
             head_branch_deletable: None,
             head_oid: None,
+            labels: None,
             head_commit: None,
             events,
             window_start: window_start.map(str::to_owned),

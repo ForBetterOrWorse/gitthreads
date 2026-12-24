@@ -9,6 +9,8 @@ ALTER TABLE thread ADD COLUMN can_write_base INTEGER NOT NULL DEFAULT 0;
 -- The combined result of the checks on a pull request's head commit: `passing`, `failing`, or
 -- `running`. NULL when unknown.
 ALTER TABLE thread ADD COLUMN check_status TEXT;
+-- Label names as a JSON array. NULL until a check reads them. Derived from GitHub.
+ALTER TABLE thread ADD COLUMN labels TEXT;
 
 -- A row shows only with an `activity_at`, and no activity check reads a Done row, so each Done row
 -- that has none takes its `updated_at`.
