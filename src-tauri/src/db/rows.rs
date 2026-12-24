@@ -214,12 +214,14 @@ mod tests {
     use rusqlite::{Connection, params};
 
     use super::*;
+    use crate::alerts::{AlertItem, AlertKind, AlertRules, new_alert_items};
     use crate::db::action_queue::{self, Origin, Wanted};
+    use crate::db::alert_rules::{BOOKMARKED, defaults};
     use crate::db::attention_events::{self, NewAttentionEvent};
     use crate::db::test_support::temp_db;
     use crate::db::threads::{
-        list_for_ui, list_for_ui_ids, mark_done_local, mark_read_local, set_bookmarked,
-        set_local_unread,
+        alert_rows, list_for_ui, list_for_ui_ids, mark_done_local, mark_read_local,
+        mark_unread_targets, set_bookmarked, set_local_unread, unread_item_count,
     };
     use crate::db::update_events::{self, NewUpdateEvent};
     use crate::dto::{AttentionCategory, ThreadCheckStatus};
@@ -303,9 +305,10 @@ mod tests {
     #[test]
     fn should_make_one_row_per_pull_request() {
         type Setup = fn(&Connection);
-        let cases: [(&str, Setup, Option<Expected>); 15] = [
+        let cases: [(&str, i64, Setup, Option<Expected>); 15] = [
             (
                 "own and CI",
+                1,
                 |conn| {
                     own(conn, "06:00");
                     set(conn, "own", "last_read_at = '2026-11-16T05:00:00Z'");
@@ -326,6 +329,7 @@ mod tests {
             ),
             (
                 "a later success leaves an own row where it is",
+                1,
                 |conn| {
                     own(conn, "06:00");
                     run(conn, "r1", "Build", "success", "07:00");
@@ -344,6 +348,7 @@ mod tests {
             ),
             (
                 "CI only",
+                1,
                 |conn| run(conn, "r1", "Build", "failure", "06:00"),
                 Some(Expected {
                     id: "r1",
@@ -359,6 +364,7 @@ mod tests {
             ),
             (
                 "several failures",
+                1,
                 |conn| {
                     run(conn, "r1", "Build", "failure", "06:00");
                     run(conn, "r2", "Build", "failure", "07:00");
@@ -380,6 +386,7 @@ mod tests {
             ),
             (
                 "Done, then a failure and a success",
+                1,
                 |conn| {
                     own(conn, "06:00");
                     set(conn, "own", "last_read_at = '2026-11-16T06:30:00Z'");
@@ -401,6 +408,7 @@ mod tests {
             ),
             (
                 "Done, then a success",
+                0,
                 |conn| {
                     own(conn, "06:00");
                     done(conn, "own");
@@ -410,6 +418,7 @@ mod tests {
             ),
             (
                 "a queued Done, then a success",
+                0,
                 |conn| {
                     own(conn, "06:00");
                     queue_done(conn, "own");
@@ -419,6 +428,7 @@ mod tests {
             ),
             (
                 "quiet only",
+                0,
                 |conn| {
                     run(conn, "r2", "Lint", "cancelled", "07:00");
                     run(conn, "r1", "Build", "success", "06:00");
@@ -437,6 +447,7 @@ mod tests {
             ),
             (
                 "bookmarked and Done",
+                0,
                 |conn| {
                     own(conn, "06:00");
                     bookmark(conn, "own");
@@ -456,6 +467,7 @@ mod tests {
             ),
             (
                 "bookmarked and Done, then a success",
+                0,
                 |conn| {
                     own(conn, "06:00");
                     bookmark(conn, "own");
@@ -476,6 +488,7 @@ mod tests {
             ),
             (
                 "bookmarked and Done, then a failure",
+                1,
                 |conn| {
                     own(conn, "06:00");
                     bookmark(conn, "own");
@@ -496,6 +509,7 @@ mod tests {
             ),
             (
                 "bookmarked and Done, read, then marked unread",
+                0,
                 |conn| {
                     own(conn, "06:00");
                     set(conn, "own", "last_read_at = '2026-11-16T05:00:00Z'");
@@ -519,6 +533,7 @@ mod tests {
             ),
             (
                 "a bookmarked success after a Done",
+                0,
                 |conn| {
                     own(conn, "06:00");
                     done(conn, "own");
@@ -540,6 +555,7 @@ mod tests {
             ),
             (
                 "the first own notification arrives after a run",
+                1,
                 |conn| {
                     run(conn, "r1", "Build", "failure", "06:00");
                     own(conn, "07:00");
@@ -558,6 +574,7 @@ mod tests {
             ),
             (
                 "a read own notification takes the newest read time",
+                1,
                 |conn| {
                     own(conn, "06:00");
                     set(
@@ -580,11 +597,16 @@ mod tests {
                 }),
             ),
         ];
-        for (name, setup, expected) in cases {
+        for (name, unread_count, setup, expected) in cases {
             let (_dir, conn) = temp_db();
             setup(&conn);
 
             let rows = list_for_ui(&conn).unwrap();
+            assert_eq!(
+                unread_item_count(&conn).unwrap(),
+                unread_count,
+                "{name}: unread count"
+            );
 
             // Any notification of the pull request reads its whole row, a Done one included.
             let stored: Vec<String> = conn
@@ -629,6 +651,123 @@ mod tests {
             );
             assert_eq!(row.ci_outcome, None, "{name}: outcome");
         }
+    }
+
+    #[test]
+    fn should_mark_unread_the_newest_real_update_of_each_row_given() {
+        type Setup = fn(&Connection);
+        let cases: [(&str, Setup, &[&str], &[&str]); 6] = [
+            (
+                "the newest is a run",
+                |conn| {
+                    own(conn, "05:00");
+                    run(conn, "r1", "Build", "failure", "06:00");
+                    run(conn, "r2", "Build", "failure", "07:00");
+                },
+                &["own", "r1", "r2"],
+                &["r2"],
+            ),
+            (
+                "the newest is the own notification",
+                |conn| {
+                    own(conn, "08:00");
+                    run(conn, "r1", "Build", "failure", "06:00");
+                    run(conn, "r2", "Build", "failure", "07:00");
+                },
+                &["own", "r1", "r2"],
+                &["own"],
+            ),
+            (
+                "a newer quiet run is no real update",
+                |conn| {
+                    own(conn, "06:00");
+                    run(conn, "r1", "Build", "success", "07:00");
+                },
+                &["own", "r1"],
+                &["own"],
+            ),
+            (
+                "only a quiet run",
+                |conn| run(conn, "r1", "Build", "success", "07:00"),
+                &["r1"],
+                &["r1"],
+            ),
+            (
+                "a newer Done notification after a live one",
+                |conn| {
+                    own(conn, "08:00");
+                    bookmark(conn, "own");
+                    done(conn, "own");
+                    run(conn, "r1", "Build", "failure", "07:00");
+                },
+                &["own", "r1"],
+                &["r1"],
+            ),
+            (
+                "one of each row",
+                |conn| {
+                    own(conn, "06:00");
+                    run(conn, "r1", "Build", "failure", "07:00");
+                    run(conn, "other", "Build", "failure", "05:00");
+                    set(conn, "other", "ci_pr_number = 8");
+                },
+                &["own", "r1", "other"],
+                &["other", "r1"],
+            ),
+        ];
+        for (name, setup, given, expected) in cases {
+            let (_dir, conn) = temp_db();
+            setup(&conn);
+            let given: Vec<String> = given.iter().map(|id| (*id).to_owned()).collect();
+
+            let mut targets = mark_unread_targets(&conn, &given).unwrap();
+
+            targets.sort();
+            assert_eq!(targets, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn should_alert_by_bookmarked_for_a_failure_on_a_bookmarked_done_pull_request() {
+        let (_dir, conn) = temp_db();
+        own(&conn, "06:00");
+        bookmark(&conn, "own");
+        done(&conn, "own");
+        let before = alert_rows(&conn).unwrap();
+        run(&conn, "r1", "Build", "failure", "07:00");
+        let mut rules = defaults();
+        for rule in &mut rules {
+            rule.enabled = rule.key == BOOKMARKED;
+        }
+
+        let items = new_alert_items(
+            &before,
+            &alert_rows(&conn).unwrap(),
+            &[],
+            &[],
+            Some(&at("06:30")),
+            &AlertRules::from_rows(&rules),
+            "o",
+        );
+
+        assert_eq!(
+            items,
+            [AlertItem {
+                thread_id: "r1".to_owned(),
+                kind: AlertKind::Bookmarked,
+                title: "Build workflow run failed for fix branch".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn should_give_alerts_no_notification_its_row_leaves_out() {
+        let (_dir, conn) = temp_db();
+        own(&conn, "06:00");
+        done(&conn, "own");
+        run(&conn, "r1", "Build", "success", "07:00");
+
+        assert!(alert_rows(&conn).unwrap().is_empty());
     }
 
     #[test]

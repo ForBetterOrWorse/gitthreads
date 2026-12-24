@@ -894,14 +894,15 @@ pub enum TriageKind {
 }
 
 /// What a triage command returns: the rows of the ids it was given as they list now, with the
-/// queued changes applied. A thread that no longer lists (queued as done, or removed by a sync)
-/// is named in `removed_thread_ids` instead.
+/// queued changes applied. A row that no longer lists (queued as done, or removed by a sync) is
+/// named by its key in `removed_row_keys` instead, or by the given id when its thread is no longer
+/// stored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct ActionOutcome {
     pub threads: Vec<Thread>,
-    pub removed_thread_ids: Vec<String>,
+    pub removed_row_keys: Vec<String>,
 }
 
 /// What a clicked desktop alert pointed at. A thread alert names its thread; every other click

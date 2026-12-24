@@ -2,12 +2,15 @@
   "homes": {
     "approval-cleared": "repo",
     "approval-on-your-pr": "attention",
+    "failure-on-read": "your-prs",
     "label-after-read": "repo",
     "mention-on-read": "repo",
     "mention-on-your-pr": "your-prs",
     "repo-read": "repo",
     "repo-unread": "repo",
+    "run-on-unread": "repo",
     "security-alert-read": "attention",
+    "success-on-unread": "repo",
     "team-review-on-read": "repo",
     "workflow-run": "repo",
     "workflow-run-of-your-pr": "your-prs",
@@ -15,7 +18,7 @@
     "your-issue": "your-issues",
     "your-pr": "your-prs"
   },
-  "inboxUnread": 10,
+  "inboxUnread": 13,
   "threads": [
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -149,6 +152,51 @@
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
       "updates": []
+    },
+    {
+      "activityAt": "2026-11-16T06:00:00Z",
+      "attention": [],
+      "authorAssociation": null,
+      "authorAvatarUrl": null,
+      "authorLogin": null,
+      "bookmarked": false,
+      "branchDeletable": false,
+      "canUnsubscribe": true,
+      "checkStatus": null,
+      "ciOutcome": null,
+      "closeReason": null,
+      "failedWorkflows": [
+        "Build"
+      ],
+      "id": "failure-on-read",
+      "isAuthor": true,
+      "isDone": false,
+      "isDraft": false,
+      "isFromViewerPr": false,
+      "isPrivate": true,
+      "newSince": null,
+      "notificationIds": [
+        "failure-on-read",
+        "failure-on-read-run"
+      ],
+      "number": 18,
+      "openedByBot": false,
+      "orgAvatarUrl": "https://avatars.githubusercontent.com/u/1?v=4",
+      "orgLogin": "octo-org",
+      "ownerType": "organization",
+      "reason": "author",
+      "repoFullName": "octo-org/octo-repo",
+      "repoName": "octo-repo",
+      "rowKey": "octo-org/octo-repo#18",
+      "subjectState": null,
+      "subjectType": "PullRequest",
+      "title": "failure-on-read",
+      "unread": true,
+      "unsubscribed": false,
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": [
+        "workflow-failed"
+      ]
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
@@ -350,6 +398,51 @@
     },
     {
       "activityAt": "2026-11-16T06:00:00Z",
+      "attention": [],
+      "authorAssociation": null,
+      "authorAvatarUrl": null,
+      "authorLogin": null,
+      "bookmarked": false,
+      "branchDeletable": false,
+      "canUnsubscribe": true,
+      "checkStatus": null,
+      "ciOutcome": null,
+      "closeReason": null,
+      "failedWorkflows": [
+        "Build"
+      ],
+      "id": "run-on-unread",
+      "isAuthor": false,
+      "isDone": false,
+      "isDraft": false,
+      "isFromViewerPr": false,
+      "isPrivate": true,
+      "newSince": null,
+      "notificationIds": [
+        "run-on-unread",
+        "run-on-unread-run"
+      ],
+      "number": 17,
+      "openedByBot": false,
+      "orgAvatarUrl": "https://avatars.githubusercontent.com/u/1?v=4",
+      "orgLogin": "octo-org",
+      "ownerType": "organization",
+      "reason": "subscribed",
+      "repoFullName": "octo-org/octo-repo",
+      "repoName": "octo-repo",
+      "rowKey": "octo-org/octo-repo#17",
+      "subjectState": null,
+      "subjectType": "PullRequest",
+      "title": "run-on-unread",
+      "unread": true,
+      "unsubscribed": false,
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": [
+        "workflow-failed"
+      ]
+    },
+    {
+      "activityAt": "2026-11-16T06:00:00Z",
       "attention": [
         {
           "category": "security-alert",
@@ -397,6 +490,47 @@
       "subjectType": "PullRequest",
       "title": "security-alert-read",
       "unread": false,
+      "unsubscribed": false,
+      "updatedAt": "2026-11-16T06:00:00Z",
+      "updates": []
+    },
+    {
+      "activityAt": "2026-11-16T06:00:00Z",
+      "attention": [],
+      "authorAssociation": null,
+      "authorAvatarUrl": null,
+      "authorLogin": null,
+      "bookmarked": false,
+      "branchDeletable": false,
+      "canUnsubscribe": true,
+      "checkStatus": null,
+      "ciOutcome": null,
+      "closeReason": null,
+      "failedWorkflows": [],
+      "id": "success-on-unread",
+      "isAuthor": false,
+      "isDone": false,
+      "isDraft": false,
+      "isFromViewerPr": false,
+      "isPrivate": true,
+      "newSince": null,
+      "notificationIds": [
+        "success-on-unread",
+        "success-on-unread-run"
+      ],
+      "number": 19,
+      "openedByBot": false,
+      "orgAvatarUrl": "https://avatars.githubusercontent.com/u/1?v=4",
+      "orgLogin": "octo-org",
+      "ownerType": "organization",
+      "reason": "subscribed",
+      "repoFullName": "octo-org/octo-repo",
+      "repoName": "octo-repo",
+      "rowKey": "octo-org/octo-repo#19",
+      "subjectState": null,
+      "subjectType": "PullRequest",
+      "title": "success-on-unread",
+      "unread": true,
       "unsubscribed": false,
       "updatedAt": "2026-11-16T06:00:00Z",
       "updates": []

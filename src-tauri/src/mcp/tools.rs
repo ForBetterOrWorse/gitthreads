@@ -69,7 +69,7 @@ pub struct ListThreadsParams {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GetThreadParams {
-    /// The thread `id` from `list_threads`.
+    /// The thread `id` from `list_threads`, or any of its `notificationIds`.
     pub thread_id: String,
 }
 

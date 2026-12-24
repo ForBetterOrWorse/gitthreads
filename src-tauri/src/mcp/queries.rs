@@ -227,7 +227,7 @@ pub fn inbox_summary(conn: &Connection, mock_mode: bool) -> Result<InboxSummary,
         last_updated_at: ctx.last_updated_at,
         account: AgentAccount { login: ctx.login },
         mock_mode,
-        unread_count: threads::unread_item_count(conn)?,
+        unread_count: threads::count_unread(&rows),
         attention,
         bookmarked_count: rows.iter().filter(|thread| thread.bookmarked).count() as i64,
     })
@@ -311,21 +311,25 @@ pub fn list_threads(
     })
 }
 
-/// A thread the app shows: not Done, or bookmarked. Other stored threads count as not found.
+/// The inbox row that the notification `thread_id` belongs to. A row the app doesn't show, neither
+/// in the inbox nor bookmarked, counts as not found. The conversation and latest comment are those
+/// stored under the row's id.
 pub fn get_thread(conn: &Connection, thread_id: &str) -> Result<ThreadDetail, McpQueryError> {
     let ctx = context(conn)?;
     let thread = threads::list_for_ui_ids(conn, &[thread_id.to_owned()])?
         .pop()
         .ok_or(McpQueryError::ThreadNotFound)?;
-    let latest_comment_body: Option<String> = conn.query_row(
-        "SELECT latest_comment_body FROM thread WHERE id = ?1",
-        params![thread_id],
-        |row| row.get(0),
+    // The row can be newer than the notification its conversation was fetched for, through a
+    // workflow run, so staleness is judged by that notification's own time.
+    let (latest_comment_body, updated_at): (Option<String>, String) = conn.query_row(
+        "SELECT latest_comment_body, updated_at FROM thread WHERE id = ?1",
+        params![thread.id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let stored = conversations::get(conn, thread_id)?;
+    let stored = conversations::get(conn, &thread.id)?;
     let conversation = stored
         .and_then(|stored| serde_json::from_str::<Conversation>(&stored.payload_json).ok())
-        .map(|conversation| agent_conversation(conversation, &thread.updated_at));
+        .map(|conversation| agent_conversation(conversation, &updated_at));
     let cached = cached_conversation_ids(conn)?;
     Ok(ThreadDetail {
         last_updated_at: ctx.last_updated_at,
@@ -910,6 +914,30 @@ mod tests {
         let detail = get_thread(&conn, "a").unwrap();
         assert!(detail.conversation.unwrap().is_stale);
         assert!(detail.thread.has_cached_conversation);
+    }
+
+    #[test]
+    fn should_read_a_pull_request_by_the_id_of_any_of_its_notifications() {
+        let (_dir, conn) = temp_db();
+        seed_account(&conn);
+        insert(&conn, &Row::new("own", "2026-11-17T06:00:00Z"));
+        insert(&conn, &Row::new("run", "2026-11-17T07:00:00Z"));
+        conn.execute_batch(
+            "UPDATE thread SET subject_type = 'PullRequest', latest_comment_body = 'Ship it'
+             WHERE id = 'own';
+             UPDATE thread SET subject_type = 'CheckSuite', subject_number = NULL, ci_pr_number = 12,
+                 ci_pr_checked_for = updated_at, ci_outcome = 'failure'
+             WHERE id = 'run';",
+        )
+        .unwrap();
+        store_conversation(&conn, "own", "2026-11-17T06:00:00Z", vec![]);
+
+        let detail = get_thread(&conn, "run").unwrap();
+
+        assert_eq!(detail.thread.thread.id, "own");
+        assert_eq!(detail.latest_comment_body.as_deref(), Some("Ship it"));
+        // The newer run moves the row, not the pull request's conversation.
+        assert!(!detail.conversation.unwrap().is_stale);
     }
 
     #[test]

@@ -166,17 +166,15 @@ function takeOwnFields(shown: Thread, returned: Thread, source: TriageKind): Thr
 }
 
 function applyOutcome(threads: Thread[], outcome: ActionOutcome, source: TriageKind): Thread[] {
-  const removed = new Set(outcome.removedThreadIds);
-  const returnedById = new Map(outcome.threads.map((returned) => [returned.id, returned]));
+  const removed = new Set(outcome.removedRowKeys);
+  const returnedByKey = new Map(outcome.threads.map((returned) => [returned.rowKey, returned]));
   const next: Thread[] = [];
   for (const thread of threads) {
-    if (removed.has(thread.id)) {
-      continue;
-    }
-    const returned = returnedById.get(thread.id);
+    const returned = returnedByKey.get(thread.rowKey);
     if (returned) {
       next.push(takeOwnFields(thread, returned, source));
-    } else {
+    } else if (!removed.has(thread.rowKey) && !removed.has(thread.id)) {
+      // A thread a sync deleted is named by its id, not by its row's key.
       next.push(thread);
     }
   }

@@ -36,6 +36,22 @@ pub enum AlertKind {
     Repo(String),
 }
 
+impl AlertKind {
+    /// The trigger's place in the order they are tried, the lower the better.
+    fn rank(&self) -> u8 {
+        match self {
+            AlertKind::NeedAttention(_) => 0,
+            AlertKind::PullRequestMerged
+            | AlertKind::PullRequestClosed
+            | AlertKind::IssueClosed
+            | AlertKind::YourPullRequest
+            | AlertKind::YourIssue => 1,
+            AlertKind::Bookmarked => 2,
+            AlertKind::Repo(_) => 3,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlertItem {
     pub thread_id: String,
@@ -217,8 +233,9 @@ fn closed_kind(row: &AlertRow, previous: Option<&AlertRow>) -> Option<AlertKind>
     }
 }
 
-/// Threads that raise an alert this tick. A thread that is not Done qualifies for the first
-/// trigger that matches, so it alerts at most once:
+/// Inbox rows that raise an alert this tick, at most one alert per row. Each notification that is not
+/// Done is compared with what it was before the tick, and qualifies for the first trigger that
+/// matches:
 ///
 /// 1. Need attention: an uncleared attention event that was not stored before the tick, created
 ///    after the previous successful poll, in a category that resolves On. A team review request
@@ -227,9 +244,13 @@ fn closed_kind(row: &AlertRow, previous: Option<&AlertRow>) -> Option<AlertKind>
 ///    merged or closed, or that has new activity while unread, when its group resolves On. A state
 ///    that was unknown before is no event. A workflow run of the user's pull request counts as new
 ///    activity in Your PRs.
-/// 3. Bookmarked: new activity in an unread bookmarked thread, when Bookmarked is On.
+/// 3. Bookmarked: new activity in an unread notification of a bookmarked row, when Bookmarked is On.
 /// 4. Owner or repo: new activity in an unread thread whose home is its repo, when its group,
-///    owner, and repo rules are all On. A thread lifted to another list alerts through that list.
+///    owner, and repo rules are all On. A row lifted to another list alerts through that list, with
+///    every notification of the row.
+///
+/// Of the notifications of one row, the one with the best trigger in the order above raises the
+/// row's alert, and on a tie the newest.
 ///
 /// New activity is a real update (`activity_at`) newer than the thread had before the tick. Every
 /// trigger also needs the event to be newer than the previous successful poll. Without one
@@ -266,53 +287,74 @@ pub fn new_alert_items(
                 .or_insert(key.category);
         }
     }
-    let lifted: HashSet<&str> = after_keys
+    let whole_thread: HashSet<&str> = after_keys
         .iter()
         .filter(|key| key.category.is_whole_thread())
         .map(|key| key.thread_id.as_str())
         .collect();
-    after
+    // The keys of the rows lifted to Need attention.
+    let lifted: HashSet<&str> = after
         .iter()
-        .filter(|row| !row.is_done)
-        .filter_map(|row| {
-            let previous = before.get(row.id.as_str()).copied();
-            let is_new_activity = row.unread
-                && is_strictly_newer(&row.activity_at, last_success_at)
-                && previous.is_none_or(|previous| {
-                    is_strictly_newer(&row.activity_at, &previous.activity_at)
-                });
-            let need_attention = || {
-                new_events
-                    .get(row.id.as_str())
-                    .map(|category| AlertKind::NeedAttention(*category))
-            };
-            let authored = || {
-                // An approval request or security alert on the thread does not mute its list.
-                let list = home_of(row, false);
-                closed_kind(row, previous)
-                    .or_else(|| authored_kind(list).filter(|_| is_new_activity))
-                    .filter(|_| rules.resolve_authored(list))
-            };
-            let bookmarked = || {
-                (row.bookmarked && is_new_activity && rules.resolve_bookmarked())
-                    .then_some(AlertKind::Bookmarked)
-            };
-            let repo = || {
-                let group = OwnerGroup::of(&row.repo_owner, row.owner_type, account_login);
-                (is_new_activity
-                    && home_of(row, lifted.contains(row.id.as_str())) == Home::Repo
-                    && rules.resolve_repo(group, &row.repo_owner, &row.repo_full_name))
-                .then(|| AlertKind::Repo(row.repo_full_name.clone()))
-            };
-            let kind = need_attention()
-                .or_else(authored)
-                .or_else(bookmarked)
-                .or_else(repo)?;
-            Some(AlertItem {
-                thread_id: row.id.clone(),
-                kind,
-                title: row.title.clone(),
-            })
+        .filter(|row| whole_thread.contains(row.id.as_str()))
+        .map(|row| row.row_key.as_str())
+        .collect();
+    let qualified = after.iter().filter(|row| !row.is_done).filter_map(|row| {
+        let previous = before.get(row.id.as_str()).copied();
+        let is_new_activity = row.unread
+            && is_strictly_newer(&row.activity_at, last_success_at)
+            && previous
+                .is_none_or(|previous| is_strictly_newer(&row.activity_at, &previous.activity_at));
+        let need_attention = || {
+            new_events
+                .get(row.id.as_str())
+                .map(|category| AlertKind::NeedAttention(*category))
+        };
+        let authored = || {
+            // An approval request or security alert on the thread does not mute its list.
+            let list = home_of(row, false);
+            closed_kind(row, previous)
+                .or_else(|| authored_kind(list).filter(|_| is_new_activity))
+                .filter(|_| rules.resolve_authored(list))
+        };
+        let bookmarked = || {
+            (row.bookmarked && is_new_activity && rules.resolve_bookmarked())
+                .then_some(AlertKind::Bookmarked)
+        };
+        let repo = || {
+            let group = OwnerGroup::of(&row.repo_owner, row.owner_type, account_login);
+            (is_new_activity
+                && home_of(row, lifted.contains(row.row_key.as_str())) == Home::Repo
+                && rules.resolve_repo(group, &row.repo_owner, &row.repo_full_name))
+            .then(|| AlertKind::Repo(row.repo_full_name.clone()))
+        };
+        let kind = need_attention()
+            .or_else(authored)
+            .or_else(bookmarked)
+            .or_else(repo)?;
+        Some((row, kind))
+    });
+    // One per row, in the order the rows first qualify.
+    let mut best: Vec<(&AlertRow, AlertKind)> = Vec::new();
+    let mut places: HashMap<&str, usize> = HashMap::new();
+    for (row, kind) in qualified {
+        let Some(&place) = places.get(row.row_key.as_str()) else {
+            places.insert(&row.row_key, best.len());
+            best.push((row, kind));
+            continue;
+        };
+        let (held, held_kind) = &best[place];
+        let is_better = kind.rank() < held_kind.rank()
+            || (kind.rank() == held_kind.rank()
+                && is_strictly_newer(&row.activity_at, &held.activity_at));
+        if is_better {
+            best[place] = (row, kind);
+        }
+    }
+    best.into_iter()
+        .map(|(row, kind)| AlertItem {
+            thread_id: row.id.clone(),
+            kind,
+            title: row.title.clone(),
         })
         .collect()
 }
@@ -454,6 +496,7 @@ mod tests {
     fn row(id: &str) -> AlertRow {
         AlertRow {
             id: id.to_owned(),
+            row_key: id.to_owned(),
             title: format!("Title {id}"),
             is_done: false,
             activity_at: OLD.to_owned(),
@@ -1118,6 +1161,70 @@ mod tests {
         assert_eq!(
             alert(&[not_bookmarked], &[]),
             vec![item("1", AlertKind::Repo("acme/web".to_owned()))]
+        );
+    }
+
+    /// A notification of the pull request row `acme/web#7`.
+    fn of_pull_request(id: &str, activity_at: &str) -> AlertRow {
+        AlertRow {
+            row_key: "acme/web#7".to_owned(),
+            subject_type: SubjectType::PullRequest,
+            activity_at: activity_at.to_owned(),
+            ..row(id)
+        }
+    }
+
+    #[test]
+    fn should_raise_one_alert_per_row_for_the_best_trigger_and_then_the_newest() {
+        let r = rules(&[group_on(YOUR_PRS), group_on(ORGANIZATIONS)]);
+        let newer = "2026-11-16T08:00:00Z";
+        let yours = |id: &str, at: &str| AlertRow {
+            subject_type: SubjectType::CheckSuite,
+            is_from_viewer_pr: true,
+            ..of_pull_request(id, at)
+        };
+
+        let after = [of_pull_request("own", newer), yours("run", NEW)];
+        assert_eq!(
+            alerts_with(&[], &after, &r),
+            vec![item("run", AlertKind::YourPullRequest)],
+            "a better trigger beats a newer notification"
+        );
+        let after = [yours("r1", NEW), yours("r2", newer)];
+        assert_eq!(
+            alerts_with(&[], &after, &r),
+            vec![item("r2", AlertKind::YourPullRequest)],
+            "on a tie, the newest"
+        );
+        let after = [yours("run", newer), of_pull_request("own", NEW)];
+        let keys = [mention_key("own", "c1", NEW)];
+        assert_eq!(
+            new_alert_items(&[], &after, &[], &keys, LAST, &r, ME),
+            vec![AlertItem {
+                thread_id: "own".to_owned(),
+                kind: AlertKind::NeedAttention(AttentionCategory::Mention),
+                title: "Title own".to_owned(),
+            }],
+            "a comment and a failure"
+        );
+    }
+
+    #[test]
+    fn should_lift_every_notification_of_a_row_with_a_whole_thread_event() {
+        let after = [of_pull_request("run", NEW), of_pull_request("own", OLD)];
+        let keys = [key("own", "a1", AttentionCategory::ApprovalRequested, OLD)];
+
+        assert!(
+            new_alert_items(
+                &[],
+                &after,
+                &keys,
+                &keys,
+                LAST,
+                &rules(&[group_on(ORGANIZATIONS)]),
+                ME
+            )
+            .is_empty()
         );
     }
 

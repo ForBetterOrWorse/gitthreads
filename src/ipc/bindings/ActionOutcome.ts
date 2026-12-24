@@ -3,7 +3,8 @@ import type { Thread } from "./Thread";
 
 /**
  * What a triage command returns: the rows of the ids it was given as they list now, with the
- * queued changes applied. A thread that no longer lists (queued as done, or removed by a sync)
- * is named in `removed_thread_ids` instead.
+ * queued changes applied. A row that no longer lists (queued as done, or removed by a sync) is
+ * named by its key in `removed_row_keys` instead, or by the given id when its thread is no longer
+ * stored.
  */
-export type ActionOutcome = { threads: Array<Thread>, removedThreadIds: Array<string>, };
+export type ActionOutcome = { threads: Array<Thread>, removedRowKeys: Array<string>, };

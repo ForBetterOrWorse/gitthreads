@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
 use rusqlite::{
@@ -7,11 +7,11 @@ use rusqlite::{
 
 use crate::classify::attention::{is_checkable, needs_events};
 use crate::conversation::ci_run::{CiMatch, CiTitle, parse_title};
-use crate::db::rows::{self, Member, ROW_KEY_SQL, Standing};
+use crate::db::rows::{self, Member, Part, ROW_KEY_SQL, Standing};
 use crate::db::{action_queue, attention_events, update_events};
 use crate::dto::{
-    AttentionCategory, AuthorAssociation, CiRunOutcome, CloseReason, OwnerType, ParseEnumError,
-    SubjectState, SubjectType, Thread, ThreadCheckStatus,
+    AuthorAssociation, CiRunOutcome, CloseReason, OwnerType, ParseEnumError, SubjectState,
+    SubjectType, Thread, ThreadCheckStatus,
 };
 use crate::github::graphql::{BotAuthor, LinkedPullRequest, PullRequestStatus, ThreadAuthor};
 use crate::github::notification::Notification;
@@ -213,6 +213,30 @@ macro_rules! loud_run_sql {
 }
 
 pub(crate) const LOUD_RUN_SQL: &str = loud_run_sql!();
+
+/// Whether the thread row aliased `t` is a CI notification whose run is not loud, as SQL.
+const QUIET_RUN_SQL: &str = concat!(
+    "(t.subject_type = 'CheckSuite' AND NOT ",
+    loud_run_sql!(),
+    ")"
+);
+
+/// Whether the thread row aliased `t`, with its `action_queue` row aliased `q`, is Done or hidden
+/// by a queued Done, as SQL.
+fn done_sql() -> String {
+    format!("(t.is_done OR {})", action_queue::hides_as_done())
+}
+
+/// Reads the `Standing` of a query row with the columns `done`, `checked`, `bookmarked`, and
+/// `quiet_run`.
+fn standing(row: &Row) -> rusqlite::Result<Standing> {
+    Ok(Standing {
+        done: row.get("done")?,
+        checked: row.get("checked")?,
+        bookmarked: row.get("bookmarked")?,
+        quiet_run: row.get("quiet_run")?,
+    })
+}
 
 /// Whether the run of the CI thread row aliased `t` is settled, as SQL: the checks of its pull
 /// request passed since, or the pull request is merged or closed.
@@ -853,12 +877,13 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
         .query_map(params_from_iter(ids_json.iter()), |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<String>>>()?;
     let hidden = action_queue::hides_as_done();
+    let done = done_sql();
     let unread = format!("{THREAD_UNREAD_SQL} AND q.want_read IS NULL");
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, t.repo_full_name, t.repo_owner, t.repo_name, t.repo_private, {SHOWN_TYPE_SQL},
                 {SHOWN_TITLE_SQL}, {SHOWN_NUMBER_SQL}, t.reason, t.owner_type, t.is_author,
                 {unread},
-                t.updated_at, t.bookmarked, t.is_done OR {hidden},
+                t.updated_at, t.bookmarked, {done} AS done,
                 CASE WHEN {unread} THEN COALESCE(t.unread_since, t.last_read_at) END,
                 t.repo_owner_avatar_url, t.subject_state, t.close_reason, t.is_draft,
                 COALESCE(q.want_ignored, t.unsubscribed),
@@ -869,8 +894,8 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
                 CASE WHEN {HAS_CHECK_STATUS_SQL} AND NOT {hidden} THEN t.check_status END,
                 t.ci_from_viewer_pr,
                 CASE WHEN t.subject_type = 'CheckSuite' THEN t.subject_title END,
-                {ROW_KEY_SQL}, {THREAD_CHECKED_SQL}, t.subject_type = 'CheckSuite',
-                {LOUD_RUN_SQL}, {settled}, COALESCE(t.unread_since, t.last_read_at)
+                {ROW_KEY_SQL}, {THREAD_CHECKED_SQL} AS checked, t.subject_type = 'CheckSuite',
+                {QUIET_RUN_SQL} AS quiet_run, {settled}, COALESCE(t.unread_since, t.last_read_at)
          FROM json_each(?1) j
          CROSS JOIN thread t ON t.id = j.value
          LEFT JOIN action_queue q ON q.thread_id = t.id",
@@ -900,12 +925,7 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
                 .get::<_, Option<String>>(31)?
                 .and_then(|title| parse_title(&title));
             let is_run: bool = row.get(34)?;
-            let standing = Standing {
-                done: row.get(14)?,
-                checked: row.get(33)?,
-                bookmarked: row.get(13)?,
-                quiet_run: is_run && !row.get::<_, bool>(35)?,
-            };
+            let standing = standing(row)?;
             let thread = Thread {
                 row_key: row.get(32)?,
                 notification_ids: vec![id.clone()],
@@ -957,6 +977,38 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows::build(members))
+}
+
+/// The row key of each of `ids` that has a stored thread.
+pub fn row_keys(conn: &Connection, ids: &[String]) -> rusqlite::Result<HashMap<String, String>> {
+    conn.prepare(&format!(
+        "SELECT t.id, {ROW_KEY_SQL} FROM json_each(?1) j CROSS JOIN thread t ON t.id = j.value"
+    ))?
+    .query_map(params![attention_events::ids_json(ids)], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?
+    .collect()
+}
+
+/// The notification Mark as unread marks in each row that `ids` belong to, among those of `ids`: one
+/// that is not Done before a Done one, then an own notification or loud run before a quiet run,
+/// which is no real update, then the newest.
+pub fn mark_unread_targets(conn: &Connection, ids: &[String]) -> rusqlite::Result<Vec<String>> {
+    let done = done_sql();
+    conn.prepare(&format!(
+        "SELECT id FROM (
+             SELECT t.id, ROW_NUMBER() OVER (
+                 PARTITION BY {ROW_KEY_SQL}
+                 ORDER BY {done}, {QUIET_RUN_SQL}, t.activity_at DESC, t.id
+             ) AS place
+             FROM json_each(?1) j
+             CROSS JOIN thread t ON t.id = j.value
+             LEFT JOIN action_queue q ON q.thread_id = t.id
+         )
+         WHERE place = 1"
+    ))?
+    .query_map(params![attention_events::ids_json(ids)], |row| row.get(0))?
+    .collect()
 }
 
 /// The stored fields `links::thread_html_url` needs.
@@ -1024,20 +1076,24 @@ pub fn set_local_unread(conn: &Connection, ids: &[String], unread: bool) -> rusq
 /// had before, as `unread_since`, so the divider survives Mark as unread. A second read keeps the first marker.
 pub fn mark_read_local(conn: &Connection, ids: &[String], read_at: &str) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
-    {
-        let mut stmt = tx.prepare(
-            "UPDATE thread SET
-                unread_since = CASE WHEN local_unread OR unread_remote
-                    THEN COALESCE(unread_since, last_read_at) ELSE unread_since END,
-                local_unread = 0, unread_remote = 0, last_read_at = ?2
-             WHERE id = ?1",
-        )?;
-        for id in ids {
-            stmt.execute(params![id, read_at])?;
-            attention_events::set_read(&tx, id, None, true)?;
-        }
-    }
+    mark_read_in_tx(&tx, ids, read_at)?;
     tx.commit()
+}
+
+/// `mark_read_local` inside the caller's transaction.
+pub fn mark_read_in_tx(tx: &Transaction, ids: &[String], read_at: &str) -> rusqlite::Result<()> {
+    let mut stmt = tx.prepare(
+        "UPDATE thread SET
+            unread_since = CASE WHEN local_unread OR unread_remote
+                THEN COALESCE(unread_since, last_read_at) ELSE unread_since END,
+            local_unread = 0, unread_remote = 0, last_read_at = ?2
+         WHERE id = ?1",
+    )?;
+    for id in ids {
+        stmt.execute(params![id, read_at])?;
+        attention_events::set_read(tx, id, None, true)?;
+    }
+    Ok(())
 }
 
 pub fn set_bookmarked(conn: &Connection, ids: &[String], bookmarked: bool) -> rusqlite::Result<()> {
@@ -1162,13 +1218,17 @@ pub fn set_updated_at(tx: &Transaction, id: &str, updated_at: &str) -> rusqlite:
     Ok(())
 }
 
+/// One notification, as the alert triggers read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlertRow {
     pub id: String,
+    /// The key of the inbox row it belongs to.
+    pub row_key: String,
     pub title: String,
     pub is_done: bool,
     pub activity_at: String,
     pub unread: bool,
+    /// Whether its row is bookmarked, through this notification or another one.
     pub bookmarked: bool,
     pub is_author: bool,
     pub is_from_viewer_pr: bool,
@@ -1179,76 +1239,102 @@ pub struct AlertRow {
     pub owner_type: OwnerType,
 }
 
-/// Every thread that shows and is not Done or queued as Done, newest activity first, with what the
-/// alert triggers read. A CI thread waiting for the lookup of its latest update is left out even
-/// while it shows, because its stored outcome is of the run before. It counts as new activity once
-/// the lookup answers.
+/// Every notification that is in the inbox and not queued as Done, newest activity first, with what
+/// the alert triggers read. A notification its row leaves out (`rows::parts`) is not one. A CI
+/// thread waiting for the lookup of its latest update is left out even while it shows, because its
+/// stored outcome is of the run before. It counts as new activity once the lookup answers.
 pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
+    let done = done_sql();
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, t.subject_title, t.activity_at,
                 {THREAD_UNREAD_SQL}, t.bookmarked, t.is_author, t.subject_type,
                 t.subject_state, t.repo_full_name, t.repo_owner, t.owner_type,
-                t.ci_from_viewer_pr
-         FROM thread t
+                t.ci_from_viewer_pr, {ROW_KEY_SQL}, {done} AS done,
+                {THREAD_CHECKED_SQL} AS checked, {QUIET_RUN_SQL} AS quiet_run,
+                q.want_done IS NULL AND (t.subject_type <> 'CheckSuite'
+                    OR t.ci_pr_checked_for IS t.updated_at) AS alertable
+         FROM ({members}) m
+         CROSS JOIN thread t ON t.id = m.id
          LEFT JOIN action_queue q ON q.thread_id = t.id
-         WHERE t.is_done = 0 AND q.want_done IS NULL AND {THREAD_CHECKED_SQL}
-           AND (t.subject_type <> 'CheckSuite' OR t.ci_pr_checked_for IS t.updated_at)
-         ORDER BY t.activity_at DESC, t.id"
+         ORDER BY t.activity_at DESC, t.id",
+        members = member_ids_sql(false),
     ))?;
-    stmt.query_map([], |row| {
-        Ok(AlertRow {
-            id: row.get(0)?,
-            title: row.get(1)?,
-            is_done: false,
-            activity_at: row.get(2)?,
-            unread: row.get(3)?,
-            bookmarked: row.get(4)?,
-            is_author: row.get(5)?,
-            is_from_viewer_pr: row.get(11)?,
-            subject_type: parse_subject_type(row, 6)?,
-            subject_state: parse_optional(row, 7, SubjectState::from_db)?,
-            repo_full_name: row.get(8)?,
-            repo_owner: row.get(9)?,
-            owner_type: parse_text(10, &row.get::<_, String>(10)?, OwnerType::from_db)?,
+    // Each notification with its part's input and whether it may alert.
+    let members = stmt
+        .query_map([], |row| {
+            let alert = AlertRow {
+                id: row.get(0)?,
+                row_key: row.get(12)?,
+                title: row.get(1)?,
+                is_done: false,
+                // NULL only before the first check, and no such thread is in the inbox.
+                activity_at: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                unread: row.get(3)?,
+                bookmarked: false,
+                is_author: row.get(5)?,
+                is_from_viewer_pr: row.get(11)?,
+                subject_type: parse_subject_type(row, 6)?,
+                subject_state: parse_optional(row, 7, SubjectState::from_db)?,
+                repo_full_name: row.get(8)?,
+                repo_owner: row.get(9)?,
+                owner_type: parse_text(10, &row.get::<_, String>(10)?, OwnerType::from_db)?,
+            };
+            Ok((alert, standing(row)?, row.get::<_, bool>("alertable")?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, (alert, _, _)) in members.iter().enumerate() {
+        by_key.entry(&alert.row_key).or_default().push(index);
+    }
+    // For each notification in the inbox, whether its row is bookmarked.
+    let mut live: Vec<Option<bool>> = vec![None; members.len()];
+    for indexes in by_key.values() {
+        let standings: Vec<Standing> = indexes.iter().map(|&index| members[index].1).collect();
+        let parts = rows::parts(&standings);
+        let bookmarked = standings
+            .iter()
+            .zip(&parts)
+            .any(|(standing, part)| *part != Part::Out && standing.bookmarked);
+        for (&index, part) in indexes.iter().zip(parts) {
+            if part == Part::Live {
+                live[index] = Some(bookmarked);
+            }
+        }
+    }
+    Ok(members
+        .into_iter()
+        .zip(live)
+        .filter_map(|((alert, _, alertable), bookmarked)| {
+            let bookmarked = bookmarked.filter(|_| alertable)?;
+            Some(AlertRow {
+                bookmarked,
+                ..alert
+            })
         })
-    })?
-    .collect()
+        .collect())
 }
 
-/// The unread count of the app icon: the unread threads in Inbox, which shows each thread once. A thread
-/// counts once when it is unread as a whole or one of its uncleared events is unread. A team review
-/// request never counts. The action queue applies: a queued done leaves the thread out (unless it is
-/// auto-done's and failing) and a queued read counts none of its items.
+/// The unread count of the app icon: the unread rows in Inbox.
 pub fn unread_item_count(conn: &Connection) -> rusqlite::Result<i64> {
-    let not_event_items = AttentionCategory::ALL
-        .into_iter()
-        .filter(|category| category.is_whole_thread() || !category.is_alertable())
-        .map(|category| format!("'{}'", category.as_str()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let hidden = action_queue::hides_as_done();
-    conn.query_row(
-        &format!(
-            "SELECT COALESCE(SUM(
-                 CASE WHEN unread OR event_items > 0 THEN 1 ELSE 0 END
-             ), 0)
-             FROM (
-                 SELECT
-                     {THREAD_UNREAD_SQL} AND q.want_read IS NULL AS unread,
-                     CASE WHEN q.want_read IS NULL THEN
-                         (SELECT COUNT(DISTINCT a.category) FROM attention_event a
-                          WHERE a.thread_id = t.id
-                            AND a.cleared = 0 AND a.read = 0
-                            AND a.category NOT IN ({not_event_items}))
-                     ELSE 0 END AS event_items
-                 FROM thread t
-                 LEFT JOIN action_queue q ON q.thread_id = t.id
-                 WHERE t.is_done = 0 AND NOT {hidden} AND {THREAD_CHECKED_SQL}
-             )"
-        ),
-        [],
-        |row| row.get(0),
-    )
+    Ok(count_unread(&list_for_ui(conn)?))
+}
+
+/// The rows of `rows` that count as unread. A row that is not Done counts once when it is unread as
+/// a whole or holds an unread event item. A whole-thread item is as unread as its row, and a team
+/// review request never counts.
+pub fn count_unread(rows: &[Thread]) -> i64 {
+    rows.iter()
+        .filter(|row| {
+            !row.is_done
+                && (row.unread
+                    || row.attention.iter().any(|item| {
+                        item.unread
+                            && !item.category.is_whole_thread()
+                            && item.category.is_alertable()
+                    }))
+        })
+        .count() as i64
 }
 
 #[cfg(test)]
@@ -1256,7 +1342,7 @@ mod tests {
     use super::*;
     use crate::db::attention_events::NewAttentionEvent;
     use crate::db::test_support::temp_db;
-    use crate::dto::UpdateKind;
+    use crate::dto::{AttentionCategory, UpdateKind};
     use crate::github::test_support::linked_pull_request;
 
     fn notification(id: &str, updated_at: &str, unread: bool) -> Notification {
@@ -3092,6 +3178,23 @@ mod tests {
         .unwrap()
     }
 
+    /// A CI notification of the pull request `own`, for a run that ended as `outcome`.
+    fn add_run(conn: &Connection, own: &str, phrase: &str, outcome: &str) {
+        conn.execute(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, repo_owner_avatar_url, owner_type, subject_type, subject_title,
+                reason, unread_remote, updated_at, activity_at, ci_pr_number, ci_pr_title,
+                ci_pr_checked_for, ci_outcome)
+             SELECT id || '-run', repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, repo_owner_avatar_url, owner_type, 'CheckSuite',
+                'Build workflow run ' || ?2 || ' for fix branch', 'ci_activity', 1, updated_at,
+                updated_at, subject_number, subject_title, updated_at, ?3
+             FROM thread WHERE id = ?1",
+            params![own, phrase, outcome],
+        )
+        .unwrap();
+    }
+
     fn home_name(home: crate::alerts::Home) -> &'static str {
         use crate::alerts::Home;
         match home {
@@ -3283,12 +3386,39 @@ mod tests {
                 },
             },
         ];
+        // Pull requests that also have a workflow run, each one row.
+        let cases = cases.into_iter().chain([
+            RuleCase {
+                id: "run-on-unread",
+                reason: "subscribed",
+                subject_type: SubjectType::PullRequest,
+                unread: true,
+                categories: &[],
+                setup: |conn| add_run(conn, "run-on-unread", "failed", "failure"),
+            },
+            RuleCase {
+                id: "failure-on-read",
+                reason: "author",
+                subject_type: SubjectType::PullRequest,
+                unread: false,
+                categories: &[],
+                setup: |conn| add_run(conn, "failure-on-read", "failed", "failure"),
+            },
+            RuleCase {
+                id: "success-on-unread",
+                reason: "subscribed",
+                subject_type: SubjectType::PullRequest,
+                unread: true,
+                categories: &[],
+                setup: |conn| add_run(conn, "success-on-unread", "succeeded", "success"),
+            },
+        ]);
         let (_dir, mut conn) = temp_db();
-        for (number, case) in (1..).zip(&cases) {
+        for (number, case) in (1..).zip(cases) {
             let tx = conn.transaction().unwrap();
             upsert_from_notification(
                 &tx,
-                &rule_case_notification(case),
+                &rule_case_notification(&case),
                 case.subject_type,
                 Some(number),
             )
@@ -3320,9 +3450,12 @@ mod tests {
             .filter(|key| key.category.is_whole_thread())
             .map(|key| key.thread_id)
             .collect();
+        let listed = list_for_ui(&conn).unwrap();
+        // The home of each row, by the id the row lists under.
         let homes: std::collections::BTreeMap<String, &str> = alert_rows(&conn)
             .unwrap()
             .iter()
+            .filter(|row| listed.iter().any(|thread| thread.id == row.id))
             .map(|row| {
                 (
                     row.id.clone(),
@@ -3331,7 +3464,7 @@ mod tests {
             })
             .collect();
         let fixture = serde_json::json!({
-            "threads": list_for_ui(&conn).unwrap(),
+            "threads": listed,
             "homes": homes,
             "inboxUnread": unread_item_count(&conn).unwrap(),
         });

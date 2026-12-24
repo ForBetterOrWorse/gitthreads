@@ -175,25 +175,33 @@ pub fn in_account<T>(
     Ok(log_failure(op, work(conn))?)
 }
 
-/// The rows of `ids` as they list now, with the queue applied. An id that no longer lists (queued
-/// as done, or removed by a sync) is named in `removed_thread_ids`.
+/// The rows of `ids` as they list now, with the queue applied. A row that no longer lists (queued
+/// as done, or removed by a sync) is named in `removed_row_keys`, by the id itself when its thread
+/// is no longer stored.
 pub fn outcome(conn: &Connection, ids: &[String]) -> rusqlite::Result<ActionOutcome> {
     let threads = threads::list_for_ui_ids(conn, ids)?;
-    let listed: HashSet<&String> = threads.iter().map(|thread| &thread.id).collect();
-    let removed_thread_ids = ids
+    let listed: HashSet<&str> = threads
         .iter()
-        .filter(|id| !listed.contains(id))
-        .cloned()
+        .map(|thread| thread.row_key.as_str())
         .collect();
+    let keys = threads::row_keys(conn, ids)?;
+    let removed_row_keys = dedup(
+        ids.iter()
+            .map(|id| keys.get(id).unwrap_or(id))
+            .filter(|key| !listed.contains(key.as_str()))
+            .cloned()
+            .collect(),
+    );
     Ok(ActionOutcome {
         threads,
-        removed_thread_ids,
+        removed_row_keys,
     })
 }
 
 /// Records the wanted state of each id for the worker. A thread a sync removed since the UI listed
-/// it is skipped: GitHub no longer lists it, so there is nothing to send. Fails with `SignedOut`, or
-/// with the database error when a write fails, in which case nothing is queued.
+/// it is skipped: GitHub no longer lists it, so there is nothing to send. A Read or Done of a thread
+/// that is already Done on GitHub queues nothing either, and its Read is only stored here. Fails with
+/// `SignedOut`, or with the database error when a write fails, in which case nothing is queued.
 pub fn enqueue(
     db: &ClosableDb,
     ids: Vec<String>,
@@ -204,6 +212,14 @@ pub fn enqueue(
     in_account(db, DbOp::Write, |conn| {
         let tx = conn.unchecked_transaction()?;
         for id in &ids {
+            if matches!(wanted, Wanted::Read | Wanted::Done)
+                && let Some((true, _)) = threads::done_state(&tx, id)?
+            {
+                if wanted == Wanted::Read {
+                    threads::mark_read_in_tx(&tx, std::slice::from_ref(id), &rfc3339_secs(now))?;
+                }
+                continue;
+            }
             match action_queue::set_wanted(&tx, id, wanted, Origin::User, now) {
                 Ok(()) | Err(rusqlite::Error::QueryReturnedNoRows) => {}
                 Err(error) => return Err(error),
@@ -214,14 +230,16 @@ pub fn enqueue(
     })
 }
 
-/// Sets `local_unread` and drops any queued read, so the queue sends no `PATCH` for it. No request
-/// is sent.
+/// Marks one notification of each row that `ids` belong to (`threads::mark_unread_targets`) as
+/// unread and drops its queued read, so the queue sends no `PATCH` for it. The others keep their
+/// read state, so what was read in them stays read. No request is sent.
 pub fn mark_unread(db: &ClosableDb, ids: Vec<String>) -> Result<ActionOutcome, AppError> {
     local_write(db, ids, |conn, ids| {
-        for id in ids {
+        let marked = threads::mark_unread_targets(conn, ids)?;
+        for id in &marked {
             action_queue::clear_want_read(conn, id)?;
         }
-        threads::set_local_unread(conn, ids, true)
+        threads::set_local_unread(conn, &marked, true)
     })
 }
 
@@ -2481,7 +2499,7 @@ mod tests {
 
         let result = h.queue(NetworkAction::MarkRead, &["gone", "t1"]);
 
-        assert_eq!(result.removed_thread_ids, ["gone"]);
+        assert_eq!(result.removed_row_keys, ["gone"]);
         let queued: Vec<String> = h.queued().into_iter().map(|e| e.thread_id).collect();
         assert_eq!(queued, ["t1"]);
     }
@@ -2753,11 +2771,11 @@ mod tests {
         let read = h.queue(NetworkAction::MarkRead, &["t1"]);
         assert_eq!(read.threads.len(), 1);
         assert!(!read.threads[0].unread);
-        assert!(read.removed_thread_ids.is_empty());
+        assert!(read.removed_row_keys.is_empty());
 
         let done = h.queue(NetworkAction::MarkDone, &["t1", "t2"]);
         assert!(done.threads.is_empty());
-        assert_eq!(done.removed_thread_ids, ["t1", "t2"]);
+        assert_eq!(done.removed_row_keys, ["t1", "t2"]);
 
         let unsubscribed = h.queue(NetworkAction::Unsubscribe, &["t1"]);
         assert!(unsubscribed.threads.is_empty());
@@ -2772,7 +2790,110 @@ mod tests {
 
         assert_eq!(outcome.threads.len(), 1);
         assert!(outcome.threads[0].is_done);
-        assert!(outcome.removed_thread_ids.is_empty());
+        assert!(outcome.removed_row_keys.is_empty());
+    }
+
+    impl Harness {
+        /// Makes one pull request row of the stored threads: `own` is its own notification, and each
+        /// of `runs` a failed workflow run of it.
+        fn pull_request_row(&self, own: &str, runs: &[&str]) {
+            let db = lock_db(&self.shared.db);
+            let conn = db.as_ref().unwrap();
+            conn.execute(
+                "UPDATE thread SET subject_type = 'PullRequest', subject_number = 7 WHERE id = ?1",
+                [own],
+            )
+            .unwrap();
+            for run in runs {
+                conn.execute(
+                    "UPDATE thread SET subject_type = 'CheckSuite', ci_pr_number = 7,
+                        ci_pr_checked_for = updated_at, ci_outcome = 'failure'
+                     WHERE id = ?1",
+                    [run],
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    fn owned(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    #[tokio::test]
+    async fn should_name_a_row_as_removed_only_once_none_of_its_notifications_lists() {
+        let h = Harness::new(&["own", "r1", "r2"]).await;
+        h.pull_request_row("own", &["r1", "r2"]);
+
+        let one = h.queue(NetworkAction::MarkDone, &["r1"]);
+        assert!(one.removed_row_keys.is_empty());
+        assert_eq!(one.threads[0].row_key, "o/r#7");
+
+        let rest = h.queue(NetworkAction::MarkDone, &["own", "r2"]);
+        assert!(rest.threads.is_empty());
+        assert_eq!(rest.removed_row_keys, ["o/r#7"]);
+    }
+
+    #[tokio::test]
+    async fn should_queue_nothing_for_a_notification_of_a_row_that_is_already_done() {
+        let h = Harness::new(&["own", "r1", "r2"]).await;
+        h.pull_request_row("own", &["r1", "r2"]);
+        h.set_bookmarked_direct("own");
+        threads::mark_done_local(lock_db(&h.shared.db).as_ref().unwrap(), &owned(&["own"]))
+            .unwrap();
+
+        let outcome = h.queue(NetworkAction::MarkDone, &["own", "r1", "r2"]);
+
+        let queued: Vec<String> = h.queued().into_iter().map(|e| e.thread_id).collect();
+        assert_eq!(queued, ["r1", "r2"]);
+        assert_eq!(outcome.threads.len(), 1);
+        assert!(outcome.threads[0].is_done);
+    }
+
+    #[tokio::test]
+    async fn should_store_the_read_of_a_done_notification_without_queuing_it() {
+        let h = Harness::new(&["t1"]).await;
+        h.set_bookmarked_direct("t1");
+        threads::mark_done_local(lock_db(&h.shared.db).as_ref().unwrap(), &owned(&["t1"])).unwrap();
+
+        let outcome = h.queue(NetworkAction::MarkRead, &["t1"]);
+
+        assert!(h.queued().is_empty());
+        assert!(!outcome.threads[0].unread);
+        assert_eq!(h.row("t1"), Some((false, false, true, true)));
+    }
+
+    #[tokio::test]
+    async fn should_keep_the_queued_reads_of_the_notifications_mark_unread_leaves_alone() {
+        let h = Harness::new(&["own", "r1", "r2"]).await;
+        h.pull_request_row("own", &["r1", "r2"]);
+        lock_db(&h.shared.db)
+            .as_ref()
+            .unwrap()
+            .execute(
+                "UPDATE thread SET activity_at = '2026-11-16T07:00:00Z' WHERE id = 'own'",
+                [],
+            )
+            .unwrap();
+        h.queue(NetworkAction::MarkRead, &["own", "r1", "r2"]);
+
+        let outcome = mark_unread(&h.shared.db, owned(&["own", "r1", "r2"])).unwrap();
+
+        let queued: Vec<(String, Option<bool>)> = h
+            .queued()
+            .into_iter()
+            .map(|entry| (entry.thread_id, entry.want_read))
+            .collect();
+        assert_eq!(
+            queued,
+            [
+                ("own".to_owned(), None),
+                ("r1".to_owned(), Some(true)),
+                ("r2".to_owned(), Some(true)),
+            ]
+        );
+        assert!(outcome.threads[0].unread);
+        assert_eq!(h.row("r1").map(|row| row.1), Some(false));
     }
 
     #[tokio::test]
