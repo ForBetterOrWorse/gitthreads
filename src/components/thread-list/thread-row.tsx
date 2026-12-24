@@ -37,7 +37,7 @@ import { sizedAvatarUrl } from '../sized-avatar-url';
 import { ListRow, type RowLayout } from './list-row';
 import { formatRelative, ROW_HEIGHT, rowHeight } from './list-metrics';
 import { RowActions } from './row-actions';
-import { failedWorkflowsLabel, UPDATE_LABELS, updateSummary } from './update-labels';
+import { UPDATE_LABELS, updateSummary } from './update-labels';
 import styles from './list-row.module.css';
 
 const SUBJECT_ICONS: Record<SubjectType, Icon> = {
@@ -187,7 +187,6 @@ export const ThreadRow = memo(function ThreadRow({
   // An attention item has its own read state, so a read item shows no updates even while the thread has some.
   const updates = unread ? thread.updates : [];
   const updateNames = updates.map((kind) => UPDATE_LABELS[kind]);
-  const failedWorkflows = failedWorkflowsLabel(thread.failedWorkflows);
   const { authorLogin, authorAssociation } = thread;
   // As GitHub's lists write it. The stored login is the bare name.
   const authorName = authorLogin !== null && thread.openedByBot ? `${authorLogin}[bot]` : authorLogin;
@@ -207,7 +206,6 @@ export const ThreadRow = memo(function ThreadRow({
     check?.label,
     formatRelative(time),
     ...updateNames,
-    failedWorkflows,
   ]
     .filter(Boolean)
     .join(', ');
@@ -239,7 +237,7 @@ export const ThreadRow = memo(function ThreadRow({
       exiting={exiting}
     >
       <div className={styles.titleLine}>
-        <div title={failedWorkflows === null ? thread.title : `${thread.title}\n${failedWorkflows}`} className={styles.title}>
+        <div title={thread.title} className={styles.title}>
           {thread.title}
         </div>
         {thread.number === null ? null : <span className={styles.number}>{`#${thread.number}`}</span>}

@@ -27,11 +27,3 @@ export function updateSummary(updates: readonly UpdateKind[]): string | null {
   const newest = UPDATE_LABELS[updates[0]];
   return updates.length === 1 ? newest : `${newest} +${updates.length - 1}`;
 }
-
-/** Names the workflows whose failure still needs attention: "Failed workflows: CI, Lint". */
-export function failedWorkflowsLabel(names: readonly string[]): string | null {
-  if (names.length === 0) {
-    return null;
-  }
-  return `${names.length === 1 ? 'Failed workflow' : 'Failed workflows'}: ${names.join(', ')}`;
-}
