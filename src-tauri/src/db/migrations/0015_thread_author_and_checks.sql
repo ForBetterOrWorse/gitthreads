@@ -17,6 +17,9 @@ UPDATE thread SET activity_at = updated_at WHERE activity_at IS NULL AND is_done
 -- When the saved conversation was fetched from GitHub, in Unix seconds. The signed links to
 -- uploaded images date from then. A row saved without it reads as long expired.
 ALTER TABLE conversation ADD COLUMN fetched_at INTEGER NOT NULL DEFAULT 0;
+-- GitHub's `updatedAt` of the pull request a saved conversation holds. The user's own pushes and
+-- comments move it but not the notification. NULL for every other subject.
+ALTER TABLE conversation ADD COLUMN pull_request_updated_at TEXT;
 
 -- Whether a CI thread's run belongs to a pull request the signed-in user is working on, which puts
 -- the thread in Your PRs. Derived by the sync's link step.

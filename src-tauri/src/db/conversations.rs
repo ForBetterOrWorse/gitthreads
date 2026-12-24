@@ -1,7 +1,8 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::conversation::ci_run::{CiMatch, MatchedRun};
-use crate::db::threads::{SHOWN_NUMBER_SQL, SHOWN_TITLE_SQL, SHOWN_TYPE_SQL};
+use crate::conversation::normalize::CONVERSATION_FORMAT;
+use crate::db::threads::{SHOWN_NUMBER_SQL, SHOWN_TITLE_SQL, SHOWN_TYPE_SQL, list_for_ui_ids};
 use crate::dto::SubjectType;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,12 +14,23 @@ pub struct StoredConversation {
     /// When the fetch that wrote the payload started, in Unix seconds. The payload's signed links
     /// date from then.
     pub fetched_at: i64,
+    /// GitHub's `updatedAt` of the pull request when the payload was read. `None` for every other
+    /// subject.
+    pub pull_request_updated_at: Option<String>,
+}
+
+impl StoredConversation {
+    /// Whether the copy is current: fetched for the `updated_at` its inbox row has now, and written
+    /// in `CONVERSATION_FORMAT`.
+    pub fn is_current_for(&self, row_updated_at: &str) -> bool {
+        self.fetched_for_updated_at == row_updated_at && self.format == CONVERSATION_FORMAT
+    }
 }
 
 pub fn get(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option<StoredConversation>> {
     conn.query_row(
-        "SELECT fetched_for_updated_at, format, payload_json, fetched_at FROM conversation
-         WHERE thread_id = ?1",
+        "SELECT fetched_for_updated_at, format, payload_json, fetched_at, pull_request_updated_at
+         FROM conversation WHERE thread_id = ?1",
         params![thread_id],
         |row| {
             Ok(StoredConversation {
@@ -26,6 +38,7 @@ pub fn get(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option<Stored
                 format: row.get(1)?,
                 payload_json: row.get(2)?,
                 fetched_at: row.get(3)?,
+                pull_request_updated_at: row.get(4)?,
             })
         },
     )
@@ -36,7 +49,6 @@ pub fn get(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option<Stored
 /// pull request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchThread {
-    pub is_ci_pull_request: bool,
     pub repo_owner: String,
     pub repo_name: String,
     pub repo_html_url: String,
@@ -45,7 +57,11 @@ pub struct FetchThread {
     pub subject_url: Option<String>,
     pub subject_number: Option<i64>,
     pub subject_html_url: Option<String>,
+    /// The notification's own `updated_at`.
     pub updated_at: String,
+    /// The `updated_at` of the inbox row the thread belongs to, which its conversation is fetched
+    /// for. A thread that is in no listed row has its own.
+    pub row_updated_at: String,
     /// The run the sync's link step matched for this `updated_at`. `None` when it has not looked
     /// at this `updated_at` yet or could not read the runs.
     pub ci_match: Option<CiMatch>,
@@ -84,17 +100,20 @@ fn stored_ci_match(row: &rusqlite::Row, first: usize) -> rusqlite::Result<Option
 }
 
 pub fn fetch_thread(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option<FetchThread>> {
+    let row_updated_at = list_for_ui_ids(conn, &[thread_id.to_owned()])?
+        .pop()
+        .map(|row| row.updated_at);
     conn.query_row(
         &format!(
             "SELECT repo_owner, repo_name, repo_html_url, {SHOWN_TYPE_SQL}, {SHOWN_TITLE_SQL},
                 subject_url, {SHOWN_NUMBER_SQL}, updated_at, subject_html_url, updated_at,
                 ci_pr_checked_for, ci_run_match, ci_run_id, ci_run_number, ci_run_html_url,
-                ci_run_head_sha, ci_run_commit_headline, ci_run_started_at,
-                ci_pr_number IS NOT NULL
+                ci_run_head_sha, ci_run_commit_headline, ci_run_started_at
              FROM thread t WHERE id = ?1"
         ),
         params![thread_id],
         |row| {
+            let updated_at: String = row.get(7)?;
             Ok(FetchThread {
                 repo_owner: row.get(0)?,
                 repo_name: row.get(1)?,
@@ -103,16 +122,17 @@ pub fn fetch_thread(conn: &Connection, thread_id: &str) -> rusqlite::Result<Opti
                 subject_title: row.get(4)?,
                 subject_url: row.get(5)?,
                 subject_number: row.get(6)?,
-                updated_at: row.get(7)?,
+                row_updated_at: row_updated_at.unwrap_or_else(|| updated_at.clone()),
+                updated_at,
                 subject_html_url: row.get(8)?,
                 ci_match: stored_ci_match(row, 9)?,
-                is_ci_pull_request: row.get(18)?,
             })
         },
     )
     .optional()
 }
 
+/// Saves a conversation without the pull request's `updatedAt`. A replaced copy keeps the one it has.
 pub fn put(
     conn: &Connection,
     thread_id: &str,
@@ -121,21 +141,46 @@ pub fn put(
     payload_json: &str,
     fetched_at: i64,
 ) -> rusqlite::Result<()> {
+    put_fetched(
+        conn,
+        thread_id,
+        fetched_for_updated_at,
+        format,
+        payload_json,
+        fetched_at,
+        None,
+    )
+}
+
+/// Saves a conversation just read from GitHub, with the `updatedAt` of the pull request it holds.
+pub fn put_fetched(
+    conn: &Connection,
+    thread_id: &str,
+    fetched_for_updated_at: &str,
+    format: i64,
+    payload_json: &str,
+    fetched_at: i64,
+    pull_request_updated_at: Option<&str>,
+) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO conversation
-            (thread_id, fetched_for_updated_at, format, payload_json, fetched_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)
+            (thread_id, fetched_for_updated_at, format, payload_json, fetched_at,
+             pull_request_updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT (thread_id) DO UPDATE SET
             fetched_for_updated_at = excluded.fetched_for_updated_at,
             format = excluded.format,
             payload_json = excluded.payload_json,
-            fetched_at = excluded.fetched_at",
+            fetched_at = excluded.fetched_at,
+            pull_request_updated_at = COALESCE(excluded.pull_request_updated_at,
+                pull_request_updated_at)",
         params![
             thread_id,
             fetched_for_updated_at,
             format,
             payload_json,
-            fetched_at
+            fetched_at,
+            pull_request_updated_at
         ],
     )?;
     Ok(())
@@ -171,6 +216,28 @@ pub fn delete_for_thread(conn: &Connection, thread_id: &str) -> rusqlite::Result
 }
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    pub(crate) fn put_in_current_format(
+        conn: &Connection,
+        thread_id: &str,
+        fetched_for_updated_at: &str,
+        payload_json: &str,
+    ) {
+        put(
+            conn,
+            thread_id,
+            fetched_for_updated_at,
+            CONVERSATION_FORMAT,
+            payload_json,
+            0,
+        )
+        .unwrap();
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::db::test_support::temp_db;
@@ -191,7 +258,17 @@ mod tests {
         let (_dir, conn) = temp_db();
         insert_thread(&conn, "1");
         assert_eq!(get(&conn, "1").unwrap(), None);
-        put(&conn, "1", "2026-11-16T06:00:00Z", 1, "{\"a\":1}", 100).unwrap();
+        let pushed_at = "2026-11-16T05:00:00Z";
+        put_fetched(
+            &conn,
+            "1",
+            "2026-11-16T06:00:00Z",
+            1,
+            "{\"a\":1}",
+            100,
+            Some(pushed_at),
+        )
+        .unwrap();
         put(&conn, "1", "2026-11-16T07:00:00Z", 2, "{\"a\":2}", 200).unwrap();
         assert_eq!(
             get(&conn, "1").unwrap(),
@@ -200,10 +277,50 @@ mod tests {
                 format: 2,
                 payload_json: "{\"a\":2}".to_string(),
                 fetched_at: 200,
+                pull_request_updated_at: Some(pushed_at.to_owned()),
             })
         );
         delete_for_thread(&conn, "1").unwrap();
         assert_eq!(get(&conn, "1").unwrap(), None);
+    }
+
+    #[test]
+    fn should_fetch_for_the_update_time_of_the_row() {
+        // What happened to the pull request, and the time its conversation is fetched for.
+        let cases = [
+            ("a failed run", "", "2026-11-16T07:00:00Z"),
+            (
+                "a later success, which moves no row",
+                "UPDATE thread SET ci_outcome = 'success' WHERE id = 'run'",
+                "2026-11-16T06:00:00Z",
+            ),
+            (
+                "Done, so no row lists",
+                "UPDATE thread SET is_done = 1",
+                "2026-11-16T06:00:00Z",
+            ),
+        ];
+        for (name, change, expected) in cases {
+            let (_dir, conn) = temp_db();
+            insert_thread(&conn, "own");
+            insert_thread(&conn, "run");
+            conn.execute_batch(&format!(
+                "UPDATE thread SET subject_type = 'PullRequest', subject_number = 7
+                 WHERE id = 'own';
+                 UPDATE thread SET subject_type = 'CheckSuite', ci_pr_number = 7,
+                    ci_outcome = 'failure', updated_at = '2026-11-16T07:00:00Z',
+                    ci_pr_checked_for = '2026-11-16T07:00:00Z'
+                 WHERE id = 'run';
+                 UPDATE thread SET activity_at = updated_at;
+                 {change}"
+            ))
+            .unwrap();
+
+            let thread = fetch_thread(&conn, "own").unwrap().unwrap();
+
+            assert_eq!(thread.row_updated_at, expected, "{name}");
+            assert_eq!(thread.updated_at, "2026-11-16T06:00:00Z", "{name}");
+        }
     }
 
     #[test]

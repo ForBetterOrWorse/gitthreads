@@ -29,4 +29,9 @@ totalCount: number,
 /**
  * The pull request's checks page on github.com.
  */
-checksUrl: string, };
+checksUrl: string, 
+/**
+ * Whether the pull request changed after its saved conversation was read. The saved copy is
+ * dropped then, so the next conversation fetch asks GitHub.
+ */
+conversationOutdated: boolean, };

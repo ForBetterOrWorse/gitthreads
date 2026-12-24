@@ -23,7 +23,7 @@ const GITHUB_PREFIX: &str = "https://github.com/";
 pub const REVIEW_COMMENT_LIMIT: i64 = 50;
 /// The output format of the normalizers. A cached conversation written in another format is fetched
 /// again, so bump this whenever a change would make an old cached payload show less than a fresh fetch.
-pub const CONVERSATION_FORMAT: i64 = 17;
+pub const CONVERSATION_FORMAT: i64 = 18;
 /// The reply count the discussion query fetches per comment. A comment with more shows "More on
 /// GitHub".
 pub const DISCUSSION_REPLY_LIMIT: i64 = 50;
@@ -434,6 +434,7 @@ pub struct RawPullRequest {
     #[serde(rename = "bodyHTML")]
     pub body_html: Option<String>,
     pub created_at: Option<String>,
+    pub updated_at: String,
     pub author: Option<RawAuthor>,
     pub author_association: Option<String>,
     pub head_ref_oid: Option<String>,
@@ -1648,8 +1649,8 @@ mod tests {
         let mut value = json!({
             "id": "PR_7", "title": "Fix it", "number": 7, "state": "MERGED", "isDraft": false, "merged": true,
             "url": "https://github.com/o/r/pull/7", "bodyHTML": "<p>Fixes it</p>",
-            "createdAt": "2026-11-14T09:00:00Z", "author": author_json("carol"),
-            "headRefName": "fix-it", "headRefOid": "abc123",
+            "createdAt": "2026-11-14T09:00:00Z", "updatedAt": "2026-11-15T09:00:00Z",
+            "author": author_json("carol"), "headRefName": "fix-it", "headRefOid": "abc123",
             "headRef": {"id": "REF_1", "name": "fix-it", "target": {"oid": "abc123"}},
             "headRepository": {"nameWithOwner": "o/r", "viewerPermission": "WRITE", "defaultBranchRef": {"name": "main"}},
             "projectEvents": {"totalCount": 0},

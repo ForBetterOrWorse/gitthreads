@@ -148,6 +148,11 @@ function findConversation<K extends MockConversation['kind']>(inbox: MockInbox, 
   return (findThread(inbox, variables, kind)?.conversation as Extract<MockConversation, { kind: K }> | undefined) ?? null;
 }
 
+/** The `updatedAt` of a pull request. The mock keeps none, so it is the update time of its notification. */
+function pullRequestUpdatedAt(inbox: MockInbox, variables: GraphQLVariables): string | undefined {
+  return findThread(inbox, variables, 'pullRequest')?.notification.updated_at;
+}
+
 /** The pull request of a mock workflow run that a pull request started: an open one of the user's own in that repository, else any there. */
 function pullRequestOfRun(inbox: MockInbox, run: MockWorkflowRun): MockPullRequestConversation | null {
   const pullRequests = threadsOf(inbox, run.repository.full_name).flatMap(({ conversation }) => (conversation.kind === 'pullRequest' ? [conversation] : []));
@@ -223,9 +228,10 @@ const repositoryOperations: Operation[] = [
     path: ['repository', 'pullRequest'],
     repoOf: (_inbox, variables) => repoName(variables),
     resolve: (inbox, variables, _changed, query) =>
-      lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) =>
-        pullRequestShape(pullRequest, variables.after as string | null | undefined, query.includes('... on AddedToProjectV2Event'), query.includes('projectEvents: timelineItems'))
-      ),
+      lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => ({
+        ...pullRequestShape(pullRequest, variables.after as string | null | undefined, query.includes('... on AddedToProjectV2Event'), query.includes('projectEvents: timelineItems')),
+        updatedAt: pullRequestUpdatedAt(inbox, variables),
+      })),
     failable: { operation: 'conversation', threadOf: (inbox, variables) => findThread(inbox, variables, 'pullRequest') },
   },
   {
@@ -248,7 +254,7 @@ const repositoryOperations: Operation[] = [
     kind: 'query',
     path: ['repository', 'pullRequest'],
     repoOf: (_inbox, variables) => repoName(variables),
-    resolve: (inbox, variables) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => pullRequestChecksShape(pullRequest)),
+    resolve: (inbox, variables) => lookup(inbox, variables, 'pullRequest', 'pullRequest', 'a PullRequest', (pullRequest) => ({ ...pullRequestChecksShape(pullRequest), updatedAt: pullRequestUpdatedAt(inbox, variables) })),
     failable: { operation: 'checks', threadOf: (inbox, variables) => findThread(inbox, variables, 'pullRequest') },
   },
   {

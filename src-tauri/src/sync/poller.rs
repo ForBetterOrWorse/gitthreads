@@ -688,9 +688,10 @@ impl Syncer {
     /// Takes the baseline unless one is held. Every write that can change what `announce_attention`
     /// compares calls this first: listing pages and done pages (`apply`, `apply_done`, and the
     /// reconcile that follows its own `apply`), the activity checks (`check_activity`), the
-    /// branch checks (`check_branches`), and the CI links (`link_ci_threads`). Other writes of a
-    /// tick (poll state, token expiry, team handles, requeued checks, check statuses) leave every
-    /// column an alert reads as it is.
+    /// branch checks (`check_branches`), and the CI links (`link_ci_threads`). The check statuses
+    /// take none: their changes raise no alert, and `check_statuses` keeps a held baseline in step
+    /// with them. Other writes of a tick (poll state, token expiry, team handles, requeued checks)
+    /// leave every column an alert reads as it is.
     fn capture_baseline(&mut self) -> Result<(), Failure> {
         if self.baseline.is_some() {
             return Ok(());
@@ -935,8 +936,11 @@ impl Syncer {
         }
     }
 
-    /// Reads the draft flag and check status of the candidate pull requests while the window is in
-    /// view. Neither is an update to its thread and no alert reads them, so this takes no baseline.
+    /// Reads the state, draft flag, and check status of the candidate pull requests while the window
+    /// is in view. A state learned here raises no alert: the notification has no update for it, so
+    /// the user merged or closed the pull request. A held baseline therefore takes the new state too,
+    /// and without one the next baseline starts from it. Anyone else's merge also updates the
+    /// notification, which alerts. A failure these checks settle is read, so it raises no alert.
     async fn check_statuses(&mut self, token: &SecretString) -> Result<(), Failure> {
         if !*self.shared.window_visible.borrow() {
             return Ok(());
@@ -955,6 +959,15 @@ impl Syncer {
         .await;
         if run.changed {
             self.changes.mark_changed();
+        }
+        if let Some(baseline) = self.baseline.as_mut() {
+            for change in &run.state_changes {
+                for row in &mut baseline.threads {
+                    if row.id == change.thread_id {
+                        row.subject_state = Some(change.state);
+                    }
+                }
+            }
         }
         match run.error {
             None => Ok(()),
@@ -1343,7 +1356,8 @@ impl Syncer {
         if !changes.is_empty() {
             // A baseline is held until its alerts are raised, and longer while threads are queued
             // for their activity check or CI lookup. It is taken before the writes that matter to
-            // alerts, so it is present for every flush except one holding only check statuses.
+            // alerts, so it is present for every flush except one holding only what a check status run
+            // changed.
             if let Some(baseline) = self.baseline.as_mut() {
                 baseline.changed = true;
             }
@@ -5224,6 +5238,138 @@ mod tests {
         );
         assert_eq!(harness.recorder.badges(), [unread.unwrap()]);
         assert!(harness.recorder.alert_batches().is_empty());
+    }
+
+    /// Answers every check status as `state`, with checks combined to `rollup`.
+    async fn mount_status(server: &MockServer, state: &'static str, rollup: &'static str) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(
+                json!({"operationName": "CheckStatusBatch"}),
+            ))
+            .respond_with(BatchResponder {
+                answer: move |_| {
+                    AliasAnswer::Value(json!({"issueOrPullRequest": {
+                        "__typename": "PullRequest",
+                        "state": state,
+                        "isDraft": false,
+                        "commits": {"nodes": [
+                            {"commit": {"statusCheckRollup": {"state": rollup}}}
+                        ]},
+                    }}))
+                },
+                remaining: 4000,
+            })
+            .mount(server)
+            .await;
+    }
+
+    /// Leaves `t1` of `arrange_open_pull_requests` alone in the inbox, with a failed run `run` of it
+    /// that is unread, and turns the alerts of Your PRs on.
+    fn add_failed_run_of_only_pull_request(harness: &Harness) {
+        harness.execute("DELETE FROM thread WHERE id <> 't1'");
+        harness.execute(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, repo_owner_avatar_url, owner_type, subject_type, subject_title,
+                reason, unread_remote, updated_at, activity_at, is_author, subject_state,
+                ci_pr_number, ci_pr_title, ci_pr_checked_for, ci_outcome, ci_from_viewer_pr)
+             SELECT 'run', repo_full_name, repo_owner, repo_name, repo_private, repo_html_url,
+                repo_owner_avatar_url, owner_type, 'CheckSuite',
+                'CI workflow run failed for fix branch', 'ci_activity', 1, updated_at,
+                activity_at, 1, 'open', 1, subject_title, updated_at, 'failure', 1
+             FROM thread WHERE id = 't1'",
+        );
+        let db = lock_db(&harness.shared.db);
+        alert_rules::set(
+            db.as_ref().unwrap(),
+            AlertScope::Group,
+            alert_rules::YOUR_PRS,
+            true,
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn should_read_a_failure_and_update_the_badge_in_the_sync_whose_checks_pass() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        arrange_open_pull_requests(&server, &harness).await;
+        add_failed_run_of_only_pull_request(&harness);
+        harness.execute("UPDATE thread SET unread_remote = id = 'run', check_status = 'passing'");
+        mount_status(&server, "OPEN", "SUCCESS").await;
+
+        tick(&mut harness.syncer()).await;
+
+        assert_eq!(harness.recorder.badges(), [0]);
+        assert_eq!(
+            harness.recorder.inbox_change_sources(),
+            [InboxChangeSource::Sync]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_raise_no_alert_for_a_merge_that_brought_no_notification() {
+        for held in [false, true] {
+            let server = start_server().await;
+            let harness = Harness::new(&server.uri());
+            arrange_open_pull_requests(&server, &harness).await;
+            add_failed_run_of_only_pull_request(&harness);
+            mount_status(&server, "MERGED", "SUCCESS").await;
+            let mut syncer = harness.syncer();
+            if held {
+                syncer.capture_baseline().unwrap();
+            }
+
+            tick(&mut syncer).await;
+            // A later change makes the next sync compare again.
+            syncer.capture_baseline().unwrap();
+            syncer.changes.mark_changed();
+            tick(&mut syncer).await;
+
+            let state: String = harness.query("SELECT subject_state FROM thread WHERE id = 't1'");
+            assert_eq!(state, "merged", "held: {held}");
+            assert!(harness.recorder.alert_batches().is_empty(), "held: {held}");
+        }
+    }
+
+    #[tokio::test]
+    async fn should_alert_for_someone_elses_merge_and_read_the_failures_of_the_pull_request() {
+        let server = start_server().await;
+        let harness = Harness::new(&server.uri());
+        arrange_open_pull_requests(&server, &harness).await;
+        add_failed_run_of_only_pull_request(&harness);
+        // The merge updated the own notification, which the user read on GitHub since. The run's
+        // still says open.
+        harness.execute("UPDATE thread SET checked_for = NULL, unread_remote = 0 WHERE id = 't1'");
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "ActivityBatch"})))
+            .respond_with(BatchResponder {
+                answer: |_| {
+                    AliasAnswer::Value(json!({"issueOrPullRequest": {
+                        "__typename": "PullRequest", "viewerDidAuthor": true, "state": "MERGED",
+                        "stateReason": null, "body": "opening", "isDraft": false,
+                        "createdAt": "2026-11-01T00:00:00Z", "headRef": null,
+                        "timelineItems": {"nodes": []}
+                    }}))
+                },
+                remaining: 4000,
+            })
+            .mount(&server)
+            .await;
+        mount_status(&server, "MERGED", "FAILURE").await;
+
+        tick(&mut harness.syncer()).await;
+
+        assert_eq!(
+            harness.recorder.alert_batches(),
+            [vec![AlertItem {
+                thread_id: "t1".to_owned(),
+                kind: AlertKind::PullRequestMerged,
+                title: "Thread t1".to_owned(),
+            }]]
+        );
+        assert_eq!(harness.recorder.badges().last(), Some(&0));
     }
 
     #[tokio::test]

@@ -2037,6 +2037,9 @@ pub struct PullRequestChecks {
     pub total_count: i64,
     /// The pull request's checks page on github.com.
     pub checks_url: String,
+    /// Whether the pull request changed after its saved conversation was read. The saved copy is
+    /// dropped then, so the next conversation fetch asks GitHub.
+    pub conversation_outdated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error, TS)]

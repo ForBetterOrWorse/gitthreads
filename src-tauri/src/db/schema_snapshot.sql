@@ -75,7 +75,7 @@ CREATE TABLE conversation (
     thread_id TEXT PRIMARY KEY REFERENCES thread (id) ON DELETE CASCADE,
     fetched_for_updated_at TEXT NOT NULL,
     payload_json TEXT NOT NULL
-, format INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER NOT NULL DEFAULT 0);
+, format INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER NOT NULL DEFAULT 0, pull_request_updated_at TEXT);
 
 CREATE TABLE news_post (
     guid TEXT PRIMARY KEY,

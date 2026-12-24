@@ -174,6 +174,8 @@ type PrChecksProps = {
   onPullRequestError: (error: FetchError | null) => void;
   /** Called with the head commit and its overall result once the checks answer, and with `null` when they fail. Must stay the same function while the thread is open. */
   onHeadCommit: (headCommit: HeadCommit | null) => void;
+  /** Called with the thread's id when the checks answer says that its conversation changed since it was fetched. It may come after another thread opened. */
+  onConversationOutdated: (threadId: string) => void;
   /** Errors that the app and pane banners above already state, so the section doesn't say the same reason again. */
   statedAbove: DescribableError[];
 };
@@ -184,8 +186,16 @@ function describesPullRequest(error: FetchError): boolean {
 }
 
 /** Fetches the pull request's current checks when it mounts and again when the thread updates, held while the window is hidden. It stores none of them. */
-export function PrChecks({ threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, onHeadCommit, statedAbove }: PrChecksProps) {
-  const { data, error, waitingForSignIn, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useGithubFetch(threadId, fetchPrChecks, { fetchName: 'prChecks', revision: useRevisionWhileVisible(threadId, updatedAt) });
+export function PrChecks({ threadId, updatedAt, checksUrl, changedSince = null, onPullRequestError, onHeadCommit, onConversationOutdated, statedAbove }: PrChecksProps) {
+  async function fetchChecks(id: string): Promise<PullRequestChecks> {
+    const answer = await fetchPrChecks(id);
+    // Rust reports a change once, because it drops the saved copy then. So the pane is told here, even when the answer comes too late to show.
+    if (answer.conversationOutdated) {
+      onConversationOutdated(id);
+    }
+    return answer;
+  }
+  const { data, error, waitingForSignIn, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader } = useGithubFetch(threadId, fetchChecks, { fetchName: 'prChecks', revision: useRevisionWhileVisible(threadId, updatedAt) });
   const sectionRef = useRef<HTMLElement>(null);
   const messageRef = useRef<HTMLElement>(null);
 

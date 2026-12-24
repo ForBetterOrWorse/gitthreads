@@ -58,6 +58,27 @@ pub fn parts(row: &[Standing]) -> Vec<Part> {
         .collect()
 }
 
+/// `parts` for the notifications of many rows, each given with its row's key, in the order given.
+pub(crate) fn parts_by_key<'a>(
+    notifications: impl IntoIterator<Item = (&'a str, Standing)>,
+) -> Vec<Part> {
+    let mut by_key: HashMap<&str, (Vec<usize>, Vec<Standing>)> = HashMap::new();
+    let mut count = 0;
+    for (key, standing) in notifications {
+        let (places, row) = by_key.entry(key).or_default();
+        places.push(count);
+        row.push(standing);
+        count += 1;
+    }
+    let mut all = vec![Part::Out; count];
+    for (places, row) in by_key.into_values() {
+        for (place, part) in places.into_iter().zip(parts(&row)) {
+            all[place] = part;
+        }
+    }
+    all
+}
+
 /// One stored notification, as read for its row.
 #[derive(Debug)]
 pub(crate) struct Member {

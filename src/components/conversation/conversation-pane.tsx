@@ -65,6 +65,14 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
   const attention = item?.attention ?? null;
   const eventCategory = attention !== null && !isWholeThread(attention.category) && !attention.events.every(isNotificationEvent) ? attention.category : null;
   const { conversation, savedCopy, error, waitingForSignIn, loading, autoRetryAt, retriesUsedUp, retry, retriedByReader, reloadExpiredImages, imageReloadEnded } = useConversation(threadId, thread?.updatedAt ?? null);
+  const openFetch = useRef({ threadId, retry });
+  openFetch.current = { threadId, retry };
+  // The copy on screen stays until the new one arrives. An answer about a thread that is no longer open needs nothing, because opening it fetches.
+  const reloadOutdated = useCallback((id: string) => {
+    if (openFetch.current.threadId === id) {
+      openFetch.current.retry();
+    }
+  }, []);
   const titleId = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
   const missingRef = useRef<HTMLDivElement>(null);
@@ -265,6 +273,7 @@ export function ConversationPane({ onUseToken }: ConversationPaneProps) {
               changedSince={firstNewItemId(conversation.items, newSince) === null ? newSince : null}
               onPullRequestError={reportPullRequestError}
               onHeadCommit={reportHeadCommit}
+              onConversationOutdated={reloadOutdated}
               statedAbove={statedAboveChecks}
             />
           )}

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -293,6 +293,47 @@ describe('ConversationPane', () => {
     expect(fetchConversation).toHaveBeenCalledTimes(2);
   });
 
+  describe('when the checks answer says the conversation is out of date', () => {
+    const checks = (conversationOutdated: boolean): PullRequestChecks => ({ state: null, headRefOid: 'abc', mergeConflicts: false, checks: [], totalCount: 0, checksUrl: '', conversationOutdated });
+
+    it('should fetch the conversation once more and keep the old one on screen until it arrives', async () => {
+      const newer = deferred<Conversation>();
+      const fetchConversation = vi
+        .fn<() => Conversation | Promise<Conversation>>()
+        .mockReturnValueOnce(makeConversation({ state: 'open' }))
+        .mockReturnValue(newer.promise);
+      const fetchChecks = vi.fn(() => checks(true));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation, fetch_pr_checks: fetchChecks });
+      open([makeThread()]);
+      render(<ConversationPane />);
+
+      await waitFor(() => expect(fetchConversation).toHaveBeenCalledTimes(2));
+      expect(screen.getByText('Open')).toBeInTheDocument();
+      expect(screen.queryByText('Loading conversation')).not.toBeInTheDocument();
+      await act(async () => newer.resolve(makeConversation({ state: 'merged' })));
+
+      expect(screen.getByText('Merged')).toBeInTheDocument();
+      expect(fetchConversation).toHaveBeenCalledTimes(2);
+      expect(fetchChecks).toHaveBeenCalledTimes(1);
+    });
+
+    it('should not fetch for another thread that opened before the answer', async () => {
+      const late = deferred<PullRequestChecks>();
+      const fetchConversation = vi.fn(({ threadId }: { threadId: string }) => makeConversation({ threadId }));
+      const fetchChecks = vi.fn(({ threadId }: { threadId: string }) => (threadId === 't1' ? late.promise : checks(false)));
+      installTauriMocks({ get_cached_conversation: () => null, fetch_conversation: fetchConversation, fetch_pr_checks: fetchChecks });
+      open([makeThread(), makeThread({ id: 't2', rowKey: 't2', notificationIds: ['t2'] })]);
+      render(<ConversationPane />);
+      await waitFor(() => expect(fetchChecks).toHaveBeenCalledTimes(1));
+
+      act(() => useViewStore.setState({ openId: 't2' }));
+      await waitFor(() => expect(fetchChecks).toHaveBeenCalledTimes(2));
+      await act(async () => late.resolve(checks(true)));
+
+      expect(fetchConversation.mock.calls.map(([{ threadId }]) => threadId)).toEqual(['t1', 't2']);
+    });
+  });
+
   it('should fetch the PR checks again when a sync moves the updatedAt of the open thread', async () => {
     const result = (state: PullRequestChecks['state'], status: 'completed' | 'inProgress'): PullRequestChecks => ({
       state,
@@ -300,6 +341,7 @@ describe('ConversationPane', () => {
       mergeConflicts: false,
       totalCount: 1,
       checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
+      conversationOutdated: false,
       checks: [{ name: 'lint', workflowName: 'CI', event: 'pull_request', status, conclusion: status === 'completed' ? 'success' : null, startedAt: null, completedAt: null, url: null, isRequired: false }],
     });
     const fetchChecks = vi.fn<() => Promise<PullRequestChecks>>().mockResolvedValueOnce(result('success', 'completed')).mockResolvedValue(result('pending', 'inProgress'));
@@ -330,7 +372,15 @@ describe('ConversationPane', () => {
       createdAt: '2026-06-01T11:00:00Z',
       checkState: 'pending',
     });
-    const answer = (state: PullRequestChecks['state']): PullRequestChecks => ({ state, headRefOid: HEAD_OID, mergeConflicts: false, checks: [], totalCount: 0, checksUrl: 'https://github.com/acme/frontend/pull/42/checks' });
+    const answer = (state: PullRequestChecks['state']): PullRequestChecks => ({
+      state,
+      headRefOid: HEAD_OID,
+      mergeConflicts: false,
+      checks: [],
+      totalCount: 0,
+      checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
+      conversationOutdated: false,
+    });
     // One name per commit that has a mark, in timeline order: the older commit, then the head commit.
     const marks = () => screen.queryAllByRole('img', { name: /checks/ }).map((mark) => mark.getAttribute('aria-label'));
 
@@ -1216,6 +1266,7 @@ describe('ConversationPane', () => {
       mergeConflicts: false,
       totalCount: 1,
       checksUrl: 'https://github.com/acme/frontend/pull/42/checks',
+      conversationOutdated: false,
       checks: [{ name: 'lint', workflowName: 'CI', event: 'pull_request', status: 'completed', conclusion: 'success', startedAt, completedAt: null, url: null, isRequired: false }],
     });
 

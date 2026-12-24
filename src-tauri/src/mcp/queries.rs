@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use jiff::Timestamp;
 use regex::Regex;
 use rusqlite::{Connection, params};
 use serde::Serialize;
@@ -319,17 +318,16 @@ pub fn get_thread(conn: &Connection, thread_id: &str) -> Result<ThreadDetail, Mc
     let thread = threads::list_for_ui_ids(conn, &[thread_id.to_owned()])?
         .pop()
         .ok_or(McpQueryError::ThreadNotFound)?;
-    // The row can be newer than the notification its conversation was fetched for, through a
-    // workflow run, so staleness is judged by that notification's own time.
-    let (latest_comment_body, updated_at): (Option<String>, String) = conn.query_row(
-        "SELECT latest_comment_body, updated_at FROM thread WHERE id = ?1",
+    let latest_comment_body: Option<String> = conn.query_row(
+        "SELECT latest_comment_body FROM thread WHERE id = ?1",
         params![thread.id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| row.get(0),
     )?;
-    let stored = conversations::get(conn, &thread.id)?;
-    let conversation = stored
-        .and_then(|stored| serde_json::from_str::<Conversation>(&stored.payload_json).ok())
-        .map(|conversation| agent_conversation(conversation, &updated_at));
+    let conversation = conversations::get(conn, &thread.id)?.and_then(|stored| {
+        let conversation = serde_json::from_str::<Conversation>(&stored.payload_json).ok()?;
+        let is_stale = !stored.is_current_for(&thread.updated_at);
+        Some(agent_conversation(conversation, is_stale))
+    });
     let cached = cached_conversation_ids(conn)?;
     Ok(ThreadDetail {
         last_updated_at: ctx.last_updated_at,
@@ -339,17 +337,7 @@ pub fn get_thread(conn: &Connection, thread_id: &str) -> Result<ThreadDetail, Mc
     })
 }
 
-fn is_newer(candidate: &str, baseline: &str) -> bool {
-    match (
-        candidate.parse::<Timestamp>(),
-        baseline.parse::<Timestamp>(),
-    ) {
-        (Ok(candidate), Ok(baseline)) => candidate > baseline,
-        _ => candidate > baseline,
-    }
-}
-
-fn agent_conversation(conversation: Conversation, thread_updated_at: &str) -> AgentConversation {
+fn agent_conversation(conversation: Conversation, is_stale: bool) -> AgentConversation {
     let omitted_items = conversation
         .items
         .len()
@@ -357,7 +345,7 @@ fn agent_conversation(conversation: Conversation, thread_updated_at: &str) -> Ag
     AgentConversation {
         kind: conversation.kind,
         state: conversation.state,
-        is_stale: is_newer(thread_updated_at, &conversation.fetched_for_updated_at),
+        is_stale,
         fetched_for_updated_at: conversation.fetched_for_updated_at,
         omitted_items,
         items: conversation
@@ -807,15 +795,12 @@ mod tests {
             replies_missing: false,
             fetched_for_updated_at: fetched_for.into(),
         };
-        conversations::put(
+        conversations::test_support::put_in_current_format(
             conn,
             id,
             fetched_for,
-            1,
             &serde_json::to_string(&conversation).unwrap(),
-            0,
-        )
-        .unwrap();
+        );
     }
 
     #[test]
@@ -930,14 +915,23 @@ mod tests {
              WHERE id = 'run';",
         )
         .unwrap();
-        store_conversation(&conn, "own", "2026-11-17T06:00:00Z", vec![]);
+        // The failed run moves the row, so only a copy read for the run's time is current.
+        for (fetched_for, is_stale) in [
+            ("2026-11-17T06:00:00Z", true),
+            ("2026-11-17T07:00:00Z", false),
+        ] {
+            store_conversation(&conn, "own", fetched_for, vec![]);
 
-        let detail = get_thread(&conn, "run").unwrap();
+            let detail = get_thread(&conn, "run").unwrap();
 
-        assert_eq!(detail.thread.thread.id, "own");
-        assert_eq!(detail.latest_comment_body.as_deref(), Some("Ship it"));
-        // The newer run moves the row, not the pull request's conversation.
-        assert!(!detail.conversation.unwrap().is_stale);
+            assert_eq!(detail.thread.thread.id, "own");
+            assert_eq!(detail.latest_comment_body.as_deref(), Some("Ship it"));
+            assert_eq!(
+                detail.conversation.unwrap().is_stale,
+                is_stale,
+                "{fetched_for}"
+            );
+        }
     }
 
     #[test]

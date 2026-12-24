@@ -278,13 +278,24 @@ pub(crate) const SHOWN_TYPE_SQL: &str =
 pub(crate) const SHOWN_TITLE_SQL: &str = "COALESCE(t.ci_pr_title, t.subject_title)";
 pub(crate) const SHOWN_NUMBER_SQL: &str = "COALESCE(t.ci_pr_number, t.subject_number)";
 
-/// The threads that have a check status, over `thread t`: open pull requests, and CI threads tied to
-/// one, that are not Done and are the user's or in a repository they can write to. A check status run
-/// asks about these only. The status of any other thread is not listed, and a run stores none for it.
-pub(crate) const HAS_CHECK_STATUS_SQL: &str = "(((t.subject_type = 'PullRequest' \
-    AND t.subject_number IS NOT NULL) OR t.ci_pr_number IS NOT NULL) \
-    AND t.subject_state = 'open' AND t.is_done = 0 \
-    AND (t.is_author = 1 OR t.can_write_base = 1))";
+/// Whether the user opened the pull request of the thread aliased `t` or can write to its repository,
+/// as SQL.
+macro_rules! actionable_sql {
+    () => {
+        "(t.is_author = 1 OR t.can_write_base = 1)"
+    };
+}
+
+/// The threads whose stored check status is listed, over `thread t`: open pull requests, and CI
+/// threads tied to one, that are not Done and are the user's or in a repository they can write to.
+/// Checks matter only to someone who can act on them.
+const LISTS_CHECK_STATUS_SQL: &str = concat!(
+    "(((t.subject_type = 'PullRequest'
+        AND t.subject_number IS NOT NULL) OR t.ci_pr_number IS NOT NULL)
+      AND t.subject_state = 'open' AND t.is_done = 0 AND ",
+    actionable_sql!(),
+    ")"
+);
 
 /// The "New since you last read" anchor: the read time saved before the app marked the thread read,
 /// else GitHub's last read time. `None` when the thread was never read. `Err(QueryReturnedNoRows)`
@@ -650,7 +661,8 @@ pub fn ci_pull_request_numbers(
 /// match was not read), the pull request the run belongs to, and the `updated_at` they were looked up
 /// at. The outcome is `None` when the title can't be read. `from_viewer_pr` decides the thread's
 /// home list. Returns whether the thread may list differently, which includes its first lookup,
-/// because that one makes it show.
+/// because that one makes it show. A new `updated_at` is a new run or a rerun, so checks that passed
+/// before it no longer settle a failure.
 pub fn store_ci_link(
     conn: &Connection,
     id: &str,
@@ -684,7 +696,8 @@ pub fn store_ci_link(
         "UPDATE thread SET ci_pr_checked_for = ?2, ci_run_match = ?3, ci_run_id = ?4,
             ci_run_number = ?5, ci_run_html_url = ?6, ci_run_head_sha = ?7,
             ci_run_commit_headline = ?8, ci_run_started_at = ?9, ci_from_viewer_pr = ?10,
-            ci_outcome = ?11
+            ci_outcome = ?11,
+            ci_passed_since = CASE WHEN ci_pr_checked_for IS ?2 THEN ci_passed_since ELSE 0 END
          WHERE id = ?1",
         params![
             id,
@@ -784,36 +797,63 @@ pub fn requeue_full_checks(conn: &Connection) -> rusqlite::Result<usize> {
     Ok(ids.len())
 }
 
-/// Stores an open pull request's draft flag, and its combined check status when it has one, and
-/// reports whether anything changed. Neither is an update to the thread. The state is stored only for
-/// a CI thread, which no activity check reads. A pull request's own thread gets its state from the
-/// activity check, which alerts and Auto-done follow.
+/// What storing an answer about a pull request did to one of its notifications.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusWrite {
+    /// Whether anything the inbox shows or counts changed.
+    pub changed: bool,
+    /// The state the notification has now, when the answer changed it.
+    pub new_state: Option<SubjectState>,
+}
+
+/// Stores what GitHub says of a pull request on one of its notifications: the state, and while it is
+/// open the draft flag and the combined check status. Passing checks settle the failed run of a
+/// CI notification, unless it failed at startup: such a run adds no check to the commit, so passing
+/// checks say nothing about it. None of it is an update to the thread, and nothing here makes one
+/// unread. GitHub doesn't update a pull request's notification when the user merges it, so this is
+/// how the app learns of that merge.
 pub fn set_pull_request_status(
     conn: &Connection,
     id: &str,
     status: PullRequestStatus,
-) -> rusqlite::Result<bool> {
+) -> rusqlite::Result<StatusWrite> {
     let checks = status.checks.map(|checks| match checks {
         ThreadCheckStatus::Passing => "passing",
         ThreadCheckStatus::Failing => "failing",
         ThreadCheckStatus::Running => "running",
     });
-    let changed = conn.execute(
+    // First, because the draft flag and the check status belong to an open pull request only.
+    let state_changed = conn.execute(
+        "UPDATE thread SET subject_state = ?2
+         WHERE id = ?1 AND ?2 IS NOT NULL AND subject_state IS NOT ?2",
+        params![id, status.state.map(SubjectState::as_str)],
+    )? > 0;
+    let is_draft = "(?2 AND t.subject_state IS 'open')";
+    let check_status = "CASE WHEN t.subject_state IS 'open' THEN ?3 END";
+    let passed_since = format!(
+        "(t.ci_passed_since OR (?4 AND t.ci_pr_number IS NOT NULL AND {LOUD_RUN_SQL}
+            AND t.ci_outcome IS NOT 'startup_failure'))"
+    );
+    let rest_changed = conn.execute(
         &format!(
             "UPDATE thread AS t
-             SET is_draft = ?2, check_status = CASE WHEN {HAS_CHECK_STATUS_SQL} THEN ?3 END
-             WHERE t.id = ?1 AND (t.is_draft IS NOT ?2
-                OR t.check_status IS NOT CASE WHEN {HAS_CHECK_STATUS_SQL} THEN ?3 END)"
+             SET is_draft = {is_draft}, check_status = {check_status},
+                ci_passed_since = {passed_since}
+             WHERE t.id = ?1 AND (t.is_draft IS NOT {is_draft}
+                OR t.check_status IS NOT {check_status}
+                OR t.ci_passed_since IS NOT {passed_since})"
         ),
-        params![id, status.is_draft, checks],
-    )?;
-    let state = status.state.map(SubjectState::as_str);
-    let state_changed = conn.execute(
-        "UPDATE thread SET subject_state = ?2, is_draft = is_draft AND ?2 = 'open'
-         WHERE id = ?1 AND ci_pr_number IS NOT NULL AND ?2 IS NOT NULL AND subject_state IS NOT ?2",
-        params![id, state],
-    )?;
-    Ok(changed + state_changed > 0)
+        params![
+            id,
+            status.is_draft,
+            checks,
+            status.checks == Some(ThreadCheckStatus::Passing)
+        ],
+    )? > 0;
+    Ok(StatusWrite {
+        changed: state_changed || rest_changed,
+        new_state: status.state.filter(|_| state_changed),
+    })
 }
 
 pub fn set_subject_number(conn: &Connection, id: &str, number: i64) -> rusqlite::Result<()> {
@@ -891,7 +931,7 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
                 COALESCE(t.subject_state = 'merged' AND t.head_branch_deletable = 1, 0),
                 t.opened_by_bot, t.activity_at, t.author_login, t.author_avatar_url,
                 t.author_association,
-                CASE WHEN {HAS_CHECK_STATUS_SQL} AND NOT {hidden} THEN t.check_status END,
+                CASE WHEN {LISTS_CHECK_STATUS_SQL} AND NOT {hidden} THEN t.check_status END,
                 t.ci_from_viewer_pr,
                 CASE WHEN t.subject_type = 'CheckSuite' THEN t.subject_title END,
                 {ROW_KEY_SQL}, {THREAD_CHECKED_SQL} AS checked, t.subject_type = 'CheckSuite',
@@ -1283,35 +1323,86 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
-    let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (index, (alert, _, _)) in members.iter().enumerate() {
-        by_key.entry(&alert.row_key).or_default().push(index);
-    }
-    // For each notification in the inbox, whether its row is bookmarked.
-    let mut live: Vec<Option<bool>> = vec![None; members.len()];
-    for indexes in by_key.values() {
-        let standings: Vec<Standing> = indexes.iter().map(|&index| members[index].1).collect();
-        let parts = rows::parts(&standings);
-        let bookmarked = standings
+    let parts = rows::parts_by_key(
+        members
             .iter()
-            .zip(&parts)
-            .any(|(standing, part)| *part != Part::Out && standing.bookmarked);
-        for (&index, part) in indexes.iter().zip(parts) {
-            if part == Part::Live {
-                live[index] = Some(bookmarked);
-            }
-        }
-    }
+            .map(|(alert, standing, _)| (alert.row_key.as_str(), *standing)),
+    );
+    let bookmarked: HashSet<String> = members
+        .iter()
+        .zip(&parts)
+        .filter(|((_, standing, _), part)| **part != Part::Out && standing.bookmarked)
+        .map(|((alert, _, _), _)| alert.row_key.clone())
+        .collect();
     Ok(members
         .into_iter()
-        .zip(live)
-        .filter_map(|((alert, _, alertable), bookmarked)| {
-            let bookmarked = bookmarked.filter(|_| alertable)?;
-            Some(AlertRow {
-                bookmarked,
-                ..alert
-            })
+        .zip(parts)
+        .filter(|((_, _, alertable), part)| *part == Part::Live && *alertable)
+        .map(|((alert, _, _), _)| AlertRow {
+            bookmarked: bookmarked.contains(&alert.row_key),
+            ..alert
         })
+        .collect())
+}
+
+/// A notification of a pull request that is in the inbox: the pull request's own, or a CI
+/// notification of one of its runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LivePullRequestNotification {
+    pub id: String,
+    /// The key of the inbox row it belongs to.
+    pub row_key: String,
+    pub repo_owner: String,
+    pub repo_name: String,
+    pub number: i64,
+    /// Whether the pull request is open, as far as this notification knows.
+    pub is_open: bool,
+    /// Whether this notification says that the user opened the pull request or can write to its
+    /// repository.
+    pub is_actionable: bool,
+}
+
+/// Every `Part::Live` notification of a pull request, newest first.
+pub fn live_pull_request_notifications(
+    conn: &Connection,
+) -> rusqlite::Result<Vec<LivePullRequestNotification>> {
+    let done = done_sql();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT t.id, {ROW_KEY_SQL}, t.repo_owner, t.repo_name, {SHOWN_NUMBER_SQL},
+                t.subject_state IS 'open', {actionable}, {done} AS done,
+                {THREAD_CHECKED_SQL} AS checked, t.bookmarked, {QUIET_RUN_SQL} AS quiet_run
+         FROM ({members}) m
+         CROSS JOIN thread t ON t.id = m.id
+         LEFT JOIN action_queue q ON q.thread_id = t.id
+         WHERE {ROW_KEY_SQL} <> t.id
+         ORDER BY t.updated_at DESC, t.id",
+        actionable = actionable_sql!(),
+        members = member_ids_sql(false),
+    ))?;
+    let members = stmt
+        .query_map([], |row| {
+            let notification = LivePullRequestNotification {
+                id: row.get(0)?,
+                row_key: row.get(1)?,
+                repo_owner: row.get(2)?,
+                repo_name: row.get(3)?,
+                number: row.get(4)?,
+                is_open: row.get(5)?,
+                is_actionable: row.get(6)?,
+            };
+            Ok((notification, standing(row)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let parts = rows::parts_by_key(
+        members
+            .iter()
+            .map(|(notification, standing)| (notification.row_key.as_str(), *standing)),
+    );
+    Ok(members
+        .into_iter()
+        .zip(parts)
+        .filter(|(_, part)| *part == Part::Live)
+        .map(|((notification, _), _)| notification)
         .collect())
 }
 
@@ -3113,38 +3204,169 @@ mod tests {
         assert!(link_ci_run(&conn, Some(CiRunOutcome::Success), None));
     }
 
-    #[test]
-    fn should_store_a_merge_a_check_status_run_reports_only_on_a_ci_thread() {
-        let (_dir, conn) = temp_db();
-        insert_ci_thread(&conn);
-        link_ci_thread(&conn, Some(&linked_pull_request(7, "Fix login")));
-        // The pull request's own thread, whose state change the activity check reports.
+    /// The pull request's own notification, open, a draft, and with failing checks.
+    fn insert_own_notification(conn: &Connection) {
         conn.execute_batch(
             "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
                 repo_html_url, subject_type, subject_title, subject_number, reason, unread_remote,
-                updated_at, subject_state)
+                updated_at, activity_at, subject_state, is_author, is_draft, check_status)
              VALUES ('pr', 'o/r', 'o', 'r', 0, 'https://github.com/o/r', 'PullRequest',
-                'Fix login', 7, 'author', 1, '2026-11-16T06:00:00Z', 'open')",
+                'Fix login', 7, 'author', 0, '2026-11-16T06:00:00Z', '2026-11-16T06:00:00Z',
+                'open', 1, 1, 'failing')",
         )
         .unwrap();
-        let merged = PullRequestStatus {
-            state: Some(SubjectState::Merged),
+    }
+
+    fn status(state: SubjectState, checks: Option<ThreadCheckStatus>) -> PullRequestStatus {
+        PullRequestStatus {
+            state: Some(state),
             is_draft: false,
-            checks: None,
+            checks,
+        }
+    }
+
+    #[test]
+    fn should_store_a_merge_a_check_status_run_reports_and_clear_what_only_an_open_one_has() {
+        let (_dir, conn) = temp_db();
+        insert_ci_thread(&conn);
+        link_ci_thread(&conn, Some(&linked_pull_request(7, "Fix login")));
+        insert_own_notification(&conn);
+        let merged = PullRequestStatus {
+            is_draft: true,
+            ..status(SubjectState::Merged, Some(ThreadCheckStatus::Failing))
         };
 
-        assert!(set_pull_request_status(&conn, "ci", merged).unwrap());
-        assert!(!set_pull_request_status(&conn, "pr", merged).unwrap());
+        for id in ["ci", "pr"] {
+            let write = set_pull_request_status(&conn, id, merged).unwrap();
+            assert_eq!(
+                write,
+                StatusWrite {
+                    changed: true,
+                    new_state: Some(SubjectState::Merged)
+                },
+                "{id}"
+            );
+            assert!(!column::<bool>(&conn, id, "is_draft"), "{id}");
+            let check_status: Option<String> = column(&conn, id, "check_status");
+            assert_eq!(check_status, None, "{id}");
 
-        let state = |id: &str| -> String {
-            conn.query_row(
-                "SELECT subject_state FROM thread WHERE id = ?1",
-                params![id],
-                |row| row.get(0),
+            let again = set_pull_request_status(&conn, id, merged).unwrap();
+            assert_eq!(
+                again,
+                StatusWrite {
+                    changed: false,
+                    new_state: None
+                },
+                "{id} again"
+            );
+        }
+    }
+
+    #[test]
+    fn should_store_the_checks_on_a_notification_that_does_not_tell_that_the_user_can_act() {
+        let (_dir, conn) = temp_db();
+        insert_own_notification(&conn);
+        conn.execute("UPDATE thread SET is_author = 0", []).unwrap();
+
+        set_pull_request_status(
+            &conn,
+            "pr",
+            status(SubjectState::Open, Some(ThreadCheckStatus::Running)),
+        )
+        .unwrap();
+
+        let check_status: String = column(&conn, "pr", "check_status");
+        assert_eq!(check_status, "running");
+        assert_eq!(list_for_ui(&conn).unwrap()[0].check_status, None);
+    }
+
+    #[test]
+    fn should_settle_only_a_failure_that_passing_checks_speak_for() {
+        use CiRunOutcome::*;
+        use ThreadCheckStatus::*;
+        // Outcome, the pull request's checks, and whether the run is settled.
+        let cases = [
+            (Some(Failure), Some(Passing), true),
+            (None, Some(Passing), true),
+            (Some(StartupFailure), Some(Passing), false),
+            (Some(Success), Some(Passing), false),
+            (Some(Failure), Some(Failing), false),
+            (Some(Failure), Some(Running), false),
+            (Some(Failure), None::<ThreadCheckStatus>, false),
+        ];
+        for (outcome, checks, settled) in cases {
+            let name = format!("{outcome:?} {checks:?}");
+            let (_dir, conn) = temp_db();
+            insert_ci_thread(&conn);
+            link_ci_run(&conn, outcome, Some(&linked_pull_request(7, "Fix login")));
+            let unread = unread_item_count(&conn).unwrap();
+            // Leaves only what the checks settle to change.
+            conn.execute(
+                "UPDATE thread SET check_status = ?1",
+                [checks.map(|checks| match checks {
+                    Passing => "passing",
+                    Failing => "failing",
+                    Running => "running",
+                })],
             )
-            .unwrap()
+            .unwrap();
+
+            let write = set_pull_request_status(&conn, "ci", status(SubjectState::Open, checks));
+
+            assert_eq!(write.unwrap().changed, settled, "{name}");
+            assert_eq!(
+                column::<bool>(&conn, "ci", "ci_passed_since"),
+                settled,
+                "{name}"
+            );
+            let expected = if settled { 0 } else { unread };
+            assert_eq!(unread_item_count(&conn).unwrap(), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn should_count_a_new_failure_after_an_earlier_one_was_settled() {
+        const RERUN: &str = "2026-11-16T08:00:00Z";
+        type Fail = fn(&Connection);
+        let same_notification: Fail = |conn| {
+            conn.execute(
+                "UPDATE thread SET updated_at = ?1, activity_at = ?1",
+                [RERUN],
+            )
+            .unwrap();
+            store_ci_link(
+                conn,
+                "ci",
+                Some(CiRunOutcome::Failure),
+                None,
+                true,
+                Some(&linked_pull_request(7, "Fix login")),
+                RERUN,
+            )
+            .unwrap();
         };
-        assert_eq!((state("ci"), state("pr")), ("merged".into(), "open".into()));
+        let new_notification: Fail = |conn| {
+            insert_own_notification(conn);
+            add_run(conn, "pr", "failed", "failure");
+        };
+        for (name, fail) in [
+            ("the same notification", same_notification),
+            ("a new notification", new_notification),
+        ] {
+            let (_dir, conn) = temp_db();
+            insert_ci_thread(&conn);
+            let pull_request = linked_pull_request(7, "Fix login");
+            link_ci_thread(&conn, Some(&pull_request));
+            let passing = status(SubjectState::Open, Some(ThreadCheckStatus::Passing));
+            set_pull_request_status(&conn, "ci", passing).unwrap();
+            // Looking the same update up again leaves it settled.
+            link_ci_thread(&conn, Some(&pull_request));
+            assert_eq!(unread_item_count(&conn).unwrap(), 0, "{name}");
+
+            fail(&conn);
+
+            assert_eq!(unread_item_count(&conn).unwrap(), 1, "{name}");
+        }
     }
 
     fn rule_case_notification(case: &RuleCase) -> Notification {
