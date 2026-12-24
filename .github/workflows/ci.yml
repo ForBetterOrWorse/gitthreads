@@ -45,7 +45,18 @@ jobs:
       - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: package.json
-          cache: pnpm
+          package-manager-cache: false
+      # test-rust saves this cache.
+      - name: Find the pnpm store
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Restore npm packages
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && format('pnpm-{0}-{1}-', runner.os, runner.arch) || '' }}
       - run: pnpm install --frozen-lockfile
       # The Tauri build refuses a Tauri crate and its JS package on different minor releases, and
       # no pull request runs the Tauri build.
@@ -162,8 +173,28 @@ jobs:
       - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: package.json
-          cache: pnpm
+          package-manager-cache: false
+      # Only main saves, for the reason given at the Rust cache below. A pull request whose lockfile
+      # differs starts from main's older copy, and pnpm downloads what is missing. main itself starts
+      # only from an exact match, so its copy never collects packages the lockfile dropped.
+      - name: Find the pnpm store
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Restore npm packages
+        id: npm-packages
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && format('pnpm-{0}-{1}-', runner.os, runner.arch) || '' }}
       - run: pnpm install --frozen-lockfile
+      - name: Save npm packages
+        if: github.ref == 'refs/heads/main' && steps.npm-packages.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ steps.npm-packages.outputs.cache-primary-key }}
       - name: Build the web app
         # tauri::generate_context! embeds ../dist at compile time.
         run: pnpm build:web
@@ -203,6 +234,7 @@ jobs:
           name: ${{ matrix.os }}-passed-${{ needs.rust-systems.outputs.code }}
           path: ${{ runner.temp }}/pass.txt
           if-no-files-found: error
+          retention-days: 30
           overwrite: true # a rerun uploads the same name
 
   # The one check the ruleset requires. The test-rust legs vary by pull request, so the
