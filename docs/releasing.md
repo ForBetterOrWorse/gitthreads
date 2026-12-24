@@ -12,9 +12,9 @@ How a change reaches users, and what the release machinery needs. Read it as a m
 **2. The release PR collects the changes.**
 
 - The release PR, `chore(main): release X.Y.Z`, changes only the version, the changelog, and the version bumps in `package.json` and the Cargo files. The code it releases is already on `main`.
-- The first `feat:` or `fix:` merge since the last release makes the `release-pr` job open it. Every later merge, of any type, rebuilds it on the new `main`.
+- The first `feat:` or `fix:` merge since the last release makes the `release-pr` job open it. Every later merge, of any type, rebuilds it on the new `main`. That takes `always-update` in `release-please-config.json`: without it, release-please leaves the PR on the old `main` when a merge, such as a `refactor:`, adds nothing to the changelog, and its checks never see that code.
 - Merging it releases all of `main` at that moment, including `chore:` and `docs:` merges that the changelog leaves out.
-- This is the step that reruns CI on the release PR. When a merge broke `main`, the release PR's checks fail, and the ruleset blocks its merge until a fix lands. The release PR also needs a macOS pass on this code. If GitHub had no macOS runner, rerun its failed jobs. So `main` gets no separate check run of its own after each merge.
+- This is the step that reruns CI on the release PR. When a merge broke `main`, the release PR's checks fail, and the ruleset blocks its merge until a fix lands. The release PR needs a pass on this code from every system, and runs only the systems that have none yet. If GitHub had no macOS runner, rerun its failed jobs. So `main` gets no separate check run of its own after each merge.
 
 **3. A maintainer merges the release PR to release.**
 

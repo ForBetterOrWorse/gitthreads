@@ -59,23 +59,25 @@ jobs:
       - run: pnpm format:check
       - run: pnpm typecheck
       - run: pnpm test
+      # Here as well as in test-rust, which skips a pull request that can't affect the Rust code.
+      - run: pnpm build:web
 
-  # Picks the systems test-rust runs on, if any. A pull request that leaves the Rust code, the
-  # Cargo settings, the bindings, and this file alone skips test-rust. The release pull request
-  # rechecks everything merged since the last release on Windows and Linux. It adds macOS unless
-  # macOS already passed on the same code: GitHub's macOS runners are often unavailable, a pull
-  # request can merge without one, and the release pull request reruns after every merge. The
-  # release commit gets every system before it publishes.
+  # Picks the systems test-rust runs on, if any. A pull request that changes none of the
+  # files in `paths` skips test-rust. The release pull request rechecks everything merged since
+  # the last release. Both skip a system that already passed on the same code: a merge often leaves
+  # main with exactly the code its pull request tested. A system with no recorded pass runs, such as
+  # macOS when GitHub had no runner for it, or any system when two pull requests combine into new
+  # code. The release commit gets every system before it publishes.
   # Runs no repository code: no checkout.
   rust-systems:
     runs-on: ubuntu-latest
     permissions:
-      actions: read # look for a recorded macOS pass
+      actions: read # look for recorded passes
       contents: read # identify the Rust code by its git object ids
       pull-requests: read # list the pull request's changed files
     outputs:
       os: ${{ steps.pick.outputs.os }}
-      macos-pass: ${{ steps.pick.outputs.macos-pass }}
+      code: ${{ steps.pick.outputs.code }}
     steps:
       - id: pick
         env:
@@ -85,48 +87,52 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          all='["macos-26","windows-latest","ubuntu-24.04"]'
-          without_macos='["windows-latest","ubuntu-24.04"]'
+          systems=(macos-26 windows-latest ubuntu-24.04)
+          # What can change a test-rust result. Two Rust tests read the fixture and the log doc.
+          # The lockfile counts because the web build's tools ship a separate binary per system.
+          paths=(src-tauri .cargo src/ipc/bindings src/test/ui-rules-fixture.json docs/diagnostic-log.md pnpm-lock.yaml .github/workflows/ci.yml)
 
           # The release pull request bumps the version in the Cargo files, so its own code never
           # matches a tested pull request. Its first parent is the main it releases.
           commit="$GITHUB_SHA"
           if [[ "$HEAD_REF" == release-please--* ]]; then commit="$GITHUB_SHA^1"; fi
-          # The same paths as the changed-files check below.
-          # shellcheck disable=SC2016 # GraphQL variables, not shell ones
+          fields=''
+          for i in "${!paths[@]}"; do
+            fields+="p$i: object(expression: \"$commit:${paths[$i]}\") { oid } "
+          done
           ids="$(gh api graphql \
-            -f query='query($owner: String!, $name: String!, $rust: String!, $cargo: String!, $bindings: String!, $ci: String!) {
-              repository(owner: $owner, name: $name) {
-                rust: object(expression: $rust) { oid }
-                cargo: object(expression: $cargo) { oid }
-                bindings: object(expression: $bindings) { oid }
-                ci: object(expression: $ci) { oid }
-              }
-            }' \
-            -f owner="${GH_REPO%/*}" -f name="${GH_REPO#*/}" \
-            -f rust="$commit:src-tauri" -f cargo="$commit:.cargo" \
-            -f bindings="$commit:src/ipc/bindings" -f ci="$commit:.github/workflows/ci.yml" \
-            --jq '.data.repository | [.rust.oid, .cargo.oid, .bindings.oid, .ci.oid] | map(. // "missing") | join(" ")')"
+            -f query="{ repository(owner: \"${GH_REPO%/*}\", name: \"${GH_REPO#*/}\") { $fields } }" \
+            --jq '.data.repository | [.[] | .oid // "missing"] | join(" ")')"
           [[ "$ids" =~ ^[0-9a-f]{40}\  ]] || { echo "No src-tauri folder found at $commit"; exit 1; }
-          macos_pass="macos-26-passed-$(sha256sum <<< "$ids" | cut -c1-64)"
-          echo "macos-pass=$macos_pass" >> "$GITHUB_OUTPUT"
+          code="$(sha256sum <<< "$ids" | cut -c1-64)"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
 
+          run=()
           if [[ "$EVENT" != pull_request ]]; then
-            os="$all"
-          elif [[ "$HEAD_REF" == release-please--* ]]; then
-            # A fork's pull request can upload an artifact with any name, so only this
-            # repository's own branches count.
-            passes="$(gh api "repos/$GH_REPO/actions/artifacts?name=$macos_pass&per_page=100" \
-              --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length')"
-            if [[ "$passes" -gt 0 ]]; then os="$without_macos"; else os="$all"; fi
+            run=("${systems[@]}")
           else
-            files="$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" --jq '.[].filename')"
-            if grep -qE '^(src-tauri/|\.cargo/|src/ipc/bindings/|\.github/workflows/ci\.yml$)' <<< "$files"; then
-              os="$all"
-            else
-              os='[]'
+            needed=true
+            if [[ "$HEAD_REF" != release-please--* ]]; then
+              files="$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" --jq '.[].filename')"
+              pattern="^($(IFS='|'; echo "${paths[*]}"))(/|$)"
+              grep -qE "$pattern" <<< "$files" || needed=false
+            fi
+            if [[ "$needed" == true ]]; then
+              for system in "${systems[@]}"; do
+                # A fork's pull request can upload an artifact with any name, so only this
+                # repository's own branches count.
+                passes="$(gh api "repos/$GH_REPO/actions/artifacts?name=$system-passed-$code&per_page=100" \
+                  --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length')"
+                if [[ "$passes" -gt 0 ]]; then
+                  echo "$system already passed on this code"
+                else
+                  run+=("$system")
+                fi
+              done
             fi
           fi
+          os="$(jq -nc '$ARGS.positional' --args "${run[@]}")"
+          echo "Running on: $os"
           echo "os=$os" >> "$GITHUB_OUTPUT"
 
   test-rust:
@@ -176,7 +182,7 @@ jobs:
       # On every OS that runs, because each compiles code the others don't.
       - run: pnpm lint:rust
       - run: pnpm test:rust
-      # On Linux, which runs whenever test-rust does. No exported type differs by OS.
+      # On Linux alone, because no exported type differs by OS.
       - name: Regenerate IPC bindings
         if: runner.os == 'Linux'
         run: pnpm gen:types
@@ -185,18 +191,17 @@ jobs:
         shell: bash
         # git status, not git diff: a new binding is an untracked file.
         run: test -z "$(git status --porcelain -- src/ipc/bindings)"
-      # The artifact's name is the record: rust-systems looks it up for the release pull request.
-      - name: Write the macOS pass
-        if: runner.os == 'macOS'
+      # The artifact's name is the record: rust-systems looks it up to skip a repeat run.
+      - name: Write the pass
+        shell: bash
         env:
-          MACOS_PASS: ${{ needs.rust-systems.outputs.macos-pass }}
-        run: echo "$MACOS_PASS" > "$RUNNER_TEMP/macos-pass.txt"
-      - name: Record the macOS pass
-        if: runner.os == 'macOS'
+          PASS: ${{ matrix.os }}-passed-${{ needs.rust-systems.outputs.code }}
+        run: echo "$PASS" > "$RUNNER_TEMP/pass.txt"
+      - name: Record the pass
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ${{ needs.rust-systems.outputs.macos-pass }}
-          path: ${{ runner.temp }}/macos-pass.txt
+          name: ${{ matrix.os }}-passed-${{ needs.rust-systems.outputs.code }}
+          path: ${{ runner.temp }}/pass.txt
           if-no-files-found: error
           overwrite: true # a rerun uploads the same name
 
