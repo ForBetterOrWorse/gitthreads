@@ -43,6 +43,26 @@ This doc is the one place that says when GitThreads sends a request, how often, 
 - **Commands merge.** Refresh, focus, and reconnect that arrive during a tick or a wait start at most one tick. Refresh starts one at once, unless a rate limit holds it. Focus (at most once a minute) and reconnect start one early only when the last tick failed offline, because that tick never reached GitHub.
 - **A failed check after a good listing still counts as a good tick.** Its work stays queued, so a failing check never repeats the walk.
 
+## Order of one sync
+
+A sync reads the listings, then runs the activity checks, the branch check, the CI links, and check status, and sends desktop alerts last. The CI links come before check status, so a CI thread just tied to its pull request gets that one's status in the same sync. Alerts come last because they compare the threads before and after the sync.
+
+## Where each fact comes from
+
+Before adding a request, look here for one that already brings the fact or could carry it.
+
+| Fact about a thread                           | Request that brings it                                                                                     | When it can be out of date                                                                                                                                      |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read and Done                                 | Notification poll and full walk                                                                            | Until the next walk, for a change on github.com past the first page                                                                                             |
+| Update types and Need attention events        | Activity check                                                                                             | Not after a good sync, within the limits of what a check reads back                                                                                             |
+| Open, merged, or closed                       | Activity check. Check status for a CI thread that shows as a pull request                                  | After the user merges their own pull request, because GitHub doesn't update its notification (observed 2026-12-24). For a CI thread, while the window is hidden |
+| Draft flag                                    | Activity check, then check status                                                                          | While the window is hidden, or when the pull request has no check status                                                                                        |
+| Combined check result                         | Check status                                                                                               | While the window is hidden                                                                                                                                      |
+| Each check of a pull request                  | PR checks                                                                                                  | Never saved, so each open asks again                                                                                                                            |
+| Whether a merged pull request's branch exists | Activity check, then the branch check while the Auto-done switch for the user's merged pull requests is On | Up to one branch check interval. With the switch Off, until the thread updates                                                                                  |
+| The run and pull request of a CI thread       | CI links                                                                                                   | Looked up once per update of the thread                                                                                                                         |
+| Posts and events                              | Conversation                                                                                               | Until the thread updates. A CI thread that shows as a pull request loads them on every open                                                                     |
+
 ## Checks after a poll
 
 - **Activity checks** run newest first, one request at a time, in the same tick, so alerts compare before and after. A thread updated since the user last read it gets a full timeline read. Any other gets a cheap state check. A run stops when the queue is empty, when GraphQL points left fall below 200, when the run has spent 500 points, or when the next poll is due. 500 points is a quarter of GitHub's secondary limit of 2,000 points per minute (GitHub's rate limits page, read 2026-11-25). Each check is at most a few points.

@@ -125,9 +125,10 @@ The largest GraphQL bursts are the first sync after sign-in, and the first launc
 
 1. Does the app already have the answer, in the database or in a response it already reads?
 2. Does another request return it, or can one more field on an existing query add it? Check what the field does to the query's [connection count](api-notes.md#connection-counts).
-3. What does the user lose without it?
-4. Does its cost grow with the inbox? Work out what it adds to the typical hour, and to an inbox with thousands of threads.
-5. Can it wait until the user opens something?
+3. Can the new request replace an existing one, or carry data that another request fetches on its own? The app shouldn't fetch the same data twice.
+4. What does the user lose without it?
+5. Does its cost grow with the inbox? Work out what it adds to the typical hour, and to an inbox with thousands of threads.
+6. Can it wait until the user opens something?
 
 A new scheduled request also needs a row in `docs/fetch-strategy.md`, and a new REST call needs an entry in `.github/api-watch.json`.
 
