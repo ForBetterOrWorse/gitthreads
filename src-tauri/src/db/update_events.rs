@@ -39,14 +39,15 @@ pub fn insert_new(
     Ok(inserted)
 }
 
-/// The kinds of each unread thread's updates, every kind once, the kind with the newest first: its
-/// update events after its attention anchor, and `WorkflowFailed` at the thread's `activity_at` for
-/// a loud CI thread tied to a pull request. That one is derived here and never stored. A read thread,
-/// or one with a queued read, has none. `ids` limits it to those threads.
+/// The kinds of each unread thread's updates, every kind once with the Julian day of its newest, the
+/// kind with the newest first. They come from its update events after its attention anchor, and from
+/// `WorkflowFailed` at the thread's `activity_at` for a loud CI thread tied to a pull request. That
+/// one is derived here and never stored. A read thread, or one with a queued read, has none. `ids`
+/// limits it to those threads.
 pub fn for_ui(
     conn: &Connection,
     ids: Option<&[String]>,
-) -> rusqlite::Result<HashMap<String, Vec<UpdateKind>>> {
+) -> rusqlite::Result<HashMap<String, Vec<(UpdateKind, f64)>>> {
     let id_filter = if ids.is_some() {
         " AND t.id IN (SELECT value FROM json_each(?1))"
     } else {
@@ -56,7 +57,7 @@ pub fn for_ui(
     let unread = format!("{THREAD_UNREAD_SQL} AND q.want_read IS NULL");
     let workflow_failed = UpdateKind::WorkflowFailed.as_str();
     let mut stmt = conn.prepare(&format!(
-        "SELECT thread_id, kind
+        "SELECT thread_id, kind, MAX(julianday(created_at)) AS latest
          FROM (
              SELECT u.thread_id, u.kind, u.created_at
              FROM update_event u
@@ -73,19 +74,19 @@ pub fn for_ui(
                AND {LOUD_RUN_SQL} AND {unread}{id_filter}
          )
          GROUP BY thread_id, kind
-         ORDER BY thread_id, MAX(julianday(created_at)) DESC, kind"
+         ORDER BY thread_id, latest DESC, kind"
     ))?;
     let rows = stmt.query_map(params_from_iter(ids_json.iter()), |row| {
         let kind: String = row.get(1)?;
         let kind = kind.parse::<UpdateKind>().map_err(|_| {
             rusqlite::Error::FromSqlConversionFailure(1, Type::Text, "unknown update kind".into())
         })?;
-        Ok((row.get::<_, String>(0)?, kind))
+        Ok((row.get::<_, String>(0)?, (kind, row.get::<_, f64>(2)?)))
     })?;
-    let mut by_thread: HashMap<String, Vec<UpdateKind>> = HashMap::new();
+    let mut by_thread: HashMap<String, Vec<(UpdateKind, f64)>> = HashMap::new();
     for row in rows {
-        let (thread_id, kind) = row?;
-        by_thread.entry(thread_id).or_default().push(kind);
+        let (thread_id, update) = row?;
+        by_thread.entry(thread_id).or_default().push(update);
     }
     Ok(by_thread)
 }

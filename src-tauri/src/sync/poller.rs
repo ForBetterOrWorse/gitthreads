@@ -5231,6 +5231,8 @@ mod tests {
         let server = start_server().await;
         let harness = Harness::new(&server.uri());
         arrange_open_pull_requests(&server, &harness).await;
+        // Without its own notification, the row of pull request 1 is the CI thread alone.
+        harness.execute("DELETE FROM thread WHERE id = 't1'");
         harness.seed_values(vec![ci_notification("ci", BRANCH_UPDATED_AT)]);
         mount_check_status_answer(&server).await;
         let login = account::get(lock_db(&harness.shared.db).as_ref().unwrap())

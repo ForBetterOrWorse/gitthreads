@@ -1,0 +1,724 @@
+//! Makes the inbox rows out of stored notifications. A pull request has one row, built from its own
+//! notification and the CI notifications of its workflow runs. Every other notification is a row of
+//! its own.
+
+use std::collections::HashMap;
+
+use crate::dto::{Thread, UpdateKind};
+
+/// The key of the row the thread aliased `t` belongs to, as SQL: `owner/repo#number` for a pull
+/// request's own notification and the CI notifications of its runs, the thread id for every other.
+/// The `thread_row_key` index is on this expression.
+pub(crate) const ROW_KEY_SQL: &str = "COALESCE(t.repo_full_name || '#' || \
+    CASE t.subject_type WHEN 'PullRequest' THEN t.subject_number \
+    WHEN 'CheckSuite' THEN t.ci_pr_number END, t.id)";
+
+/// What decides the part a stored notification takes in its row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Standing {
+    /// Done, or hidden by a queued Done.
+    pub done: bool,
+    /// Whether the activity check or the pull request lookup lets it show.
+    pub checked: bool,
+    pub bookmarked: bool,
+    /// A CI notification whose run is not loud.
+    pub quiet_run: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// In the inbox.
+    Live,
+    /// Done, and listed because it is bookmarked.
+    Kept,
+    /// Not listed.
+    Out,
+}
+
+/// The part of each notification of one row, in the order given. `row` holds every stored
+/// notification of the row, Done ones included. Quiet runs alone don't bring back a pull request
+/// that has a Done notification. A bookmarked notification always lists.
+pub fn parts(row: &[Standing]) -> Vec<Part> {
+    let in_inbox = |standing: &Standing| !standing.done && standing.checked;
+    let only_quiet_runs = row
+        .iter()
+        .filter(|standing| in_inbox(standing))
+        .all(|standing| standing.quiet_run);
+    let stays_done = only_quiet_runs && row.iter().any(|standing| standing.done);
+    row.iter()
+        .map(|standing| {
+            if in_inbox(standing) && (!stays_done || standing.bookmarked) {
+                Part::Live
+            } else if standing.done && standing.checked && standing.bookmarked {
+                Part::Kept
+            } else {
+                Part::Out
+            }
+        })
+        .collect()
+}
+
+/// One stored notification, as read for its row.
+#[derive(Debug)]
+pub(crate) struct Member {
+    /// The row it would make on its own, with the action queue applied. `updates` is left empty.
+    pub thread: Thread,
+    pub standing: Standing,
+    pub is_run: bool,
+    /// Whether the checks of the run's pull request passed since, or the pull request is merged or
+    /// closed.
+    pub settled: bool,
+    pub workflow_name: Option<String>,
+    /// The attention anchor, `COALESCE(unread_since, last_read_at)`.
+    pub read_at: Option<String>,
+    /// Each kind of update since the anchor, with the Julian day of its newest one.
+    pub updates: Vec<(UpdateKind, f64)>,
+}
+
+/// The listed rows of `members`, newest activity first. A row whose key is in `members` needs all
+/// its stored notifications there.
+pub(crate) fn build(members: Vec<Member>) -> Vec<Thread> {
+    let mut by_key: HashMap<String, Vec<Member>> = HashMap::new();
+    for member in members {
+        by_key
+            .entry(member.thread.row_key.clone())
+            .or_default()
+            .push(member);
+    }
+    let mut rows: Vec<Thread> = by_key.into_values().filter_map(row).collect();
+    rows.sort_by(|a, b| {
+        b.activity_at
+            .cmp(&a.activity_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    rows
+}
+
+/// The row of one key, or `None` when none of its notifications is listed.
+fn row(mut members: Vec<Member>) -> Option<Thread> {
+    // The own notification first, then the runs, oldest first.
+    members.sort_by(|a, b| {
+        (a.is_run, &a.thread.activity_at, &a.thread.id).cmp(&(
+            b.is_run,
+            &b.thread.activity_at,
+            &b.thread.id,
+        ))
+    });
+    let standings: Vec<Standing> = members.iter().map(|member| member.standing).collect();
+    let parts = parts(&standings);
+    let with_part = |wanted: Part| -> Vec<&Member> {
+        members
+            .iter()
+            .zip(&parts)
+            .filter(|(_, part)| **part == wanted)
+            .map(|(member, _)| member)
+            .collect()
+    };
+    let live = with_part(Part::Live);
+    let kept = with_part(Part::Kept);
+    let own = members.iter().find(|member| !member.is_run);
+    let live_own = live.iter().copied().find(|member| !member.is_run);
+    let kept_own = kept.iter().copied().find(|member| !member.is_run);
+    let kept_first = kept_own.or_else(|| kept.last().copied());
+    let oldest_live_run = live.iter().copied().find(|member| member.is_run);
+    let newest_live_run = live.iter().copied().rfind(|member| member.is_run);
+    let source = live_own.or(newest_live_run).or(kept_first)?;
+
+    // A pull request's key is not a thread id. Every other row is its one notification as it is.
+    if source.thread.row_key == source.thread.id {
+        let mut thread = source.thread.clone();
+        thread.updates = merged_updates(&[source]);
+        return Some(thread);
+    }
+
+    let listed = || live.iter().chain(&kept).copied();
+    let notification_ids = listed().map(|member| member.thread.id.clone()).collect();
+    // With nothing in the inbox, the row is the bookmarked Done notification.
+    if live.is_empty() {
+        let mut thread = source.thread.clone();
+        thread.notification_ids = notification_ids;
+        thread.can_unsubscribe = false;
+        thread.updates = merged_updates(&[source]);
+        thread.ci_outcome = None;
+        return Some(thread);
+    }
+
+    let id = live_own.or(kept_own).or(oldest_live_run).unwrap_or(source);
+    // Quiet runs don't move a row, so a later success leaves it where it is.
+    let mut dating: Vec<&Member> = live
+        .iter()
+        .copied()
+        .filter(|member| !member.standing.quiet_run)
+        .collect();
+    if dating.is_empty() {
+        dating.extend(oldest_live_run);
+    }
+    let unread = live.iter().any(|member| member.thread.unread);
+    let new_since = match live_own {
+        _ if !unread => None,
+        Some(own) if own.thread.unread => own.thread.new_since.clone(),
+        _ => members.iter().filter_map(|m| m.read_at.clone()).max(),
+    };
+    let mut failed_workflows: Vec<String> = Vec::new();
+    for member in live.iter().rev() {
+        if member.is_run
+            && !member.standing.quiet_run
+            && !member.settled
+            && let Some(name) = &member.workflow_name
+            && !failed_workflows.contains(name)
+        {
+            failed_workflows.push(name.clone());
+        }
+    }
+
+    let mut thread = source.thread.clone();
+    thread.id = id.thread.id.clone();
+    thread.notification_ids = notification_ids;
+    thread.can_unsubscribe = live_own.is_some();
+    thread.unsubscribed = own.is_some_and(|own| own.thread.unsubscribed);
+    thread.unread = unread;
+    thread.updates = merged_updates(&live);
+    thread.attention = live_own.map_or_else(Vec::new, |own| own.thread.attention.clone());
+    thread.updated_at = dating.iter().map(|m| &m.thread.updated_at).max()?.clone();
+    thread.activity_at = dating.iter().map(|m| &m.thread.activity_at).max()?.clone();
+    thread.new_since = new_since;
+    thread.bookmarked = listed().any(|member| member.standing.bookmarked);
+    thread.is_done = false;
+    thread.check_status = live.iter().find_map(|member| member.thread.check_status);
+    thread.branch_deletable = live.iter().any(|member| member.thread.branch_deletable);
+    thread.is_from_viewer_pr = live.iter().any(|member| member.thread.is_from_viewer_pr);
+    thread.failed_workflows = failed_workflows;
+    thread.ci_outcome = None;
+    Some(thread)
+}
+
+/// Every kind among the members' updates once, the kind with the newest first.
+fn merged_updates(members: &[&Member]) -> Vec<UpdateKind> {
+    let mut newest: Vec<(UpdateKind, f64)> = Vec::new();
+    for &(kind, at) in members.iter().flat_map(|member| &member.updates) {
+        match newest.iter_mut().find(|(seen, _)| *seen == kind) {
+            Some((_, latest)) => *latest = latest.max(at),
+            None => newest.push((kind, at)),
+        }
+    }
+    newest.sort_by(|a, b| {
+        b.1.total_cmp(&a.1)
+            .then_with(|| a.0.as_str().cmp(b.0.as_str()))
+    });
+    newest.into_iter().map(|(kind, _)| kind).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::Timestamp;
+    use rusqlite::{Connection, params};
+
+    use super::*;
+    use crate::db::action_queue::{self, Origin, Wanted};
+    use crate::db::attention_events::{self, NewAttentionEvent};
+    use crate::db::test_support::temp_db;
+    use crate::db::threads::{
+        list_for_ui, list_for_ui_ids, mark_done_local, mark_read_local, set_bookmarked,
+        set_local_unread,
+    };
+    use crate::db::update_events::{self, NewUpdateEvent};
+    use crate::dto::{AttentionCategory, ThreadCheckStatus};
+
+    fn at(time: &str) -> String {
+        format!("2026-11-16T{time}:00Z")
+    }
+
+    /// The pull request's own notification, unread.
+    fn own(conn: &Connection, time: &str) {
+        conn.execute(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, subject_type, subject_title, subject_number, reason, unread_remote,
+                updated_at, activity_at, subject_state)
+             VALUES ('own', 'o/r', 'o', 'r', 0, 'https://github.com/o/r', 'PullRequest',
+                'Own title', 7, 'author', 1, ?1, ?1, 'open')",
+            params![at(time)],
+        )
+        .unwrap();
+    }
+
+    /// A CI notification of the same pull request, titled "PR as of <id>" by its lookup. It is
+    /// unread when its run is loud.
+    fn run(conn: &Connection, id: &str, workflow: &str, outcome: &str, time: &str) {
+        let phrase = match outcome {
+            "success" => "succeeded",
+            "failure" => "failed",
+            "cancelled" => "cancelled",
+            other => unreachable!("no case uses {other}"),
+        };
+        conn.execute(
+            "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                repo_html_url, subject_type, subject_title, reason, unread_remote, updated_at,
+                activity_at, ci_pr_number, ci_pr_title, ci_pr_checked_for, ci_outcome,
+                subject_state)
+             VALUES (?1, 'o/r', 'o', 'r', 0, 'https://github.com/o/r', 'CheckSuite', ?2,
+                'ci_activity', 1, ?3, ?3, 7, 'PR as of ' || ?1, ?3, ?4, 'open')",
+            params![
+                id,
+                format!("{workflow} workflow run {phrase} for fix branch"),
+                at(time),
+                outcome
+            ],
+        )
+        .unwrap();
+    }
+
+    fn set(conn: &Connection, id: &str, assignment: &str) {
+        conn.execute(
+            &format!("UPDATE thread SET {assignment} WHERE id = ?1"),
+            params![id],
+        )
+        .unwrap();
+    }
+
+    fn done(conn: &Connection, id: &str) {
+        mark_done_local(conn, &[id.to_owned()]).unwrap();
+    }
+
+    fn bookmark(conn: &Connection, id: &str) {
+        set_bookmarked(conn, &[id.to_owned()], true).unwrap();
+    }
+
+    fn queue_done(conn: &Connection, id: &str) {
+        action_queue::set_wanted(conn, id, Wanted::Done, Origin::User, Timestamp::UNIX_EPOCH)
+            .unwrap();
+    }
+
+    struct Expected {
+        id: &'static str,
+        notification_ids: &'static [&'static str],
+        title: &'static str,
+        can_unsubscribe: bool,
+        is_done: bool,
+        unread: bool,
+        activity: &'static str,
+        failed: &'static [&'static str],
+        new_since: Option<&'static str>,
+    }
+
+    #[test]
+    fn should_make_one_row_per_pull_request() {
+        type Setup = fn(&Connection);
+        let cases: [(&str, Setup, Option<Expected>); 15] = [
+            (
+                "own and CI",
+                |conn| {
+                    own(conn, "06:00");
+                    set(conn, "own", "last_read_at = '2026-11-16T05:00:00Z'");
+                    run(conn, "r1", "Build", "failure", "07:00");
+                    set(conn, "r1", "last_read_at = '2026-11-16T05:30:00Z'");
+                },
+                Some(Expected {
+                    id: "own",
+                    notification_ids: &["own", "r1"],
+                    title: "Own title",
+                    can_unsubscribe: true,
+                    is_done: false,
+                    unread: true,
+                    activity: "07:00",
+                    failed: &["Build"],
+                    new_since: Some("05:00"),
+                }),
+            ),
+            (
+                "a later success leaves an own row where it is",
+                |conn| {
+                    own(conn, "06:00");
+                    run(conn, "r1", "Build", "success", "07:00");
+                },
+                Some(Expected {
+                    id: "own",
+                    notification_ids: &["own", "r1"],
+                    title: "Own title",
+                    can_unsubscribe: true,
+                    is_done: false,
+                    unread: true,
+                    activity: "06:00",
+                    failed: &[],
+                    new_since: None,
+                }),
+            ),
+            (
+                "CI only",
+                |conn| run(conn, "r1", "Build", "failure", "06:00"),
+                Some(Expected {
+                    id: "r1",
+                    notification_ids: &["r1"],
+                    title: "PR as of r1",
+                    can_unsubscribe: false,
+                    is_done: false,
+                    unread: true,
+                    activity: "06:00",
+                    failed: &["Build"],
+                    new_since: None,
+                }),
+            ),
+            (
+                "several failures",
+                |conn| {
+                    run(conn, "r1", "Build", "failure", "06:00");
+                    run(conn, "r2", "Build", "failure", "07:00");
+                    run(conn, "r3", "Lint", "failure", "08:00");
+                    run(conn, "r4", "Deploy", "failure", "05:00");
+                    set(conn, "r4", "ci_passed_since = 1");
+                },
+                Some(Expected {
+                    id: "r4",
+                    notification_ids: &["r1", "r2", "r3", "r4"],
+                    title: "PR as of r3",
+                    can_unsubscribe: false,
+                    is_done: false,
+                    unread: true,
+                    activity: "08:00",
+                    failed: &["Lint", "Build"],
+                    new_since: None,
+                }),
+            ),
+            (
+                "Done, then a failure and a success",
+                |conn| {
+                    own(conn, "06:00");
+                    set(conn, "own", "last_read_at = '2026-11-16T06:30:00Z'");
+                    done(conn, "own");
+                    run(conn, "r1", "Build", "failure", "07:00");
+                    run(conn, "r2", "Lint", "success", "08:00");
+                },
+                Some(Expected {
+                    id: "r1",
+                    notification_ids: &["r1", "r2"],
+                    title: "PR as of r2",
+                    can_unsubscribe: false,
+                    is_done: false,
+                    unread: true,
+                    activity: "07:00",
+                    failed: &["Build"],
+                    new_since: Some("06:30"),
+                }),
+            ),
+            (
+                "Done, then a success",
+                |conn| {
+                    own(conn, "06:00");
+                    done(conn, "own");
+                    run(conn, "r1", "Build", "success", "07:00");
+                },
+                None,
+            ),
+            (
+                "a queued Done, then a success",
+                |conn| {
+                    own(conn, "06:00");
+                    queue_done(conn, "own");
+                    run(conn, "r1", "Build", "success", "07:00");
+                },
+                None,
+            ),
+            (
+                "quiet only",
+                |conn| {
+                    run(conn, "r2", "Lint", "cancelled", "07:00");
+                    run(conn, "r1", "Build", "success", "06:00");
+                },
+                Some(Expected {
+                    id: "r1",
+                    notification_ids: &["r1", "r2"],
+                    title: "PR as of r2",
+                    can_unsubscribe: false,
+                    is_done: false,
+                    unread: false,
+                    activity: "06:00",
+                    failed: &[],
+                    new_since: None,
+                }),
+            ),
+            (
+                "bookmarked and Done",
+                |conn| {
+                    own(conn, "06:00");
+                    bookmark(conn, "own");
+                    done(conn, "own");
+                },
+                Some(Expected {
+                    id: "own",
+                    notification_ids: &["own"],
+                    title: "Own title",
+                    can_unsubscribe: false,
+                    is_done: true,
+                    unread: true,
+                    activity: "06:00",
+                    failed: &[],
+                    new_since: None,
+                }),
+            ),
+            (
+                "bookmarked and Done, then a success",
+                |conn| {
+                    own(conn, "06:00");
+                    bookmark(conn, "own");
+                    done(conn, "own");
+                    run(conn, "r1", "Build", "success", "07:00");
+                },
+                Some(Expected {
+                    id: "own",
+                    notification_ids: &["own"],
+                    title: "Own title",
+                    can_unsubscribe: false,
+                    is_done: true,
+                    unread: true,
+                    activity: "06:00",
+                    failed: &[],
+                    new_since: None,
+                }),
+            ),
+            (
+                "bookmarked and Done, then a failure",
+                |conn| {
+                    own(conn, "06:00");
+                    bookmark(conn, "own");
+                    done(conn, "own");
+                    run(conn, "r1", "Build", "failure", "07:00");
+                },
+                Some(Expected {
+                    id: "own",
+                    notification_ids: &["own", "r1"],
+                    title: "PR as of r1",
+                    can_unsubscribe: false,
+                    is_done: false,
+                    unread: true,
+                    activity: "07:00",
+                    failed: &["Build"],
+                    new_since: None,
+                }),
+            ),
+            (
+                "bookmarked and Done, read, then marked unread",
+                |conn| {
+                    own(conn, "06:00");
+                    set(conn, "own", "last_read_at = '2026-11-16T05:00:00Z'");
+                    bookmark(conn, "own");
+                    done(conn, "own");
+                    let ids = ["own".to_owned()];
+                    mark_read_local(conn, &ids, &at("06:30")).unwrap();
+                    set_local_unread(conn, &ids, true).unwrap();
+                },
+                Some(Expected {
+                    id: "own",
+                    notification_ids: &["own"],
+                    title: "Own title",
+                    can_unsubscribe: false,
+                    is_done: true,
+                    unread: true,
+                    activity: "06:00",
+                    failed: &[],
+                    new_since: Some("05:00"),
+                }),
+            ),
+            (
+                "a bookmarked success after a Done",
+                |conn| {
+                    own(conn, "06:00");
+                    done(conn, "own");
+                    run(conn, "r1", "Build", "success", "07:00");
+                    bookmark(conn, "r1");
+                    run(conn, "r2", "Lint", "success", "08:00");
+                },
+                Some(Expected {
+                    id: "r1",
+                    notification_ids: &["r1"],
+                    title: "PR as of r1",
+                    can_unsubscribe: false,
+                    is_done: false,
+                    unread: false,
+                    activity: "07:00",
+                    failed: &[],
+                    new_since: None,
+                }),
+            ),
+            (
+                "the first own notification arrives after a run",
+                |conn| {
+                    run(conn, "r1", "Build", "failure", "06:00");
+                    own(conn, "07:00");
+                },
+                Some(Expected {
+                    id: "own",
+                    notification_ids: &["own", "r1"],
+                    title: "Own title",
+                    can_unsubscribe: true,
+                    is_done: false,
+                    unread: true,
+                    activity: "07:00",
+                    failed: &["Build"],
+                    new_since: None,
+                }),
+            ),
+            (
+                "a read own notification takes the newest read time",
+                |conn| {
+                    own(conn, "06:00");
+                    set(
+                        conn,
+                        "own",
+                        "unread_remote = 0, last_read_at = '2026-11-16T06:30:00Z'",
+                    );
+                    run(conn, "r1", "Build", "failure", "07:00");
+                },
+                Some(Expected {
+                    id: "own",
+                    notification_ids: &["own", "r1"],
+                    title: "Own title",
+                    can_unsubscribe: true,
+                    is_done: false,
+                    unread: true,
+                    activity: "07:00",
+                    failed: &["Build"],
+                    new_since: Some("06:30"),
+                }),
+            ),
+        ];
+        for (name, setup, expected) in cases {
+            let (_dir, conn) = temp_db();
+            setup(&conn);
+
+            let rows = list_for_ui(&conn).unwrap();
+
+            // Any notification of the pull request reads its whole row, a Done one included.
+            let stored: Vec<String> = conn
+                .prepare("SELECT id FROM thread")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            for id in stored {
+                assert_eq!(
+                    list_for_ui_ids(&conn, std::slice::from_ref(&id)).unwrap(),
+                    rows,
+                    "{name}: by id {id}"
+                );
+            }
+            let Some(expected) = expected else {
+                assert!(rows.is_empty(), "{name}: {rows:?}");
+                continue;
+            };
+            assert_eq!(rows.len(), 1, "{name}");
+            let row = &rows[0];
+            let mut notification_ids = row.notification_ids.clone();
+            notification_ids.sort();
+            assert_eq!(row.row_key, "o/r#7", "{name}: key");
+            assert_eq!(row.id, expected.id, "{name}: id");
+            assert_eq!(notification_ids, expected.notification_ids, "{name}: ids");
+            assert_eq!(row.title, expected.title, "{name}: title");
+            assert_eq!(
+                row.can_unsubscribe, expected.can_unsubscribe,
+                "{name}: can unsubscribe"
+            );
+            assert_eq!(row.is_done, expected.is_done, "{name}: done");
+            assert_eq!(row.unread, expected.unread, "{name}: unread");
+            assert_eq!(row.activity_at, at(expected.activity), "{name}: activity");
+            assert_eq!(row.updated_at, at(expected.activity), "{name}: updated");
+            assert_eq!(row.failed_workflows, expected.failed, "{name}: failed");
+            assert_eq!(
+                row.new_since,
+                expected.new_since.map(at),
+                "{name}: new since"
+            );
+            assert_eq!(row.ci_outcome, None, "{name}: outcome");
+        }
+    }
+
+    #[test]
+    fn should_merge_what_each_notification_knows_into_the_row() {
+        let (_dir, conn) = temp_db();
+        own(&conn, "06:00");
+        run(&conn, "r1", "Build", "failure", "07:00");
+        set(&conn, "own", "unsubscribed = 1");
+        set(
+            &conn,
+            "r1",
+            "is_author = 1, check_status = 'failing', ci_from_viewer_pr = 1",
+        );
+        bookmark(&conn, "r1");
+        attention_events::insert_new(
+            &conn,
+            "own",
+            &[NewAttentionEvent {
+                event_id: "mention".to_owned(),
+                category: AttentionCategory::Mention,
+                created_at: at("06:00"),
+                fragment: None,
+                teams: Vec::new(),
+            }],
+        )
+        .unwrap();
+        let update = |id: &str, kind, time: &str| NewUpdateEvent {
+            event_id: id.to_owned(),
+            kind,
+            created_at: at(time),
+        };
+        update_events::insert_new(
+            &conn,
+            "own",
+            &[
+                update("comment", UpdateKind::Commented, "06:30"),
+                update("push", UpdateKind::Pushed, "07:30"),
+            ],
+        )
+        .unwrap();
+
+        let row = list_for_ui(&conn).unwrap().remove(0);
+
+        assert_eq!(
+            row.updates,
+            [
+                UpdateKind::Pushed,
+                UpdateKind::WorkflowFailed,
+                UpdateKind::Commented
+            ]
+        );
+        assert_eq!(row.attention.len(), 1);
+        assert!(row.unsubscribed);
+        assert!(row.bookmarked);
+        assert!(row.is_from_viewer_pr);
+        assert_eq!(row.check_status, Some(ThreadCheckStatus::Failing));
+    }
+
+    #[test]
+    fn should_keep_offering_to_delete_the_branch_of_a_bookmarked_done_pull_request() {
+        let (_dir, conn) = temp_db();
+        own(&conn, "06:00");
+        set(
+            &conn,
+            "own",
+            "subject_state = 'merged', head_branch_deletable = 1",
+        );
+        bookmark(&conn, "own");
+        done(&conn, "own");
+
+        assert!(list_for_ui(&conn).unwrap()[0].branch_deletable);
+    }
+
+    #[test]
+    fn should_find_the_notifications_of_a_row_through_the_index() {
+        let (_dir, conn) = temp_db();
+        let plan: Vec<String> = conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN SELECT t.id FROM (SELECT 'o/r#7' AS row_key) k
+                 CROSS JOIN thread t ON {ROW_KEY_SQL} = k.row_key"
+            ))
+            .unwrap()
+            .query_map([], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+
+        assert!(
+            plan.iter().any(|step| step.contains("thread_row_key")),
+            "{plan:?}"
+        );
+    }
+}

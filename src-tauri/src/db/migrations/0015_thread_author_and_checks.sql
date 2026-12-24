@@ -35,3 +35,7 @@ ALTER TABLE thread ADD COLUMN ci_passed_since INTEGER NOT NULL DEFAULT 0;
 -- because a stored number has no title or facts yet, and no thread has an outcome.
 UPDATE thread SET ci_pr_number = NULL, ci_pr_checked_for = NULL
 WHERE ci_pr_number IS NOT NULL OR ci_pr_checked_for IS NOT NULL;
+
+-- Finds the notifications of one inbox row. A pull request's own notification and the CI
+-- notifications of its runs share the key `owner/repo#number`; every other thread's key is its id.
+CREATE INDEX thread_row_key ON thread (COALESCE(repo_full_name || '#' || CASE subject_type WHEN 'PullRequest' THEN subject_number WHEN 'CheckSuite' THEN ci_pr_number END, id));

@@ -8,6 +8,8 @@ CREATE INDEX thread_bookmarked_updated ON thread (updated_at DESC) WHERE bookmar
 
 CREATE INDEX thread_done_updated ON thread (is_done, updated_at DESC);
 
+CREATE INDEX thread_row_key ON thread (COALESCE(repo_full_name || '#' || CASE subject_type WHEN 'PullRequest' THEN subject_number WHEN 'CheckSuite' THEN ci_pr_number END, id));
+
 CREATE TABLE account (
     id INTEGER PRIMARY KEY,
     login TEXT NOT NULL,

@@ -9,7 +9,30 @@ import type { ThreadAttention } from "./ThreadAttention";
 import type { ThreadCheckStatus } from "./ThreadCheckStatus";
 import type { UpdateKind } from "./UpdateKind";
 
-export type Thread = { id: string, repoFullName: string, orgLogin: string, 
+export type Thread = { 
+/**
+ * The notification that stands for the row: a pull request's own, else its oldest CI one.
+ */
+id: string, 
+/**
+ * What stays the same while the row's notifications change: `owner/repo#number` for a pull
+ * request, else `id`.
+ */
+rowKey: string, 
+/**
+ * The notifications the row is made of: each one in the inbox, and each bookmarked Done one.
+ */
+notificationIds: Array<string>, 
+/**
+ * Whether the row has a notification whose subscription can change. A pull request row has one
+ * only while its own notification is in the inbox.
+ */
+canUnsubscribe: boolean, 
+/**
+ * The workflows with a failure that still needs attention, newest first. Only a pull request
+ * row has any.
+ */
+failedWorkflows: Array<string>, repoFullName: string, orgLogin: string, 
 /**
  * Empty when no sync has seen the thread since the avatar column was added.
  */
@@ -28,9 +51,8 @@ isAuthor: boolean,
  */
 isFromViewerPr: boolean, 
 /**
- * How the workflow run of a CI notification ended. `None` for every other thread, and for a
- * title the app can't read. A CI notification tied to a pull request has that pull request's
- * `subject_type`, `title`, `number`, author, and state.
+ * How the workflow run of a CI notification with no pull request ended. `None` for every other
+ * row, and for a title the app can't read.
  */
 ciOutcome: CiRunOutcome | null, 
 /**

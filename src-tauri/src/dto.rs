@@ -614,7 +614,19 @@ impl SubjectType {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct Thread {
+    /// The notification that stands for the row: a pull request's own, else its oldest CI one.
     pub id: String,
+    /// What stays the same while the row's notifications change: `owner/repo#number` for a pull
+    /// request, else `id`.
+    pub row_key: String,
+    /// The notifications the row is made of: each one in the inbox, and each bookmarked Done one.
+    pub notification_ids: Vec<String>,
+    /// Whether the row has a notification whose subscription can change. A pull request row has one
+    /// only while its own notification is in the inbox.
+    pub can_unsubscribe: bool,
+    /// The workflows with a failure that still needs attention, newest first. Only a pull request
+    /// row has any.
+    pub failed_workflows: Vec<String>,
     pub repo_full_name: String,
     pub org_login: String,
     /// Empty when no sync has seen the thread since the avatar column was added.
@@ -634,9 +646,8 @@ pub struct Thread {
     /// Whether this is a CI notification for a pull request the signed-in user opened, or, when the
     /// pull request is unknown, for one they are working on.
     pub is_from_viewer_pr: bool,
-    /// How the workflow run of a CI notification ended. `None` for every other thread, and for a
-    /// title the app can't read. A CI notification tied to a pull request has that pull request's
-    /// `subject_type`, `title`, `number`, author, and state.
+    /// How the workflow run of a CI notification with no pull request ended. `None` for every other
+    /// row, and for a title the app can't read.
     pub ci_outcome: Option<CiRunOutcome>,
     /// Whether a bot (a GitHub App account) opened it.
     pub opened_by_bot: bool,
