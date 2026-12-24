@@ -22,7 +22,7 @@ function refusedKind(kind: TriageKind): 'done' | 'read' | null {
   return kind === 'done' || kind === 'read' ? kind : null;
 }
 
-/** The keys whose thread offers the action. Only Subscribe and Unsubscribe are ever left out: a row made only of CI notifications has no subscription to change. */
+/** The keys whose thread offers the action. Only Subscribe and Unsubscribe are ever left out: a pull request's row has a subscription to change only while the pull request's own notification is in the inbox. */
 export function keysOffering(kind: TriageKind, keys: string[]): string[] {
   if (kind !== 'subscribe' && kind !== 'unsubscribe') {
     return keys;

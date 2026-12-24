@@ -511,9 +511,9 @@ export function describeBlockedShortcut(kind: TriageKind, offlineCause: OfflineC
   }
 }
 
-/** What a screen reader hears when a shortcut key asks to change the subscription of rows made only of workflow runs. */
+/** What a screen reader hears when a shortcut key asks to change the subscription of threads that have none to change. */
 export function describeNoSubscription(kind: 'subscribe' | 'unsubscribe'): string {
-  return kind === 'subscribe' ? "Can't subscribe to workflow updates." : "Can't unsubscribe from workflow updates.";
+  return kind === 'subscribe' ? 'Nothing to subscribe to.' : 'Nothing to unsubscribe from.';
 }
 
 /** The reason a button that needs GitHub is unavailable: offline, or until the shown rate limit ends. `null` when GitHub is reachable. */

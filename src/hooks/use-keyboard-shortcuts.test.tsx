@@ -494,7 +494,7 @@ describe('useKeyboardShortcuts', () => {
     expect(messages).toEqual(["Can't mark as done while GitHub's rate limit is reached."]);
   });
 
-  it('should say why Unsubscribe does nothing on a row made only of workflow runs', async () => {
+  it('should say that a row has nothing to unsubscribe from', async () => {
     const user = userEvent.setup();
     const messages: string[] = [];
     setAnnouncer((message) => messages.push(message));
@@ -504,7 +504,7 @@ describe('useKeyboardShortcuts', () => {
 
     await user.keyboard('m');
 
-    expect(messages).toContain("Can't unsubscribe from workflow updates.");
+    expect(messages).toContain('Nothing to unsubscribe from.');
     expect(applyAction).not.toHaveBeenCalled();
   });
 
