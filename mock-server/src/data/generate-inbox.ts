@@ -817,10 +817,7 @@ const typeWeightsByReason: Record<string, readonly WeightedEntry<SubjectType>[]>
     ['Issue', 50],
     ['PullRequest', 50],
   ],
-  ci_activity: [
-    ['CheckSuite', 1],
-    ['WorkflowRun', 1],
-  ],
+  ci_activity: [['CheckSuite', 1]],
   security_alert: [
     ['RepositoryVulnerabilityAlert', 1],
     ['RepositoryDependabotAlertsThread', 1],
@@ -853,7 +850,6 @@ const coveragePlans: readonly ThreadPlan[] = [
   { reason: 'security_alert', type: 'RepositoryVulnerabilityAlert' },
   { reason: 'security_alert', type: 'RepositoryDependabotAlertsThread' },
   { reason: 'ci_activity', type: 'CheckSuite', ciRunMatch: 'one' },
-  { reason: 'ci_activity', type: 'WorkflowRun' },
   { reason: 'invitation', type: 'RepositoryInvitation' },
   { reason: 'subscribed', type: 'Other' },
   { reason: 'subscribed', type: 'Release' },
@@ -1006,6 +1002,9 @@ const seededCi = {
   many: { workflow: 'Build', branch: 'main' },
   none: { workflow: 'Tests', branch: 'fix/flaky-sync' },
 } as const;
+
+/** Branches whose runs a pull request starts, so the app lists their threads in Your PRs. */
+const PULL_REQUEST_CI_BRANCHES: ReadonlySet<string> = new Set([seededCi.one.branch]);
 
 /** One workflow and branch per seeded title form, keyed by `<outcome>#<attempt>`. */
 const seededCiForms: Record<string, { workflow: string; branch: string }> = {
@@ -1661,6 +1660,10 @@ function buildRelease(ctx: Context, repo: Repository, updatedMs: number): Built 
   };
 }
 
+export function deployReviewTitle(requester: string): string {
+  return `${requester} requested your review to deploy to an environment`;
+}
+
 function buildOther(ctx: Context, plan: ThreadPlan, repo: Repository): Built {
   const { r } = ctx;
   let title = 'Repository activity';
@@ -1678,7 +1681,7 @@ function buildOther(ctx: Context, plan: ThreadPlan, repo: Repository): Built {
       break;
     }
     case 'WorkflowRun':
-      title = plan.reason === 'approval_requested' ? 'deploy-production workflow run is waiting for approval' : 'CI workflow run succeeded';
+      title = deployReviewTitle(otherUserLogins.find((name) => name !== ctx.login) ?? otherUserLogins[0]);
       break;
     case 'RepositoryVulnerabilityAlert':
       title = 'Potential security vulnerability found in a dependency';
@@ -2764,6 +2767,7 @@ interface RunSpec {
   conclusion: RunConclusion;
   attempt: number;
   actor: string;
+  event: 'push' | 'pull_request';
   /** When the run finished, as a time before its notification. */
   finishedMs: number;
 }
@@ -2837,7 +2841,7 @@ function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { wo
   };
   const otherActor = otherUserLogins.find((name) => name !== ctx.login) ?? otherUserLogins[0];
 
-  const addRun = ({ repo, workflow, branch, conclusion, attempt, actor, finishedMs }: RunSpec) => {
+  const addRun = ({ repo, workflow, branch, conclusion, attempt, actor, event, finishedMs }: RunSpec) => {
     runCounter += 1;
     const id = 30_000_000_000 + runCounter;
     const numberKey = `${repo.full_name}/${workflow}`;
@@ -2853,7 +2857,7 @@ function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { wo
       head_sha: headSha,
       head_commit: { id: headSha, message: r.pick(commitMessages) },
       run_number: runNumber,
-      event: 'push',
+      event,
       status: 'completed',
       conclusion,
       run_attempt: attempt,
@@ -2875,7 +2879,8 @@ function buildWorkflowRuns(r: Random, ctx: Context, threads: MockThread[]): { wo
     if (notifiedMs === undefined) {
       throw new Error(`No thread ${threadId} for its CI runs`);
     }
-    const failed = (offsetSeconds: number, actor = ctx.login): RunSpec => ({ repo, workflow, branch, conclusion, attempt, actor, finishedMs: notifiedMs - offsetSeconds * SECOND_MS });
+    const event = PULL_REQUEST_CI_BRANCHES.has(branch) ? 'pull_request' : 'push';
+    const failed = (offsetSeconds: number, actor = ctx.login): RunSpec => ({ repo, workflow, branch, conclusion, attempt, actor, event, finishedMs: notifiedMs - offsetSeconds * SECOND_MS });
     if (outcome === 'none') {
       addRun(failed(10 * 60));
       continue;

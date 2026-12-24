@@ -22,6 +22,10 @@ attention: Array<ThreadAttention>,
  */
 isAuthor: boolean, 
 /**
+ * Whether this is a CI notification for a pull request the signed-in user is working on.
+ */
+isFromViewerPr: boolean, 
+/**
  * Whether a bot (a GitHub App account) opened it.
  */
 openedByBot: boolean, 

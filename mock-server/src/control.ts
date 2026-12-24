@@ -11,6 +11,7 @@ import {
   type MockNotification,
   type MockPullRequestConversation,
   type MockThread,
+  deployReviewTitle,
 } from './data/generate-inbox';
 import { mockAvatarUrl } from './data/avatar';
 import { paragraphHtml } from './data/markdown';
@@ -183,7 +184,7 @@ function addPullRequestThread(data: AccountData, updatedAt: string): MockThread 
 
 function addApprovalThread(data: AccountData, updatedAt: string): MockThread {
   const repo = pickRepository(data);
-  const title = 'deploy-production workflow run is waiting for approval';
+  const title = deployReviewTitle(TICK_AUTHOR.login);
   const thread: MockThread = {
     notification: buildNotification(nextThreadId(data), repo, 'approval_requested', { title, url: null, latest_comment_url: null, type: 'WorkflowRun' }, updatedAt),
     conversation: { kind: 'none', title },

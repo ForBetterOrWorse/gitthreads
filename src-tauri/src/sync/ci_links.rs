@@ -7,7 +7,9 @@ use secrecy::SecretString;
 use tokio::time::Instant;
 
 use super::activity_check::{CheckError, record_run_failure, with_db};
-use crate::conversation::ci_run::{RawRun, RawRunsResponse, resolve_match, runs_request_path};
+use crate::conversation::ci_run::{
+    RawRun, RawRunsResponse, is_from_viewer_pr, resolve_match, runs_request_path,
+};
 use crate::db::account;
 use crate::db::threads;
 use crate::diagnostics::event::Api;
@@ -53,15 +55,17 @@ fn is_branch_scoped(error: &RequestError) -> bool {
 /// the app is stopping or `deadline` has passed (not checked before the first request). `Offline`,
 /// `RateLimited`, and `Unauthorized` end the run and leave the thread queued; a failure tied to one
 /// branch (not found, forbidden, an unreadable body, a 4xx, a refused path) marks its threads
-/// looked up with no match.
+/// looked up with no match. `changed` is set when a thread moved to or from Your PRs, even when the
+/// run ends in an error.
 pub async fn run_links(
     client: &GitHubClient,
     token: &SecretString,
     db: &ClosableDb,
     stopped: &AtomicBool,
     deadline: Instant,
+    changed: &mut bool,
 ) -> Result<(), CheckError> {
-    let result = link_threads(client, token, db, stopped, deadline).await;
+    let result = link_threads(client, token, db, stopped, deadline, changed).await;
     record_run_failure(CheckKind::CiRun, result.as_ref().err());
     result
 }
@@ -72,6 +76,7 @@ async fn link_threads(
     db: &ClosableDb,
     stopped: &AtomicBool,
     deadline: Instant,
+    changed: &mut bool,
 ) -> Result<(), CheckError> {
     let (login, queue) = with_db(db, stopped, |conn| {
         let login = account::get(conn)?.map(|row| row.account.login);
@@ -108,12 +113,21 @@ async fn link_threads(
         };
         // An unreadable `updated_at` or run link leaves no match, so opening the thread reads the
         // runs itself.
-        let ci_match = runs.and_then(|runs| {
-            let notified_at = thread.updated_at.parse::<Timestamp>().ok()?;
+        let found = runs.zip(thread.updated_at.parse::<Timestamp>().ok());
+        let ci_match = found.and_then(|(runs, notified_at)| {
             resolve_match(&thread.title, &login, notified_at, runs).ok()
         });
-        with_db(db, stopped, |conn| {
-            threads::store_ci_link(conn, &thread.id, ci_match.as_ref(), &thread.updated_at)
+        let from_viewer_pr = found.is_some_and(|(runs, notified_at)| {
+            is_from_viewer_pr(&thread.title, &login, notified_at, runs)
+        });
+        *changed |= with_db(db, stopped, |conn| {
+            threads::store_ci_link(
+                conn,
+                &thread.id,
+                ci_match.as_ref(),
+                from_viewer_pr,
+                &thread.updated_at,
+            )
         })?;
     }
     Ok(())
@@ -192,7 +206,8 @@ mod tests {
             "id": 1, "name": "Notification test", "head_branch": BRANCH, "conclusion": "failure",
             "updated_at": UPDATED_AT, "run_attempt": 1, "run_number": 1,
             "triggering_actor": {"login": "mockuser"},
-            "html_url": "https://github.com/o/r/actions/runs/1", "head_sha": "abc"
+            "html_url": "https://github.com/o/r/actions/runs/1", "head_sha": "abc",
+            "event": "push"
         })
     }
 
@@ -216,6 +231,7 @@ mod tests {
             db,
             &AtomicBool::new(false),
             Instant::now() + std::time::Duration::from_secs(60),
+            &mut false,
         )
         .await
     }
@@ -268,6 +284,47 @@ mod tests {
                 expected("abc"),
                 "{kind}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_report_a_change_only_when_a_thread_joins_or_leaves_your_prs() {
+        let mut pull_request = run_json();
+        pull_request["event"] = json!("pull_request");
+        let (_dir, db) = db_with(&[("1", &title(), UPDATED_AT)]);
+        let steps = [
+            ("push run", run_json(), "0", false),
+            ("pull request run", pull_request.clone(), "1", true),
+            ("same pull request run", pull_request, "1", false),
+            ("push run again", run_json(), "0", true),
+        ];
+        for (name, run, stored, expected) in steps {
+            let server = MockServer::start().await;
+            mount_runs(&server, runs_of(run)).await;
+            lock_db(&db)
+                .as_ref()
+                .unwrap()
+                .execute("UPDATE thread SET ci_pr_checked_for = NULL", [])
+                .unwrap();
+            let mut changed = false;
+
+            run_links(
+                &mock_client(&server.uri()),
+                &SecretString::from(TOKEN),
+                &db,
+                &AtomicBool::new(false),
+                Instant::now() + std::time::Duration::from_secs(60),
+                &mut changed,
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(
+                column(&db, "1", "ci_from_viewer_pr").as_deref(),
+                Some(stored),
+                "{name}"
+            );
+            assert_eq!(changed, expected, "{name}");
         }
     }
 
@@ -343,6 +400,7 @@ mod tests {
             &db,
             &AtomicBool::new(false),
             Instant::now() + std::time::Duration::from_secs(60),
+            &mut false,
         )
         .await;
 

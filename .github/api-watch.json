@@ -256,7 +256,8 @@
           "workflow_runs.html_url",
           "workflow_runs.head_sha",
           "workflow_runs.head_commit.message",
-          "workflow_runs.run_started_at"
+          "workflow_runs.run_started_at",
+          "workflow_runs.event"
         ]
       },
       {
@@ -695,6 +696,9 @@
             "string"
           ],
           "workflow_runs.run_started_at": [
+            "string"
+          ],
+          "workflow_runs.event": [
             "string"
           ]
         }

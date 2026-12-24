@@ -17,6 +17,7 @@ export function makeThread(overrides: Partial<Thread> = {}): Thread {
     ownerType: 'organization',
     attention: [],
     isAuthor: false,
+    isFromViewerPr: false,
     openedByBot: false,
     subjectState: null,
     isDraft: false,

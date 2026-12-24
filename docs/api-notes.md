@@ -129,6 +129,8 @@ Who is notified, from [Notifications for workflow runs](https://docs.github.com/
 - A user is notified about workflow runs they triggered, which the run's `triggering_actor` records. The run matching requires it to be the signed-in user.
 - A scheduled workflow notifies the user who created it, or the user who last changed its cron syntax, or the user who re-enabled it. That user need not be the run's `triggering_actor`, so such a notification shows the fallback.
 
+A run's `event` names what started it, such as `push`, `pull_request`, or `schedule`. `head_sha` is the head commit of the pull request on a `pull_request` run, so a `push` run and a `pull_request` run of one push share it. Its `pull_requests` array is not a reliable link: on a public repository, `schedule` and `issues` runs each listed 27 pull requests (checked 2026-12-24).
+
 ## 4. Release notes over REST
 
 `GET /repos/{owner}/{repo}/releases/{id}` (probed with `releases/latest` on a public repo) with `Accept: application/vnd.github.html+json`:

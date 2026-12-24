@@ -532,13 +532,20 @@ pub fn ci_link_queue(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Ci
 }
 
 /// Stores the run a CI thread's notification was about (`None` when the match was not read), and the
-/// `updated_at` it was looked up at.
+/// `updated_at` it was looked up at. `from_viewer_pr` decides the thread's home list. Returns whether
+/// it changed.
 pub fn store_ci_link(
     conn: &Connection,
     id: &str,
     ci_match: Option<&CiMatch>,
+    from_viewer_pr: bool,
     checked_for: &str,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<bool> {
+    let changed = conn.query_row(
+        "SELECT ci_from_viewer_pr IS NOT ?2 FROM thread WHERE id = ?1",
+        params![id, from_viewer_pr],
+        |row| row.get(0),
+    )?;
     let (kind, run) = match ci_match {
         Some(CiMatch::One(run)) => (Some("one"), Some(run)),
         Some(CiMatch::None) => (Some("none"), None),
@@ -548,7 +555,7 @@ pub fn store_ci_link(
     conn.execute(
         "UPDATE thread SET ci_pr_checked_for = ?2, ci_run_match = ?3, ci_run_id = ?4,
             ci_run_number = ?5, ci_run_html_url = ?6, ci_run_head_sha = ?7,
-            ci_run_commit_headline = ?8, ci_run_started_at = ?9
+            ci_run_commit_headline = ?8, ci_run_started_at = ?9, ci_from_viewer_pr = ?10
          WHERE id = ?1",
         params![
             id,
@@ -560,9 +567,10 @@ pub fn store_ci_link(
             run.map(|run| run.head_sha.as_str()),
             run.map(|run| run.commit_headline.as_str()),
             run.and_then(|run| run.started_at.as_deref()),
+            from_viewer_pr,
         ],
     )?;
-    Ok(())
+    Ok(changed)
 }
 
 /// Puts every thread that is not Done back in the activity-check queue. Stored update events and head
@@ -675,7 +683,8 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
                 COALESCE(t.subject_state = 'merged' AND t.head_branch_deletable = 1, 0),
                 t.opened_by_bot, t.activity_at, t.author_login, t.author_avatar_url,
                 t.author_association,
-                CASE WHEN {HAS_CHECK_STATUS_SQL} AND NOT {hidden} THEN t.check_status END"
+                CASE WHEN {HAS_CHECK_STATUS_SQL} AND NOT {hidden} THEN t.check_status END,
+                t.ci_from_viewer_pr"
     );
     // The ids go in as one JSON array, so a bulk action of any size uses one parameter.
     let ids_json = ids.map(attention_events::ids_json);
@@ -730,6 +739,7 @@ fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<V
             reason: row.get(8)?,
             owner_type,
             is_author: row.get(10)?,
+            is_from_viewer_pr: row.get(30)?,
             subject_state: parse_optional(row, 17, SubjectState::from_db)?,
             close_reason: parse_optional(row, 18, CloseReason::from_db)?,
             is_draft: row.get(19)?,
@@ -962,6 +972,7 @@ pub struct AlertRow {
     pub unread: bool,
     pub bookmarked: bool,
     pub is_author: bool,
+    pub is_from_viewer_pr: bool,
     pub subject_type: SubjectType,
     pub subject_state: Option<SubjectState>,
     pub repo_full_name: String,
@@ -975,7 +986,8 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, t.subject_title, t.activity_at,
                 {THREAD_UNREAD_SQL}, t.bookmarked, t.is_author, t.subject_type,
-                t.subject_state, t.repo_full_name, t.repo_owner, t.owner_type
+                t.subject_state, t.repo_full_name, t.repo_owner, t.owner_type,
+                t.ci_from_viewer_pr
          FROM thread t
          LEFT JOIN action_queue q ON q.thread_id = t.id
          WHERE t.is_done = 0 AND q.want_done IS NULL AND {THREAD_CHECKED_SQL}
@@ -990,6 +1002,7 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
             unread: row.get(3)?,
             bookmarked: row.get(4)?,
             is_author: row.get(5)?,
+            is_from_viewer_pr: row.get(11)?,
             subject_type: parse_subject_type(row, 6)?,
             subject_state: parse_optional(row, 7, SubjectState::from_db)?,
             repo_full_name: row.get(8)?,
@@ -2580,6 +2593,7 @@ mod tests {
             SubjectType::PullRequest => "PullRequest",
             SubjectType::Issue => "Issue",
             SubjectType::Discussion => "Discussion",
+            SubjectType::CheckSuite => "CheckSuite",
             other => unreachable!("no rule case uses {other:?}"),
         };
         serde_json::from_value(serde_json::json!({
@@ -2664,6 +2678,31 @@ mod tests {
                 unread: true,
                 categories: &[],
                 setup: none,
+            },
+            RuleCase {
+                id: "workflow-run",
+                reason: "ci_activity",
+                subject_type: SubjectType::CheckSuite,
+                unread: true,
+                categories: &[],
+                setup: none,
+            },
+            RuleCase {
+                id: "workflow-run-of-your-pr",
+                reason: "ci_activity",
+                subject_type: SubjectType::CheckSuite,
+                unread: true,
+                categories: &[],
+                setup: |conn| {
+                    store_ci_link(
+                        conn,
+                        "workflow-run-of-your-pr",
+                        None,
+                        true,
+                        "2026-11-16T06:00:00Z",
+                    )
+                    .unwrap();
+                },
             },
             RuleCase {
                 id: "approval-on-your-pr",

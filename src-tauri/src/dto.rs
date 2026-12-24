@@ -623,6 +623,8 @@ pub struct Thread {
     pub attention: Vec<ThreadAttention>,
     /// Whether the signed-in user opened the issue, pull request, or discussion.
     pub is_author: bool,
+    /// Whether this is a CI notification for a pull request the signed-in user is working on.
+    pub is_from_viewer_pr: bool,
     /// Whether a bot (a GitHub App account) opened it.
     pub opened_by_bot: bool,
     /// `None` until an activity check reads it, and always for subject types other than issues and pull requests.

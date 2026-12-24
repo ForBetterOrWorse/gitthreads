@@ -51,6 +51,7 @@ Each thread has one home list, so the user can tell where it went:
 
 - A thread with an Approval request or a Security alert lives in Need attention.
 - A pull request or issue the user opened lives in Your PRs or Your issues.
+- A CI notification for one of the user's pull requests lives in Your PRs (see "CI notifications").
 - Every other thread lives under its repository. A repository whose threads all live elsewhere is hidden.
 
 Need attention and Bookmarked also list threads that live elsewhere. Inbox lists every non-Done thread once, newest first, and is the view the app opens with. An Inbox entry is the whole thread, and Done there marks the thread Done. Inbox rows carry no category labels, because the categories have their own lists. The parent Need attention list keeps the labels, because there the label says why each row is in the list.
@@ -146,7 +147,7 @@ The item panel shows only the item's events, with the rest of the conversation c
 
 ## Your PRs and Your issues
 
-These lists hold every non-Done pull request and issue the user opened, in any state, so the user can clean up, for example delete a merged branch. The inbox follows notifications, so an authored pull request with no notification thread is in no list.
+These lists hold every non-Done pull request and issue the user opened, in any state, so the user can clean up, for example delete a merged branch. The inbox follows notifications, so an authored pull request with no notification thread is in no list. Your PRs also holds the CI notifications of the user's pull requests, each as its own row.
 
 - **Delete branch shows only when the branch can be deleted.** The user has write access to the repository the branch is in, no rule blocks deleting it, it has no new commits after the merge, and it isn't the default branch. A contributor's fork holds that contributor's branch, so a maintainer of the base repository gets no button, as on GitHub.
 - **A protected branch gets no button even when the user is one of the rule's exceptions,** because a protected branch is one its owner meant to keep.
@@ -193,8 +194,15 @@ Known gaps:
 
 A CI notification (GitHub's `CheckSuite` subject) shows the workflow run it was about: the run's outcome, its jobs, and a way to open the run on GitHub. GitHub's notification carries no run id, so the app finds the run from the notification's title, the signed-in user, and a narrow time window. It shows a run only when exactly one fits. Otherwise the pane says the details aren't available and links to the branch's runs. The app never guesses, because a wrong run is worse than none (`docs/adr/2026-12-04-ci-run-matching.md`, `docs/adr/2026-12-04-ci-title-forms.md`, `docs/adr/2026-12-07-stored-ci-run-match.md`).
 
+A CI notification lives in Your PRs when the run is part of a pull request the user is working on, because a failed run there is work left on that pull request. Every other one, such as a failed release or scheduled run, lives under its repository. None is in Need attention, which is for events where someone asks something of the user.
+
+- **The app decides by commit.** The notification names no pull request. It counts as the user's when a run that fits it has the same commit as a run the user triggered through a pull request. This covers a workflow that starts on `push`, and a notification that several runs fit.
+- **It needs no request of its own.** The answer comes from the runs the sync already reads to find the run.
+
 Known gaps:
 
+- A run the user triggers on someone else's pull request, such as a re-run, also lands in Your PRs, because the runs don't say who opened the pull request.
+- In a repository whose workflows start only on `push`, a pull request's CI notifications stay under the repository.
 - CI notifications reach the app only when the user has "On GitHub" turned on for Actions in GitHub's notification settings.
 - Open on GitHub for a CI notification opens the repository's Actions page, not the matched run, because the link is built from the notification, which names no run. The button in the pane opens the run.
 - A re-run after the notification, a notification delivered late, a renamed workflow, a scheduled run triggered by someone else, or a title in an unknown form shows no details.
@@ -284,7 +292,7 @@ An issue, pull request, or discussion stays out of every list, count, and alert 
 Settings has a switch for every list, Need attention category, owner, and repository. A row alerts only while it and every row above it are On. By default only Need attention alerts, so a new install alerts on what asks something of the user and nothing else.
 
 - Need attention alerts on a new event in an enabled category, except Requested your team's review.
-- Your PRs and Your issues alert on a merge or close, and on a real update while the thread is unread.
+- Your PRs and Your issues alert on a merge or close, and on a real update while the thread is unread. A CI notification in Your PRs follows the Your PRs switch.
 - Bookmarked, owners, and repositories alert on a real update on an unread thread that lives there, like Watching a repository on GitHub.
 
 While the screen is locked, the app doesn't check GitHub, so alerts and the dock badge wait for the unlock and then arrive together (`docs/adr/2026-12-24-pause-while-locked.md`).

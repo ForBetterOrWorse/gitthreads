@@ -717,7 +717,7 @@ describe('ActivityBatch issueOrPullRequest', () => {
 
   it('should return state events, review states, and the head commit of a pull request', async () => {
     const state = createState();
-    const thread = find(state, (t) => t.conversation.kind === 'pullRequest' && t.conversation.timeline.some((item) => item.type === 'event') && t.conversation.timeline.some((item) => item.type === 'review'));
+    const thread = find(state, (t) => t.conversation.kind === 'pullRequest' && t.conversation.timeline.some((item) => item.type === 'event' && item.event === 'merged') && t.conversation.timeline.some((item) => item.type === 'review'));
 
     const subject = await activity(state, thread);
     const nodes = subject.timelineItems.nodes as { __typename: string; state?: string }[];
