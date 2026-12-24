@@ -1,7 +1,7 @@
 use jiff::Timestamp;
 use rusqlite::{Connection, params};
 
-use crate::dto::{AutoDoneFilterConditions, CanonicalAutoDoneFilter};
+use crate::dto::{AutoDoneFilter, AutoDoneFilterConditions, CanonicalAutoDoneFilter};
 use crate::timestamp::rfc3339_secs;
 
 /// One stored Auto-done rule.
@@ -14,10 +14,22 @@ pub struct AutoDoneFilterRow {
     pub active_since: String,
 }
 
+impl From<AutoDoneFilterRow> for AutoDoneFilter {
+    fn from(row: AutoDoneFilterRow) -> Self {
+        Self {
+            id: row.id,
+            conditions: row.conditions,
+            enabled: row.enabled,
+        }
+    }
+}
+
 /// Whether a rule was saved. Two rules never have equal conditions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveOutcome {
-    Saved,
+    Saved {
+        id: i64,
+    },
     /// Another rule has these conditions, and nothing changed.
     AlreadyExists,
 }
@@ -52,13 +64,16 @@ pub fn add(
         params![filter.to_json(), rfc3339_secs(now)],
     )?;
     Ok(if added > 0 {
-        SaveOutcome::Saved
+        SaveOutcome::Saved {
+            id: conn.last_insert_rowid(),
+        }
     } else {
         SaveOutcome::AlreadyExists
     })
 }
 
-/// Replaces a rule's conditions. Changed conditions are active since `now`.
+/// Replaces a rule's conditions. Changed conditions are active since `now`. Fails when no rule has
+/// the id.
 pub fn update(
     conn: &Connection,
     id: i64,
@@ -79,14 +94,14 @@ pub fn update(
             Ok(SaveOutcome::AlreadyExists)
         }
         result => {
-            assert_eq!(result?, 1, "no Auto-done rule has id {id}");
-            Ok(SaveOutcome::Saved)
+            require_row(result?)?;
+            Ok(SaveOutcome::Saved { id })
         }
     }
 }
 
 /// Turns a rule On or Off. A rule turned On is active since `now`, and one already On keeps its
-/// time.
+/// time. Fails when no rule has the id.
 pub fn set_enabled(
     conn: &Connection,
     id: i64,
@@ -100,8 +115,7 @@ pub fn set_enabled(
          WHERE id = ?1",
         params![id, enabled, rfc3339_secs(now)],
     )?;
-    assert_eq!(changed, 1, "no Auto-done rule has id {id}");
-    Ok(())
+    require_row(changed)
 }
 
 /// Adds a rule, or sets the state of the rule with equal conditions. A rule that is added or turns
@@ -132,9 +146,17 @@ pub fn turn_off_equal(conn: &Connection, filter: &CanonicalAutoDoneFilter) -> ru
     Ok(())
 }
 
+/// Removes a rule. A rule already removed stays removed.
 pub fn remove(conn: &Connection, id: i64) -> rusqlite::Result<()> {
-    let removed = conn.execute("DELETE FROM auto_done_filter WHERE id = ?1", params![id])?;
-    assert_eq!(removed, 1, "no Auto-done rule has id {id}");
+    conn.execute("DELETE FROM auto_done_filter WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+/// An id comes from the webview, which can name a rule that was removed since it listed them.
+fn require_row(changed: usize) -> rusqlite::Result<()> {
+    if changed == 0 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
     Ok(())
 }
 
@@ -214,5 +236,18 @@ mod tests {
             SaveOutcome::AlreadyExists
         );
         assert_eq!(list(&conn).unwrap(), before);
+    }
+
+    #[test]
+    fn should_fail_without_panicking_on_a_change_to_a_removed_rule() {
+        let (_dir, conn) = temp_db();
+        add(&conn, &labeled("stale"), at(1)).unwrap();
+        let id = list(&conn).unwrap()[0].id;
+        remove(&conn, id).unwrap();
+
+        remove(&conn, id).unwrap();
+        assert!(set_enabled(&conn, id, false, at(2)).is_err());
+        assert!(update(&conn, id, &labeled("wontfix"), at(2)).is_err());
+        assert_eq!(list(&conn).unwrap(), []);
     }
 }

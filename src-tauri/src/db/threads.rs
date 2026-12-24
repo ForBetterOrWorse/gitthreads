@@ -921,6 +921,17 @@ fn member_ids_sql(filtered: bool) -> String {
     format!("SELECT t.id FROM ({keys}) k CROSS JOIN thread t ON {ROW_KEY_SQL} = k.row_key")
 }
 
+/// The id of one stored notification in each row that `list_for_ui` may list.
+pub fn one_id_per_row(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    conn.prepare(&format!(
+        "SELECT MIN(t.id) FROM ({members}) m CROSS JOIN thread t ON t.id = m.id
+         GROUP BY {ROW_KEY_SQL}",
+        members = member_ids_sql(false),
+    ))?
+    .query_map([], |row| row.get(0))?
+    .collect()
+}
+
 fn list_threads(conn: &Connection, ids: Option<&[String]>) -> rusqlite::Result<Vec<Thread>> {
     // The ids go in as one JSON array, so a list of any size uses one parameter.
     let ids_json = ids.map(attention_events::ids_json);

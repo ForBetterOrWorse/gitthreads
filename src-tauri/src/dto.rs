@@ -271,120 +271,6 @@ pub struct AlertRule {
     pub enabled: bool,
 }
 
-/// One Auto-done switch. When a PR or issue matching it closes or merges, or is opened, the app
-/// marks it Done. Yours means a thread the user opened. Others means any PR or issue opened by a
-/// person other than the user. Bots means any PR or issue opened by a bot (a GitHub App account).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export, export_to = "../../src/ipc/bindings/")]
-pub enum AutoDoneRule {
-    YourPrMerged,
-    /// Closed without merging.
-    YourPrClosed,
-    /// Any close reason.
-    YourIssueClosed,
-    OtherPrOpened,
-    OtherPrMerged,
-    /// Closed without merging.
-    OtherPrClosed,
-    OtherIssueOpened,
-    /// Any close reason.
-    OtherIssueClosed,
-    BotPrOpened,
-    BotPrMerged,
-    /// Closed without merging.
-    BotPrClosed,
-    BotIssueOpened,
-    /// Any close reason.
-    BotIssueClosed,
-}
-
-impl AutoDoneRule {
-    pub const ALL: [AutoDoneRule; 13] = [
-        AutoDoneRule::YourPrMerged,
-        AutoDoneRule::YourPrClosed,
-        AutoDoneRule::YourIssueClosed,
-        AutoDoneRule::OtherPrOpened,
-        AutoDoneRule::OtherPrMerged,
-        AutoDoneRule::OtherPrClosed,
-        AutoDoneRule::OtherIssueOpened,
-        AutoDoneRule::OtherIssueClosed,
-        AutoDoneRule::BotPrOpened,
-        AutoDoneRule::BotPrMerged,
-        AutoDoneRule::BotPrClosed,
-        AutoDoneRule::BotIssueOpened,
-        AutoDoneRule::BotIssueClosed,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            AutoDoneRule::YourPrMerged => "your-pr-merged",
-            AutoDoneRule::YourPrClosed => "your-pr-closed",
-            AutoDoneRule::YourIssueClosed => "your-issue-closed",
-            AutoDoneRule::OtherPrOpened => "other-pr-opened",
-            AutoDoneRule::OtherPrMerged => "other-pr-merged",
-            AutoDoneRule::OtherPrClosed => "other-pr-closed",
-            AutoDoneRule::OtherIssueOpened => "other-issue-opened",
-            AutoDoneRule::OtherIssueClosed => "other-issue-closed",
-            AutoDoneRule::BotPrOpened => "bot-pr-opened",
-            AutoDoneRule::BotPrMerged => "bot-pr-merged",
-            AutoDoneRule::BotPrClosed => "bot-pr-closed",
-            AutoDoneRule::BotIssueOpened => "bot-issue-opened",
-            AutoDoneRule::BotIssueClosed => "bot-issue-closed",
-        }
-    }
-
-    pub fn is_bot_rule(self) -> bool {
-        matches!(
-            self,
-            AutoDoneRule::BotPrOpened
-                | AutoDoneRule::BotPrMerged
-                | AutoDoneRule::BotPrClosed
-                | AutoDoneRule::BotIssueOpened
-                | AutoDoneRule::BotIssueClosed
-        )
-    }
-}
-
-impl FromStr for AutoDoneRule {
-    type Err = ParseEnumError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        AutoDoneRule::ALL
-            .into_iter()
-            .find(|rule| rule.as_str() == value)
-            .ok_or(ParseEnumError)
-    }
-}
-
-/// Whether one Auto-done switch is On.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/ipc/bindings/")]
-pub struct AutoDoneSetting {
-    pub rule: AutoDoneRule,
-    pub enabled: bool,
-}
-
-/// A bot with its own Auto-done switches: the five `bot-*` rules in `AutoDoneRule::ALL` order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/ipc/bindings/")]
-pub struct AutoDoneBot {
-    pub login: String,
-    pub rules: Vec<AutoDoneSetting>,
-}
-
-/// A bot that opened a stored thread, as the custom rule box suggests it. The avatar is empty until
-/// one of the bot's threads has been rechecked.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/ipc/bindings/")]
-pub struct KnownBot {
-    pub login: String,
-    pub avatar_url: String,
-}
-
 /// What GitHub says about a login the user typed in the custom rule box. `Unavailable` covers every
 /// failure to ask, so the box can say it could not check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -409,6 +295,49 @@ pub struct AutoDoneFilter {
     pub id: i64,
     pub conditions: AutoDoneFilterConditions,
     pub enabled: bool,
+}
+
+/// The outcome of saving an Auto-done rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneFilterSave {
+    Saved {
+        rule: AutoDoneFilter,
+    },
+    /// Another rule has these conditions, and nothing changed.
+    AlreadyExists,
+}
+
+/// What the stored threads offer to pick from when building an Auto-done rule. Each list is sorted
+/// ignoring case.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct AutoDoneFilterChoices {
+    pub labels: Vec<String>,
+    /// `owner/name`.
+    pub repositories: Vec<String>,
+    /// Who opened the threads, other than the user.
+    pub authors: Vec<AutoDoneFilterAuthorChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct AutoDoneFilterAuthorChoice {
+    pub kind: AutoDoneFilterAuthorKind,
+    pub login: String,
+    /// Empty when none is stored yet.
+    pub avatar_url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneFilterAuthorKind {
+    Person,
+    Bot,
 }
 
 /// What a thread must be for an Auto-done rule to mark it Done.
@@ -589,6 +518,11 @@ impl CanonicalAutoDoneFilter {
         }
         conditions.dedup();
         Ok(Self(document))
+    }
+
+    /// The checked conditions, with every name lowercase.
+    pub fn conditions(&self) -> &AutoDoneFilterConditions {
+        &self.0
     }
 
     pub fn to_json(&self) -> String {

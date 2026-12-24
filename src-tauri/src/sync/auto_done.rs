@@ -10,7 +10,7 @@ use crate::dto::{
     AttentionCategory, AutoDoneFilterAuthor, AutoDoneFilterAuthorName, AutoDoneFilterAuthorValue,
     AutoDoneFilterCondition, AutoDoneFilterConditions, AutoDoneFilterGroup, AutoDoneFilterMatch,
     AutoDoneFilterOp, AutoDoneFilterRepository, AutoDoneFilterStatus, AutoDoneFilterType,
-    SubjectState, SubjectType,
+    CanonicalAutoDoneFilter, SubjectState, SubjectType,
 };
 
 /// What the sync knows about one thread when deciding whether to mark it Done.
@@ -316,6 +316,21 @@ pub fn apply(
     Ok(true)
 }
 
+/// How many inbox rows the conditions match now, whatever their activity and whatever would keep
+/// them in the inbox.
+pub fn count_matching_rows(
+    conn: &Connection,
+    filter: &CanonicalAutoDoneFilter,
+) -> rusqlite::Result<u32> {
+    let mut count = 0;
+    for id in threads::one_id_per_row(conn)? {
+        if live_row(conn, &id)?.is_some_and(|row| matches(filter.conditions(), &row.facts)) {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
 fn load_facts(conn: &Connection, thread_id: &str) -> rusqlite::Result<AutoDoneFacts> {
     conn.query_row(
         "SELECT t.subject_type, t.subject_state, t.is_draft, t.is_author, t.bot_login,
@@ -377,7 +392,6 @@ fn load_facts(conn: &Connection, thread_id: &str) -> rusqlite::Result<AutoDoneFa
 mod tests {
     use super::*;
     use crate::db::test_support::temp_db;
-    use crate::dto::CanonicalAutoDoneFilter;
     use serde_json::{Value, json};
 
     const ENABLED_AT: &str = "2026-01-01T00:00:00Z";

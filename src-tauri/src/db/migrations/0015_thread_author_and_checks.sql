@@ -103,3 +103,7 @@ SELECT
     enabled_at
 FROM auto_done_bot_rule
 ORDER BY login, rule;
+
+DROP TABLE auto_done_bot_rule;
+DROP TABLE auto_done_bot;
+DROP TABLE auto_done_rule;
