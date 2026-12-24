@@ -849,6 +849,19 @@ function baseRepositoryShape(pullRequest: MockPullRequestConversation, login: st
   return { viewerPermission: viewerPermissionOf(repoOfUrl(pullRequest.htmlUrl), login) };
 }
 
+/** `labels` of an issue or pull request: the names its timeline's label events leave on it. */
+function labelsShape({ timeline }: MockIssueConversation | MockPullRequestConversation) {
+  const names = new Set<string>();
+  for (const item of timeline) {
+    if (item.type === 'labeled') {
+      names.add(item.label);
+    } else if (item.type === 'unlabeled') {
+      names.delete(item.label);
+    }
+  }
+  return { nodes: [...names].map((name) => ({ name })) };
+}
+
 /** `issueOrPullRequest` for an `ActivityBatch` alias. `viewerDidAuthor` compares the author with the signed-in login. */
 export function issueActivityShape(conversation: MockIssueConversation | MockPullRequestConversation, login: string, ref: ActivityRef) {
   return {
@@ -856,6 +869,7 @@ export function issueActivityShape(conversation: MockIssueConversation | MockPul
     viewerDidAuthor: conversation.author.login === login,
     ...authored(conversation.author, repoOfUrl(conversation.htmlUrl)),
     state: conversation.state,
+    labels: labelsShape(conversation),
     ...(conversation.kind === 'issue'
       ? { stateReason: conversation.stateReason, status: issueStatusShape(conversation) }
       : { isDraft: conversation.isDraft, ...headBranchShape(conversation), baseRepository: baseRepositoryShape(conversation, login), commits: headCommitShape(conversation), reviews: activityReviews(conversation, ref) }),
@@ -910,6 +924,7 @@ export function issueStateShape(conversation: MockIssueConversation | MockPullRe
     viewerDidAuthor: conversation.author.login === login,
     ...authored(conversation.author, repoOfUrl(conversation.htmlUrl)),
     state: conversation.state,
+    labels: labelsShape(conversation),
     ...(conversation.kind === 'issue'
       ? { stateReason: conversation.stateReason, status: issueStatusShape(conversation) }
       : { isDraft: conversation.isDraft, ...headBranchShape(conversation), baseRepository: baseRepositoryShape(conversation, login) }),

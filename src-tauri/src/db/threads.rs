@@ -350,6 +350,8 @@ pub struct CheckedState {
     pub head_branch_deletable: Option<bool>,
     /// The pull request's head commit id. `None` for an issue or a discussion.
     pub head_oid: Option<String>,
+    /// The label names, `None` when unknown.
+    pub labels: Option<Vec<String>>,
 }
 
 /// What a full activity check found, already classified.
@@ -417,6 +419,14 @@ fn author_association(state: &CheckedState) -> Option<&'static str> {
         .map(AuthorAssociation::as_str)
 }
 
+/// The stored form of the labels: a JSON array of their names.
+fn labels_json(state: &CheckedState) -> Option<String> {
+    state
+        .labels
+        .as_ref()
+        .map(|labels| serde_json::to_string(labels).expect("a list of strings serializes"))
+}
+
 /// Writes a check's result and marks the thread checked for `checked_for`. A real update moves
 /// `activity_at` to `checked_for` and brings back a thread waiting in `revive_pending`; any check fills
 /// an empty `activity_at`. Reports what the write did.
@@ -439,7 +449,7 @@ pub fn store_activity(
             head_branch_deletable = ?11, opened_by_bot = ?12, bot_login = ?13, bot_avatar_url = ?14,
             opened_at = ?15, has_person_reply = has_person_reply OR ?16, head_oid = ?17,
             author_login = ?19, author_avatar_url = ?20, author_association = ?21,
-            can_write_base = ?22,
+            can_write_base = ?22, labels = ?23,
             activity_at = CASE WHEN ?18 OR activity_at IS NULL THEN ?6 ELSE activity_at END,
             is_done = CASE WHEN ?18 AND revive_pending THEN 0 ELSE is_done END,
             unsubscribed = CASE WHEN ?18 AND revive_pending THEN 0 ELSE unsubscribed END,
@@ -472,6 +482,7 @@ pub fn store_activity(
                 .map(|author| &author.avatar_url),
             author_association(&activity.state),
             activity.state.can_write_base,
+            labels_json(&activity.state),
         ],
     )?;
     Ok(CheckWrite {
@@ -498,7 +509,7 @@ pub fn store_state(
             head_branch_deletable = ?8, opened_by_bot = ?9, bot_login = ?10,
             bot_avatar_url = ?11, head_oid = ?12, activity_at = COALESCE(activity_at, ?6),
             author_login = ?13, author_avatar_url = ?14, author_association = ?15,
-            can_write_base = ?16,
+            can_write_base = ?16, labels = ?17,
             revive_pending = 0
          WHERE id = ?1",
         params![
@@ -518,6 +529,7 @@ pub fn store_state(
             state.author.as_ref().map(|author| &author.avatar_url),
             author_association(state),
             state.can_write_base,
+            labels_json(state),
         ],
     )?;
     Ok(CheckWrite {
@@ -2038,6 +2050,7 @@ mod tests {
             head_branch_exists: None,
             head_branch_deletable: None,
             head_oid: None,
+            labels: None,
         };
         store_state(&conn, "1", &state, "2026-11-16T06:00:00Z").unwrap();
 
@@ -2515,6 +2528,7 @@ mod tests {
                 head_branch_exists: None,
                 head_branch_deletable: None,
                 head_oid: None,
+                labels: None,
             },
             opened_at: "2026-11-15T00:00:00Z".to_owned(),
             has_person_reply: false,
@@ -2587,6 +2601,7 @@ mod tests {
             head_branch_exists: None,
             head_branch_deletable: None,
             head_oid: None,
+            labels: None,
         };
         let found = CheckedActivity {
             state: state.clone(),
@@ -2643,6 +2658,7 @@ mod tests {
             head_branch_exists: None,
             head_branch_deletable: None,
             head_oid: None,
+            labels: None,
         };
         store_state(&conn, "1", &human, "2026-11-16T06:00:00Z").unwrap();
         assert!(!column::<bool>(&conn, "1", "opened_by_bot"));
@@ -2712,6 +2728,7 @@ mod tests {
             head_branch_exists: None,
             head_branch_deletable: None,
             head_oid: None,
+            labels: None,
         };
         let replied = CheckedActivity {
             state: state.clone(),
@@ -2742,6 +2759,63 @@ mod tests {
             column::<Option<String>>(&conn, "1", "opened_at").as_deref(),
             Some("2026-11-09T00:00:00Z")
         );
+    }
+
+    #[test]
+    fn should_replace_the_stored_labels_on_each_check_without_reporting_a_change() {
+        let (_dir, mut conn) = temp_db();
+        upsert(
+            &mut conn,
+            &notification("1", "2026-11-16T06:00:00Z", true),
+            None,
+        );
+        let state = |labels: Option<&[&str]>| CheckedState {
+            is_author: false,
+            bot: None,
+            author: None,
+            can_write_base: false,
+            subject_state: Some(SubjectState::Open),
+            is_draft: false,
+            close_reason: None,
+            head_branch_exists: None,
+            head_branch_deletable: None,
+            head_oid: None,
+            labels: labels.map(|names| names.iter().map(|&name| name.to_owned()).collect()),
+        };
+        let full = |conn: &Connection, state: CheckedState| {
+            let activity = CheckedActivity {
+                state,
+                opened_at: "2026-11-09T00:00:00Z".to_owned(),
+                has_person_reply: false,
+                latest_comment_body: None,
+                first_new_fragment: None,
+                first_new_anchor: None,
+                real_update: false,
+            };
+            store_activity(conn, "1", &activity, "2026-11-16T06:00:00Z").unwrap()
+        };
+        let state_only = |conn: &Connection, state: CheckedState| {
+            store_state(conn, "1", &state, "2026-11-16T06:00:00Z").unwrap()
+        };
+        type Store<'a> = &'a dyn Fn(&Connection, CheckedState) -> CheckWrite;
+        let stores: [(&str, Store); 2] = [("full", &full), ("state", &state_only)];
+        let cases: [(Option<&[&str]>, Option<&str>); 3] = [
+            (Some(&["UX", "bug"]), Some(r#"["UX","bug"]"#)),
+            (Some(&[]), Some("[]")),
+            (None, None),
+        ];
+        full(&conn, state(None));
+        for (name, store) in stores {
+            for (labels, expected) in cases {
+                let write = store(&conn, state(labels));
+                assert!(!write.changed, "{name} {labels:?}");
+                assert_eq!(
+                    column::<Option<String>>(&conn, "1", "labels").as_deref(),
+                    expected,
+                    "{name} {labels:?}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -3304,7 +3304,7 @@ function buildBotPullRequest(ctx: Context, plan: BotPullRequestPlan, index: numb
   const updatedMs = BASE_TIME_MS - plan.hoursAgo * HOUR_MS;
   const createdMs = updatedMs - 6 * HOUR_MS;
   const maintainer = otherUserLogins[0];
-  const items: MockTimelineItem[] = [];
+  const items: MockTimelineItem[] = [{ type: 'labeled', id: `LE_bot_${index}`, actor: author.login, label: 'dependencies', createdAt: toIso(createdMs) }];
   if (plan.comment) {
     items.push({ type: 'comment', ...buildComment(ctx, paragraph(plan.comment.text), updatedMs - HOUR_MS, botAuthor(plan.comment.author)) });
   }

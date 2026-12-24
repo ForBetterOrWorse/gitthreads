@@ -894,9 +894,9 @@ function nodesOf(value: unknown): Record<string, unknown>[] {
     return [];
   }
   const record = value as Record<string, unknown>;
-  // A rule node carries only its type, and the head commit only its date and author, which the app never keys on.
+  // A rule node carries only its type, a label only its name, and the head commit only its date and author, which the app never keys on.
   const nested = Object.entries(record)
-    .filter(([key]) => key !== 'rules' && key !== 'commits')
+    .filter(([key]) => key !== 'rules' && key !== 'labels' && key !== 'commits')
     .flatMap(([key, child]) => (key === 'nodes' ? (child as unknown[]).filter((node) => node !== null).flatMap((node) => [node as Record<string, unknown>, ...nodesOf(node)]) : nodesOf(child)));
   return nested;
 }
@@ -1649,11 +1649,40 @@ describe('StateBatch', () => {
       authorAssociation: expect.any(String),
       baseRepository: { viewerPermission: expect.any(String) },
       state: pullRequest.conversation.state,
+      labels: { nodes: expect.any(Array) },
       isDraft: expect.any(Boolean),
       headRefOid: pullRequest.conversation.headRefOid,
       headRef: expect.anything(),
       headRepository: { viewerPermission: 'WRITE', defaultBranchRef: { name: pullRequest.conversation.headRepository.defaultBranchRef.name } },
     });
+  });
+});
+
+describe('labels in batch queries', () => {
+  const change = (type: 'labeled' | 'unlabeled', label: string) => ({ type, id: `LE_${type}_${label}`, actor: 'octocat', label, createdAt: '2026-11-16T06:00:00Z' });
+
+  it.each([
+    ['ActivityBatch', 'issue'],
+    ['ActivityBatch', 'pullRequest'],
+    ['StateBatch', 'issue'],
+    ['StateBatch', 'pullRequest'],
+  ] as const)('should answer in %s with the labels still on the %s', async (operation, kind) => {
+    const state = createState();
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, kind);
+    conversation.timeline = [change('labeled', 'bug'), change('labeled', 'stale'), change('unlabeled', 'bug')];
+
+    const { body } = await runBatch(state, [{ owner, name, number: conversation.number, field: 'issueOrPullRequest' }], operation);
+
+    expect(body.data?.t0.issueOrPullRequest).toMatchObject({ labels: { nodes: [{ name: 'stale' }] } });
+  });
+
+  it('should label a dependency bot pull request with dependencies', async () => {
+    const state = createState();
+    const { conversation, owner, name } = threadOfKind(state.accounts.mainuser.inbox, 'pullRequest', ({ author }) => author.login === 'dependabot');
+
+    const { body } = await runBatch(state, [{ owner, name, number: conversation.number, field: 'issueOrPullRequest' }]);
+
+    expect(body.data?.t0.issueOrPullRequest).toMatchObject({ labels: { nodes: [{ name: 'dependencies' }] } });
   });
 });
 

@@ -27,7 +27,7 @@ use crate::state::{ClosableDb, lock_db};
 /// account's live threads are checked again. Stored update events, head commits, CI links, and
 /// conversations stay. A change to how stored events are classified, or to the CI matching rules,
 /// clears what it needs in its own migration.
-pub const CHECK_VERSION: u32 = 12;
+pub const CHECK_VERSION: u32 = 13;
 /// Threads one round of a run takes from the queue.
 pub const ROUND_LIMIT: usize = 100;
 pub const MIN_BUDGET: i64 = 200;
@@ -448,6 +448,7 @@ fn store_facts(
             head_branch_exists: facts.head_branch_exists,
             head_branch_deletable: facts.head_branch_deletable,
             head_oid: facts.head_oid.clone(),
+            labels: facts.labels.clone(),
         },
         opened_at: facts.opened_at().to_owned(),
         has_person_reply: facts.has_person_reply(),
@@ -492,6 +493,7 @@ fn store_state(
         head_branch_exists: facts.head_branch_exists,
         head_branch_deletable: facts.head_branch_deletable,
         head_oid: facts.head_oid.clone(),
+        labels: facts.labels.clone(),
     };
     threads::store_state(conn, &thread.id, &state, &thread.updated_at)
 }
@@ -1302,6 +1304,7 @@ mod tests {
                 head_branch_exists: Some(true),
                 head_branch_deletable: Some(true),
                 head_oid: Some("abc".to_owned()),
+                labels: None,
                 head_commit: None,
                 events: vec![
                     opening("opening"),
@@ -2069,6 +2072,55 @@ mod tests {
             let db = shared_db(conn);
             run_with(&server, &db).await;
             assert_stored(&db, "t01", &expected, can_write_base, name);
+        }
+    }
+
+    #[tokio::test]
+    async fn should_store_the_labels_of_an_issue_or_pull_request_from_both_checks() {
+        // What an earlier check left.
+        let seed = |conn: &Connection| {
+            conn.execute(r#"UPDATE thread SET labels = '["old"]'"#, [])
+                .unwrap();
+        };
+        let cases = [
+            (
+                "Issue",
+                json!([{"name": "UX"}, {"name": "bug"}]),
+                r#"["UX","bug"]"#,
+            ),
+            ("PullRequest", json!([]), "[]"),
+        ];
+        for (typename, nodes, expected) in cases {
+            let row = Row {
+                subject_type: typename,
+                ..Row::issue("1", "2026-11-16T06:00:00Z")
+            };
+            let mut full = subject(typename, false, "OPEN", Value::Null, json!([]));
+            full["labels"] = json!({"nodes": nodes});
+            let (_run, db) =
+                run_one_prepared(&row, "ActivityBatch", issue_response(full, 4000), seed).await;
+            assert_eq!(
+                column(&db, "1", "labels").as_deref(),
+                Some(expected),
+                "full check: {typename}"
+            );
+
+            let server = MockServer::start().await;
+            let mut state = state_subject(typename, false, "OPEN", Value::Null, false);
+            state["labels"] = json!({"nodes": nodes});
+            state_mock(move |_| state_answer(state.clone()))
+                .mount(&server)
+                .await;
+            let (_dir, conn) = temp_db();
+            insert_read_issues(&conn, 1);
+            seed(&conn);
+            let db = shared_db(conn);
+            run_with(&server, &db).await;
+            assert_eq!(
+                column(&db, "t01", "labels").as_deref(),
+                Some(expected),
+                "state check: {typename}"
+            );
         }
     }
 
@@ -3521,6 +3573,7 @@ mod tests {
             head_branch_exists: None,
             head_branch_deletable: None,
             head_oid: None,
+            labels: None,
             head_commit: None,
             events: [vec![opening("opening")], events].concat(),
             window_start: window_start.map(str::to_owned),
@@ -3783,6 +3836,7 @@ mod tests {
             head_branch_exists: None,
             head_branch_deletable: None,
             head_oid: Some("abc".to_owned()),
+            labels: None,
         };
         store_state(&conn, &thread, &facts).unwrap();
         assert_eq!(
@@ -3854,6 +3908,7 @@ mod tests {
                         head_branch_exists: None,
                         head_branch_deletable: None,
                         head_oid: None,
+                        labels: None,
                     },
                     opened_at: OPENED_AT.to_owned(),
                     has_person_reply: false,

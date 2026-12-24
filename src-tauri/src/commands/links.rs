@@ -192,6 +192,7 @@ mod tests {
                     head_branch_exists: None,
                     head_branch_deletable: None,
                     head_oid: None,
+                    labels: None,
                 },
                 opened_at: "2026-11-01T00:00:00Z".to_owned(),
                 has_person_reply: false,

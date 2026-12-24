@@ -208,6 +208,7 @@ mod tests {
         "head_branch_deletable",
         "head_branch_exists",
         "head_oid",
+        "labels",
         "latest_comment_body",
         "opened_at",
         "opened_by_bot",
