@@ -6,6 +6,7 @@ use ts_rs::TS;
 
 use crate::error::AppError;
 use crate::github_status::GithubStatus;
+use crate::links::is_safe_segment;
 use crate::news::Source;
 use crate::timestamp::rfc3339_secs;
 
@@ -397,6 +398,309 @@ pub enum BotLookup {
     Found { login: String, avatar_url: String },
     NotFound,
     Unavailable,
+}
+
+/// One of the user's Auto-done rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct AutoDoneFilter {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub conditions: AutoDoneFilterConditions,
+    pub enabled: bool,
+}
+
+/// What a thread must be for an Auto-done rule to mark it Done.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub struct AutoDoneFilterConditions {
+    #[serde(rename = "match")]
+    pub matching: AutoDoneFilterMatch,
+    pub conditions: Vec<AutoDoneFilterCondition>,
+}
+
+/// How a rule's conditions combine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneFilterMatch {
+    All,
+}
+
+/// One condition of an Auto-done rule. The declaration order here and in the types below is the
+/// canonical sort order.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(tag = "field", rename_all = "kebab-case", deny_unknown_fields)]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneFilterCondition {
+    Author(AutoDoneFilterAuthor),
+    Label {
+        op: AutoDoneFilterOp,
+        values: Vec<String>,
+    },
+    Repository {
+        op: AutoDoneFilterOp,
+        values: Vec<AutoDoneFilterRepository>,
+    },
+    Type {
+        op: AutoDoneFilterAnyOp,
+        values: Vec<AutoDoneFilterType>,
+    },
+    Status {
+        op: AutoDoneFilterAnyOp,
+        values: Vec<AutoDoneFilterStatus>,
+    },
+}
+
+/// Who opened the thread. Only `any` takes a group of authors.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneFilterAuthor {
+    Any {
+        values: Vec<AutoDoneFilterAuthorValue>,
+    },
+    None {
+        values: Vec<AutoDoneFilterAuthorName>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneFilterAuthorValue {
+    Group(AutoDoneFilterGroup),
+    Person(String),
+    Bot(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneFilterAuthorName {
+    Person(String),
+    Bot(String),
+}
+
+/// `People` is every person other than the user. `Bots` is every GitHub App account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneFilterGroup {
+    You,
+    People,
+    Bots,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneFilterRepository {
+    /// `owner/name`.
+    Repo(String),
+    Owner(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneFilterOp {
+    Any,
+    None,
+}
+
+/// The operator of a field that has no `none`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneFilterAnyOp {
+    Any,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneFilterType {
+    Issue,
+    PullRequest,
+}
+
+/// `New` is a thread that was just opened, so it overlaps `Open` and `Draft`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/ipc/bindings/")]
+pub enum AutoDoneFilterStatus {
+    New,
+    Open,
+    Draft,
+    Merged,
+    Closed,
+}
+
+/// A rule's conditions, checked and in canonical form, so equal rules have identical JSON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CanonicalAutoDoneFilter(AutoDoneFilterConditions);
+
+impl CanonicalAutoDoneFilter {
+    /// Fails for a rule that names no author, that nothing else narrows, that has an empty
+    /// condition or a repeated one other than labels, or that holds a malformed name.
+    pub fn new(mut document: AutoDoneFilterConditions) -> Result<Self, AppError> {
+        for condition in &mut document.conditions {
+            canonicalize_condition(condition)?;
+        }
+        let conditions = &mut document.conditions;
+        conditions.sort();
+
+        let mut authors_included = false;
+        let mut narrowed = false;
+        for (index, condition) in conditions.iter().enumerate() {
+            let repeated = conditions[..index]
+                .iter()
+                .any(|earlier| is_same_slot(earlier, condition));
+            if repeated {
+                return Err(AppError::InvalidAutoDoneFilter);
+            }
+            match condition {
+                AutoDoneFilterCondition::Author(AutoDoneFilterAuthor::Any { .. }) => {
+                    authors_included = true;
+                }
+                AutoDoneFilterCondition::Author(AutoDoneFilterAuthor::None { .. }) => {}
+                AutoDoneFilterCondition::Label { op, .. }
+                | AutoDoneFilterCondition::Repository { op, .. } => {
+                    narrowed |= *op == AutoDoneFilterOp::Any;
+                }
+                AutoDoneFilterCondition::Type { values, .. } => narrowed |= values.len() == 1,
+                AutoDoneFilterCondition::Status { values, .. } => {
+                    narrowed |= [
+                        AutoDoneFilterStatus::Open,
+                        AutoDoneFilterStatus::Draft,
+                        AutoDoneFilterStatus::Merged,
+                        AutoDoneFilterStatus::Closed,
+                    ]
+                    .iter()
+                    .any(|status| !values.contains(status));
+                }
+            }
+        }
+        if !authors_included || !narrowed {
+            return Err(AppError::InvalidAutoDoneFilter);
+        }
+        conditions.dedup();
+        Ok(Self(document))
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(&self.0).expect("rule conditions always serialize")
+    }
+}
+
+/// Whether a rule may hold only one of these two conditions. Any number of label conditions can
+/// apply together.
+fn is_same_slot(a: &AutoDoneFilterCondition, b: &AutoDoneFilterCondition) -> bool {
+    use AutoDoneFilterCondition as Condition;
+    match (a, b) {
+        (Condition::Author(a), Condition::Author(b)) => {
+            std::mem::discriminant(a) == std::mem::discriminant(b)
+        }
+        (Condition::Repository { .. }, Condition::Repository { .. })
+        | (Condition::Type { .. }, Condition::Type { .. })
+        | (Condition::Status { .. }, Condition::Status { .. }) => true,
+        _ => false,
+    }
+}
+
+/// Normalizes a condition's names, then sorts and deduplicates its values.
+fn canonicalize_condition(condition: &mut AutoDoneFilterCondition) -> Result<(), AppError> {
+    match condition {
+        AutoDoneFilterCondition::Author(AutoDoneFilterAuthor::Any { values }) => {
+            for value in values.iter_mut() {
+                match value {
+                    AutoDoneFilterAuthorValue::Group(_) => {}
+                    AutoDoneFilterAuthorValue::Person(login) => {
+                        *login = validate_person_login(login)?;
+                    }
+                    AutoDoneFilterAuthorValue::Bot(login) => {
+                        *login = validate_filter_bot_login(login)?;
+                    }
+                }
+            }
+            sort_values(values)
+        }
+        AutoDoneFilterCondition::Author(AutoDoneFilterAuthor::None { values }) => {
+            for value in values.iter_mut() {
+                match value {
+                    AutoDoneFilterAuthorName::Person(login) => {
+                        *login = validate_person_login(login)?;
+                    }
+                    AutoDoneFilterAuthorName::Bot(login) => {
+                        *login = validate_filter_bot_login(login)?;
+                    }
+                }
+            }
+            sort_values(values)
+        }
+        AutoDoneFilterCondition::Label { values, .. } => {
+            for label in values.iter_mut() {
+                *label = label.trim().to_lowercase();
+                if label.is_empty() {
+                    return Err(AppError::InvalidAutoDoneFilter);
+                }
+            }
+            sort_values(values)
+        }
+        AutoDoneFilterCondition::Repository { values, .. } => {
+            for value in values.iter_mut() {
+                let (name, valid) = match value {
+                    AutoDoneFilterRepository::Repo(name) => {
+                        let valid = name.split_once('/').is_some_and(|(owner, repo)| {
+                            is_safe_segment(owner) && is_safe_segment(repo)
+                        });
+                        (name, valid)
+                    }
+                    AutoDoneFilterRepository::Owner(name) => {
+                        let valid = is_safe_segment(name);
+                        (name, valid)
+                    }
+                };
+                if !valid {
+                    return Err(AppError::InvalidAutoDoneFilter);
+                }
+                name.make_ascii_lowercase();
+            }
+            sort_values(values)
+        }
+        AutoDoneFilterCondition::Type { values, .. } => sort_values(values),
+        AutoDoneFilterCondition::Status { values, .. } => sort_values(values),
+    }
+}
+
+fn sort_values<T: Ord>(values: &mut Vec<T>) -> Result<(), AppError> {
+    if values.is_empty() {
+        return Err(AppError::InvalidAutoDoneFilter);
+    }
+    values.sort();
+    values.dedup();
+    Ok(())
+}
+
+/// A person's login, lowercase. Managed user logins contain underscores.
+fn validate_person_login(input: &str) -> Result<String, AppError> {
+    let login = input.trim().to_ascii_lowercase();
+    let valid = !login.is_empty()
+        && login
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+    if valid {
+        Ok(login)
+    } else {
+        Err(AppError::InvalidAutoDoneFilter)
+    }
+}
+
+fn validate_filter_bot_login(input: &str) -> Result<String, AppError> {
+    validate_bot_login(input).map_err(|_| AppError::InvalidAutoDoneFilter)
 }
 
 /// Who owns a thread's repository. The database stores GitHub's `owner.type` value (`as_str`).
@@ -2319,5 +2623,114 @@ mod tests {
     #[test]
     fn should_map_unknown_subject_type_to_other() {
         assert_eq!(SubjectType::from_api("Weird"), SubjectType::Other);
+    }
+
+    /// The canonical JSON of a rule holding these conditions, or nothing when it is refused.
+    fn canonical_rule(conditions: &str) -> Option<String> {
+        let json = format!(r#"{{"match":"all","conditions":[{conditions}]}}"#);
+        let document = serde_json::from_str(&json).ok()?;
+        CanonicalAutoDoneFilter::new(document)
+            .ok()
+            .map(|filter| filter.to_json())
+    }
+
+    const PEOPLE: &str = r#"{"field":"author","op":"any","values":[{"group":"people"}]}"#;
+
+    #[test]
+    fn should_accept_only_a_well_formed_auto_done_rule_that_names_authors_and_narrows() {
+        let valid = [
+            r#"{"field":"label","op":"any","values":["stale"]}"#,
+            r#"{"field":"repository","op":"any","values":[{"repo":"o/r.js"},{"owner":"o"}]}"#,
+            r#"{"field":"type","op":"any","values":["issue"]}"#,
+            r#"{"field":"status","op":"any","values":["new"]}"#,
+            r#"{"field":"status","op":"any","values":["new","merged","closed"]}"#,
+            r#"{"field":"label","op":"any","values":["a"]},{"field":"label","op":"none","values":["b"]}"#,
+            r#"{"field":"type","op":"any","values":["issue"]},{"field":"author","op":"none","values":[{"person":"mona_corp"},{"bot":"renovate"}]}"#,
+        ];
+        for narrowing in valid {
+            let conditions = format!("{PEOPLE},{narrowing}");
+            assert!(canonical_rule(&conditions).is_some(), "{conditions}");
+        }
+
+        // Each is added to a rule that is otherwise valid.
+        let invalid = [
+            r#"{"field":"label","op":"any","values":[]}"#,
+            r#"{"field":"label","op":"any","values":["  "]}"#,
+            r#"{"field":"type","op":"any","values":["issue"]},{"field":"type","op":"any","values":["issue"]}"#,
+            r#"{"field":"status","op":"any","values":["new"]},{"field":"status","op":"any","values":["open"]}"#,
+            r#"{"field":"repository","op":"any","values":[{"owner":"a"}]},{"field":"repository","op":"none","values":[{"owner":"b"}]}"#,
+            r#"{"field":"author","op":"any","values":[{"group":"you"}]}"#,
+            r#"{"field":"author","op":"none","values":[{"group":"bots"}]}"#,
+            r#"{"field":"author","op":"none","values":[{"person":"a b"}]}"#,
+            r#"{"field":"author","op":"none","values":[{"bot":"my_bot"}]}"#,
+            r#"{"field":"repository","op":"any","values":[{"repo":"owner"}]}"#,
+            r#"{"field":"repository","op":"any","values":[{"repo":"o/r/x"}]}"#,
+            r#"{"field":"repository","op":"any","values":[{"owner":".."}]}"#,
+            r#"{"field":"type","op":"none","values":["issue"]}"#,
+            r#"{"field":"status","op":"any","values":["reopened"]}"#,
+            r#"{"field":"title","op":"any","values":["x"]}"#,
+            r#"{"field":"label","op":"any","values":["a"],"extra":1}"#,
+            r#"{"field":"author","op":"none","values":[{"bot":"a"}],"extra":1}"#,
+            r#"{"field":"author","op":"none","values":[{"bot":"a","person":"b"}]}"#,
+        ];
+        for extra in invalid {
+            let conditions =
+                format!(r#"{PEOPLE},{{"field":"label","op":"any","values":["x"]}},{extra}"#);
+            assert_eq!(canonical_rule(&conditions), None, "{extra}");
+        }
+
+        let no_author = r#"{"field":"label","op":"any","values":["x"]}"#;
+        assert_eq!(canonical_rule(no_author), None);
+        let only_excluded = r#"{"field":"author","op":"none","values":[{"bot":"a"}]},{"field":"label","op":"any","values":["x"]}"#;
+        assert_eq!(canonical_rule(only_excluded), None);
+
+        let not_narrowing = [
+            r#"{"field":"label","op":"none","values":["a"]}"#,
+            r#"{"field":"repository","op":"none","values":[{"owner":"o"}]}"#,
+            r#"{"field":"author","op":"none","values":[{"bot":"a"}]}"#,
+            r#"{"field":"type","op":"any","values":["issue","pull-request"]}"#,
+            r#"{"field":"status","op":"any","values":["open","draft","merged","closed"]}"#,
+            r#"{"field":"status","op":"any","values":["new","open","draft","merged","closed"]}"#,
+        ];
+        assert_eq!(canonical_rule(PEOPLE), None);
+        for extra in not_narrowing {
+            let conditions = format!("{PEOPLE},{extra}");
+            assert_eq!(canonical_rule(&conditions), None, "{extra}");
+        }
+
+        let extra_top_level = format!(
+            r#"{{"match":"all","conditions":[{PEOPLE},{{"field":"type","op":"any","values":["issue"]}}],"extra":1}}"#
+        );
+        assert!(serde_json::from_str::<AutoDoneFilterConditions>(&extra_top_level).is_err());
+    }
+
+    #[test]
+    fn should_give_equal_auto_done_rules_identical_json() {
+        let messy = r#"
+            {"field":"status","op":"any","values":["merged","new","merged"]},
+            {"field":"label","op":"none","values":["Wontfix"]},
+            {"field":"type","op":"any","values":["pull-request","issue"]},
+            {"field":"label","op":"any","values":[" Über ","deps","über"]},
+            {"field":"repository","op":"any","values":[{"owner":"Zed"},{"repo":"Octo/App"}]},
+            {"field":"author","op":"none","values":[{"bot":"Renovate[bot]"},{"person":" Mona_Corp "}]},
+            {"field":"author","op":"any","values":[{"bot":"dependabot"},{"person":"Hubot"},{"group":"people"},{"group":"you"}]},
+            {"field":"label","op":"any","values":["b"]},
+            {"field":"label","op":"any","values":["B"]}
+        "#;
+        let canonical = concat!(
+            r#"{"match":"all","conditions":["#,
+            r#"{"field":"author","op":"any","values":[{"group":"you"},{"group":"people"},{"person":"hubot"},{"bot":"dependabot"}]},"#,
+            r#"{"field":"author","op":"none","values":[{"person":"mona_corp"},{"bot":"renovate"}]},"#,
+            r#"{"field":"label","op":"any","values":["b"]},"#,
+            r#"{"field":"label","op":"any","values":["deps","über"]},"#,
+            r#"{"field":"label","op":"none","values":["wontfix"]},"#,
+            r#"{"field":"repository","op":"any","values":[{"repo":"octo/app"},{"owner":"zed"}]},"#,
+            r#"{"field":"type","op":"any","values":["issue","pull-request"]},"#,
+            r#"{"field":"status","op":"any","values":["new","merged"]}"#,
+            r#"]}"#,
+        );
+        assert_eq!(canonical_rule(messy).as_deref(), Some(canonical));
+        let again = CanonicalAutoDoneFilter::new(serde_json::from_str(canonical).unwrap()).unwrap();
+        assert_eq!(again.to_json(), canonical);
     }
 }

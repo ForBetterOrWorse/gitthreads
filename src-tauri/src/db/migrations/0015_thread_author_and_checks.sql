@@ -44,3 +44,62 @@ WHERE ci_pr_number IS NOT NULL OR ci_pr_checked_for IS NOT NULL;
 -- Finds the notifications of one inbox row. A pull request's own notification and the CI
 -- notifications of its runs share the key `owner/repo#number`; every other thread's key is its id.
 CREATE INDEX thread_row_key ON thread (COALESCE(repo_full_name || '#' || CASE subject_type WHEN 'PullRequest' THEN subject_number WHEN 'CheckSuite' THEN ci_pr_number END, id));
+
+-- The user's Auto-done rules.
+CREATE TABLE auto_done_filter (
+    id INTEGER PRIMARY KEY,
+    conditions TEXT NOT NULL UNIQUE,
+    enabled INTEGER NOT NULL,
+    -- RFC 3339. The rule acts only on activity after this time.
+    active_since TEXT NOT NULL
+);
+
+-- Each On switch becomes its own rule, active since the switch was turned on. `conditions` is
+-- written in the canonical form the app saves, so an equal rule the user adds is found.
+INSERT INTO auto_done_filter (conditions, enabled, active_since)
+SELECT
+    '{"match":"all","conditions":[{"field":"author","op":"any","values":[{"group":"'
+    || CASE
+        WHEN rule LIKE 'your-%' THEN 'you'
+        WHEN rule LIKE 'other-%' THEN 'people'
+        ELSE 'bots'
+    END
+    || '"}]}'
+    -- The Bots switches leave out the bots that have their own.
+    || CASE WHEN rule LIKE 'bot-%' THEN COALESCE(
+        (SELECT ',{"field":"author","op":"none","values":['
+            || group_concat('{"bot":' || json_quote(login) || '}', ',' ORDER BY login)
+            || ']}'
+        FROM auto_done_bot), '')
+    ELSE '' END
+    || ',{"field":"type","op":"any","values":["'
+    || CASE WHEN rule LIKE '%-pr-%' THEN 'pull-request' ELSE 'issue' END
+    || '"]},{"field":"status","op":"any","values":["'
+    || CASE
+        WHEN rule LIKE '%-opened' THEN 'new'
+        WHEN rule LIKE '%-merged' THEN 'merged'
+        ELSE 'closed'
+    END
+    || '"]}]}',
+    1,
+    enabled_at
+FROM auto_done_rule
+ORDER BY rule;
+
+INSERT INTO auto_done_filter (conditions, enabled, active_since)
+SELECT
+    '{"match":"all","conditions":[{"field":"author","op":"any","values":[{"bot":'
+    || json_quote(login)
+    || '}]},{"field":"type","op":"any","values":["'
+    || CASE WHEN rule LIKE '%-pr-%' THEN 'pull-request' ELSE 'issue' END
+    || '"]},{"field":"status","op":"any","values":["'
+    || CASE
+        WHEN rule LIKE '%-opened' THEN 'new'
+        WHEN rule LIKE '%-merged' THEN 'merged'
+        ELSE 'closed'
+    END
+    || '"]}]}',
+    1,
+    enabled_at
+FROM auto_done_bot_rule
+ORDER BY login, rule;

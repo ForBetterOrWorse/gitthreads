@@ -28,6 +28,8 @@ pub enum AppError {
     SignedOut,
     #[error("the alert rule is not valid")]
     InvalidAlertRule,
+    #[error("the Auto-done rule is not valid")]
+    InvalidAutoDoneFilter,
     #[error("Use only letters, numbers, and hyphens.")]
     InvalidBotLogin,
     #[error("that switch does not belong to a bot")]

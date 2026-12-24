@@ -66,6 +66,14 @@ CREATE TABLE auto_done_bot_rule (
     PRIMARY KEY (login, rule)
 );
 
+CREATE TABLE auto_done_filter (
+    id INTEGER PRIMARY KEY,
+    conditions TEXT NOT NULL UNIQUE,
+    enabled INTEGER NOT NULL,
+    -- RFC 3339. The rule acts only on activity after this time.
+    active_since TEXT NOT NULL
+);
+
 CREATE TABLE auto_done_rule (
     rule TEXT PRIMARY KEY,
     enabled_at TEXT NOT NULL
