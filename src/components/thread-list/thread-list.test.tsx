@@ -97,6 +97,7 @@ describe('ThreadList', () => {
 
   it.each<[string, Partial<Thread>, string]>([
     ['a draft pull request', { subjectType: 'PullRequest', subjectState: 'open', isDraft: true }, 'Draft'],
+    ['a draft issue', { subjectType: 'Issue', subjectState: 'open', isDraft: true }, 'Draft'],
     ['a merged pull request', { subjectType: 'PullRequest', subjectState: 'merged' }, 'Merged'],
     ['a closed pull request', { subjectType: 'PullRequest', subjectState: 'closed' }, 'Closed'],
     ['a completed issue', { subjectType: 'Issue', subjectState: 'closed', closeReason: 'completed' }, 'Completed'],
@@ -651,7 +652,7 @@ describe('ThreadList', () => {
 
     it.each<['pr' | 'issue', string[]]>([
       ['pr', ['Open', 'Draft', 'Merged', 'Closed']],
-      ['issue', ['Open', 'Completed', 'Closed']],
+      ['issue', ['Open', 'Draft', 'Completed', 'Closed']],
     ])('should offer only the statuses of the type in the authored %s view', async (subject, statuses) => {
       const user = userEvent.setup();
       useViewStore.setState({ nav: { kind: 'authored', subject } });

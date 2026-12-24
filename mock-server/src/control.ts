@@ -135,6 +135,7 @@ function addIssueThread(data: AccountData, reason: string, comment: string | nul
       number,
       state: 'OPEN',
       stateReason: null,
+      status: null,
       htmlUrl: `${repo.html_url}/issues/${number}`,
       ...issuePost(createRandom(data.version)),
       author: TICK_AUTHOR,
@@ -264,6 +265,7 @@ function closeIssueTick(data: AccountData, updatedAt: string): MockThread {
   const { conversation } = target;
   conversation.state = 'CLOSED';
   conversation.stateReason = 'COMPLETED';
+  conversation.status = null;
   conversation.timeline.push({ type: 'event', id: `EV_tick_${data.version}_${target.notification.id}`, event: 'closed', actor: TICK_AUTHOR.login, stateReason: 'COMPLETED', createdAt: updatedAt });
   bump(target, updatedAt);
   toFront(data, target);

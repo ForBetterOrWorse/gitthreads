@@ -80,6 +80,7 @@
       "ParentIssueAddedEvent",
       "ParentIssueRemovedEvent",
       "PinnedEvent",
+      "PlanningStatus",
       "ProjectV2",
       "ProjectV2ItemStatusChangedEvent",
       "PullRequest",

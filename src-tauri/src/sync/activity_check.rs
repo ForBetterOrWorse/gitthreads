@@ -27,7 +27,7 @@ use crate::state::{ClosableDb, lock_db};
 /// account's live threads are checked again. Stored update events, head commits, CI links, and
 /// conversations stay. A change to how stored events are classified, or to the CI matching rules,
 /// clears what it needs in its own migration.
-pub const CHECK_VERSION: u32 = 11;
+pub const CHECK_VERSION: u32 = 12;
 /// Threads one round of a run takes from the queue.
 pub const ROUND_LIMIT: usize = 100;
 pub const MIN_BUDGET: i64 = 200;
@@ -1413,6 +1413,20 @@ mod tests {
             let facts = facts_of(&server, SubjectType::PullRequest).await;
 
             assert_eq!(facts.is_draft, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn should_read_whether_an_issue_is_a_draft() {
+        for (status, expected) in [("Draft", true), ("Backlog", false)] {
+            let server = MockServer::start().await;
+            let mut issue = subject("Issue", true, "OPEN", Value::Null, json!([]));
+            issue["status"] = json!({"name": status});
+            mount_operation(&server, "ActivityBatch", issue_response(issue, 4000)).await;
+
+            let facts = facts_of(&server, SubjectType::Issue).await;
+
+            assert_eq!(facts.is_draft, expected, "{status}");
         }
     }
 

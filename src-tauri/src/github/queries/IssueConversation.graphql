@@ -10,6 +10,9 @@ query IssueConversation($owner: String!, $name: String!, $number: Int!, $after: 
       number
       state
       stateReason
+      status {
+        name
+      }
       url
       bodyHTML
       createdAt

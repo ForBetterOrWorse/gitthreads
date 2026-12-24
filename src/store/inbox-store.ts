@@ -185,7 +185,7 @@ function applyOutcome(threads: Thread[], outcome: ActionOutcome, source: TriageK
 
 /**
  * Keeps check and draft status current without applying held activity. Draft status belongs to an
- * open pull request, so a held close or merge keeps its previous status until that update is shown.
+ * open pull request or issue, so a held close or merge keeps its previous status until that update is shown.
  */
 function takeLiveStatuses(shown: Thread[], incoming: Thread[]): Thread[] {
   const incomingById = new Map(incoming.map((thread) => [thread.id, thread]));

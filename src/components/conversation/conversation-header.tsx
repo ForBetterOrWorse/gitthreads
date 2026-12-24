@@ -23,7 +23,7 @@ type ConversationHeaderProps = {
   titleId?: string;
 };
 
-type StateStatus = 'issueOpened' | 'issueClosed' | 'issueClosedNotPlanned' | 'pullOpened' | 'pullClosed' | 'pullMerged' | 'draft' | 'open' | 'closed';
+type StateStatus = 'issueOpened' | 'issueDraft' | 'issueClosed' | 'issueClosedNotPlanned' | 'pullOpened' | 'pullClosed' | 'pullMerged' | 'draft' | 'open' | 'closed';
 
 const STATE_TEXT = { open: 'Open', closed: 'Closed', merged: 'Merged', draft: 'Draft' } as const;
 
@@ -32,8 +32,8 @@ const STATE_TEXT = { open: 'Open', closed: 'Closed', merged: 'Merged', draft: 'D
  * state it was fetched with, while a pull request with a check status gets its thread's draft flag updated by polls, without a new
  * notification.
  */
-function currentState(thread: Thread, { kind, state }: Conversation): Conversation['state'] {
-  if (kind === 'pullRequest' && thread.subjectState === 'open' && (state === 'open' || state === 'draft')) {
+function currentState(thread: Thread, { state }: Conversation): Conversation['state'] {
+  if (thread.subjectState === 'open' && (state === 'open' || state === 'draft')) {
     return thread.isDraft ? 'draft' : 'open';
   }
   return state;
@@ -48,7 +48,7 @@ function stateStatus({ kind, closeReason }: Conversation, state: Conversation['s
   }
   if (kind === 'issue') {
     if (state !== 'closed') {
-      return 'issueOpened';
+      return state === 'draft' ? 'issueDraft' : 'issueOpened';
     }
     return closeReason === 'completed' ? 'issueClosed' : 'issueClosedNotPlanned';
   }
