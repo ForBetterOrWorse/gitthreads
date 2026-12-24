@@ -2,11 +2,11 @@ use std::collections::HashMap;
 
 use jiff::Timestamp;
 use rusqlite::types::Type;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 
 use crate::alerts::is_strictly_newer;
 use crate::db::action_queue::{self, Origin, Wanted};
-use crate::db::{auto_done_bots, auto_done_rules};
+use crate::db::{auto_done_bots, auto_done_rules, threads};
 use crate::dto::{AttentionCategory, AutoDoneRule, SubjectState, SubjectType};
 
 /// What the sync knows about one thread when deciding whether to mark it Done.
@@ -190,8 +190,10 @@ pub fn should_mark_done(
     trigger == Trigger::UserAction || is_strictly_newer(&facts.updated_at, enabled_at)
 }
 
-/// Queues the thread as Done when `should_mark_done` says so, reading its facts from the database.
-/// Returns whether it queued the thread. A thread with no row is left alone.
+/// Queues every Live notification of the row `thread_id` belongs to as Done when `should_mark_done`
+/// says so for the row. The pull request's own notification is judged while it is Live, so its
+/// mention keeps the whole row. Without it, the newest Live notification of a workflow run is judged
+/// as the pull request. Returns whether it queued any.
 pub fn apply(
     conn: &Connection,
     thread_id: &str,
@@ -199,9 +201,47 @@ pub fn apply(
     trigger: Trigger,
     now: Timestamp,
 ) -> rusqlite::Result<bool> {
-    let facts = conn
-        .query_row(
-            "SELECT t.subject_type, t.subject_state, t.is_draft, t.is_author, t.bot_login,
+    // Newest first.
+    let mut live = Vec::new();
+    for id in threads::live_row_ids(conn, thread_id)? {
+        let facts = load_facts(conn, &id)?;
+        live.push((id, facts));
+    }
+    if live.is_empty() {
+        return Ok(false);
+    }
+    let judged = live
+        .iter()
+        .position(|(_, facts)| facts.subject_type != SubjectType::CheckSuite)
+        .unwrap_or(0);
+    // A run that arrived after the branch answer has none of its own, and a gone branch stays
+    // gone for the whole row.
+    let head_branch_exists = live
+        .iter()
+        .filter_map(|(_, facts)| facts.head_branch_exists)
+        .min();
+    let facts = &mut live[judged].1;
+    facts.head_branch_exists = head_branch_exists;
+    // A run has no opening time, so no opened switch matches it.
+    if facts.subject_type == SubjectType::CheckSuite {
+        facts.subject_type = SubjectType::PullRequest;
+    }
+    if !should_mark_done(facts, switches, trigger) {
+        return Ok(false);
+    }
+    // One that is queued already keeps its retry state.
+    for (id, _) in live
+        .iter()
+        .filter(|(_, facts)| !facts.already_done_or_queued)
+    {
+        action_queue::set_wanted(conn, id, Wanted::Done, Origin::AutoDone, now)?;
+    }
+    Ok(true)
+}
+
+fn load_facts(conn: &Connection, thread_id: &str) -> rusqlite::Result<AutoDoneFacts> {
+    conn.query_row(
+        "SELECT t.subject_type, t.subject_state, t.is_draft, t.is_author, t.bot_login,
                     t.head_branch_exists, t.updated_at, t.opened_at, t.has_person_reply,
                     EXISTS (SELECT 1 FROM attention_event e
                             WHERE e.thread_id = t.id AND e.category = ?2 AND NOT e.cleared),
@@ -211,51 +251,42 @@ pub fn apply(
                     t.is_done OR EXISTS (SELECT 1 FROM action_queue q
                                          WHERE q.thread_id = t.id AND q.want_done = 1)
              FROM thread t WHERE t.id = ?1",
-            params![
-                thread_id,
-                AttentionCategory::Mention.as_str(),
-                AttentionCategory::ReviewRequested.as_str(),
-                AttentionCategory::Assign.as_str(),
-            ],
-            |row| {
-                let subject_type: String = row.get(0)?;
-                let subject_state = row
-                    .get::<_, Option<String>>(1)?
-                    .map(|text| {
-                        SubjectState::from_db(&text).map_err(|_| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                1,
-                                Type::Text,
-                                "unknown enum value".into(),
-                            )
-                        })
+        params![
+            thread_id,
+            AttentionCategory::Mention.as_str(),
+            AttentionCategory::ReviewRequested.as_str(),
+            AttentionCategory::Assign.as_str(),
+        ],
+        |row| {
+            let subject_type: String = row.get(0)?;
+            let subject_state = row
+                .get::<_, Option<String>>(1)?
+                .map(|text| {
+                    SubjectState::from_db(&text).map_err(|_| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            1,
+                            Type::Text,
+                            "unknown enum value".into(),
+                        )
                     })
-                    .transpose()?;
-                Ok(AutoDoneFacts {
-                    subject_type: SubjectType::from_api(&subject_type),
-                    subject_state,
-                    is_draft: row.get(2)?,
-                    is_author: row.get(3)?,
-                    bot_login: row.get(4)?,
-                    head_branch_exists: row.get(5)?,
-                    updated_at: row.get(6)?,
-                    opened_at: row.get(7)?,
-                    has_person_reply: row.get(8)?,
-                    has_uncleared_mention: row.get(9)?,
-                    has_uncleared_personal_request: row.get(10)?,
-                    already_done_or_queued: row.get(11)?,
                 })
-            },
-        )
-        .optional()?;
-    let Some(facts) = facts else {
-        return Ok(false);
-    };
-    if !should_mark_done(&facts, switches, trigger) {
-        return Ok(false);
-    }
-    action_queue::set_wanted(conn, thread_id, Wanted::Done, Origin::AutoDone, now)?;
-    Ok(true)
+                .transpose()?;
+            Ok(AutoDoneFacts {
+                subject_type: SubjectType::from_api(&subject_type),
+                subject_state,
+                is_draft: row.get(2)?,
+                is_author: row.get(3)?,
+                bot_login: row.get(4)?,
+                head_branch_exists: row.get(5)?,
+                updated_at: row.get(6)?,
+                opened_at: row.get(7)?,
+                has_person_reply: row.get(8)?,
+                has_uncleared_mention: row.get(9)?,
+                has_uncleared_personal_request: row.get(10)?,
+                already_done_or_queued: row.get(11)?,
+            })
+        },
+    )
 }
 
 #[cfg(test)]
@@ -661,9 +692,9 @@ mod tests {
             conn.execute(
                 "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
                     repo_html_url, subject_type, subject_title, reason, unread_remote,
-                    updated_at, subject_state, opened_at)
+                    updated_at, activity_at, subject_state, opened_at)
                  VALUES (?1, 'o/r', 'o', 'r', 0, 'https://g/o/r', 'PullRequest', 'T',
-                    'review_requested', 0, ?2, 'open', ?2)",
+                    'review_requested', 0, ?2, ?2, 'open', ?2)",
                 params![id, AFTER],
             )
             .unwrap();
@@ -690,5 +721,136 @@ mod tests {
 
         older.has_uncleared_mention = true;
         assert!(!should_mark_done(&older, &enabled, Trigger::UserAction));
+    }
+
+    #[test]
+    fn should_queue_every_notification_of_a_row_by_what_the_row_says() {
+        use crate::db::test_support::temp_db;
+
+        /// The pull request's own notification (`own`) or one of its runs.
+        fn insert(conn: &Connection, id: &str) {
+            let is_own = id == "own";
+            conn.execute(
+                "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
+                    repo_html_url, subject_type, subject_title, subject_number, ci_pr_number,
+                    ci_pr_checked_for, reason, unread_remote, updated_at, activity_at, is_author,
+                    subject_state)
+                 VALUES (?1, 'o/r', 'o', 'r', 0, 'https://g/o/r', ?2, 'T', ?3, ?4, ?5, 'author',
+                    0, ?5, ?5, 1, 'closed')",
+                params![
+                    id,
+                    if is_own { "PullRequest" } else { "CheckSuite" },
+                    is_own.then_some(7),
+                    (!is_own).then_some(7),
+                    AFTER,
+                ],
+            )
+            .unwrap();
+        }
+
+        const ALL: &[&str] = &["own", "r1", "r2"];
+        const RUNS: &[&str] = &["r1", "r2"];
+        // With the runs newer than the own notification.
+        let mention = "INSERT INTO attention_event (thread_id, event_id, category, created_at)
+                       VALUES ('own', 'e1', 'mention', '2026-01-02T00:00:00Z');
+                       UPDATE thread SET updated_at = '2026-01-03T00:00:00Z' WHERE id <> 'own'";
+        let merged = "UPDATE thread SET subject_state = 'merged'";
+        // (name, stored, change, the id given, the switch On, queued)
+        type Case<'a> = (
+            &'a str,
+            &'a [&'a str],
+            String,
+            &'a str,
+            AutoDoneRule,
+            &'a [&'a str],
+        );
+        let cases: [Case; 10] = [
+            (
+                "own takes its runs",
+                ALL,
+                String::new(),
+                "own",
+                YourPrClosed,
+                ALL,
+            ),
+            ("given a run", ALL, String::new(), "r1", YourPrClosed, ALL),
+            (
+                "mention on own",
+                ALL,
+                mention.to_owned(),
+                "r1",
+                YourPrClosed,
+                &[],
+            ),
+            ("runs only", RUNS, String::new(), "r1", YourPrClosed, RUNS),
+            (
+                "the newest run is after the switch",
+                RUNS,
+                format!("UPDATE thread SET updated_at = '{BEFORE}' WHERE id = 'r1'"),
+                "r1",
+                YourPrClosed,
+                RUNS,
+            ),
+            (
+                "the newest run is before the switch",
+                RUNS,
+                format!("UPDATE thread SET updated_at = '{BEFORE}'"),
+                "r1",
+                YourPrClosed,
+                &[],
+            ),
+            (
+                "a run waiting for its lookup",
+                RUNS,
+                "UPDATE thread SET ci_pr_checked_for = NULL WHERE id = 'r2'".to_owned(),
+                "r1",
+                YourPrClosed,
+                &["r1"],
+            ),
+            (
+                "an opened switch and runs only",
+                RUNS,
+                "UPDATE thread SET subject_state = 'open', is_author = 0".to_owned(),
+                "r1",
+                OtherPrOpened,
+                &[],
+            ),
+            (
+                "only an older run knows the branch is gone",
+                RUNS,
+                format!("{merged}; UPDATE thread SET head_branch_exists = 0 WHERE id = 'r1'"),
+                "r2",
+                YourPrMerged,
+                RUNS,
+            ),
+            (
+                "only a run knows the branch is gone",
+                ALL,
+                format!("{merged}; UPDATE thread SET head_branch_exists = 0 WHERE id = 'r1'"),
+                "own",
+                YourPrMerged,
+                ALL,
+            ),
+        ];
+        for (name, stored, change, given, rule, expected) in cases {
+            let (_dir, conn) = temp_db();
+            for id in stored {
+                insert(&conn, id);
+            }
+            conn.execute_batch(&change).unwrap();
+
+            let now = AFTER.parse::<Timestamp>().unwrap();
+            let queued = apply(&conn, given, &on(rule), Trigger::Sync, now).unwrap();
+
+            let ids: Vec<String> = conn
+                .prepare("SELECT thread_id FROM action_queue WHERE want_done = 1 ORDER BY 1")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            assert_eq!(ids, expected, "{name}");
+            assert_eq!(queued, !expected.is_empty(), "{name}");
+        }
     }
 }

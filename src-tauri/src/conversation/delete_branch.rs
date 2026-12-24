@@ -15,6 +15,7 @@ use crate::auth::refresh::{Auth, AuthError};
 use crate::db::account;
 use crate::db::conversations::{self, FetchThread};
 use crate::db::log_failure;
+use crate::db::threads;
 use crate::diagnostics::event::DbOp;
 use crate::dto::{
     BranchRefusal, Conversation, ConversationError, DeleteBranchError, DeleteBranchFailure,
@@ -168,10 +169,19 @@ fn clear_cached_branch(env: &FetchEnv<'_>, thread_id: &str) {
     }
 }
 
+/// The thread and the notifications of its row that are in the inbox, each of which gets what was
+/// learned about the branch. The thread itself may be a bookmarked Done one.
+fn branch_holders(conn: &Connection, thread_id: &str) -> rusqlite::Result<Vec<String>> {
+    let mut ids = threads::live_row_ids(conn, thread_id)?;
+    if !ids.iter().any(|id| id == thread_id) {
+        ids.push(thread_id.to_owned());
+    }
+    Ok(ids)
+}
+
 /// Stores that the branch is gone (so no longer deletable) and lets auto-done decide, in one
-/// transaction. Returns whether
-/// the pull request was queued as Done. A failure leaves the row for the next branch or activity
-/// check to correct, because the branch is already deleted on GitHub.
+/// transaction. Returns whether the pull request was queued as Done. A failure leaves the row for
+/// the next branch or activity check to correct, because the branch is already deleted on GitHub.
 fn store_branch_gone(env: &FetchEnv<'_>, thread_id: &str) -> bool {
     let mut db = lock_db(env.db);
     let Some(conn) = db.as_mut() else {
@@ -191,19 +201,26 @@ fn store_not_deletable(env: &FetchEnv<'_>, thread_id: &str) {
     if !matches!(log_failure(DbOp::Read, account::get(conn)), Ok(Some(_))) {
         return;
     }
-    let updated = conn.execute(
-        "UPDATE thread SET head_branch_deletable = 0 WHERE id = ?1",
-        params![thread_id],
-    );
+    let updated = branch_holders(conn, thread_id).and_then(|ids| {
+        for id in ids {
+            conn.execute(
+                "UPDATE thread SET head_branch_deletable = 0 WHERE id = ?1",
+                params![id],
+            )?;
+        }
+        Ok(())
+    });
     let _ = log_failure(DbOp::Write, updated);
 }
 
 fn queue_after_delete(conn: &mut Connection, thread_id: &str) -> rusqlite::Result<bool> {
     let tx = conn.transaction()?;
-    tx.execute(
-        "UPDATE thread SET head_branch_exists = 0, head_branch_deletable = 0 WHERE id = ?1",
-        params![thread_id],
-    )?;
+    for id in branch_holders(&tx, thread_id)? {
+        tx.execute(
+            "UPDATE thread SET head_branch_exists = 0, head_branch_deletable = 0 WHERE id = ?1",
+            params![id],
+        )?;
+    }
     let switches = auto_done::AutoDoneSwitches::load(&tx)?;
     let queued = !switches.is_empty()
         && auto_done::apply(
@@ -650,9 +667,9 @@ mod tests {
         conn.execute(
             "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
                 repo_html_url, subject_type, subject_title, subject_number, reason,
-                unread_remote, updated_at)
+                unread_remote, updated_at, activity_at)
              VALUES ('t1', 'o/r', 'o', 'r', 0, 'https://github.com/o/r', ?1, 'Title', ?2,
-                'author', 0, ?3)",
+                'author', 0, ?3, ?3)",
             params![subject_type, number, UPDATED],
         )
         .unwrap();
@@ -1137,9 +1154,9 @@ mod tests {
             .execute(
                 "INSERT INTO thread (id, repo_full_name, repo_owner, repo_name, repo_private,
                     repo_html_url, subject_type, subject_title, subject_number, reason,
-                    unread_remote, updated_at)
+                    unread_remote, updated_at, activity_at)
                  VALUES (?1, 'o', 'o', 'r', 0, 'https://github.com/o/r', 'PullRequest', 'Title',
-                    ?2, 'author', 0, ?3)",
+                    ?2, 'author', 0, ?3, ?3)",
                 params![id, number, UPDATED],
             )
             .unwrap();
@@ -1355,6 +1372,54 @@ mod tests {
         assert_eq!(stored(&db, "t2"), (Some(1), Some(0), false));
         assert_eq!(stored(&db, "t3"), (Some(1), Some(0), false));
         assert_eq!(stored(&db, "t4"), (Some(0), Some(0), true));
+    }
+
+    #[tokio::test]
+    async fn should_store_the_branch_result_on_every_notification_of_the_row() {
+        // (the head ref's deletion rule, the branch columns and queued Done of each notification)
+        let cases = [
+            (json!(null), (Some(0), Some(0), true)),
+            (json!({"allowsDeletions": false}), (Some(1), Some(0), false)),
+        ];
+        for (rule, expected) in cases {
+            let server = MockServer::start().await;
+            let (_dir, db) = db_with_thread("CheckSuite", None);
+            add_thread(&db, "t2", 2);
+            {
+                let guard = lock_db(&db);
+                let conn = guard.as_ref().unwrap();
+                // Two runs of pull request 1, which has no notification of its own.
+                conn.execute_batch(
+                    "UPDATE thread SET repo_full_name = 'o/r', subject_type = 'CheckSuite',
+                        subject_number = NULL, ci_pr_number = 1, ci_pr_checked_for = updated_at,
+                        is_author = 1, subject_state = 'merged', head_branch_exists = 1,
+                        head_branch_deletable = 1",
+                )
+                .unwrap();
+                auto_done_rules::set(
+                    conn,
+                    AutoDoneRule::YourPrMerged,
+                    true,
+                    "2026-11-10T00:00:00Z".parse::<Timestamp>().unwrap(),
+                )
+                .unwrap();
+            }
+            mount_fetch_for(
+                &server,
+                1,
+                json!({"headRef": {
+                    "id": "REF_1", "name": "feature", "target": {"oid": "abc123"},
+                    "refUpdateRule": rule,
+                }}),
+            )
+            .await;
+            mount_delete_for(&server, "REF_1", deleted_ok()).await;
+
+            run_many(&server, &db, &["t1"]).await;
+
+            assert_eq!(stored(&db, "t1"), expected, "{rule}");
+            assert_eq!(stored(&db, "t2"), expected, "{rule}");
+        }
     }
 
     #[tokio::test]

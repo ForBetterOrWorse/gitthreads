@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 
+use jiff::Timestamp;
 use rusqlite::Connection;
 use secrecy::SecretString;
 
 use super::activity_check::{CheckError, MIN_BUDGET, STATE_CHUNK, record_run_failure, with_db};
+use super::{auto_done, branch_check};
 use crate::db::threads;
 use crate::diagnostics::event::CheckKind;
 use crate::dto::SubjectState;
@@ -65,18 +67,22 @@ pub struct StateChange {
 
 #[derive(Debug, Default)]
 pub struct CheckStatusRun {
-    /// Whether any stored state, draft flag, or check status changed, or passing checks settled a
-    /// failed run, which changes the unread count.
+    /// Whether any stored state, draft flag, or check status changed, passing checks settled a
+    /// failed run, which changes the unread count, or auto-done queued a pull request.
     pub changed: bool,
     /// The notifications whose pull request turned merged, closed, or open. It holds what was
     /// stored before `error` too.
     pub state_changes: Vec<StateChange>,
+    /// A pull request of the user's turned out merged and has no branch answer. It holds what was
+    /// stored before `error` too.
+    pub branch_check_due: bool,
     pub error: Option<CheckError>,
 }
 
 /// Asks GitHub for the state, draft flag, and combined check status of each candidate, in requests of
 /// up to `STATE_CHUNK` pull requests, and stores each answer on all the candidate's notifications, in
-/// one transaction per response. A pull request GitHub cannot read keeps what is stored. The run ends
+/// one transaction per response, in which auto-done decides for each pull request that turned merged
+/// or closed. A pull request GitHub cannot read keeps what is stored. The run ends
 /// when the GraphQL budget is below `MIN_BUDGET` or a request fails.
 pub async fn run_check_status(
     client: &GitHubClient,
@@ -118,22 +124,42 @@ pub async fn run_check_status(
             let tx = conn.transaction()?;
             let mut changed = false;
             let mut state_changes = Vec::new();
+            let mut branch_check_due = false;
+            let switches = auto_done::AutoDoneSwitches::load(&tx)?;
             for (candidate, status) in &answered {
+                let mut ended = false;
                 for thread_id in &candidate.thread_ids {
                     let write = threads::set_pull_request_status(&tx, thread_id, *status)?;
                     changed |= write.changed;
+                    ended |= matches!(
+                        write.new_state,
+                        Some(SubjectState::Merged | SubjectState::Closed)
+                    );
                     state_changes.extend(write.new_state.map(|state| StateChange {
                         thread_id: thread_id.clone(),
                         state,
                     }));
                 }
+                // After every notification has the answer, because auto-done judges the row.
+                if ended {
+                    let thread_id = &candidate.thread_ids[0];
+                    branch_check_due |= branch_check::answer_is_missing(&tx, thread_id)?;
+                    changed |= auto_done::apply(
+                        &tx,
+                        thread_id,
+                        &switches,
+                        auto_done::Trigger::Sync,
+                        Timestamp::now(),
+                    )?;
+                }
             }
             tx.commit()?;
-            Ok((changed, state_changes))
+            Ok((changed, state_changes, branch_check_due))
         });
         match stored {
-            Ok((changed, state_changes)) => {
+            Ok((changed, state_changes, branch_check_due)) => {
                 run.changed |= changed;
+                run.branch_check_due |= branch_check_due;
                 run.state_changes.extend(state_changes);
             }
             Err(error) => {

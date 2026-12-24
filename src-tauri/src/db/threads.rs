@@ -1345,6 +1345,35 @@ pub fn alert_rows(conn: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
         .collect())
 }
 
+/// The ids of the `Part::Live` notifications of the row `thread_id` belongs to, most recently updated
+/// first.
+pub fn live_row_ids(conn: &Connection, thread_id: &str) -> rusqlite::Result<Vec<String>> {
+    let done = done_sql();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT t.id, {done} AS done, {THREAD_CHECKED_SQL} AS checked, t.bookmarked,
+                {QUIET_RUN_SQL} AS quiet_run
+         FROM ({members}) m
+         CROSS JOIN thread t ON t.id = m.id
+         LEFT JOIN action_queue q ON q.thread_id = t.id
+         ORDER BY t.updated_at DESC, t.id",
+        members = member_ids_sql(true),
+    ))?;
+    let (ids, standings): (Vec<String>, Vec<Standing>) = stmt
+        .query_map(
+            params![attention_events::ids_json(&[thread_id.to_owned()])],
+            |row| Ok((row.get(0)?, standing(row)?)),
+        )?
+        .collect::<rusqlite::Result<Vec<(String, Standing)>>>()?
+        .into_iter()
+        .unzip();
+    Ok(ids
+        .into_iter()
+        .zip(rows::parts(&standings))
+        .filter(|(_, part)| *part == Part::Live)
+        .map(|(id, _)| id)
+        .collect())
+}
+
 /// A notification of a pull request that is in the inbox: the pull request's own, or a CI
 /// notification of one of its runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1360,6 +1389,10 @@ pub struct LivePullRequestNotification {
     /// Whether this notification says that the user opened the pull request or can write to its
     /// repository.
     pub is_actionable: bool,
+    pub is_author: bool,
+    pub is_merged: bool,
+    /// `None` until this notification has a branch answer.
+    pub head_branch_exists: Option<bool>,
 }
 
 /// Every `Part::Live` notification of a pull request, newest first.
@@ -1370,7 +1403,8 @@ pub fn live_pull_request_notifications(
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, {ROW_KEY_SQL}, t.repo_owner, t.repo_name, {SHOWN_NUMBER_SQL},
                 t.subject_state IS 'open', {actionable}, {done} AS done,
-                {THREAD_CHECKED_SQL} AS checked, t.bookmarked, {QUIET_RUN_SQL} AS quiet_run
+                {THREAD_CHECKED_SQL} AS checked, t.bookmarked, {QUIET_RUN_SQL} AS quiet_run,
+                t.is_author, t.subject_state IS 'merged' AS merged, t.head_branch_exists
          FROM ({members}) m
          CROSS JOIN thread t ON t.id = m.id
          LEFT JOIN action_queue q ON q.thread_id = t.id
@@ -1389,6 +1423,9 @@ pub fn live_pull_request_notifications(
                 number: row.get(4)?,
                 is_open: row.get(5)?,
                 is_actionable: row.get(6)?,
+                is_author: row.get("is_author")?,
+                is_merged: row.get("merged")?,
+                head_branch_exists: row.get("head_branch_exists")?,
             };
             Ok((notification, standing(row)?))
         })?

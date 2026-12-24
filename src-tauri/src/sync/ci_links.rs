@@ -11,6 +11,7 @@ use super::activity_check::{
     CheckError, CheckFailures, MAX_SINGLE_FAILURES, MIN_BUDGET, STATE_CHUNK, record_run_failure,
     split_size, splits_request, with_db,
 };
+use super::{auto_done, branch_check};
 use crate::conversation::ci_run::{
     RawRun, RawRunsResponse, RunCommit, is_from_viewer_pr, resolve_match, run_commit,
     runs_request_path,
@@ -19,6 +20,7 @@ use crate::db::account;
 use crate::db::threads::{self, CiLinkThread};
 use crate::diagnostics::event::Api;
 use crate::diagnostics::event::CheckKind;
+use crate::dto::SubjectState;
 use crate::github::api_path::ApiPath;
 use crate::github::graphql::{BranchPullRequest, BranchPullRequests, BranchRef, LinkedPullRequest};
 use crate::github::limits::RequestError;
@@ -129,6 +131,15 @@ fn budget_is_low(client: &GitHubClient) -> bool {
         .is_some_and(|remaining| remaining < MIN_BUDGET)
 }
 
+/// What a run did that its caller acts on. It is filled even when the run ends in an error.
+#[derive(Debug, Default)]
+pub struct LinkReport {
+    /// Whether a thread may list differently.
+    pub changed: bool,
+    /// Whether a merged pull request of the user's has no branch answer.
+    pub branch_check_due: bool,
+}
+
 /// The state of one run.
 struct Linker<'a> {
     client: &'a GitHubClient,
@@ -137,7 +148,7 @@ struct Linker<'a> {
     stopped: &'a AtomicBool,
     deadline: Instant,
     failures: &'a mut CheckFailures,
-    changed: &'a mut bool,
+    report: &'a mut LinkReport,
     /// Whether a request was answered or a failure was counted. Until then the deadline holds back
     /// no piece of a split batch, so a run that starts late still gets somewhere.
     progressed: bool,
@@ -195,7 +206,7 @@ impl Linker<'_> {
 
     /// Stores that the branches of `threads` have no pull request, in one transaction.
     fn store_without_pull_request(&mut self, threads: &[&CiLinkThread]) -> Result<(), CheckError> {
-        *self.changed |= with_db(self.db, self.stopped, |conn| {
+        self.report.changed |= with_db(self.db, self.stopped, |conn| {
             let tx = conn.transaction()?;
             let mut changed = false;
             for thread in threads {
@@ -220,7 +231,7 @@ impl Linker<'_> {
 
     /// Stores the threads whose title can't be read as looked up, with no request.
     fn store_unreadable(&mut self, threads: &[(String, String)]) -> Result<(), CheckError> {
-        *self.changed |= with_db(self.db, self.stopped, |conn| {
+        self.report.changed |= with_db(self.db, self.stopped, |conn| {
             let tx = conn.transaction()?;
             let mut changed = false;
             for (id, updated_at) in threads {
@@ -426,17 +437,38 @@ impl Linker<'_> {
                         is_from_viewer_pr(&thread.title, login, notified_at, runs)
                     }),
                 };
-                *self.changed |= with_db(self.db, self.stopped, |conn| {
-                    threads::store_ci_link(
-                        conn,
+                let (changed, branch_check_due) = with_db(self.db, self.stopped, |conn| {
+                    let tx = conn.transaction()?;
+                    let mut changed = threads::store_ci_link(
+                        &tx,
                         &thread.id,
                         Some(thread.title.outcome),
                         ci_match.as_ref(),
                         from_viewer_pr,
                         pull_request.as_ref(),
                         &thread.updated_at,
-                    )
+                    )?;
+                    let mut branch_check_due = false;
+                    // A run can finish after its pull request was merged or closed.
+                    let state = pull_request
+                        .as_ref()
+                        .and_then(|pull_request| pull_request.facts.state);
+                    if matches!(state, Some(SubjectState::Merged | SubjectState::Closed)) {
+                        branch_check_due = branch_check::answer_is_missing(&tx, &thread.id)?;
+                        let switches = auto_done::AutoDoneSwitches::load(&tx)?;
+                        changed |= auto_done::apply(
+                            &tx,
+                            &thread.id,
+                            &switches,
+                            auto_done::Trigger::Sync,
+                            Timestamp::now(),
+                        )?;
+                    }
+                    tx.commit()?;
+                    Ok((changed, branch_check_due))
                 })?;
+                self.report.changed |= changed;
+                self.report.branch_check_due |= branch_check_due;
                 self.failures.forget(&thread.id, &thread.updated_at);
             }
         }
@@ -466,7 +498,7 @@ impl Linker<'_> {
 /// returns that error at its end. Such a batch is first split. A thread whose own branch or commit
 /// request has failed that way `MAX_SINGLE_FAILURES` times is marked looked up with no pull request.
 ///
-/// `changed` is set when a thread may list differently, even when the run ends in an error.
+/// A lookup that finds the pull request merged or closed lets auto-done decide for it.
 pub async fn run_links(
     client: &GitHubClient,
     token: &SecretString,
@@ -474,7 +506,7 @@ pub async fn run_links(
     stopped: &AtomicBool,
     deadline: Instant,
     failures: &mut CheckFailures,
-    changed: &mut bool,
+    report: &mut LinkReport,
 ) -> Result<(), CheckError> {
     let linker = Linker {
         client,
@@ -483,7 +515,7 @@ pub async fn run_links(
         stopped,
         deadline,
         failures,
-        changed,
+        report,
         progressed: false,
         failed_in_a_row: 0,
         unanswered: None,
@@ -703,7 +735,7 @@ mod tests {
             &AtomicBool::new(false),
             deadline,
             &mut CheckFailures::default(),
-            &mut false,
+            &mut LinkReport::default(),
         )
         .await
     }
@@ -794,7 +826,7 @@ mod tests {
                     [],
                 )
                 .unwrap();
-            let mut changed = false;
+            let mut report = LinkReport::default();
 
             run_links(
                 &mock_client(&server.uri()),
@@ -803,7 +835,7 @@ mod tests {
                 &AtomicBool::new(false),
                 Instant::now() + std::time::Duration::from_secs(60),
                 &mut CheckFailures::default(),
-                &mut changed,
+                &mut report,
             )
             .await
             .unwrap();
@@ -813,7 +845,7 @@ mod tests {
                 Some(stored),
                 "{name}"
             );
-            assert_eq!(changed, expected, "{name}");
+            assert_eq!(report.changed, expected, "{name}");
         }
     }
 
@@ -964,7 +996,7 @@ mod tests {
             &AtomicBool::new(false),
             Instant::now() + std::time::Duration::from_secs(60),
             &mut CheckFailures::default(),
-            &mut false,
+            &mut LinkReport::default(),
         )
         .await;
 
@@ -1358,7 +1390,7 @@ mod tests {
             &AtomicBool::new(false),
             deadline,
             failures,
-            &mut false,
+            &mut LinkReport::default(),
         )
         .await
     }
@@ -1589,7 +1621,7 @@ mod tests {
                 &AtomicBool::new(false),
                 deadline_of(false),
                 &mut failures,
-                &mut false,
+                &mut LinkReport::default(),
             )
             .await;
             assert!(matches!(
@@ -1624,7 +1656,7 @@ mod tests {
             &AtomicBool::new(false),
             deadline_of(false),
             &mut CheckFailures::default(),
-            &mut false,
+            &mut LinkReport::default(),
         )
         .await;
 
